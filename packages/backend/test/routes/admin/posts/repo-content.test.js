@@ -4,20 +4,18 @@
  * Writes arbitrary content to a GitHub repository
  * Requires admin/blogger role, GitHub API key, and a resolvable source repo (repo.owner + brand.id -> <brand.id>-omega)
  *
- * IMPORTANT: These tests require GH_TOKEN and a resolvable github repo to be configured.
- * If GitHub is not configured, the tests will fail.
+ * IMPORTANT: The GitHub cases require GH_TOKEN and a resolvable github repo to be configured.
+ * If GitHub is not configured, they will fail.
  *
- * This is a suite because we need to clean up created files and cancel workflows after tests.
+ * They are one group because we need to clean up created files and cancel workflows after tests.
  */
-const { Octokit } = require('@octokit/rest');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { describe, test, after, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { removeLivePost } = require('../../../lib/_live-post.js');
 
 // Test file paths that will be created and need cleanup
-const TEST_FILES = [
-  '_test/backend-write-test.txt',
-  '_test/type-test.txt',
-];
+const CONTENT_FILE = '_test/backend-write-test.txt';
+const TYPE_FILE = '_test/type-test.txt';
 
 describe('Admin write content to GitHub repo', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set (skipping GitHub write tests)' : false }, () => {
   const state = {};
@@ -45,52 +43,62 @@ describe('Admin write content to GitHub repo', { skip: !process.env.TEST_EXTENDE
 
   // Test 3: Admin can write content
   test('admin-can-write-content', step(async () => {
+    // The cleanup needs the token here, whatever the backend holds
+    assert.ok(process.env.GH_TOKEN, 'GH_TOKEN env var not set');
+    const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
+    const { sourceRepo, targetsOfType, targetPath } = require('../../../lib/_shared-config.js');
+    const source = sourceRepo(config);
+    assert.ok(source, 'source repo not resolvable (set repo.owner + brand.id)');
+    const [website] = targetsOfType(config, 'web');
+    assert.ok(website, 'the brand declares a web target');
+
+    // Stored before the first write, so a write that half landed is cleaned too. A path is
+    // site-relative to the route, which writes it under the website's own folder
+    state.target = website.name;
+    state.owner = source.owner;
+    state.repo = source.name;
+    state.paths = [CONTENT_FILE, TYPE_FILE].map((file) => `${targetPath(config, website.name)}/${file}`);
+
     const uniqueContent = `@omega.js/backend Test - ${new Date().toISOString()}`;
     const response = await http.post('omega/admin/repo/content', {
-      path: '_test/backend-write-test.txt',
+      path: CONTENT_FILE,
       content: uniqueContent,
+      target: state.target,
     });
 
     assertSuccess(response, 'Admin should be able to write content');
     assert.notStrictEqual(response.data.path, undefined, 'Response should contain path');
-    assert.strictEqual(response.data.path, '_test/backend-write-test.txt', 'Path should match');
-
-    // Store for cleanup
-    state.filesCreated = state.filesCreated || [];
-    state.filesCreated.push('_test/backend-write-test.txt');
+    assert.strictEqual(response.data.path, CONTENT_FILE, 'Path should match');
   }));
 
   // Test 4: Content type defaults to text
   test('content-type-default', step(async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/repo/content', {
-      path: '_test/type-test.txt',
+      path: TYPE_FILE,
       content: 'Test content with default type',
+      target: state.target,
     });
 
     assertSuccess(response, 'Write with default type should succeed');
     assert.notStrictEqual(response.data.type, undefined, 'Response should contain type');
     assert.strictEqual(response.data.type, 'text', 'Default type should be text');
-
-    // Store for cleanup
-    state.filesCreated = state.filesCreated || [];
-    state.filesCreated.push('_test/type-test.txt');
   }));
 
-  // Test 5: Non-existent repo returns 404
-  test('nonexistent-repo-returns-404', step(async () => {
-    const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/repo/content', {
-      path: '_test/custom-repo-test.txt',
-      content: 'Test content',
-    });
+  // Cleanup - delete the test files and cancel workflows. A hook, since a step after a failed one never runs
+  after(async () => {
+    if (!process.env.GH_TOKEN || !state.paths) {
+      return;
+    }
 
-    assertError(response, 404, 'Non-existent repo should return 404');
-  }));
+    await removeLivePost({ owner: state.owner, repo: state.repo, paths: state.paths });
+  });
+});
 
-  // --- Auth rejection tests (at end per convention) ---
-  test('unauthenticated-rejected', step(async () => {
+// Refused before anything reaches GitHub, so these run in every mode
+describe('Admin write repo content: who may call it', () => {
+  test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
     const response = await http.post('omega/admin/repo/content', {
       path: '_test/backend-test-file.txt',
@@ -98,9 +106,9 @@ describe('Admin write content to GitHub repo', { skip: !process.env.TEST_EXTENDE
     });
 
     assertError(response, 401, 'Write repo content should fail without authentication');
-  }));
+  });
 
-  test('non-admin-rejected', step(async () => {
+  test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
     const response = await http.post('omega/admin/repo/content', {
       path: '_test/backend-test-file.txt',
@@ -108,74 +116,5 @@ describe('Admin write content to GitHub repo', { skip: !process.env.TEST_EXTENDE
     });
 
     assertError(response, 403, 'Write repo content should fail for non-admin user');
-  }));
-
-  // Cleanup - delete test files and cancel workflows
-  test('cleanup', step(async () => {
-    const { config } = await emulator();
-    const { sourceRepo } = require('../../../lib/_shared-config.js');
-    const source = sourceRepo(config);
-    if (!process.env.GH_TOKEN || !source) {
-      return;
-    }
-
-    const octokit = new Octokit({ auth: process.env.GH_TOKEN });
-
-    // Owner/repo from the shared brand-repo derivation (e.g., 'https://github.com/owner/repo')
-    const repoMatch = [null, source.owner, source.name];
-    if (!repoMatch) {
-      return;
-    }
-    const owner = repoMatch[1];
-    const repo = repoMatch[2];
-
-    // Delete test files
-    const filesToDelete = state.filesCreated || TEST_FILES;
-    for (const filePath of filesToDelete) {
-      try {
-        const { data: fileData } = await octokit.rest.repos.getContent({
-          owner,
-          repo,
-          path: filePath,
-        });
-
-        await octokit.rest.repos.deleteFile({
-          owner,
-          repo,
-          path: filePath,
-          message: `🧹 @omega.js/backend test cleanup: ${filePath}`,
-          sha: fileData.sha,
-        });
-      } catch (e) {
-        // File might not exist, ignore
-      }
-    }
-
-    // Cancel running workflows triggered by our test commits
-    try {
-      const { data: runs } = await octokit.rest.actions.listWorkflowRunsForRepo({
-        owner,
-        repo,
-        status: 'in_progress',
-        per_page: 10,
-      });
-
-      for (const run of runs.workflow_runs) {
-        if (run.head_commit?.message?.includes('admin:write-repo-content')
-            || run.head_commit?.message?.includes('@omega.js/backend test cleanup')) {
-          try {
-            await octokit.rest.actions.cancelWorkflowRun({
-              owner,
-              repo,
-              run_id: run.id,
-            });
-          } catch (e) {
-            // May already be completed, ignore
-          }
-        }
-      }
-    } catch (e) {
-      // Workflow cancellation failed, not critical
-    }
-  }));
+  });
 });

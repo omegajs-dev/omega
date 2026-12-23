@@ -22,7 +22,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | `rules-response-headers` | The `http_response_headers_transform` ruleset (always PUT — at the ruleset's id when it exists, at the phase entrypoint when it does not). |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
-| `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics.enabled` (a missing site is created with automatic install only when the key is `true`). A 403 (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on; any other error, on the list or a write, fails the walk. |
+| `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). A 403 (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on; any other error, on the list or a write, fails the walk. |
 | `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names brand `.env` keys sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key named here is a brand-root custom `.env` key, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
 
 ### What the edge steps delete
@@ -58,7 +58,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 
 Everything sits under `edge.providers.cloudflare`:
 
-- `enabled: false` (or `edge.providers: false`, or `edge: false`): the tri-state opt-out; the whole service skips.
+- `enabled: false` (or `false` at `cloudflare`, `providers` or `edge`): the tri-state opt-out; the whole service skips.
 - `zone` — the resolved zone id, written back by the `zone` operation.
 - `dns` — `spf` (`'strict'`/`'soft'`), `dmarcPolicy`, `spfIncludes` (default
   `['_spf.google.com', 'sendgrid.net']`, plus the picked mailbox provider's), `dmarcReports.{rua,ruf}`, `bimiLogo`, and `records[]` for custom entries such as verification TXTs. The SendGrid
@@ -70,7 +70,7 @@ Everything sits under `edge.providers.cloudflare`:
   from the brand's `workers/` folder, else the company tree's, else the service's; `secrets`
   names brand `.env` keys).
 - `webAnalytics.enabled`: default `true`, so the zone carries the beacon unless a brand or
-  company layer says `false`. The beacon sits outside the consent gate
+  company layer says `false`; `webAnalytics: false` is the short form. The beacon sits outside the consent gate
   ([docs/shared/analytics.md](../shared/analytics.md)). So the first manage run of a brand
   whose zone has no Web Analytics site creates one with automatic install, and the zone starts
   injecting the beacon on that run. Every update sends `auto_install: true`, so a site set up

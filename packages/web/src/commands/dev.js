@@ -5,6 +5,7 @@
  *
  * Port: 4000 plus this target's position among the web targets; a taken port
  * bumps. `--port` or config `ports.website` PINS it: busy is a hard error.
+ * One another program takes while the site builds ends the run.
  * A sibling backend's live ports are read PER RESPONSE, never at boot: a backend
  * that boots after this server, or restarts onto bumped ports, is the normal
  * case. `--local` links the monorepo first (docs/shared/local-dev.md).
@@ -16,7 +17,7 @@ const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const { refreshLiveManifest } = require('../live-manifest.js');
 const {
-  CLASSIC_PORTS, isPortFree, resolvePorts, envPort,
+  CLASSIC_PORTS, isPortFree, lostPortError, resolvePorts, envPort,
   readSiblingPorts, writePortsFile, clearPortsFile,
   hasOmegaConfig, loadConfig, targetPortOffset,
 } = require('@omega.js/config');
@@ -24,10 +25,12 @@ const { setEnvironment } = require('@omega.js/config/environment');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { emitIcons } = require('@omega.js/devkit/icons');
 const { watchEnvChain } = require('@omega.js/devkit/env-watch');
+const { ensureLocalHttpsCerts, startLocalHttpsProxy, mkcertInstallHint } = require('@omega.js/devkit/local-https');
 const { exitOnStop } = require('@omega.js/devkit/stop-signals');
 const { isInside } = require('@omega.js/devkit/typed-path');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { ensureTarget } = require('./lib/ensure-target.js');
+const { watchInBatches } = require('./lib/watch-batches.js');
 const { emitLanguageFlags } = require('../language-flags.js');
 const { buildAssets } = require('../assets.js');
 const { buildServiceWorker, writeBuildMeta } = require('../service-worker.js');
@@ -91,9 +94,7 @@ module.exports = async function (options) {
   // port speaks TLS through the shared mkcert proxy; eleventy sits on an
   // internal plain-http port behind it (WebSocket live-reload tunnels through).
   // `--no-https` or no mkcert → plain http on the public port, as before.
-  const { ensureLocalHttpsCerts, startLocalHttpsProxy, mkcertInstallHint } = require('@omega.js/devkit/local-https');
   let httpsCerts = null;
-  let internalPort = null;
   if (options.https !== false) {
     httpsCerts = await ensureLocalHttpsCerts({
       certsDir: path.join(paths.root, '.temp', 'certs'),
@@ -101,9 +102,7 @@ module.exports = async function (options) {
       env,
     });
 
-    if (httpsCerts) {
-      ({ ports: { internal: internalPort } } = await resolvePorts({ wanted: { internal: 4443 } }));
-    } else {
+    if (!httpsCerts) {
       logger.log(`HTTPS disabled — could not obtain certificates (install mkcert: ${mkcertInstallHint()})`);
     }
   }
@@ -268,17 +267,13 @@ module.exports = async function (options) {
   });
 
   await elev.init();
-  await elev.watch();
-  elev.serve(httpsCerts ? internalPort : port);
-
-  // TLS terminator on the public port → eleventy on the internal one
-  if (httpsCerts) {
-    startLocalHttpsProxy({
-      port,
-      targetPort: internalPort,
-      certs: httpsCerts,
-      log: (line) => logger.log(line),
-    });
+  await watchInBatches(elev);
+  try {
+    await startServers(elev, port, httpsCerts);
+  } catch (error) {
+    // The watchers above would hold this process up past its error
+    logger.error(error.lostPort ? error.message : error);
+    process.exit(1);
   }
 
   // Publish the PUBLIC website port for sibling tools (the internal eleventy port
@@ -292,6 +287,41 @@ module.exports = async function (options) {
   }
   logger.log(`Dev server: ${httpsCerts ? 'https' : 'http'}://localhost:${port}`);
 };
+
+/**
+ * Start Eleventy's dev server, and with certificates the TLS terminator in front of it. Answers once they listen.
+ * @param {object} elev - The Eleventy instance, its watch listening
+ * @param {number} port - The public website port
+ * @param {{ key: string, cert: string }|null} httpsCerts - The mkcert pair, null for plain http
+ * @returns {Promise<void>} Rejects with lostPortError when another program took the public port since it was resolved
+ */
+async function startServers(elev, port, httpsCerts) {
+  if (httpsCerts) {
+    // Picked now, not with the public port: nobody is told this one, so it needs no holding through the build
+    const { ports } = await resolvePorts({ wanted: { internal: 4443 }, claimed: new Set([port]) });
+    const targetPort = await listenOn(elev, ports.internal);
+    await startLocalHttpsProxy({ port, targetPort, certs: httpsCerts, log: (line) => logger.log(line) });
+    return;
+  }
+
+  // The check covers what the port it took cannot show: on macOS a program on 127.0.0.1 alone and
+  // Eleventy's server share one with no error
+  if (!(await isPortFree(port)) || (await listenOn(elev, port)) !== port) throw lostPortError(port, 'website');
+}
+
+/**
+ * Start Eleventy's dev server and wait until it listens. It tries the next ports by itself when the one it was
+ * given is held, with no word of it.
+ * @param {object} elev - The Eleventy instance
+ * @param {number} port - The port to start from
+ * @returns {Promise<number>} The port it took
+ */
+async function listenOn(elev, port) {
+  await elev.serve(port);
+  const devServer = elev.eleventyServe.server;
+  await devServer.ready();
+  return devServer.server.address().port;
+}
 
 /**
  * The dirs the asset watcher rebuilds on: the `assets` lane's brand and theme

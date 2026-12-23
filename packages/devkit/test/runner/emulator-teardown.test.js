@@ -110,6 +110,31 @@ console.log('All emulators ready');
 setTimeout(() => {}, 120000);
 `;
 
+// The `firebase` whose first boot says ready on a port another program took, then dies of it, as the real one does:
+// of a failed bind of its own (`auth`), printed ahead of the ready line, or of its java emulator's (`firestore`), later.
+const READY_ON_A_LOST_PORT = `#!/usr/bin/env node
+const fs = require('node:fs');
+const http = require('node:http');
+const { emulators } = JSON.parse(fs.readFileSync('firebase.json', 'utf8'));
+fs.appendFileSync(process.env.OMEGA_TEST_BOOTS, emulators.firestore.port + '\\n');
+const lost = fs.readFileSync(process.env.OMEGA_TEST_BOOTS, 'utf8').trim().split('\\n').length === 1 && process.env.OMEGA_TEST_LOST;
+const answer = lost === 'firestore' ? [404, ''] : [200, 'Ok\\n'];
+http.createServer((request, response) => response.writeHead(answer[0]).end(answer[1])).listen(emulators.firestore.port, '127.0.0.1', () => {
+  if (lost === 'auth') {
+    console.log('Error: An unexpected error has occurred.');
+    fs.writeFileSync('firebase-debug.log', '[debug] Error: listen EADDRINUSE: address already in use 127.0.0.1:' + emulators.auth.port + '\\n');
+    setTimeout(() => process.exit(2), 250);
+  }
+  if (lost === 'firestore') {
+    setTimeout(() => {
+      fs.writeFileSync('firestore-debug.log', 'java.net.BindException: Address already in use\\n');
+      process.exit(1);
+    }, 500);
+  }
+  console.log('All emulators ready');
+});
+`;
+
 // A suite's `before`, in miniature: it has no emulator to stop once the boot
 // rejects, and node still has to exit. The error carries what `firebase` printed.
 const BOOT_DRIVER = `
@@ -127,6 +152,7 @@ scripts.write('stray-stub.js', STRAY_STUB);
 scripts.write('boot-driver.js', BOOT_DRIVER);
 writeFileSync(join(scripts.dir('bin').cwd(), 'firebase'), NEVER_READY, { mode: 0o755 });
 writeFileSync(join(scripts.dir('bin-lost-port').cwd(), 'firebase'), LOSES_A_PORT, { mode: 0o755 });
+writeFileSync(join(scripts.dir('bin-ready-on-a-lost-port').cwd(), 'firebase'), READY_ON_A_LOST_PORT, { mode: 0o755 });
 const STUB_PATH = join(scripts.cwd(), 'stub.js');
 const DRIVER_PATH = join(scripts.cwd(), 'driver.js');
 const SLEEPER_PATH = join(scripts.cwd(), 'sleeper.js');
@@ -271,6 +297,19 @@ describe('emulator-teardown', () => {
     assert.match(stderr, new RegExp(`booted ${ports[1]}`), 'and the caller gets the second');
     assert.strictEqual(status, 0);
   });
+
+  for (const lost of ['auth', 'firestore']) {
+    test(`boot: one that says ready with its ${lost} port held by another program is tried once more, on other ports`, () => {
+      const boots = join(scripts.cwd(), `boots-${lost}.txt`);
+      const env = ownEnv({ PATH: [join(scripts.cwd(), 'bin-ready-on-a-lost-port'), process.env.PATH].join(delimiter), OMEGA_TEST_BOOTS: boots, OMEGA_TEST_LOST: lost });
+      const { status, stderr } = run(process.execPath, [BOOT_DRIVER_PATH, HELPER], { env });
+
+      const ports = jetpack.read(boots).trim().split('\n');
+      assert.strictEqual(ports.length, 2, `two boots:\n${stderr}`);
+      assert.match(stderr, new RegExp(`booted ${ports[1]}`), 'the caller gets the second');
+      assert.strictEqual(status, 0);
+    });
+  }
 
   test('collection: the detached emulator a dead CLI left behind is collected', async (t) => {
     const projectId = 'demo-omega-collect-test';

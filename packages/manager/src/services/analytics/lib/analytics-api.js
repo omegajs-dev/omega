@@ -3,7 +3,7 @@
  * measurement endpoints that never made it into beta). Named-method surface
  * over the shared GoogleOAuth2Client so tests can fake it method-for-method.
  *
- * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand .env; the ONE
+ * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the .env; the ONE
  * shared token store (GOOGLE_SCOPES union — one consent covers everything).
  */
 const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
@@ -18,6 +18,7 @@ class GoogleAnalyticsAPI {
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath,
+      companyRoot: options.companyRoot,
       scopes: GOOGLE_SCOPES,
       env,
     });

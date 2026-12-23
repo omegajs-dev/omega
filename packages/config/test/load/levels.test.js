@@ -3,12 +3,13 @@
  * path at the brand, the company and the framework root resolves to the
  * strongest level holding it; a company not on this machine is a level with no
  * root, and a path that is absolute or climbs out of its level is a caller defect.
+ * `levelTree` also answers where a file of one folder is written.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree, captureConsole } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
-const { levelFile, levelDir } = require('../../src/index.js');
+const { levelFile, levelDir, levelTree } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A company brand carrying `company/<files>`, a brand naming it with `<brandFiles>`, its
@@ -171,6 +172,39 @@ describe('levels', () => {
     });
 
     assert.deepStrictEqual(asked, [targetRoot, brandRoot, companyDir].map((root) => path.join(root, relPath)));
+  });
+
+  test('levelTree: each file is the brand\'s own, else its company\'s, and is written where it is held', () => {
+    const { env, brandRoot, companyDir } = levelFixture('tree-held', {
+      brand: { 'vault/both.key': 'x', 'vault/brand.key': 'x' },
+      company: { 'vault/both.key': 'x', 'vault/company.key': 'x' },
+    });
+    const ofBrand = (name) => path.join(brandRoot, 'vault', name);
+    const ofCompany = (name) => path.join(companyDir, 'vault', name);
+
+    // No company handed in: the tree finds it from the brand
+    const tree = levelTree('vault', { brandRoot, env });
+
+    assert.deepStrictEqual(tree.dirs, [path.join(brandRoot, 'vault'), path.join(companyDir, 'vault')]);
+    assert.deepStrictEqual(tree.find('both.key'), { path: ofBrand('both.key'), level: 'brand' });
+    assert.deepStrictEqual(tree.find('company.key'), { path: ofCompany('company.key'), level: 'company' });
+    assert.deepStrictEqual(['both.key', 'brand.key', 'company.key'].map((name) => tree.path(name)), [ofBrand('both.key'), ofBrand('brand.key'), ofCompany('company.key')]);
+  });
+
+  test('levelTree: a file no level holds goes to the company\'s folder, or to the brand\'s with no company on this machine', (t) => {
+    captureConsole(t, ['warn']);
+    const company = { 'config/omega.json5': '{}' };
+    const { env, brandRoot, companyDir } = levelFixture('tree-new', { company });
+    const ghost = levelFixture('tree-ghost', { company, companyId: 'ghost-co' });
+    const ofCompany = levelTree('vault', { brandRoot, env });
+    const alone = levelTree('vault', { brandRoot: ghost.brandRoot, env: ghost.env });
+    const handedNone = levelTree('vault', { brandRoot, companyRoot: null, env });
+
+    assert.strictEqual(ofCompany.find('new.key'), null);
+    assert.strictEqual(ofCompany.path('new.key'), path.join(companyDir, 'vault', 'new.key'));
+    assert.strictEqual(alone.path('new.key'), path.join(ghost.brandRoot, 'vault', 'new.key'));
+    assert.deepStrictEqual(alone.dirs, [path.join(ghost.brandRoot, 'vault')]);
+    assert.strictEqual(handedNone.path('new.key'), path.join(brandRoot, 'vault', 'new.key'));
   });
 
   test('levelFile: an empty path names no file, so it throws', () => {

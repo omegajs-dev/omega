@@ -4,15 +4,40 @@
 
 | Provider | Default model | Notes |
 |---|---|---|
-| `openai` | `gpt-5-mini` | Better at structured JSON via JSON schema |
-| `anthropic` | `claude-sonnet-4-6` | Better at SVG illustrations and creative output |
-| `claude-code` | `claude-opus-4-7` | Same Claude models as `anthropic`, but bills a Claude Pro/Max **subscription** instead of API credits |
+| `openai` | `gpt-5.4-mini` | Better at structured JSON via JSON schema |
+| `anthropic` | `claude-opus-5-6` | Better at SVG illustrations and creative output |
+| `claude-code` | `claude-opus-5-6` | Same Claude models as `anthropic`, but bills a Claude Pro/Max **subscription** instead of API credits |
 
-Return shape (same for all providers): `{ content, output, tokens, raw }` — plus `toolCalls` and `stopReason` when tools are in play (see Tools below).
+- `ai.defaultModel(provider)` answers a provider's default, so a caller can report it.
 
-`options.response: 'json'` triggers JSON parsing — all providers strip fences and parse with JSON5 for robustness. `options.schema` enforces structure on OpenAI (real JSON schema) and is injected into the system prompt on Anthropic / claude-code.
+Return shape (same for all providers): `{ content, output, tokens, raw }`, plus `toolCalls` and `stopReason` when tools are in play (see Tools below).
 
 API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
+
+**A model can decline a request.** That is an error on every provider, never an empty answer, and `retries` never asks again.
+
+- On the two Claude providers it reads `<provider>: <model> refused the request (category: <category>)`.
+- On OpenAI it reads `openai: <model> refused the request (reason: <reason>)`, the reason being the model's own sentence.
+- A reply that names no category or reason reads `none given`. The tokens count only on the provider's own total.
+
+## Claude models
+
+- Both Claude providers read one list, `src/omega/libraries/ai/claude-models.js`: each model's price, whether it takes a `temperature`, and whether it thinks before it answers.
+- **Opus 5.6, the default, needs 30-day data retention at Anthropic.**
+- **`temperature`** goes only to a model that takes one, 0.7 when the call names none. The newer models refuse the setting, so a caller's own is left out for them.
+- **Room to think.** `maxTokens` is the room for the answer, 2,048 when the call names none. A model that thinks first counts its thinking toward the same limit, so omega asks for 8,000 more, never above 21,333. A caller's own higher number is sent as written.
+- **A model the list lacks** is sent as written, with no `temperature` and the same room to think, and is priced as the default. One warning per call names it, and a `temperature` it dropped.
+- **`timeout`** is how long a Claude call may take, in milliseconds, 600000 when none is given.
+- Haiku 5.5 costs $0.50 and $2.50 per million tokens once a prompt passes 100,000 tokens. The list holds only its lower price, so such a call is reported too cheap.
+
+## A JSON reply
+
+- `response: 'json'` answers an object or a list on every provider, or throws. It never answers the raw text.
+- `schema` enforces the structure on OpenAI (a real JSON schema), and is written into the system prompt on the two Claude providers.
+- The JSON is what stands from the first `{` or `[` to the last bracket matching it, read as JSON5. Code fences and a sentence before or after it fall away.
+- It never guesses. A reply cut off midway, two objects in a row, or a stray bracket ahead of the JSON is an error. A bracket that reads by itself, such as `[1]`, is taken as the answer.
+- The error names the provider and shows how the reply began: `<provider> sent no readable JSON: <reason>. The reply starts: "<its first 200 characters>"`.
+- On OpenAI a bad reply is a `parse` failure, so `retries` asks again. The log names the response's id and status, never the whole response.
 
 ## Prompt forms: one internal shape
 
@@ -77,10 +102,14 @@ Tools are nested under `options.tools` and opt-in — when omitted, no tools are
 
 - `tools.list` — array of tool definitions. **Normalized function tools** (`{ name, description, parameters }` where `parameters` is a JSON Schema object — `type: 'function'` optional) work on EVERY provider. Provider-specific hosted tools (e.g. `{ type: 'web_search' }`, `{ type: 'code_interpreter' }`) pass verbatim on OpenAI and throw a clear error on Anthropic/claude-code.
 - `tools.choice` *(optional)* — `'auto' | 'required' | 'none'`, or `{ name: 'tool_name' }` to force a specific tool. Mapped per provider (Anthropic: `auto`/`any`/`none`/`tool`).
+  - Opus 5.5, Sonnet 5.5, Fable 5.1 and every later one refuse a forced tool, `'required'` or one by name. Anthropic's error reaches the caller as it is. `'auto'` works everywhere.
 
 When the model decides to call tools, the response carries them in normalized form:
 
-- `r.toolCalls` — `[{ id, name, arguments }]`, `arguments` already parsed to an object.
+- `r.toolCalls`: `[{ id, name, arguments }]`, `arguments` already parsed to an object, `{}` for a call with none.
+  - Arguments that cannot be read are an error, so no tool runs on half a call: `<provider>: the arguments of the tool "<tool>" cannot be read: <reason>`. It quotes none of them, since they can hold a customer's details.
+  - On OpenAI that is a `parse` failure too, so `retries` asks again.
+  - On the Claude providers it can only come from an earlier turn of the caller's own `messages`, and nothing is sent.
 - `r.stopReason` — `'tool_use' | 'end' | 'max_tokens'`.
 
 A tool-call turn legitimately has `content: ''` — `response: 'json'` parsing is skipped on tool-call turns (the caller is expected to continue the loop, not consume a final answer).
@@ -90,6 +119,8 @@ A tool-call turn legitimately has `content: ''` — `response: 'json'` parsing i
 Structured conversations pass the full turn history through `options.messages` with two cross-provider conventions:
 
 - Assistant tool-call turn: `{ role: 'assistant', content?, toolCalls: [{ id, name, arguments }] }`, or replay the provider's raw blocks (`{ role: 'assistant', content: r.raw.content }`) on Anthropic.
+  - The raw blocks keep the model's thinking, and `toolCalls` drops it.
+  - Replay raw blocks under the same system prompt, tools and earlier messages. Opus 5.6 refuses a changed one with a 400.
 - Tool result turn: `{ role: 'tool', toolCallId, content }` — consecutive tool results merge into one Anthropic user turn of `tool_result` blocks; OpenAI gets `function_call_output` items.
 
 ```js
@@ -138,8 +169,8 @@ The directive source is resolved in order: the last `messages[]` user turn → `
 | Directive | Behavior |
 |---|---|
 | `[[tool:name {json}]]` | Emit one tool call this step (`stopReason: 'tool_use'`) |
-| `[[tools:[{"name":"a","arguments":{}}, ...]]]` | Emit parallel tool calls this step |
-| `[[reply:{json}]]` | Final reply (parsed when `response: 'json'`) |
+| `[[tools:[{"name":"a","arguments":{}}, ...]]]` | Emit parallel tool calls this step. A list or arguments that cannot be read throw, naming `test` and the tool |
+| `[[reply:{json}]]` | Final reply. Under `response: 'json'` it is read as any provider's is, so a plain-text one throws |
 | `[[delay:ms]]` | Modifier — delay the NEXT step (max 30s) |
 | `[[error:msg]]` | Throw at this step |
 | *(none / exhausted)* | Echo reply: `Echo: <message>` (`{ message }` in json mode) |
@@ -154,6 +185,8 @@ Token resolution (first match wins): `options.apiKey` / constructor key → `con
 
 Mint the token with `claude setup-token` (valid ~1 year). When it expires, requests 401 — re-mint and update the `CLAUDE_CODE_OAUTH_TOKEN` secret. There is no automatic refresh; renewal is a manual yearly step.
 
+- Each Claude provider sends its own login alone. An `ANTHROPIC_API_KEY` in the environment never rides a `claude-code` call, and an `ANTHROPIC_AUTH_TOKEN` never rides an `anthropic` one.
+
 > **Caveats:** the Bearer/beta subscription path is undocumented and may change. Usage is subject to the subscription's rate limits (not API-tier limits). For high-volume production traffic, prefer `anthropic` + `ANTHROPIC_API_KEY`.
 
 | File | Purpose |
@@ -161,8 +194,10 @@ Mint the token with `claude setup-token` (valid ~1 year). When it expires, reque
 | `src/omega/libraries/ai/index.js` | Unified `AI` class (dispatches by provider; the one normalize point: prompt/message forms, prompt-file loading, universal injections, ambiguity guards; structured-messages detection) |
 | `src/omega/libraries/ai/prompt.js` | Shared prompt-segment normalization + content/prompt-file loading, called by the normalize point (and again, idempotently, by a directly constructed provider) |
 | `src/omega/libraries/ai/tokens.js` | Token accounting helpers (per-call report, running counters) |
+| `src/omega/libraries/ai/claude-models.js` | The one list of Claude models, their prices and what each takes, for both Claude providers |
+| `src/omega/libraries/ai/tool-arguments.js` | The one reader of a tool call's arguments, for every provider |
 | `src/omega/libraries/ai/providers/openai.js` | OpenAI provider (Responses API; direct-messages mode + tool envelopes) |
 | `src/omega/libraries/ai/providers/anthropic.js` | Anthropic provider (Claude Messages API, x-api-key, API credits, native tool_use) |
 | `src/omega/libraries/ai/providers/claude-code.js` | claude-code provider (Claude Messages API, OAuth Bearer, subscription billing, native tool_use) |
-| `src/omega/libraries/ai/providers/anthropic-format.js` | Shared pure formatters for both Claude providers (tool defs, message building, extraction) |
+| `src/omega/libraries/ai/providers/anthropic-format.js` | What both Claude providers share: tool defs, message building, the request body and the reading of a reply |
 | `src/omega/libraries/ai/providers/test.js` | Deterministic `test` provider (scripted directives; dev/testing only) |

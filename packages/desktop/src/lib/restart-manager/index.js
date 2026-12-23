@@ -12,6 +12,7 @@ const fs         = require('fs');
 const http       = require('http');
 const { spawn }  = require('child_process');
 const jetpack    = require('fs-jetpack');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const LoggerLite = require('../logger-lite.js');
 const protocol   = require('./protocol.js');
 const install    = require('./install.js');
@@ -37,6 +38,8 @@ const SPAWN_POLL_INTERVAL_MS  = 500;
 const QUIT_FLUSH_CAP_MS       = 1000;
 const MAX_REGISTER_ATTEMPTS   = 3;
 const INSTALL_COOLDOWN_MS     = 60 * 60 * 1000;        // failed install → back off 1h
+
+const restartManagerOn = onUnlessOff('restartManager.enabled');
 
 const restartManager = {
   _initialized:  false,
@@ -64,7 +67,7 @@ const restartManager = {
     restartManager._omega = omega;
 
     const cfg = omega.config.restartManager || {};
-    restartManager._enabled = cfg.enabled !== false;
+    restartManager._enabled = restartManagerOn(omega.config);
     restartManager._feed = { ...DEFAULT_FEED, ...(cfg.feed || {}) };
 
     const { app } = require('electron');
@@ -93,7 +96,7 @@ const restartManager = {
 
     // Bail #3: explicitly disabled by config.
     if (!restartManager._enabled) {
-      restartManager._bail('disabled', 'restartManager.enabled=false — skipping.');
+      restartManager._bail('disabled', `skipping (config.${restartManagerOn.path} is false, or its section is).`);
       return;
     }
 

@@ -19,11 +19,7 @@ const { resolvePorts } = require('../../../../dist/vendor/config/index.js');
 const { configureOmega } = require('../../../../dist/index.js');
 const { registerTemplateWatchTargets, devServerOptions } = require('../../../../dist/commands/dev.js');
 
-// A rebuild is chokidar's write-settle window plus one build of this (tiny)
-// fixture; the timeout is the point at which "the edit never landed" is the
-// only remaining explanation. It scales with the lane's load knob and
-// with this machine's measured contention.
-const { buildRecorder, caseTimeoutMs, waitForFileEvents, waitForQuiet, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
+const { caseTimeoutMs, watchEleventy } = require('../../../lib/timeouts.js');
 
 // Away from the classic 4000/4001 a live brand stack sits on; the allocator
 // bumps from here until it finds a free one.
@@ -56,6 +52,7 @@ function app() {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, contents);
     files.add(abs);
+    return abs;
   };
 
   write('_layouts/toy.html', '<main data-layout="BEFORE">{{ content }}</main>');
@@ -94,20 +91,13 @@ function app() {
  * server.
  */
 async function startDevServer(t, fixture) {
-  const Eleventy = require('@11ty/eleventy').default;
   const { ports } = await resolvePorts({ wanted: { website: TEST_PORT_BASE } });
-  // Eleventy re-runs the config callback ONLY on a config reset — counting the
-  // runs is how a reset is told apart from an incremental rebuild.
-  const configRuns = { count: 0 };
-  // What the watcher actually did, for a timeout's failure message.
-  const builds = buildRecorder();
-  const elev = new Eleventy(fixture.src, fixture.out, {
-    quietMode: true,
-    configPath: false,
+  const watch = await watchEleventy(t, {
+    src: fixture.src,
+    out: fixture.out,
+    files: [...fixture.files],
+    cleanup: fixture.cleanup,
     config: (eleventyConfig) => {
-      configRuns.count += 1;
-      eleventyConfig.on('eleventy.before', builds.onStart);
-      eleventyConfig.on('eleventy.after', builds.onFinish);
       eleventyConfig.setServerOptions(devServerOptions(fixture.out));
       registerTemplateWatchTargets(eleventyConfig, { onRescans: () => {} });
       return configureOmega(eleventyConfig, {
@@ -126,34 +116,10 @@ async function startDevServer(t, fixture) {
     },
   });
 
-  await waitForFileEvents();
-  await elev.init();
-  await elev.watch();
-  await elev.serve(ports.website);
-  await elev.eleventyServe._server.ready();
+  await watch.elev.serve(ports.website);
+  await watch.elev.eleventyServe._server.ready();
 
-  t.after(async () => {
-    await elev.stopWatch();
-    fixture.cleanup();
-  });
-  await waitForWatched({ watcher: elev.watcher, files: [...fixture.files] });
-
-  const page = () => fs.readFileSync(path.join(fixture.out, 'index.html'), 'utf8');
-
-  return {
-    port: ports.website,
-    configRuns,
-    serve: elev.eleventyServe,
-    page,
-    /**
-     * Wait for the rebuild to land, then for the watch loop to go quiet: a
-     * restart rides the END of a rebuild (Eleventy reloads the server after write).
-     */
-    async settleAfter(pattern) {
-      await waitForRebuild({ read: page, pattern, message: 'the edit landed in the rendered page', builds });
-      await waitForQuiet({ elev, builds });
-    },
-  };
+  return { ...watch, port: ports.website, serve: watch.elev.eleventyServe };
 }
 
 describe('dev-server-restart', () => {
@@ -189,15 +155,19 @@ describe('dev-server-restart', () => {
 
     // The consumer layout is a config-time capture, so an edit here rides the
     // reset lane (rebuild.serial.test.js proves the reset itself).
-    const runsBeforeEdit = dev.configRuns.count;
-    fixture.write('_layouts/toy.html', '<main data-layout="AFTER">{{ content }}</main>');
-    await dev.settleAfter(/data-layout="AFTER"/);
+    const { batches } = await dev.edit({
+      save: (mark) => [fixture.write('_layouts/toy.html', `<main data-layout="${mark}">{{ content }}</main>`)],
+      shows: (mark) => new RegExp(`data-layout="${mark}"`),
+      message: 'the edit landed in the rendered page',
+    });
+    // A restart rides the END of a rebuild: Eleventy reloads the server after write
+    await dev.quiet();
 
     // EVENT-keyed, not count-keyed: the edit rode the RESET lane, never how MANY
     // resets it took. One save reaches chokidar once per registered path form
     // (src/commands/dev.js registers two for a cwd-contained dir), and whether
     // they land in one throttle window or two is the machine's load.
-    assert.ok(dev.configRuns.count > runsBeforeEdit, `the edit rode the config-reset lane: the config callback re-ran (was ${runsBeforeEdit}, now ${dev.configRuns.count})`);
+    assert.ok(batches.some((batch) => batch.configRuns), `the edit rode the config-reset lane: the config callback re-ran (${JSON.stringify(batches)})`);
 
     // The promise holds PER reset, so with two resets `closes === 0` is a stronger
     // statement, not a weaker one. assert.ok again: the instances differ by their

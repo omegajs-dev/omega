@@ -19,9 +19,13 @@ The sidecar is the brand root's file only (a target's own `config/seo.json5` is 
 the config loader reads it as the brand root's `seo` section, with the same deep merge (right
 after the root's `omega.json5`, before its environment overlay), the same raw-file secret check
 and the same strict check. The service reads the
-loaded `seo` section and never opens a file. `seo.enabled: false` skips the service, and no
+loaded `seo` section and never opens a file. No
 content at all is a clean skip: this service never WRITES config, so nothing is auto-created
 for a brand that declared nothing.
+
+- `seo: false` skips the service, and so does `seo.enabled: false`.
+  - `seo: false` in the brand root's `omega.json5` wins over the sidecar: the loader never opens `config/seo.json5` then.
+  - With `seo: { enabled: false }` the sidecar is still read and still checked.
 
 Per item, `owner` names the GitHub user or org its repo lives under (default: the brand's
 `repo.owner`), `author.tokenEnv` NAMES the `.env` variable holding a GitHub token that overrides

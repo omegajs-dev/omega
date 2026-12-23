@@ -7,6 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const omega = require('@omega.js/backend');
+
+// The framework's own copy: a target declares no json5 of its own
+const JSON5 = omega.require('json5');
 
 const APP_DIR = path.join(__dirname, '..', '..');
 const SRC = path.join(APP_DIR, 'src');
@@ -34,10 +38,11 @@ function consumerFunctions() {
   }));
 }
 
-// A custom-server backend carries no firebase.json: null, and the cases that read it skip
+// A custom-server backend carries no firebase.json: null, and the cases that read it skip.
+// Comments are fine in it, as they are for the Firebase CLI and every omega verb.
 function firebaseJson() {
   const file = path.join(APP_DIR, 'firebase.json');
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+  return fs.existsSync(file) ? JSON5.parse(fs.readFileSync(file, 'utf8')) : null;
 }
 
 describe('Registration: what this target deploys, and every route it dispatches loads', () => {

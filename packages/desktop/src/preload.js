@@ -211,7 +211,7 @@ function makeForwardingLogger(scope, ipcRenderer) {
     const fileLevel = m === 'log' ? 'info' : m;
     out[m] = function () {
       // Console first.
-      const args = ['[omega]', ...Array.from(arguments)];
+      const args = [`[@omega.js/desktop:${scope}]`, ...Array.from(arguments)];
       const fn = console[m] || console.log;
       try { fn.apply(console, args); } catch (e) { /* ignore */ }
       // Forward to main.

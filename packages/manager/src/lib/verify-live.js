@@ -9,7 +9,7 @@
 const dns = require('node:dns').promises;
 
 const { isDemoProject, defaultAddressReason, targetType } = require('@omega.js/config');
-const { getApexDomain } = require('./domain-utils.js');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 // A live page is bigger than this; a 200 carrying less is an empty shell
 // (a hosting placeholder, a stub 404 page served with the wrong status).

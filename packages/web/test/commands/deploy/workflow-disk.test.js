@@ -1,12 +1,9 @@
 /**
  * The scaffolded CI workflow cannot exhaust the runner's disk (~14 GB on
- * ubuntu-latest): a full-history checkout, a gh-pages branch that grows by a whole
- * site per deploy and the image cache fill it, and a deploy then dies with "No
- * space left on device", unseen when a file listing has truncated the job log.
- *
- * The checkout may be shallow because NOTHING in an omega build reads git
- * history: a depth-1 clone answers `git rev-parse --short HEAD`, and
- * `omega deploy --direct` inits a FRESH repo in dist.
+ * ubuntu-latest): a full-history checkout and the image cache fill it, and a
+ * deploy then dies with "No space left on device", unseen when a file listing has
+ * truncated the job log. The checkout may be shallow because nothing in an omega
+ * build reads git history: a depth-1 clone answers `git rev-parse --short HEAD`.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +11,6 @@ const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 
 const { scaffoldDefaults } = require('../../../dist/scaffold.js');
-const { WEB } = require('../../lib/web-target.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
 
@@ -34,16 +30,12 @@ describe('workflow-disk', () => {
   });
 
   // CI runs the framework's OWN `deploy --direct`, not a third-party action: the
-  // orphan push, the CNAME, the .nojekyll and the Pages call live there. One
-  // implementation, so the branch cannot start growing again in one lane and
-  // not the other.
-  test('the gh-pages push is the framework verb, one orphan commit', () => {
+  // push, the CNAME, the .nojekyll and the Pages call live there, one
+  // implementation for a laptop and the runner.
+  test('the gh-pages push is the framework verb', () => {
     assert.ok(!workflow.includes('peaceiris'), 'no third-party deploy action publishes this site any more');
     assert.ok(workflow.includes('node "${{ github.workspace }}/node_modules/@omega.js/web/bin/omega" deploy --direct'), 'the framework verb does the build and the push, run by path');
     assert.ok(/name: Build and deploy to gh-pages[\s\S]{0,200}GH_TOKEN: \$\{\{ secrets\.GH_TOKEN \}\}/.test(workflow), 'with the brand cross-repo token in the step env: the website repo is not the repo this workflow lives in');
-
-    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
-    assert.match(source, /'push', '-q', '-f', plan\.pushUrl, plan\.branch/, 'and the verb force-pushes the freshly inited repo in dist: one commit, forever');
   });
 
   test('disk is reported before the build AND after it, even when the build dies', () => {

@@ -24,9 +24,14 @@ const { schemaDefaults } = require('./defaults.js');
 const { targetNameFromDir, targetUrl } = require('./targets.js');
 const { pagesAddress } = require('./repo.js');
 const { LEVELS } = require('./levels.js');
+const { onUnlessOff } = require('./env-when.js');
 
 const FILE_NAME = 'omega.json5';
 const SEO_FILE_NAME = 'seo.json5';
+
+// A file's own `seo: false`, the section alone: `seo: { enabled: false }` still reads the sidecar
+const seoOn = onUnlessOff('seo');
+
 const CONFIG_LOCATIONS = [
   path.join('config', FILE_NAME),
 ];
@@ -145,13 +150,15 @@ function seoSidecarPath(basePath) {
 
 /**
  * The brand root's seo sidecar, whose root IS that layer's `seo` section, so it
- * merges and is judged exactly like the base.
+ * merges and is judged exactly like the base. A base whose own `seo` is `false`
+ * has none: the file is never opened, or it would replace that `false`.
  * @param {string|null} basePath - The brand root's omega.json5 path, or null to read none.
+ * @param {object|null} base - That file, parsed.
  * @returns {{ path: string|null, layer: object|null }} The sidecar's path and its
  *   `{ seo }` layer, both null when there is no sidecar.
  */
-function readSeoSidecar(basePath) {
-  const sidecarPath = basePath ? seoSidecarPath(basePath) : null;
+function readSeoSidecar(basePath, base) {
+  const sidecarPath = basePath && seoOn(base) ? seoSidecarPath(basePath) : null;
   if (!sidecarPath || !fs.existsSync(sidecarPath)) return { path: null, layer: null };
 
   return { path: sidecarPath, layer: { seo: readConfigFile(sidecarPath) } };
@@ -362,8 +369,8 @@ function resolveLayerFiles({ companyPath, company, brandPath, brand, localPath, 
   const localOverlay = localOverlayPath ? readConfigFile(localOverlayPath) : null;
   // The sidecar is the brand root's file only: a target reads it as the brand
   // layer, and the local layer reads it only where there is no brand above.
-  const brandSeo = readSeoSidecar(brandPath);
-  const localSeo = readSeoSidecar(brandPath ? null : localPath);
+  const brandSeo = readSeoSidecar(brandPath, brand);
+  const localSeo = readSeoSidecar(brandPath ? null : localPath, local);
 
   assertUsableRawFile(companyPath, company);
   assertUsableRawFile(brandPath, brand);

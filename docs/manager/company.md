@@ -50,6 +50,10 @@ itw-creative-works-omega/          # the company brand's own repo
     config/omega.json5             # the layer every brand of the company inherits
     .env                           # the shared secrets
     .omega/certificates/apple/     # the shared signing tree
+    .omega/auth/google-tokens.json # the one Google sign-in of every brand
+    .omega/secrets/slapform.json   # a key file company/.env names by this path
+    config/chatsy.md               # what the support chat knows of the company
+    config/replyify.md             # what the support mailbox knows, and its filter
 ```
 
 Secrets and signing material inside it stay gitignored exactly as a brand's do.
@@ -88,40 +92,40 @@ byte of what is there. The config layer it writes is brand-AGNOSTIC: commented p
 for the sections a company usually owns (identity contact, `account.admins`, the GA account,
 the Sentry org, the Apple `bundleIdPrefix`) and nothing about the brand the folder sits inside.
 
+- A README that is already there keeps its text, so an older company tree does not gain the lines on the sign-in, the key files and the two text files. They are in the table [below](#inheritance-is-one-rule).
+
 Joining is not a command: a brand types `company: { id }` in its own config, and `omega
 onboard` and the manage walk's workspace service both ASK for it, in the same words, when a
 brand carries none.
 
-### ITW, the worked example
+### The playground and OddMono, the worked example
 
 ```
-itw-creative-works-omega/            # the company brand's repo, company: { id: 'self' }
+oddmono-omega/                       # where a company's tree goes, company: { id: 'self' }
   config/omega.json5
-  .env                               # ITW's OWN brand secrets
+  .env                               # the company brand's OWN secrets
   company/
-    config/omega.json5               # the layer every ITW brand inherits
-    .env                             # GOOGLE_CLIENT_ID/_SECRET, GH_TOKEN, CLOUDFLARE_TOKEN,
-                                     # NAMECHEAP_*, RECAPTCHA_*, SENTRY_AUTH_TOKEN,
-                                     # SENDGRID_API_KEY, BEEHIIV_API_KEY, the Apple set
-    .omega/certificates/apple/       # the ONE Apple account that signs everything ITW ships
+    config/omega.json5               # the layer every brand of the company inherits
+    .env                             # the secrets its brands share
+    .omega/certificates/apple/       # the Apple signing files its brands share
     assets/templates/
     assets/logo/brandmark.svg        # the mark of a brand that has none of its own
     themes/<id>/                     # a website theme every brand can name
 
-playground-omega/                    # a brand of it, company: { id: 'itw-creative-works' }
+playground-omega/                    # a brand of it, company: { id: 'oddmono' }
   config/omega.json5
 ```
 
-The playground's run resolves ITW through the registry, layers `company/config/omega.json5`
-under its own config, loads `company/.env` under its own `.env`, and signs from ITW's tree.
-Nothing is copied into the playground, and nothing is duplicated in its files.
+Where the registry holds OddMono, the playground's run layers `company/config/omega.json5`
+under its own config, loads `company/.env` under its own `.env`, and signs from the company's tree
+where it holds no file of its own. Nothing is copied into the playground.
 
 ## Inheritance is ONE rule
 
 **The company is one level of the ONE cascade: the more specific level wins** ([the ruling](../shared/rulings.md)). Config keys and `.env` keys fold as layers, company under brand. A FILE that two levels can hold at one relative path resolves through one lookup, which answers the strongest level holding it:
 
 ```js
-const { levelFile, levelDir, resolveCompany } = require('@omega.js/config');
+const { levelFile, levelDir, levelTree, resolveCompany } = require('@omega.js/config');
 
 levelFile('config/hooks/account/password.js', { brandRoot, env });
 // → { path, level: 'brand' }, else the company's, else null
@@ -132,11 +136,16 @@ levelFile('workers/proxy.js', { brandRoot, frameworkRoot, env });
 levelDir('themes/acme', { targetRoot, brandRoot, frameworkRoot, env });
 // → the same for a folder, won whole: no weaker level fills what it lacks
 
+levelTree('.omega/auth', { brandRoot, companyRoot }).path('google-tokens.json');
+// → for a folder omega also writes into: where the file is held, else the company's
+//   folder, else the brand's. `find(rel)` beside it is levelFile's own answer
+
 resolveCompany(brandRoot).file('.env');   // the company level's own read, or null
 ```
 
 - A caller that already knows the company's folder hands it over as `companyRoot`, so nothing is looked up again; `null` there means the brand has none.
 - `omega manage` resolves the company once and gives every service its folder.
+- A folder that sits where the file should be counts as no file, so the next level answers.
 
 So a NEW kind of file the company can hold costs one `levelFile` call and nothing else (Ian: "I want it organized in a way so we could just add files, and they'll automatically be inherited"). `company.file(relPath)` is the company level alone, for a reader that asks about that one level rather than which level wins.
 
@@ -153,7 +162,10 @@ Today's readers:
 | Logo sources | `company/assets/logo/*.svg` | `levelFile` in the assets service, for the brandmark, wordmark and combomark alike, and in the live favicon check: the brand's own, else the company's. One is generated only when no level holds it, into the brand ([assets.md](assets.md)) |
 | The brand image of a build | `company/assets/logo/brandmark.svg` | `resolveBrandImage` in every web, desktop and extension build: the target's own file, then the brand's brandmark, then the company's, then the framework default |
 | Website themes | `company/themes/<id>/` | `levelDir` in the web's theme layers: the target's `src/themes/<id>`, else the brand's `themes/<id>`, else the company's, else the packaged one ([../shared/theming.md](../shared/theming.md)) |
-| Apple signing files | `company/.omega/certificates/apple/` | `levelFile` in the signing tree ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
+| The Google sign-in | `company/.omega/auth/google-tokens.json` | `levelTree` in the cloud, analytics, search and advertising services and the preflight: the brand's own sign-in, else the company's. A new one is saved in the company's folder, and a refreshed one goes back to the file it was read from ([cloud.md](cloud.md)) |
+| Key files a `.env` line names | the path in `company/`, such as `company/.omega/secrets/slapform.json` | `levelTree` in the forms, chat, email, server, directory and assets services: a relative `*_SERVICE_ACCOUNT` path is the brand's own file, else the company's. A full path is read as it is, and one that climbs out with `../` is refused |
+| Support facts | `company/config/chatsy.md`, `company/config/replyify.md` | `levelFile` in the chat and email services: the brand's own file, else the company's, never the two mixed ([chat.md](chat.md), [email.md](email.md)) |
+| Apple signing files | `company/.omega/certificates/apple/` | `levelTree` in the signing tree ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
 | The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
 | The preflight fix line | `company/.env` | `company.dir` in the manage preflight: it names the company `.env` as the place to add a missing key |
 | The deploy snapshot | `config/company-resolved.json5`, `config/company-resolved/` | the snapshot writes the resolved company layer, and the shared files a build reads, beside the brand config for a runner with no company tree |
@@ -166,7 +178,7 @@ Membership is config; LOCATION is a cache. Every `loadConfig()` writes or refres
 
 ```json5
 {
-  "itw-creative-works": { "root": "/Users/ian/Developer/.../itw-creative-works-omega", "name": "ITW Creative Works", "url": "https://itwcreativeworks.com", "updatedAt": "2026-09-12T10:00:00.000Z" }
+  "itw-creative-works": { "root": "/Users/you/.../itw-creative-works-omega", "name": "ITW Creative Works", "url": "https://itwcreativeworks.com", "updatedAt": "2026-09-12T10:00:00.000Z" }
 }
 ```
 
@@ -175,7 +187,7 @@ Nobody maintains it: run any omega verb inside a brand once and its line is ther
 Every manage run states the answer in its header, always: membership is a fact of the brand, and "none" is an answer:
 
 ```
-  Company:  itw-creative-works (/Users/ian/Developer/.../itw-creative-works-omega)
+  Company:  itw-creative-works (/Users/you/.../itw-creative-works-omega)
   Company:  itw-creative-works (not on this machine)
   Company:  none
 ```

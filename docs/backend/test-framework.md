@@ -403,7 +403,7 @@ A LANE is a suite that needs something the default run must never depend on: cre
 
 - Lanes are unreachable by anything else: the lane list's one home is `declaredLanes()` in `src/utils/test-lanes.js`, read from the package's `omega.testLanes` through devkit's `./test/declared-lanes`.
 - A name the framework does not declare is refused before the run tees, stages or boots, `Unknown lane "<name>" (lanes: stripe-live)`, and exit 1: the verb hands `declaredLanes()` to `readTestArgs`, whose refusal every framework's verb prints (devkit's `unknownLane`).
-- An opened lane names itself in `OMEGA_TEST_LANE` for the runner and every suite; its one home is `LANE_ENV` in the same module, and a suite reads it off the door (`const { LANE_ENV } = require('@omega.js/backend/test')`).
+- An opened lane names itself in `OMEGA_TEST_LANE` for the runner and every suite; its one home is `LANE_ENV` in devkit's `./test/declared-lanes`, and a suite reads it off the door (`const { LANE_ENV } = require('@omega.js/backend/test')`).
 - A lane's suites are the framework's, under `test/<lane>/`, so an opened lane starts the runner in the package with `test/<lane>` added to the paths, beside any typed ones.
   - In a consumer the package is the installed copy, and the kit's runner takes no path outside the folder it starts in, so a typed path into the target's own suites is refused before the target checks, so nothing is scaffolded or healed: one line naming the path to run in its own `omega test`, and exit 1.
 - An opened lane comes up around the suites on every run path, an adopted emulator, a booted one and a custom-server backend alike: its fixtures and forwarder start against the run's resolved ports, its vars reach the runner, and the forwarder stops when the suites end, pass or fail.
@@ -441,6 +441,7 @@ The gate and the fixture plan are pure functions with their own offline suite (`
   - the run itself: `boot/` (the boot alone: [test-boot-layer.md](test-boot-layer.md)), `runner/` and the opt-in `stripe-live/` lane.
   - Support, not suites: `test/lib/` (helpers) and `test/fixtures/` (fixtures).
 - **Project tests:** the consumer project's repo-root `test/` directory (NOT inside `functions/`)
+  - Of the [suites a new target starts with](index.md#test-framework), the two that read `firebase.json` read it as JSON5, so comments are fine in it.
 
 **Mirror the source path so a test reads like what it tests.** Route tests live under `test/routes/<route-path>/<concern>.test.js`, mirroring `src/routes/<route-path>/`, e.g. `src/routes/write/article/` → `test/routes/write/article/generate.test.js`, `src/routes/sponsorship/post.js` → `test/routes/sponsorship/post.test.js`. Split each route into **one file per concern** under its mirrored dir (`test/routes/sponsorship/post.test.js`, `.../manual-validation.test.js`), never one giant `test/test.js`. A path runs a folder or a file, so the split also drives a path run: `npx omega test test/routes/write` runs a whole route's tests, `test/routes/write/markdown.test.js` one concern.
 
@@ -526,7 +527,7 @@ describe('Submission lifecycle', () => {
 
 ### The connect trap
 
-- `emulator()` arms the connect trap in each suite process, and the verb arms it in its own before the `test/_init.js` setups ([src/test/connect-trap.js](../../packages/backend/src/test/connect-trap.js)).
+- `emulator()` arms the connect trap in each suite process, and the verb arms it in its own before the `test/_init.js` setups (devkit's [src/test/connect-trap.js](../../packages/devkit/src/test/connect-trap.js), which every app of a desktop run loads too).
 - A TCP connect or DNS lookup to any host but this machine (`127.0.0.1`, `::1`, `localhost`, `0.0.0.0`, `::`) throws `CONNECT_TRAP`, so a suite can never reach the real project with whatever credentials the environment carries; the emulator on loopback stays reachable.
 - It is off under `--extended` (`TEST_EXTENDED_MODE`) and under an opened lane (`OMEGA_TEST_LANE`), which exist to reach real services.
 - The shipped `test/unit/socket-free.test.js` proves the trap is armed and refuses. It is the framework's: every verb rewrites it to the shipped copy, so a brand never runs an older check.
@@ -731,7 +732,7 @@ after(async () => {
 | `src/test/emulator.js` | `emulator()`: a suite's helpers, built once per file |
 | devkit's [`src/test/run-facts.js`](../../packages/devkit/src/test/run-facts.js) | The run's facts file (`OMEGA_TEST_RUN`), written by the verb, read by `emulator()` |
 | `src/test/runner-host.js` | firebase-admin and the instance booted as a runner host |
-| `src/test/connect-trap.js` | The connect trap |
+| devkit's [`src/test/connect-trap.js`](../../packages/devkit/src/test/connect-trap.js) | The connect trap |
 | `src/utils/test-lanes.js` | `declaredLanes()`: the opt-in lane list |
 | `test/` | @omega.js/backend core tests |
 | `src/test/utils/http-client.js` | HTTP client |

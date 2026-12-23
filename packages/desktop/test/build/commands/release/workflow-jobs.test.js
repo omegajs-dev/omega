@@ -13,10 +13,120 @@ const yaml = require('js-yaml');
 const { copyDefaults } = require('../../../../dist/commands/lib/ensure-target.js');
 const { composeWorkflow } = require('../../../../dist/vendor/devkit/ci-workflows.js');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, runOk, writeLinkedTree } = require('@omega.js/desktop/test');
+
+const PKG = path.join(__dirname, '..', '..', '..', '..');
 
 // GitHub takes `needs` as a string or as a list; the graph question is the same.
 const needsOf = (job) => [].concat(job.needs || []);
+
+/**
+ * The jobs of the workflow a scaffold writes.
+ * @returns {Promise<object>} Each job by its key.
+ */
+async function scaffoldedJobs() {
+  const tmp = mkTmp('desktop-workflow-releases-');
+  await copyDefaults(tmp);
+  return yaml.load(jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml'))).jobs;
+}
+
+/**
+ * A project the framework is installed in, with this releases switch.
+ * @param {object|boolean} releases - The desktop target's `releases`.
+ * @returns {string} The project's folder.
+ */
+function projectWith(releases) {
+  return writeLinkedTree({
+    'package.json': '{ "name": "acme-desktop", "version": "1.0.0" }',
+    'config/omega.json5': JSON.stringify({
+      brand: { id: 'acme', name: 'Acme' },
+      repo: { provider: 'github', owner: 'Acme-Org' },
+      targets: { desktop: { type: 'desktop', releases } },
+    }),
+  }, 'desktop-workflow-project-', { '@omega.js/desktop': PKG });
+}
+
+/**
+ * Run a step's own script in a project, in the bash a hosted runner gives it.
+ * @param {object} step - The step, out of the workflow.
+ * @param {string} project - The checkout it runs in.
+ * @returns {object} The outputs it wrote, by name; a line GitHub would refuse throws.
+ */
+function outputsOf(step, project) {
+  const file = path.join(mkTmp('desktop-workflow-output-'), 'output');
+  jetpack.write(file, '');
+  runOk('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], { cwd: project, env: ownEnv({ GITHUB_OUTPUT: file }) });
+
+  return Object.fromEntries(jetpack.read(file).split('\n').filter(Boolean).map((line) => {
+    assert.match(line, /^[\w-]+=/, 'an output is name=value');
+    return [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)];
+  }));
+}
+
+/**
+ * Answer an `if:` as GitHub does while no step has failed. Its operators are JavaScript's own;
+ * only a name with a dash in it needs its brackets.
+ * @param {string} [condition] - The step's `if`; none runs it.
+ * @param {object} contexts - `matrix`, `runner`, `steps` and `needs`, as the run holds them.
+ * @returns {boolean} Whether the step runs.
+ */
+function runs(condition, contexts) {
+  if (condition === undefined) return true;
+
+  const world = { success: () => true, always: () => true, failure: () => false, cancelled: () => false, ...contexts };
+  const source = condition.replace(/^\$\{\{|\}\}$/g, '').replace(/\.(\w+(?:-\w+)+)/g, "['$1']");
+  return Boolean(new Function(...Object.keys(world), `return (${source});`)(...Object.values(world)));
+}
+
+/** The upload steps that keep installers, never the one-day `windows-unsigned` hand-over. */
+const keepsInstallers = (step) => String(step.uses || '').startsWith('actions/upload-artifact@') && String(step.with.name).startsWith('installers-');
+
+/** The name the run's page lists an upload under. */
+const artifactName = (step, contexts) => step.with.name.replace(/\$\{\{\s*runner\.os\s*\}\}/, contexts.runner.os);
+
+/**
+ * Walk one leg of the build job in order, as a run of it does.
+ * @param {object[]} jobSteps - The build job's steps.
+ * @param {string} image - The leg's `matrix.os`.
+ * @param {string} project - The checkout.
+ * @returns {{ on: string|undefined, did: string[] }} What the switch step answered, and each
+ *   release build and kept artifact, in order.
+ */
+function walkBuildLeg(jobSteps, image, project) {
+  const os = { 'macos-latest': 'macOS', 'ubuntu-latest': 'Linux', 'windows-latest': 'Windows' }[image];
+  const contexts = { matrix: { os: image }, runner: { os }, steps: { releases: { outputs: {} } } };
+  const did = [];
+
+  for (const step of jobSteps) {
+    if (step.id === 'releases' && runs(step.if, contexts)) contexts.steps.releases.outputs = outputsOf(step, project);
+    if (step.run === 'npm run release:local' && runs(step.if, contexts)) did.push('built');
+    if (keepsInstallers(step) && runs(step.if, contexts)) did.push(artifactName(step, contexts));
+  }
+
+  return { on: contexts.steps.releases.outputs.on, did };
+}
+
+/**
+ * Walk the signing job in order, on the answer the strategy job gives in this project.
+ * @param {object} jobs - The workflow's jobs.
+ * @param {string} project - The checkout.
+ * @returns {string[]} The signing and each kept artifact, in order.
+ */
+function walkSigning(jobs, project) {
+  const strategy = jobs['windows-strategy'];
+  assert.ok(strategy.outputs.releases, 'the strategy job answers whether releases are on');
+  const [, id, name] = /steps\.([\w-]+)\.outputs\.([\w-]+)/.exec(strategy.outputs.releases);
+  const releases = outputsOf(strategy.steps.find((step) => step.id === id), project)[name];
+  const contexts = { runner: { os: 'Windows' }, needs: { 'windows-strategy': { outputs: { releases } } } };
+  const did = [];
+
+  for (const step of jobs['windows-sign'].steps) {
+    if (/ sign-windows\b/.test(step.run || '')) did.push('signed');
+    if (keepsInstallers(step) && runs(step.if, contexts)) did.push(artifactName(step, contexts));
+  }
+
+  return did;
+}
 
 describe('release workflow job graph: a build-only workflow, no test job', () => {
   const step = steps();
@@ -204,4 +314,55 @@ describe('release workflow job graph: a build-only workflow, no test job', () =>
       .map(([name]) => name);
     assert.deepStrictEqual(unbounded, []);
   }));
+});
+
+// With no release to hold them, the run itself is the installers' only home.
+const WINDOWS = process.platform === 'win32' && 'the steps run in the bash of a hosted Linux or Mac runner';
+
+describe('release workflow: the installers stay on the run when releases are off', { skip: WINDOWS }, () => {
+  test('releases off: the switch step answers on=false, and the mac and Linux legs keep their installers once built', async () => {
+    const { build } = await scaffoldedJobs();
+    const project = projectWith(false);
+
+    assert.deepStrictEqual(walkBuildLeg(build.steps, 'macos-latest', project), { on: 'false', did: ['built', 'installers-macOS'] });
+    assert.deepStrictEqual(walkBuildLeg(build.steps, 'ubuntu-latest', project), { on: 'false', did: ['built', 'installers-Linux'] });
+  });
+
+  test('releases on: the switch step answers on=true, and the mac and Linux legs keep nothing on the run', async () => {
+    const { build } = await scaffoldedJobs();
+    const project = projectWith({});
+
+    assert.deepStrictEqual(walkBuildLeg(build.steps, 'macos-latest', project), { on: 'true', did: ['built'] });
+    assert.deepStrictEqual(walkBuildLeg(build.steps, 'ubuntu-latest', project), { on: 'true', did: ['built'] });
+  });
+
+  // One run refuses a second artifact of the same name, so the unsigned build must not take it
+  test('releases off: the signing job keeps the signed installers, and the unsigned Windows build does not take their name', async () => {
+    const jobs = await scaffoldedJobs();
+    const project = projectWith(false);
+
+    assert.deepStrictEqual(walkSigning(jobs, project), ['signed', 'installers-Windows']);
+    assert.deepStrictEqual(walkBuildLeg(jobs.build.steps, 'windows-latest', project).did, []);
+  });
+
+  test('releases on: the signing job signs and keeps nothing on the run', async () => {
+    assert.deepStrictEqual(walkSigning(await scaffoldedJobs(), projectWith({})), ['signed']);
+  });
+
+  test('every installer a run makes is among the kept files, for 7 days', async () => {
+    const jobs = await scaffoldedJobs();
+    const made = {
+      build: ['release/Acme-mac-dmg.dmg', 'release/Acme-linux-deb.deb', 'release/Acme-linux-appimage.AppImage', 'release/acme_1.0.0_amd64.snap'],
+      'windows-sign': ['release/signed/Acme-windows-nsis.exe'],
+    };
+
+    for (const [job, files] of Object.entries(made)) {
+      const upload = jobs[job].steps.find(keepsInstallers);
+      assert.ok(upload, `the ${job} job keeps installers`);
+
+      const globs = upload.with.path.trim().split('\n').map((glob) => glob.trim());
+      assert.deepStrictEqual(files.filter((file) => !globs.some((glob) => path.matchesGlob(file, glob))), [], `${job}: installers left behind`);
+      assert.strictEqual(upload.with['retention-days'], 7);
+    }
+  });
 });

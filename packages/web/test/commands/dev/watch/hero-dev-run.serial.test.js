@@ -9,7 +9,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { caseTimeoutMs, waitForRebuild } = require('../../../lib/timeouts.js');
+const { caseTimeoutMs, saveUntilHeard, waitForQuiet, waitForRebuild } = require('../../../lib/timeouts.js');
 const { startDevRun } = require('../../../lib/dev-run.js');
 
 const markup = (marker) => `<canvas data-toy-hero="${marker}"></canvas>\n`;
@@ -26,12 +26,12 @@ const PAGE = [
   '',
 ].join('\n');
 
-/** The asset rebuilds the run has printed, as the recorder `waitForRebuild` reads. */
-function printedRebuilds(dev) {
-  const count = () => dev.output().split('Assets rebuilt').length - 1;
+/** How many builds the run has printed as this line, and what a timeout says of them. */
+function printedBuilds(dev, line) {
+  const count = () => dev.output().match(new RegExp(line, 'g'))?.length ?? 0;
   return {
-    state: { get started() { return count(); } },
-    describe: () => `the run printed ${count()} asset rebuild(s):\n${dev.output()}`,
+    count,
+    describe: () => `the run printed ${count()} line(s) of ${line}:\n${dev.output()}`,
   };
 }
 
@@ -42,8 +42,20 @@ describe('omega dev over a brand hero animation', () => {
       'src/_hero/toy-hero/index.html': markup('MARKUP-BEFORE'),
       'src/_hero/toy-hero/script.js': script('SCRIPT-BEFORE'),
     }, { timeout: caseTimeoutMs() });
-    const edit = (file, contents) => fs.writeFileSync(path.join(dir, 'src', '_hero', 'toy-hero', file), contents);
-    const builds = printedRebuilds(dev);
+    // Save until the run prints a build of the file, then wait until the served answer carries it
+    const edit = async ({ file, contents, line, read, pattern, message }) => {
+      const builds = printedBuilds(dev, line);
+      // A build an earlier write still causes would count as this save heard. The run names an asset
+      // build only once it has ended, so all it prints must stand still, not that one line
+      await waitForQuiet({ events: () => dev.output().length, describe: builds.describe });
+      const before = builds.count();
+      await saveUntilHeard({
+        save: () => fs.writeFileSync(path.join(dir, 'src', '_hero', 'toy-hero', file), contents),
+        heard: () => builds.count() > before,
+        message,
+      });
+      await waitForRebuild({ read, pattern, message, builds });
+    };
 
     // Each read on a connection of its own: the server drops an idle one, and a busy machine polls too slowly to keep it
     const get = async (address) => (await fetch(new URL(address, url), { headers: { connection: 'close' } })).text();
@@ -56,16 +68,12 @@ describe('omega dev over a brand hero animation', () => {
     const mainScript = () => get(tag[1]);
     assert.match(await mainScript(), /SCRIPT-BEFORE/);
 
-    // The watch is seconds old and can miss the first save, so it is repeated until a rebuild is printed
-    const editScript = () => edit('script.js', script('SCRIPT-AFTER'));
-    editScript();
-    await waitForRebuild({
-      read: mainScript, pattern: /SCRIPT-AFTER/, message: 'the main script carries the edited hero script', builds, nudge: editScript,
+    await edit({
+      file: 'script.js', contents: script('SCRIPT-AFTER'), line: 'Assets rebuilt', read: mainScript, pattern: /SCRIPT-AFTER/, message: 'the main script carries the edited hero script',
     });
-
-    edit('index.html', markup('MARKUP-AFTER'));
-    await waitForRebuild({
-      read: page, pattern: /data-toy-hero="MARKUP-AFTER"/, message: 'the page carries the edited hero markup', builds,
+    // The asset watch hears the markup too, but only Eleventy builds it into the page
+    await edit({
+      file: 'index.html', contents: markup('MARKUP-AFTER'), line: 'File changed: .*toy-hero/index\\.html', read: page, pattern: /data-toy-hero="MARKUP-AFTER"/, message: 'the page carries the edited hero markup',
     });
   });
 });

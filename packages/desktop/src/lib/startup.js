@@ -5,10 +5,13 @@
 // This lib never creates a window: it exposes the mode and the consumer's main.js decides.
 // Linux has no standard login-launch signal, so a launch there counts as a user launch.
 
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { isPlainObject } = require('@omega.js/config/merge');
 const LoggerLite = require('./logger-lite.js');
 
 const logger = new LoggerLite('startup');
+
+const opensAtLogin = onUnlessOff('startup.openAtLogin.enabled');
 
 // Valid startup modes. `tray-only` is now folded into `hidden` (they were always the
 // same idea — LSUIElement on macOS — so we collapse to a single name).
@@ -22,7 +25,8 @@ const BOOT_ENV_KEYS = ['OMEGA_ENVIRONMENT', 'OMEGA_FORCE_LOGIN_ITEM', 'ELECTRON_
 /**
  * An openAtLogin value: the object `{ enabled, mode }`, or `{}` when absent. A null
  * is "no value", so it reads as absent too.
- * @param {*} value - `config.startup.openAtLogin`, or a `setOpenAtLogin()` argument.
+ * @param {*} value - `config.startup.openAtLogin` unless it is `false` (off, which
+ *   `_openAtLogin` answers itself), or a `setOpenAtLogin()` argument.
  * @returns {object} The object itself, or `{}`.
  * @throws {TypeError} On anything else, a boolean included.
  */
@@ -127,14 +131,16 @@ const startup = {
     return VALID_MODES.includes(raw) ? raw : 'normal';
   },
 
-  // The openAtLogin block, `{}` when absent. `_loginEnabled` defaults to true (apps
-  // open at login by default); `_loginMode` defaults to 'hidden'.
+  // The openAtLogin block, `{}` when absent or `false`: a switched-off block names no
+  // mode. `_loginEnabled` defaults to true (apps open at login by default);
+  // `_loginMode` defaults to 'hidden'.
   _openAtLogin() {
-    return readOpenAtLogin(startup._omega.config.startup?.openAtLogin);
+    const value = startup._omega.config.startup?.openAtLogin;
+    return value === false ? {} : readOpenAtLogin(value);
   },
 
   _loginEnabled() {
-    return startup._openAtLogin().enabled !== false;
+    return opensAtLogin(startup._omega.config);
   },
 
   _loginMode() {

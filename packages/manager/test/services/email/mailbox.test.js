@@ -8,7 +8,7 @@
  * prompts run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs } = require('@omega.js/devkit/test');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
@@ -76,10 +76,11 @@ function subscription(planId = 'max', planName = 'Max') {
 }
 
 /** One run of the service, the operator credential naming the case's `project` (none: no credential). */
-function runService(config, { project, options = {}, vars = {}, brandRoot = BARE_ROOT } = {}) {
+function runService(config, { project, options = {}, vars = {}, brandRoot = BARE_ROOT, companyRoot = null } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot,
+    companyRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
@@ -302,6 +303,37 @@ describe('email', () => {
         filterQuery: '(to:(support@fixture-brand.test))',
         brandKnowledge: 'We ship worldwide.',
       }));
+    });
+
+    test('email: a brand with no config/replyify.md takes its filter and its facts from its company\'s', async () => {
+      const companyRoot = writeTree({
+        'config/replyify.md': '---filter---\n(to:(support@fixture-brand.test))\n---knowledge---\nCompany facts.\n',
+      }, 'omega-replyify-company-');
+      const config = brandConfig();
+      const project = await projectFor(config); // baseline-only doc: drift
+
+      const result = await runService(config, { project, companyRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(AGENT_PATH), desiredAgentDoc(config, {
+        filterQuery: '(to:(support@fixture-brand.test))',
+        brandKnowledge: 'Company facts.',
+      }));
+    });
+
+    // The brand's file names no filter, so a company's that slipped in would show there too
+    test('email: a brand\'s own config/replyify.md is used, and nothing of the company\'s is added', async () => {
+      const brandRoot = writeTree({ 'config/replyify.md': '---knowledge---\nBrand facts.\n' }, 'omega-replyify-brand-');
+      const companyRoot = writeTree({
+        'config/replyify.md': '---filter---\n(to:(company@parent.test))\n---knowledge---\nCompany facts.\n',
+      }, 'omega-replyify-company-');
+      const config = brandConfig();
+      const project = await projectFor(config);
+
+      const result = await runService(config, { project, brandRoot, companyRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(AGENT_PATH), desiredAgentDoc(config, { brandKnowledge: 'Brand facts.' }));
     });
 
     test('email: an agentId pointing at no document errors instead of creating an orphan', async () => {

@@ -170,7 +170,6 @@ await omega.initialize({
 
   // Authentication settings
   auth: {
-    enabled: true,
     config: {
       redirects: {
         authenticated: '/account',     // Redirect after login

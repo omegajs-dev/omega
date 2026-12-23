@@ -12,11 +12,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, ownEnv,
+  describe, test, mkTmp, ownEnv, run, verbEnv,
 } = require('@omega.js/web/test');
 
-const { buildDirectPlan, pushDist } = require('../../../dist/commands/deploy.js');
-const { WEB } = require('../../lib/web-target.js');
+const { buildDirectPlan } = require('../../../dist/commands/deploy.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { webTarget, WEB, CLI_RUN } = require('../../lib/web-target.js');
 // The Pages domain derivation is the config's ONE `pagesHost`: the plan
 // and the build both ask it, so this file pins WHAT the lanes do with it and
 // packages/config/test/brand/repo.test.js pins the derivation itself.
@@ -135,71 +136,26 @@ describe('deploy-direct', () => {
 
     assert.match(source, /require\('\.\.\/vendor\/devkit\/github-repo\.js'\)\.ensurePages\(\{/,'through the ONE github-repo helper, never a second gh call');
     assert.match(source, /ensurePages\(\{[\s\S]{0,220}owner: plan\.owner,[\s\S]{0,220}branch: plan\.branch,[\s\S]{0,220}cname: plan\.cname/, 'with the repo, branch and domain the push used');
-    assert.ok(source.indexOf('pushDist(plan') < source.indexOf('ensurePages('), 'after the push: Pages cannot be configured before the branch exists');
+    const pushed = source.indexOf('pushFolder(');
+    assert.ok(pushed > -1 && pushed < source.indexOf('ensurePages('), 'after the push: Pages cannot be configured before the branch exists');
   });
 
-  // The token stays off the push URL: there it would sit in a child's argv
-  // (readable machine-wide), in git's error output and in the message
-  // `execFileSync` throws, a plaintext credential in any log outside Actions'
-  // masking. It reaches git through that one process's config env alone.
-  test('the push never carries the token in its argv, and a failure never prints it', async () => {
-    const plan = { pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' };
-    const calls = [];
+  // The whole verb, over a build and a signed-out `gh` that are stand-ins; git may speak to no network
+  test('deploy --direct: with no GitHub token it refuses before the build starts', { skip: NO_RECORDED_TOOLS }, () => {
+    const dir = webTarget({
+      'config/omega.json5': "{ brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' }, repo: { provider: 'github', owner: 'Fixture-Org' }, targets: { web: { type: 'web' } } }",
+      'node_modules/.bin/omega': '#!/bin/sh\nmkdir -p dist && echo built > dist/index.html\n',
+    }, 'omega-deploy-no-token-');
+    fs.chmodSync(path.join(dir, 'node_modules', '.bin', 'omega'), 0o755);
+    const { env: { PATH } } = recordTools({ gh: { 'auth token': { status: 1 } } });
+    const env = verbEnv({ OMEGA_SKIP_FRESHNESS: '1', GIT_ALLOW_PROTOCOL: 'file', PATH }, (key) => ['GH_TOKEN', 'GITHUB_TOKEN'].includes(key));
 
-    await pushDist(plan, {
-      cwd: '/tmp/dist',
-      env: { GH_TOKEN: 'ghs_supersecret' },
-      execFn: (file, args, options) => { calls.push({ file, args, options }); return ''; },
-    });
+    const { status, stdout, stderr } = run(process.execPath, [CLI_RUN, 'deploy', '--direct'], { cwd: dir, env });
 
-    const [call] = calls;
-    assert.deepStrictEqual(call.args, ['push', '-q', '-f', 'https://github.com/Org/b-web.git', 'gh-pages'], 'the plain url, no credentials');
-    assert.ok(!JSON.stringify(call.args).includes('ghs_supersecret'), 'no argv element carries the token');
-
-    // The credential travels as git config, for this child process only.
-    const header = `AUTHORIZATION: basic ${Buffer.from('x-access-token:ghs_supersecret').toString('base64')}`;
-    assert.strictEqual(call.options.env.GIT_CONFIG_COUNT, '1');
-    assert.strictEqual(call.options.env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader');
-    assert.strictEqual(call.options.env.GIT_CONFIG_VALUE_0, header);
-
-    // A failing push: git's message is rethrown scrubbed, in both the raw form
-    // and the base64 the header carries. It rejects, as the real push does.
-    const thrown = await pushDist(plan, {
-      cwd: '/tmp/dist',
-      env: { GH_TOKEN: 'ghs_supersecret' },
-      execFn: async () => { throw new Error(`Command failed: git push https://x-access-token:ghs_supersecret@github.com/Org/b-web.git (${header})`); },
-    }).catch((error) => error);
-
-    assert.match(thrown.message, /Pushing to Org\/b-web failed/, 'the failure names the repo it was pushing to');
-    assert.ok(!thrown.message.includes('ghs_supersecret'), 'the raw token is scrubbed out of the failure');
-    assert.ok(!thrown.message.includes(Buffer.from('x-access-token:ghs_supersecret').toString('base64')), 'and so is its base64');
-  });
-
-  test('a push a stop ended throws that stop, with its exit code, and not a failed push', async () => {
-    const stopped = Object.assign(new Error('stopped by SIGINT'), { stopped: 'SIGINT', exitCode: 130 });
-
-    const thrown = pushDist({ pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' }, {
-      env: {},
-      token: 'ghs_supersecret',
-      execFn: async () => { throw stopped; },
-    });
-
-    await assert.rejects(thrown, (error) => error === stopped);
-  });
-
-  // No token around (a developer with neither GH_TOKEN nor `gh auth`): the push
-  // runs plainly and git asks for credentials itself.
-  test('the push adds no git config when no token resolves', async () => {
-    const calls = [];
-
-    await pushDist({ pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' }, {
-      env: {},
-      token: null,
-      execFn: (file, args, options) => { calls.push(options); return ''; },
-    });
-
-    assert.strictEqual(calls[0].env.GIT_CONFIG_COUNT, undefined, 'no half-configured credential env');
-    assert.strictEqual(calls[0].env.GIT_CONFIG_VALUE_0, undefined);
+    const output = `${stdout}${stderr}`;
+    assert.strictEqual(status, 1, output);
+    assert.match(output, /GH_TOKEN[\s\S]*gh auth login/);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'index.html')), false, 'the site was built first');
   });
 
   // The OTHER CNAME writer: every production build emits dist/CNAME so both

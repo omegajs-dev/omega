@@ -12,9 +12,9 @@ const { randomBytes } = require('node:crypto');
 const chalk = require('chalk').default;
 
 const { loadHook } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 const { writeEnvValue } = require('../../../lib/env-secret.js');
-const { getApexDomain } = require('../../../lib/domain-utils.js');
 const { derivePassword } = require('./password.js');
 
 const HOOK_POINT = 'account/password';

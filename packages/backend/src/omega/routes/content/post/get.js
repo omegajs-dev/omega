@@ -2,33 +2,16 @@
  * GET /content/post - Fetch blog post from GitHub
  * Public endpoint to retrieve blog post content
  */
-import { Octokit } from '@octokit/rest';
 import { parse } from 'yaml';
 import { cmsContext } from '../../../helpers/web-target.js';
-import env from '../../../libraries/env.js';
+
+// A post's file and its name: the date is optional, as it is to the website's build
+const POST_FILE = /(?:^|\/)(?:\d{4}-\d{2}-\d{2}-)?([^/]+)\.(?:md|html)$/;
 
 export default async ({ ctx, omega, data, analytics }) => {
-
-  // Check for GitHub configuration
-  if (!env.has('GH_TOKEN')) {
-    return ctx.respond('GitHub API key not configured.', { code: 500 });
-  }
-
-  // The SOURCE repo this reads from, and WHICH website inside it: the
-  // search is scoped to that target's folder, so two websites sharing one
-  // backend never answer for each other
-  let source;
-  let target;
-  try {
-    ({ source, target } = cmsContext(omega.config, data.target));
-  } catch (e) {
-    return ctx.respond(e.message, { code: e.code });
-  }
-
-  // Setup Octokit
-  const octokit = new Octokit({
-    auth: env.get('GH_TOKEN'),
-  });
+  // The brand's own repo, and WHICH website inside it: only that target's folder is
+  // listed, so two websites sharing one backend never answer for each other
+  const { octokit, source, target } = cmsContext(omega.config, data);
 
   // Check for required parameters
   if (!data.url) {
@@ -42,41 +25,50 @@ export default async ({ ctx, omega, data, analytics }) => {
     return ctx.respond('Invalid URL', { code: 400 });
   }
 
-  // Get the post
-  const filename = url.pathname.replace(/blog|\//ig, '');
-  const repoInfo = { user: source.owner, name: source.name };
+  // Every miss answers the same, whatever it missed on
   const postsPath = `${target.path}/src/_posts`;
-  const query = `title+repo:${repoInfo.user}/${repoInfo.name}+path:${postsPath}+filename:${filename}`;
+  const notFound = () => ctx.respond(`Post not found in ${postsPath}`, { code: 404 });
 
-  ctx.log('Running search', query, repoInfo);
+  // The last part of the address, as a person reads it, is the post's name
+  let slug;
+  try {
+    slug = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() || '');
+  } catch (e) {
+    // A broken escape (`%E0%A4%A`) names no file
+    return notFound();
+  }
 
-  // Search the repo for the file matching the url
-  const results = await octokit.rest.search.code({
-    q: query,
+  // Every file under the target's posts folder, on the branch the edit writes first
+  const list = await octokit.rest.git.getTree({
+    owner: source.owner,
+    repo: source.name,
+    tree_sha: `HEAD:${postsPath}`,
+    recursive: '1',
   }).catch(e => e);
 
-  ctx.log('Results', results);
-
-  // Check for errors
-  if (results instanceof Error) {
-    return ctx.respond(`Error searching for post: ${results}`, { code: 500 });
-  }
-  if (results?.data?.total_count === 0) {
-    return ctx.respond('Post not found', { code: 404 });
+  // Check for errors. A site with no post has no posts folder, so that is a miss
+  if (list instanceof Error) {
+    return list.status === 404
+      ? notFound()
+      : ctx.respond(`Error listing posts: ${list}`, { code: 500 });
   }
 
-  // Get the first result INSIDE this target: the `path:` qualifier narrows the
-  // search, it does not bind it, so the folder is what decides here
-  const firstResult = (results.data.items || []).find((item) => item.path.startsWith(`${postsPath}/`));
-  if (!firstResult) {
-    return ctx.respond(`Post not found in ${postsPath}`, { code: 404 });
+  const { tree, truncated } = list.data;
+
+  ctx.log(`Listed ${tree.length} entries in ${postsPath}`, { slug, truncated });
+
+  const file = tree.find((item) => item.type === 'blob' && POST_FILE.exec(item.path)?.[1] === slug);
+  if (!file) {
+    return truncated
+      ? ctx.respond(`Error listing posts: GitHub cut the list of ${postsPath} short, and the post is not in the part it sent`, { code: 500 })
+      : notFound();
   }
 
   // Fetch the content of the post
   const post = await octokit.rest.repos.getContent({
-    owner: repoInfo.user,
-    repo: repoInfo.name,
-    path: firstResult.path,
+    owner: source.owner,
+    repo: source.name,
+    path: `${postsPath}/${file.path}`,
   }).catch(e => e);
 
   ctx.log('Post', post);
@@ -118,6 +110,6 @@ export default async ({ ctx, omega, data, analytics }) => {
     source: parsed.post.source || null,
 
     // Derived
-    headerImageURL: `${url.origin}/assets/images/blog/post-${parsed.post.id}/${filename}.jpg`,
+    headerImageURL: `${url.origin}/assets/images/blog/post-${parsed.post.id}/${encodeURIComponent(slug)}.jpg`,
   });
 };

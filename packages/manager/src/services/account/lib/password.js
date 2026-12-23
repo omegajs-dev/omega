@@ -11,7 +11,7 @@
  */
 const { createHmac } = require('node:crypto');
 
-const { getApexDomain } = require('../../../lib/domain-utils.js');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 /**
  * Derive the password for a managed account. The static prefix guarantees the

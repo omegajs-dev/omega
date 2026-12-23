@@ -15,6 +15,7 @@ const { chosenProvider } = require('./providers.js');
 const { hasTargetOfType } = require('./targets.js');
 const { isDemoProject } = require('./demo.js');
 const { deepMerge } = require('./merge.js');
+const { rule, onUnlessOff } = require('./switches.js');
 const { windowsSigningStrategy, DEFAULT_WINDOWS_SIGNING_STRATEGY } = require('./windows-signing.js');
 
 // The one target type whose default formats owe keys
@@ -23,45 +24,12 @@ const DESKTOP = 'desktop';
 const ON_BY_DEFAULT = 'on by default until set to false';
 
 /**
- * Give a test function its readable facts.
- * @param {function(object): boolean} test - The check itself.
- * @param {object} facts - `{ text, note?, path?, switches? }`.
- * @returns {function(object): boolean} The rule.
- */
-function rule(test, { text, note = null, path = null, switches = [] }) {
-  const named = (config) => Boolean(test(config || {}));
-  return Object.assign(named, { text, note, path, switches });
-}
-
-/**
  * A config path holds a value (any truthy one).
  * @param {string} path - Dotted omega.json5 path.
  * @returns {function} The rule.
  */
 function holds(path) {
   return rule((config) => getAtPath(config, path), { text: path, path });
-}
-
-/**
- * A feature is on unless the config turns it off: absent means on, and a
- * `false` at the path or at any section above it means off (the tri-state
- * opt-out "Disable permanently" writes).
- * @param {string} path - Dotted path of the switch.
- * @returns {function} The rule.
- */
-function onUnlessOff(path) {
-  const parts = path.split('.');
-  const test = (config) => {
-    let node = config;
-    for (const part of parts) {
-      if (node === false) return false;
-      if (node == null || typeof node !== 'object') return true;
-      node = Object.hasOwn(node, part) ? node[part] : undefined;
-    }
-    return node !== false;
-  };
-
-  return rule(test, { text: `${path} is not false`, path, switches: [path] });
 }
 
 /**

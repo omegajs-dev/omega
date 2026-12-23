@@ -1,6 +1,7 @@
 /**
  * Ensure the brand's Chatsy agent has the correct settings + knowledge: the
- * shared baseline with the brand's values, then the brand's config/chatsy.md.
+ * shared baseline with the brand's values, then config/chatsy.md, the brand's
+ * own or its company's.
  *
  * Patched with a leaf mask, so Chatsy-owned fields (owner, id, metadata, other
  * settings) survive. Without a brandmark the image field isn't managed. An agent
@@ -9,19 +10,20 @@
 const { join } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
+const { levelFile } = require('@omega.js/config');
 const { getBaselineKnowledge } = require('../lib/baseline-knowledge.js');
 const { absoluteBrandImage } = require('../../../lib/brand.js');
 
 module.exports = async function ensureChat(context) {
-  const { brandConfig, brandRoot, db, agentId, options } = context;
+  const { brandConfig, brandRoot, companyRoot, db, agentId, options } = context;
   const dryRun = options?.dryRun || false;
 
   const brandName = brandConfig.brand.name;
   const websiteUrl = brandConfig.brand.url;
 
-  // Brand-specific knowledge file (plain text, appended after the baseline)
-  const knowledgePath = join(brandRoot, 'config', 'chatsy.md');
-  const brandKnowledge = (fs.existsSync(knowledgePath) ? fs.readFileSync(knowledgePath, 'utf8') : '')
+  // The knowledge file (plain text, appended after the baseline): the brand's own, else its company's
+  const knowledgeFile = levelFile(join('config', 'chatsy.md'), { brandRoot, companyRoot, env: options?.env });
+  const brandKnowledge = (knowledgeFile ? fs.readFileSync(knowledgeFile.path, 'utf8') : '')
     .trim()
     .replaceAll('{website}', websiteUrl);
 
@@ -80,7 +82,7 @@ module.exports = async function ensureChat(context) {
 
   if (!drifted) {
     console.log(`      ${chalk.green('✓')} Agent ${chalk.dim(agentId)} in sync ${chalk.dim(`(${desired.name})`)}`);
-    console.log(`        ${chalk.dim(`Knowledge: ${knowledge.length} chars (baseline + ${brandKnowledge.length} brand-specific)`)}`);
+    console.log(`        ${chalk.dim(`Knowledge: ${knowledge.length} chars (baseline + ${brandKnowledge.length} from config/chatsy.md)`)}`);
     return { state: { agentId }, output: { chat: { synced: true } } };
   }
 
@@ -92,7 +94,7 @@ module.exports = async function ensureChat(context) {
   await db.patchDoc(`agents/${agentId}`, desired, fieldPaths);
 
   console.log(`      ${chalk.green('✓')} Agent ${chalk.dim(agentId)} updated ${chalk.dim(`(${desired.name})`)}`);
-  console.log(`        ${chalk.dim(`Knowledge: ${knowledge.length} chars (baseline + ${brandKnowledge.length} brand-specific)`)}`);
+  console.log(`        ${chalk.dim(`Knowledge: ${knowledge.length} chars (baseline + ${brandKnowledge.length} from config/chatsy.md)`)}`);
 
   return { state: { agentId }, output: { chat: { updated: true } } };
 };

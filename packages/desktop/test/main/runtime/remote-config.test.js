@@ -4,6 +4,40 @@
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
+// Start remote config on one `remoteConfig` value (undefined leaves the section out), the brand's
+// site a local server, ask for a refresh, and answer each path the site was asked for.
+async function startWith(omega, remoteConfig) {
+  const http = require('node:http');
+  const asked = [];
+  const server = http.createServer((request, response) => {
+    asked.push(request.url.split('?')[0]);
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  const { config } = omega;
+  const { brand, remoteConfig: kept } = config;
+  omega.remoteConfig.shutdown();
+  try {
+    config.brand = { ...brand, url: `http://127.0.0.1:${server.address().port}` };
+    if (remoteConfig === undefined) delete config.remoteConfig;
+    else config.remoteConfig = remoteConfig;
+    omega.remoteConfig.initialize(omega);
+    const polls = omega.remoteConfig._intervalId !== null;
+    await omega.remoteConfig.refreshNow();
+    return { polls, asked: [...new Set(asked)] };
+  } finally {
+    omega.remoteConfig.shutdown();
+    server.closeAllConnections();
+    server.close();
+    omega.storage.set('remoteConfig', null);
+    config.brand = brand;
+    config.remoteConfig = kept;
+    omega.remoteConfig.initialize(omega);
+  }
+}
+
 describe('remote-config (main)', () => {
   inApp('main', ({ test, after, steps, omega }) => {
     const step = steps();
@@ -131,6 +165,14 @@ describe('remote-config (main)', () => {
       assert.strictEqual(enabled, false);
       assert.strictEqual(url, null);
       assert.strictEqual(intervalId, null);
+    });
+
+    test('remoteConfig: false turns it off: no poll, and the site is never asked', () => startWith(omega, false), (value) => {
+      assert.deepStrictEqual(value, { polls: false, asked: [] });
+    });
+
+    test('no remoteConfig section leaves it on: it polls, and asks the brand site', () => startWith(omega, undefined), (value) => {
+      assert.deepStrictEqual(value, { polls: true, asked: ['/data/resources/main.json'] });
     });
 
     test('get() returns cached data after a successful fetch', step(async () => {

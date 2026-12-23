@@ -178,9 +178,30 @@ jobs:
           APPLE_API_KEY: ''
         run: npm run release:local
 
+      # With releases off no GitHub release holds the installers, so the run itself keeps
+      # them. The switch is read through @omega.js/config's own reader, the one the build asks.
+      - name: Read the releases switch (mac and Linux)
+        id: releases
+        if: matrix.os != 'windows-latest'
+        run: |
+          RELEASES=$(node -e "const o=require('@omega.js/desktop/config');console.log(o.releasesOn(o.loadConfig(process.cwd(),'desktop').config));")
+          echo "on=$RELEASES" >> "$GITHUB_OUTPUT"
+          echo "Releases on: $RELEASES"
+      - name: Keep the installers on this run (releases off)
+        if: steps.releases.outputs.on == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ runner.os }}
+          retention-days: 7
+          path: |
+            release/*.dmg
+            release/*.deb
+            release/*.AppImage
+            release/*.snap
+
       # Windows: package (build + electron-builder package) unsigned. We do NOT publish
-      # here. Mac/linux's `npm run release:local` step already created the GH Release via
-      # electron-builder publish; windows-sign uploads signed .exe to that same release.
+      # here. With releases on, mac/linux's `npm run release:local` step already created the GH
+      # Release via electron-builder publish; windows-sign uploads signed .exe to that release.
       # shell: cmd as above. PowerShell 7's wrapping breaks long-running npm scripts.
       - if: matrix.os == 'windows-latest'
         shell: cmd
@@ -201,7 +222,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-unsigned
-          # An intermediate windows-sign consumes in this same run; the releases repo is the durable home.
+          # An intermediate windows-sign consumes in this same run; what is kept is what it signs.
           retention-days: 1
           # Capture installer + auto-updater feed + blockmap so windows-sign can re-upload them all.
           path: |
@@ -209,9 +230,9 @@ jobs:
             release/*.yml
             release/*.blockmap
 
-  # Resolve the signing strategy from config/omega.json5. We do this in a tiny job
-  # (just runs node + the vendored config loader) so downstream jobs can gate on the result.
-  # Single source of truth = the consumer's config file; workflow doesn't duplicate the value.
+  # Resolve the signing strategy and the releases switch from config/omega.json5. We do this
+  # in a tiny job (just runs node + the vendored config loader) so windows-sign can gate on
+  # them. Single source of truth = the consumer's config file; workflow doesn't duplicate it.
   windows-strategy:
     name: Resolve Windows signing strategy
     needs: [setup, build]
@@ -220,6 +241,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       strategy: ${{ steps.resolve.outputs.strategy }}
+      releases: ${{ steps.releases.outputs.on }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -233,6 +255,11 @@ jobs:
           STRATEGY=$(node -e "const o=require('@omega.js/desktop/config');console.log(o.windowsSigningStrategy(o.loadConfig(process.cwd(),'desktop').config));")
           echo "strategy=$STRATEGY" >> "$GITHUB_OUTPUT"
           echo "Resolved Windows signing strategy: $STRATEGY"
+      - id: releases
+        run: |
+          RELEASES=$(node -e "const o=require('@omega.js/desktop/config');console.log(o.releasesOn(o.loadConfig(process.cwd(),'desktop').config));")
+          echo "on=$RELEASES" >> "$GITHUB_OUTPUT"
+          echo "Releases on: $RELEASES"
 
   windows-sign:
     name: Sign Windows
@@ -278,8 +305,15 @@ jobs:
       - run: node "${{ github.workspace }}/node_modules/@omega.js/desktop/bin/omega" sign-windows --in release --out release/signed
       # Upload the SIGNED Windows assets to the release the mac/linux electron-builder
       # publish step already created in the brand's public releases repo. The asset
-      # names carry no version, so nothing is mirrored anywhere.
+      # names carry no version, so nothing is mirrored anywhere. Releases off: it ends at once.
       - run: node "${{ github.workspace }}/node_modules/@omega.js/desktop/bin/omega" finalize-release --signed-dir release/signed
+      - name: Keep the signed installers on this run (releases off)
+        if: needs.windows-strategy.outputs.releases == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ runner.os }}
+          retention-days: 7
+          path: release/signed/*.exe
 
   finalize:
     name: Finalize release
@@ -306,4 +340,5 @@ jobs:
       - if: needs.setup.outputs.mac == 'true' && needs.setup.outputs.linux == 'true' && needs.setup.outputs.windows == 'true'
         run: node "${{ github.workspace }}/node_modules/@omega.js/desktop/bin/omega" finalize-release --publish
       - if: needs.setup.outputs.mac != 'true' || needs.setup.outputs.linux != 'true' || needs.setup.outputs.windows != 'true'
-        run: echo "Partial-platform run (mac=${{ needs.setup.outputs.mac }} linux=${{ needs.setup.outputs.linux }} windows=${{ needs.setup.outputs.windows }}), leaving release as draft. Run with --platforms all to publish."
+        run: |
+          echo "Partial-platform run (mac=${{ needs.setup.outputs.mac }} linux=${{ needs.setup.outputs.linux }} windows=${{ needs.setup.outputs.windows }}): nothing is published. With releases on, --platforms all publishes."

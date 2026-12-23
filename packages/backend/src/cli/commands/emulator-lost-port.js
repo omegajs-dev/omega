@@ -1,11 +1,16 @@
 /**
- * A port another stack took between the allocator's probe and firebase-tools'
+ * A port another program took between the allocator's probe and firebase-tools'
  * bind: read out of the child's output and its logs, tagged on the boot's error so the
  * boot retries once off it (bootPastLostPort), and reported when the retry meets the same wall.
  * A boot that died of a java emulator's other fault says what that emulator logged.
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
+
+// Hosting's own line, `✔  hosting[<site>]: Local server: http://127.0.0.1:5002` (`+` on Windows).
+// What an app logs is printed behind a `>`. The space at its end proves the number whole.
+const HOSTING_LINE = /^(?:[✔+] {2})?hosting(?:\[[^\]]*\])?: Local server: \S+:(\d+)\s/m;
 
 // The emulators firebase-tools runs as java programs, each writing to a log of its own.
 const JAVA_EMULATORS = ['firestore', 'database', 'pubsub'];
@@ -19,7 +24,7 @@ const CAUSE_LINES_SHOWN = 4;
  * The allocated port firebase-tools just failed to bind, or null: matched against
  * this run's own allocation, since each layer words the failure its own way
  * (`127.0.0.1:9099`, `:::9099`, `Port 9099 is not open`). A java emulator's own
- * failed bind names no port at all; crashReader reads that one out of its log.
+ * failed bind names no port at all; unboundJarPort reads that one out of its log.
  * @param {string} text - A chunk of the child's output.
  * @param {number[]} ports - This attempt's allocated ports.
  * @returns {number|null}
@@ -40,6 +45,27 @@ function addressInUsePort(text, ports) {
   }
 
   return null;
+}
+
+/**
+ * Watch one start of firebase-tools for a hosting port it lost: hosting moves to the next free port with no
+ * warning, and only the line it prints once it listens names that one. A later line is a second site's.
+ * @param {number} port - The port hosting was given.
+ * @returns {function(string): number|null} Handed each chunk of one stream: `port` once hosting listens on another one, else null.
+ */
+function hostingPortReader(port) {
+  let served = null;
+  // A chunk can end inside a line, which is read again with the next one
+  let unfinished = '';
+
+  return (text) => {
+    if (served === null) {
+      const read = unfinished + text;
+      served = HOSTING_LINE.exec(stripVTControlCharacters(read))?.[1] ?? null;
+      unfinished = read.slice(read.lastIndexOf('\n') + 1);
+    }
+    return served === null || Number(served) === port ? null : port;
+  };
 }
 
 /**
@@ -81,6 +107,22 @@ function javaFaults(projectDir) {
 }
 
 /**
+ * Watch one boot for a java emulator that could not bind its port. The Pub/Sub one lives on, and firebase-tools
+ * goes on with whatever answers there: the `BindException` in its log is the one trace.
+ * @param {string} projectDir - Where firebase-tools writes the logs.
+ * @param {object} ports - This attempt's resolved name to port map.
+ * @returns {function(): number|null} The port of the emulator that logged one since this call, null for none.
+ */
+function unboundJarPort(projectDir, ports) {
+  const readFaults = javaFaults(projectDir);
+
+  return () => {
+    const unbound = readFaults().find(({ causes }) => causes.some((line) => line.includes('BindException')));
+    return ports[unbound?.name] ?? null;
+  };
+}
+
+/**
  * Watch one boot for why its firebase died ahead of ready: of a port it lost, which tags the boot's error, or of
  * a fault in a java emulator, whose own words join the message. firebase-tools says neither on its output.
  * @param {string} projectDir - Where firebase-tools writes its logs.
@@ -90,15 +132,15 @@ function javaFaults(projectDir) {
 function crashReader(projectDir, ports) {
   const lostInCrash = portLostInCrash(projectDir);
   const readFaults = javaFaults(projectDir);
+  const readUnbound = unboundJarPort(projectDir, ports);
 
   return (error, held) => {
     // No exit code is a boot that outwaited its limit, and from 128 up a signal ended it.
     if (!(error.exitCode > 0 && error.exitCode < 128)) return error;
 
     const faults = readFaults();
-    const unbound = faults.find(({ causes }) => causes.some((line) => line.includes('BindException')));
     // A port a stranger holds now is the one it lost only when no java emulator says what it died of.
-    const lost = lostInCrash() ?? (faults.length > 0 ? ports[unbound?.name] : held[0]);
+    const lost = lostInCrash() ?? (faults.length > 0 ? readUnbound() : held[0]);
     if (lost) return tagLostPort(error, ports, lost);
 
     error.message = [error.message, ...faults.flatMap(({ name, causes }) => [`The ${name} emulator logged:`, ...causes.slice(-CAUSE_LINES_SHOWN)])].join('\n  ');
@@ -190,4 +232,4 @@ async function bootPastLostPort(boot, { stopped, log, holdersOf }) {
   }
 }
 
-module.exports = { addressInUsePort, crashReader, formatAddressInUseFailure, tagLostPort, bootPastLostPort };
+module.exports = { addressInUsePort, hostingPortReader, unboundJarPort, crashReader, formatAddressInUseFailure, tagLostPort, bootPastLostPort };

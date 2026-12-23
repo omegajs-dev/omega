@@ -7,7 +7,8 @@
  * store, so the operator consents ONCE. The store records the scopes it was
  * granted, and a cached token missing one re-consents instead of 403ing forever.
  *
- * Tokens cache to the brand's gitignored .omega/auth/ directory.
+ * The store is one gitignored file on the ONE cascade: the brand's own, else its
+ * company's, and a new one goes to the company, so every brand of it is signed in.
  */
 const { createServer } = require('node:http');
 const { emitKeypressEvents } = require('node:readline');
@@ -15,7 +16,8 @@ const { dirname, join } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const { writeJson } = require('@omega.js/devkit/write-json');
+const { levelTree } = require('@omega.js/config');
+const { replaceJson } = require('@omega.js/devkit/write-json');
 const { isInteractive, getPromptStreams, openOrPrint } = require('@omega.js/devkit/prompt');
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -54,9 +56,21 @@ const AUTH_REPRINT_MS = 60000;
 // One that SUCCEEDS drops out, so a token gone bad can re-consent.
 const authSessions = new WeakMap();
 
-/** The ONE brand-local token store every Google service shares. */
-function googleTokenStorePath(brandRoot) {
-  return join(brandRoot, '.omega', 'auth', 'google-tokens.json');
+// The token store's folder at each level, and the file in it
+const AUTH_DIR = join('.omega', 'auth');
+const TOKENS_FILE = 'google-tokens.json';
+
+/**
+ * The ONE token store every Google service shares, read and written at one path.
+ *
+ * @param {Object} roots
+ * @param {string} roots.brandRoot - Brand monorepo root
+ * @param {string|null} [roots.companyRoot] - The company tree, as levelTree takes it
+ * @returns {string} The brand's own sign-in when it has one, else the company's place,
+ *   else the brand's
+ */
+function googleTokenStorePath({ brandRoot, companyRoot }) {
+  return levelTree(AUTH_DIR, { brandRoot, companyRoot }).path(TOKENS_FILE);
 }
 
 /**
@@ -93,6 +107,8 @@ class GoogleOAuth2Client {
     this.clientSecret = options.clientSecret;
     this.scopes = options.scopes || [];
     this.tokenStorePath = options.tokenStorePath || null;
+    // Read by the refresh-failure line alone: which store is used is the path's answer
+    this.companyRoot = options.companyRoot || null;
     // Not enumerable: a client that is itself printed must show no env value
     Object.defineProperty(this, 'env', { value: options.env || process.env });
 
@@ -125,10 +141,9 @@ class GoogleOAuth2Client {
     // MERGE over the existing store: refresh-path saves carry only the token
     // triple and must not drop sidecar fields (account_email).
     const existing = this.loadStoredTokens() || {};
-    writeJson(this.tokenStorePath, { ...existing, ...tokens, scopes: this.scopes }, { mode: 0o600 });
-    // mode on mkdir/write only applies at creation, so tighten pre-existing paths too
+    replaceJson(this.tokenStorePath, { ...existing, ...tokens, scopes: this.scopes }, { mode: 0o600 });
+    // mkdir's mode only applies at creation, so tighten a pre-existing folder too
     fs.chmodSync(dirname(this.tokenStorePath), 0o700);
-    fs.chmodSync(this.tokenStorePath, 0o600);
   }
 
   /**
@@ -183,22 +198,46 @@ class GoogleOAuth2Client {
       return this.accessToken;
     }
 
+    let refreshFailure = null;
     if (this.refreshToken) {
       try {
         return await this.refreshAccessToken();
       } catch {
-        console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow('Token refresh failed, need to re-authenticate')}`);
+        refreshFailure = this._describeRefreshFailure();
+        console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(refreshFailure)}`);
       }
     }
 
-    return await this.authorizeOnce();
+    return await this.authorizeOnce(refreshFailure);
+  }
+
+  /**
+   * The line for a sign-in that would not refresh: the file it is in, and the way
+   * back to the company's sign-in when a brand's own copy hides one.
+   *
+   * @returns {string} Paths only, never a token
+   */
+  _describeRefreshFailure() {
+    const failure = 'Token refresh failed, need to re-authenticate';
+    if (!this.tokenStorePath) {
+      return failure;
+    }
+
+    const company = levelTree(AUTH_DIR, { companyRoot: this.companyRoot }).find(TOKENS_FILE);
+    const wayBack = company && company.path !== this.tokenStorePath
+      ? `. It is the brand's own copy: unless this brand has a GOOGLE_CLIENT_ID of its own, delete it and rerun to use the company's (${company.path})`
+      : '';
+
+    return `${failure} (sign-in file: ${this.tokenStorePath})${wayBack}`;
   }
 
   /**
    * Join this run's consent session for these credentials, or open it.
    * One session per run: see the authSessions comment above.
+   *
+   * @param {string|null} [refreshFailure] - Why a stored sign-in could not serve, for the headless error
    */
-  authorizeOnce() {
+  authorizeOnce(refreshFailure = null) {
     if (!authSessions.has(this.env)) authSessions.set(this.env, new Map());
     const sessions = authSessions.get(this.env);
     const key = [this.clientId, this.tokenStorePath, this.scopes.join(' ')].join('|');
@@ -208,7 +247,7 @@ class GoogleOAuth2Client {
       return open;
     }
 
-    const session = this.performOAuth2Flow();
+    const session = this.performOAuth2Flow(refreshFailure);
     sessions.set(key, session);
     // Release the slot on success only; the caller's own await owns the
     // rejection, so the catch here just keeps this branch from surfacing one.
@@ -252,14 +291,16 @@ class GoogleOAuth2Client {
   /**
    * Perform the full OAuth2 authorization flow: print the auth URL, receive
    * the callback on a temporary localhost server, exchange the code.
+   *
+   * @param {string|null} [refreshFailure] - Appended to the headless error
    */
-  async performOAuth2Flow() {
+  async performOAuth2Flow(refreshFailure = null) {
     // Headless runs (pipeline, cron, background shells) must never open a
     // consent flow or camp on the 5-minute callback wait — fail fast with
     // the seeding instruction instead. stdout-TTY still counts as "a human
     // is watching", but OMEGA_NON_INTERACTIVE=1 beats everything.
     if (this.env.OMEGA_NON_INTERACTIVE === '1' || (!isInteractive({ env: this.env }) && !process.stdout.isTTY)) {
-      throw errorWithCode(`Google consent required (scopes: ${this.scopes.join(', ')}): run the service once interactively to grant it; headless runs work from the cached token after that`, CONSENT_REQUIRED);
+      throw errorWithCode(`Google consent required (scopes: ${this.scopes.join(', ')}): run the service once interactively to grant it; headless runs work from the cached token after that${refreshFailure ? `. ${refreshFailure}` : ''}`, CONSENT_REQUIRED);
     }
 
     // The Enter-gate keypress listener must tear down however the flow
@@ -484,7 +525,7 @@ class GoogleOAuth2Client {
         const email = await this.getAccountEmail();
         const project = url.match(/\/projects\/([a-zA-Z0-9-]+)/)?.[1];
         message += `\n      → acting Google identity: ${email || 'unknown'}${this.tokenStorePath ? ` (token store: ${this.tokenStorePath})` : ''}`;
-        message += `\n      → grant it access${project ? ` (a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner)` : ''}, or delete the token store and rerun interactively to consent as an owning account`;
+        message += `\n      → grant it access${project ? ` (a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner)` : ''}, or delete the token store and rerun interactively to consent as an owning account, for every brand that uses that file`;
       }
       const error = new Error(message);
       error.details = data.error?.details || null;

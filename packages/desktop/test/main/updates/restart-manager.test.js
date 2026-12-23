@@ -81,8 +81,36 @@ function writeRuntime(root, port, overrides) {
   return runtime;
 }
 
+// Start the lib as a packaged app does on one `restartManager` value (undefined leaves the
+// section out), and answer what it set going. Stood in for: the environment's word, since under
+// testing it always bails. The root is a scratch folder and the first register never comes due.
+async function startPackaged(omega, root, restartManager) {
+  const { config, isTesting, isProduction, restartManager: rm } = omega;
+  const kept = config.restartManager;
+  rm.shutdown();
+  process.env.OMEGA_RM_ROOT = root;
+  omega.isTesting = () => false;
+  omega.isProduction = () => true;
+  try {
+    if (restartManager === undefined) delete config.restartManager;
+    else config.restartManager = restartManager;
+    rm.initialize(omega);
+    // The register is scheduled once the app is ready, a turn after initialize returns.
+    await require('electron').app.whenReady();
+    const { bailed, bailReason } = rm.getStatus();
+    return { scheduled: rm._registerTimer !== null, quitWired: rm._quitWired, bailed, bailReason };
+  } finally {
+    rm.shutdown();
+    delete process.env.OMEGA_RM_ROOT;
+    omega.isTesting = isTesting;
+    omega.isProduction = isProduction;
+    config.restartManager = kept;
+    rm.initialize(omega);
+  }
+}
+
 describe('restart-manager (main)', () => {
-  inApp('main', ({ test, after, steps, waitFor, omega }) => {
+  inApp('main', ({ test, after, steps, waitFor, omega, scratchDir }) => {
     const step = steps();
     // The protocol-v1 server the round-trip cases share.
     let contract;
@@ -146,6 +174,14 @@ describe('restart-manager (main)', () => {
     }), ({ enabled, registerTimer }) => {
       assert.strictEqual(enabled, false);
       assert.strictEqual(registerTimer, null);
+    });
+
+    test('restartManager: false turns it off in a packaged app: no register, no quit hook', () => startPackaged(omega, scratchDir(), false), (value) => {
+      assert.deepStrictEqual(value, { scheduled: false, quitWired: false, bailed: true, bailReason: 'disabled' });
+    });
+
+    test('no restartManager section leaves it on in a packaged app: a register is scheduled', () => startPackaged(omega, scratchDir(), undefined), (value) => {
+      assert.deepStrictEqual(value, { scheduled: true, quitWired: true, bailed: false, bailReason: null });
     });
 
     test('brand.id === "restart-manager" bail (RM does not manage itself)', step(() => {

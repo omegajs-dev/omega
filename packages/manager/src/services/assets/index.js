@@ -38,7 +38,8 @@ module.exports.run = createServiceRunner({
         try {
           const auth = await resolveLogoAuth({
             brandConfig: context.brandConfig,
-            brandRoot: context.brandRoot,
+            brandRoot,
+            companyRoot,
             log: (line) => console.log(`    ${line}`),
             env,
           });
@@ -57,7 +58,7 @@ module.exports.run = createServiceRunner({
 
       brandmark = findBrandmark();
       if (!brandmark) {
-        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo or its company tree (add the brand's logo source, set MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN in the brand .env for AI generation, or make one at ${MRLOGO_URL})` };
+        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo or its company tree (add the brand's logo source, set MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN in the .env for AI generation, or make one at ${MRLOGO_URL})` };
       }
     }
 

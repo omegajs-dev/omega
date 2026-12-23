@@ -15,6 +15,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { refusal } = require('@omega.js/devkit/scaffold-guard');
 const { findBrandRoot } = require('./load.js');
 // The env-var name and the port check are browser-safe, so they live beside
 // the missing-fact error the browser chain also reads.
@@ -38,6 +39,9 @@ const CLASSIC_PORTS = {
   livereload: 35729,
   cdp: 9222,
 };
+
+// firebase-tools keeps hosting off this port, free or not, and serves it on the next one
+const NO_HOSTING_PORT = 5001;
 
 const PORTS_FILE = 'ports.json';
 
@@ -119,25 +123,50 @@ async function isPortFree(port) {
 }
 
 /**
+ * The error of a port another program took while a local server started on it:
+ * whoever gave the port out ends with this instead of going on with it.
+ * @param {number} port - The lost port.
+ * @param {string} name - What it was for: `website`, `https` or `hosting`.
+ * @returns {Error} A refusal, printed as its message alone, with the port as `lostPort`.
+ */
+function lostPortError(port, name) {
+  return Object.assign(
+    refusal(`Port ${port} (${name}) was taken while the server started, so nothing here answers on it. Run the command again.`),
+    { lostPort: port },
+  );
+}
+
+/**
+ * The refusal of a pinned NO_HOSTING_PORT that firebase would serve hosting on.
+ * @param {string} pinnedVia - Where the pin was made: `--port`, or `config ports.<name>`.
+ * @returns {Error}
+ */
+function noHostingPortError(pinnedVia) {
+  return new Error(`Port ${NO_HOSTING_PORT} (pinned via ${pinnedVia}) is one firebase never serves hosting on: pick another`);
+}
+
+/**
  * Resolve a port map: each wanted port keeps its value when free, bumps +1 until free
  * when taken.
- *
  * @param {object} options
  * @param {object} options.wanted - Name → desired port.
  * @param {object} [options.pins] - Name → port from config `ports`, used verbatim.
  * @param {Set<number>} [options.claimed] - Ports already claimed in this process run,
  *   shared across resolvePorts calls so two names never land on one number.
+ * @param {string[]} [options.hosting] - The names firebase serves hosting on, kept off NO_HOSTING_PORT.
  * @returns {Promise<{ ports: object, bumped: string[] }>} Map + the names that moved.
- * @throws {Error} When a pinned port is busy.
+ * @throws {Error} When a pinned port is busy, or one firebase never serves hosting on.
  */
-async function resolvePorts({ wanted, pins = {}, claimed = new Set() }) {
+async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = ['hosting'] }) {
   const ports = {};
   const bumped = [];
 
   for (const [name, wantedPort] of Object.entries(wanted)) {
     const pin = pins[name];
+    const neverServed = (port) => port === NO_HOSTING_PORT && hosting.includes(name);
 
     if (typeof pin === 'number') {
+      if (neverServed(pin)) throw noHostingPortError(`config ports.${name}`);
       if (claimed.has(pin) || !(await isPortFree(pin))) {
         throw new Error(`Port ${pin} (pinned via config ports.${name}) is already in use — free it or change the pin`);
       }
@@ -147,7 +176,7 @@ async function resolvePorts({ wanted, pins = {}, claimed = new Set() }) {
     }
 
     let candidate = wantedPort;
-    while (claimed.has(candidate) || !(await isPortFree(candidate))) {
+    while (neverServed(candidate) || claimed.has(candidate) || !(await isPortFree(candidate))) {
       candidate += 1;
     }
 
@@ -355,6 +384,9 @@ module.exports = {
   CLASSIC_DEV_ORIGIN,
   FAMILY_UNAVAILABLE,
   isPortFree,
+  lostPortError,
+  NO_HOSTING_PORT,
+  noHostingPortError,
   resolvePorts,
   writePortsFile,
   readPortsFile,

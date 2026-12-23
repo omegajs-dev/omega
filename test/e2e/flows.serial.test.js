@@ -8,7 +8,7 @@
  * OMEGA_WEBSITE_PORT. Only the /signin persona comes through the roster; every
  * other persona is a seeded fixture named by personaEmail. Every case runs
  * whatever the one before it did, and a failed case screenshots its page.
- * A CI run, OMEGA_SKIP_E2E=1 (e2eSkipReason) or no puppeteer Chrome skips it.
+ * A CI run, OMEGA_SKIP_E2E=1 (e2eSkipReason) or no Chrome (chromeMissing) skips it.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after, applyEnv, ownEnv, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
@@ -19,7 +19,8 @@ const { createRequire } = require('module');
 const { CLASSIC_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@omega.js/config');
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('@omega.js/devkit/test/port-hold');
-const { launchBrowser, closeChrome, resolvePuppeteer } = require('@omega.js/devkit/test/browser');
+const { resolvePuppeteer } = require('@omega.js/devkit/chrome');
+const { launchBrowser, closeChrome, chromeMissing } = require('@omega.js/devkit/test/browser');
 const { requestTrap, pageRequest, SENTRY_INGEST_HOST } = require('@omega.js/devkit/test/request-trap');
 const { DEV_READY_MARKER, DEV_READY_TIMEOUT, e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 const {
@@ -482,19 +483,12 @@ async function openArea(state, label) {
 }
 
 /**
- * Why the suite does not run here, or false. Puppeteer resolves from the monorepo
- * root, the same walk a brand's suite makes to its own root: no browser is a SKIP.
+ * Why the suite does not run here, or false. Puppeteer and its Chrome resolve from the
+ * monorepo root, the same walk a brand's suite makes to its own root: no browser is a SKIP.
  * @returns {string|false} the skip reason, or false
  */
 function skipReason() {
-  const e2e = e2eSkipReason(process.env);
-  if (e2e) return e2e;
-  try {
-    resolvePuppeteer(ROOT);
-    return false;
-  } catch (error) {
-    return error.message;
-  }
+  return e2eSkipReason(process.env) || chromeMissing(ROOT);
 }
 
 /** The suite's `before`: the shared run's config, personas and env, before any case boots the stack. */

@@ -10,7 +10,9 @@
 const JSON5 = require('json5');
 const { isTesting } = require('@omega.js/config/environment');
 const { isPlainObject } = require('@omega.js/config/merge');
+const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
+const { parseToolArguments, unreadableArguments } = require('../tool-arguments.js');
 
 // The test provider bills nothing — counts are simulated, prices stay zero
 const MODEL_CONFIG = { input: 0, output: 0 };
@@ -19,6 +21,9 @@ const MODEL_CONFIG = { input: 0, output: 0 };
 // END with a JSON `]` (e.g. [[tools:[...]]]); `]]` strictly INSIDE a value is
 // still unsupported
 const DIRECTIVE_REGEX = /\[\[(tool|tools|reply|delay|error)(?::([\s\S]*?))?\]\](?!\])/g;
+
+// A tool's name where a call of a [[tools:[...]]] list opens with it
+const TOOL_NAME_REGEX = /(?:^|[[,])\s*\{\s*["']?name["']?\s*:\s*["']([\w-]+)["']/g;
 
 function TestProvider(ctx, key) {
   const self = this;
@@ -76,7 +81,7 @@ TestProvider.prototype.request = async function (options) {
     const toolCalls = step.calls.map((call, i) => ({
       id: `call_test_${stepIndex}_${i}`,
       name: call.name,
-      arguments: call.arguments || {},
+      arguments: call.arguments,
     }));
 
     const tokens = buildTokens(inputCount, 10 * toolCalls.length, MODEL_CONFIG);
@@ -110,18 +115,8 @@ TestProvider.prototype.request = async function (options) {
 
   addTokens(self.tokens, tokens);
 
-  let parsed = text;
-
-  if (options.response === 'json') {
-    try {
-      parsed = JSON5.parse(text);
-    } catch (e) {
-      // Loose by design — a scripted plain-text reply stays a string
-    }
-  }
-
   return {
-    content: parsed,
+    content: options.response === 'json' ? parseJsonReply(text, 'test') : text,
     output: [{ type: 'text', text }],
     tokens: tokens,
     raw: { provider: 'test', step: stepIndex },
@@ -180,19 +175,40 @@ function buildStep(type, value) {
   }
 
   if (type === 'tools') {
-    return { type: 'tools', calls: JSON5.parse(value) };
+    return { type: 'tools', calls: readCalls(value || '') };
   }
 
   // tool:name {json}
   const trimmed = (value || '').trim();
   const spaceIdx = trimmed.search(/\s/);
   const name = spaceIdx < 0 ? trimmed : trimmed.slice(0, spaceIdx);
-  const argsRaw = spaceIdx < 0 ? '' : trimmed.slice(spaceIdx).trim();
+  const argsRaw = spaceIdx < 0 ? '' : trimmed.slice(spaceIdx);
 
   return {
     type: 'tools',
-    calls: [{ name, arguments: argsRaw ? JSON5.parse(argsRaw) : {} }],
+    calls: [{ name, arguments: parseToolArguments(argsRaw, 'test', name) }],
   };
+}
+
+/**
+ * The calls of a `[[tools:[...]]]` list, each one's arguments read as `[[tool:name {json}]]`
+ * reads them. A list that cannot be read is an error naming the tools written in it.
+ */
+function readCalls(value) {
+  const tools = [...value.matchAll(TOOL_NAME_REGEX)].map((match) => match[1]).join(', ') || 'tools';
+  let calls;
+
+  try {
+    calls = JSON5.parse(value);
+  } catch (e) {
+    throw unreadableArguments('test', tools, e.message);
+  }
+
+  if (!Array.isArray(calls) || !calls.every((call) => call?.name)) {
+    throw unreadableArguments('test', tools, 'the directive is not a list of { name, arguments }');
+  }
+
+  return calls.map((call) => ({ name: call.name, arguments: parseToolArguments(call.arguments, 'test', call.name) }));
 }
 
 function assertAllowedEnvironment(omega, { env = process.env } = {}) {

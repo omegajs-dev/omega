@@ -207,6 +207,21 @@ describe('ports', () => {
     }
   });
 
+  test('resolvePorts: a name firebase serves hosting on passes over 5001, and a pin on it is refused before any probe', async (t) => {
+    // A look at the real probe, whose first bind is a net server's.
+    const { mock: binds } = t.mock.method(net.Server.prototype, 'listen');
+
+    await assert.rejects(resolvePorts({ wanted: { a: 42880 }, pins: { a: 5001 }, hosting: ['a'] }), {
+      message: 'Port 5001 (pinned via config ports.a) is one firebase never serves hosting on: pick another',
+    });
+    assert.strictEqual(binds.callCount(), 0, 'the refusal probed no port');
+
+    const { ports, bumped } = await resolvePorts({ wanted: { a: 5001 }, hosting: ['a'] });
+    assert.ok(ports.a > 5001, `${ports.a} should be past 5001`);
+    assert.deepStrictEqual(bumped, ['a']);
+    assert.ok(binds.callCount() > 0, 'a probe is seen when there is one');
+  });
+
   // ---- ports file
   test('ports file: write → read round-trips; clear removes', () => {
     const dir = mkTmp('ports-test-');

@@ -46,6 +46,7 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
   Pages is the pre-#883 shape, and the walk names the by-hand steps and carries a warned
   status until they are done. It never deletes Pages on its own, because a custom domain can
   be on only one repo at a time and the order is the owner's call.
+  - The description is kept, not only set at the start: one on GitHub that differs is replaced with `brand.description`, one typed there by hand included. With no `brand.description` it is left alone. The website repo below keeps its own the same way.
 - **`website`** (the website role), once per web target with `hosting.provider: 'github'`:
   `<brand.id>-<target name>` exists with the target's url as its homepage and
   `<brand.name> website (<target name>)` as its description, then Pages is pointed at the

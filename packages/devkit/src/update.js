@@ -1,8 +1,8 @@
 /**
  * `omega update` core: the ONE dependency-freshness implementation behind every
  * framework's update verb (docs/shared/updates.md). A release younger than --min-age
- * days is QUARANTINED: a brand-new publish may be a compromised one. Majors need the
- * explicit --major opt-in.
+ * days is QUARANTINED: a brand-new publish may be a compromised one. A breaking release
+ * needs the explicit --major opt-in.
  *
  * `file:`/`link:`/git specs have no registry story: skipped with a note, never
  * updated. The registry read is the one npm is set to (npm-registry.js).
@@ -18,8 +18,13 @@ const DEFAULT_MIN_AGE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The packages the age quarantine never holds: an exact name or a `<scope>/*`.
-// The family is the brand's own lockstep framework, so it moves the day it ships.
-const QUARANTINE_EXEMPT = ['@omega.js/*'];
+// The family is the brand's own lockstep framework, and workkit-core is the test
+// runner it depends on, made in the same house, so both move the day they ship.
+const QUARANTINE_EXEMPT = ['@omega.js/*', 'workkit-core'];
+
+// What makes npm write a spec back in the shape it had; with neither it writes `^<version>`
+const SAVE_TILDE = ' --save-prefix="~"';
+const SAVE_EXACT = ' --save-exact';
 
 // Specs with no registry story: local links, git, tarball URLs, and the
 // bare `owner/repo` GitHub shorthand (never a valid version range).
@@ -63,18 +68,53 @@ function compareVersions(a, b) {
 }
 
 /**
+ * Whether a version is a release: a prerelease, or a string that is no version, is not.
+ * @param {string} version
+ * @returns {boolean}
+ */
+function isStable(version) {
+  return parseVersion(version)?.prerelease === null;
+}
+
+/**
+ * Whether a package is one of the family, which ships together at one version.
+ * @param {string} [name] - package name
+ * @returns {boolean}
+ */
+function isFamily(name = '') {
+  return name.startsWith('@omega.js/');
+}
+
+/**
+ * The one breaking rule: the first number that is not 0 moved, so a 0.x minor and a
+ * 0.0.x patch break. The family breaks on a new first number alone, since `omega update`
+ * is its only mover and would hold every one of its 0.x releases.
+ * @param {string} from - a version
+ * @param {string} to - a version
+ * @param {string} [name] - package name, left out for npm's own reading of a caret
+ * @returns {boolean}
+ */
+function isBreaking(from, to, name) {
+  const a = parseVersion(from);
+  const b = parseVersion(to);
+  if (a.major !== b.major) return true;
+  if (a.major !== 0 || isFamily(name)) return false;
+  return a.minor !== b.minor || (a.minor === 0 && a.patch !== b.patch);
+}
+
+/**
  * Classify the jump between two versions.
  * @param {string} from
  * @param {string} to
+ * @param {string} [name] - package name, as isBreaking takes it
  * @returns {'major'|'minor'|'patch'|null} null when equal/unparseable
  */
-function classifyBump(from, to) {
+function classifyBump(from, to, name) {
   const a = parseVersion(from);
   const b = parseVersion(to);
   if (!a || !b || compareVersions(from, to) === 0) return null;
-  if (a.major !== b.major) return 'major';
-  if (a.minor !== b.minor) return 'minor';
-  return 'patch';
+  if (isBreaking(from, to, name)) return 'major';
+  return a.minor !== b.minor ? 'minor' : 'patch';
 }
 
 /**
@@ -110,10 +150,7 @@ function cleanSpec(spec) {
  */
 function resolveWanted(spec, versions) {
   const value = String(spec || '').trim();
-  const stable = versions.filter((v) => {
-    const parsed = parseVersion(v);
-    return parsed && !parsed.prerelease;
-  }).sort(compareVersions);
+  const stable = versions.filter(isStable).sort(compareVersions);
   const max = (list) => (list.length > 0 ? list[list.length - 1] : null);
 
   if (value === '*' || value === '' || value === 'latest') return max(stable);
@@ -124,14 +161,8 @@ function resolveWanted(spec, versions) {
     const atLeast = stable.filter((v) => compareVersions(v, base) >= 0);
 
     if (value.startsWith('^')) {
-      // Caret: same major; 0.x pins the minor; 0.0.x pins the patch
-      return max(atLeast.filter((v) => {
-        const candidate = parseVersion(v);
-        if (candidate.major !== parsed.major) return false;
-        if (parsed.major === 0 && candidate.minor !== parsed.minor) return false;
-        if (parsed.major === 0 && parsed.minor === 0 && candidate.patch !== parsed.patch) return false;
-        return true;
-      }));
+      // No name: npm reads a family caret as it reads any other
+      return max(atLeast.filter((v) => !isBreaking(base, v)));
     }
     if (value.startsWith('~')) {
       return max(atLeast.filter((v) => {
@@ -160,30 +191,6 @@ function resolveWanted(spec, versions) {
   }
 
   return null;
-}
-
-/**
- * Highest stable version within a bump tier of `current` — npu's
- * patch/minor/latest targets.
- * @param {string[]} versions
- * @param {string} current
- * @param {'patch'|'minor'|'latest'} tier
- * @returns {string|null}
- */
-function highestWithin(versions, current, tier) {
-  const parsed = parseVersion(current);
-  if (!parsed) return null;
-
-  const candidates = versions.filter((v) => {
-    const candidate = parseVersion(v);
-    if (!candidate || candidate.prerelease) return false;
-    if (compareVersions(v, current) < 0) return false;
-    if (tier === 'patch') return candidate.major === parsed.major && candidate.minor === parsed.minor;
-    if (tier === 'minor') return candidate.major === parsed.major;
-    return true;
-  }).sort(compareVersions);
-
-  return candidates.length > 0 ? candidates[candidates.length - 1] : null;
 }
 
 /**
@@ -217,6 +224,32 @@ function isHeld({ name, ageDays, minAge }) {
  */
 function ageInDays(publishedAt) {
   return publishedAt ? Math.floor((Date.now() - new Date(publishedAt).getTime()) / DAY_MS) : null;
+}
+
+/**
+ * The one pick: the newest version the run may take, or, when that one is held, the highest
+ * below it that is not and that moves the installed copy. A bare run may take every release
+ * short of a breaking one, a --major run every one up to the registry's `latest` tag.
+ * @param {object} row - a buildUpdateReport row
+ * @param {object} [options]
+ * @param {boolean} [options.major] - allow breaking jumps
+ * @param {number} [options.minAge] - quarantine threshold in days (0 disables)
+ * @returns {{ to: string|null, held: string|null }} the version to install, and the newer one held
+ */
+function pickTarget(row, { major, minAge = DEFAULT_MIN_AGE_DAYS } = {}) {
+  const inRange = row.versions.filter((version) => {
+    // 0 for a version nothing can compare, so what is left parses
+    if (compareVersions(version, row.current) <= 0) return false;
+    if (major) return version === row.latest || (isStable(version) && compareVersions(version, row.latest) < 0);
+    return isStable(version) && !isBreaking(row.current, version, row.name);
+  }).sort(compareVersions);
+
+  const young = (version) => isHeld({ name: row.name, ageDays: ageInDays(row.time?.[version]), minAge });
+  const newest = inRange.at(-1) ?? null;
+  if (newest === null || newest === row.installed || !young(newest)) return { to: newest, held: null };
+
+  const onDisk = row.installed ?? row.current;
+  return { to: inRange.findLast((version) => compareVersions(version, onDisk) > 0 && !young(version)) ?? null, held: newest };
 }
 
 /**
@@ -271,6 +304,7 @@ async function fetchPackument(name, options) {
  * @param {object} options
  * @param {string} options.dir - target directory (package.json + node_modules climb)
  * @param {string[]} [options.only] - check just these package names
+ * @param {string[]} [options.skip] - leave these package names out: no lookup and no row
  * @param {number} [options.minAge] - quarantine threshold in days (default 7; 0 disables)
  * @param {object} [options.env] - the environment npm's registry setting is read from (default: process.env)
  * @returns {Promise<{ project: string, rows: object[], locals: object[] }>}
@@ -289,7 +323,8 @@ async function buildUpdateReport(options) {
   // the fan-out for its @omega.js/manager pin alone, and a brand's own
   // root tooling is none of that leg's business.
   const only = Array.isArray(options.only) ? new Set(options.only) : null;
-  const pick = (deps) => (only ? Object.fromEntries(Object.entries(deps).filter(([name]) => only.has(name))) : deps);
+  const skip = new Set(options.skip);
+  const pick = (deps) => Object.fromEntries(Object.entries(deps).filter(([name]) => (!only || only.has(name)) && !skip.has(name)));
 
   const groups = [
     ['prod', pick(manifest.dependencies || {})],
@@ -310,7 +345,7 @@ async function buildUpdateReport(options) {
 
     const row = {
       name, group, spec, current, installed,
-      wanted: null, latest: null, patchTarget: null, minorTarget: null,
+      wanted: null, latest: null, versions: [],
       bump: null, publishedAt: null, ageDays: null, quarantined: false, error: null,
     };
     rows.push(row);
@@ -323,15 +358,12 @@ async function buildUpdateReport(options) {
       return;
     }
 
+    row.versions = packument.versions;
+    row.time = packument.time;
     row.wanted = resolveWanted(spec, packument.versions);
     row.latest = packument.latest
       || resolveWanted('*', packument.versions);
-    if (current) {
-      row.patchTarget = highestWithin(packument.versions, current, 'patch');
-      row.minorTarget = highestWithin(packument.versions, current, 'minor');
-      row.bump = row.latest ? classifyBump(current, row.latest) : null;
-    }
-    row.time = packument.time;
+    row.bump = classifyBump(current, row.latest, name);
 
     // Quarantine display: how fresh is the latest release?
     const publishedAt = packument.time?.[row.latest];
@@ -354,10 +386,8 @@ async function buildUpdateReport(options) {
 }
 
 /**
- * Pick the updates a run installs. Default tier is MINOR (highest
- * same-major — npu's non-breaking lane); --major unlocks latest. A target
- * published < minAge days ago is HELD (quarantine) unless already installed
- * or exempt (isHeld).
+ * Pick the updates a run installs (pickTarget), and what it holds: the release too young
+ * to take, with the version installed `instead`, and the breaking one that waits for --major.
  * @param {object[]} rows - buildUpdateReport rows
  * @param {object} [options]
  * @param {boolean} [options.major] - allow breaking jumps to latest
@@ -365,7 +395,7 @@ async function buildUpdateReport(options) {
  * @returns {{ updates: object[], quarantined: object[], majorsHeld: object[] }}
  */
 function selectUpdates(rows, options = {}) {
-  const minAge = options.minAge ?? DEFAULT_MIN_AGE_DAYS;
+  const { major, minAge } = options;
 
   const updates = [];
   const quarantined = [];
@@ -374,26 +404,15 @@ function selectUpdates(rows, options = {}) {
   for (const row of rows) {
     if (row.error || !row.current) continue;
 
-    const target = options.major ? row.latest : row.minorTarget;
-    if (!target || compareVersions(target, row.current) <= 0) {
-      // Nothing applicable in-tier; note the held major so the human sees it
-      if (!options.major && row.bump === 'major' && row.latest !== row.installed) {
-        majorsHeld.push({ name: row.name, from: row.current, to: row.latest });
-      }
-      continue;
-    }
+    const { name, group, spec, current: from } = row;
+    const { to, held } = pickTarget(row, { major, minAge });
 
-    // Quarantine the TARGET version by its own publish age
-    const ageDays = ageInDays(row.time?.[target]);
-    if (isHeld({ name: row.name, ageDays, minAge }) && row.installed !== target) {
-      quarantined.push({ name: row.name, from: row.current, to: target, ageDays });
-      continue;
-    }
+    if (to) updates.push({ name, group, spec, from, to, bump: classifyBump(from, to, name) });
+    if (held) quarantined.push({ name, from, to: held, ageDays: ageInDays(row.time?.[held]), instead: to });
 
-    updates.push({ name: row.name, group: row.group, from: row.current, to: target, bump: classifyBump(row.current, target) });
-
-    if (!options.major && row.bump === 'major' && row.latest !== target) {
-      majorsHeld.push({ name: row.name, from: row.current, to: row.latest });
+    // An installed `latest` is held from nothing, unless this run puts an older version over it
+    if (!major && row.bump === 'major' && (to || row.latest !== row.installed)) {
+      majorsHeld.push({ name, from, to: row.latest });
     }
   }
 
@@ -420,10 +439,23 @@ function detectNpu(options = {}) {
 }
 
 /**
- * Build the install command(s) for a selected update set, one per dep group (npm
- * relocates a dev dep to dependencies without --save-dev), through `npu install`
- * (the Socket firewall) when npu exists. The @omega.js family rides its own command
- * with `--save-exact`: npm's default `^` prefix would un-pin the family.
+ * What npm needs to write a dependency back in the shape its manifest held. The family is
+ * exact by name, so a range somebody typed by hand heals to the pin.
+ * @param {string} name - package name
+ * @param {string} spec - the manifest's spec
+ * @returns {string} '' for a caret, and for any other shape, which npm's own prefix writes
+ */
+function saveFlag(name, spec) {
+  const value = String(spec || '').trim();
+  if (isFamily(name)) return SAVE_EXACT;
+  if (value.startsWith('~')) return SAVE_TILDE;
+  return cleanSpec(value) && !value.startsWith('^') ? SAVE_EXACT : '';
+}
+
+/**
+ * Build the install command(s) for a selected update set, through `npu install` (the
+ * Socket firewall) when npu exists: one per dep group (npm relocates a dev dep to
+ * dependencies without --save-dev) and per save flag, which npm applies to a whole command.
  * @param {object[]} updates - selectUpdates().updates
  * @param {object} options
  * @param {boolean} options.hasNpu
@@ -434,14 +466,12 @@ function buildInstallCommands(updates, options) {
   const commands = [];
 
   for (const [group, flag] of [['prod', ''], ['dev', ' --save-dev']]) {
-    const inGroup = updates.filter((update) => update.group === group);
-
-    for (const [family, extra] of [[false, ''], [true, ' --save-exact']]) {
-      const specs = inGroup
-        .filter((update) => update.name.startsWith('@omega.js/') === family)
+    for (const save of ['', SAVE_TILDE, SAVE_EXACT]) {
+      const specs = updates
+        .filter((update) => update.group === group && saveFlag(update.name, update.spec) === save)
         .map((update) => `${update.name}@${update.to}`);
       if (specs.length > 0) {
-        commands.push({ command: `${bin} ${specs.join(' ')}${flag}${extra}`, group });
+        commands.push({ command: `${bin} ${specs.join(' ')}${flag}${save}`, group });
       }
     }
   }
@@ -450,31 +480,48 @@ function buildInstallCommands(updates, options) {
 }
 
 /**
+ * npm's own flags for the age rule, for an install that writes a lock omega ships.
+ * `--before` and not `--min-release-age`, which an older npm ignores in silence; npm before
+ * 11.17 ignores the exclude list, and fails naming the package and the date.
+ * @returns {string}
+ */
+function releaseAgeFlags() {
+  const before = new Date(Date.now() - DEFAULT_MIN_AGE_DAYS * DAY_MS).toISOString();
+  return [`--before=${before}`, ...QUARANTINE_EXEMPT.map((entry) => `--min-release-age-exclude=${entry}`)].join(' ');
+}
+
+/**
  * Render the report as plain padded-table lines (framework wrappers print
  * them through their own logger; no color dependency in the shared core).
  * @param {{ project: string, rows: object[], locals: object[] }} report
  * @param {object} [options]
  * @param {number} [options.minAge]
+ * @param {boolean} [options.major] - the run allows breaking jumps
  * @returns {string[]}
  */
 function formatReport(report, options = {}) {
-  const minAge = options.minAge ?? DEFAULT_MIN_AGE_DAYS;
+  const { major, minAge = DEFAULT_MIN_AGE_DAYS } = options;
   const lines = [];
 
   if (report.rows.length === 0) {
     lines.push('All registry dependencies are up to date.');
   } else {
     const header = ['Package', 'Group', 'Current', 'Installed', 'Wanted', 'Latest', 'Bump', 'Released', 'Status'];
+    // The run's own pick, so a dry run names what an install takes: a young release is held
+    // whether it is `latest` or the newest this run may take
+    const statusOf = (row) => {
+      if (row.error) return `lookup failed: ${row.error}`;
+      const { to, held } = pickTarget(row, { major, minAge });
+      if (!row.quarantined && !held) return '';
+      return to ? `QUARANTINED, takes ${to}` : 'QUARANTINED';
+    };
     const body = report.rows.map((row) => {
       const released = row.publishedAt
         ? `${row.publishedAt.toISOString().split('T')[0]} (${row.ageDays}d)`
         : '-';
-      const status = row.error ? `lookup failed: ${row.error}`
-        : row.quarantined ? 'QUARANTINED'
-        : '';
       return [
         row.name, row.group, row.current || '-', row.installed || '-',
-        row.wanted || '-', row.latest || '-', row.bump || '-', released, status,
+        row.wanted || '-', row.latest || '-', row.bump || '-', released, statusOf(row),
       ];
     });
 
@@ -484,11 +531,11 @@ function formatReport(report, options = {}) {
     lines.push(widths.map((width) => '-'.repeat(width)).join('  '));
     for (const cells of body) lines.push(render(cells));
 
-    if (report.rows.some((row) => row.quarantined)) {
-      lines.push(`QUARANTINED = latest published < ${minAge} days ago (held from the install; --min-age 0 or --force-fresh overrides; ${QUARANTINE_EXEMPT.join(', ')} exempt)`);
+    if (body.some((cells) => cells.at(-1).startsWith('QUARANTINED'))) {
+      lines.push(`QUARANTINED = the newest release this run may take, or latest, is under ${minAge} days old (held from the install; --min-age 0 or --force-fresh overrides; ${QUARANTINE_EXEMPT.join(', ')} exempt)`);
     }
     if (report.rows.some((row) => row.bump === 'major')) {
-      lines.push('major = breaking — never auto-applied (explicit --major opt-in)');
+      lines.push('major = breaking (a 0.x minor counts): never auto-applied (explicit --major opt-in)');
     }
   }
 
@@ -510,13 +557,10 @@ function updateFlags({ dryRun, major, minAge, forceFresh }) {
 
 /**
  * The one verb body every wrapper calls: report, then install.
- * @param {object} [options] - `logger` (log/warn, default console), `env` (what the registry setting is
- *   read from and the install runs in, default process.env), and the seams (tests): `execFn` and `hasNpu`
- * @param {string} [options.dir] - target directory (default cwd)
- * @param {string[]} [options.only] - check just these package names
+ * @param {object} [options] - buildUpdateReport's own (`dir` defaults to the cwd, and the install runs in
+ *   `env` too), `logger` (log/warn, default console), and the seams (tests): `execFn` and `hasNpu`
  * @param {boolean} [options.dryRun] - report only, install nothing
  * @param {boolean} [options.major] - allow breaking jumps
- * @param {number} [options.minAge] - quarantine threshold in days (default 7, 0 disables)
  * @param {boolean} [options.forceFresh] - disable the age quarantine
  * @returns {Promise<{ report: object, selection: object|null, commands: object[] }>}
  */
@@ -526,9 +570,9 @@ async function runUpdate(options = {}) {
   const { env = process.env } = options;
   const minAge = options.forceFresh ? 0 : Number(options.minAge ?? DEFAULT_MIN_AGE_DAYS);
 
-  const report = await buildUpdateReport({ dir, env, minAge, only: options.only });
+  const report = await buildUpdateReport({ dir, env, minAge, only: options.only, skip: options.skip });
   logger.log(`Dependency report for ${report.project}:`);
-  for (const line of formatReport(report, { minAge })) logger.log(line);
+  for (const line of formatReport(report, { minAge, major: options.major })) logger.log(line);
 
   if (options.dryRun) {
     if (report.rows.length > 0) {
@@ -540,7 +584,8 @@ async function runUpdate(options = {}) {
   const selection = selectUpdates(report.rows, { major: options.major, minAge });
 
   for (const held of selection.quarantined) {
-    logger.warn(`held ${held.name}@${held.to} — published ${held.ageDays}d ago (< ${minAge}d quarantine)`);
+    const instead = held.instead ? `, installing ${held.instead} instead` : '';
+    logger.warn(`held ${held.name}@${held.to}: published ${held.ageDays}d ago (< ${minAge}d quarantine)${instead}`);
   }
   for (const held of selection.majorsHeld) {
     logger.warn(`held ${held.name} ${held.from} → ${held.to} — major (breaking); re-run with --major to include`);
@@ -574,17 +619,19 @@ module.exports = {
   isHeld,
   parseVersion,
   compareVersions,
+  isBreaking,
   classifyBump,
   isRegistrySpec,
   cleanSpec,
   resolveWanted,
-  highestWithin,
+  pickTarget,
   findInstalledVersion,
   fetchPackument,
   buildUpdateReport,
   selectUpdates,
   detectNpu,
   buildInstallCommands,
+  releaseAgeFlags,
   formatReport,
   updateFlags,
   runUpdate,

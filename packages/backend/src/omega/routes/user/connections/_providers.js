@@ -9,6 +9,7 @@
 
 const path = require('path');
 const { levelFile } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 // Aliased: this file exports its OWN loadProvider (the connection lookup below)
 const loadProviderModule = require('../../../libraries/load-provider.js');
 const providerPath = loadProviderModule.providerPath;
@@ -149,17 +150,22 @@ function loadProvider(providerName, omega) {
 }
 
 /**
- * The 400 `authorize`, `tokenize` and `refresh` answer when the resolved
- * `connections.<name>.enabled` is exactly false, the schema's rule. `status` and
- * `delete` never ask: a user can still see and remove a connection to a
- * provider the brand later turned off.
+ * The 400 `authorize`, `tokenize` and `refresh` answer when the resolved config
+ * turns the provider off: `connections.<name>` is false or null, its `enabled` is
+ * false, or the whole `connections` section is null.
+ * `status` and `delete` never ask: a user can still see and remove a connection
+ * to a provider the brand later turned off.
  *
  * @param {string} providerName - The provider key
  * @param {object} omega - The Omega instance (its resolved `config`)
  * @returns {object|null} The error, or null when the provider is enabled
  */
 function disabledProviderError(providerName, omega) {
-  if (omega.config.connections?.[providerName]?.enabled !== false) {
+  // A null takes the provider out, as it does on the account page. Only a missing entry leaves a brand's own provider on
+  const { connections } = omega.config;
+  const cleared = connections === null || connections?.[providerName] === null;
+
+  if (!cleared && onUnlessOff(`connections.${providerName}.enabled`)(omega.config)) {
     return null;
   }
 

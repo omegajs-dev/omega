@@ -18,7 +18,7 @@ Four defaults, ready on install day:
 |---|---|---|
 | `chrome-devtools` | A private, isolated, throwaway-profile Chrome per session | auto |
 | `chrome-devtools-electron` | Attaches to an already-running omega desktop dev app on `$OMEGA_CDP_PORT` | auto |
-| `chrome-devtools-extension` | Chrome for Testing with the unpacked extension at `$OMEGA_EXTENSION_PATH` pre-loaded | on-demand |
+| `chrome-devtools-extension` | Chrome for Testing, or the Chrome `CHROME_PATH` names, with the unpacked extension at `$OMEGA_EXTENSION_PATH` pre-loaded | on-demand |
 | `omega-extension` | The automation bridge to the OMEGA Companion extension, shipped here in `servers/omega-extension/` | auto |
 
 An `on-demand` upstream stays invisible until a session asks for it — that is how a noisy 34-tool server costs nothing until it is wanted.
@@ -37,7 +37,7 @@ Two layers, and only one of them is ever written:
 1. **Bundled defaults** — `servers/<name>/config.json` inside this package. Read-only: for a consumer they live in `node_modules`.
 2. **Your overlay**: `<omega home>/mcp-router/servers/<name>/config.json`, plus `<omega home>/mcp-router/.env` for secrets. The omega home is `OMEGA_HOME`, else `~/.omega`.
 
-The merge is **shallow and field-level**: an overlay entry's top-level keys win over the bundled entry's, and everything else survives.
+The merge goes **key by key, and the overlay wins**: an object both layers carry, such as `env`, merges the same way, any other value replaces, and everything the overlay does not name survives.
 
 ```jsonc
 // ~/.omega/mcp-router/servers/chrome-devtools/config.json

@@ -2,6 +2,7 @@
  * package.json generator for the developer-tool template.
  */
 
+const { repoUrl } = require('@omega.js/devkit/git-remote');
 const { formatJson } = require('@omega.js/devkit/write-json');
 
 /**
@@ -27,7 +28,7 @@ module.exports = function generatePackageJson(data) {
     homepage: cta?.platform || cta?.url || brand?.url || '',
     repository: {
       type: 'git',
-      url: `git+https://github.com/${owner}/${name}.git`,
+      url: `git+${repoUrl(owner, name)}`,
     },
   };
 

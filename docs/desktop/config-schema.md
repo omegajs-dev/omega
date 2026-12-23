@@ -57,7 +57,9 @@ A non-empty credential value enables a feature — there is no separate `enabled
 | GA4 analytics | `analytics.providers.google.id = 'G-XXXXX'` | `analytics.providers.google.id = ''` |
 | Firebase Auth (main and renderer) | `cloud.config.apiKey = '...'` | no `cloud.config.apiKey` (`''` or missing) |
 
-**Exceptions where an explicit `enabled` flag exists:** `remoteConfig.enabled`, `autoUpdate.enabled`, `releases.enabled`, `restartManager.enabled`, `startup.openAtLogin.enabled`. (`platforms.linux.snap.enabled` was one until [#867](https://github.com/omegajs-dev/omega/issues/867): the snap is a declared FORMAT now, so its presence is the switch and `platforms.linux.formats.snap: false` is the off.) These toggle BEHAVIOR, not credentials: a fork can keep the brand's `repo.owner` and still want releases off, for example.
+- **Exceptions where an explicit `enabled` flag exists:** `remoteConfig.enabled`, `autoUpdate.enabled`, `releases.enabled`, `restartManager.enabled`, `startup.openAtLogin.enabled`. These toggle BEHAVIOR, not credentials: a fork can keep the brand's `repo.owner` and still want releases off, for example.
+  - Each is off too when its whole section is `false`, such as `autoUpdate: false`. `startup: false` turns off opening at login, and the app launches in the `normal` mode. Absent, each is on.
+  - The snap has no such flag: it is a declared FORMAT, so `platforms.linux.formats.snap: false` turns it off.
 
 ## Derived defaults
 
@@ -78,7 +80,7 @@ These checks live in [`gulp/tasks/audit.js`](../../packages/desktop/src/gulp/tas
 
 - **`src/main.js` / `src/preload.js` existence** — the bundle task skips them with a warning but the schema doesn't know about consumer entry points.
 - **`brand.images.icon` file existence** — only enforced when packaging (`isBuildMode()` / `isPublishMode()`); dev runs with the default Electron icon.
-- **An addressable releases repo** (`repo.owner` + `brand.id`), only enforced in publish mode, and not at all with `releases.enabled: false`.
+- **An addressable releases repo** (`repo.owner` + `brand.id`), only enforced in publish mode, and not at all with releases off.
 - **Warnings, which never fail the build**:
   - whatever the config load itself warns about;
   - a brand still on the scaffold's `myapp` id or `MyApp` name;

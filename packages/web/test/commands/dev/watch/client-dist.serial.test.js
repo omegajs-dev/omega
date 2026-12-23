@@ -19,7 +19,7 @@ const { watchAssetSources } = require('../../../../dist/commands/dev.js');
 
 // The rebuild timeout scales with the lane's load knob and with this
 // machine's measured contention.
-const { buildRecorder, caseTimeoutMs, waitForRebuild } = require('../../../lib/timeouts.js');
+const { buildRecorder, caseTimeoutMs, saveUntilHeard, waitForQuiet, waitForRebuild } = require('../../../lib/timeouts.js');
 // A recursive watcher is not listening the instant it is created (the rescan
 // lane pays the same settle window in live-decisions.serial.test.js).
 const SETTLE_MS = 500;
@@ -34,9 +34,17 @@ const clientEntry = (marker) => [
   '}',
 ].join('\n');
 
-// The one client subpath the boot runtime imports (runtime/icons.js):
-// the icon set's dir and its candidate walk.
-const CLIENT_ICON_CORE = "export const ICONS_DIR = 'icons'; export function candidateRelPaths() { return []; }";
+/**
+ * The fixture client's whole dist: its entry, and the two subpaths web's own modules import, the
+ * icon core (runtime/icons.js) and the logger factory (core/js/libs/logger.js).
+ * @param {string} marker - what the entry carries into the bundle
+ * @returns {Object<string, string>} `{ relativePath: contents }`
+ */
+const clientDistFiles = (marker) => ({
+  'index.js': clientEntry(marker),
+  'modules/icon-core.js': "export const ICONS_DIR = 'icons'; export function candidateRelPaths() { return []; }",
+  'modules/logger.js': 'export const runtimeLogger = () => () => ({});',
+});
 
 /**
  * A minimal site whose ONLY interesting input is the client: one asset layer
@@ -54,6 +62,7 @@ function app() {
   };
   const writeTarget = write(root);
   const writeClient = write(clientDist);
+  const writeClientDist = (marker) => Object.entries(clientDistFiles(marker)).forEach(([rel, contents]) => writeClient(rel, contents));
 
   writeTarget('assets/js/main.js', [
     "import omega from '@omega.js/web/runtime';",
@@ -64,8 +73,7 @@ function app() {
   // this suite is about.
   writeTarget('core/js/libs/dev.js', 'export default {};');
 
-  writeClient('index.js', clientEntry('CLIENT-BEFORE'));
-  writeClient('modules/icon-core.js', CLIENT_ICON_CORE);
+  writeClientDist('CLIENT-BEFORE');
 
   return {
     assets: path.join(root, 'assets'),
@@ -73,6 +81,7 @@ function app() {
     out: path.join(root, '_site'),
     clientDist,
     writeClient,
+    writeClientDist,
   };
 }
 
@@ -127,8 +136,17 @@ async function startWatch(t, fixture) {
 
   return {
     bundle,
-    bundleBecomes(pattern, message) {
-      return waitForRebuild({ read: bundle, pattern, message, builds });
+    /** Save until a build starts, then wait until the bundle carries the marker. */
+    async edit(save, marker, message) {
+      // A build an earlier write still causes would count as this save heard
+      await waitForQuiet({
+        events: () => builds.state.started,
+        idle: () => builds.state.finished === builds.state.started,
+        describe: builds.describe,
+      });
+      const before = builds.state.started;
+      await saveUntilHeard({ save, heard: () => builds.state.started > before, message });
+      await waitForRebuild({ read: bundle, pattern: new RegExp(marker), message, builds });
     },
   };
 }
@@ -142,8 +160,11 @@ describe('client-dist-watch', () => {
 
     // The incremental shape: the client's own prepare:watch copies one changed
     // file into the existing dist.
-    fixture.writeClient('index.js', clientEntry('CLIENT-AFTER-EDIT'));
-    await site.bundleBecomes(/CLIENT-AFTER-EDIT/, 'the client dist is a watched asset source: its change rebuilds the site');
+    await site.edit(
+      () => fixture.writeClient('index.js', clientEntry('CLIENT-AFTER-EDIT')),
+      'CLIENT-AFTER-EDIT',
+      'the client dist is a watched asset source: its change rebuilds the site',
+    );
   });
 
   test('a client dist DELETED and rewritten whole rebuilds the site bundle', { timeout: caseTimeoutMs() }, async (t) => {
@@ -152,18 +173,24 @@ describe('client-dist-watch', () => {
 
     assert.match(site.bundle(), /CLIENT-BEFORE/, 'the first build bundles the client as it stands');
 
-    // The prepare shape: `npm run prepare` in the client wipes dist/ and writes
-    // it again, so the watched root itself goes away for a stretch.
-    fs.rmSync(fixture.clientDist, { recursive: true, force: true });
-    await delay(SETTLE_MS);
-    fixture.writeClient('index.js', clientEntry('CLIENT-AFTER-PREPARE'));
-    fixture.writeClient('modules/icon-core.js', CLIENT_ICON_CORE);
-
-    await site.bundleBecomes(/CLIENT-AFTER-PREPARE/, 'a replaced dist rebuilds the site: the watch re-arms onto the new directory');
+    // The prepare shape: `npm run prepare` in the client wipes dist/ and writes it again, so the
+    // watched root itself goes away for a stretch. One made again is the whole replacement too.
+    await site.edit(
+      async () => {
+        fs.rmSync(fixture.clientDist, { recursive: true, force: true });
+        await delay(SETTLE_MS);
+        fixture.writeClientDist('CLIENT-AFTER-PREPARE');
+      },
+      'CLIENT-AFTER-PREPARE',
+      'a replaced dist rebuilds the site: the watch re-arms onto the new directory',
+    );
 
     // The half a surviving-but-dead handle fails silently: the replace landed,
     // and then nothing ever again.
-    fixture.writeClient('index.js', clientEntry('CLIENT-AFTER-REARM'));
-    await site.bundleBecomes(/CLIENT-AFTER-REARM/, 'every later client edit lands too: the re-armed watch stayed live');
+    await site.edit(
+      () => fixture.writeClient('index.js', clientEntry('CLIENT-AFTER-REARM')),
+      'CLIENT-AFTER-REARM',
+      'every later client edit lands too: the re-armed watch stayed live',
+    );
   });
 });

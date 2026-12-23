@@ -55,11 +55,12 @@ headers included, so it never rides a request carrying ANY credential header —
   stays `new Logger('watcher')`; the package segment derives at construction from the
   constructing file's nearest `package.json` (stack-based, cached, non-throwing —
   fallback `@omega.js/devkit`). Home: `packages/devkit/src/logger.js`.
-- **Runtime** (browser, electron renderer/main, extension): NO timestamp — devtools
-  stamps lines. Each runtime surface has its own logger emitting its own package
-  segment: client `createLogger()` (`packages/client/src/modules/logger.js`), web
-  core/js `createLogger()` (`packages/web/core/js/libs/logger.js`), and the
-  desktop/extension `logger-lite` lineage.
+- **Runtime** (browser, electron renderer/main, extension): NO timestamp, since devtools
+  stamps lines. Every browser-side line comes from ONE factory, `runtimeLogger(<package>)`
+  in `@omega.js/config/runtime-logger`, which answers that package's `createLogger(module)`.
+  - Five packages are a short binding of it: client (`src/modules/logger.js`), analytics and monitoring (`src/logger.js`), web (`core/js/libs/logger.js`, through the client, since core js ships as source) and extension (`src/lib/logger-lite.js`).
+  - A logger is `{ tag, log, info, warn, error, debug }`. Each method is a getter that hands back the bound `console` method, so devtools names the file that logged. Nothing can assign one: a test that captures lines swaps the `console` method.
+  - Desktop's `src/lib/logger-lite.js` is its own: it also writes `runtime.log` and carries a window's lines to the main process.
 - **Backend** (Cloud Functions) is server-side runtime: in PRODUCTION Cloud Logging
   stamps every entry, so every level emits the tag ALONE —
   `[@omega.js/backend:<module>] <invocation-id>[ <logPrefix>]: message`. Outside
@@ -89,7 +90,7 @@ headers included, so it never rides a request carrying ANY credential header —
 ### Enforcement
 
 `scripts/log-tags.test.js` (runs in root `npm test`) scans `packages/*/src` and `packages/web/core/js`
-for any log call whose message starts with a static bracket tag that is neither the full
+for any log call, or list of arguments built as `['[tag]', ...args]`, whose message starts with a static bracket tag that is neither the full
 `@omega.js/<package>:<module>` form nor the dry-run marker, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
 code uses the surface's shared logger — never a hand-written bracket prefix.
 

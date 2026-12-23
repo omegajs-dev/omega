@@ -26,6 +26,16 @@ function parseRemoteUrl(url) {
 }
 
 /**
+ * The address git clones a GitHub repo from and pushes to, the form `parseRemoteUrl` reads back.
+ * @param {string} owner - Org or user.
+ * @param {string} repo - The repo's bare name.
+ * @returns {string} The https url.
+ */
+function repoUrl(owner, repo) {
+  return `https://github.com/${owner}/${repo}.git`;
+}
+
+/**
  * The same remote url, addressing another repo: the slug is substituted in
  * place, so the url keeps its OWN form (an ssh remote stays ssh, an https
  * remote stays https, a `.git` suffix stays or stays absent). A rewrite that
@@ -137,6 +147,7 @@ function assertOriginMatches(options) {
 
 module.exports = {
   parseRemoteUrl,
+  repoUrl,
   retargetRemoteUrl,
   remoteUrl,
   setRemoteUrl,

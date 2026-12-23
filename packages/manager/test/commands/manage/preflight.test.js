@@ -41,7 +41,7 @@ const REAL_PROJECT = { cloud: { provider: 'firebase', config: { projectId: 'pref
 function stageTokenStore(tokens) {
   const root = mkTmp('omega-preflight-');
   if (tokens) {
-    jetpack.write(googleTokenStorePath(root), JSON.stringify(tokens));
+    jetpack.write(googleTokenStorePath({ brandRoot: root, companyRoot: null }), JSON.stringify(tokens));
   }
   return root;
 }
@@ -90,7 +90,11 @@ function stageCompanyBrand({ envFile = true } = {}) {
     JSON.stringify({ brand: { id: 'child-brand', name: 'Child', url: 'https://child.test' }, company: { id: 'parent-brand' } }),
   );
 
-  return { root, companyEnv: path.join(parentRoot, 'company', '.env') };
+  return {
+    root,
+    companyEnv: path.join(parentRoot, 'company', '.env'),
+    companySignIn: path.join(parentRoot, 'company', '.omega', 'auth', 'google-tokens.json'),
+  };
 }
 
 // ─── runManage wiring ───────────────────────────────────────────────────────
@@ -193,15 +197,29 @@ describe('preflight', () => {
 
   test('preflight: readTokenStore, a real store round-trips and a pre-tracking store grants nothing', () => {
     const root = stageTokenStore({ access_token: 'tok', scopes: ['a', 'b'], account_email: 'me@example.test' });
-    const store = readTokenStore(root);
+    const store = readTokenStore({ brandRoot: root, companyRoot: null });
     assert.strictEqual(store.exists, true);
     assert.deepStrictEqual(store.scopes, ['a', 'b']);
     assert.strictEqual(store.accountEmail, 'me@example.test');
 
     const legacyRoot = stageTokenStore({ access_token: 'tok' }); // no scopes array
-    assert.deepStrictEqual(readTokenStore(legacyRoot).scopes, []);
+    assert.deepStrictEqual(readTokenStore({ brandRoot: legacyRoot, companyRoot: null }).scopes, []);
 
-    assert.strictEqual(readTokenStore(stageTokenStore(null)).exists, false);
+    assert.strictEqual(readTokenStore({ brandRoot: stageTokenStore(null), companyRoot: null }).exists, false);
+  });
+
+  test('preflight: with no terminal, the company\'s sign-in is the brand\'s consent, and an access it lacks names the company\'s file', (t) => {
+    const { root, companySignIn } = stageCompanyBrand();
+    const company = resolveCompany(root);
+    const asBrand = () => preflight(t, ['search'], REAL_PROJECT, { brandRoot: root, company, vars: GOOGLE_CLIENT });
+
+    jetpack.write(companySignIn, { access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters', 'https://www.googleapis.com/auth/siteverification'] });
+    assert.deepStrictEqual(asBrand().gates, {});
+
+    jetpack.write(companySignIn, { access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters'] });
+    const { gates, log } = asBrand();
+    assert.match(gates.search.needsInteractive, /siteverification/);
+    assert.ok(log.includes(companySignIn), log);
   });
 
   // ─── runPreflight: verdicts ─────────────────────────────────────────────────

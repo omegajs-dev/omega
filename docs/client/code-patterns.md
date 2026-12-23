@@ -74,7 +74,7 @@ User config is deep-merged with defaults in `_processConfiguration()`, through `
 ```javascript
 // Defaults defined in _processConfiguration()
 const defaults = {
-  auth: { enabled: true, config: { policy: null } },
+  auth: { config: { policy: null } },
   pushNotifications: { enabled: true, config: { autoRequest: 1000 * 60 } },
   // ...
 };

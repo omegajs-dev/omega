@@ -10,7 +10,7 @@ import { initializeApp, getApp } from 'firebase/app';
 import { getAuth, signInWithCustomToken, signOut, onAuthStateChanged, connectAuthEmulator } from 'firebase/auth';
 import { User } from '@omega.js/account';
 import { getAuthEmulatorUrl } from '../utils/url-helpers.js';
-import LoggerLite from './logger-lite.js';
+import { createLogger } from './logger-lite.js';
 import Messaging from './messaging.js';
 
 // The worker's Firebase app, by name: it never shares the [DEFAULT] app slot
@@ -34,7 +34,7 @@ class BackgroundAuth {
    */
   constructor(omega) {
     this.omega = omega;
-    this.logger = new LoggerLite('auth');
+    this.logger = createLogger('auth');
 
     // The account as one `User`, never null
     this.user = new User();

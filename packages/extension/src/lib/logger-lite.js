@@ -1,34 +1,13 @@
-// Runtime logger — the extension's own lineage (service worker, popup, options,
-// content scripts). Prints the ONE identity tag, `[@omega.js/extension:<name>]`,
-// with NO timestamp: devtools stamps runtime lines already. The build-time twin
-// (lib/logger.js → @omega.js/devkit/logger) is the one that prefixes [HH:MM:SS].
+// Runtime logger for every extension context (service worker, popup, options,
+// content scripts): the extension's binding of @omega.js/config's one runtime
+// logger factory. It prints `[@omega.js/extension:<name>]` with NO timestamp; the
+// build-time logger (lib/logger.js) is the one that prefixes [HH:MM:SS].
 
 // Libraries
+const { runtimeLogger } = require('@omega.js/config/runtime-logger');
 
-// The package segment — this file IS @omega.js/extension, so it is a literal.
-const PACKAGE = '@omega.js/extension';
-
-// Logger class
-function Logger(name) {
-  const self = this;
-
-  // Properties
-  self.name = name;
-}
-
-// Loop through log, error, warn, info, and debug and make methods that log to console with the tag [@omega.js/extension:name] message
-// Setup logger
-['log', 'error', 'warn', 'info', 'debug'].forEach(method => {
-  Logger.prototype[method] = function () {
-    const self = this;
-
-    // Add prefix
-    const args = [`[${PACKAGE}:${self.name}]`, ...Array.from(arguments)];
-
-    // Call the original console method
-    console[method].apply(console, args);
-  };
-});
+// Create a tagged console for one context or module, e.g. createLogger('popup').
+const createLogger = runtimeLogger('@omega.js/extension');
 
 // Export
-module.exports = Logger;
+module.exports = { createLogger };

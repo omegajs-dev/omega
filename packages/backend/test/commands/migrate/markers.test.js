@@ -230,6 +230,18 @@ describe('migrate:markers — pre-family markers converted ONCE, then quiet', ()
     jetpack.remove(targetPath);
   });
 
+  test('a-firebase-json-with-a-comment-stops-no-conversion', async () => {
+    const targetPath = seedTarget('omega-markers-comment-', {
+      'firebase.json': '{\n  // the brand\'s own note\n  "firestore": { "rules": "dist/firestore.rules" }\n}\n',
+      'database.rules.json': PRE_FAMILY_REALTIME,
+    });
+
+    const code = await migrate(targetPath);
+
+    assert.strictEqual(code, undefined, 'the run is no failure');
+    assert.match(read(targetPath, 'database.rules.json'), /\/\/ ========== OMEGA Rules \(v2\.1\.0\) ==========/);
+  });
+
   test('a-second-run-writes-nothing', async () => {
     const targetPath = seedTarget('omega-markers-twice-', {
       '.gitignore': PRE_FAMILY_GITIGNORE,

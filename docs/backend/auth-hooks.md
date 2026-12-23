@@ -76,7 +76,7 @@ export default async ({ ctx, omega, user, context }) => {
 import powertools from 'node-powertools';
 
 const ENFORCE = true;
-const BLOCKED_AFFILIATE_CODES = ['iLvQjmvm'];
+const BLOCKED_AFFILIATE_CODES = ['AB12CD'];
 
 export default async ({ ctx, omega, user, context }) => {
   if (!ENFORCE) { return; }

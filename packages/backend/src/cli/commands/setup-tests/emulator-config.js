@@ -1,10 +1,9 @@
 const BaseTest = require('./base-test');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const path = require('path');
-const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 const _ = require('lodash');
 const { CLASSIC_PORTS } = require('@omega.js/config');
+const { loadJSON } = require('./helpers');
 
 // The emulators a brand's firebase.json must declare. Only the names are this
 // file's (`CLASSIC_PORTS` also carries the website, livereload and cdp, which
@@ -22,19 +21,16 @@ const DEFAULT_EMULATOR_PORTS = Object.fromEntries(EMULATOR_NAMES.map((name) => [
  */
 function loadEmulatorPorts(projectDir) {
   const emulatorPorts = { ...DEFAULT_EMULATOR_PORTS };
-  const firebaseJsonPath = path.join(projectDir, 'firebase.json');
 
-  if (jetpack.exists(firebaseJsonPath)) {
-    try {
-      const firebaseConfig = JSON5.parse(jetpack.read(firebaseJsonPath));
-      if (firebaseConfig.emulators) {
-        for (const name of Object.keys(DEFAULT_EMULATOR_PORTS)) {
-          emulatorPorts[name] = firebaseConfig.emulators[name]?.port || DEFAULT_EMULATOR_PORTS[name];
-        }
+  try {
+    const firebaseConfig = loadJSON(path.join(projectDir, 'firebase.json'));
+    if (firebaseConfig.emulators) {
+      for (const name of Object.keys(DEFAULT_EMULATOR_PORTS)) {
+        emulatorPorts[name] = firebaseConfig.emulators[name]?.port || DEFAULT_EMULATOR_PORTS[name];
       }
-    } catch (error) {
-      console.warn(`Warning: Could not parse firebase.json: ${error.message}`);
     }
+  } catch (error) {
+    console.warn(`Warning: Could not parse firebase.json: ${error.message}`);
   }
 
   return emulatorPorts;

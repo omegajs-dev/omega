@@ -1,9 +1,9 @@
 /**
- * The ONE cascade: the levels in order, and the two lookups that answer which
- * level's file or folder wins. Wherever two levels can hold the same thing at one
- * relative path, the strongest level holding it wins, and nothing is ever copied
- * down a level. The config chain and the `.env` folds read the same order.
- * The rule: docs/shared/rulings.md.
+ * The ONE cascade: the levels in order, the two lookups that answer which level's
+ * file or folder wins, and the tree that also says where a new file goes. Wherever
+ * two levels can hold the same thing at one relative path, the strongest level
+ * holding it wins, and nothing is ever copied down a level. The config chain and
+ * the `.env` folds read the same order. The rule: docs/shared/rulings.md.
  */
 
 const fs = require('node:fs');
@@ -105,4 +105,19 @@ function levelDir(relPath, { isDir = isFolder, ...options }) {
   return strongestLevel(relPath, options, isDir);
 }
 
-module.exports = { LEVELS, levelFile, levelDir, fileAt };
+/**
+ * One folder a brand and its company both hold, each file in it looked up on its own.
+ * @param {string} folder - Relative to the brand root and the company tree alike.
+ * @param {object} input - levelFile's `brandRoot`, `companyRoot` and `env`.
+ * @returns {{ dirs: string[], find: Function, path: Function }} `dirs` the folder at each level, brand
+ *   first, for a message only; `find(rel)` levelFile's `{ path, level }` or null; `path(rel)` where that
+ *   file is written: the place it is held, else the company's folder, so its brands share it, else the brand's.
+ */
+function levelTree(folder, { brandRoot, env, companyRoot = resolveCompanyRoot(brandRoot, { env }) }) {
+  const dirs = [brandRoot, companyRoot].filter(Boolean).map((root) => path.join(root, folder));
+  const find = (rel) => levelFile(path.join(folder, rel), { brandRoot, companyRoot });
+
+  return { dirs, find, path: (rel) => find(rel)?.path || path.join(dirs.at(-1), rel) };
+}
+
+module.exports = { LEVELS, levelFile, levelDir, levelTree, fileAt };

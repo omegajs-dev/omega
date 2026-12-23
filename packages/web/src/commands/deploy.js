@@ -11,11 +11,13 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const Logger = require('@omega.js/devkit/logger');
 const { hearStop, stopError } = require('@omega.js/devkit/stop-signals');
-const { startProgram, runProgram, assertEnded } = require('@omega.js/devkit/start-program');
-const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
+const { runProgram } = require('@omega.js/devkit/start-program');
+const { dispatchTarget, resolveToken, NO_TOKEN } = require('@omega.js/devkit/deploy');
+const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
+const { pushFolder } = require('@omega.js/devkit/push-folder');
+const { repoUrl } = require('@omega.js/devkit/git-remote');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { ensureTarget } = require('./lib/ensure-target.js');
@@ -188,7 +190,7 @@ function buildDirectPlan(config, options) {
     owner,
     name: website.name,
     repo,
-    pushUrl: `https://github.com/${repo}.git`,
+    pushUrl: repoUrl(owner, website.name),
     branch: 'gh-pages',
     cname,
     url,
@@ -218,18 +220,16 @@ async function deployDirect({ dryRun, env }) {
     return;
   }
 
+  // The push needs one, so a run without it ends before the minutes of a build
+  const token = resolveToken({ env });
+  if (!token) throw new Error(NO_TOKEN);
+
   // Cached-only translation: a deploy must never hang on a live LLM pass, so cold
   // pages ship untranslated and `omega translate` fills the cache. This lane
   // builds LOCALLY, so it must hand `omega build` the mount point itself.
   logger.log('Building (production, cached-only translation)...');
   const buildEnv = { ...env, OMEGA_PATH_PREFIX: plan.pathPrefix };
   const stop = hearStop();
-  // Config-derived values (pushUrl/branch/cname) pass as their own argv
-  // elements: no shell parses them.
-  const git = (...args) => execFileSync('git', args, { cwd: dist, stdio: ['ignore', 'pipe', 'inherit'], env });
-  // Records key per target NAME: this target deploys itself, so a
-  // targets/admin deploy lands under admin and targets/web stays web
-  const { targetNameFromDir } = require('@omega.js/config');
   try {
     await runProgram('npm run build -- --cached-only', { env: buildEnv, stop });
 
@@ -244,18 +244,20 @@ async function deployDirect({ dryRun, env }) {
       fs.writeFileSync(path.join(dist, 'CNAME'), plan.cname);
     }
     fs.writeFileSync(path.join(dist, '.nojekyll'), '');
-    fs.rmSync(path.join(dist, '.git'), { recursive: true, force: true });
 
-    git('init', '-q', '-b', plan.branch);
-    git('add', '-A');
-    git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `Deploy ${plan.cname || plan.url} (omega deploy --direct)`);
-    // A stop that came while the git steps above blocked comes ahead of the push
-    await stop.throwIfAsked();
-    const { stopped } = await pushDist(plan, { cwd: dist, stop, env });
-    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'web', detail: { method: 'direct' } });
+    const { stopped } = await pushFolder({
+      dir: dist,
+      owner: plan.owner,
+      name: plan.name,
+      branch: plan.branch,
+      message: `Deploy ${plan.cname || plan.url} (omega deploy --direct)`,
+      token,
+      env,
+      stop,
+    });
+    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetName(process.cwd()), detail: { method: 'direct' } });
     if (stopped !== null) throw stopError(stopped);
   } finally {
-    fs.rmSync(path.join(dist, '.git'), { recursive: true, force: true });
     stop.unhear();
   }
 
@@ -276,44 +278,6 @@ async function deployDirect({ dryRun, env }) {
 
   logger.log(`Deployed — ${plan.url} serves once Pages picks up the push.`);
   return purgeAfterPublish(config, { env });
-}
-
-/**
- * Push the built branch to the website repo: the publish step, which a stop lets go on to its end.
- * The fresh repo in dist/ is authenticated for nothing, so the token reaches git through the config
- * ENV of this one process, and a failure is rethrown scrubbed, both from `@omega.js/devkit/git-auth`:
- * a credential in a push url is in git's own error output and in the machine's process list.
- * @param {object} plan - The direct-deploy plan (`pushUrl`, `branch`, `repo`).
- * @param {object} [options] - `cwd`, the dist repo to push from; `env`, read for the token and extended
- *   (process.env); `token` (the resolved one); `stop`, the deploy's hearStop; `execFn`, execFileSync's seam (tests).
- * @returns {Promise<{code: number, stopped: string|null}|*>} startProgram's end, or what the seam returns.
- * @throws {Error} When the push fails, with the token scrubbed out of the message; stopError's, untouched, for a stop.
- */
-async function pushDist(plan, options) {
-  const { resolveToken } = require('@omega.js/devkit/deploy');
-  const { gitAuthEnv, scrubbedFailure } = require('@omega.js/devkit/git-auth');
-  const opts = options || {};
-  const push = async (file, args, spawnOptions) => {
-    const end = await startProgram(file, args, { ...spawnOptions, finishes: true, stop: opts.stop }).closed;
-    if (end.code !== 0) assertEnded(`Pushing to ${plan.repo}`, end);
-    return end;
-  };
-  const execFn = opts.execFn || push;
-  const env = opts.env || process.env;
-  const token = opts.token === undefined ? resolveToken({ env }) : opts.token;
-
-  try {
-    return await execFn('git', ['push', '-q', '-f', plan.pushUrl, plan.branch], {
-      cwd: opts.cwd,
-      stdio: ['ignore', 'ignore', 'inherit'],
-      env: { ...env, ...gitAuthEnv(token) },
-    });
-  } catch (error) {
-    if (error.stopped) throw error;
-    // Belt and braces: the token is in no argv here, but a future caller's
-    // error text is never trusted with it.
-    throw scrubbedFailure(`Pushing to ${plan.repo}`, error, token);
-  }
 }
 
 /**
@@ -381,57 +345,25 @@ module.exports = async function (options) {
   // the brand's CONFIG, never a git remote: a remote names the repo the tree SITS
   // IN, which for a nested brand is the enclosing one. The workflow is the one
   // the target's scaffold composed at the brand root.
-  const { owner, repo, workflow: WORKFLOW } = dispatchTarget({
+  const { owner, repo, workflow } = dispatchTarget({
     projectRoot: process.cwd(),
     config: loadDeployConfig(process.cwd(), { env }),
     workflow: 'build.yml',
   });
-  // Read BEFORE the dispatch: it is what tells the follower which run is this
-  // one rather than the run before it.
-  const since = new Date();
-  const { plan, dispatched, lane, sha } = await deployViaDispatch({
-    workflow: WORKFLOW,
+  await dispatchAndFollow({
+    type: 'web',
+    does: 'CI builds and publishes this deploy.',
+    workflow,
     owner,
     repo,
     dir: process.cwd(),
-    dryRun,
-    // The brand root's one snapshot for the whole fan-out, when a brand-root
-    // deploy spawned this verb: the push is done, so this run
-    // dispatches against that sha instead of pushing over it. Nobody types it.
     snapshot: options.snapshot,
+    dryRun,
     logger,
     env,
   });
-
-  if (dispatched) {
-    const { targetNameFromDir } = require('@omega.js/config');
-    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'web', detail: { method: 'dispatch' } });
-    logger.log(`Dispatched ${WORKFLOW} (${laneLabel(lane, sha)}): CI builds and publishes this deploy.`);
-    logger.log(`Watch: ${plan.runsUrl}`);
-
-    // Follow the run to its verdict: a red run throws, so the verb's exit code is
-    // the run's conclusion, not "the dispatch was accepted". The run must also be
-    // building the tree this deploy pushed; a brand with no repo snapshots
-    // nothing, so there is no sha and that check is off.
-    await require('@omega.js/devkit/deploy-follow').followRun({
-      owner,
-      repo,
-      workflow: WORKFLOW,
-      since,
-      headSha: sha,
-      token: resolveToken({ env }),
-      logger,
-    });
-  } else {
-    logger.log(`DRY RUN (${laneLabel(lane)}), would send:`);
-    logger.log(`  ${plan.method} ${plan.url}`);
-    logger.log(`  body: ${JSON.stringify(plan.body)}`);
-    logger.log(`  then watch: ${plan.runsUrl}`);
-  }
 };
 
 module.exports.buildDirectPlan = buildDirectPlan;
-
-module.exports.pushDist = pushDist;
 module.exports.deployPathPrefix = deployPathPrefix;
 module.exports.targetPathPrefix = targetPathPrefix;

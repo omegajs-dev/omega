@@ -10,8 +10,16 @@
 
 const Main = require('../../dist/cli/index.js');
 const table = require('../../dist/cli/command-table.js');
+const BuildCommand = require('../../dist/cli/commands/build.js');
+const { BOOLEAN_FLAGS, MULTIPLE_FLAGS } = require('../../dist/cli/flags.js');
+const { parseArgv } = require('../../dist/vendor/devkit/argv.js');
 const assert = require('node:assert/strict');
 const { describe, test, captureConsole } = require('@omega.js/backend/test');
+
+/** Dispatch the words typed after `omega` as the boot does: the raw line beside the same line parsed. */
+const dispatch = (...words) => new Main().process(['node', 'script', ...words], {
+  argv: parseArgv(words, { booleans: BOOLEAN_FLAGS, multiples: MULTIPLE_FLAGS }),
+});
 
 // What a process() call prints, for the rest of the case, and the exit code it answers.
 async function captured(t, fn) {
@@ -23,14 +31,14 @@ async function captured(t, fn) {
 
 describe('CLI dispatch — help, unknown-command, and default-verb behavior', () => {
   test('help-prints-the-command-listing-and-runs-nothing', async (t) => {
-    const { out, exitCode } = await captured(t, () => new Main().process(['node', 'script', '--help']));
+    const { out, exitCode } = await captured(t, () => dispatch('--help'));
     assert.ok(out.includes('Usage: omega <command>'), 'help prints the usage banner');
     assert.ok(!out.includes('setup'), 'help does not list the retired setup command');
     assert.strictEqual(exitCode, 0, 'help is not an error');
   });
 
   test('unknown-command-prints-listing-and-returns-exit-code-1', async (t) => {
-    const { err, exitCode } = await captured(t, () => new Main().process(['node', 'script', 'dpeloy']));
+    const { err, exitCode } = await captured(t, () => dispatch('dpeloy'));
     assert.ok(err.includes('Unknown command "dpeloy"'), 'names the unknown command');
     assert.ok(err.includes('Usage: omega <command>'), 'prints the command listing');
     assert.strictEqual(exitCode, 1, 'unknown command is a failing exit');
@@ -43,7 +51,7 @@ describe('CLI dispatch — help, unknown-command, and default-verb behavior', ()
     assert.strictEqual(table.defaultCommand(), undefined, 'no command claims the default slot');
     assert.strictEqual(table.COMMANDS.filter((command) => command.default).length, 0, 'no command is marked default');
 
-    const { out, exitCode } = await captured(t, () => new Main().process(['node', 'script']));
+    const { out, exitCode } = await captured(t, () => dispatch());
     assert.ok(out.includes('Usage: omega <command>'), 'a bare invocation prints the listing');
     assert.strictEqual(exitCode, 0, 'a bare invocation is not an error');
 
@@ -76,12 +84,25 @@ describe('CLI dispatch — help, unknown-command, and default-verb behavior', ()
     try {
       assert.ok(table.buildHelpText().includes('zzz-probe-command'), 'a new table entry appears in help with no edit to the listing');
 
-      const { out } = await captured(t, () => new Main().process(['node', 'script', '--help']));
+      const { out } = await captured(t, () => dispatch('--help'));
       assert.ok(out.includes('zzz-probe-command'), '`omega help` prints the generated listing');
     } finally {
       table.COMMANDS.splice(table.COMMANDS.indexOf(probe), 1);
     }
 
     assert.ok(!table.buildHelpText().includes('zzz-probe-command'), 'the probe is gone again');
+  });
+
+  test('a-command-reads-its-flags-from-the-parsed-line-it-is-handed-never-from-this-process', async () => {
+    let read;
+    const probe = { name: 'zzz-probe-flags', description: 'probe', run: (self) => { read = new BuildCommand(self).argv; } };
+    table.COMMANDS.push(probe);
+    try {
+      await dispatch('zzz-probe-flags', '--production', 'users/abc123', '--where', 'a==1');
+    } finally {
+      table.COMMANDS.splice(table.COMMANDS.indexOf(probe), 1);
+    }
+
+    assert.deepStrictEqual(read, { _: ['zzz-probe-flags', 'users/abc123'], production: true, where: 'a==1' });
   });
 });

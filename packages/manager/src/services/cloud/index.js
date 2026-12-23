@@ -11,6 +11,7 @@
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { ensureProjectAccess } = require('./lib/access-heal.js');
 const { isDemoProject, defaultAddressReason } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const chalk = require('chalk').default;
 const { serviceInputSpec } = require('../../config.js');
@@ -18,7 +19,6 @@ const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { resolveConfigValue, isAuthored } = require('../../lib/config-flow.js');
 const { CloudflareAPI } = require('../edge/lib/cloudflare-api.js');
-const { getApexDomain } = require('../../lib/domain-utils.js');
 const { FirebaseAPI } = require('./lib/firebase-api.js');
 const { resolveFirebaseProject } = require('./lib/project-flow.js');
 
@@ -60,7 +60,8 @@ module.exports.run = createServiceRunner({
     // Cloudflare is only needed by the hosting operation (custom-domain DNS);
     // without a token the operation reports the required records instead.
     const makeApi = () => context.firebaseApi || new FirebaseAPI({
-      tokenStorePath: googleTokenStorePath(context.brandRoot),
+      tokenStorePath: googleTokenStorePath(context),
+      companyRoot: context.companyRoot,
       env,
     });
 
@@ -83,7 +84,7 @@ module.exports.run = createServiceRunner({
     }
 
     if (!haveCreds) {
-      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the brand .env)' };
+      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env)' };
     }
 
     const firebaseApi = makeApi();

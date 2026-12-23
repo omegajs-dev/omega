@@ -2,23 +2,24 @@
  * run(): the CLI body, shared by bin/omega (via dist/omega-bin.js, the
  * dispatcher) and cross-framework dispatch ('@omega.js/backend/cli').
  */
+const { BOOLEAN_FLAGS, MULTIPLE_FLAGS } = require('./flags.js');
+
 /**
  * Run the CLI on process.argv.
  * @returns {Promise<number>} The exit code the command answers; the bin entry sets it
  */
 async function run() {
-  // Local-dist freshness guard: a stale locally-linked dist rebuilds and the
-  // invocation re-execs once, so no command ever runs stale framework code
-  await require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/backend' });
+  // The command table owns --help/--version, so neither is declared
+  const argv = await require('@omega.js/devkit/cli-boot').bootCli({
+    packageName: '@omega.js/backend',
+    booleans: BOOLEAN_FLAGS,
+    multiples: MULTIPLE_FLAGS,
+  });
 
-  // Boot preludes: the cheap, non-interactive checks every verb passes through,
-  // filtered by the verb about to run
-  require('@omega.js/devkit/preludes').runPreludes({ args: process.argv.slice(2), targetDir: process.cwd() });
-
-  const Main = new (require('./index.js'))(process.argv);
+  const Main = new (require('./index.js'))();
 
   try {
-    return await Main.process(process.argv);
+    return await Main.process(process.argv, { argv });
   } catch (e) {
     // A stopped run ended what it started and cleaned up on the way here: its code is the whole answer
     if (e && e.stopped) process.exit(e.exitCode);

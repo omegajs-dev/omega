@@ -33,6 +33,30 @@ async function reinit(omega, vars) {
   };
 }
 
+// Boot the updater on one `autoUpdate` value (undefined leaves the section out) with an update
+// waiting in the simulator, ask it for a check, and answer what it wired and whether it checked.
+async function bootWith(omega, autoUpdate) {
+  const { config, autoUpdater: updater } = omega;
+  const kept = config.autoUpdate;
+  let restore = null;
+  try {
+    if (autoUpdate === undefined) delete config.autoUpdate;
+    else config.autoUpdate = autoUpdate;
+    restore = await reinit(omega, { OMEGA_DEV_UPDATE: 'available' });
+    const wired = {
+      library: updater._library !== null,
+      startupCheck: updater._pendingTimers.length > 0,
+      feedCheck: updater._feedCheckIntervalId !== null,
+      idleEval: updater._idleEvalIntervalId !== null,
+    };
+    await updater.checkNow({ userInitiated: true });
+    return { wired, checked: updater.getStatus().code !== 'idle' };
+  } finally {
+    config.autoUpdate = kept;
+    if (restore) await restore();
+  }
+}
+
 // The plain fields of the updater's status a case reads back.
 const statusFacts = (s) => ({
   code: s.code, version: s.version, percent: s.percent, downloadedAt: s.downloadedAt,
@@ -512,6 +536,37 @@ describe('auto-updater (main)', () => {
       assert.strictEqual(feedCheck, null);
       assert.strictEqual(idleEval, null);
       assert.strictEqual(library, null);
+    });
+
+    test('autoUpdate: false turns the updater off: nothing wired, nothing checked', () => bootWith(omega, false), (value) => {
+      assert.deepStrictEqual(value, { wired: { library: false, startupCheck: false, feedCheck: false, idleEval: false }, checked: false });
+    });
+
+    test('an updater turned off still answers a page: the status is idle, a check checks nothing, an install does nothing', async () => {
+      const { config, autoUpdater: updater, ipc } = omega;
+      const requests = ['status', 'check-now', 'install-now'];
+      const kept = config.autoUpdate;
+      let restore = null;
+      updater.shutdown();
+      // The harness's own boot answered these with the updater on: only this start may answer now.
+      for (const request of requests) ipc.unhandle(`desktop:auto-updater:${request}`);
+      config.autoUpdate = { enabled: false };
+      try {
+        // An update waits in the simulator, so a check that ran would show in the code it answers.
+        restore = await reinit(omega, { OMEGA_DEV_UPDATE: 'available' });
+        const answers = {};
+        for (const request of requests) {
+          answers[request] = await ipc.invoke(`desktop:auto-updater:${request}`).then((answer) => answer.code ?? answer, (e) => e.message);
+        }
+        return answers;
+      } finally {
+        config.autoUpdate = kept;
+        if (restore) await restore();
+      }
+    }, (answers) => assert.deepStrictEqual(answers, { status: 'idle', 'check-now': 'idle', 'install-now': false }));
+
+    test('no autoUpdate section leaves the updater on: wired, and it checks', () => bootWith(omega, undefined), (value) => {
+      assert.deepStrictEqual(value, { wired: { library: true, startupCheck: true, feedCheck: true, idleEval: true }, checked: true });
     });
 
     // Idle-aware install: the post-download install path is centralized in the periodic

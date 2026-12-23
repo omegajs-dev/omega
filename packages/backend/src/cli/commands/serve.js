@@ -6,7 +6,8 @@ const { exitOnStop } = require('@omega.js/devkit/stop-signals');
 const { spawnShell } = require('../utils/spawn-shell');
 const { createChildLog } = require('../utils/attach-log-file');
 const { refuseWhenCustom } = require('../utils/project-type');
-const { isDemoProject } = require('@omega.js/config');
+const { hostingPortReader } = require('./emulator-lost-port');
+const { isDemoProject, NO_HOSTING_PORT, noHostingPortError } = require('@omega.js/config');
 
 class ServeCommand extends BaseCommand {
   async execute() {
@@ -20,7 +21,7 @@ class ServeCommand extends BaseCommand {
     // mirrored to our stdout. The dist/dev.log wired further down is the
     // child-only view, and the one that rolls on each reload.
     this.attachVerbLog('dev');
-    const { isPortFree, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
+    const { isPortFree, lostPortError, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
     const { loadEmulatorPorts } = require('./setup-tests/emulator-config.js');
 
     // HTTPS: proxy on the public port (classic 5002), firebase serve on an
@@ -33,6 +34,7 @@ class ServeCommand extends BaseCommand {
     const flagPort = parseInt(self.argv.port || self.argv?._?.[1], 10) || null;
     const pins = {};
     if (flagPort) {
+      if (flagPort === NO_HOSTING_PORT && !httpsEnabled) throw noHostingPortError('--port');
       if (!(await isPortFree(flagPort))) {
         throw new Error(`Port ${flagPort} (pinned via --port) is already in use — free it or pick another`);
       }
@@ -44,6 +46,8 @@ class ServeCommand extends BaseCommand {
         internal: 5443,
       },
       pins,
+      // Firebase gets the public port when no certificate can be had. A pinned one is refused here by its flag
+      hosting: flagPort ? [] : ['public'],
     });
     const port = servePorts.public;
     const internalPort = servePorts.internal;
@@ -61,14 +65,14 @@ class ServeCommand extends BaseCommand {
     await this.ensureStaged({ environment: 'development' });
     const stageWatch = this.startStageWatch({ environment: 'development' });
 
-    // What the server needs beside it, taken down once it has ended, by itself or by a stop
-    const closers = [() => stageWatch.close(), () => clearPortsFile(projectDir)];
-    const beside = [];
+    // Everything this command started, taken down once its server has ended, by itself or by a stop, or lost its port
+    const closers = [() => stageWatch.close()];
+    const programs = [];
     let served = Promise.resolve();
     let cleaned = null;
     const cleanUp = () => (cleaned ??= (async () => {
       closers.forEach((close) => close());
-      await Promise.all(beside.map((program) => this.endProgram(program)));
+      await Promise.all(programs.map((program) => this.endProgram(program)));
     })());
     const stop = exitOnStop(async () => {
       await served.catch(() => {});
@@ -76,12 +80,15 @@ class ServeCommand extends BaseCommand {
     });
 
     // Start @omega.js/backend watcher in background
-    beside.push(new WatchCommand(self).startBackground({ stop }));
+    programs.push(new WatchCommand(self).startBackground({ stop }));
 
     // Start HTTPS proxy if enabled. If certs can't be obtained, fall back to
     // plain HTTP: don't set OMEGA_HTTPS_PORT or redirect to the internal port.
     const proxy = httpsEnabled
-      ? await this._startHttpsProxy(port, internalPort, projectDir)
+      ? await this._startHttpsProxy(port, internalPort, projectDir).catch(async (error) => {
+        await cleanUp();
+        throw error;
+      })
       : null;
     const httpsReady = proxy !== null;
     if (httpsReady) closers.push(() => proxy.close());
@@ -90,7 +97,7 @@ class ServeCommand extends BaseCommand {
     // actually speaks plain http: the internal firebase-serve port under the
     // https proxy, the public port otherwise. Hosting's port from firebase.json
     // would point http at the TLS proxy, a dead target.
-    beside.push(this.startStripeWebhookForwarding(httpsReady ? internalPort : port, { stop }));
+    programs.push(this.startStripeWebhookForwarding(httpsReady ? internalPort : port, { stop }));
 
     // Publish the resolved map for siblings: `omega dev` composes it
     // into the page chrome, so @omega.js/client's getApiUrl follows even a
@@ -99,6 +106,8 @@ class ServeCommand extends BaseCommand {
     writePortsFile(projectDir, httpsReady
       ? { https: port, hosting: internalPort }
       : { hosting: port });
+    // Armed here and no earlier: until now the file there may be a running emulator's
+    closers.push(() => clearPortsFile(projectDir));
 
     // The firebase child's own log, beside firebase-tools' *-debug.log files.
     // The reset sentinel lets a sibling process ask this long-lived log for a
@@ -150,12 +159,23 @@ class ServeCommand extends BaseCommand {
     // Where hosting speaks plain http (the env channel: functions inherit)
     firebaseEnv.OMEGA_HOSTING_PORT = String(firebasePort);
 
-    const { child, closed } = spawnShell(`firebase serve --port ${firebasePort}`, {
+    const server = spawnShell(`firebase serve --port ${firebasePort}`, {
       cwd: projectDir,
       stdio: ['inherit', 'pipe', 'pipe'],
       env: firebaseEnv,
       stop,
     });
+    programs.push(server);
+    const { child, closed } = server;
+
+    // Hosting on any other port ends the command: the ports file, the proxy and the functions all have this one
+    const readHostingPort = hostingPortReader(firebasePort);
+    const hostingLost = new Promise((resolve, reject) => {
+      child.stdout.on('data', (data) => {
+        if (readHostingPort(data.toString())) reject(lostPortError(firebasePort, 'hosting'));
+      });
+    });
+
     child.stdout.on('data', (data) => {
       process.stdout.write(data);
       const text = data.toString();
@@ -174,7 +194,7 @@ class ServeCommand extends BaseCommand {
     });
 
     served = closed;
-    const { code, stopped } = await closed.finally(cleanUp);
+    const { code, stopped } = await Promise.race([closed, hostingLost]).finally(cleanUp);
     if (code !== 0) this.log(chalk.gray('\n  Server stopped.\n'));
     // A page still open on the proxy would hold this process up; after a stop, exitOnStop ends it
     if (stopped === null) process.exit(code);
@@ -196,6 +216,7 @@ class ServeCommand extends BaseCommand {
     if (!certs) {
       this.log(chalk.yellow('  HTTPS disabled — could not obtain certificates.'));
       this.log(chalk.yellow(`  Install mkcert for trusted local HTTPS: ${mkcertInstallHint()}\n`));
+      if (httpsPort === NO_HOSTING_PORT) throw noHostingPortError('--port');
       return null;
     }
 

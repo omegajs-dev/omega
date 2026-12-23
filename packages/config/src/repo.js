@@ -17,6 +17,7 @@ const path = require('node:path');
 const { isPlainObject } = require('./merge.js');
 const { targetUrl, brandHost } = require('./targets.js');
 const { isDefaultPagesHost } = require('./api-address.js');
+const { onUnlessOff } = require('./env-when.js');
 // The two provider lists live in schema.js, with the rules that enumerate
 // them (the WINBACK_DURATIONS pattern), and are re-exported here: this module
 // is where every reader takes them from.
@@ -143,6 +144,14 @@ function releasesRepo(config) {
 }
 
 /**
+ * Whether a desktop target publishes to that repo: off for `releases: false` and for
+ * `enabled: false` in it, on when absent. The site's links add their own opt-in to it.
+ * @param {object} config - A desktop target's resolved config, or its `targets` entry.
+ * @returns {boolean}
+ */
+const releasesOn = onUnlessOff('releases.enabled');
+
+/**
  * A declared target's entry, by name.
  * @param {object} config - Composed omega config carrying `targets`.
  * @param {string} name - The target name.
@@ -178,8 +187,8 @@ function hostingProvider(config, name) {
 
 /**
  * A web target's own repo: `<brand.id>-<target name>` under the brand's owner, holding the
- * BUILT site only (one force-orphan commit on `gh-pages`). A separate repo lets the source
- * monorepo stay private in a free org.
+ * BUILT site only (on `gh-pages`, the last deploy and the one before it). A separate repo lets
+ * the source monorepo stay private in a free org.
  *
  * @param {object} config - Composed omega config carrying `targets`.
  * @param {string} name - The web target's name.
@@ -292,6 +301,7 @@ module.exports = {
   repoDrift,
   repoMissing,
   releasesRepo,
+  releasesOn,
   websiteRepo,
   hostingProvider,
   pagesHost,

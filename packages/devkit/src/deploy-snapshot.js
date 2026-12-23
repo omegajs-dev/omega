@@ -1,30 +1,27 @@
 /**
  * deploy-snapshot: push a brand folder to its repo as a MIRROR, then wait for
- * GitHub to see the workflow there. The commit is built out of a temporary
- * index on the deploy ref's re-rooted previous snapshot, its root the brand
- * folder, and pushed as a fast-forward; the one write to a DEFAULT branch is
- * `pushWorkflowFiles`. What rides is what the brand's ignore rules allow, plus
- * the paths force-added past them (the staged install, the resolved company
- * layer). The token travels in the environment through
- * `@omega.js/devkit/git-auth`, never in argv.
+ * GitHub to see the workflow there. The tree is built out of a temporary index,
+ * its root the brand folder, and `push-folder.js` puts it on the deploy ref; the
+ * one write to a DEFAULT branch is `pushWorkflowFiles`. What rides is what the
+ * brand's ignore rules allow, plus the paths force-added past them (the staged
+ * install, the resolved company layer).
  * The full contract: docs/shared/deploys.md § The snapshot push.
  */
 
 // Libraries
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-const { setTimeout: delay } = require('node:timers/promises');
 const jetpack = require('fs-jetpack');
 const { resolveCompany, companySection, BRANDMARK_SOURCE, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE } = require('@omega.js/config');
-const { gitAuthEnv, scrubToken, scrubbedFailure } = require('./git-auth.js');
+const { API_BASE, ghHeaders, gitData, shortSha } = require('./github-api.js');
 const { composedWorkflowOwner } = require('./ci-workflows.js');
+const { pollUntil } = require('./poll.js');
+const { pushTree, runGit } = require('./push-folder.js');
+const { stopError } = require('./stop-signals.js');
 const { formatJson } = require('./write-json.js');
 const { makeTempDir } = require('./temp-dir.js');
 
 // Constants
-const API_BASE = 'https://api.github.com';
 const SNAPSHOT_MESSAGE = 'chore(deploy): snapshot the brand for this run';
-const REROOT_MESSAGE = 'chore(deploy): re-root the snapshot chain on the previous snapshot';
 // What a target's build reads off the company tree, so all of it a runner is handed.
 const COMPANY_SHARED = ['themes', BRANDMARK_SOURCE];
 // Where GitHub reads a workflow from, in the repo and on disk alike.
@@ -33,27 +30,6 @@ const WORKFLOWS_DIR = '.github/workflows';
 // dispatch before that 404s: about a minute of polling, then a loud failure.
 const POLL_ATTEMPTS = 20;
 const POLL_INTERVAL_MS = 3000;
-// A ref update GitHub has accepted can still read as the previous tip for a
-// moment, and a fetch then misses the root: a short poll, then a loud failure.
-const REROOT_POLL_ATTEMPTS = 10;
-const REROOT_POLL_INTERVAL_MS = 1000;
-
-/** Run a command and capture its stdout (a file and an argument array, never a shell string). */
-function execCommand(file, args, options = {}) {
-  return execFileSync(file, args, { encoding: 'utf8', ...options });
-}
-
-/**
- * A sha as every GitHub surface shows it: the first seven characters. Spelled
- * ONCE here, in the leaf every deploy module already imports, so a snapshot sha
- * reads the same in a dispatch line, a follow line and a brand root's log.
- *
- * @param {string} sha - The full commit sha.
- * @returns {string} its short form
- */
-function shortSha(sha) {
-  return String(sha).slice(0, 7);
-}
 
 /**
  * Push the brand folder to `<owner>/<repo>` at `ref` as a snapshot chained on the re-rooted tip.
@@ -65,6 +41,7 @@ function shortSha(sha) {
  * @param {Function} [options.fetchFn] - Injectable fetch, for the re-root (tests).
  * @param {object} [options.env] - The environment git runs in and the company layer resolves by (default: process.env).
  * @returns {Promise<string>} The pushed commit sha.
+ * @throws {Error} As pushTree; stopError's once the push has landed, for a stop that came during it.
  */
 async function pushSnapshot(options) {
   const {
@@ -74,9 +51,9 @@ async function pushSnapshot(options) {
     ref,
     token,
     message = SNAPSHOT_MESSAGE,
-    execFn = execCommand,
-    fetchFn = fetch,
-    refWait = {},
+    execFn,
+    fetchFn,
+    refWait,
     env = process.env,
   } = options;
 
@@ -88,11 +65,8 @@ async function pushSnapshot(options) {
 
   // The folder the temporary index and git's lock beside it live in.
   const scratch = makeTempDir('omega-snapshot-');
-  const git = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...env, GIT_INDEX_FILE: scratch.path('index') } });
-  // The network calls run on the real index: a fetch can start git's auto
-  // maintenance, which must never see the temporary one.
-  const remote = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...env, ...gitAuthEnv(token) } });
-  const url = `https://github.com/${owner}/${repo}.git`;
+  const local = { cwd: brandRoot, env: { ...env, GIT_INDEX_FILE: scratch.path('index') } };
+  const git = (...args) => runGit(args, local, execFn);
 
   const companyLayer = [];
   try {
@@ -100,7 +74,7 @@ async function pushSnapshot(options) {
     // the moment the push is done.
     writeCompanyLayer(brandRoot, companyLayer, { env });
 
-    const toplevel = git('rev-parse', '--show-toplevel').trim();
+    const toplevel = git('rev-parse', '--show-toplevel');
     // Index paths are always repo-root relative, so the prefix is what turns
     // the enclosing repo's tree into the brand's own.
     const prefix = path.relative(toplevel, path.resolve(brandRoot)).split(path.sep).join('/');
@@ -122,105 +96,31 @@ async function pushSnapshot(options) {
       git('add', '-f', '--', ...forced);
     }
 
-    const tree = git('write-tree').trim();
-    const brandTree = prefix ? subtreeOf(git, tree, prefix) : tree;
+    const tree = git('write-tree');
     // Chained on the previous snapshot made parentless, never on HEAD: the ref
     // holds the root, this snapshot and any admin publishes since, and the tree
-    // it was cut from stays off the brand's repo. The fetch brings the root's
-    // objects here; a ref moved since the re-root refuses the non-forced push.
-    const root = await rerootDeployRef({ owner, repo, ref, token, fetchFn, attempts: refWait.attempts, delayMs: refWait.delayMs });
-    remoteTip({ remote, url, owner, repo, ref, token });
-    const sha = git('commit-tree', brandTree, ...(root ? ['-p', root] : []), '-m', message).trim();
-
-    // Pushed BY SHA, so no local branch is ever created here. Not forced: a
-    // chained snapshot fast-forwards, and a ref moved since the read refuses.
-    try {
-      remote('push', url, `${sha}:refs/heads/${ref}`);
-    } catch (error) {
-      throw scrubbedFailure(`Pushing the snapshot to ${owner}/${repo}`, error, token);
-    }
+    // it was cut from stays off the brand's repo.
+    const { sha, stopped } = await pushTree({
+      git: local,
+      // On the real index: a fetch can start git's auto maintenance, which must
+      // never see the temporary one.
+      remote: { cwd: brandRoot, env },
+      owner,
+      repo,
+      ref,
+      tree: prefix ? subtreeOf(git, tree, prefix) : tree,
+      message,
+      token,
+      refWait,
+      fetchFn,
+      execFn,
+    });
+    if (stopped !== null) throw stopError(stopped);
 
     return sha;
   } finally {
     for (const entry of companyLayer) jetpack.remove(path.join(brandRoot, entry));
     scratch.remove();
-  }
-}
-
-/**
- * Re-root the deploy ref server-side: a tip with a parent is copied as a parentless commit
- * of its own tree, the ref force-moved there, then read until it answers the root.
- * @param {object} options - Required: `owner`, `repo`, `ref` and `token` (scrubbed from a failure).
- * @param {Function} [options.fetchFn] - Injectable fetch (tests).
- * @param {number} [options.attempts] - The poll budget of the wait for the root.
- * @param {number} [options.delayMs] - The wait between those polls.
- * @returns {Promise<string|null>} The root's sha (the tip itself when parentless), null with no ref.
- * @throws {Error} Naming the failed step, the wait running out included.
- */
-async function rerootDeployRef(options) {
-  const {
-    owner, repo, ref, token,
-    fetchFn = fetch,
-    attempts = REROOT_POLL_ATTEMPTS,
-    delayMs = REROOT_POLL_INTERVAL_MS,
-  } = options;
-  const { call, read, refHead } = gitData({ owner, repo, token, fetchFn });
-
-  const head = await refHead(ref);
-  if (!head) return null;
-
-  const tip = await read(await call(`/git/commits/${head}`), [200], `Reading the ${ref} tip commit`);
-  if (tip.parents.length === 0) return tip.sha;
-
-  const root = await read(
-    await call('/git/commits', { method: 'POST', body: JSON.stringify({ message: REROOT_MESSAGE, tree: tip.tree.sha, parents: [] }) }),
-    [201],
-    `Re-rooting ${ref}: creating the root commit`,
-  );
-  await read(
-    await call(`/git/refs/heads/${encodeURIComponent(ref)}`, { method: 'PATCH', body: JSON.stringify({ sha: root.sha, force: true }) }),
-    [200],
-    `Re-rooting ${ref}: moving the ref to the root commit`,
-  );
-
-  let seen = null;
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    seen = await refHead(ref);
-    if (seen === root.sha) return root.sha;
-    // The last attempt has nothing left to wait for.
-    if (attempt < attempts) await delay(delayMs);
-  }
-
-  throw new Error(`Re-rooting ${ref}: ${owner}/${repo}#${ref} still reads ${seen ? shortSha(seen) : 'no sha'} ${Math.round((attempts * delayMs) / 1000)}s after the ref update, not the root ${shortSha(root.sha)}, so the snapshot has nothing to chain on. Check https://github.com/${owner}/${repo}/commits/${ref} and deploy again.`);
-}
-
-/**
- * Fetch the deploy ref's tip from the mirror, so the root the re-root just left
- * exists locally for the snapshot to chain on: FETCH_HEAD only, no local ref. A
- * mirror with no such ref has nothing to fetch.
- * @param {object} options - Options.
- * @param {Function} options.remote - The bound git runner carrying the auth env.
- * @param {string} options.url - The mirror's url.
- * @param {string} options.owner - The mirror repo's owner.
- * @param {string} options.repo - The mirror repo's bare name.
- * @param {string} options.ref - The deploy branch.
- * @param {string} options.token - The GitHub token, scrubbed from a failure.
- */
-function remoteTip({ remote, url, owner, repo, ref, token }) {
-  const what = `Reading ${owner}/${repo}#${ref}`;
-
-  try {
-    remote('ls-remote', '--exit-code', url, `refs/heads/${ref}`);
-  } catch (error) {
-    // `--exit-code` answers 2 for a ref the mirror does not have: a first snapshot.
-    if (error && error.status === 2) return;
-    throw scrubbedFailure(what, error, token);
-  }
-
-  try {
-    remote('fetch', url, `refs/heads/${ref}`);
-  } catch (error) {
-    throw scrubbedFailure(what, error, token);
   }
 }
 
@@ -278,7 +178,7 @@ function hasCommit(git) {
 function subtreeOf(git, tree, prefix) {
   // `--full-tree`: a path is read from the REPO ROOT, and this runs inside the
   // brand folder, where the prefix names nothing.
-  const entry = git('ls-tree', '--full-tree', tree, '--', prefix).trim();
+  const entry = git('ls-tree', '--full-tree', tree, '--', prefix);
   const match = entry.match(/^\d+ tree ([0-9a-f]+)\t/);
 
   if (!match) {
@@ -286,61 +186,6 @@ function subtreeOf(git, tree, prefix) {
   }
 
   return match[1];
-}
-
-/** The headers every GitHub REST call here carries. */
-function ghHeaders(token) {
-  return {
-    Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'omega-deploy',
-  };
-}
-
-/**
- * A failed GitHub call's status and response body, the body being where GitHub
- * says why (a token without admin scope explains itself there).
- *
- * @param {Response} response - The failed response.
- * @returns {Promise<string>} `(<status>): <body>`.
- */
-async function failureDetail(response) {
-  const body = await response.text().catch(() => '');
-  return `(${response.status}): ${body || response.statusText || 'unknown error'}`;
-}
-
-/**
- * The git data API call shape every call here shares, bound to one repo and token.
- * @param {object} options - Options.
- * @param {string} options.owner - The repo's owner.
- * @param {string} options.repo - The repo's bare name.
- * @param {string} options.token - The GitHub token, scrubbed from a failure.
- * @param {Function} [options.fetchFn] - Injectable fetch (tests).
- * @returns {object} `call(route, init)` answers the response; `read(response, expected, what)` its
- *   json, null for an accepted non-2xx, else throws `<what> on <owner>/<repo> failed`; `fail(response,
- *   compose)` the scrubbed Error `compose(detail)` words; `refHead(name)` the branch's sha or null.
- */
-function gitData({ owner, repo, token, fetchFn = fetch }) {
-  const call = (route, init) => fetchFn(`${API_BASE}/repos/${owner}/${repo}${route}`, { headers: ghHeaders(token), ...init });
-  const fail = async (response, compose) => new Error(scrubToken(compose(await failureDetail(response)), token));
-  const read = async (response, expected, what) => {
-    if (!expected.includes(response.status)) {
-      throw await fail(response, (detail) => `${what} on ${owner}/${repo} failed ${detail}`);
-    }
-    // Every ACCEPTED non-2xx reads as "not there": a 404 for a file the branch
-    // does not hold, a 409 for a repo with no commits at all.
-    return response.status < 300 ? response.json() : null;
-  };
-
-  // A repo with no such branch answers 404, and a freshly created one 409 `Git
-  // Repository is empty.`: both are no head.
-  const refHead = async (name) => {
-    const ref = await read(await call(`/git/ref/heads/${encodeURIComponent(name)}`), [200, 404, 409], `Reading ${name}`);
-    return ref ? ref.object.sha : null;
-  };
-
-  return { call, read, fail, refHead };
 }
 
 /**
@@ -517,7 +362,7 @@ async function pushWorkflowFiles({ brandRoot, owner, repo, branch, token, fetchF
 /**
  * Point a repo's DEFAULT branch back at `main` when published output has taken it
  * over: a first web deploy that creates `gh-pages` on an empty repo leaves it the
- * default, and the next web deploy's force-push would wipe the workflows composed
+ * default, and the next web deploy's push would wipe the workflows composed
  * there. Run it before any workflow file is written.
  * @param {object} options - `owner`, `repo` (its bare name), `token`, `fetchFn` (the test seam).
  * @param {string|null} options.current - The default branch already read.
@@ -592,24 +437,18 @@ async function waitForWorkflow(options) {
 
   const url = `${API_BASE}/repos/${owner}/${repo}/actions/workflows/${workflow}`;
 
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    const response = await fetchFn(url, { headers: ghHeaders(token) });
+  await pollUntil({
+    attempts,
+    delayMs,
+    check: async (attempt) => {
+      const response = await fetchFn(url, { headers: ghHeaders(token) });
+      if (response.status === 200) return true;
 
-    if (response.status === 200) {
-      return;
-    }
-
-    if (logger) {
-      logger.log(`[${attempt}/${attempts}] ${workflow} is not registered on ${owner}/${repo} yet...`);
-    }
-
-    // The last attempt has nothing left to wait for.
-    if (attempt < attempts) {
-      await delay(delayMs);
-    }
-  }
-
-  throw new Error(`${workflow} is still not registered on ${owner}/${repo} (pushed to ${ref}) ${Math.round((attempts * delayMs) / 1000)}s after the push. GitHub indexes a pushed workflow within seconds, so this is a push that did not carry the file, or a repo whose default branch is not where the workflow landed. Check https://github.com/${owner}/${repo}/actions`);
+      if (logger) logger.log(`[${attempt}/${attempts}] ${workflow} is not registered on ${owner}/${repo} yet...`);
+      return false;
+    },
+    failure: (seconds) => `${workflow} is still not registered on ${owner}/${repo} (pushed to ${ref}) ${seconds}s after the push. GitHub indexes a pushed workflow within seconds, so this is a push that did not carry the file, or a repo whose default branch is not where the workflow landed. Check https://github.com/${owner}/${repo}/actions`,
+  });
 }
 
 /**
@@ -635,51 +474,38 @@ async function waitForRef(options) {
   const url = `${API_BASE}/repos/${owner}/${repo}/git/ref/heads/${ref}`;
   let last = null;
 
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    const response = await fetchFn(url, { headers: ghHeaders(token) });
+  await pollUntil({
+    attempts,
+    delayMs,
+    check: async (attempt) => {
+      const response = await fetchFn(url, { headers: ghHeaders(token) });
 
-    // A ref GitHub has not created yet (a first push) answers 404, which is a
-    // miss like any other resolution that is not this run's.
-    if (response.status === 200) {
-      const seen = ((await response.json()).object || {}).sha;
-
-      if (seen === sha) {
-        return;
+      // A ref GitHub has not created yet (a first push) answers 404, which is a
+      // miss like any other resolution that is not this run's.
+      if (response.status !== 200) {
+        last = `status ${response.status}`;
+        if (logger) logger.log(`[${attempt}/${attempts}] ${owner}/${repo}#${ref} answered ${response.status}, waiting for ${shortSha(sha)}...`);
+        return false;
       }
+
+      const seen = ((await response.json()).object || {}).sha;
+      if (seen === sha) return true;
 
       last = seen ? `sha ${seen}` : 'no sha at all';
-
-      if (logger) {
-        logger.log(`[${attempt}/${attempts}] ${owner}/${repo}#${ref} still resolves to ${shortSha(seen)}, waiting for ${shortSha(sha)}...`);
-      }
-    } else {
-      last = `status ${response.status}`;
-
-      if (logger) {
-        logger.log(`[${attempt}/${attempts}] ${owner}/${repo}#${ref} answered ${response.status}, waiting for ${shortSha(sha)}...`);
-      }
-    }
-
-    // The last attempt has nothing left to wait for.
-    if (attempt < attempts) {
-      await delay(delayMs);
-    }
-  }
-
-  throw new Error(`${owner}/${repo}#${ref} still does not carry the snapshot this deploy pushed (${sha}) ${Math.round((attempts * delayMs) / 1000)}s after the push: GitHub last reported ${last}. Dispatching now would build a tree this deploy did not push. Check https://github.com/${owner}/${repo}/commits/${ref}`);
+      if (logger) logger.log(`[${attempt}/${attempts}] ${owner}/${repo}#${ref} still resolves to ${shortSha(seen)}, waiting for ${shortSha(sha)}...`);
+      return false;
+    },
+    failure: (seconds) => `${owner}/${repo}#${ref} still does not carry the snapshot this deploy pushed (${sha}) ${seconds}s after the push: GitHub last reported ${last}. Dispatching now would build a tree this deploy did not push. Check https://github.com/${owner}/${repo}/commits/${ref}`,
+  });
 }
 
 module.exports = {
   pushSnapshot,
-  rerootDeployRef,
-  gitData,
   pushWorkflowFiles,
   composedWorkflowFiles,
   defaultBranchOf,
   healDefaultBranch,
   waitForWorkflow,
   waitForRef,
-  ghHeaders,
-  shortSha,
   SNAPSHOT_MESSAGE,
 };

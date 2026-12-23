@@ -11,7 +11,7 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const admin = require('firebase-admin');
 const { describe, test, applyEnv, ownEnv, writeTree } = require('@omega.js/backend/test');
-const connectTrap = require('../../dist/test/connect-trap.js');
+const connectTrap = require('../../dist/vendor/devkit/test/connect-trap.js');
 const { recordAttempts } = require('../lib/_connect-attempts.js');
 const { refuseSpawns } = require('../lib/_spawn-attempts.js');
 const { assertEmulator } = require('../../dist/test/emulator-admin.js');
@@ -19,7 +19,6 @@ const { initFirebase } = require('../../dist/cli/commands/firebase-init.js');
 const { emulatorHostsEnv } = require('../../dist/cli/utils/emulator-hosts.js');
 const { loadFiles, getRulesFile } = require('../../dist/cli/utils/target-checks.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
-const helpers = require('../../dist/cli/commands/setup-tests/helpers.js');
 const backendPackage = require('../../package.json');
 const { buildDemoServiceAccount } = require('../../dist/cli/commands/setup-tests/service-account.js');
 const { Omega } = require('../../dist/omega/index.js');
@@ -65,7 +64,7 @@ describe('no test or dev process holds a live firebase-admin client', () => {
     const main = loadFiles({ firebaseProjectPath: root, default: {}, argv: { _: ['test'] }, packageJSON: backendPackage });
     getRulesFile(main);
     main.projectId = liveId;
-    const checks = getTests({ main, package: main.package, packageJSON: backendPackage, gitignore: main.gitignore, hasContent: helpers.hasContent, loadJSON: helpers.loadJSON });
+    const checks = getTests({ main, package: main.package, packageJSON: backendPackage, gitignore: main.gitignore });
     const spawned = refuseSpawns(t);
 
     for (const check of checks) {

@@ -42,7 +42,7 @@ Auto-loaded from [src/gulp/tasks/](../../packages/extension/src/gulp/tasks/) via
 | Task | Source | Purpose |
 |---|---|---|
 | `defaults` | [tasks/defaults.js](../../packages/extension/src/gulp/tasks/defaults.js) | Copy framework defaults from `dist/defaults/` to consumer project on first run / setup. See [defaults.md](defaults.md). |
-| `distribute` | [tasks/distribute.js](../../packages/extension/src/gulp/tasks/distribute.js) | Copy consumer's `src/` files (HTML, manifest, locales, **static images**, etc.) to `dist/` |
+| `distribute` | [tasks/distribute.js](../../packages/extension/src/gulp/tasks/distribute.js) | Copy consumer's `src/` files (HTML, manifest, locales, **static images**, etc.) to `dist/`, the `{{ }}` tokens of the text ones rendered |
 | `sass` | [tasks/sass.js](../../packages/extension/src/gulp/tasks/sass.js) | Compile SCSS → CSS bundles with the load-path system (see [css.md](css.md)) |
 | `bundle` | [tasks/bundle.js](../../packages/extension/src/gulp/tasks/bundle.js) | Bundle JS per component entry point with esbuild |
 | `html` | [tasks/html.js](../../packages/extension/src/gulp/tasks/html.js) | Run views through the two-step templating system (see [templating.md](templating.md)) |
@@ -54,7 +54,7 @@ Auto-loaded from [src/gulp/tasks/](../../packages/extension/src/gulp/tasks/) via
 
 ### Static assets
 
-`distribute` copies everything under `src/` EXCEPT what another task owns: `.js` (bundle), `.css/.scss/.sass` (sass), and `src/views/**/*.html` (the html task). Static images (`.png`, `.jpg`, `.svg`, `.webp`, …) copy as-is, byte-for-byte — this framework ships no imagemin task, so nothing else would carry them to `dist/` ([#259](https://github.com/omegajs-dev/omega/issues/259)). Consumers never need a `hooks/build/pre.js` copy step for images.
+`distribute` copies everything under `src/` EXCEPT what another task owns: `.js` (bundle), `.css/.scss/.sass` (sass), and `src/views/**/*.html` (the html task). Static images (`.png`, `.jpg`, `.svg`, `.webp`, …) copy as-is, byte-for-byte: this framework ships no imagemin task, so nothing else would carry them to `dist/` ([#259](https://github.com/omegajs-dev/omega/issues/259)). Consumers never need a `hooks/build/pre.js` copy step for images. A static text file takes `{{ }}` tokens on the way: [templating.md](templating.md#static-files).
 
 ## Bundling
 

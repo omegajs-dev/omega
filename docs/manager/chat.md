@@ -10,9 +10,9 @@ outcome (the credential never gates a run).
 
 - **`chat`** — the agent's managed fields (name, website, image from `brand.images.brandmark`)
   and its KNOWLEDGE: the packaged baseline with the brand's values filled in — `{website}`,
-  `{description}`, `{pricing}` generated from `payment.products`, `{sponsorshipsUrl}` — plus
-  the brand repo's `config/chatsy.md` appended when present. Diff-synced and patched with a
-  LEAF MASK, so Chatsy-owned fields (owner, id, metadata, other settings) survive.
+  `{description}`, `{pricing}` generated from `payment.products`, `{sponsorshipsUrl}`.
+  - `config/chatsy.md` is appended when there is one: the brand's own, else its company's, never both ([company.md](company.md)). `{website}` in it is this brand's address.
+  - Diff-synced and patched with a LEAF MASK, so Chatsy-owned fields (owner, id, metadata, other settings) survive.
 - **`user`** — the agent owner's subscription set to
   `inbound.chat.providers.chatsy.plan` (Chatsy's Max top tier by default) through the shared
   owner-plan reconciliation.
@@ -32,10 +32,8 @@ A `web` target is required: the chat widget lives on the brand's website.
 
 ## The three auth tiers (Ian 2026-07-13)
 
-1. **Operator SA** — `CHATSY_SERVICE_ACCOUNT` in the brand `.env`. Full create + manage: a
-   missing `agentId` with a `templateAgentId` MINTS the brand's own agent (product user + doc
-   templated from the donor), writes the id back, and converges name/knowledge/plan in the same
-   run.
+1. **Operator SA**: `CHATSY_SERVICE_ACCOUNT` in the brand's or its company's `.env`, a path read as in [server.md](server.md#config-and-credentials).
+   - Full create + manage: a missing `agentId` with a `templateAgentId` MINTS the brand's own agent (product user + doc templated from the donor), writes the id back, and converges name/knowledge/plan in the same run.
 2. **User API key** — `CHATSY_API_KEY` is recognized; product-API management lands when those
    routes are verified.
 3. **Dashboard** — an interactive run opens chatsy.ai and takes the pasted agent id, with a

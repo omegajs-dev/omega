@@ -14,14 +14,8 @@ const { launchChrome, waitForTarget } = require('./helpers.js');
 // The bundled fixture extension: the package's own run boots it.
 const FIXTURE_PROJECT = path.join(__dirname, '..', 'fixtures', 'consumer-extension');
 
-// Why a loaded Chrome shows no extension target at all.
-const NOT_LOADED = [
-  'Chrome loaded but no chrome-extension target appeared: the extension failed to load. Common reasons:',
-  'manifest.json misses a required field (manifest_version: 3);',
-  'default_locale is set but _locales/<locale>/messages.json is missing;',
-  '__MSG_*__ placeholders are used without default_locale and _locales/;',
-  'a referenced file (background.service_worker, content_scripts) is not on disk.',
-].join(' ');
+// An extension Chrome refuses never gets here: launchChrome fails with Chrome's own reason.
+const NO_TARGET = 'Chrome accepted the extension, but no chrome-extension target appeared in time: its manifest names no background.service_worker and it opened no page, or its worker was slow to start.';
 
 /**
  * Locate the Chrome-loadable build of the consumer extension, in order:
@@ -104,7 +98,7 @@ function bootFacts(projectRoot, { env = process.env } = {}) {
 
 /**
  * The loaded extension's facts. Most MV3 extensions have a service worker; one
- * without still shows a chrome-extension target.
+ * without shows a chrome-extension target only while a page of its own is open.
  * @param {object} browser - Puppeteer Browser.
  * @param {string} manifestPath - The loaded manifest.json.
  * @returns {Promise<{id: string, manifest: object, popupUrl: string|null, optionsUrl: string|null}>}
@@ -112,7 +106,7 @@ function bootFacts(projectRoot, { env = process.env } = {}) {
 async function loadedExtension(browser, manifestPath) {
   const swTarget = await waitForTarget(browser, (t) => t.type() === 'service_worker' && t.url().startsWith('chrome-extension://'), 5000);
   const target = swTarget || browser.targets().find((t) => t.url().startsWith('chrome-extension://'));
-  if (!target) throw new Error(NOT_LOADED);
+  if (!target) throw new Error(NO_TARGET);
 
   const id = target.url().split('/')[2];
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

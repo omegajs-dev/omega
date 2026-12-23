@@ -6,7 +6,7 @@ const jetpack = require('fs-jetpack');
 const yaml = require('js-yaml');
 const sharp = require('sharp');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, ownEnv, applyEnv, stubModule } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, applyEnv, stubModule, writeTree } = require('@omega.js/desktop/test');
 const { toSiteGlobal } = require('../../../../dist/vendor/config/site-global.js');
 const { copyDefaults } = require('../../../../dist/commands/lib/ensure-target.js');
 const { inProject, endOf } = require('../../../lib/_in-project.js');
@@ -48,7 +48,7 @@ async function driveTask(task, { platform, login, snap = {} }) {
   const root = mkTmp('desktop-snap-task-');
   const desktop = { type: 'desktop', platforms: { linux: { formats: { snap } } } };
   jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify({ brand: { id: 'acme-app', name: 'Acme' }, targets: { desktop } }, null, 2));
-  jetpack.write(path.join(root, 'dist', 'electron-builder.yml'), 'appId: dev.acme.app\nproductName: Acme\n');
+  jetpack.write(path.join(root, 'dist', 'electron-builder.yml'), 'appId: dev.acme.app\nproductName: Acme\npublish: { provider: github, owner: Acme-Org, repo: acme-app-releases }\n');
 
   // The same module path the task's own require('electron-builder') answers from
   const resolved = require.resolve('electron-builder', { paths: [TASKS] });
@@ -61,6 +61,37 @@ async function driveTask(task, { platform, login, snap = {} }) {
   } finally {
     unstub();
   }
+}
+
+/**
+ * Run the build-config task in a staged desktop target and read the electron-builder.yml it wrote.
+ * @param {string} projectRoot - The target's folder.
+ * @param {string} home - The omega home of the run.
+ * @returns {Promise<object>} The written yml, parsed.
+ */
+async function builtConfig(projectRoot, home) {
+  const env = ownEnv({ OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: home });
+  const error = await onHost('build-config', { platform: 'darwin', cwd: projectRoot, env }, endOf);
+  if (error) throw error;
+  return yaml.load(jetpack.read(path.join(projectRoot, 'dist', 'electron-builder.yml')));
+}
+
+/**
+ * The electron-builder.yml of a brand's desktop target with this releases switch.
+ * @param {object|boolean} releases - The target's `releases`.
+ * @param {{ addressed?: boolean }} [options] - `addressed: false` leaves out `repo`, so no releases repo has an address.
+ * @returns {Promise<object>} The written yml, parsed.
+ */
+async function buildConfigWithReleases(releases, { addressed = true } = {}) {
+  const root = writeTree({
+    'config/omega.json5': JSON.stringify({
+      brand: { id: 'acme-app', name: 'Acme', url: 'https://acme.example.com', contact: { email: 'support@acme.example.com' } },
+      ...(addressed ? { repo: { provider: 'github', owner: 'Acme-Org' } } : {}),
+      targets: { desktop: { type: 'desktop', releases } },
+    }),
+    'targets/desktop/package.json': '{ "name": "acme-desktop", "version": "1.0.0" }',
+  }, 'desktop-releases-switch-');
+  return builtConfig(path.join(root, 'targets', 'desktop'), path.join(root, 'home'));
 }
 
 /**
@@ -77,11 +108,7 @@ async function buildConfigUnderParent({ brand, parent }) {
   jetpack.write(path.join(root, 'brand', 'config', 'omega.json5'), JSON.stringify({ brand, company: { id: parent.id }, targets: { desktop: { type: 'desktop' } } }, null, 2));
   jetpack.write(path.join(root, 'home', 'brands.json'), JSON.stringify({ [parent.id]: { root: parentRoot } }));
   jetpack.write(path.join(projectRoot, 'package.json'), '{ "name": "acme-desktop", "version": "1.0.0" }');
-
-  const env = ownEnv({ OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: path.join(root, 'home') });
-  const error = await onHost('build-config', { platform: 'darwin', cwd: projectRoot, env }, endOf);
-  if (error) throw error;
-  return yaml.load(jetpack.read(path.join(projectRoot, 'dist', 'electron-builder.yml')));
+  return builtConfig(projectRoot, path.join(root, 'home'));
 }
 
 // electron-builder names the snap after the Linux executable: linux.executableName,
@@ -503,11 +530,12 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(released.built.length, 1);
   }));
 
-  test('the package-quick task on Linux with the snap on and no snap login does not refuse', step(async () => {
+  test('the package-quick task on Linux with the snap on and no snap login does not refuse, and packages with publish: null in place of the yml\'s address', step(async () => {
     const { error, built } = await driveTask('package-quick', { platform: 'linux', login: false });
 
     assert.strictEqual(error, null);
     assert.strictEqual(built.length, 1);
+    assert.strictEqual(built[0].config.publish, null);
   }));
 
   test('the generated build workflow installs snapcraft on the Linux job', step(async () => {
@@ -607,14 +635,16 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     });
   }));
 
-  test('publishConfig: releases.enabled false publishes nowhere, and an unaddressable repo emits no block', step(() => {
+  test('publishConfig: releases off, as `enabled: false` or as `false` alone, and releases on with no repo address, all answer null', step(() => {
     const { publishConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
 
-    assert.strictEqual(publishConfig({
-      brand: { id: 'acme' },
-      repo: { provider: 'github', owner: 'Acme-Org' },
-      releases: { enabled: false },
-    }), null);
+    for (const releases of [{ enabled: false }, false]) {
+      assert.strictEqual(publishConfig({
+        brand: { id: 'acme' },
+        repo: { provider: 'github', owner: 'Acme-Org' },
+        releases,
+      }), null, `releases: ${JSON.stringify(releases)}`);
+    }
 
     // No owner anywhere: half an address addresses nothing.
     assert.strictEqual(publishConfig({ brand: { id: 'acme' }, releases: {} }), null);
@@ -700,4 +730,23 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
       assert.deepStrictEqual([...centre], [255, 0, 0, 255], `${platform} app icon is the red brandmark`);
     }
   }));
+});
+
+describe('build-config: the publish address in electron-builder.yml follows the releases switch', () => {
+  // A missing key is what makes electron-builder look for a repo by itself
+  for (const releases of [false, { enabled: false }]) {
+    test(`releases: ${JSON.stringify(releases)} in a brand's desktop target writes publish: null, never no key`, async () => {
+      assert.strictEqual((await buildConfigWithReleases(releases)).publish, null);
+    });
+  }
+
+  test('releases on with no repo address writes publish: null too, never no key', async () => {
+    assert.strictEqual((await buildConfigWithReleases({}, { addressed: false })).publish, null);
+  });
+
+  test('releases on names the brand\'s own releases repo', async () => {
+    const { publish } = await buildConfigWithReleases({});
+
+    assert.strictEqual(`${publish.owner}/${publish.repo}`, 'Acme-Org/acme-app-releases');
+  });
 });

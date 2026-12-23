@@ -4,7 +4,7 @@
  * The launch is devkit's `launchBrowser` and the bounded close its `closeChrome` (`@omega.js/devkit/test/browser`).
  */
 
-const { launchBrowser } = require('@omega.js/devkit/test/browser');
+const { launchBrowser, closeChrome } = require('@omega.js/devkit/test/browser');
 
 /**
  * Puppeteer, or null when it is not installed (the layers that need it skip).
@@ -24,18 +24,22 @@ function loadPuppeteer() {
  * launch. MV3 workers start only in the new headless mode, puppeteer's `true`.
  * @param {object} puppeteer - The puppeteer module.
  * @param {string} extensionDir - The directory holding the extension's manifest.json.
- * @param {string[]} [args] - Chrome switches added after the load's own, e.g. `--host-resolver-rules=...`.
- * @returns {Promise<object>} The Puppeteer Browser.
+ * @param {string[]} [args] - Chrome switches the launch adds, e.g. `--host-resolver-rules=...`.
+ * @param {{env?: object}} [options] - The environment Chrome is found by and runs in (default: process.env).
+ * @returns {Promise<object>} The Puppeteer Browser, the extension loaded; rejects with Chrome's reason when it will not load.
  */
-function launchChrome(puppeteer, extensionDir, args = []) {
-  return launchBrowser({
-    puppeteer,
-    args: [
-      `--disable-extensions-except=${extensionDir}`,
-      `--load-extension=${extensionDir}`,
-      ...args,
-    ],
-  });
+async function launchChrome(puppeteer, extensionDir, args = [], { env } = {}) {
+  // Google's own Chrome ignores `--load-extension`; the debugger's load works in every
+  // Chrome, over a pipe alone. The load is asked for here: puppeteer never awaits the
+  // folders its `enableExtensions` list names, so a refused one would fail no launch.
+  const browser = await launchBrowser({ puppeteer, env, args, pipe: true, enableExtensions: true });
+  try {
+    await browser.installExtension(extensionDir);
+    return browser;
+  } catch (error) {
+    await closeChrome(browser);
+    throw new Error(`Chrome did not load the extension at ${extensionDir}: ${error.message}`);
+  }
 }
 
 /**

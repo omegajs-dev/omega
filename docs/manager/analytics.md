@@ -32,7 +32,7 @@ The cross-framework event contract — the catalog, the placement rule, consent 
   that provider outright.
 
 **Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` (the `analytics.edit` scope;
-tokens cache to `.omega/auth/google-tokens.json`, the store every Google service shares), plus `META_ACCESS_TOKEN` and
+the sign-in every Google service shares, the brand's own file or its company's, [cloud.md § Config](cloud.md#config)), plus `META_ACCESS_TOKEN` and
 `TIKTOK_ACCESS_TOKEN` — the names `@omega.js/backend` reads. Both pixel tokens are OPTIONAL
 (`gates: false`): a pixel-only brand is never asked for a Google credential, and a Google-only
 brand is never gated on a pixel token. Each stream's Measurement Protocol secret goes to the

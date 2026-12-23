@@ -15,11 +15,11 @@ Browser work runs through the **`chrome-devtools` MCP** (via mcp-router). There 
 - **Self-signed HTTPS is pre-accepted** (`--acceptInsecureCerts` in the upstream) — dev servers load without certificate interstitials.
 - **NEVER quit/kill Chrome by app name** (`killall "Google Chrome"`, osascript) — that's the user's personal browser, not yours.
 
-Humans: the agent's Chrome window is visible — you can watch it drive. Full reference: `~/.claude/mcp-server/servers/chrome-devtools/CLAUDE.md`.
+Humans: the agent's Chrome window is visible, so you can watch it drive. The router behind it: [mcp-router/index.md](../mcp-router/index.md#bundled-upstreams).
 
 ## Electron apps are the exception (attach, don't launch)
 
-An Electron dev app is a running singleton, so you ATTACH to it instead of launching a browser: the `chrome-devtools-electron` MCP upstream (reads `OMEGA_CDP_PORT`, default 9222, expanded once at session start) or the desktop framework's per-invocation `npx omega cdp`. See @omega.js/desktop's `docs/backend/cdp-debugging.md`.
+An Electron dev app is a running singleton, so you ATTACH to it instead of launching a browser: the `chrome-devtools-electron` MCP upstream (reads `OMEGA_CDP_PORT`, default 9222, expanded once at session start) or the desktop framework's per-invocation `npx omega cdp`. See the desktop's own [cdp-debugging.md](../desktop/cdp-debugging.md).
 
 ## @omega.js/backend specifics
 

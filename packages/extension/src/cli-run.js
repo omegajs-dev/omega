@@ -2,22 +2,14 @@
  * run(): the CLI body, shared by bin/omega (via dist/omega-bin.js, the
  * dispatcher) and cross-framework dispatch ('@omega.js/extension/cli').
  */
-// The value-less flags this CLI owes the parse: every other flag takes the next
-// token as its value. Those of a verb that takes paths are on its verb row.
-const BOOLEAN_FLAGS = ['direct', 'dry-run', 'secrets', 'major', 'force-fresh'];
+// The value-less flags this CLI alone reads: every other flag takes the next token as its
+// value. Those more CLIs read, and those of a verb that takes paths, are devkit's to declare.
+const BOOLEAN_FLAGS = [];
 
 async function run() {
-  // Local-dist freshness guard: a stale locally-linked dist rebuilds and the
-  // invocation re-execs once, so no command ever runs stale framework code
-  await require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/extension' });
-
-  // Boot preludes: the cheap, non-interactive checks every verb passes through,
-  // filtered by the verb about to run
-  require('@omega.js/devkit/preludes').runPreludes({ args: process.argv.slice(2), targetDir: process.cwd() });
-
   // The router owns --help/--version, so both route through the alias table
   // and the router's built-in help.
-  const argv = require('@omega.js/devkit/argv').parseArgv(process.argv.slice(2), { booleans: BOOLEAN_FLAGS });
+  const argv = await require('@omega.js/devkit/cli-boot').bootCli({ packageName: '@omega.js/extension', booleans: BOOLEAN_FLAGS });
   const cli = new (require('./cli.js'))(argv);
 
   return cli.process(argv);

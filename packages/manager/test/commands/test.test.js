@@ -1065,19 +1065,27 @@ describe('test-command', () => {
     assert.deepStrictEqual(forwarded._, ['deploy']);
   });
 
-  test('every value-LESS manage flag is declared, and the value-taking one is not', () => {
+  test('a flag a target reads as value-less reads the same at the brand root: `omega deploy --direct x` keeps x a word', () => {
+    const { BOOLEAN_FLAGS } = require('../../src/cli-run.js');
+    const { parseArgv } = require('@omega.js/devkit/argv');
+
+    for (const flag of ['direct', 'secrets', 'https']) {
+      const argv = parseArgv(['deploy', `--${flag}`, 'x'], { booleans: BOOLEAN_FLAGS });
+      assert.strictEqual(argv[flag], true, `--${flag}`);
+      assert.deepStrictEqual(argv._, ['deploy', 'x'], `--${flag}`);
+    }
+  });
+
+  test('a value-LESS manage flag never eats the token after it, and the value-taking one keeps its value', () => {
     const { BOOLEAN_FLAGS } = require('../../src/cli-run.js');
     const { parseArgv } = require('@omega.js/devkit/argv');
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     for (const flag of ['verbose', 'strict', 'dry-run', 'major', 'force-fresh']) {
-      assert.ok(BOOLEAN_FLAGS.includes(flag), `--${flag} takes no value, so it must be declared boolean`);
+      const argv = parse(['manage', `--${flag}`, 'payment']);
+      assert.strictEqual(argv[flag], true, `--${flag}`);
+      assert.deepStrictEqual(argv._, ['manage', 'payment'], `--${flag}`);
     }
-
-    // The pin: a declared boolean never eats the token after it.
-    const argv = parse(['manage', '--strict', 'payment']);
-    assert.strictEqual(argv.strict, true);
-    assert.deepStrictEqual(argv._, ['manage', 'payment']);
     assert.deepStrictEqual(parse(['--force', 'manage'])._, ['manage'], 'nor the command typed after it');
 
     // --reset-assets is value-TAKING (bare = both kinds, `logos`/`templates`

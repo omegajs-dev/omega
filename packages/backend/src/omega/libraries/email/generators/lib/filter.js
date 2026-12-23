@@ -7,14 +7,8 @@
  * into the structure generator.
  *
  * Fit scoring is a single AI call (one round-trip for the whole pool), using
- * a small/cheap model by default.
+ * the provider's own default model unless the config names one.
  */
-const DEFAULT_MODELS = {
-  openai: 'gpt-5.4-mini',
-  anthropic: 'claude-opus',
-  'claude-code': 'claude-opus-4-7',
-};
-
 const FIT_THRESHOLD = 6; // 0-10 scale; only sources scoring >= this make it through
 
 const FILTER_SCHEMA = {
@@ -55,7 +49,7 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
   }
 
   const provider = newsletterConfig?.provider?.filter || 'openai';
-  const model = newsletterConfig?.model?.filter || DEFAULT_MODELS[provider];
+  const model = newsletterConfig?.model?.filter || ai.defaultModel(provider);
   const startTime = Date.now();
 
   ctx.log(`Newsletter filter: scoring ${sources.length} sources (provider=${provider} threshold=${FIT_THRESHOLD})`);

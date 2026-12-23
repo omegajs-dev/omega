@@ -49,8 +49,8 @@ Two consumption paths (plan §4 A0):
 | `omega_logo` | inline | `options.logos.dir`; per-instance SVG id prefixing (url()/href/xlink:href refs rewritten) |
 | `omega_image` | inline | pure HTML builder (picture + webp sources + lazy placeholders; `max_width`, `webp=false`, external `<img>`) |
 | `omega_video` | inline | pure HTML builder (flag attrs, mime map, lazy sources; `max_width`) |
-| `omega_member` | inline | `options.getCollection('team')` — docs `{ id, url, data }` |
-| `omega_post` | inline | `options.getCollection/getCollectionNames` — id / substring / custom `post.id` matching across collections |
+| `omega_member` | inline | `options.getCollection('team')`, docs `{ id, url, data }`: an exact id or slug, else a part of the id |
+| `omega_post` | inline | `options.getCollection/getCollectionNames`: an exact id, slug or `post.id` in any collection, else a part of the id |
 
 Port simplification: the Ruby `member`/`post` `image-tag` property re-parsed a
 `{% omega_image %}` template string; the JS calls the shared `buildImageHtml()`

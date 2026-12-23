@@ -317,6 +317,25 @@ describe('static', () => {
     assert.match(fs.readFileSync(path.join(dist, 'skin.html'), 'utf8'), /<main id="?company-skin"?>\s*hello/);
   });
 
+  test('`imagemin: false` ships a site\'s images as they are, with no resized copy', async () => {
+    const photo = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#3c3cc8' } }).jpeg().toBuffer();
+    const { target } = brandWithWeb({
+      brand: {
+        'config/omega.json5': `{
+          brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com', description: 'A fixture brand.' },
+          targets: { web: { type: 'web', imagemin: false } },
+        }`,
+      },
+      target: { 'src/assets/images/photo.jpg': photo },
+    });
+
+    await buildIn(target);
+
+    const images = path.join(target, 'dist', 'assets', 'images');
+    assert.deepStrictEqual(fs.readdirSync(images).filter((name) => name.startsWith('photo')), ['photo.jpg']);
+    assert.ok(fs.readFileSync(path.join(images, 'photo.jpg')).equals(photo), 'byte for byte the brand\'s own file');
+  });
+
   test('the nav takes the brandmark svg the build derived', async () => {
     const { dist } = await brandmarkOnlyBuild();
     const $ = cheerio.load(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'));

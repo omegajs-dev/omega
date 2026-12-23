@@ -11,11 +11,14 @@
  * A 403 (no "Account Settings Write" on the token) returns warned; the walk continues.
  */
 const chalk = require('chalk').default;
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
 const { isForbidden } = require('../lib/cloudflare-api.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
+
+const counterOn = onUnlessOff('edge.providers.cloudflare.webAnalytics.enabled');
 
 const PERMISSION_REASON = 'CLOUDFLARE_TOKEN lacks the "Account Settings Write" permission, so Web Analytics was not reconciled: add it to the token';
 
@@ -47,9 +50,9 @@ async function reconcile(context, account) {
   cacheRead(brandRoot, 'web-analytics', { count: sites.length, site });
 
   // === DIFF ===
-  const desired = brandConfig?.edge?.providers?.cloudflare?.webAnalytics?.enabled;
+  const desired = counterOn(brandConfig);
   const current = site ? site.ruleset.enabled === true : false;
-  if (desired === undefined || desired === current) {
+  if (desired === current) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
     return { output: { webAnalytics: { updated: false } } };
   }

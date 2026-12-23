@@ -159,7 +159,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 
 - **Each file runs in its own process**, so one file's module state, env or `require.cache` never reaches another, with the folder the runner started in as its cwd: the target root, or the web package on a `--scope=framework` run and on web's own run.
 - **Up to the machine's cores less one run at once.**
-- **A file named `*.serial.test.js` runs alone, after every other file has ended.** Web's six rebuild-polling suites under `test/commands/dev/watch/` carry the name, so they never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
+- **A file named `*.serial.test.js` runs alone, after every other file has ended.** Web's seven rebuild-polling suites under `test/commands/dev/watch/` carry the name, so they never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
 - **Each file's output prints whole, in sorted order**, so two files never interleave; the run ends on one totals line and the slowest files.
 - **A case's limit is the kit's `CASE_TIMEOUT`** (120000 ms) unless its own `timeout` option says otherwise; a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 

@@ -10,24 +10,24 @@ import { setupPasswordToggle } from '__main_assets__/js/libs/auth/password-toggl
 import { setupAlertDismiss } from '__main_assets__/js/libs/alert-dismiss.js';
 import { setupCopy } from '__main_assets__/js/libs/omega-copy.js';
 import { configureAnalytics } from '__main_assets__/js/libs/analytics.js';
+import { onUnlessOff } from '@omega.js/client/modules/switches.js';
 
 /**
- * A `when` for a config-gated module: loads when `omega.config[configKey]` is
- * enabled, and logs the truthful reason when it is not.
+ * A `when` for a config-gated module: loads when the rule says its section is on,
+ * and logs the truthful reason when it is not.
  * @param {string} configKey - the client config section that switches the module
- * @param {object} [gate]
- * @param {boolean} [gate.defaultOn] - an unmentioned section counts as enabled
+ * @param {function(object): boolean} [on] - a rule over the client config; left
+ *   out, the section is off until its `enabled` is set
  * @returns {function({ omega: object }, string): boolean}
  */
-function configured(configKey, { defaultOn = false } = {}) {
+function configured(configKey, on = (config) => !!config[configKey]?.enabled) {
   return ({ omega }, name) => {
-    const moduleConfig = omega.config[configKey];
-    const enabled = defaultOn ? moduleConfig?.enabled !== false : !!moduleConfig?.enabled;
+    const enabled = on(omega.config);
 
     if (!enabled) {
-      // Truthful either way: an absent section and a section that says
-      // `enabled: false` are different answers, so they get different words.
-      const why = moduleConfig ? `${configKey} is disabled` : `${configKey} is not configured`;
+      // Truthful either way: an absent section and a section that says it is off
+      // (`false`, or `enabled: false`) are different answers, so they get different words.
+      const why = omega.config[configKey] == null ? `${configKey} is not configured` : `${configKey} is disabled`;
       console.log(`Skipping ${name} (${why})`);
     }
 
@@ -52,8 +52,10 @@ const MODULES = [
   // gated on this visitor's consent and carries their attribution, on a page
   // whose own call sites never loaded.
   { name: 'configure-analytics', load: () => configureAnalytics() },
-  { name: 'auth.js', load: (context) => authModule(context) },
-  { name: 'lazy-loading.js', load: (context) => lazyLoadingModule(context) },
+  // `client.auth: false` is the short form of its `disabled` policy. The section
+  // has no `enabled`, so an `auth.enabled` changes nothing.
+  { name: 'auth.js', when: configured('auth', onUnlessOff('auth')), load: (context) => authModule(context) },
+  { name: 'lazy-loading.js', when: configured('lazyLoading'), load: (context) => lazyLoadingModule(context) },
   { name: 'query-strings.js', load: (context) => queryStringsModule(context) },
   { name: 'service-worker.js', load: (context) => serviceWorkerModule(context) },
   { name: 'language-switcher.js', load: (context) => languageSwitcherModule(context) },
@@ -89,13 +91,13 @@ const MODULES = [
     load: () => import('__main_assets__/js/core/dev-icon-audit.js').then(({ default: devIconAudit }) => devIconAudit()),
   },
 
-  // The consent gate is the one DEFAULT-ON module (`client.consent.enabled`): a
+  // The consent gate is DEFAULT-ON (`client.consent.enabled`): a
   // config that never mentions it still ships the banner, and only an explicit
   // `false` drops it. Never read it strict-truthy, or a config built outside
   // loadConfig() would ship a site with no consent gate.
   {
     name: 'consent.js',
-    when: configured('consent', { defaultOn: true }),
+    when: configured('consent', onUnlessOff('consent.enabled')),
     load: (context) => import('__main_assets__/js/core/consent.js').then(({ default: consentModule }) => consentModule(context)),
   },
   {

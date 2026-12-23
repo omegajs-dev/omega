@@ -12,6 +12,9 @@
 
 const { WINBACK_DURATIONS } = require('./schema.js');
 const { schemaDefaults } = require('./defaults.js');
+const { onUnlessOff } = require('./env-when.js');
+
+const offerOn = onUnlessOff('payment.winback.enabled');
 
 // What a brand that configures nothing gets, DERIVED from the schema's own
 // `payment.winback` defaults. `duration: 'once'` is the next cycle only; 'forever' is
@@ -21,7 +24,7 @@ const WINBACK_OFFER_DEFAULTS = schemaDefaults().payment.winback;
 /**
  * The save offer a `payment` section makes, with the framework default applied.
  *
- * @param {object} [payment] - The resolved config's `payment` section.
+ * @param {object|false} [payment] - The resolved config's `payment` section.
  * @returns {{ enabled: boolean, percent?: number, amount?: number, duration: string }}
  */
 function resolveWinbackOffer(payment) {
@@ -35,7 +38,7 @@ function resolveWinbackOffer(payment) {
     : { percent: typeof configured.percent === 'number' ? configured.percent : WINBACK_OFFER_DEFAULTS.percent };
 
   return {
-    enabled: configured.enabled !== false,
+    enabled: offerOn({ payment }),
     ...shape,
     duration: configured.duration || WINBACK_OFFER_DEFAULTS.duration,
   };

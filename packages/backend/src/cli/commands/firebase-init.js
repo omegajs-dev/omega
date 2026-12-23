@@ -1,6 +1,7 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
+const { loadJSON } = require('./setup-tests/helpers');
 const { pointAtEmulator } = require('../../test/emulator-admin.js');
 
 /**
@@ -76,16 +77,13 @@ function resolveProjectId(projectDir, { env = process.env } = {}) {
   }
 
   // Try .firebaserc
-  const rcPath = path.join(projectDir, '.firebaserc');
-  if (jetpack.exists(rcPath)) {
-    try {
-      const rc = JSON.parse(jetpack.read(rcPath));
-      if (rc.projects?.default) {
-        return rc.projects.default;
-      }
-    } catch (e) {
-      // Fall through
+  try {
+    const rc = loadJSON(path.join(projectDir, '.firebaserc'));
+    if (rc.projects?.default) {
+      return rc.projects.default;
     }
+  } catch (e) {
+    // Fall through
   }
 
   // Fallback to env

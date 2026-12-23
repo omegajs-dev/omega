@@ -50,7 +50,8 @@ module.exports.run = createServiceRunner({
 
     // Tests inject a fake client via context.adsenseApi
     const makeApi = () => context.adsenseApi || new GoogleAdsenseAPI({
-      tokenStorePath: googleTokenStorePath(context.brandRoot),
+      tokenStorePath: googleTokenStorePath(context),
+      companyRoot: context.companyRoot,
       env,
     });
 
@@ -81,7 +82,7 @@ module.exports.run = createServiceRunner({
     const accountId = client.replace(/^ca-/, '');
 
     if (!haveCreds) {
-      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the brand .env)' };
+      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env)' };
     }
 
     return {

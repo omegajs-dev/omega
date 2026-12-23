@@ -14,7 +14,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
-const { isDeepStrictEqual } = require('node:util');
 const { spawn } = require('node:child_process');
 const jetpack = require('fs-jetpack');
 const { afterExit } = require('./boot-child.js');
@@ -141,8 +140,8 @@ function fetchPage(url) {
 function templateAnswers(monorepoRoot) {
   const managerDir = path.join(monorepoRoot, 'packages', 'manager');
   const { TEMPLATE_URL, carriesTemplateMarker } = require(path.join(managerDir, 'src', 'lib', 'template-marker.js'));
-  const { TEMPLATE_PACKAGE } = require(path.join(managerDir, 'test', 'lib', 'brand-template.js'));
-  return { TEMPLATE_URL, carriesTemplateMarker, TEMPLATE_PACKAGE, managerBin: path.join(managerDir, 'dist', 'cli-run.js') };
+  const { templateDrift } = require(path.join(managerDir, 'test', 'lib', 'brand-template.js'));
+  return { TEMPLATE_URL, carriesTemplateMarker, templateDrift, managerBin: path.join(managerDir, 'dist', 'cli-run.js') };
 }
 
 /**
@@ -176,7 +175,7 @@ class JourneyRun {
   /** Birth: a real clone of the brand template, its origin the spec's own repo. */
   async clone() {
     const { spec } = this;
-    const { TEMPLATE_URL, carriesTemplateMarker, TEMPLATE_PACKAGE } = templateAnswers(this.monorepoRoot);
+    const { TEMPLATE_URL, carriesTemplateMarker, templateDrift } = templateAnswers(this.monorepoRoot);
     if (!spec.origin) {
       throw new Error('spec.origin is required: the repo a "Use this template" copy has as its origin');
     }
@@ -189,9 +188,9 @@ class JourneyRun {
     await this.runToExit('origin', 'git', ['remote', 'set-url', 'origin', spec.origin],
       { cwd: this.brandRoot, env: this.childEnv(), timeout: TIMEOUTS.clone });
 
-    const pkg = JSON.parse(fs.readFileSync(path.join(this.brandRoot, 'package.json'), 'utf8'));
-    if (!isDeepStrictEqual(pkg, TEMPLATE_PACKAGE)) {
-      throw new Error(`the template's package.json drifted from TEMPLATE_PACKAGE (packages/manager/test/lib/brand-template.js): ${JSON.stringify(pkg)}`);
+    const drift = templateDrift(this.brandRoot);
+    if (drift.length > 0) {
+      throw new Error([`the brand template (${TEMPLATE_URL}) does not match omega:`, ...drift].join('\n  '));
     }
     const unmarked = TEMPLATE_FILES.filter((file) => !carriesTemplateMarker(path.join(this.brandRoot, file)));
     if (unmarked.length > 0) {

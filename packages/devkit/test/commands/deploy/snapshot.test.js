@@ -1,21 +1,23 @@
 // Unit tests for src/deploy-snapshot.js: the snapshot half of the ONE deploy lane.
 //
 // REAL git against a REAL bare repo in a temp dir, because what is being pinned is
-// git's own behavior. Only the network is injected: the git data API the re-root
-// calls, answered from the bare repo itself, and the remote URL, rewritten to the
-// bare repo by the injected exec.
+// git's own behavior. Only the network is a stand-in (test/lib/_mirror.js).
 
-const { describe, test, mkTmp, run, runOk, ownEnv } = require('@omega.js/devkit/test');
+const {
+  describe, test, mkTmp, run, runOk, start, ownEnv, verbEnv, writeTree, happensWithin, SPAWN_TIMEOUT,
+} = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 const { pushSnapshot } = require('../../../src/deploy-snapshot.js');
 const { gitAuthEnv, gitAuthValue, scrubToken } = require('../../../src/git-auth.js');
+const {
+  TOKEN, bareMirror, localRemote, mirrorApi, revOf, countOf, treeOf, landForeign, forcedPush,
+} = require('../../lib/_mirror.js');
 
-const TOKEN = 'ghp_fixture_token';
+const DEPLOY = require.resolve('../../../src/deploy.js');
 
 /**
  * A monorepo-shaped fixture: an enclosing repo, a brand folder nested inside
@@ -48,118 +50,7 @@ function buildFixture() {
   jetpack.write(path.join(brandRoot, 'debug.log'), 'ignored by the repo root\n');
   jetpack.write(path.join(brandRoot, 'dist', 'out.js'), '// ignored by the brand\n');
 
-  const bare = path.join(base, 'mirror.git');
-  runOk('git', ['init', '-q', '--bare', bare], { cwd: base });
-  // The identity the git data double commits a re-rooted copy under
-  runOk('git', ['config', 'user.email', 'mirror@example.com'], { cwd: bare });
-  runOk('git', ['config', 'user.name', 'Mirror API'], { cwd: bare });
-
-  return { base, repo, brandRoot, bare };
-}
-
-/**
- * An exec that runs REAL git, with the GitHub remote swapped for the bare repo
- * beside it: the only thing a test cannot have is the network.
- * @param {string} bare - The bare repo standing in for the mirror.
- * @param {Array} calls - Collects every call, for the token assertion.
- * @returns {Function} The exec to inject.
- */
-function localRemote(bare, calls) {
-  return (file, args, options) => {
-    calls.push({ file, args, options });
-    const rewritten = args.map((arg) => (String(arg).startsWith('https://github.com/') ? bare : arg));
-    return execFileSync(file, rewritten, { encoding: 'utf8', ...options });
-  };
-}
-
-/**
- * GitHub's git data routes for the deploy ref, answered from the bare mirror:
- * the fake IS the server, so a re-root it accepts moves the real ref the real
- * fetch and push then see. `refuse` names the write (`create` or `patch`) that
- * answers a 403 whose body echoes the token; `empty` answers a missing ref with
- * GitHub's 409 for a repo with no commits, in place of the 404; `lag` is how
- * many ref reads after a PATCH still answer the old tip while the real ref has
- * already moved, the way GitHub's replicas trail a write.
- * @param {string} bare - The bare repo standing in for the mirror.
- * @param {{ refuse?: string, empty?: boolean, lag?: number }} [options] - The write to refuse, the empty-repo answer, the stale reads.
- * @returns {{ fetchFn: Function, calls: object[], created: string[] }} The double.
- */
-function mirrorApi(bare, { refuse = null, empty = false, lag = 0 } = {}) {
-  const calls = [];
-  const created = [];
-  let stale = null;
-  let staleReads = 0;
-  const answer = (status, body) => ({
-    ok: status >= 200 && status < 300,
-    status,
-    statusText: String(status),
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  });
-  const refused = () => answer(403, { message: `Resource not accessible by integration (${TOKEN})` });
-  const git = (args) => runOk('git', args, { cwd: bare }).trim();
-
-  const fetchFn = async (url, init = {}) => {
-    const route = String(url).replace(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+/, '');
-    const method = init.method || 'GET';
-    const body = init.body ? JSON.parse(init.body) : null;
-    calls.push({ method, route, body });
-
-    const refRead = route.match(/^\/git\/ref\/heads\/(.+)$/);
-    if (method === 'GET' && refRead) {
-      let sha = null;
-      try {
-        sha = git(['rev-parse', '--verify', '--quiet', `refs/heads/${refRead[1]}`]);
-      } catch {
-        return empty ? answer(409, { message: 'Git Repository is empty.' }) : answer(404, { message: 'Not Found' });
-      }
-      if (staleReads > 0) {
-        staleReads -= 1;
-        sha = stale;
-      }
-      return answer(200, { ref: `refs/heads/${refRead[1]}`, object: { type: 'commit', sha } });
-    }
-    const commitRead = route.match(/^\/git\/commits\/([0-9a-f]{40})$/);
-    if (method === 'GET' && commitRead) {
-      const [tree, parents = ''] = git(['log', '-1', '--format=%T%n%P', commitRead[1]]).split('\n');
-      return answer(200, { sha: commitRead[1], tree: { sha: tree }, parents: parents.split(' ').filter(Boolean).map((sha) => ({ sha })) });
-    }
-    if (method === 'POST' && route === '/git/commits') {
-      if (refuse === 'create') return refused();
-      const sha = git(['commit-tree', body.tree, ...body.parents.flatMap((parent) => ['-p', parent]), '-m', body.message]);
-      created.push(sha);
-      return answer(201, { sha, tree: { sha: body.tree }, parents: body.parents.map((parent) => ({ sha: parent })) });
-    }
-    const refPatch = route.match(/^\/git\/refs\/heads\/(.+)$/);
-    if (method === 'PATCH' && refPatch) {
-      if (refuse === 'patch') return refused();
-      stale = git(['rev-parse', `refs/heads/${refPatch[1]}`]);
-      staleReads = lag;
-      git(['update-ref', `refs/heads/${refPatch[1]}`, body.sha]);
-      return answer(200, { ref: `refs/heads/${refPatch[1]}`, object: { type: 'commit', sha: body.sha } });
-    }
-
-    throw new Error(`the mirror API was asked for ${method} ${route}`);
-  };
-
-  return { fetchFn, calls, created };
-}
-
-/** A rev resolved in the bare repo: a ref, or `<ref>^` for its parent. */
-function revOf(bare, rev) {
-  return runOk('git', ['rev-parse', rev], { cwd: bare }).trim();
-}
-
-/** How many commits a ref's history holds. */
-function countOf(bare, ref) {
-  return runOk('git', ['rev-list', '--count', ref], { cwd: bare }).trim();
-}
-
-/** Whether any recorded push spelled a force, as a flag or a `+` refspec. */
-function forcedPush(calls) {
-  return calls
-    .filter((call) => call.args[0] === 'push')
-    .some((call) => call.args.some((arg) => /^(--force|-f$)/.test(String(arg)) || String(arg).startsWith('+')));
+  return { base, repo, brandRoot, bare: bareMirror(base) };
 }
 
 /** Expect the recorded `verb` call to carry the credential and never the temporary index. */
@@ -180,11 +71,6 @@ function pushTo(brandRoot, bare, ref, calls = [], api = mirrorApi(bare)) {
 /** The `METHOD /route` of every call the git data double answered. */
 function routesOf(api) {
   return api.calls.map((call) => `${call.method} ${call.route}`);
-}
-
-/** The paths a ref's tree carries, sorted. */
-function treeOf(bare, ref) {
-  return runOk('git', ['ls-tree', '-r', '--name-only', ref], { cwd: bare }).trim().split('\n').sort();
 }
 
 // ─── The staged set rides by force ───
@@ -225,6 +111,60 @@ async function pushWithCompany({ base, brandRoot, bare }, tree = {}) {
     fetchFn: mirrorApi(bare).fetchFn,
     env: ownEnv({ OMEGA_HOME: home }),
   });
+}
+
+// ─── A deploy asked to stop during its push ───
+
+// A deploy in a process of its own: the steps ahead of the push are let through,
+// GitHub's answers come from the bare repo, and each request is printed.
+const DEPLOYING = `const { execFileSync } = require('node:child_process');
+const { deployViaDispatch } = require(${JSON.stringify(DEPLOY)});
+const pass = () => {};
+const tip = () => {
+  try { return execFileSync('git', ['rev-parse', '--verify', '--quiet', 'refs/heads/omega-deploy'], { cwd: process.env.MIRROR, encoding: 'utf8' }).trim(); } catch { return null; }
+};
+deployViaDispatch({
+  workflow: 'web-build.yml', owner: 'acme', repo: 'acme-omega', dir: process.cwd(), env: process.env,
+  steps: { origin: pass, lockfile: pass, defaultBranch: async () => 'main', heal: async () => 'main', behind: pass, workflows: async () => ({ pushed: [], sha: null }) },
+  fetchFn: async (url, { method = 'GET' } = {}) => {
+    console.log('request ' + method + ' ' + url);
+    if (method === 'POST') return new Response(null, { status: 204 });
+    const sha = tip();
+    return sha ? Response.json({ object: { sha } }) : Response.json({ message: 'Not Found' }, { status: 404 });
+  },
+}).catch((error) => { console.error(error.message); process.exitCode = error.exitCode || 1; });`;
+
+/**
+ * Start that deploy on a brand of its own, and wait until the mirror holds its push.
+ * @param {object} t - The case; its end ends whatever of the run is left
+ * @returns {Promise<{ run: object, bare: string, answer: function(): void }>} The deploy, the mirror, and the end of the hold
+ */
+async function deployHeldInPush(t) {
+  const base = mkTmp('omega-snapshot-stop-');
+  const bare = bareMirror(base);
+  // Says it is there, then waits for the file `answer`, as a slow remote does
+  jetpack.write(path.join(bare, 'hooks', 'pre-receive'), '#!/bin/sh\n: > "$HOLD/holding"\nwhile [ ! -e "$HOLD/answer" ]; do sleep 0.05; done\n');
+  fs.chmodSync(path.join(bare, 'hooks', 'pre-receive'), 0o755);
+  jetpack.write(path.join(base, 'gitconfig'), `[user]\n\tname = Fixture\n\temail = fixture@example.com\n[url "${bare}"]\n\tinsteadOf = https://github.com/acme/acme-omega.git\n`);
+  const env = verbEnv({
+    GH_TOKEN: TOKEN, MIRROR: bare, HOLD: base,
+    GIT_CONFIG_GLOBAL: path.join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file',
+  }, (key) => key.startsWith('GIT_'));
+
+  const brandRoot = writeTree({
+    'package.json': '{ "name": "acme", "private": true }\n',
+    'config/omega.json5': "{ brand: { id: 'acme', name: 'Acme' }, repo: { owner: 'acme' }, targets: { web: { type: 'web' } } }\n",
+  }, 'omega-snapshot-brand-');
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-qm', 'fixture']]) runOk('git', args, { cwd: brandRoot, env });
+
+  const answer = () => jetpack.write(path.join(base, 'answer'), '');
+  const deploy = start(process.execPath, ['-e', DEPLOYING], { cwd: brandRoot, env, detached: true, timeout: SPAWN_TIMEOUT * 2 });
+  t.after(async () => {
+    answer();
+    await deploy.end('SIGKILL');
+  });
+  await t.waitFor(() => assert.ok(fs.existsSync(path.join(base, 'holding')), deploy.output()), { timeout: SPAWN_TIMEOUT });
+  return { run: deploy, bare, answer };
 }
 
 // ─── The composed workflows on the default branch ───
@@ -401,7 +341,7 @@ describe('deploy-snapshot', () => {
       thrown = error;
     }
 
-    assert.match(thrown.message, /Pushing the snapshot to acme\/acme-omega failed/, 'the failure names the mirror it was pushing to');
+    assert.match(thrown.message, /^Pushing to acme\/acme-omega#main failed: /, 'the failure names the mirror and the ref it was pushing to');
     assert.strictEqual(thrown.message.includes(TOKEN), false, 'the raw token never reaches the message');
     assert.strictEqual(thrown.message.includes(gitAuthValue(TOKEN)), false, 'and neither does its base64');
   });
@@ -422,7 +362,7 @@ describe('deploy-snapshot', () => {
       };
 
       const pushed = pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: watching, fetchFn: mirrorApi(bare).fetchFn });
-      if (refused) await assert.rejects(pushed, { message: /Pushing the snapshot to acme\/acme-omega failed/ });
+      if (refused) await assert.rejects(pushed, { message: /^Pushing to acme\/acme-omega#main failed: / });
       else await pushed;
 
       assert.strictEqual(folders.size, 1, 'one folder holds the index for the whole push');
@@ -629,15 +569,10 @@ describe('deploy-snapshot', () => {
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
 
     // A concurrent deploy lands its own commit on the ref right before this push
-    runOk('git', ['config', 'user.email', 'other@example.com'], { cwd: bare });
-    runOk('git', ['config', 'user.name', 'Other Deploy'], { cwd: bare });
     const real = localRemote(bare, []);
     let foreign = null;
     const racing = (file, args, options) => {
-      if (args[0] === 'push') {
-        foreign = runOk('git', ['commit-tree', `${first}^{tree}`, '-p', first, '-m', 'foreign'], { cwd: bare }).trim();
-        runOk('git', ['update-ref', 'refs/heads/main', foreign], { cwd: bare });
-      }
+      if (args[0] === 'push') foreign = landForeign(bare, 'main', first);
       return real(file, args, options);
     };
 
@@ -648,10 +583,24 @@ describe('deploy-snapshot', () => {
       thrown = error;
     }
 
-    assert.match(thrown && thrown.message, /Pushing the snapshot to acme\/acme-omega failed/, 'the push failed naming the mirror');
+    assert.match(thrown && thrown.message, /^Pushing to acme\/acme-omega#main failed: /, 'the push failed naming the mirror and the ref');
     assert.strictEqual(thrown.message.includes(TOKEN), false, 'the raw token never reaches the message');
     assert.strictEqual(thrown.message.includes(gitAuthValue(TOKEN)), false, 'and neither does its base64');
     assert.strictEqual(revOf(bare, 'main'), foreign, 'the concurrent deploy\'s commit was not overwritten');
+  });
+
+  test('a stop during the snapshot push lets the push land, then ends the deploy before any dispatch', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows', timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const { run: deploy, bare, answer } = await deployHeldInPush(t);
+
+    deploy.child.kill('SIGTERM');
+    const ended = await happensWithin(t, () => assert.ok(deploy.child.exitCode !== null || deploy.child.signalCode !== null), { timeout: 1500, interval: 100 });
+    answer();
+    const { status } = await deploy.done;
+
+    assert.strictEqual(ended, false, `the deploy ended while its push was still going\n${deploy.output()}`);
+    assert.strictEqual(status, 143, deploy.output());
+    assert.deepStrictEqual(treeOf(bare, 'omega-deploy'), ['config/omega.json5', 'package.json']);
+    assert.doesNotMatch(deploy.stdout(), /request POST/, 'the workflow was dispatched after the stop');
   });
 
   test('chained pushes leave the developer\'s tree, index, branches and refs exactly as they were', async () => {

@@ -112,11 +112,10 @@ Calls before init complete are queued (up to 200 events). On init, the queue is 
 
 `analytics._enabled = false` whenever:
 
-- `config.analytics.enabled === false`
-- No measurement ID configured
+- No measurement ID configured (`analytics.providers.google.id`)
 - No `GOOGLE_ANALYTICS_SECRET` env var
 
-In all three cases, `event()` is a silent no-op (no throws, no warns past init).
+In both cases, `event()` is a silent no-op (no throws, no warns past init). The desktop app reads no `analytics.enabled` switch.
 
 ## Event names come from the catalog
 

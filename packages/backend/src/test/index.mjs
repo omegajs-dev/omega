@@ -7,4 +7,4 @@
 
 export * from '@omega.js/devkit/test';
 export { emulator } from './emulator.js';
-export { LANE_ENV } from '../utils/test-lanes.js';
+export { LANE_ENV } from '@omega.js/devkit/test/declared-lanes';

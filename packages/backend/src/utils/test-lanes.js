@@ -12,10 +12,6 @@
 const { declaredLanes: manifestLanes } = require('@omega.js/devkit/test/declared-lanes');
 const { PACKAGE_JSON } = require('./package-root.js');
 
-// The env var an opened lane names itself in for the runner and every suite: a
-// lane suite runs its cases only under its own name, and the connect trap stands down.
-const LANE_ENV = 'OMEGA_TEST_LANE';
-
 /**
  * Every lane this framework declares.
  *
@@ -48,4 +44,4 @@ function assertDeclaredLane(name) {
   return name;
 }
 
-module.exports = { declaredLanes, assertDeclaredLane, LANE_ENV };
+module.exports = { declaredLanes, assertDeclaredLane };

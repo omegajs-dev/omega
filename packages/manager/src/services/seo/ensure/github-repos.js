@@ -13,6 +13,7 @@
 const chalk = require('chalk').default;
 
 const { repoBlock } = require('@omega.js/config');
+const { pollUntil } = require('@omega.js/devkit/poll');
 const { loadTemplate } = require('../templates/index.js');
 
 /**
@@ -43,26 +44,19 @@ function resolveToken(item, { env }) {
   return value;
 }
 
-function sleep(ms) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
-}
-
 /**
- * Poll for the repo after creation — `gh repo create` can silently create
- * under the authenticated user when the owner is a user account the token
- * doesn't control, so the caller fails loudly when this returns null.
+ * Poll for the repo after creation. `gh repo create` can silently create under
+ * the authenticated user when the owner is a user account the token doesn't
+ * control, so a repo that never appears fails naming the owner.
  */
-async function waitForRepo(api, slug, token, attempts = 3) {
-  for (let i = 0; i < attempts; i++) {
-    const repo = await api.getRepo(slug, token);
-    if (repo) {
-      return repo;
-    }
-    if (i < attempts - 1) {
-      await sleep(1500);
-    }
-  }
-  return null;
+function waitForRepo(api, slug, owner, token) {
+  return pollUntil({
+    attempts: 3,
+    delayMs: 1500,
+    check: () => api.getRepo(slug, token),
+    failure: () => `repo not created at ${slug}: is "${owner}" an org (or user) this token can create repos in? `
+      + `it may have been created under the authenticated account instead`,
+  });
 }
 
 /**
@@ -80,13 +74,7 @@ async function reconcileItem(api, slug, owner, item, brandConfig, token, dryRun)
       return 'planned';
     }
     await api.createRepo(slug, item.description || '', token);
-    repo = await waitForRepo(api, slug, token);
-    if (!repo) {
-      throw new Error(
-        `repo not created at ${slug}: is "${owner}" an org (or user) this token can create repos in? `
-        + `it may have been created under the authenticated account instead`,
-      );
-    }
+    repo = await waitForRepo(api, slug, owner, token);
     created = true;
   }
 

@@ -12,7 +12,7 @@ const build = require('../build.js');
 const logger = build.logger('deploy');
 const attachLogFile = require('../utils/attach-log-file.js');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
-const { targetNameFromDir } = require('@omega.js/config');
+const { targetNameFromDir, releasesOn } = require('@omega.js/config');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { deployPrecheck } = require('./lib/deploy-precheck.js');
 const { desktopPlatform } = require('../utils/platform.js');
@@ -62,7 +62,8 @@ module.exports = async function (options) {
       return;
     }
 
-    logger.log(`Building + publishing LOCALLY for ${platform} (signing credentials must be available on this machine)...`);
+    const publishes = releasesOn(build.getConfig({ env }));
+    logger.log(`Building ${publishes ? '+ publishing ' : ''}LOCALLY for ${platform} (signing credentials must be available on this machine)...`);
     const record = () => require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'desktop', detail: { method: 'direct' } });
     try {
       await require('./publish.js')({ ...options, local: true });
@@ -72,7 +73,7 @@ module.exports = async function (options) {
       throw error;
     }
     record();
-    return logger.log(`Deployed from the LOCAL publish (${platform}).`);
+    return logger.log(publishes ? `Deployed from the LOCAL publish (${platform}).` : `Built LOCALLY (${platform}), published nothing: releases are off.`);
   }
 
   // The CI lane needs the remote side right (its secrets, its repos). A DRY RUN

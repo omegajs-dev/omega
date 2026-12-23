@@ -20,6 +20,9 @@ const EVENT_PREFIX = '__WORKKIT_TEST__';
 
 const NO_ELECTRON_REASON = 'Electron is not installed in this project';
 
+// The file every app loads before its first line, so its main process reaches this machine alone.
+const CONNECT_TRAP = require.resolve('@omega.js/devkit/test/connect-trap-preload');
+
 // How long a child gets to go down politely before SIGKILL.
 const KILL_GRACE_MS = 2000;
 
@@ -50,7 +53,8 @@ function resolveElectron(root) {
  * since Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted,
  * and macOS gets `--use-mock-keychain`, so `safeStorage` never asks the real keychain;
  * then devkit's `chromeArgs(env)`, the offline switch on a normal run and none under
- * `--extended`. Each is set before the app folder so Chromium reads it as its own.
+ * `--extended`; then `-r` and the connect trap, for the main process's own sockets, which
+ * reads the run's mode itself. Each is before the app folder, or it is the app's to read.
  * @param {string} entry - The app directory Electron loads.
  * @param {{env?: object, platform?: string}} [options] - The environment and platform to read.
  * @returns {string[]} The args.
@@ -58,7 +62,7 @@ function resolveElectron(root) {
 function electronArgs(entry, { env = process.env, platform = process.platform } = {}) {
   const sandbox = isCI(env) && platform === 'linux' ? ['--no-sandbox'] : [];
   const keychain = platform === 'darwin' ? ['--use-mock-keychain'] : [];
-  return [...sandbox, ...keychain, ...chromeArgs(env), entry];
+  return [...sandbox, ...keychain, ...chromeArgs(env), '-r', CONNECT_TRAP, entry];
 }
 
 /**

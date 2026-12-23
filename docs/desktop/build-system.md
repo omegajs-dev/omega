@@ -41,7 +41,7 @@ Auto-loads tasks from `<@omega.js/desktop>/dist/gulp/tasks/*.js` via `<@omega.js
 | `package` | real | Run `electron-builder build --config dist/electron-builder.yml` (full DMG/zip/universal-mac, NSIS-win, deb+AppImage-linux) |
 | `package-quick` | real | Quick-package for host platform/arch only — `--dir` mode, no DMG/zip/universal/notarize. ~30s vs ~3min for full `package`. Output: `release/<platform>-<arch>/<ProductName>.app` (or `.exe`-folder/linux-unpacked) — directly launchable. Used for smoke-testing packaged-mode behavior locally. `--quick` trims the electron-builder phase and NOTHING else: the build ahead of it is full and cold (#737). |
 | `release` | real | `electron-builder build --publish always` |
-| `audit` | real | Validate consumer config (required keys, valid enums, deep-link scheme format), ensure icon + entrypoints exist; in publish mode also requires an ADDRESSABLE releases repo (`repo.owner` + `brand.id`) + `electron-builder.yml`. Throws with a numbered list of every problem found |
+| `audit` | real | Validate consumer config (required keys, valid enums, deep-link scheme format), ensure icon + entrypoints exist; in publish mode with releases on also requires an ADDRESSABLE releases repo (`repo.owner` + `brand.id`). Throws with a numbered list of every problem found |
 | `serve` | real | Spawns `electron .` against the build output, websocket on `OMEGA_LIVERELOAD_PORT` |
 
 ### Composition
@@ -121,7 +121,10 @@ Pinned by `test/build/bundle/build-json-bake.test.js`.
 - Target lists derived from the `platforms` declaration and versionless `artifactName` templates from `@omega.js/config`'s `platforms.js`: the ONE format table the website's direct-download URLs read too, so `/releases/latest/download/<asset>` never changes. The asset table + the whole release contract: [releasing.md](releasing.md#versionless-assets-and-direct-download-links)
 - Mode-dependent injections like `mac.extendInfo.LSUIElement: true` when `startup.mode === 'hidden'` (zero-bounce production launches — see [startup.md](startup.md))
 - `electronVersion` pinned from the INSTALLED electron (resolved via the framework's module context — electron-builder refuses semver ranges and can't see a workspace-hoisted electron from the target dir)
-- Generated entitlements + resolved icons + materialized publish + afterSign hook. The publish block is CONFIG-ONLY and fully derived ([#883](https://github.com/omegajs-dev/omega/issues/883)): `<brand.id>-releases` under `repo.owner`, through @omega.js/config's `releasesRepo`. No git-remote discovery and no typed repo name (a brand-monorepo target's remote is the repo it is nested in; electron-builder's update-info step crashes on a null publish config, so this isn't cosmetic)
+- Generated entitlements + resolved icons + materialized publish + afterSign hook.
+  - The publish block is CONFIG-ONLY and fully derived ([#883](https://github.com/omegajs-dev/omega/issues/883)): `<brand.id>-releases` under `repo.owner`, through @omega.js/config's `releasesRepo`. No git-remote discovery and no typed repo name, since a brand-monorepo target's remote is the repo it is nested in.
+  - The key is always written. It is `publish: null`, electron-builder's own word for "publish nowhere", with [releases off](releasing.md#with-releases-off), and also with releases on and no address (a real publish still refuses in the audit). With the key missing, electron-builder guesses a repo from the token and the git remote.
+  - With `publish: null` the built app holds no update feed file.
 - Optional passthrough: `fileAssociations`, `protocols`
 - The `files` list: everything under the target root except source maps, `.env` files, `logs/`, and the scratch and state dirs `.omega/`, `.claude/`, `.temp/`, `.cache/`, `.gh-runners/` and `test/` ([#866](https://github.com/omegajs-dev/omega/issues/866): the boot runner stages `.omega/test-app` with symlinks into the target, and the packager followed them). `src/` ships, because the runtime reads `src/integrations/*` from the app root; `config/` (the build resources dir) and `release/` are excluded by electron-builder itself
 
@@ -137,7 +140,7 @@ Environment variables (set in-process by the `omega build` / `omega package` / `
 |---|---|
 | `OMEGA_BUILD_MODE=true` | Production bundles (minified, name-mangled, `@dev-only` blocks stripped; source maps beside them in `dist`, as in every mode, and never packaged) |
 | `OMEGA_BUILD_OUTPUT=<path>` | The boot-test seam: redirect the gulp BUILD output away from `<project>/dist` (absolute, or relative to the project root). Resolved by [src/utils/dist-root.js](../../packages/desktop/src/utils/dist-root.js), which every build task's output path goes through — but `omega clean` and the generated `electron-builder.yml` stay project-relative, so this is NOT a general relocation switch; packaging under it is unsupported. Used by the boot-test runner so a test build never collides with the `npm start` watcher's `dist/` ([test-boot-layer.md](test-boot-layer.md#isolated-build-output)) |
-| `OMEGA_IS_PUBLISH=true` | electron-builder runs with `--publish always` |
+| `OMEGA_IS_PUBLISH=true` | The run is a publish: with releases on the audit wants an addressable releases repo, and `mode.publish` is baked true. The gulp task decides the upload: `publish` runs electron-builder with `--publish always`; with releases off the flag stays set and `packageBuild` uploads nothing |
 | `OMEGA_IS_SERVER=true` | Running in CI |
 
 ## Windows code signing
@@ -154,7 +157,7 @@ The `gulp/build-config` task and `electron-builder.yml`'s `win.sign` hook both h
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` (in `src/defaults/`) runs a 3-OS matrix: macOS / Linux / Windows. Windows job uploads unsigned; a separate `windows-sign` job runs on the strategy-appropriate runner and attaches signed artifacts to the release.
+`.github/workflows/build.yml` (in `src/defaults/`) runs a 3-OS matrix: macOS / Linux / Windows. Windows job uploads unsigned; a separate `windows-sign` job runs on the strategy-appropriate runner and attaches signed artifacts to the release. With releases off the run keeps the installers itself ([releasing.md](releasing.md#with-releases-off)).
 
 Env vars set globally:
 

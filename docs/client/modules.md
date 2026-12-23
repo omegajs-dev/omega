@@ -242,6 +242,17 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 - **Shape**: a plain re-export of `@omega.js/config`'s `mergeValue(base, over)`, the one merge rule ([shared/config.md](../shared/config.md)), reached as `import { mergeValue } from '@omega.js/client/modules/merge.js'`. A page takes it from here because a published install has no `@omega.js/config` to import from.
 - **Caller**: the website's exit popup, whose `show(overrides)` lays the overrides over the configured content.
 
+## Switches (`switches.js`)
+
+- **Shape**: a plain re-export of `@omega.js/config`'s `onUnlessOff(path)`, the one on/off rule of a config switch ([shared/config.md](../shared/config.md#the-env-schema-srcenv-schemajs--581)), reached as `import { onUnlessOff } from '@omega.js/client/modules/switches.js'`. A page takes it from here for the reason [merge.js](#merge-mergejs) gives.
+- **`onUnlessOff(path)`** returns a function of the config: on, unless the path or any section above it is `false`.
+- **Callers**, all in @omega.js/web: the core `main.js` (the cookie banner and the auth module), the contact page (the form's switch) and the account page's connection cards.
+
+## Logger (`logger.js`)
+
+- **Exports**: `createLogger(module)`, the client's binding of the one runtime logger, printing `[@omega.js/client:<module>]` ([shared/logging.md](../shared/logging.md#the-two-surfaces)). It is the default export too.
+- `runtimeLogger(packageName)` is that factory passed on for the web's core js, which ships as source and has no `@omega.js/config` to import from.
+
 ## Motion (`motion.js`)
 
 - **Exports**: `createMotion()`, `parseCountTarget(text)`, `formatCount(target, value)`

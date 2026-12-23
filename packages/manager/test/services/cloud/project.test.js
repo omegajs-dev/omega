@@ -7,9 +7,10 @@
  * check, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 
 const opener = require('@omega.js/devkit/open');
@@ -93,6 +94,8 @@ function actAsPolicy(members) {
 // ─── OAuth consent: supportEmail must be OWNABLE by the caller ─────────
 
 const ensureOAuthConsent = require('../../../src/services/cloud/ensure/oauth-consent.js');
+const cloudService = require('../../../src/services/cloud/index.js');
+const { GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
 
 // ─── OAuth consent: an Internal audience is a manage-time STOPPER ─────
 
@@ -927,9 +930,31 @@ describe('cloud', () => {
     assert.strictEqual(grp.callsTo('getAuthenticatedEmail').length, 0, 'config wins — no lookup');
 
     const none = fakeFirebase({ listBrands: [], getAuthenticatedEmail: null });
-    const result = await ensureOAuthConsent({ firebaseApi: none, brandConfig: brandConfig(), projectId: PROJECT, domain: DOMAIN });
+    const result = await ensureOAuthConsent(handlerContext(brandConfig(), none));
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(none.callsTo('createBrand').length, 0, 'never sends a doomed value');
+  });
+
+  test('oauth-consent: with no usable support email, the line names the full path of the sign-in in use', async (t) => {
+    const lines = captureConsole(t);
+    // Google answers every question with nothing: no screen yet, and no address for the signed-in account
+    t.mock.method(global, 'fetch', async () => Response.json({}));
+    const companyRoot = mkTmp('omega-cloud-company-');
+    const signIn = path.join(companyRoot, '.omega', 'auth', 'google-tokens.json');
+    jetpack.write(signIn, { access_token: 'company-token', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES });
+    const config = brandConfig();
+
+    // The whole service, so its own Google client reads the file the line names
+    await cloudService.run({
+      brandId: 'fixture-brand', brandRoot: tmpRoot(), companyRoot, brandConfig: config,
+      brand: { id: 'fixture-brand', config, targets: [] }, targets: [],
+      operations: [{ name: 'oauth-consent', ensure: true }],
+      options: { env: ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' }) },
+      serviceData: {},
+    });
+
+    const printed = stripVTControlCharacters(lines.join('\n'));
+    assert.ok(printed.includes(`Re-auth to grant the email scope (delete ${signIn} and rerun), or set cloud.supportEmail to a Google Group you own`), printed);
   });
 
   test('oauth-consent: an External audience is a ✓ — nothing asks, nothing polls', async () => {

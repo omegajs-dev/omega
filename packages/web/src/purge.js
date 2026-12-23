@@ -8,25 +8,10 @@
  * post-deploy nicety, not a gate.
  */
 const fetch = require('wonderful-fetch');
-const { defaultAddressReason } = require('@omega.js/config');
+const { brandHost, defaultAddressReason } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 const API = 'https://api.cloudflare.com/client/v4';
-
-/**
- * The apex domain of a site URL: playground.omegajs.dev → omegajs.dev.
- * Multi-label TLDs aren't handled (none of ours) — config `edge.providers.cloudflare.zone`
- * is the override for exotic zones.
- * @param {string} url
- * @returns {string|null}
- */
-function apexOf(url) {
-  const host = String(url || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  const labels = host.split('.').filter(Boolean);
-  if (labels.length < 2) {
-    return null;
-  }
-  return labels.slice(-2).join('.');
-}
 
 /**
  * Purge the site's Cloudflare zone cache (purge_everything).
@@ -57,7 +42,7 @@ async function purgeZoneCache(options) {
     if (pagesReason) {
       return { status: 'skipped', reason: pagesReason };
     }
-    const apex = apexOf(config.brand && config.brand.url);
+    const apex = getApexDomain(brandHost(config.brand && config.brand.url));
     if (!apex) {
       return { status: 'skipped', reason: 'no edge.providers.cloudflare.zone in config and no brand.url to derive the zone from' };
     }
@@ -96,4 +81,4 @@ async function purgeZoneCache(options) {
   return { status: 'purged', zone, zoneName };
 }
 
-module.exports = { purgeZoneCache, apexOf };
+module.exports = { purgeZoneCache };

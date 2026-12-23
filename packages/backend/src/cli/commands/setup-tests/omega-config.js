@@ -3,6 +3,7 @@ const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const path = require('path');
 const { loadConfig, hasOmegaConfig, findBrandRoot } = require('@omega.js/config');
+const { hasContent } = require('./helpers');
 const { TEMPLATES_DIR } = require('../../../utils/package-root.js');
 
 class OmegaConfigTest extends BaseTest {
@@ -42,7 +43,7 @@ class OmegaConfigTest extends BaseTest {
     // STANDALONE project with a missing/empty config → seed the full template at
     // the target root (the same escape hatch every target uses). Brand targets have
     // nothing to seed — their config IS the brand file.
-    if (!this.context.hasContent(this.self.omegaConfigJSON)
+    if (!hasContent(this.self.omegaConfigJSON)
       && !findBrandRoot(this.self.firebaseProjectPath)) {
       jetpack.copy(
         path.join(TEMPLATES_DIR, 'config', 'omega.json5'),

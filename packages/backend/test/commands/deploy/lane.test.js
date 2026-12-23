@@ -24,9 +24,7 @@ const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 
 // The vendored devkit the command loads: the SAME instances, by the path the
 // prepare rewrite gave its requires.
-const devkitDeploy = require('../../../dist/vendor/devkit/deploy.js');
-const devkitFollow = require('../../../dist/vendor/devkit/deploy-follow.js');
-const devkitRecord = require('../../../dist/vendor/devkit/deploy-record.js');
+const devkitDispatch = require('../../../dist/vendor/devkit/deploy-dispatch.js');
 const attachLogFile = require('../../../dist/vendor/devkit/attach-log-file.js');
 
 // The verb's OWN precheck module, wrapped rather than replaced below, so a run
@@ -85,24 +83,25 @@ async function runDeploy(t, dir, argv) {
   return { output: lines.slice(start).join('\n'), shell: ran(), exitCode };
 }
 
+/** `dispatchAndFollow`'s answer for a run that ends well. */
+const endsGreen = async () => ({ dispatched: true, conclusion: 'success' });
+
 /**
- * Run the verb with the dispatch, the token read's `gh` shell-out and the
- * follower mocked for the case, so a REAL dispatch lane runs with nothing on
- * the network. The command DESTRUCTURES its devkit imports at load, so it is
- * dropped from the cache and re-required inside the mocks.
+ * Run the verb with devkit's `dispatchAndFollow` mocked for the case, so its
+ * REAL dispatch lane runs up to that hand-off with nothing on the network. The
+ * command DESTRUCTURES its devkit imports at load, so it is dropped from the
+ * cache and re-required inside the mocks.
  *
  * @param {object} t - The case's context.
  * @param {string} dir - The staged target dir.
- * @param {Function} follower - What `followRun` does for this run.
+ * @param {Function} [dispatch] - What `dispatchAndFollow` does for this run.
  * @param {object} [argv] - Extra argv for this run (the fan-out's `--snapshot`).
- * @returns {Promise<{ sent: object[], followed: object[], prechecked: object[], error: Error|null, lines: string[] }>} The run's record.
+ * @returns {Promise<{ handed: object[], prechecked: object[], error: Error|null, lines: string[] }>} The run's record.
  */
-async function runFollowedDeploy(t, dir, follower, argv = {}) {
-  const followed = [];
-  const sent = [];
+async function runDispatchedDeploy(t, dir, dispatch = endsGreen, argv = {}) {
+  const handed = [];
   const prechecked = [];
   const realPrecheck = backendPrecheck.deployPrecheck;
-  const realResolveToken = devkitDeploy.resolveToken;
   const mocks = [
     // Recorded, not stubbed: the precheck still runs exactly as it would, and a
     // run that never entered it is visible as an empty list.
@@ -110,25 +109,9 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
       prechecked.push(args);
       return realPrecheck(args);
     }],
-    [devkitDeploy, 'deployViaDispatch', async (args) => {
-      sent.push(args);
-      // The executor's own answer shape, the `sha` included: it is what the
-      // verb labels the dispatch with and what it holds the followed run's
-      // head to, so a stub that dropped it hid both.
-      return {
-        plan: { runsUrl: 'https://github.com/Fixture-Org/fixture-omega/actions' },
-        dispatched: true,
-        sha: args.snapshot || null,
-        lane: args.snapshot ? { mode: 'snapshot', ref: 'main' } : { mode: 'push', ref: 'main' },
-      };
-    }],
-    // The real read of the env it is handed; only its last resort, the
-    // `gh auth token` shell-out, answers 'tok' here instead of the machine's gh.
-    [devkitDeploy, 'resolveToken', (options) => realResolveToken({ ...options, execFn: () => 'tok' })],
-    [devkitRecord, 'recordDeploy', () => {}],
-    [devkitFollow, 'followRun', async (args) => {
-      followed.push(args);
-      return follower(args);
+    [devkitDispatch, 'dispatchAndFollow', async (args) => {
+      handed.push(args);
+      return dispatch(args);
     }],
   ];
   assertStubsLoaded(DEPLOY, mocks.map(([module]) => module));
@@ -156,7 +139,7 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
     delete require.cache[DEPLOY];
   }
 
-  return { sent, followed, prechecked, error, lines: lines.slice(start) };
+  return { handed, prechecked, error, lines: lines.slice(start) };
 }
 
 describe('deploy lane: the default is a CI dispatch, --direct is the firebase deploy', () => {
@@ -251,58 +234,31 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.deepStrictEqual(run.shell, [], 'and the lane still sends nothing');
   });
 
-  // A dispatch is no answer on its own: a run that goes red minutes later
-  // must not leave the deploy reported green.
-  test('a dispatched deploy FOLLOWS its run, and a red run fails the verb', async (t) => {
-    const { dir } = targetDir({ brandRoot: true });
-    const green = await runFollowedDeploy(t, dir, async () => ({ run: {}, conclusion: 'success' }));
-
-    assert.strictEqual(green.error, null, green.error && green.error.message);
-
-    // The dispatch address is devkit's ONE helper's: the repo the brand's
-    // config names, and the per-target workflow the scaffold composed at the
-    // brand root.
-    assert.strictEqual(green.sent.length, 1);
-    assert.deepStrictEqual({ owner: green.sent[0].owner, repo: green.sent[0].repo, workflow: green.sent[0].workflow }, { owner: 'Fixture-Org', repo: 'fixture-omega', workflow: 'backend-deploy.yml' });
-
-    assert.strictEqual(green.followed.length, 1, 'the run is followed, not just dispatched');
-    assert.strictEqual(green.followed[0].owner, 'Fixture-Org');
-    assert.strictEqual(green.followed[0].repo, 'fixture-omega');
-    assert.strictEqual(green.followed[0].workflow, 'backend-deploy.yml', 'the composed name the dispatch itself used');
-    assert.strictEqual(green.followed[0].token, 'tok');
-    assert.ok(green.followed[0].since instanceof Date, 'the instant read before the dispatch');
-    assert.strictEqual(fs.existsSync(path.join(dir, 'logs', 'deploy.log')), true, 'the whole verb tees logs/deploy.log');
-
-    const red = await runFollowedDeploy(t, dir, async () => {
-      throw new Error('backend-deploy.yml concluded failure: https://github.com/Fixture-Org/fixture-omega/actions/runs/7');
-    });
-
-    assert.match(red.error && red.error.message, /concluded failure/, 'a red run is the verb failing');
-    assert.match(red.error.message, /actions\/runs\/7/, 'with the run to look at');
-  });
-
-  // The brand root pushes the snapshot ONCE and hands every target of the run
-  // the sha, so this verb dispatches against it and pushes nothing. The flag
-  // is the root's word to the verb, never typed by a human.
-  test('--snapshot=<sha> reaches the executor as the run\'s snapshot', async (t) => {
-    const { dir } = targetDir({ brandRoot: true });
-    const run = await runFollowedDeploy(
-      t,
-      dir,
-      async () => ({ run: {}, conclusion: 'success' }),
-      { snapshot: 'abc1234567890' },
-    );
+  // The repo is the one the brand's config names, and the workflow is the
+  // per-target name the scaffold composed at the brand root. `--snapshot` is
+  // the brand root's word to the verb, never typed by a human.
+  test('the hand-off carries the brand\'s repo, the composed workflow, the target\'s folder and type, and the snapshot', async (t) => {
+    const { dir: target } = targetDir({ brandRoot: true });
+    const run = await runDispatchedDeploy(t, target, endsGreen, { snapshot: 'abc1234567890' });
 
     assert.strictEqual(run.error, null, run.error && run.error.message);
-    assert.strictEqual(run.sent.length, 1);
-    assert.strictEqual(run.sent[0].snapshot, 'abc1234567890');
+    assert.strictEqual(run.handed.length, 1);
+    const [{ type, owner, repo, workflow, dir, snapshot }] = run.handed;
+    assert.deepStrictEqual({ type, owner, repo, workflow, dir, snapshot }, {
+      type: 'backend', owner: 'Fixture-Org', repo: 'fixture-omega', workflow: 'backend-deploy.yml', dir: target, snapshot: 'abc1234567890',
+    });
+    assert.strictEqual(fs.existsSync(path.join(target, 'logs', 'deploy.log')), true, 'the whole verb tees logs/deploy.log');
+  });
 
-    // And the sha the executor answers with is what the run is BOTH labelled
-    // with and held to: the dispatch line names it, and the follower refuses a
-    // run whose head is anything else.
-    assert.ok(run.lines.join('\n').includes('Dispatched backend-deploy.yml (snapshot lane, ref main @ abc1234)'), `the dispatch line names the snapshot sha (printed: ${run.lines.join('\n')})`);
-    assert.strictEqual(run.followed.length, 1);
-    assert.strictEqual(run.followed[0].headSha, 'abc1234567890');
+  // A dispatch is no answer on its own: a run that goes red minutes later
+  // must not leave the deploy reported green.
+  test('a hand-off that throws is the verb throwing, so a red run fails it', async (t) => {
+    const { dir } = targetDir({ brandRoot: true });
+    const red = new Error('backend-deploy.yml concluded failure: https://github.com/Fixture-Org/fixture-omega/actions/runs/7');
+
+    const run = await runDispatchedDeploy(t, dir, async () => { throw red; });
+
+    assert.strictEqual(run.error, red);
   });
 
   // The web, desktop and extension deploys read their GitHub token from the
@@ -311,13 +267,13 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     const { dir } = targetDir();
     fs.writeFileSync(path.join(dir, '.env'), 'GH_TOKEN="root-gh-token"\n');
 
-    const run = await runFollowedDeploy(t, dir, async () => ({ run: {}, conclusion: 'success' }));
+    const run = await runDispatchedDeploy(t, dir);
 
     assert.strictEqual(run.error, null, run.error && run.error.message);
-    assert.strictEqual(run.sent.length, 1, 'the workflow is dispatched');
+    assert.strictEqual(run.handed.length, 1, 'the workflow is dispatched');
     // The verb hands the dispatch its env, which reads the token from it; compared as a
     // yes or no, since a failure would print whatever token the env holds
-    assert.strictEqual(run.sent[0].env.GH_TOKEN === 'root-gh-token', true, 'the env the dispatch is handed holds the token the root .env holds');
+    assert.strictEqual(run.handed[0].env.GH_TOKEN === 'root-gh-token', true, 'the env the dispatch is handed holds the token the root .env holds');
   });
 
   test('a target whose version drifted from the brand root is refused, before either lane', { skip: NO_RECORDED_TOOLS }, async (t) => {
@@ -362,12 +318,11 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
   // dispatches a workflow that would deploy into the shared project.
   test('a shared project runs no precheck and dispatches nothing', async (t) => {
     const { dir } = targetDir({ brandRoot: true, shared: true });
-    const run = await runFollowedDeploy(t, dir, async () => ({ run: {}, conclusion: 'success' }));
+    const run = await runDispatchedDeploy(t, dir);
 
     assert.strictEqual(run.error, null, run.error && run.error.message);
     assert.strictEqual(run.prechecked.length, 0, 'no secrets are published for a deploy that will not happen');
-    assert.strictEqual(run.sent.length, 0, 'no workflow is dispatched');
-    assert.strictEqual(run.followed.length, 0, 'and no run is followed');
+    assert.strictEqual(run.handed.length, 0, 'no workflow is dispatched');
     assert.ok(run.lines.join('\n').includes('Skipping the backend deploy'), `the skip line is what the lane printed (printed: ${run.lines.join('\n')})`);
   });
 });

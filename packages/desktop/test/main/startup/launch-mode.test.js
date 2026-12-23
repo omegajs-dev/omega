@@ -8,6 +8,33 @@
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
+// Start the lib as a packaged app does on one `startup` value (undefined leaves the section
+// out), and answer the launch and whether the OS was asked to open the app at login. Stood in
+// for: the one OS call, which would register a login item for whoever runs the suite, and the
+// guard that skips it outside production.
+async function startPackaged(omega, section) {
+  const { app } = require('electron');
+  const { config, startup } = omega;
+  const { startup: kept } = config;
+  const { _isDev: isDev } = startup;
+  const { setLoginItemSettings } = app;
+  const asked = [];
+  app.setLoginItemSettings = (settings) => asked.push(settings);
+  startup._isDev = () => false;
+  try {
+    if (section === undefined) delete config.startup;
+    else config.startup = section;
+    startup._initialized = false;
+    startup.applyEarly();
+    await startup.initialize(omega);
+    return { mode: startup.getMode(), hidden: startup.isLaunchHidden(), opensAtLogin: asked.some((settings) => settings.openAtLogin) };
+  } finally {
+    config.startup = kept;
+    startup._isDev = isDev;
+    app.setLoginItemSettings = setLoginItemSettings;
+  }
+}
+
 describe('startup (main)', () => {
   inApp('main', ({ test, after, steps, omega }) => {
     const step = steps();
@@ -110,7 +137,7 @@ describe('startup (main)', () => {
       }
     }), (thrown) => assert.deepStrictEqual(thrown, { name: 'TypeError', message: 'config.startup.openAtLogin must be an object { enabled, mode }' }));
 
-    test('config.startup.openAtLogin is the object or absent: a boolean throws the same TypeError', step(() => {
+    test('config.startup.openAtLogin: true throws the same TypeError, and an absent or null one is the default', step(() => {
       const startup = omega.config.startup;
       const had = Object.prototype.hasOwnProperty.call(startup, 'openAtLogin');
       const kept = startup.openAtLogin;
@@ -133,6 +160,18 @@ describe('startup (main)', () => {
       assert.strictEqual(disabled.enabled, false);
       assert.deepStrictEqual(absent, { enabled: true, mode: 'hidden' });
       assert.deepStrictEqual(nulled, absent, 'a null is no value, so the app starts on the default');
+    });
+
+    test('startup: false keeps the app out of login, and it launches in the normal mode', () => startPackaged(omega, false), (value) => {
+      assert.deepStrictEqual(value, { mode: 'normal', hidden: false, opensAtLogin: false });
+    });
+
+    test('startup.openAtLogin: false keeps the app out of login, and it launches in the normal mode', () => startPackaged(omega, { openAtLogin: false }), (value) => {
+      assert.deepStrictEqual(value, { mode: 'normal', hidden: false, opensAtLogin: false });
+    });
+
+    test('no startup section opens the app at login, and it launches in the normal mode', () => startPackaged(omega, undefined), (value) => {
+      assert.deepStrictEqual(value, { mode: 'normal', hidden: false, opensAtLogin: true });
     });
 
     test('wasLaunchedAtLogin returns a boolean', step(() => {

@@ -109,7 +109,7 @@ describe('a printed CLI object never shows the env it runs on', () => {
     const main = new Main();
 
     captureWrites(t);
-    await main.process(['node', 'script', 'cwd'], { env });
+    await main.process(['node', 'script', 'cwd'], { argv: { _: ['cwd'] }, env });
 
     assert.strictEqual(main.env === env, true, 'the dispatcher runs on that env');
     assert.strictEqual(prints(main), false, 'a printed Main holds no env value');

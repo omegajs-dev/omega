@@ -6,7 +6,7 @@ importScripts('/build.js');
 
 // Libraries
 import extension from './lib/extension.js';
-import LoggerLite from './lib/logger-lite.js';
+import { createLogger } from './lib/logger-lite.js';
 import { Omega as BaseOmega } from './omega.js';
 import { BackgroundAuth } from './lib/background-auth.js';
 import { createRequest } from '@omega.js/client/modules/request.js';
@@ -18,7 +18,7 @@ const serviceWorker = self;
 // Install-lane logger. MODULE level, not an instance property: the install
 // listener is registered by setupGlobalHandlers(), which runs bare at top
 // level before the instance exists, so `this` is undefined in there.
-const installLogger = new LoggerLite('install');
+const installLogger = createLogger('install');
 
 // Cache warming is DISABLED, as in the web service worker: nothing in the
 // extension reads this cache and no context sends 'update-cache'. The

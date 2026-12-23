@@ -13,88 +13,28 @@
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
-const createPost = loadHandler(require.resolve('../../../../dist/omega/routes/admin/post/post.js'));
-const editPost = loadHandler(require.resolve('../../../../dist/omega/routes/admin/post/put.js'));
-const writeContent = loadHandler(require.resolve('../../../../dist/omega/routes/admin/repo/content/post.js'));
 const { omegaOn } = require('../../../lib/_staged-omega.js');
 const {
-  ADMIN_USER,
+  ONE_WEBSITE,
+  TWO_WEBSITES,
+  EXISTING_POST,
   cmsOmega,
-  routeContext,
-  jsonResponse,
   githubDouble,
-  withGithub,
-  imageResponse,
+  createAgainst,
+  editAgainst,
+  writeAgainst,
 } = require('../../../lib/_cms-target-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/backend/test');
 
-const ONE_WEBSITE = { web: { type: 'web' }, backend: { type: 'backend' } };
-const TWO_WEBSITES = { web: { type: 'web' }, community: { type: 'web' }, backend: { type: 'backend' } };
-
-// Fixed, so the composed year is the same everywhere the case runs
-const NOW = '2026-01-15T12:00:00.000Z';
-
 // New Year's Day in UTC, still New Year's Eve in Los Angeles
 const NEW_YEAR = '2026-01-01T03:00:00.000Z';
-
-const POST_SETTINGS = {
-  title: 'A Post',
-  url: 'a-post',
-  description: 'A post about posting',
-  headerImageURL: 'https://images.unsplash.com/photo-1',
-  body: 'The body of the post.',
-  postPath: 'guest',
-  id: 1234,
-};
-
-/** Run the create route for a brand with these targets, returning what it sent and what GitHub saw. */
-async function createAgainst(targets, overrides, now = NOW) {
-  const github = githubDouble();
-  const omega = await cmsOmega(targets);
-  const { ctx, sent } = routeContext(omega, { now });
-  const settings = { ...POST_SETTINGS, ...overrides };
-
-  // The header image sits on somebody else's host, answered at the same fetch seam
-  const githubFetch = github.fetch;
-  github.fetch = (url, init) => (String(url).startsWith(settings.headerImageURL) ? imageResponse() : githubFetch(url, init));
-
-  await withGithub(github, () => createPost({ ctx, omega, user: ADMIN_USER, data: settings, analytics: { event() {} } }));
-
-  return { sent, calls: github.calls, settings: settings };
-}
-
-/** Run the edit route on a one-website brand over an `existing` post, returning what it sent and what GitHub saw. */
-async function editAgainst(existing, overrides) {
-  const github = githubDouble();
-  const omega = await cmsOmega(ONE_WEBSITE);
-  const { ctx, sent } = routeContext(omega);
-
-  // The route reads the existing post through the backend's own content route, a server of its own
-  const githubFetch = github.fetch;
-  github.fetch = async (url, init) => (String(url).includes('/omega/content/post') ? jsonResponse(200, existing) : githubFetch(url, init));
-
-  await withGithub(github, () => editPost({ ctx, omega, user: ADMIN_USER, data: { url: 'a-post', body: 'The edited body.', ...overrides }, analytics: { event() {} } }));
-
-  return { sent, calls: github.calls };
-}
 
 /** The tree the create route committed: `[{ path }]`. */
 function committedTree(calls) {
   const tree = calls.find((call) => call.url.endsWith('/git/trees'));
 
   return tree ? tree.body.tree : [];
-}
-
-/** Run the repo-content route on an instance, returning what it sent and what GitHub saw. */
-async function writeAgainst(omega, settings) {
-  const github = githubDouble();
-  const { ctx, sent } = routeContext(omega);
-
-  await withGithub(github, () => writeContent({ ctx, omega, user: ADMIN_USER, data: settings, analytics: { event() {} } }));
-
-  return { sent, calls: github.calls, settings: settings };
 }
 
 /** The path the repo-content route wrote to. */
@@ -144,20 +84,17 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('create-refuses-an-unnamed-target-when-the-brand-runs-several', async () => {
-    const run = await createAgainst(TWO_WEBSITES);
+    const github = githubDouble();
 
-    assert.strictEqual(run.sent.code, 400, 'two websites and no name is the caller\'s error');
-    assert.match(run.sent.body, /Missing required parameter: target/);
-    assert.match(run.sent.body, /\[web, community\]/, 'the refusal names the websites to choose from');
-    assert.strictEqual(run.calls.length, 0, 'nothing may reach GitHub before the target is known');
+    await assert.rejects(createAgainst(TWO_WEBSITES, {}, { github }), { code: 400, message: /Missing required parameter: target.*\[web, community\]/s }, 'the caller\'s error, naming the websites to choose from');
+    assert.strictEqual(github.calls.length, 0, 'nothing may reach GitHub before the target is known');
   });
 
   test('edit-writes-the-post-back-to-the-path-it-was-read-from', async () => {
-    const existing = { path: 'targets/web/src/_posts/2025/guest/2025-12-30-a-post.md', sha: 'file-sha', frontmatter: 'title: A Post' };
-    const { sent, calls } = await editAgainst(existing);
+    const { sent, calls } = await editAgainst(EXISTING_POST);
 
     assert.strictEqual(sent.code, 200, `the edit should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
-    assert.strictEqual(writtenPath(calls), existing.path, 'its own year and folder, whatever today is');
+    assert.strictEqual(writtenPath(calls), EXISTING_POST, 'its own year and folder, whatever today is');
   });
 
   test('repo-content-writes-the-site-relative-path-inside-the-target', async () => {
@@ -171,11 +108,11 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('repo-content-refuses-an-unnamed-target-when-the-brand-runs-several', async () => {
-    const run = await writeAgainst(await cmsOmega(TWO_WEBSITES), { path: 'src/assets/data/authors.json', content: '{}' });
+    const github = githubDouble();
+    const omega = await cmsOmega(TWO_WEBSITES);
 
-    assert.strictEqual(run.sent.code, 400);
-    assert.match(run.sent.body, /\[web, community\]/);
-    assert.strictEqual(run.calls.length, 0, 'nothing may reach GitHub before the target is known');
+    await assert.rejects(writeAgainst(omega, { path: 'src/assets/data/authors.json', content: '{}' }, { github }), { code: 400, message: /\[web, community\]/ });
+    assert.strictEqual(github.calls.length, 0, 'nothing may reach GitHub before the target is known');
   });
 
   test('the-sandbox-brand-config-lands-under-targets-web', async () => {
@@ -205,11 +142,40 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 });
 
+describe('CMS routes: the address names the one post that is written', () => {
+  test('edit-asks-the-read-for-the-address-as-it-was-sent', async () => {
+    const url = 'https://acme.com/blog/my-blog/';
+    const { sent, asked } = await editAgainst('targets/web/src/_posts/2026/guest/2026-01-02-my-blog.md', { url });
+
+    assert.strictEqual(asked, url);
+    assert.strictEqual(sent.code, 200, `the edit should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.strictEqual(sent.body.url, url, 'the answer carries it too');
+  });
+
+  test('edit-of-a-missing-post-leaves-the-one-with-a-longer-name-alone', async () => {
+    const { sent, calls } = await editAgainst('targets/web/src/_posts/2026/guest/2026-01-02-seo-tips-2.md', { url: 'https://acme.com/blog/seo-tips' });
+
+    assert.strictEqual(sent.code, 404, `got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.deepStrictEqual(calls.filter((call) => call.method !== 'GET'), [], 'nothing is written');
+  });
+
+  for (const [url, file] of [
+    ['seo-blog/tips', 'seo-blog-tips.md'],
+    ['blog/my-post', 'my-post.md'],
+  ]) {
+    test(`create drops a leading "blog/" alone: ${url} is written to ${file}`, async () => {
+      const run = await createAgainst(ONE_WEBSITE, { url });
+
+      assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
+      assert.strictEqual(path.basename(committedTree(run.calls)[1].path).replace(/^\d{4}-\d{2}-\d{2}-/, ''), file);
+    });
+  }
+});
+
 describe('CMS routes: only a "# <title>" heading line of its own leaves the body', () => {
-  const EXISTING = { path: 'targets/web/src/_posts/2025/guest/2025-12-30-a-post.md', sha: 'file-sha', frontmatter: 'title: A Post' };
   const ROUTES = {
     create: (overrides) => createAgainst(ONE_WEBSITE, overrides),
-    edit: (overrides) => editAgainst(EXISTING, overrides),
+    edit: (overrides) => editAgainst(EXISTING_POST, overrides),
   };
 
   for (const [named, routes, title, body, kept] of [
@@ -235,7 +201,7 @@ describe('CMS routes: a post\'s date and year folder are the UTC ones', () => {
   test('create-dates-the-post-and-picks-its-folder-in-utc', async (t) => {
     // The zone belongs to the whole process, so the case sets it and puts it back
     t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
-    const run = await createAgainst(ONE_WEBSITE, {}, NEW_YEAR);
+    const run = await createAgainst(ONE_WEBSITE, {}, { now: NEW_YEAR });
 
     assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.strictEqual(committedTree(run.calls).map((item) => item.path)[1], 'targets/web/src/_posts/2026/guest/2025-12-31-a-post.md', 'the 2026 folder, dated the UTC day before, though Los Angeles is still in 2025');

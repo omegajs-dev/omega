@@ -36,6 +36,9 @@ targets/<brand>/targets/backend/
   dist/                     # ← GENERATED (gitignored) — never edit
 ```
 
+- `firebase.json` and `.firebaserc` may hold comments, as the Firebase CLI allows. Every backend verb reads both through one reader, `loadJSON` in `src/cli/commands/setup-tests/helpers.js`, where a missing or empty file reads as `{}`.
+- `omega migrate:rules` changes one value in the text of `firebase.json` and keeps its comments. A target check that repairs either file writes it back whole, without them.
+
 ### Staged dist/ output
 
 - `src/**` → `dist/**` (1:1 copy, no transforms — CJS as-is; `src/public/` handled separately)

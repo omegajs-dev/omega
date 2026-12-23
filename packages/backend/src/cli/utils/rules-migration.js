@@ -6,6 +6,7 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { loadJSON } = require('../commands/setup-tests/helpers.js');
 const {
   BRAND_RULES_FILE,
   BRAND_RULES_SEED,
@@ -400,8 +401,8 @@ function leadingCommentBlock(source) {
  */
 function deferredRulesTarget(options) {
   const projectDir = options.projectDir;
-  const firebaseJSON = options.firebaseJSON || jetpack.read(path.join(projectDir, 'firebase.json'), 'json');
-  const target = firebaseJSON?.firestore?.rules;
+  const firebaseJSON = options.firebaseJSON || loadJSON(path.join(projectDir, 'firebase.json'));
+  const target = firebaseJSON.firestore?.rules;
 
   if (!target || target === COMPILED_RULES_FILE) {
     return null;

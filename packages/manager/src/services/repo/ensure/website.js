@@ -13,8 +13,8 @@ const chalk = require('chalk').default;
 const { targetsOfType, hostingProvider, websiteRepo, targetUrl, pagesHost } = require('@omega.js/config');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
-// GitHub Pages serves the built site from this orphan branch, the one every
-// OMEGA web deploy force-pushes.
+// GitHub Pages serves the built site from this branch, the one every OMEGA web
+// deploy pushes to.
 const PAGES_BRANCH = 'gh-pages';
 
 /**

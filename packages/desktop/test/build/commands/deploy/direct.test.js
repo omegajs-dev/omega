@@ -3,15 +3,17 @@
 // runner installs, and keeps the CI lane), and a local publish builds only what THIS
 // machine can: Electron cross-building is what the CI matrix is for, so a
 // `--platforms` naming anything else is refused by name. The laptop and the runner are
-// ONE pipeline in two environments, so the last case reads the workflow's command,
+// ONE pipeline in two environments, so one case reads the workflow's command,
 // the script it expands to and the call `--direct` makes from the files themselves.
 
 const fs = require('fs');
 const path = require('path');
+const { stripVTControlCharacters } = require('node:util');
 const assert = require('node:assert/strict');
-const { describe, test, steps, stubModule } = require('@omega.js/desktop/test');
+const { describe, test, steps, stubModule, captureConsole, writeTree } = require('@omega.js/desktop/test');
 const attachLogFile = require('../../../../dist/vendor/devkit/attach-log-file.js');
 const deployRecord = require('../../../../dist/vendor/devkit/deploy-record.js');
+const { inProject } = require('../../../lib/_in-project.js');
 
 const COMMANDS = path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands');
 const DEPLOY = path.join(COMMANDS, 'deploy.js');
@@ -50,6 +52,43 @@ function ciPublishLegs() {
   }
 
   return legs;
+}
+
+/**
+ * Run `omega deploy --direct` in the desktop target of a staged brand with this releases switch.
+ * The scaffold (an install) and the publish (a signed build) are stand-ins: each takes minutes.
+ * @param {object} t - The case's context.
+ * @param {object|boolean} releases - The target's `releases`.
+ * @returns {Promise<string[]>} Every line the verb printed, in order.
+ */
+async function directLines(t, releases) {
+  const brandRoot = writeTree({
+    'package.json': '{ "name": "acme-brand", "version": "1.0.0" }',
+    'config/omega.json5': JSON.stringify({
+      brand: { id: 'acme', name: 'Acme' },
+      repo: { provider: 'github', owner: 'Acme-Org' },
+      targets: { desktop: { type: 'desktop', releases } },
+    }),
+    'targets/desktop/package.json': '{ "name": "acme-desktop", "version": "1.0.0" }',
+  }, 'desktop-direct-');
+  const lines = captureConsole(t, ['log', 'info', 'warn', 'error']);
+
+  await inProject(path.join(brandRoot, 'targets', 'desktop'), async () => {
+    const restores = [
+      stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => {} }),
+      stubModule(path.join(COMMANDS, 'publish.js'), async () => {}),
+      // The verb tees this process' writers, through the copy this run loaded
+      require('../../../../dist/vendor/devkit/attach-log-file.js').mark(),
+    ];
+
+    try {
+      await require(DEPLOY)({ direct: true });
+    } finally {
+      for (const restore of restores) restore();
+    }
+  }, 'build.js');
+
+  return lines;
 }
 
 describe('deploy --direct: the host platform, and only the host platform', () => {
@@ -184,4 +223,20 @@ describe('deploy --direct: the host platform, and only the host platform', () =>
       else delete require.cache[resolved];
     }
   }));
+});
+
+// Last in the file: `inProject` empties the module cache the cases above patch.
+describe('deploy --direct says at its end whether anything was published', () => {
+  const host = directPlatform(undefined, process.platform);
+
+  for (const [world, releases, ending] of [
+    ['releases off', false, `Built LOCALLY (${host}), published nothing: releases are off.`],
+    ['releases on', {}, `Deployed from the LOCAL publish (${host}).`],
+  ]) {
+    test(`${world}: the last line is "${ending}"`, async (t) => {
+      const last = stripVTControlCharacters((await directLines(t, releases)).at(-1));
+
+      assert.ok(last.endsWith(ending), `the last line is ${JSON.stringify(last)}`);
+    });
+  }
 });

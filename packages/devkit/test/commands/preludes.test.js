@@ -6,13 +6,13 @@
  * (which preludes a verb selects, in what order, and what a prelude that stops
  * the run does) and the first PRELUDE's decision (when a redirected `origin` is
  * rewritten and when it is left alone). The prelude's git calls and its one
- * network call are injected, except in the integration case at the bottom,
- * which boots a REAL CLI against a REAL git repo with only the GitHub read
- * stubbed.
+ * network call are injected, except where a REAL CLI boots against a REAL git
+ * repo with only the GitHub read stubbed: once per CLI entry for the order of
+ * the boot, and in the integration cases at the bottom.
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun, captureConsole, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, writeTree, describeRun, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -88,10 +88,11 @@ function brandRoot() {
 
 /**
  * A scratch brand whose git `origin` GitHub redirects elsewhere, and a boot of
- * the real manager CLI in it with only the GitHub read stubbed.
- * @returns {{ dir: string, boot: function(string[]): object }} `boot(args)` runs the CLI with those args.
+ * a real CLI in it with only the GitHub read stubbed.
+ * @param {string} [entry] - The CLI file it boots, the manager's when none is named.
+ * @returns {{ dir: string, boot: function(string[], object=): object }} `boot(args, env)` runs the CLI with those args, `env` over its own.
  */
-function redirectedBrand() {
+function redirectedBrand(entry = path.join(MONOREPO, 'packages', 'manager', 'src', 'cli-run.js')) {
   // The fixture is the sandbox brand's own config, copied into a scratch dir
   // with the `repo` block it does not declare, and git-init'd THERE: the
   // checked-in fixture lives inside this monorepo, so a `.git` and a remote of
@@ -119,13 +120,14 @@ function redirectedBrand() {
     '};',
   ].join('\n'));
 
-  const boot = (args) => run(process.execPath, [path.join(MONOREPO, 'packages', 'manager', 'src', 'cli-run.js'), ...args], {
+  const boot = (args, env = {}) => run(process.execPath, [entry, ...args], {
     cwd: dir,
     env: {
       ...process.env,
-      OMEGA_SKIP_FRESHNESS: '1',       // the sibling boot step, not this one's business
+      OMEGA_SKIP_FRESHNESS: '1',       // the sibling boot step, unless a case says otherwise
       OMEGA_HOME: path.join(dir, '.omega-home'),
       NODE_OPTIONS: `--require ${stub}`,
+      ...env,
     },
   });
 
@@ -249,19 +251,32 @@ describe('preludes', () => {
     assert.strictEqual(result.stderr.trim().split('\n').length, 1, 'one line of why, no stack');
   });
 
-  // ---- Parity: the same call, at the same point, in all five CLI entries
-  test('all five CLI entries run the preludes right after the freshness boot, the same way', () => {
-    for (const [name, file] of CLI_ENTRIES) {
-      const source = fs.readFileSync(file, 'utf8');
-      const freshness = source.indexOf('freshnessBoot(');
-      const preludes = source.indexOf('runPreludes(');
+  // ---- Parity: the same boot, in the same order, in all five CLI entries
+  for (const [name, entry] of CLI_ENTRIES) {
+    test(`${name}'s CLI builds its own stale link first, then runs the preludes`, () => {
+      const { dir, boot } = redirectedBrand(entry);
+      const origin = () => runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim();
+      // The brand's linked checkout has no dist, and its build notes the origin as it finds it
+      const checkout = writeTree({
+        'package.json': JSON.stringify({ name, version: '0.0.0', scripts: { prepare: 'node build.js' } }),
+        'src/index.js': 'module.exports = 1;\n',
+        'build.js': [
+          "const fs = require('node:fs');",
+          `const origin = require('node:child_process').execFileSync('git', ['-C', ${JSON.stringify(dir)}, 'remote', 'get-url', 'origin'], { encoding: 'utf8' });`,
+          "fs.appendFileSync('origins.txt', origin);",
+          "fs.cpSync('src', 'dist', { recursive: true });",
+        ].join('\n'),
+      }, 'omega-prelude-checkout-');
+      fs.mkdirSync(path.join(dir, 'node_modules', '@omega.js'), { recursive: true });
+      fs.symlinkSync(checkout, path.join(dir, 'node_modules', name), 'dir');
 
-      assert.notStrictEqual(freshness, -1, `${name} boots the freshness guard`);
-      assert.notStrictEqual(preludes, -1, `${name} runs the boot preludes`);
-      assert.ok(preludes > freshness, `${name} runs the preludes AFTER the freshness guard`);
-      assert.match(source, /require\('@omega\.js\/devkit\/preludes'\)\.runPreludes\(\{ args: process\.argv\.slice\(2\), targetDir: process\.cwd\(\) \}\);/, `${name} uses the one call shape`);
-    }
-  });
+      const result = boot(['version'], { OMEGA_SKIP_FRESHNESS: undefined });
+
+      assert.strictEqual(result.status, 0, describeRun(result));
+      assert.strictEqual(fs.readFileSync(path.join(checkout, 'origins.txt'), 'utf8'), 'https://github.com/Old-Org/sandbox-brand-omega.git\n', 'one build, before any prelude');
+      assert.strictEqual(origin(), 'https://github.com/omegajs-dev/sandbox-brand-omega.git', 'the preludes ran');
+    });
+  }
 
   test('a redirected origin is rewritten to the repo GitHub redirects to, and says so in words', () => {
     const root = brandRoot();

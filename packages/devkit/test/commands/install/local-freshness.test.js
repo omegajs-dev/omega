@@ -171,14 +171,16 @@ const DEP_NAME = '@omega.js/scratch-dep';
 const GRANDDEP_NAME = '@omega.js/scratch-granddep';
 const DEVDEP_NAME = '@omega.js/scratch-devdep';
 
-/** The wired CLI (freshnessBoot, then the "command") written in consumer and booted with `args`, as the kit's `run` and `start` take it. */
+/**
+ * The wired CLI written in consumer and booted with `args`, as the kit's `run` and `start` take it: the
+ * `bootCli` call each framework makes, then the "command", which prints whether it ran under the re-exec guard.
+ */
 function wiredCli(consumer, packageName, args = []) {
   const cliPath = path.join(consumer, 'cli.js');
   fs.writeFileSync(cliPath, [
-    `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
+    `const { bootCli } = require(${JSON.stringify(path.join(__dirname, '..', '..', '..', 'src', 'cli-boot.js'))});`,
     '(async () => {',
-    `const result = await local.freshnessBoot({ packageName: ${JSON.stringify(packageName)}, fromDir: __dirname });`,
-    "console.log('STATUS ' + result.status);",
+    `await bootCli({ packageName: ${JSON.stringify(packageName)}, booleans: [], multiples: [], fromDir: __dirname });`,
     "console.log('CLI_RAN reexec=' + (process.env.OMEGA_FRESH_REEXEC || '0'));",
     '})();',
   ].join('\n'));
@@ -854,22 +856,7 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 1000);
     setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale
 
-    // A minimal wired CLI: the same freshnessBoot({ packageName }) call each
-    // framework run() makes, then the "command" — which prints whether it ran
-    // under the re-exec guard.
-    const cliPath = path.join(consumer, 'cli.js');
-    fs.writeFileSync(cliPath, [
-      `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
-      '(async () => {',
-      `await local.freshnessBoot({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname });`,
-      "console.log('CLI_RAN reexec=' + (process.env.OMEGA_FRESH_REEXEC || '0'));",
-      '})();',
-    ].join('\n'));
-
-    const env = Object.assign({}, process.env);
-    delete env.OMEGA_SKIP_FRESHNESS;
-    delete env.OMEGA_FRESH_REEXEC;
-    const result = run(process.execPath, [cliPath], { cwd: consumer, env });
+    const result = runWiredCli(consumer, PKG_NAME);
 
     assert.strictEqual(result.status, 0, describeRun(result));
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true); // rebuilt
@@ -877,7 +864,23 @@ describe('local-freshness', () => {
     assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // the command ran ONCE, in the re-exec
   });
 
-  test('a bare migrate boot on a stale link answers read-only and builds nothing; migrate --execute heals', () => {
+  test('a stale link is rebuilt before the command line is read: a line the parse refuses still gets the build', () => {
+    const scratch = mkTmp('omega-freshness-');
+    const pkgDir = path.join(scratch, 'pkg');
+    const consumer = path.join(scratch, 'consumer');
+    makePkg(pkgDir);
+    makeConsumer(consumer, pkgDir);
+    setTreeTimes(path.join(pkgDir, 'dist'), 1000);
+    setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale
+
+    const result = runWiredCli(consumer, PKG_NAME, ['deploy', '--yes=1']);
+
+    assert.strictEqual(result.status, 1, describeRun(result));
+    assert.match(result.stderr, /--yes takes no value/);
+    assert.strictEqual(buildCount(pkgDir), 1, 'the build came first');
+  });
+
+  test('a bare migrate boot on a stale link builds nothing; migrate --execute heals', () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -889,7 +892,7 @@ describe('local-freshness', () => {
     const report = runWiredCli(consumer, PKG_NAME, ['migrate']);
 
     assert.strictEqual(report.status, 0, describeRun(report));
-    assert.match(report.stdout, /STATUS read-only/, report.stdout);
+    assert.deepStrictEqual(report.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=0'], 'the first start runs the verb');
     assert.strictEqual(buildCount(pkgDir), 0, 'a report rebuilds no dist');
 
     const execute = runWiredCli(consumer, PKG_NAME, ['migrate', '--execute']);
@@ -924,7 +927,7 @@ describe('local-freshness', () => {
     assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // a dep heal re-execs like any other
   });
 
-  test('a fresh dep leaves the boot alone and returns the host result', () => {
+  test('a fresh host and dep leave the boot alone', () => {
     const scratch = mkTmp('omega-freshness-');
     const hostDir = path.join(scratch, 'host');
     const depDir = path.join(scratch, 'dep');
@@ -942,7 +945,6 @@ describe('local-freshness', () => {
     const result = runWiredCli(consumer, HOST_NAME);
 
     assert.strictEqual(result.status, 0, describeRun(result));
-    assert.strictEqual(result.stdout.includes('STATUS fresh'), true, result.stdout); // the HOST's result
     assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=0']); // no re-exec
     assert.strictEqual(buildCount(hostDir) + buildCount(depDir), 0);
   });

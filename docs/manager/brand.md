@@ -189,6 +189,27 @@ the website stays at what it last deployed, and gaps in a target's sequence are
 fine (stores and the updater only need "higher than before"). The bump never
 commits and never tags: the ship flow owns the `chore(release)` commit.
 
+## Publish a folder to another repo
+
+- A brand's own publisher, such as a theme's release script, takes both of its steps from `@omega.js/manager/github`, the package every brand root installs:
+
+```js
+const { ensureRepo, pushFolder } = require('@omega.js/manager/github');
+
+const repo = { owner: 'acme', name: 'acme-theme' };
+ensureRepo({ ...repo, private: false, description: 'The Acme theme' });
+const { changed } = await pushFolder({ ...repo, dir: 'dist/theme', branch: 'main', message: 'Release 1.2.0', keepHistory: true });
+```
+
+- `ensureRepo` creates the repo when it is missing, else brings its visibility, description and homepage to what you pass. It runs through the signed-in `gh`.
+- **Pass `keepHistory: true` for a repo people pull from.** Without it a push drops the branch's history, which is what a branch of built files wants.
+- `pushFolder` refuses a folder that is missing, empty or all ignored files, a dry run included, since that push would clear the branch.
+- The push, its options and its answer: [deploys.md](../shared/deploys.md#the-snapshot-push).
+
+## A script that drives a browser
+
+- `const { resolveChrome } = require('@omega.js/manager/chrome')` answers the Chrome omega's own test lanes start, or fails saying how to get one ([which Chrome](../devkit/index.md#which-chrome)). The driver is the manager's own puppeteer.
+
 ## Logs — grep them, never restart
 
 Every verb tees its whole run to a file: truncated on each launch, ANSI-stripped, gitignored. Server state, build errors, test failures and emulator traffic are ALREADY on disk — read them instead of restarting a process or re-running a suite.

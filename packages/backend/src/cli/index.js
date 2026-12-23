@@ -1,15 +1,6 @@
 const os = require('os');
 const path = require('path');
-// The universal flag declarations live in ONE exported set (./flags.js) so the
-// parse and its regression test cannot drift. The command table owns
-// --help/--version, so this module-level parse claims neither. Mirrors the
-// router frameworks' cli-run.
-const { BOOLEAN_FLAGS, MULTIPLE_FLAGS } = require('./flags');
-const { parseArgv, approveQuestions } = require('@omega.js/devkit/argv');
-const argv = parseArgv(process.argv.slice(2), {
-  booleans: BOOLEAN_FLAGS,
-  multiples: MULTIPLE_FLAGS,
-});
+const { approveQuestions } = require('@omega.js/devkit/argv');
 const { isInside } = require('@omega.js/devkit/typed-path');
 const _ = require('lodash');
 
@@ -31,12 +22,13 @@ function Main() {}
 
 /**
  * Dispatch one command line.
- * @param {string[]} args - The whole `process.argv`.
- * @param {object} [options]
+ * @param {string[]} args - The whole `process.argv`, whose raw words pick the command.
+ * @param {object} options
+ * @param {object} options.argv - The same line parsed (bootCli), which the command reads its flags from.
  * @param {object} [options.env] - The environment the command is built with (default: process.env).
  * @returns {Promise<number>} The command's exit code, 0 when it answered none.
  */
-Main.prototype.process = async function (args, { env = process.env } = {}) {
+Main.prototype.process = async function (args, { argv, env = process.env }) {
   const self = this;
   self.options = {};
   self.argv = argv;

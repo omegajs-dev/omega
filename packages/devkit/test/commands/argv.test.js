@@ -20,7 +20,7 @@ describe('argv', () => {
   test('the camel twin of a kebab flag is the key the client\'s camelCase rule answers', () => {
     // The parse keeps a stdlib copy of the rule (the dispatcher loads no client
     // module), so this pin fails the moment the two copies disagree.
-    for (const name of ['dry-run', 'signed-dir', 'min-best-practices', 'foo-2x', 'fill']) {
+    for (const name of ['min-age', 'signed-dir', 'min-best-practices', 'foo-2x', 'fill']) {
       assert.strictEqual(parseArgv([`--${name}=1`], {})[camelCase(name)], '1', name);
     }
   });
@@ -41,10 +41,10 @@ describe('argv', () => {
   });
 
   test('--no-<x> negates an UNDECLARED flag too, and mints the camel twin', () => {
-    const argv = parseArgv(['--no-dry-run'], {});
-    assert.strictEqual(argv['dry-run'], false);
-    assert.strictEqual(argv.dryRun, false);
-    assert.strictEqual('no-dry-run' in argv, false);
+    const argv = parseArgv(['--no-foo-bar'], {});
+    assert.strictEqual(argv['foo-bar'], false);
+    assert.strictEqual(argv.fooBar, false);
+    assert.strictEqual('no-foo-bar' in argv, false);
   });
 
   test('--no-<x> NEVER takes a value, so the token after it is a positional', () => {
@@ -82,6 +82,18 @@ describe('argv', () => {
       assert.deepStrictEqual(argv._, positionals, line.join(' '));
       assert.strictEqual(argv.yes, true, line.join(' '));
     }
+  });
+
+  test('a flag more than one CLI reads takes no value, with no flag declared: the word after it stays a word', () => {
+    for (const flag of ['dry-run', 'major', 'force-fresh', 'direct', 'secrets', 'local', 'https', 'strict']) {
+      const argv = parseArgv(['deploy', `--${flag}`, 'x']);
+      assert.strictEqual(argv[flag], true, flag);
+      assert.deepStrictEqual(argv._, ['deploy', 'x'], flag);
+    }
+  });
+
+  test('--direct=x is refused by name with no flag declared', () => {
+    assert.throws(() => parseArgv(['deploy', '--direct=x']), (error) => error.refusal === true && error.message.includes('--direct takes no value'));
   });
 
   test('a line opening with the test verb\'s flag spelling reads as that verb, its path kept', () => {

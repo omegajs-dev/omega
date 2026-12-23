@@ -35,7 +35,7 @@ describe('deploy-github', () => {
   test('healDefaultBranch: a gh-pages DEFAULT branch moves back to main', async () => {
     // GitHub registers a workflow from the DEFAULT branch, so a repo whose first
     // web deploy created gh-pages points every listing and every dispatch at the
-    // published site, where the next web deploy's force-push wipes whatever the
+    // published site, where the next web deploy's push replaces whatever the
     // compose step wrote. The heal runs on the name the lane already read.
     const calls = [];
     const lines = [];
@@ -189,7 +189,7 @@ describe('deploy-github', () => {
   });
 
   test('waitForRef polls until the ref RESOLVES to the pushed sha', async () => {
-    // The live shape: the force-push is accepted, GitHub keeps answering the
+    // The live shape: the push is accepted, GitHub keeps answering the
     // PREVIOUS snapshot for a moment, and a dispatch sent in that moment starts a
     // run on the wrong tree.
     const seen = [];

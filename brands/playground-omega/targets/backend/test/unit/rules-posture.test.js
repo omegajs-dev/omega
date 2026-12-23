@@ -8,6 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const omega = require('@omega.js/backend');
+
+// The framework's own copy: a target declares no json5 of its own
+const JSON5 = omega.require('json5');
 
 const APP_DIR = path.join(__dirname, '..', '..');
 
@@ -68,7 +72,8 @@ describe('Rules posture: every open path is a declared one', () => {
   test('firebase-json-reads-the-compiled-firestore-rules', (t) => {
     const text = read('firebase.json');
     if (text === null) return t.skip('no firebase.json in this target');
-    const firebase = JSON.parse(text);
+    // Comments are fine in it, as they are for the Firebase CLI and every omega verb
+    const firebase = JSON5.parse(text);
 
     // `firestore.rules` here is source: on its own it carries none of the
     // framework's gating. Pointed at directly, a deploy would ship whatever this

@@ -10,7 +10,6 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 const omegaConfig = require('@omega.js/config');
 
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
@@ -26,17 +25,8 @@ const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
 const { safeInstall } = require('./safe-install');
 const { BRAND_RULES_FILE, ensureBrandRulesSource } = require('./compile-rules');
+const { loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
-
-/** Read a JSON5 file, `{}` when it is missing or empty. */
-function loadJSON(filePath) {
-  const contents = jetpack.read(filePath);
-  return contents ? JSON5.parse(contents) : {};
-}
-
-function hasContent(object) {
-  return Object.keys(object).length > 0;
-}
 
 /**
  * The project id `.firebaserc` derives from.

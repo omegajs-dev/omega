@@ -4,6 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { onUnlessOff } from '@omega.js/client/modules/switches.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
@@ -21,6 +22,14 @@ const accountCards = new Map();
 // loader enforces (`libraries/load-provider.js`). A key outside it can never
 // resolve to a provider, so its card would only ever fail on connect.
 const PROVIDER_ID_PATTERN = /^[a-z0-9-]+$/;
+
+const providerOn = onUnlessOff('provider.enabled');
+
+// Whether a provider is offered: it has an entry, and the entry leaves it on. The
+// rule reads the entry itself, since a key may hold a dot, which splits a path.
+function isOffered(provider) {
+  return !!provider && providerOn({ provider });
+}
 
 // Get API URL helper
 function getApiUrl() {
@@ -67,10 +76,9 @@ function displayConnections() {
   // saying what its config entry is missing.
   Object.keys(availableProviders).forEach(providerId => {
     const providerSettings = availableProviders[providerId];
-    const isEnabled = providerSettings && providerSettings.enabled !== false;
     const $providerElement = document.getElementById(`connection-${providerId}`);
 
-    if (!isEnabled) {
+    if (!isOffered(providerSettings)) {
       if ($providerElement) {
         $providerElement.classList.add('d-none');
       }
@@ -355,9 +363,7 @@ function initializeAccountForm($form) {
 
 // Handle connect action
 async function handleConnect(providerId) {
-  const provider = connectionsConfig?.[providerId];
-
-  if (!provider || provider.enabled === false) {
+  if (!isOffered(connectionsConfig?.[providerId])) {
     throw new Error('This connection service is not available.');
   }
 

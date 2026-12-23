@@ -2,7 +2,7 @@
 
 The `POST /admin/post` route creates blog posts via GitHub's API. It handles image extraction, resize, upload, and body rewriting.
 
-**Consumers.** Besides direct admin/blogger HTTP calls, this route is the publish target for the **Ghostii article engine** (`src/omega/libraries/content/ghostii.js` → `publishArticle()`), which is used by two paths: the standalone daily `blog-auto-publisher.js` cron (off by default), and the newsletter generator's linked-article flow (`marketing.newsletter.content.article.enabled`). Both POST `title`/`url`/`description`/`headerImageURL`/`body`/`author`/`categories`/`tags`/`postPath`, admin-authenticated via the `omega-admin-key` header. **The target repo is never part of the request**: the route always derives owner/repo from its own brand config, so a blogger-role caller can't redirect a write at another repo the shared `GH_TOKEN` can reach (caller-supplied `githubUser`/`githubRepo` were removed from the schemas). Note: `headerImageURL` MUST resolve to a `.jpg` (the downloader rejects non-`.jpg` headers); Ghostii's `unsplash` hero satisfies this. See [docs/backend/marketing-campaigns.md](marketing-campaigns.md).
+**Consumers.** Besides direct admin/blogger HTTP calls, this route is the publish target for the **Ghostii article engine** (`src/omega/libraries/content/ghostii.js` → `publishArticle()`), which is used by two paths: the standalone daily `blog-auto-publisher.js` cron (off by default), and the newsletter generator's linked-article flow (`marketing.newsletter.content.article.enabled`). Both POST `title`/`url`/`description`/`headerImageURL`/`body`/`author`/`categories`/`tags`/`postPath`, admin-authenticated via the `omega-admin-key` header. **The target repo is never part of the request**: every CMS route opens the brand's own repo through one door, `cmsContext` (the read) or `cmsWriteContext` (the writes), which sets owner and repo from the brand config whatever the caller sent. Note: `headerImageURL` MUST resolve to a `.jpg` (the downloader rejects non-`.jpg` headers); Ghostii's `unsplash` hero satisfies this. See [docs/backend/marketing-campaigns.md](marketing-campaigns.md).
 
 **Ghostii is unopinionated about @omega.js/backend.** Its `/write/article` response is a generic article — a `json` block array (`[{ name, content }]` where name ∈ `heading-1..6`/`image`/`paragraph`/`blockquote`/`list`) plus top-level `title`/`description`/`headerImageUrl`/`images`/`categories`/`keywords`. @omega.js/backend owns the transform into this route's shape: `blocksToPost(article.json)` extracts the `heading-1` as the title, the first `image` block as `headerImageURL`, and joins every remaining block as the `body` (content only — NO title, NO header image embedded, since this route adds those itself; section images stay in the body and are extracted normally). Older Ghostii responses without `json` fall back to the flat `article.{title,body,headerImageUrl}` fields.
 
@@ -18,9 +18,15 @@ The one-or-many rule, in `src/omega/helpers/web-target.js` (`resolveWebTarget`),
 
 The path rule: the repo path is `targetPath(config, target)` (@omega.js/config's one derivation, `targets/<name>`) plus the SITE-relative path each route already composed. So a post is `targets/<target>/src/_posts/<year>/<postPath>/<date>-<url>.md`, its images are `targets/<target>/src/assets/images/blog/post-<id>/`, and `POST /admin/repo/content` keeps the caller's site-relative `path` and reports where it landed as `repoPath`. No route composes `targets/` by hand.
 
-Two consequences worth knowing:
+What follows from it:
 
-- `GET /content/post` scopes its code search to `targets/<target>/src/_posts` AND refuses a hit outside that folder, so two websites with the same slug can never answer for each other (a `path:` qualifier narrows a GitHub code search, it does not bind it).
+- `GET /content/post` lists the files under `targets/<target>/src/_posts` on the repo's default branch, its subfolders included, and reads the one the address names. So two websites with the same slug can never answer for each other.
+  - A post is the `.md` or `.html` file whose name, without its date and ending, is exactly the last part of the address, capitals included. A post file with no date answers too, as the website publishes it.
+  - A slash at the end is ignored, an encoded name is read as a person sees it (`caf%C3%A9` is `café`), and what stands before the last part does not matter (`/es/blog/seo-tips`).
+  - Every miss is the same 404, `Post not found in targets/<target>/src/_posts`, a website with no posts folder included.
+  - A list GitHub cut short, with no match in it, is a 500 and never a 404. So is a list GitHub refuses: `Error listing posts: <reason>`.
+- `PUT /admin/post` finds its post through that same read, so an edit changes that one post or answers the 404. It sends the read the address as it came, and its answer carries that same address in `url`.
+- `POST /admin/post` drops a leading `blog/` or `/blog/` from `url` only, then slugifies the rest: `blog/my-post` is `my-post`, and `seo-blog/tips` is `seo-blog-tips`.
 - The D13 publish dispatch names the target's own workflow. A brand monorepo composes one workflow per target ([#265](https://github.com/omegajs-dev/omega/issues/265)), so the post's target decides: `web-build.yml`, `community-build.yml`, and so on.
 
 The repo is still never part of the request: it is the brand's SOURCE monorepo, derived from the one `repo` block ([#883](https://github.com/omegajs-dev/omega/issues/883)).
@@ -76,7 +82,10 @@ If these need to become configurable later, promote to `config/omega.json5` rath
 - `src/omega/routes/admin/post/images.js`: the image helpers and constants (`applyImageCDNParams`, `formatImageDownloadError`, `convertToJpeg`, `resizeImage`, `IMAGE_MAX_DIMENSION`, `IMAGE_JPEG_QUALITY`)
 - `src/omega/routes/admin/post/clean-body.js`: `cleanBody()`, the one body rule create and edit share (the title heading, blank runs)
 - `src/omega/routes/admin/post/commit-all.js`: `commitAll()`, the one Git Trees commit; `upload-post.js` holds the edit's `uploadPost()`
-- `src/omega/routes/admin/post/put.js`: PUT handler (edit); does NOT download images; it replaces the body where the post was read from and keeps its frontmatter
+- `src/omega/routes/admin/post/put.js`: PUT handler (edit); asks `GET /content/post` for the post at the address as it was sent; does NOT download images; it replaces the body where the post was read from and keeps its frontmatter
+- `src/omega/routes/content/post/get.js`: the read: the folder's list, the exact match and the misses
 - `src/omega/routes/admin/post/templates/post.html`: Post template
-- `src/omega/helpers/web-target.js`: `resolveWebTarget()`, the one-or-many rule every CMS route resolves its target through, and `cmsContext()`, the one call each route makes for both facts it needs before touching content (the source repo it commits to, and that target): a response-shaped 500 when the brand names no repo, the same 400s otherwise
+- `src/omega/helpers/web-target.js`: `resolveWebTarget()`, the one-or-many rule every CMS route resolves its target through, and the two doors to the brand's repo
+  - `cmsContext(config, data)`, the public read's, answers `{ octokit, source, target }` and sets the target and the brand's repo on `data`. It throws a 500 with no `GH_TOKEN` or no repo in config, and the 400s of the target rule.
+  - `cmsWriteContext(config, { user, data })`, every write's, checks the caller first (401 signed out, 403 neither admin nor blogger), then answers the same.
 - `test/content/web-target.test.js`, `test/routes/admin/posts/target-paths.test.js`, `test/routes/content/post-target-scope.test.js`: the target rule, the committed paths, and the scoped read

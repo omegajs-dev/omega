@@ -12,11 +12,11 @@
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { CloudflareAPI } = require('./lib/cloudflare-api.js');
-const { getApexDomain } = require('../../lib/domain-utils.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { askEmailProvider } = require('./lib/email-asks.js');
 

@@ -183,14 +183,20 @@ describe('site-global', () => {
     }
   });
 
-  test('releases.enabled false always suppresses the derivation', () => {
-    const site = toSiteGlobal({
-      brand: { id: 'acme' },
-      repo: { owner: 'Acme-Org' },
-      targets: { desktop: { type: 'desktop', releases: { enabled: false, repo: 'update-server' } } },
-    });
+  test('releases off, as `enabled: false` or as `false` alone, leaves no link, derived or typed', () => {
+    const typed = { releasesUrl: 'https://github.com/Acme-Org/acme-releases/releases/latest' };
 
-    assert.deepStrictEqual(site.targets.desktop, { enabled: true }, 'no releasesUrl — the download page has nothing to point at');
+    for (const releases of [{ enabled: false, repo: 'update-server' }, false]) {
+      for (const links of [{}, typed]) {
+        const site = toSiteGlobal({
+          brand: { id: 'acme', name: 'Acme' },
+          repo: { owner: 'Acme-Org' },
+          targets: { desktop: { type: 'desktop', releases, ...links } },
+        });
+
+        assert.deepStrictEqual(site.targets.desktop, { enabled: true }, `the download page has nothing to point at: ${JSON.stringify({ releases, ...links })}`);
+      }
+    }
   });
 
   test('double application is idempotent for a bare and a suppressed desktop target', () => {

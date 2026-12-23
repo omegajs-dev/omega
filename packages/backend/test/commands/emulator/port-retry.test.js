@@ -1,9 +1,10 @@
 /**
- * Test: a port taken between the allocator's probe and firebase-tools' bind bumps and retries ONCE, on a throwaway
- * project far from the classic ports. A port the failed boot names is proven against the real firebase-tools; a boot
- * that names none needs Firestore to lose its port at one exact moment, so a stand-in `firebase` script dies for it.
- * Node's own EADDRINUSE wording is parse-level only: firebase-tools' pre-bind check always reports first. The last
- * case boots the same project on an env of the command's own, and nothing of it reaches the process's.
+ * Test: a port taken between the allocator's probe and its own server's bind bumps and retries ONCE, on a throwaway
+ * project far from the classic ports. A port the failed boot names, and the two firebase-tools loses in silence
+ * (hosting, Pub/Sub), are proven against the real firebase-tools; a boot that names none needs Firestore to lose its
+ * port at one exact moment, so a stand-in `firebase` script dies for it. Node's own EADDRINUSE wording is parse-level
+ * only: firebase-tools' pre-bind check always reports first. The last case boots the same project on an env of the
+ * command's own, and nothing of it reaches the process's.
  */
 const fs = require('fs');
 const net = require('net');
@@ -14,11 +15,16 @@ const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
 
 const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
-const { addressInUsePort } = require('../../../dist/cli/commands/emulator-lost-port.js');
+const { addressInUsePort, hostingPortReader } = require('../../../dist/cli/commands/emulator-lost-port.js');
 const { isPortFree, CLASSIC_PORTS } = require('../../../dist/vendor/config/index.js');
 const { readProcessRow } = require('../../../dist/vendor/devkit/process-tree.js');
-const { describe, test, mkTmp, ownEnv, changedEnvNames, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, suiteTimeout, needs, mkTmp, ownEnv, changedEnvNames, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { backendTarget, holdPort, childEnv } = require('../../lib/_backend-target.js');
+const { bootableCommand } = require('../../lib/_bootable-command.js');
 const frameworkPackage = require('../../../package.json');
+
+// Ten cases that boot or start a program at the kit's own limit, and two at four spawns each, so a case ends on its own verdict first
+suiteTimeout(1_680_000);
 
 // The names the allocator moves, then the ones firebase-tools binds on its own. Every one is declared, because
 // a name firebase.json leaves out falls back to its CLASSIC port.
@@ -57,6 +63,16 @@ async function freeWindowPorts() {
   throw new Error(`every 70-port window in ${WINDOW_BASE}-${WINDOW_BASE + WINDOW_COUNT * 70 - 1} has a held port, so no case has a place to boot`);
 }
 
+/** A window's `ports` as firebase.json's `emulators` declares them. */
+function windowEmulators(ports) {
+  const emulators = Object.fromEntries(DECLARED_NAMES.map((name) => [name, { port: ports[name] }]));
+
+  emulators.firestore.websocketPort = ports.websocket;
+  emulators.ui.enabled = true;
+
+  return { ...emulators, singleProjectMode: true };
+}
+
 /**
  * A throwaway backend target the real boot can stage and start: its peers declared (so the scaffold installs
  * nothing), its own demo project id, and every port it declares far from the classic map.
@@ -67,10 +83,6 @@ async function makeProject({ databaseRules } = {}) {
   const projectDir = fs.realpathSync(mkTmp('omega-retry-'));
   const projectId = `demo-omega-retry-${path.basename(projectDir).slice(-6).toLowerCase()}`;
   const ports = await freeWindowPorts();
-  const emulators = Object.fromEntries(DECLARED_NAMES.map((name) => [name, { port: ports[name] }]));
-
-  emulators.firestore.websocketPort = ports.websocket;
-  emulators.ui.enabled = true;
 
   jetpack.write(path.join(projectDir, 'package.json'), { name: 'retry-fixture', version: '0.0.0', dependencies: frameworkPackage.peerDependencies });
   jetpack.write(path.join(projectDir, '.firebaserc'), { projects: { default: projectId } });
@@ -82,8 +94,22 @@ async function makeProject({ databaseRules } = {}) {
   jetpack.write(path.join(projectDir, 'firebase.json'), {
     firestore: { rules: 'dist/firestore.rules' },
     ...(databaseRules ? { database: { rules: databaseRules } } : {}),
-    emulators: { ...emulators, singleProjectMode: true },
+    emulators: windowEmulators(ports),
   });
+
+  return { projectDir, ports };
+}
+
+/**
+ * The backend target the runner suites run in, on a window of its own. makeProject's declares no hosting and no
+ * functions, so firebase-tools never starts hosting there and never asks Pub/Sub for a scheduled function's topic.
+ */
+async function wholeProject() {
+  const ports = await freeWindowPorts();
+  const projectDir = backendTarget();
+  const firebaseJson = path.join(projectDir, 'firebase.json');
+
+  jetpack.write(firebaseJson, { ...jetpack.read(firebaseJson, 'json'), emulators: windowEmulators(ports) });
 
   return { projectDir, ports };
 }
@@ -115,16 +141,6 @@ function publishedPorts(projectDir) {
   }
 }
 
-/** A real listener on 127.0.0.1:`port`, the way a foreign stack would hold it. */
-function listen(port) {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer((socket) => socket.destroy());
-
-    server.once('error', reject);
-    server.listen({ port, host: '127.0.0.1' }, () => resolve(server));
-  });
-}
-
 /** A real UDP socket on the IPv4 wildcard at `port`, the way a stray short-lived socket would sit; returns close(). */
 function holdUdp(port) {
   return new Promise((resolve, reject) => {
@@ -135,35 +151,44 @@ function holdUdp(port) {
   });
 }
 
-/** Close the listeners a case opened. */
-function release(servers) {
-  return Promise.all(servers.map((server) => new Promise((resolve) => server.close(() => resolve()))));
+/** Whether 127.0.0.1:`port` takes a connection. A bind probe would hold the port of a server still on its way to it. */
+function answers(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host: '127.0.0.1' });
+
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', () => resolve(false));
+  });
 }
 
 /**
- * Take the auth port the moment a boot attempt publishes it, while firebase-tools is still on its way to its own
- * pre-bind check. `every` holds each new map's auth port; otherwise only the first.
+ * Take one port of the map a boot attempt publishes, while firebase-tools is still on its way to it.
  * @param {string} projectDir - The throwaway project.
- * @param {{every: boolean}} options
+ * @param {string} name - The emulator whose port is taken.
+ * @param {object} [options]
+ * @param {boolean} [options.every] - Take it in each new map, not in the first alone.
+ * @param {function(object): Promise<boolean>} [options.due] - Whether a published map's port is to be taken yet; at once by default.
  */
-function holdPublishedAuth(projectDir, { every }) {
+function holdPublished(projectDir, name, { every = false, due = async () => true } = {}) {
   const maps = [];
-  const servers = [];
+  const releases = [];
   const state = { error: null };
   let binding = false;
 
   const timer = setInterval(async () => {
     const ports = publishedPorts(projectDir);
 
-    if (binding || !ports?.auth || maps.some((map) => map.auth === ports.auth) || (!every && maps.length > 0)) {
+    if (binding || !ports?.[name] || maps.some((map) => map[name] === ports[name]) || (!every && maps.length > 0)) {
       return;
     }
 
     binding = true;
-    maps.push(ports);
 
     try {
-      servers.push(await listen(ports.auth));
+      if (await due(ports)) {
+        maps.push(ports);
+        releases.push(await holdPort(ports[name]));
+      }
     } catch (error) {
       state.error = error;
     }
@@ -171,7 +196,7 @@ function holdPublishedAuth(projectDir, { every }) {
     binding = false;
   }, 10);
 
-  return { maps, state, release: () => { clearInterval(timer); return release(servers); } };
+  return { maps, state, release: () => { clearInterval(timer); return Promise.all(releases.map((release) => release())); } };
 }
 
 /** The subset of `ports` something still listens on. */
@@ -191,18 +216,18 @@ async function stillHeld(t, ports) {
 
 /**
  * Boot the real stack with the declared storage port held, so every attempt reads as bumped and its stop path
- * never sweeps the classic hub and storage ports. Storage is not one of the emulators the boot starts.
- * @param {object} project - From makeProject.
+ * never sweeps the classic hub and storage ports. The boot's own Storage starts beside the hold.
+ * @param {object} project - From makeProject or wholeProject.
  * @param {Function} fn - Runs with `{ command, lines }` while the hold stands.
  * @param {object} [env] - The command's env, one of its own by default.
  */
 async function withBumpedBoot(project, fn, env = ownEnv()) {
-  const storage = await listen(project.ports.storage);
+  const releaseStorage = await holdPort(project.ports.storage);
 
   try {
     return await fn(bootCommand(project.projectDir, env));
   } finally {
-    await release([storage]);
+    await releaseStorage();
   }
 }
 
@@ -249,6 +274,18 @@ async function bootFailure(command) {
   return null;
 }
 
+/** Hosting's own line as firebase-tools prints it in colour: the label green and bold, the address underlined and bold. */
+function hostingLine(site, port) {
+  return `\x1b[32m\x1b[1m✔  hosting[${site}]:\x1b[22m\x1b[39m Local server: \x1b[4m\x1b[1mhttp://127.0.0.1:${port}\x1b[22m\x1b[24m\n`;
+}
+
+/** What one reader of port 21120 answers to each piece of one start's output, in turn. */
+function answersTo(...pieces) {
+  const read = hostingPortReader(21120);
+
+  return pieces.map((piece) => read(piece));
+}
+
 /** A process that ignores SIGTERM (noting that it got one beside its state file) and holds a port. */
 const SURVIVOR_SOURCE = `const fs = require('fs');
 const [port, stateFile] = process.argv.slice(4);
@@ -273,7 +310,7 @@ async function freeHighPort() {
 describe('emulator boot bumps and retries once when a port is taken mid-bind', () => {
   test('a-port-taken-mid-bind-is-bumped-and-the-boot-retried-once', async (t) => {
     const project = await makeProject();
-    const auth = holdPublishedAuth(project.projectDir, { every: false });
+    const auth = holdPublished(project.projectDir, 'auth');
     t.after(() => auth.release());
 
     await withBumpedBoot(project, async ({ command, lines }) => {
@@ -333,7 +370,7 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     // Twice on the same wall is no race: the report names the port, and the holder lsof finds
     // for it (this test process), and never signals it.
     const project = await makeProject();
-    const auth = holdPublishedAuth(project.projectDir, { every: true });
+    const auth = holdPublished(project.projectDir, 'auth', { every: true });
     let failure = null;
 
     try {
@@ -369,6 +406,24 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     });
   });
 
+  test('a-hosting-port-pinned-to-the-one-firebase-never-serves-it-on-is-refused-by-that-reason', async () => {
+    // Its other ports are its own picks, and the pin is refused unprobed, so the case never touches 5001.
+    const { command, lines } = await bootableCommand(NOTING_FIREBASE);
+    const projectDir = command.firebaseProjectPath;
+    jetpack.write(path.join(projectDir, 'dist', 'config', 'omega.json5'), {
+      brand: { id: 'retry-fixture' },
+      cloud: { provider: 'firebase', config: { projectId: 'demo-omega-retry-pin' } },
+      targets: { backend: { type: 'backend' } },
+      ports: { hosting: 5001 },
+    });
+
+    const failure = await bootFailure(command);
+
+    assert.strictEqual(failure?.message, 'Port 5001 (pinned via config ports.hosting) is one firebase never serves hosting on: pick another', lines.join('\n'));
+    assert.strictEqual(jetpack.exists(path.join(projectDir, 'bin', 'ran')), false, 'no firebase started');
+    assert.strictEqual(command.activeAttempt, 1, 'one attempt, no second boot');
+  });
+
   test('a-boot-that-names-no-port-is-retried-when-a-stranger-holds-one-of-its-ports', async (t) => {
     const project = await makeProject();
     const { bin, env } = standInFirebase(LOSING_FIREBASE);
@@ -378,15 +433,79 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
       boot.catch(() => {});
       await t.waitFor(() => assert.ok(jetpack.exists(path.join(bin, 'booted')), lines.join('\n')), { timeout: SPAWN_TIMEOUT });
       const lost = publishedPorts(project.projectDir).firestore;
-      const stranger = await listen(lost);
-      t.after(() => release([stranger]));
+      t.after(await holdPort(lost));
       jetpack.write(path.join(bin, 'lost'), '');
 
       const stack = await boot;
       try {
         assert.strictEqual(lines.filter((line) => line.includes(REALLOCATING)).length, 1, 'one reallocation, then the stack came up');
         assert.notStrictEqual(stack.emulatorPorts.firestore, lost, 'the stack that came up is off the lost port');
-        assert.strictEqual(stranger.listening, true, 'the stranger was left alone');
+        assert.strictEqual(await answers(lost), true, 'the stranger was left alone');
+      } finally {
+        await stack.shutdown();
+      }
+    }, env);
+  });
+
+  // firebase-tools checks every port before it starts one emulator, so a port taken once Firestore is up is one it
+  // loses in silence.
+  for (const name of ['hosting', 'pubsub']) {
+    test(`a-${name}-port-taken-once-firestore-is-up-is-named-and-the-boot-retried-once-off-it`, { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+      const project = await wholeProject();
+      const hold = holdPublished(project.projectDir, name, { due: ({ firestore }) => answers(firestore) });
+      t.after(() => hold.release());
+      const env = childEnv();
+
+      await withBumpedBoot(project, async ({ command, lines }) => {
+        const stack = await command.startEmulators({ https: false });
+
+        try {
+          assert.deepStrictEqual([hold.maps.length, hold.state.error], [1, null], 'the hold took the published port');
+          const lost = hold.maps[0][name];
+          const now = stack.emulatorPorts[name];
+          const told = lines.filter((line) => line.includes(`Port ${lost} (${name}) was taken while the stack came up`));
+
+          assert.strictEqual(told.length, 1, `one line names the lost port\n${lines.join('\n')}`);
+          assert.notStrictEqual(now, lost, 'the stack that came up is off it');
+          assert.deepStrictEqual(
+            [publishedPorts(project.projectDir)[name], env[`OMEGA_${name.toUpperCase()}_PORT`]],
+            [now, String(now)],
+            'the ports file and the env carry the port the boot answers',
+          );
+          assert.strictEqual(await answers(now), true, 'and the stack serves it');
+        } finally {
+          await stack.shutdown();
+        }
+      }, env);
+    });
+  }
+
+  test('an-https-port-taken-between-the-preflight-and-its-own-server-is-named-and-the-boot-retried-once-off-it', { skip: needs('mkcert') }, async (t) => {
+    const project = await makeProject();
+    const { bin, env } = standInFirebase(NOTING_FIREBASE);
+
+    await withBumpedBoot(project, async ({ command, lines }) => {
+      // The real preflight, with a stranger on the public port the moment the first attempt's has passed.
+      const { preflightEmulatorPorts } = command;
+      let lost = null;
+      command.preflightEmulatorPorts = async (projectDir, ports, ...rest) => {
+        await preflightEmulatorPorts.call(command, projectDir, ports, ...rest);
+        if (lost !== null) return;
+        lost = ports.https;
+        t.after(await holdPort(lost));
+      };
+
+      const stack = await command.startEmulators({ https: true });
+
+      try {
+        const { https } = stack.emulatorPorts;
+        const told = lines.filter((line) => line.includes(`Port ${lost} (https) was taken while the stack came up`));
+
+        assert.strictEqual(told.length, 1, `one line names the lost port\n${lines.join('\n')}`);
+        assert.notStrictEqual(https, lost, 'the stack that came up is off it');
+        assert.strictEqual(publishedPorts(project.projectDir).https, https, 'the ports file carries the new one');
+        assert.strictEqual(await answers(https), true, 'and the HTTPS server answers there');
+        assert.match(jetpack.read(path.join(bin, 'ran')) || '', /^emulators:start .*\n$/, 'no firebase had started when the port was lost');
       } finally {
         await stack.shutdown();
       }
@@ -421,6 +540,26 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     assert.strictEqual(addressInUsePort(nodeWording, [9099, 9001]), 9099, "node's own bind failure reads the same");
     assert.strictEqual(addressInUsePort('Error: listen EADDRINUSE: address already in use :::9099', [9099]), 9099, 'in its IPv6 form too');
     assert.strictEqual(addressInUsePort(nodeWording, [9001]), null, 'and names no bump for a port this run never asked for');
+  });
+
+  test('the-first-hosting-line-alone-says-whether-hosting-took-the-port-it-was-given', () => {
+    const ofAnApp = '\x1b[90m> \x1b[39m Local server: http://127.0.0.1:3000\n';
+
+    assert.deepStrictEqual(answersTo(hostingLine('demo-site', 21120)), [null], 'it took its port');
+    assert.deepStrictEqual(answersTo(hostingLine('demo-site', 21121)), [21120], 'it moved, so the given port is the lost one');
+    assert.deepStrictEqual(answersTo(hostingLine('demo-site', 21120), hostingLine('demo-second', 21125)), [null, null], 'a second site has a port of its own');
+    assert.deepStrictEqual(answersTo(ofAnApp, hostingLine('demo-site', 21121)), [null, 21120], "an app's own line is no hosting line, and uses up none");
+  });
+
+  test('a-hosting-line-cut-inside-its-port-is-read-with-the-rest-of-it', () => {
+    // The line as two chunks, the first ending on `...:211`
+    const cut = (line) => {
+      const at = line.indexOf('127.0.0.1:') + '127.0.0.1:211'.length;
+      return [line.slice(0, at), line.slice(at)];
+    };
+
+    assert.deepStrictEqual(answersTo(...cut(hostingLine('demo-site', 21120))), [null, null], 'half a number is no other port');
+    assert.deepStrictEqual(answersTo(...cut(hostingLine('demo-site', 21121))), [null, 21120], 'and the whole one still says it moved');
   });
 
   test('every-window-port-sits-below-the-short-lived-range-and-off-the-classic-ports', () => {

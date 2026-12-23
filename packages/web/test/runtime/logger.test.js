@@ -1,9 +1,7 @@
 /**
- * The web runtime's log tag (`core/js/libs/logger.js`) — every browser-side
- * line prints `[@omega.js/web:<module>] message` with NO timestamp (devtools
- * stamps runtime lines; only the build-time devkit logger prefixes
- * [HH:MM:SS]). Mirrors @omega.js/client's `createLogger` API on purpose, but
- * with web's own package segment.
+ * The web runtime's log tag (`core/js/libs/logger.js`): the one runtime factory
+ * bound to web's own name. The tag's shape and the five methods are the
+ * factory's own suite, in config.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -62,24 +60,6 @@ describe('logger', () => {
     assert.strictEqual(args[0], '[@omega.js/web:auth]');
     assert.strictEqual(args[1], 'policy:');
     assert.deepStrictEqual(args[2], { required: true });
-  });
-
-  test('logger: sub-module segments ride verbatim', () => {
-    const args = capture('warn', () => createLogger('account:security').warn('no user'));
-    assert.strictEqual(args[0], '[@omega.js/web:account:security]');
-  });
-
-  test('logger: log/info/warn/error/debug each route to their own console method', () => {
-    const logger = createLogger('redirect');
-    for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
-      const args = capture(method, () => logger[method]('m'));
-      assert.strictEqual(args[0], '[@omega.js/web:redirect]', `${method} carries the tag`);
-      assert.strictEqual(args[1], 'm');
-    }
-  });
-
-  test('logger: exposes the tag itself (console.group and %c lines embed it)', () => {
-    assert.strictEqual(createLogger('checkout').tag, '[@omega.js/web:checkout]');
   });
 
   test('logger: a build-time Logger renders [HH:MM:SS] [@omega.js/web:<module>]', () => {

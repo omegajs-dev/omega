@@ -72,10 +72,10 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     scaffoldDefaults({ outputDir: tmp });
     const workflow = fs.readFileSync(path.join(tmp, '.github', 'workflows', 'publish.yml'), 'utf8');
 
-    assert.strictEqual(workflow.includes('[ githubSecrets ]'), false);
+    assert.strictEqual(workflow.includes('{{ githubSecrets }}'), false);
     for (const key of publishSecretKeys('extension').filter((k) => !WORKFLOW_OWNED_KEYS.includes(k))) {
-      const line = `\n  ${key}: \${{ secrets.${key} }}`;
-      assert.ok(workflow.includes(line), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify(line)}`);
+      const line = `  ${key}: \${{ secrets.${key} }}`;
+      assert.strictEqual(workflow.split('\n').filter((own) => own === line).length, 1, `one line for ${key}`);
     }
 
     // A dispatched CI run has no `.env`, so the Measurement Protocol secret

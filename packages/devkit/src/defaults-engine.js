@@ -38,7 +38,7 @@ const RULE_DEFAULTS = {
  * @param {Object<string, object>} [config.fileMap] - minimatch pattern → rule options (see header)
  * @param {string[]} [config.files] - Only process these absolute source paths (watch single-file mode)
  * @param {Function} [config.transform] - `(contents, item) => contents` global hook, run on every
- *   non-binary file after per-rule processing (e.g. extension's site-token templating pass)
+ *   non-binary file after per-rule processing (e.g. ci-workflows' `renderStandaloneWorkflow`)
  * @param {object} [config.logger] - `{ log, warn, error }` (defaults to console)
  * @returns {{ written: string[], merged: string[], skipped: string[], removed: string[] }} destination-relative paths per outcome
  */

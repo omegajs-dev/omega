@@ -10,10 +10,11 @@ marketing lanes (`campaigns`, `newsletter`).
 
 ## What it reconciles
 
-- **`agent`** — the FILTER is the brand's Gmail query (the `---filter---` section of the brand
-  repo's `config/replyify.md`, or auto-generated as `to:(@domain)`) ANDed with the packaged
+- **`agent`**: the FILTER is the brand's Gmail query (the `---filter---` section of
+  `config/replyify.md`, or auto-generated as `to:(@domain)`) ANDed with the packaged
   baseline exclusion filter; the KNOWLEDGE is the packaged baseline plus that file's knowledge
   section. Diff-synced and patched with a leaf mask, so Replyify-owned fields survive.
+  - The file is the brand's own, else its company's, never the two mixed ([company.md](company.md)).
 - **`user`** — the agent owner's subscription set to
   `inbound.email.providers.replyify.plan` (Replyify's Max top tier by default) through the
   shared owner-plan reconciliation.
@@ -30,9 +31,8 @@ marketing lanes (`campaigns`, `newsletter`).
 
 ## The three auth tiers (Ian 2026-07-13)
 
-1. **Operator SA** — `REPLYIFY_SERVICE_ACCOUNT` in the brand `.env`: full create + manage,
-   minting the brand's own agent from `templateAgentId` and converging filter/knowledge/plan in
-   the same run.
+1. **Operator SA**: `REPLYIFY_SERVICE_ACCOUNT` in the brand's or its company's `.env`, a path read as in [server.md](server.md#config-and-credentials).
+   - Full create + manage, minting the brand's own agent from `templateAgentId` and converging filter/knowledge/plan in the same run.
 2. **User API key** — `REPLYIFY_API_KEY` is recognized; product-API management is not wired yet.
 3. **Dashboard** — an interactive run opens replyify.app and takes the pasted agent id, with a
    Disable option.

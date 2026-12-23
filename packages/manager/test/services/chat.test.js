@@ -7,7 +7,7 @@
  * prompts run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const { mkdirSync, writeFileSync } = fs;
 const { join } = require('node:path');
@@ -79,10 +79,11 @@ function subscription(planId = 'max', planName = 'Max') {
 }
 
 /** One run of the service, the operator credential naming the case's `project` (none: no credential). */
-function runService(config, { project, options = {}, vars = {}, brandRoot = BARE_ROOT } = {}) {
+function runService(config, { project, options = {}, vars = {}, brandRoot = BARE_ROOT, companyRoot = null } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot,
+    companyRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
@@ -330,6 +331,29 @@ describe('chat', () => {
 
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(await project.read(AGENT_PATH), desiredAgentDoc(config, { brandKnowledge: `Extra facts live at ${URL}/docs` }));
+    });
+
+    test('chat: a brand with no config/chatsy.md gets its company\'s, {website} replaced with the brand\'s own address', async () => {
+      const companyRoot = writeTree({ 'config/chatsy.md': 'Company facts live at {website}/docs\n' }, 'omega-chatsy-company-');
+      const config = brandConfig();
+      const project = await projectFor(config); // baseline-only knowledge: drift
+
+      const result = await runService(config, { project, companyRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(AGENT_PATH), desiredAgentDoc(config, { brandKnowledge: `Company facts live at ${URL}/docs` }));
+    });
+
+    test('chat: a brand\'s own config/chatsy.md is used, and nothing of the company\'s is added', async () => {
+      const brandRoot = writeTree({ 'config/chatsy.md': 'Brand facts\n' }, 'omega-chatsy-brand-');
+      const companyRoot = writeTree({ 'config/chatsy.md': 'Company facts\n' }, 'omega-chatsy-company-');
+      const config = brandConfig();
+      const project = await projectFor(config);
+
+      const result = await runService(config, { project, brandRoot, companyRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(AGENT_PATH), desiredAgentDoc(config, { brandKnowledge: 'Brand facts' }));
     });
 
     test('chat: an agentId pointing at no document errors instead of creating an orphan', async () => {

@@ -8,23 +8,22 @@
  * PREVIOUS render until the server is restarted.
  *
  * Real execution: a real temp app, Eleventy watcher, file edits and written
- * output; the assertions poll the written page until the rebuild lands.
+ * output; the assertions read the page the edit's own rebuild wrote.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test');
+const { describe, test, mkTmp, suiteTimeout, writeLinkedTree } = require('@omega.js/web/test');
 
 const { configureOmega } = require('../../../../dist/index.js');
 const { buildAssets } = require('../../../../dist/assets.js');
 const { registerTemplateWatchTargets, watchAssetSources } = require('../../../../dist/commands/dev.js');
 const { refreshLiveManifest } = require('../../../../dist/live-manifest.js');
 
-// A rebuild is chokidar's write-settle window (150ms) plus one build of the
-// fixture; the timeout is the point at which "the edit never landed" is the
-// only remaining explanation. It scales with the lane's load knob and
-// with this machine's measured contention.
-const { buildRecorder, caseTimeoutMs, waitForFileEvents, waitForQuiet, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
+const { caseTimeoutMs, watchEleventy } = require('../../../lib/timeouts.js');
+
+// Ten watches one after the other, whose waits a busy machine stretches up to sixfold
+suiteTimeout(1_800_000);
 
 const ACTIVE_THEME = 'toy-theme';
 
@@ -54,6 +53,7 @@ function app() {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, contents);
     files.add(abs);
+    return abs;
   };
   const write = writer(src);
   const writePackaged = writer(packaged);
@@ -122,26 +122,16 @@ function app() {
 
 /**
  * Start the dev loop's Eleventy the way `omega dev` wires it (one long-lived
- * instance, real watcher, no server) and hand back a reader that WAITS for the
- * rendered page to carry an expected marker. The watcher drives the rebuild —
- * exactly the path a hand edit takes — so the wait is a poll of the written
- * output: green resolves as soon as the rebuild lands, a rebuild
- * that serves the stale capture fails at the timeout.
+ * instance, real watcher, no server). The watcher drives each rebuild, exactly
+ * the path a hand edit takes, and `edit` judges the one that held the edit.
  */
-async function startWatch(t, fixture, options = {}) {
-  const Eleventy = require('@11ty/eleventy').default;
-  // Eleventy re-runs the config callback ONLY on a config reset — counting
-  // the runs is how a reset is told apart from an incremental rebuild.
-  const configRuns = { count: 0 };
-  // What the watcher actually did, for a timeout's failure message.
-  const builds = buildRecorder();
-  const elev = new Eleventy(fixture.src, fixture.out, {
-    quietMode: true,
-    configPath: false,
+function startWatch(t, fixture, options = {}) {
+  return watchEleventy(t, {
+    src: fixture.src,
+    out: fixture.out,
+    files: [...fixture.files, ...(options.watchTargets || [])],
+    cleanup: fixture.cleanup,
     config: (eleventyConfig) => {
-      configRuns.count += 1;
-      eleventyConfig.on('eleventy.before', builds.onStart);
-      eleventyConfig.on('eleventy.after', builds.onFinish);
       registerTemplateWatchTargets(eleventyConfig, {
         consumerDir: fixture.src,
         activeTheme: ACTIVE_THEME,
@@ -167,27 +157,13 @@ async function startWatch(t, fixture, options = {}) {
       });
     },
   });
-
-  await waitForFileEvents();
-  await elev.init();
-  await elev.watch();
-  t.after(async () => {
-    await waitForQuiet({ elev, builds });
-    await elev.stopWatch();
-    fixture.cleanup();
-  });
-  await waitForWatched({ watcher: elev.watcher, files: [...fixture.files, ...(options.watchTargets || [])] });
-
-  const page = (file = 'index.html') => fs.readFileSync(path.join(fixture.out, file), 'utf8');
-
-  return {
-    page,
-    configRuns,
-    pageBecomes(pattern, message, file, nudge) {
-      return waitForRebuild({ read: () => page(file), pattern, message, builds, nudge });
-    },
-  };
 }
+
+/** An edit of the layout the home page renders. */
+const layoutEdit = (fixture) => ({
+  save: (mark) => [fixture.write('_layouts/toy.html', `<main data-layout="${mark}">{{ content }}</main>`)],
+  shows: (mark) => new RegExp(`data-layout="${mark}"`),
+});
 
 describe('dev-watch', () => {
   test('a watched _layouts edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -196,13 +172,12 @@ describe('dev-watch', () => {
 
     assert.match(watch.page(), /data-layout="BEFORE"/, 'the first build renders the authored layout');
 
-    fixture.write('_layouts/toy.html', '<main data-layout="AFTER">{{ content }}</main>');
-    await watch.pageBecomes(/data-layout="AFTER"/, 'the rebuild serves the edit, not the config-time capture');
+    const layout = layoutEdit(fixture);
+    await watch.edit({ ...layout, message: 'the rebuild serves the edit, not the config-time capture' });
 
     // A second edit proves the loop keeps invalidating: the reset rebuilds the
     // config, and the NEXT edit must reset the rebuilt one too.
-    fixture.write('_layouts/toy.html', '<main data-layout="AGAIN">{{ content }}</main>');
-    await watch.pageBecomes(/data-layout="AGAIN"/, 'every later edit lands too');
+    await watch.edit({ ...layout, message: 'every later edit lands too' });
   });
 
   // The watcher Linux gets on every platform: chokidar's directory walk, not
@@ -213,8 +188,7 @@ describe('dev-watch', () => {
     const fixture = app();
     const watch = await startWatch(t, fixture, { chokidarConfig: { useFsEvents: false } });
 
-    fixture.write('_layouts/toy.html', '<main data-layout="AFTER">{{ content }}</main>');
-    await watch.pageBecomes(/data-layout="AFTER"/, 'the first edit after watch() resolves is seen');
+    await watch.edit({ ...layoutEdit(fixture), resave: false, message: 'the first edit after watch() resolves is seen' });
   });
 
   test('a watched _includes json edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -223,11 +197,12 @@ describe('dev-watch', () => {
 
     assert.match(watch.page(), /data-nav="BEFORE"/, 'the first build renders the authored data file');
 
-    fixture.write('_includes/nav.json', '{ label: "AFTER" }');
-    await watch.pageBecomes(/data-nav="AFTER"/, 'site.data._includes is recomposed on the rebuild');
-
-    fixture.write('_includes/nav.json', '{ label: "AGAIN" }');
-    await watch.pageBecomes(/data-nav="AGAIN"/, 'every later edit lands too');
+    const nav = {
+      save: (mark) => [fixture.write('_includes/nav.json', `{ label: "${mark}" }`)],
+      shows: (mark) => new RegExp(`data-nav="${mark}"`),
+    };
+    await watch.edit({ ...nav, message: 'site.data._includes is recomposed on the rebuild' });
+    await watch.edit({ ...nav, message: 'every later edit lands too' });
   });
 
   test('a watched theme-layer _layouts edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -236,11 +211,13 @@ describe('dev-watch', () => {
 
     assert.match(watch.page('theme-page.html'), /data-theme-layout="BEFORE"/, 'the first build renders the theme layer\'s layout');
 
-    fixture.write(`themes/${ACTIVE_THEME}/_layouts/theme-toy.html`, '<main data-theme-layout="AFTER">{{ content }}</main>');
-    await watch.pageBecomes(/data-theme-layout="AFTER"/, 'the rebuild serves the theme-layer edit', 'theme-page.html');
-
-    fixture.write(`themes/${ACTIVE_THEME}/_layouts/theme-toy.html`, '<main data-theme-layout="AGAIN">{{ content }}</main>');
-    await watch.pageBecomes(/data-theme-layout="AGAIN"/, 'every later edit lands too', 'theme-page.html');
+    const layout = {
+      save: (mark) => [fixture.write(`themes/${ACTIVE_THEME}/_layouts/theme-toy.html`, `<main data-theme-layout="${mark}">{{ content }}</main>`)],
+      shows: (mark) => new RegExp(`data-theme-layout="${mark}"`),
+      file: 'theme-page.html',
+    };
+    await watch.edit({ ...layout, message: 'the rebuild serves the theme-layer edit' });
+    await watch.edit({ ...layout, message: 'every later edit lands too' });
   });
 
   test('a watched packaged-layer _layouts edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -249,16 +226,13 @@ describe('dev-watch', () => {
 
     assert.match(watch.page('core-page.html'), /data-core-layout="BEFORE"/, 'the first build renders the core layer\'s layout');
 
-    // The first packaged edit gets the re-save nudge: the fresh packaged dir's
-    // FSEvents stream can still be initializing when this save lands, and a save
-    // that predates the stream is never replayed. The nudge stops on the first
-    // build event, so a woken-but-stale rebuild still fails.
-    const editPackaged = () => fixture.writePackaged('core/_layouts/core-toy.html', '<main data-core-layout="AFTER">{{ content }}</main>');
-    editPackaged();
-    await watch.pageBecomes(/data-core-layout="AFTER"/, 'the rebuild serves the packaged-layer edit: the node_modules ignore does not swallow it', 'core-page.html', editPackaged);
-
-    fixture.writePackaged('core/_layouts/core-toy.html', '<main data-core-layout="AGAIN">{{ content }}</main>');
-    await watch.pageBecomes(/data-core-layout="AGAIN"/, 'every later edit lands too', 'core-page.html');
+    const layout = {
+      save: (mark) => [fixture.writePackaged('core/_layouts/core-toy.html', `<main data-core-layout="${mark}">{{ content }}</main>`)],
+      shows: (mark) => new RegExp(`data-core-layout="${mark}"`),
+      file: 'core-page.html',
+    };
+    await watch.edit({ ...layout, message: 'the rebuild serves the packaged-layer edit: the node_modules ignore does not swallow it' });
+    await watch.edit({ ...layout, message: 'every later edit lands too' });
   });
 
   test('a watched defaults/pages edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -267,11 +241,13 @@ describe('dev-watch', () => {
 
     assert.match(watch.page('default-page.html'), /data-default="BEFORE"/, 'the first build renders the packaged default page');
 
-    fixture.writePackaged('defaults/pages/default-toy.html', '---\npermalink: /default-page.html\n---\n<p data-default="AFTER">default</p>');
-    await watch.pageBecomes(/data-default="AFTER"/, 'the rebuild serves the defaults edit, not the config-time capture', 'default-page.html');
-
-    fixture.writePackaged('defaults/pages/default-toy.html', '---\npermalink: /default-page.html\n---\n<p data-default="AGAIN">default</p>');
-    await watch.pageBecomes(/data-default="AGAIN"/, 'every later edit lands too', 'default-page.html');
+    const page = {
+      save: (mark) => [fixture.writePackaged('defaults/pages/default-toy.html', `---\npermalink: /default-page.html\n---\n<p data-default="${mark}">default</p>`)],
+      shows: (mark) => new RegExp(`data-default="${mark}"`),
+      file: 'default-page.html',
+    };
+    await watch.edit({ ...page, message: 'the rebuild serves the defaults edit, not the config-time capture' });
+    await watch.edit({ ...page, message: 'every later edit lands too' });
   });
 
   test('a watched defaults/showcase edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -280,11 +256,13 @@ describe('dev-watch', () => {
 
     assert.match(watch.page('showcase-page.html'), /data-showcase="BEFORE"/, 'the first build renders the packaged showcase page');
 
-    fixture.writePackaged('defaults/showcase/showcase-toy.html', '---\npermalink: /showcase-page.html\n---\n<p data-showcase="AFTER">showcase</p>');
-    await watch.pageBecomes(/data-showcase="AFTER"/, 'the rebuild serves the showcase edit, not the config-time capture', 'showcase-page.html');
-
-    fixture.writePackaged('defaults/showcase/showcase-toy.html', '---\npermalink: /showcase-page.html\n---\n<p data-showcase="AGAIN">showcase</p>');
-    await watch.pageBecomes(/data-showcase="AGAIN"/, 'every later edit lands too', 'showcase-page.html');
+    const page = {
+      save: (mark) => [fixture.writePackaged('defaults/showcase/showcase-toy.html', `---\npermalink: /showcase-page.html\n---\n<p data-showcase="${mark}">showcase</p>`)],
+      shows: (mark) => new RegExp(`data-showcase="${mark}"`),
+      file: 'showcase-page.html',
+    };
+    await watch.edit({ ...page, message: 'the rebuild serves the showcase edit, not the config-time capture' });
+    await watch.edit({ ...page, message: 'every later edit lands too' });
   });
 
   test('a watched _sections edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -293,11 +271,18 @@ describe('dev-watch', () => {
 
     assert.match(watch.page('section-page.html'), /data-section="BEFORE"/, 'the first build renders the authored section');
 
-    fixture.write('_sections/toy-section/section.html', '<section data-section="AFTER-{{ args.label }}">toy</section>');
-    await watch.pageBecomes(/data-section="AFTER-BEFORE"/, 'the rebuild serves the section template edit, not the cached parse', 'section-page.html');
-
-    fixture.write('_sections/toy-section/section.json5', '{ defaults: { label: "AFTER" } }');
-    await watch.pageBecomes(/data-section="AFTER-AFTER"/, 'the section defaults are re-read too', 'section-page.html');
+    await watch.edit({
+      save: (mark) => [fixture.write('_sections/toy-section/section.html', `<section data-section="${mark} {{ args.label }}">toy</section>`)],
+      shows: (mark) => new RegExp(`data-section="${mark} BEFORE"`),
+      file: 'section-page.html',
+      message: 'the rebuild serves the section template edit, not the cached parse',
+    });
+    await watch.edit({
+      save: (mark) => [fixture.write('_sections/toy-section/section.json5', `{ defaults: { label: "${mark}" } }`)],
+      shows: (mark) => new RegExp(`data-section="[^"]* ${mark}"`),
+      file: 'section-page.html',
+      message: 'the section defaults are re-read too',
+    });
   });
 
   // The font preloads live in the asset manifest, picked off the compiled sheet's
@@ -345,19 +330,30 @@ describe('dev-watch', () => {
     const watch = await startWatch(t, fixture, { assetManifest: manifest, watchTargets: [manifestPath] });
     assert.match(watch.page('fonts-page.html'), /"\/assets\/fonts\/aaa\.woff2"/, 'the first build preloads the authored face');
 
-    fs.writeFileSync(path.join(themeLayer, 'fonts', 'mmm.woff2'), 'face');
-    // The theme layer's watch root is seconds old here, so the first save can
-    // fall before its FSEvents stream starts: the nudge re-fires it until
-    // a build shows life (a rebuild that woke and served stale bytes still fails).
-    const declareBoth = () => fs.writeFileSync(path.join(themeLayer, 'css', 'main.scss'), `${face('aaa')}\n${face('mmm')}`);
-    declareBoth();
-    await watch.pageBecomes(
-      /"\/assets\/fonts\/mmm\.woff2"/,
-      'the head the watcher serves carries the face the theme just declared',
-      'fonts-page.html',
-      declareBoth,
-    );
-    assert.match(fs.readFileSync(manifestPath, 'utf8'), /mmm\.woff2/, 'the manifest file (the courier whose change is what Eleventy watches) carries it too');
+    // The manifest carries the edit: its own change is what Eleventy renders the face on. It is rewritten
+    // only when its list moves, so each save, one made again too, declares one more face of its own.
+    const written = new Set([manifestPath]);
+    let saves = 0;
+    const declareFace = (mark) => {
+      saves += 1;
+      const added = [mark, `SAVE-${saves}`];
+      const contents = {
+        ...Object.fromEntries(added.map((name) => [path.join(themeLayer, 'fonts', `${name}.woff2`), 'face'])),
+        [path.join(themeLayer, 'css', 'main.scss')]: ['aaa', ...added].map(face).join('\n'),
+      };
+      for (const [file, text] of Object.entries(contents)) {
+        fs.writeFileSync(file, text);
+        written.add(file);
+      }
+      return [...written];
+    };
+    const { mark: declared } = await watch.edit({
+      save: declareFace,
+      shows: (mark) => new RegExp(`"/assets/fonts/${mark}\\.woff2"`),
+      file: 'fonts-page.html',
+      message: 'the head the watcher serves carries the face the theme just declared',
+    });
+    assert.ok(fs.readFileSync(manifestPath, 'utf8').includes(`${declared}.woff2`), 'the manifest file (the courier whose change is what Eleventy watches) carries it too');
   });
 
   test('a css rebuild folds its font preloads into the live manifest', { timeout: caseTimeoutMs() }, () => {
@@ -405,23 +401,23 @@ describe('dev-watch', () => {
     const fixture = app();
     const watch = await startWatch(t, fixture);
 
-    const runsAfterFirstBuild = watch.configRuns.count;
-
-    fixture.write('pages/core-page.html', [
-      '---',
-      'layout: core-toy.html',
-      'permalink: /core-page.html',
-      '---',
-      '<p data-page="AFTER">core</p>',
-    ].join('\n'));
-    await watch.pageBecomes(/data-page="AFTER"/, 'the page edit lands', 'core-page.html');
-
-    assert.strictEqual(watch.configRuns.count, runsAfterFirstBuild, 'a content edit never re-runs the config: page edits stay on the incremental path');
+    const page = await watch.edit({
+      save: (mark) => [fixture.write('pages/core-page.html', [
+        '---',
+        'layout: core-toy.html',
+        'permalink: /core-page.html',
+        '---',
+        `<p data-page="${mark}">core</p>`,
+      ].join('\n'))],
+      shows: (mark) => new RegExp(`data-page="${mark}"`),
+      file: 'core-page.html',
+      message: 'the page edit lands',
+    });
+    assert.deepStrictEqual(page.batches.filter((batch) => batch.configRuns), [], 'a content edit never re-runs the config: page edits stay on the incremental path');
 
     // The contrast: a layout edit DOES reset, so the counter is a real signal
     // and not a constant.
-    fixture.write('_layouts/toy.html', '<main data-layout="AFTER">{{ content }}</main>');
-    await watch.pageBecomes(/data-layout="AFTER"/, 'the layout edit lands');
-    assert.ok(watch.configRuns.count > runsAfterFirstBuild, 'a layout edit re-runs the config (the reset)');
+    const layout = await watch.edit({ ...layoutEdit(fixture), message: 'the layout edit lands' });
+    assert.ok(layout.batches.some((batch) => batch.configRuns), 'a layout edit re-runs the config (the reset)');
   });
 });

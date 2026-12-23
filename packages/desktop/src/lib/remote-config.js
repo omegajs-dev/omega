@@ -15,6 +15,7 @@ const DEFAULTS = Object.freeze({
 
 const LoggerLite       = require('./logger-lite.js');
 const fetch            = require('wonderful-fetch');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { isPlainObject, mergeValue } = require('@omega.js/config/merge');
 const formatFetchError = require('../utils/format-fetch-error.js');
 const { isSecureRemoteUrl } = require('../utils/secure-remote-url.js');
@@ -23,6 +24,8 @@ const logger = new LoggerLite('remote-config');
 
 const STORAGE_KEY = 'remoteConfig';
 const FETCH_TIMEOUT_MS = 60 * 1000;       // 60s — generous; this is a once-an-hour fetch
+
+const remoteConfigOn = onUnlessOff('remoteConfig.enabled');
 
 const remoteConfig = {
   _initialized: false,
@@ -57,10 +60,10 @@ const remoteConfig = {
     });
 
     const cfg = omega.config.remoteConfig || {};
-    remoteConfig._enabled = cfg.enabled !== false;       // default on
+    remoteConfig._enabled = remoteConfigOn(omega.config);
 
     if (!remoteConfig._enabled) {
-      logger.log('remote-config disabled via config.remoteConfig.enabled=false');
+      logger.log(`remote-config disabled (config.${remoteConfigOn.path} is false, or its section is)`);
       return;
     }
 

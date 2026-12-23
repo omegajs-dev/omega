@@ -52,7 +52,8 @@ omega.startup.setOpenAtLogin({ enabled: true, mode: 'hidden' }) // the object, o
 omega.startup.isOpenAtLogin()            // read live OS state
 ```
 
-- `config.startup.openAtLogin` is the object or absent, and `setOpenAtLogin()` takes the object or nothing: a boolean, either place, throws a `TypeError` naming the object form.
+- `config.startup.openAtLogin` is the object, `false` or absent. `false` means the app does not open at login, and so does `startup: false`. A `true` throws a `TypeError` naming the object form.
+- `setOpenAtLogin()` takes the object or nothing. It is a call and not config, so it throws the same way on any boolean, `false` included.
   - A `null` means "no value", either place ([Merge rules](../shared/config.md#merge-rules)): it reads as absent, so the default applies.
 
 ## Typical main.js pattern

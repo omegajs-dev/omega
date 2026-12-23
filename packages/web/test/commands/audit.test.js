@@ -7,18 +7,19 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { setImmediate } = require('node:timers/promises');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, alive, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, writeTree, alive, ownEnv, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
 const audit = require('../../dist/commands/audit.js');
 // The one reader of a Chrome's lock folder, as the built audit loads it
 const { lockFolderOf } = require('../../dist/vendor/devkit/chrome-lock.js');
 const { parseArgv } = require('../../dist/vendor/devkit/argv.js');
-const { NO_LOCK_FOLDER } = require('../../dist/vendor/devkit/test/browser.js');
+const { NO_LOCK_FOLDER, chromeMissing } = require('../../dist/vendor/devkit/test/browser.js');
 
 const LIVE = /^(1|true)$/i.test(process.env.OMEGA_AUDIT_LIVE || '');
 
-const NO_CHROME = !audit.resolveChromePath() && 'no headless Chrome: neither CHROME_PATH nor puppeteer\'s Chrome is here';
+const NO_CHROME = chromeMissing(__dirname);
 
 // ─── The gate: which score under which threshold fails ──────────────────────
 
@@ -243,6 +244,41 @@ describe('commands-audit', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // ─── The audit's Chrome: the one every omega program starts ─────────────────
+  test('launchChrome: a CHROME_PATH that names no file fails naming it, and no other Chrome is started', async (t) => {
+    const launching = audit.launchChrome({ env: ownEnv({ CHROME_PATH: '/no/such/chrome' }) });
+    // A Chrome that does start fails the case, and is closed with it
+    t.after(() => launching.then((chrome) => chrome.kill(), () => undefined));
+    await assert.rejects(launching, { message: 'CHROME_PATH names no file: /no/such/chrome' });
+  });
+
+  test('launchChrome: a Chrome that never answers is ended once the launch gives up on it', { skip: process.platform === 'win32' && 'the stand-in Chrome is a shell script' }, async (t) => {
+    // No Chrome stays silent on demand. This one notes its process id and answers no port.
+    const dir = writeTree({ chrome: '#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 600\n' }, 'omega-web-audit-silent-');
+    const silent = path.join(dir, 'chrome');
+    fs.chmodSync(silent, 0o755);
+    // chrome-launcher asks for 25 seconds: the case moves the clock its waits run on, once the program is up
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+
+    const launching = audit.launchChrome({ env: ownEnv({ CHROME_PATH: silent }) });
+    let over = false;
+    const failure = launching.then(() => null, (error) => error).finally(() => { over = true; });
+    const pid = await t.waitFor(() => {
+      const noted = fs.readFileSync(`${silent}.pid`, 'utf8');
+      assert.match(noted, /^\d+\n$/);
+      return Number(noted);
+    }, { timeout: SPAWN_TIMEOUT });
+    t.after(() => (alive(pid) ? process.kill(pid, 'SIGKILL') : undefined));
+
+    while (!over) {
+      t.mock.timers.tick(1000);
+      await setImmediate();
+    }
+
+    assert.ok((await failure)?.message.startsWith(`Could not launch headless Chrome at ${silent} (`), `it failed as ${await failure}`);
+    await t.waitFor(() => assert.strictEqual(alive(pid), false, `the silent Chrome ${pid} still runs`), { timeout: SPAWN_TIMEOUT });
   });
 
   // ─── The audit's Chrome leaves nothing in the temp folder ───────────────────

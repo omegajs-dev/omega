@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: '[versions.node]'
+  NODE_VERSION: '{{ versions.node }}'
   OMEGA_BUILD_MODE: 'true'
   OMEGA_IS_PUBLISH: 'true'
 
@@ -24,7 +24,7 @@ env:
   # `KEY: ${{ secrets.KEY }}` line per `delivery: { extension: 'ci' | 'bake' }` entry. A
   # dispatched run has no `.env`, so this is the ONLY way the store credentials and the
   # baked Measurement Protocol secret reach the runner. Add a key to the schema, not to this file.
-  [ githubSecrets ]
+  {{ githubSecrets }}
 
 jobs:
   build:

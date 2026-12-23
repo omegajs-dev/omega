@@ -2,6 +2,7 @@
 // ?authPrivateKey=…, and returnUrl propagation into the page's auth links.
 
 // Libraries
+import { resolvedBrandHost } from '@omega.js/client/modules/brand-host.js';
 import omega from '@omega.js/web/runtime';
 import { trackLogin } from '__main_assets__/js/libs/auth/tracking.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
@@ -214,23 +215,22 @@ export function updateReturnUrl() {
 }
 
 /**
- * Brands can pin auth to the apex domain (auth.config.allowSubdomainAuth:
- * false) — bounce subdomain visits there. Returns true when redirecting.
+ * Brands can pin auth to their own host (auth.config.allowSubdomainAuth:
+ * false): a page on a subdomain of the brand's host is sent to that host, path
+ * and query kept. Returns true when redirecting.
  */
 export function checkSubdomainAuth() {
   // Get the allowSubdomainAuth config value (defaults to true if not set)
   const allowSubdomainAuth = omega.config.auth?.config?.allowSubdomainAuth ?? true;
 
-  // Check if current hostname is a subdomain
+  // A subdomain of the brand's OWN host, never of an apex worked out here: any
+  // other host (localhost, a preview) stays. No known brand host matches nothing.
   const hostname = window.location.hostname;
-  const parts = hostname.split('.');
-
-  // If hostname has 3 or more parts (e.g., subdomain.site.com), it's a subdomain
-  // Skip localhost and IP addresses
-  const isSubdomain = parts.length >= 3 && !hostname.includes('localhost') && !/^\d+\.\d+\.\d+\.\d+$/.test(hostname);
+  const brandHost = resolvedBrandHost(omega.config);
+  const isSubdomain = brandHost !== '' && hostname.endsWith(`.${brandHost}`);
 
   // Log relevant info
-  logger.log('checkSubdomainAuth - hostname:', hostname, 'parts:', parts, 'isSubdomain:', isSubdomain, 'allowSubdomainAuth:', allowSubdomainAuth);
+  logger.log('checkSubdomainAuth - hostname:', hostname, 'brandHost:', brandHost, 'isSubdomain:', isSubdomain, 'allowSubdomainAuth:', allowSubdomainAuth);
 
   // If subdomain auth is allowed, no need to redirect regardless of current domain
   if (allowSubdomainAuth) {
@@ -242,13 +242,12 @@ export function checkSubdomainAuth() {
     return false;
   }
 
-  // Redirect to apex domain
-  const apexDomain = parts.slice(-2).join('.');
+  // Redirect to the brand's host
   const currentUrl = new URL(window.location.href);
-  currentUrl.hostname = apexDomain;
+  currentUrl.hostname = brandHost;
 
   // Log
-  logger.log('Redirecting to apex domain for authentication:', currentUrl.href);
+  logger.log('Redirecting to the brand host for authentication:', currentUrl.href);
 
   // Perform the redirect
   window.location.href = currentUrl.href;

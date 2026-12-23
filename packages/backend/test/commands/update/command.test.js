@@ -61,12 +61,12 @@ describe('Update command — devkit-shared verb wired into the @omega.js/backend
     assert.strictEqual(devkitUpdate.DEFAULT_MIN_AGE_DAYS, 7, 'quarantine default is 7 days');
 
     const rows = [{
-      name: 'fresh', group: 'prod', current: '1.0.0', installed: '1.0.0',
-      wanted: '1.1.0', latest: '1.1.0', minorTarget: '1.1.0', bump: 'minor',
+      name: 'fresh', group: 'prod', spec: '^1.0.0', current: '1.0.0', installed: '1.0.0',
+      wanted: '1.1.0', latest: '1.1.0', versions: ['1.0.0', '1.1.0'], bump: 'minor',
       time: { '1.1.0': day(2) }, error: null,
     }, {
-      name: 'breaking', group: 'prod', current: '1.0.0', installed: '1.0.0',
-      wanted: '1.0.0', latest: '2.0.0', minorTarget: '1.0.0', bump: 'major',
+      name: 'breaking', group: 'prod', spec: '^1.0.0', current: '1.0.0', installed: '1.0.0',
+      wanted: '1.0.0', latest: '2.0.0', versions: ['1.0.0', '2.0.0'], bump: 'major',
       time: { '2.0.0': day(90) }, error: null,
     }];
 

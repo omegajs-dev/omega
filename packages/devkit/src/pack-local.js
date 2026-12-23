@@ -21,6 +21,7 @@ const { regenerateLockfile } = require('./lockfile.js');
 const { writeJson } = require('./write-json.js');
 const { resolvePackageDir } = require('./local.js');
 const { isInside } = require('./typed-path.js');
+const { workspaceGlobs, collectManifests } = require('./workspaces.js');
 
 // Constants
 const STAGING_DIR = 'omega_modules';
@@ -50,44 +51,6 @@ function resolveLinkedPackage(name, fromDir) {
   }
 
   return fs.realpathSync(installed);
-}
-
-/** The workspace globs a manifest declares, in either supported spelling. */
-function workspaceGlobs(pkg) {
-  const workspaces = (pkg || {}).workspaces;
-  if (!workspaces) {
-    return [];
-  }
-
-  return Array.isArray(workspaces) ? workspaces : (workspaces.packages || []);
-}
-
-/**
- * Every manifest an install of `dir` resolves: the root's, then each workspace
- * member's.
- * @param {string} dir - The install root.
- * @param {object} pkg - Its parsed package.json.
- * @returns {Array<{ dir: string, file: string, pkg: object, root: boolean }>} The manifests.
- */
-function collectManifests(dir, pkg) {
-  const manifests = [{ dir, file: path.join(dir, 'package.json'), pkg, root: true }];
-
-  for (const pattern of workspaceGlobs(pkg)) {
-    for (const match of jetpack.find(dir, { matching: `${pattern}/package.json`, files: true }) || []) {
-      const file = path.resolve(match);
-      // An install never reads a manifest out of node_modules as a member
-      if (file.split(path.sep).includes('node_modules')) {
-        continue;
-      }
-
-      const member = jetpack.read(file, 'json');
-      if (member) {
-        manifests.push({ dir: path.dirname(file), file, pkg: member, root: false });
-      }
-    }
-  }
-
-  return manifests;
 }
 
 /**

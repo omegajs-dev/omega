@@ -26,8 +26,7 @@ const omegaMember = {
       : resolveMemberId(ctx, memberInput);
     if (!memberId) return '';
 
-    const team = ctx.site.getCollection('team') || [];
-    const member = team.find((doc) => String(doc.id).includes(String(memberId)));
+    const member = findDoc([ctx.site.getCollection('team') || []], memberId);
     if (!member) return '';
 
     const memberData = member.data.member || {};
@@ -167,23 +166,28 @@ function resolvePostId(ctx, postInput) {
 }
 
 function findPost(site, postId) {
-  const idClean = String(postId).trim();
-  const matches = (doc) =>
-    doc.id === idClean
-    || String(doc.id).includes(idClean)
-    || (doc.data.post && String(doc.data.post.id) === idClean);
+  const others = site.getCollectionNames().filter((name) => name !== 'posts');
+  return findDoc([
+    site.getCollection('posts') || [],
+    ...others.map((name) => (site.getCollection(name) || []).filter((doc) => doc.data.post)),
+  ], postId);
+}
 
-  const posts = site.getCollection('posts') || [];
-  const found = posts.find(matches);
-  if (found) return found;
+/**
+ * Find the document an id names: an exact id in any list, before a partial one.
+ * A partial id alone is not enough, since "10" is also part of "/blog/10-ideas".
+ * @param {object[][]} lists - the documents to look in, the preferred list first
+ * @param {string|number} id - a document's id, the last part of it, its own `post.id`, or a part of its id
+ * @returns {object|null}
+ */
+function findDoc(lists, id) {
+  const wanted = String(id).trim();
+  const docs = lists.flat();
+  const isExact = (doc) => String(doc.id) === wanted
+    || String(doc.id).split('/').pop() === wanted
+    || Boolean(doc.data.post && String(doc.data.post.id) === wanted);
 
-  for (const name of site.getCollectionNames()) {
-    if (name === 'posts') continue;
-    const doc = (site.getCollection(name) || []).find((d) => matches(d) && d.data.post);
-    if (doc) return doc;
-  }
-
-  return null;
+  return docs.find(isExact) || docs.find((doc) => String(doc.id).includes(wanted)) || null;
 }
 
 module.exports = { omegaMember, omegaPost };

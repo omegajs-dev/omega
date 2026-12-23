@@ -1,11 +1,8 @@
 /**
- * Project-id consistency — the shared-context refresh contract.
- *
- * self.projectId is snapshotted from .firebaserc at setup boot; when the
- * consistency fix rewrites .firebaserc FROM config (demo → real swap), it must
- * ALSO refresh self.projectId/projectUrl/firebaseRC — otherwise every later
- * check's isDemoProject gate keeps demo semantics for the rest of the run (the
- * campaign check would skip real seeding because self still said demo-omega).
+ * The project id a target answers: read from .firebaserc when the config names
+ * none, and kept the same in both by the consistency check. A fix that rewrites
+ * .firebaserc must also refresh the shared context's projectId, projectUrl and
+ * firebaseRC, or every later check of the run still reads the demo project.
  */
 
 const fs = require('fs');
@@ -13,8 +10,10 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/project-id-consistency.js');
+const DeployCommand = require('../../dist/cli/commands/deploy.js');
+const { resolveProjectId } = require('../../dist/cli/commands/firebase-init.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
 
 function stage(configProjectId, firebasercProjectId) {
   const tmp = mkTmp('backend-pid-');
@@ -59,5 +58,35 @@ describe('Project-id consistency: fix refreshes the shared setup context', () =>
 
     assert.strictEqual(await check.run(), true, 'idempotent: rerun passes');
     jetpack.remove(tmp);
+  });
+
+  test('a-missing-firebaserc-fails-the-check-and-its-fix-writes-one', async () => {
+    const tmp = stage('real-project-abc', 'demo-stale');
+    jetpack.remove(path.join(tmp, '.firebaserc'));
+    const check = new ProjectIdConsistencyTest({ main: { firebaseProjectPath: tmp } });
+
+    assert.strictEqual(await check.run(), false);
+    await check.fix();
+
+    assert.strictEqual(jetpack.read(path.join(tmp, '.firebaserc'), 'json').projects.default, 'real-project-abc');
+    assert.strictEqual(await check.run(), true);
+  });
+});
+
+describe('A .firebaserc with a comment still names the project', () => {
+  /** A folder with no config, its .firebaserc commented as the Firebase CLI allows. */
+  function commented() {
+    return writeTree({ '.firebaserc': '{\n  // the one project of this brand\n  "projects": { "default": "acme-prod" }\n}\n' }, 'backend-firebaserc-');
+  }
+  const env = ownEnv(['GCLOUD_PROJECT']);
+
+  test('for-the-commands-that-open-a-firebase-client', () => {
+    assert.strictEqual(resolveProjectId(commented(), { env }), 'acme-prod');
+  });
+
+  test('for-the-deploy', async () => {
+    const command = new DeployCommand({ firebaseProjectPath: commented(), argv: { _: [] }, options: {}, env });
+
+    assert.strictEqual(await command.getProjectId(), 'acme-prod');
   });
 });

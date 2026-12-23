@@ -1,7 +1,6 @@
 /**
- * SVG illustrator: the AI authors one SVG per section, rasterized to PNG. The default
- * model is a Codex one because SVG is structured markup, which that family is tuned
- * for; `newsletterConfig.provider.svg` picks another provider.
+ * SVG illustrator: the AI authors one SVG per section, rasterized to PNG.
+ * `newsletterConfig.provider.svg` picks the provider, and `model.svg` the model.
  *
  * Answers the raw SVG string (for debugging) and the PNG buffer (for embedding), and
  * writes no file: that is the caller's.
@@ -11,10 +10,10 @@ const { emptyTokens, addTokens } = require('../../../ai/tokens.js');
 
 const DEFAULT_PROVIDER = 'openai';
 
-const DEFAULT_MODELS = {
+// The one default that is not the provider's own: SVG is structured markup, which the
+// Codex family is tuned for
+const SVG_MODELS = {
   openai: 'gpt-5.3-codex',
-  anthropic: 'claude-opus',
-  'claude-code': 'claude-opus-4-7',
 };
 
 const PNG_WIDTH = 800; // 2x display width of 400px container
@@ -32,7 +31,7 @@ const PNG_WIDTH = 800; // 2x display width of 400px container
  */
 async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, ctx }) {
   const provider = newsletterConfig?.provider?.svg || DEFAULT_PROVIDER;
-  const model = newsletterConfig?.model?.svg || DEFAULT_MODELS[provider];
+  const model = newsletterConfig?.model?.svg || SVG_MODELS[provider] || ai.defaultModel(provider);
   const startTime = Date.now();
 
   const palette = resolvePalette(brand, newsletterConfig);

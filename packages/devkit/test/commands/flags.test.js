@@ -1,12 +1,15 @@
 /**
- * Two switches, two names, across all five CLIs' boolean flag tables:
- * `--dry-run` shows the plan on a verb that acts by default, `--execute` does
- * the work on a verb that reports by default. No other spelling of either
- * side is declared. The tables are the CLIs' real exports.
+ * The flags that take no value, across all five CLIs: each has one home, and
+ * two of them are the two switches. `--dry-run` shows the plan on a verb that
+ * acts by default, `--execute` does the work on a verb that reports by default.
+ * No other spelling of either side is declared. The lists are the real exports.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const path = require('path');
+
+const { SHARED_SWITCHES } = require('../../src/argv.js');
+const { VERBS } = require('../../src/verbs.js');
 
 const PACKAGES = path.join(__dirname, '..', '..', '..');
 
@@ -22,11 +25,20 @@ const TABLES = {
 const RETIRED = ['apply', 'write', 'check'];
 
 describe('flags', () => {
-  test('flags: no CLI declares another spelling of --dry-run or --execute', () => {
-    for (const [cli, flags] of Object.entries(TABLES)) {
-      assert.ok(Array.isArray(flags) && flags.length > 0, `${cli} exports its BOOLEAN_FLAGS`);
+  test('flags: each flag that takes no value has one home: one CLI, the shared list, or a verb that takes a path', () => {
+    const pathVerbs = [...new Set(VERBS.flatMap((verb) => verb.paths?.switches ?? []))];
+    const homes = new Map();
+    for (const [home, flags] of Object.entries({ ...TABLES, shared: SHARED_SWITCHES, 'path verbs': pathVerbs })) {
+      for (const flag of flags) homes.set(flag, [...(homes.get(flag) ?? []), home]);
+    }
+    assert.deepStrictEqual([...homes].filter(([, declaring]) => declaring.length > 1), []);
+  });
+
+  test('flags: no list declares another spelling of --dry-run or --execute', () => {
+    for (const [home, flags] of Object.entries({ ...TABLES, shared: SHARED_SWITCHES })) {
+      assert.ok(Array.isArray(flags), `${home} exports its list`);
       for (const flag of RETIRED) {
-        assert.ok(!flags.includes(flag), `${cli} declares --${flag}: the switches are --dry-run and --execute only`);
+        assert.ok(!flags.includes(flag), `${home} declares --${flag}: the switches are --dry-run and --execute only`);
       }
     }
   });
@@ -36,10 +48,8 @@ describe('flags', () => {
     assert.deepStrictEqual(declaring, ['@omega.js/manager']);
   });
 
-  test('flags: every CLI declares --dry-run (each owns a verb that acts by default and plans under it)', () => {
+  test('flags: --dry-run is shared by every CLI (each owns a verb that acts by default and plans under it)', () => {
     // `update` is owned by all five, and each honors --dry-run for it
-    for (const [cli, flags] of Object.entries(TABLES)) {
-      assert.ok(flags.includes('dry-run'), `${cli} declares --dry-run`);
-    }
+    assert.ok(SHARED_SWITCHES.includes('dry-run'));
   });
 });

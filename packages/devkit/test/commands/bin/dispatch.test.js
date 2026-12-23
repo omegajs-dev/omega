@@ -5,11 +5,16 @@
  */
 const assert = require('node:assert/strict');
 // The kit's `run` is `runChild` here: `run` is the dispatcher under test.
-const { describe, test, mkTmp, run: runChild, describeRun, captureConsole } = require('@omega.js/devkit/test');
+const {
+  describe, test, mkTmp, writeTree, run: runChild, start, alive, pidIn, describeRun, captureConsole, SPAWN_TIMEOUT,
+} = require('@omega.js/devkit/test');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 const fs = require('fs');
 const path = require('path');
 
 const { findTarget, isBrandRoot, isBoxVerbArgv, TARGET_SUBDIRS, MANAGER, run } = require('../../../src/omega-bin.js');
+const { commandOnPath } = require('../../../src/command-path.js');
+const { day, npmEnv } = require('../../lib/_aged-package.js');
 
 const FIXTURES = path.join(__dirname, '..', '..', 'fixtures', 'local');
 const BRAND = path.join(FIXTURES, 'brand');
@@ -108,14 +113,16 @@ const BIN = path.join(__dirname, '..', '..', '..', 'src', 'omega-bin.js');
 const BACKEND_SUITE = 'packages/backend/test/rules/notes.test.js';
 const EXTENSION_SUITE = 'packages/extension/test/build/commands/dispatch.test.js';
 
-/**
- * Run the dispatcher as a real process (a refusal exits it), wired to a host
- * that only announces itself.
- */
-function invokeBin({ scratch, hostName, cwd, args, env = {} }) {
+/** Write a program in `scratch` that is the dispatcher, wired to a host that only announces itself. */
+function writeRunner(scratch, hostName) {
   const runner = path.join(scratch, 'runner.js');
   fs.writeFileSync(runner, `require(${JSON.stringify(BIN)}).main({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`);
-  return runChild(process.execPath, [runner, ...args], { cwd, env: { ...process.env, ...env } });
+  return runner;
+}
+
+/** Run the dispatcher as a real process (a refusal exits it). */
+function invokeBin({ scratch, hostName, cwd, args, env = {} }) {
+  return runChild(process.execPath, [writeRunner(scratch, hostName), ...args], { cwd, env: { ...process.env, ...env } });
 }
 
 /**
@@ -215,6 +222,61 @@ async function dispatchAt(t, root, argv, status = 0) {
   } finally {
     process.chdir(cwd0);
   }
+}
+
+/** Lay `fields` over the package.json in `dir`. */
+function editManifest(dir, fields) {
+  const file = path.join(dir, 'package.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ...fields }));
+}
+
+/**
+ * This PATH with no `npu` on it, so an install is npm's own: npu asks its firewall's cloud first.
+ * @returns {string} The PATH as it is, or with each folder that holds npu swapped for one of node and npm alone
+ */
+function pathWithoutNpu() {
+  const folders = process.env.PATH.split(path.delimiter);
+  const kept = folders.filter((folder) => !fs.existsSync(path.join(folder, 'npu')));
+  if (kept.length === folders.length) return process.env.PATH;
+  const bin = mkTmp('omega-bin-npm-');
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  fs.symlinkSync(commandOnPath('npm'), path.join(bin, 'npm'));
+  return [bin, ...kept].join(path.delimiter);
+}
+
+/**
+ * Start `omega update` at a staged monorepo's root, where each of `names` declares an outdated `<name>-dep`
+ * and the registry lists its newer version with no tarball behind it, so an install of one fails.
+ * @param {object} t - The case
+ * @param {string[]} names - Package folders, or `root` for the root's own manifest
+ * @param {string[]} args - What was typed after `omega update`
+ * @param {string} [bin] - A folder of programs its PATH finds first
+ * @returns {Promise<{update: object, reported: function(): string[], asked: string[]}>} The started run; `reported()`,
+ *   the names whose row printed so far, in order; `asked`, the paths the registry was asked for
+ */
+async function startUpdateAt(t, names, args, bin) {
+  const { root } = stageMonorepo();
+  const registry = await startRegistry(Object.fromEntries(names.map((name) => [
+    `${name}-dep`, { latest: '1.1.0', versions: ['1.0.0', '1.1.0'], time: { '1.0.0': day(90), '1.1.0': day(30) } },
+  ])));
+  t.after(registry.close);
+  for (const name of names) {
+    editManifest(name === 'root' ? root : path.join(root, 'packages', name), { dependencies: { [`${name}-dep`]: '^1.0.0' } });
+  }
+  // Never a sync run: the registry it reads is in this process
+  const update = start(process.execPath, [writeRunner(root, '@omega.js/web'), 'update', ...args], {
+    cwd: root,
+    env: { ...npmEnv(registry), PATH: [bin, pathWithoutNpu()].filter(Boolean).join(path.delimiter) },
+  });
+  const reported = () => [...update.output().matchAll(/(\w+)-dep\s+prod\b/g)].map(([, name]) => name);
+  return { update, reported, asked: registry.requests };
+}
+
+/** That run to its end: its `status`, its whole `output`, and what it `reported` and `asked`. */
+async function updateAt(t, names, args) {
+  const { update, reported, asked } = await startUpdateAt(t, names, args);
+  const { status } = await update.done;
+  return { status, output: update.output(), reported: reported(), asked };
 }
 
 // The signing box's verbs with NO target context: a box is a machine, not a
@@ -773,18 +835,21 @@ describe('omega-bin', () => {
     assert.ok(out.stderr.includes(`cd ${brandRoot} && npx omega build`), out.stderr);
   });
 
-  test('run(): framework source is never a target: every verb inside a framework package refuses with the monorepo root form', () => {
+  test('run(): framework source is never a target: a verb the monorepo root runs refuses below it with the root form', () => {
     const { root, marker } = stageMonorepo();
     const deep = path.join(root, 'packages', 'extension', 'test');
+    const docs = path.join(root, 'docs');
+    fs.mkdirSync(docs);
 
     // Each refusal prints the one form the monorepo root accepts for that verb, a typed path spelled from there
     const forms = [
-      [['test', 'build/commands/dispatch.test.js'], /packages\/extension\/test\/build\/commands\/dispatch\.test\.js/],
-      [['build', '--dry-run'], /npm run build --workspaces --if-present/],
-      [['clean'], /npm run clean --workspaces --if-present/],
+      [deep, ['test', 'build/commands/dispatch.test.js'], /packages\/extension\/test\/build\/commands\/dispatch\.test\.js/],
+      [deep, ['update'], /&& npx omega update --target=extension$/],
+      // Inside no package there is none to pick
+      [docs, ['update'], /&& npx omega update$/],
     ];
-    for (const [args, form] of forms) {
-      const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: deep, args });
+    for (const [cwd, args, form] of forms) {
+      const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd, args });
       assert.strictEqual(out.status, 1, `${args[0]} must refuse: ${out.stdout}`);
       assert.strictEqual(fs.existsSync(marker), false, `${args[0]}: no package CLI started`);
       assert.match(out.stderr, /this verb runs at the monorepo root/);
@@ -804,25 +869,30 @@ describe('omega-bin', () => {
     assert.ok(out.stderr.includes(`Run: cd ${root} && npx omega test --target=extension ${EXTENSION_SUITE}`), out.stderr);
   });
 
-  test('run(): a verb the package does not own refuses with the monorepo root form', () => {
+  test('run(): a verb that is no package\'s script refuses at the monorepo root and inside a package, naming no command', () => {
     const { root, marker } = stageMonorepo();
-    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'extension'), args: ['package', '--quick'] });
-
-    assert.strictEqual(out.status, 1);
-    assert.strictEqual(fs.existsSync(marker), false, 'no package CLI started');
-    assert.match(out.stderr, /this verb runs at the monorepo root/);
-    assert.ok(out.stderr.includes(`Run: cd ${root} && npm run package --workspaces --if-present`), out.stderr);
+    const at = (...parts) => path.join(root, 'packages', ...parts);
+    const refusals = [
+      [root, ['build'], 'omega: the monorepo root runs only `npx omega test` and `npx omega update`; "build" runs in a brand or a project.'],
+      // A verb the package's framework answers, one it does not, and one the manager alone does
+      ...[[at('extension', 'test'), ['build', '--dry-run']], [at('extension'), ['package', '--quick']], [at('manager'), ['manage']]].map(([cwd, args]) => (
+        [cwd, args, `omega: refusing to run "${args[0]}" in ${cwd}: framework source is never a target; "${args[0]}" runs in a brand or a project.`]
+      )),
+    ];
+    for (const [cwd, args, line] of refusals) {
+      const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd, args });
+      assert.strictEqual(out.status, 1, `${args[0]} must refuse: ${out.stdout}`);
+      assert.strictEqual(fs.existsSync(marker), false, `${args[0]}: no package CLI started`);
+      assert.ok(out.stderr.includes(line), out.stderr);
+      assert.doesNotMatch(out.stderr, /npm run/);
+    }
   });
 
-  test('run(): the manager package is source too: its own verbs refuse there', () => {
-    const { root, marker } = stageMonorepo();
-    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'manager'), args: ['manage'] });
-
-    assert.strictEqual(out.status, 1);
-    assert.strictEqual(fs.existsSync(marker), false);
-    assert.ok(out.stderr.includes(`Run: cd ${root} && npm run manage --workspaces --if-present`), out.stderr);
-
+  test('run(): `dev` inside a package refuses with the root\'s npm start', () => {
+    const { root } = stageMonorepo();
     const dev = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'manager'), args: ['dev'] });
+
+    assert.strictEqual(dev.status, 1);
     assert.ok(dev.stderr.includes(`Run: cd ${root} && npm start`), dev.stderr);
   });
 
@@ -1001,16 +1071,90 @@ describe('omega-bin', () => {
     assert.match(out.stderr, /The packages are backend, extension; the whole battery is npm test/);
   });
 
-  test('run(): any verb but test at the monorepo root refuses naming the root npm script', () => {
+  test('run(): a verb that is some package\'s own script refuses at the monorepo root naming the npm form that runs it', () => {
     const { root, marker } = stageMonorepo();
-    const build = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['-b'] });
-    assert.strictEqual(build.status, 1);
-    assert.match(build.stderr, /for "-b" run the root npm script: npm run build --workspaces --if-present/);
+    editManifest(path.join(root, 'packages', 'web'), { scripts: { prepare: 'node build.js' } });
+    const prepare = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['prepare'] });
+    assert.strictEqual(prepare.status, 1);
+    assert.match(prepare.stderr, /npm run prepare --workspaces --if-present/);
 
     const dev = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['dev'] });
     assert.strictEqual(dev.status, 1);
     assert.match(dev.stderr, /run the root npm script: npm start/);
     assert.strictEqual(fs.existsSync(marker), false);
+  });
+
+  // ─── `omega update` at the monorepo root ─────────────────────────────────────
+  test('run(): `update --dry-run` at the monorepo root reports every package, then the root, and installs nothing', async (t) => {
+    const { status, reported, asked, output } = await updateAt(t, ['config', 'extension', 'root'], ['--dry-run']);
+
+    assert.strictEqual(status, 0, output);
+    assert.deepStrictEqual(reported.slice(0, 2).sort(), ['config', 'extension'], output);
+    assert.deepStrictEqual(reported.slice(2), ['root'], output);
+    assert.deepStrictEqual(asked.filter((url) => url.includes('/-/')), [], 'no tarball was asked for');
+  });
+
+  test('run(): `update --target=` picks any package, by its folder or its full name, and skips the rest and the root', async (t) => {
+    for (const target of ['config', '@omega.js/config']) {
+      const { status, reported, output } = await updateAt(t, ['config', 'extension', 'root'], [`--target=${target}`, '--dry-run']);
+      assert.strictEqual(status, 0, output);
+      assert.deepStrictEqual(reported, ['config'], output);
+    }
+  });
+
+  test('run(): an unknown `update --target=` refuses naming every package, before the registry is asked anything', async (t) => {
+    const { status, asked, output } = await updateAt(t, ['config'], ['--target=nope', '--dry-run']);
+
+    assert.strictEqual(status, 1, output);
+    const [, packages] = /unknown --target "nope": the monorepo's packages are (.+)\. Nothing ran\./.exec(output) ?? assert.fail(output);
+    assert.deepStrictEqual(packages.split(', ').sort(), ['backend', 'config', 'devkit', 'extension', 'manager', 'web']);
+    assert.deepStrictEqual(asked, []);
+  });
+
+  test('run(): a package whose install fails never stops the ones after it, and the run answers 1', async (t) => {
+    const { status, reported, output } = await updateAt(t, ['config', 'extension', 'root'], []);
+
+    assert.strictEqual(status, 1, output);
+    assert.deepStrictEqual(reported.toSorted(), ['config', 'extension', 'root'], output);
+  });
+
+  test('run(): a stop during one package\'s install ends the run on the signal\'s code, and the next package never starts', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, async (t) => {
+    // No real install stays open until the stop lands, so `npm` is one that does: the first
+    // call names its pid and never ends, and any later one ends at once.
+    const bin = writeTree({
+      npm: [
+        '#!/usr/bin/env node',
+        "const fs = require('node:fs');",
+        "const file = require('node:path').join(__dirname, 'npm.pid');",
+        'if (fs.existsSync(file)) process.exit(0);',
+        'setInterval(() => {}, 1000);',
+        'fs.writeFileSync(file, String(process.pid));',
+      ].join('\n'),
+    }, 'omega-bin-held-npm-');
+    fs.chmodSync(path.join(bin, 'npm'), 0o755);
+    const pid = () => pidIn(path.join(bin, 'npm.pid'));
+    const { update, reported } = await startUpdateAt(t, ['config', 'extension', 'root'], [], bin);
+    t.after(async () => {
+      if (pid() > 0 && alive(pid())) process.kill(pid(), 'SIGKILL');
+      await update.end('SIGKILL');
+    });
+    await t.waitFor(() => assert.ok(pid() > 0, update.output()), { timeout: SPAWN_TIMEOUT, interval: 50 });
+
+    update.child.kill('SIGTERM');
+    const { status } = await update.done;
+
+    assert.strictEqual(status, 143, update.output());
+    assert.strictEqual(reported().length, 1, update.output());
+  });
+
+  test('run(): a dependency that is a package of the monorepo gets no lookup and no row', async (t) => {
+    // The staged extension devDepends on `@omega.js/web`, its sibling
+    const { status, asked, reported, output } = await updateAt(t, ['extension'], ['--target=extension', '--dry-run']);
+
+    assert.strictEqual(status, 0, output);
+    assert.deepStrictEqual(reported, ['extension'], output);
+    assert.deepStrictEqual(asked, ['/extension-dep']);
+    assert.ok(!output.includes('@omega.js/web'), output);
   });
 
   test('isBoxVerbArgv: a box verb answers to its bare token AND its -- flag spelling', () => {

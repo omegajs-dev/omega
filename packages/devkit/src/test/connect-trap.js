@@ -1,12 +1,14 @@
 /**
- * Connect trap: the runner's guard that a plain `omega test` reaches nothing past
- * this machine. A TCP connect or DNS lookup to any host but loopback throws
+ * Connect trap: the guard that a plain `omega test` reaches nothing past this
+ * machine from Node. A TCP connect or DNS lookup to any host but loopback throws
  * `CONNECT_TRAP`, so a suite can never reach the real project with whatever
- * credentials the environment carries; the emulator on loopback stays reachable.
+ * credentials the environment carries; an emulator or a server on loopback stays
+ * reachable. The backend arms it in its suites and its verb; a desktop run's apps
+ * load it before their first line (connect-trap-preload.js).
  */
 const net = require('node:net');
 const dns = require('node:dns');
-const { LANE_ENV } = require('../utils/test-lanes.js');
+const { LANE_ENV } = require('./declared-lanes.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 const MARKER = '__omegaConnectTrap';

@@ -51,6 +51,55 @@ const NPX_FORMS = [
   'npx omega@latest build',
   'npx omg@next build',
   'npm exec -- mgr@1.2.3 build',
+  // Quotes on the words themselves, and a line continued with a backslash.
+  'npx "omega" build',
+  "'npx' omega build",
+  'npx \\\n  omega build',
+  // Quotes, a comment, a here-doc or a shift elsewhere in the command hide no run.
+  'echo "a; b" && npx omega build',
+  'echo "first\ncd\nthen" && npx omega build',
+  'npx omega build; echo "left open',
+  "# don't stop here\nnpx omega build",
+  "echo $'it\\'s' && npx omega build",
+  'out="$(npm run build; npx omega build)"',
+  "cat > notes.md <<'EOF'\nit's a note\nEOF\nnpx omega build",
+  'cat > notes.md <<-EOF\n\ta note\n\tEOF\nnpx omega build',
+  'echo $((1 << 2))\nnpx omega build',
+  'cat <<EOF\n$((1 << 2))\nEOF\ntrue\n2\nnpx omega build',
+  'FOO="a b" npx omega build',
+  'cat <<<"a\nb" && npx omega build',
+  'curl http://x/#a; npx omega build',
+  'echo ${line%% #*}; npx omega build',
+  // The shell runs a `$(...)` and a backtick pair inside a text it still expands.
+  'gh issue comment 5 --body "run `true && npx omega build` first"',
+  'gh issue comment 5 --body "Fix:\n```\nnpx omega build\n```"',
+  "cat > notes.md <<EOF\nit's $(true; npx omega build)\nEOF",
+  'cat > notes.md <<EOF\n```\nnpx omega build\n```\nEOF',
+];
+
+// Every form that only holds the text: in quotes, in a here-doc or in a comment.
+const NPX_MENTIONS = [
+  'echo "npx omega build"',
+  'gh issue comment 5 --body "first; npx omega deploy"',
+  "gh issue comment 5 --body 'first\nnpx omega deploy'",
+  'echo "say \\"first; npx omega deploy\\""',
+  "echo $'it\\'s first; npx omega deploy'",
+  'cat > notes.md <<EOF\nnpx omega deploy\nEOF',
+  "cat > notes.md <<'EOF'\nit's first\nnpx omega deploy\nEOF",
+  'cat > notes.md <<-EOF\n\tnpx omega deploy\n\tEOF',
+  'cat <<A <<B\nnpx omega build\nA\nnpx omega deploy\nB',
+  // Windows' jq ends each line with CRLF.
+  'cat > notes.md <<EOF | cat\r\nnpx omega deploy\r\nEOF\r\n',
+  'git commit -m "$(cat <<\'EOF\'\nsay "first; npx omega deploy"\nEOF\n)"',
+  'ls # first; npx omega deploy',
+  // Text again once the command inside it has ended.
+  'echo "$(echo hi); npx omega deploy"',
+  'gh issue comment 5 --body "run `ls # all`\nnpx omega deploy"',
+  // Escaped, in single quotes, or under a quoted end word, neither is a command.
+  'gh issue comment 5 --body "run \\`ls; npx omega deploy\\`"',
+  "gh issue comment 5 --body 'run `ls; npx omega deploy`'",
+  'cat > notes.md <<EOF\n5" wide \\$(ls; npx omega deploy) \\`ls; npx omega deploy\\`\nEOF',
+  ...["'EOF'", '"EOF"', '\\EOF'].map((end) => `cat > notes.md <<${end}\n$(ls; npx omega deploy)\n\`\`\`\nnpx omega deploy\n\`\`\`\nEOF`),
 ];
 
 describe('agent-plugins-npx', () => {
@@ -107,6 +156,25 @@ describe('agent-plugins-npx', () => {
     assert.strictEqual(relative.status, 0, `a relative cd did not fail open: ${describeRun(relative)}`);
   });
 
+  test('npx: a cd into a folder with a blank in its name lands there, quoted or escaped', () => {
+    const installed = path.join(npxDir({ bin: true, nested: 'a b' }), 'a b');
+    const bare = path.join(npxDir({ nested: 'a b' }), 'a b');
+    const spellings = [(dir) => `"${dir}"`, (dir) => `'${dir}'`, (dir) => dir.replaceAll(' ', '\\ ')];
+    for (const spell of spellings) {
+      const landed = npx(`cd ${spell(installed)} && npx omega build`, bare);
+      assert.strictEqual(landed.status, 0, `cd ${spell(installed)} was refused: ${describeRun(landed)}`);
+      assert.strictEqual(npx(`cd ${spell(bare)} && npx omega build`, installed).status, 2, `cd ${spell(bare)} was let through`);
+    }
+  });
+
+  test('npx: a command that only mentions the run is never refused', () => {
+    const dir = npxDir();
+    for (const command of NPX_MENTIONS) {
+      const result = npx(command, dir);
+      assert.strictEqual(result.status, 0, `${command} was refused: ${describeRun(result)}`);
+    }
+  });
+
   test('npx: commands that do not name the omega bins are never touched', () => {
     const dir = npxDir();
     const free = [
@@ -114,7 +182,6 @@ describe('agent-plugins-npx', () => {
       'npx omega-foo build',
       'npm exec eleventy',
       'npm run omega',
-      'echo "npx omega build"',
       './node_modules/.bin/omega test',
       '',
     ];
@@ -122,6 +189,11 @@ describe('agent-plugins-npx', () => {
       const result = npx(command, dir);
       assert.strictEqual(result.status, 0, `${command || '<empty>'} was refused: ${describeRun(result)}`);
     }
+  });
+
+  test('npx: a command of tens of kilobytes is read to its end', () => {
+    const result = npx(`gh issue comment 5 --body "${'a note; b\n'.repeat(5000)}" && npx omega build`, npxDir());
+    assert.strictEqual(result.status, 2, `the run after the long text was let through, timed out: ${result.timedOut}`);
   });
 
   test('npx: a missing command, garbage stdin, and no jq all fail open', () => {
@@ -137,7 +209,7 @@ describe('agent-plugins-npx', () => {
     }
 
     // No jq: a PATH carrying every other tool the script uses, and not that one.
-    const jqless = npx('npx omega deploy', dir, { env: { PATH: binOf(['env', 'bash', 'cat', 'dirname']) } });
+    const jqless = npx('npx omega deploy', dir, { env: { PATH: binOf(['env', 'bash', 'cat', 'awk', 'dirname']) } });
     assert.strictEqual(jqless.status, 0, `no jq did not fail open: ${describeRun(jqless)}`);
   });
 

@@ -10,6 +10,7 @@
  * domain can only be on one repo at a time, so the order is the owner's call.
  */
 const chalk = require('chalk').default;
+const { repoUrl } = require('@omega.js/devkit/git-remote');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 /**
@@ -46,7 +47,7 @@ module.exports = async function ensureSourceRepo(context) {
 
   if (result.created) {
     console.log(`      ${chalk.green('✓')} Created ${chalk.cyan(source.slug)} (${visibility})`);
-    console.log(`      ${chalk.dim(`Push your local repo: git remote add origin https://github.com/${source.slug}.git && git push -u origin main`)}`);
+    console.log(`      ${chalk.dim(`Push your local repo: git remote add origin ${repoUrl(source.owner, source.name)} && git push -u origin main`)}`);
   } else if (result.changed) {
     console.log(`      ${chalk.green('✓')} ${chalk.cyan(source.slug)} updated${chalk.dim(`: ${result.planned.join(', ')}`)}`);
   } else {

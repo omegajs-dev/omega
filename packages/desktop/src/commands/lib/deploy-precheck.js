@@ -9,28 +9,29 @@
  */
 const build = require('../../build.js');
 const { runDeployPrecheck } = require('@omega.js/devkit/deploy-precheck');
-const { releasesRepo, repoMissing } = require('@omega.js/config');
+const { releasesRepo, releasesOn, repoMissing } = require('@omega.js/config');
 const { publishTargetSecrets } = require('@omega.js/devkit/target-secrets');
-const { resolveToken } = require('@omega.js/devkit/deploy');
+const { resolveToken, NO_TOKEN } = require('@omega.js/devkit/deploy');
 const { updateManager } = require('./dependencies.js');
 
 const package = build.getPackage('main');
 
 /**
- * Create the brand's releases repo if missing. The address is config-only, never
- * the git remote: a brand nested in another repo would provision under that
- * repo's owner. PUBLIC, always: a shipped app polls the feed with no token.
+ * Create the brand's releases repo if missing, else bring its visibility and its
+ * description up to date. The address is config-only, never the git remote: a brand
+ * nested in another repo would provision under that repo's owner. PUBLIC, always: a
+ * shipped app polls the feed with no token.
  *
  * @param {object} input
  * @param {Function} input.log - Progress line sink, `input.warn` the warning one.
- * @param {boolean} [input.dryRun] - Plan only, nothing is created.
+ * @param {boolean} [input.dryRun] - Plan only, nothing is written.
  * @param {object} [input.env] - The environment `gh` runs in (default: process.env).
  */
 async function provisionReleaseRepos({ log, warn, dryRun, env }) {
   const { ensureRepo } = require('@omega.js/devkit/github-repo');
 
   const config = build.getConfig({ env });
-  if (config.releases?.enabled === false) return;
+  if (!releasesOn(config)) return;
 
   const releases = releasesRepo(config);
   if (!releases) {
@@ -48,7 +49,13 @@ async function provisionReleaseRepos({ log, warn, dryRun, env }) {
       description,
       autoInit: true,
     }, { dryRun, env });
-    log(`provision-repos: ✓ ${result.created ? 'created ' : ''}${releases.slug}${result.created ? '' : ' already exists'}: releases (auto-update feed + the site's download links)`);
+    if (dryRun && result.planned.length) {
+      log(`provision-repos: DRY RUN, planned: ${result.planned.join(', ')}`);
+    } else if (result.changed) {
+      log(`provision-repos: ✓ ${releases.slug} updated: ${result.planned.join(', ')}`);
+    } else {
+      log(`provision-repos: ✓ ${result.created ? 'created ' : ''}${releases.slug}${result.created ? '' : ' already exists'}: releases (auto-update feed + the site's download links)`);
+    }
   } catch (e) {
     warn(`provision-repos: ✗ ${releases.slug} (releases): ${e.message}`);
   }
@@ -78,7 +85,7 @@ const STEPS = [
       // `GITHUB_TOKEN` → `gh auth token`): a machine signed in with `gh` and
       // no variable exported can provision its repos like any other.
       if (!resolveToken({ env })) {
-        return log('(Skipping repo provisioning: no GitHub token. Set GH_TOKEN, or sign in with `gh auth login`.)');
+        return log(`(Skipping repo provisioning. ${NO_TOKEN}.)`);
       }
       await provisionReleaseRepos({ log, warn, dryRun, env });
     },

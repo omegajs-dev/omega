@@ -37,7 +37,7 @@ const EXTENSION_DIR = path.join(LOG_DIR, 'extension');
 const { readBakedBuildJson } = require(path.join(ROOT, 'packages', 'extension', 'src', 'gulp', 'tasks', 'utils', 'build-json.js'));
 const { whileLive } = require('@omega.js/devkit/cdp-live');
 const { callPage } = require('@omega.js/devkit/test/page-call');
-const { resolvePuppeteer } = require('@omega.js/devkit/test/browser');
+const { chromeMissing } = require('@omega.js/devkit/test/browser');
 
 // This lane's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.extension-auth-e2e';
@@ -51,18 +51,13 @@ const WORKER_ATTACH_TIMEOUT = 30000;
 const stripAnsi = (text) => text.replace(/\x1B\[[0-9;]*m/g, '');
 
 /**
- * Why this lane cannot run here, or false: the root e2e skip rule, puppeteer's
- * Chrome, then the extension dist `extension()` reads.
+ * Why this lane cannot run here, or false: the root e2e skip rule, puppeteer
+ * and a Chrome, then the extension dist `extension()` reads.
  * @returns {string|false}
  */
 function skipReason() {
-  const skipped = e2eSkipReason(process.env);
+  const skipped = e2eSkipReason(process.env) || chromeMissing(ROOT);
   if (skipped) return skipped;
-  try {
-    resolvePuppeteer(ROOT);
-  } catch (error) {
-    return error.message;
-  }
   if (!fs.existsSync(path.join(EXTENSION_RUNNERS, 'service-worker.js'))) {
     return `@omega.js/extension has no dist at ${path.relative(ROOT, EXTENSION_DIST)} (build it with \`npm run prepare -w @omega.js/extension\`)`;
   }

@@ -3,9 +3,10 @@
  * the bundled fixture project's brand and catalog on a demo project of its own,
  * fake admin keys, optional emulator port pins, and @omega.js/backend with its
  * firebase peers linked in as a brand installs them. Beside it, the verb started
- * in the target as its own process group.
+ * in the target as its own process group, and a port another program holds.
  */
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const JSON5 = require('json5');
@@ -62,6 +63,17 @@ async function freePins() {
   const base = 20000 + crypto.randomInt(0, 1200) * 10;
   const { ports } = await resolvePorts({ wanted: Object.fromEntries(EMULATORS.map((name, at) => [name, base + at])) });
   return ports;
+}
+
+/**
+ * Hold 127.0.0.1:`port` as another program would.
+ * @param {number} port - The port
+ * @returns {Promise<function(): Promise<void>>} Lets the port go; a second call is harmless
+ */
+async function holdPort(port) {
+  const stranger = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve, reject) => stranger.once('error', reject).listen(port, '127.0.0.1', resolve));
+  return () => new Promise((resolve) => { stranger.close(() => resolve()); });
 }
 
 /**
@@ -137,4 +149,4 @@ function runVerb(dir, args, { env = {}, timeout, cli = CLI_RUN }) {
   return runTestVerb(cli, dir, args, { env: childEnv(env), timeout });
 }
 
-module.exports = { backendTarget, freePins, emulatorsOn,startVerb, runVerb, childEnv, MARK_SUITE };
+module.exports = { backendTarget, freePins, holdPort, emulatorsOn, startVerb, runVerb, childEnv, MARK_SUITE };

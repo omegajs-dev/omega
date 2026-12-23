@@ -35,9 +35,9 @@ module.exports.run = createServiceRunner({
     const { env = process.env } = context.options || {};
     const envPath = env.DIRECTORY_SERVICE_ACCOUNT;
     if (!envPath) {
-      return { skip: true, reason: 'no DIRECTORY_SERVICE_ACCOUNT configured (path to the parent project\'s service-account JSON, set it in the brand .env)' };
+      return { skip: true, reason: 'no DIRECTORY_SERVICE_ACCOUNT configured (path to the parent project\'s service-account JSON, set it in the .env)' };
     }
 
-    return { db: new FirestoreREST(loadServiceAccount(envPath, context.brandRoot)) };
+    return { db: new FirestoreREST(loadServiceAccount(envPath, context)) };
   },
 });

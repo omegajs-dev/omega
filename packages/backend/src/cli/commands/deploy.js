@@ -12,11 +12,12 @@ const attachLogFile = require('../utils/attach-log-file');
 const { stageLocalPackages } = require('@omega.js/devkit/pack-local');
 const { isCI } = require('@omega.js/devkit/ci');
 const path = require('path');
-const jetpack = require('fs-jetpack');
+const { loadJSON } = require('./setup-tests/helpers');
 const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-type');
 const { loadConfig, loadEnv, targetNameFromDir, FUNCTIONS_REGION } = require('@omega.js/config');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
-const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
+const { dispatchTarget } = require('@omega.js/devkit/deploy');
+const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { hearStop } = require('@omega.js/devkit/stop-signals');
 const { runProgram, assertEnded } = require('@omega.js/devkit/start-program');
@@ -102,46 +103,18 @@ class DeployCommand extends BaseCommand {
       config,
       workflow: 'deploy.yml',
     });
-    const logger = { log: (line) => this.log(chalk.gray(`  ${line}`)), warn: (line) => this.logWarning(`  ${line}`) };
-    // Read BEFORE the dispatch: it is what tells the follower which run is this
-    // one rather than the run before it.
-    const since = new Date();
-    const { plan, dispatched, lane, sha } = await deployViaDispatch({
+
+    await dispatchAndFollow({
+      type: 'backend',
+      does: 'CI deploys this backend.',
       workflow,
       owner,
       repo,
       dir: self.firebaseProjectPath,
-      dryRun,
-      // The brand root's one snapshot for the whole fan-out, when a brand-root
-      // deploy spawned this verb: the push is done, so this run
-      // dispatches against that sha instead of pushing over it. Nobody types it.
       snapshot: self.argv?.snapshot,
-      logger,
+      dryRun,
+      logger: { log: (line) => this.log(chalk.gray(`  ${line}`)), warn: (line) => this.logWarning(`  ${line}`) },
       env: this.env,
-    });
-
-    if (!dispatched) {
-      this.log(chalk.gray(`  DRY RUN (${laneLabel(lane)}), would send:`));
-      this.log(chalk.gray(`    ${plan.method} ${plan.url}`));
-      this.log(chalk.gray(`    body: ${JSON.stringify(plan.body)}`));
-      return this.log(chalk.gray(`    then watch: ${plan.runsUrl}`));
-    }
-
-    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: self.firebaseProjectPath, target: targetNameFromDir(self.firebaseProjectPath) || 'backend', detail: { method: 'dispatch' } });
-    this.log(chalk.gray(`  Dispatched ${workflow} (${laneLabel(lane, sha)}): CI deploys this backend.`));
-    this.log(chalk.gray(`  Watch: ${plan.runsUrl}`));
-
-    // A red run throws, so the verb's exit code is the run's conclusion and not
-    // "the dispatch was accepted". `headSha` checks the run builds the tree this
-    // deploy pushed; a brand with no repo has no sha, and the check is off.
-    await require('@omega.js/devkit/deploy-follow').followRun({
-      owner,
-      repo,
-      workflow,
-      since,
-      headSha: sha,
-      token: resolveToken({ env: this.env }),
-      logger,
     });
   }
 
@@ -366,8 +339,7 @@ class DeployCommand extends BaseCommand {
 
   getProjectId() {
     try {
-      const firebaserc = jetpack.read(path.join(this.main.firebaseProjectPath, '.firebaserc'), 'json');
-      return firebaserc?.projects?.default;
+      return loadJSON(path.join(this.main.firebaseProjectPath, '.firebaserc')).projects?.default;
     } catch {
       return null;
     }

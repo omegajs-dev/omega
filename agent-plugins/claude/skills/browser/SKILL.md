@@ -51,7 +51,7 @@ This skill's default browser is always a fresh Chrome. To drive an already-runni
 
 ## Browser extensions
 
-To test an unpacked extension, enable `chrome-devtools-extension`: same isolated model, but it launches Chrome for Testing (from puppeteer's download cache) with the extension at `$OMEGA_EXTENSION_PATH` pre-loaded and the extension tool category on (`install_extension`, `list_extensions`, `reload_extension`, `trigger_extension_action`, …). Set `OMEGA_EXTENSION_PATH` to the built extension directory before the session starts. No Chrome for Testing installed → it fails loudly; install one with `npx puppeteer browsers install chrome`.
+To test an unpacked extension, enable `chrome-devtools-extension`: same isolated model, but it launches the Chrome `CHROME_PATH` names, else Chrome for Testing (from puppeteer's download cache), with the extension at `$OMEGA_EXTENSION_PATH` pre-loaded and the extension tool category on (`install_extension`, `list_extensions`, `reload_extension`, `trigger_extension_action`, …). Set `OMEGA_EXTENSION_PATH` to the built extension directory before the session starts. Here `CHROME_PATH` names a Chromium or a Chrome for Testing, or is unset: Google's own Chrome ignores `--load-extension`, so the extension would not load. No Chrome for Testing installed → it fails loudly; install one with `npx puppeteer browsers install chrome`.
 
 ## The OMEGA Companion (`omega-extension`)
 

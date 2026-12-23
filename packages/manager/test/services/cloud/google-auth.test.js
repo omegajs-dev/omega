@@ -1,9 +1,10 @@
 /**
  * Google auth tests, the ONE-consent model: union scope list, shared
  * scope-aware token store (a cached token missing any requested scope
- * re-consents instead of 403ing), and the headless fail-fast.
+ * re-consents instead of 403ing), the headless fail-fast, and which level's
+ * sign-in is used: the brand's own, else its company's, where a new one goes.
  */
-const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, captureWrites, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, captureConsole, captureWrites, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,6 +16,8 @@ const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
 const { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
+const { GOOGLE_TOKEN_URL } = require('../../../src/lib/google-token.js');
+const { realFetch } = require('../../lib/routed-fetch.js');
 
 // The process never says headless, so only a client's own env can
 applyEnv(['OMEGA_NON_INTERACTIVE']);
@@ -79,6 +82,57 @@ function cachedStore(extra = {}) {
   });
 }
 
+// ═══ Which level's sign-in: the brand's own, else its company's ═══
+
+const SIGN_IN_REL = path.join('.omega', 'auth', 'google-tokens.json');
+
+/** A whole sign-in named for the level holding it, its token good for an hour unless <extra> says otherwise. */
+function signInOf(level, extra = {}) {
+  return { access_token: `${level}-token`, refresh_token: `${level}-refresh`, expiry: Date.now() + 3_600_000, scopes: [...GOOGLE_SCOPES], ...extra };
+}
+
+/** A brand and its company's folder, `held` a sign-in per level that has one: `{ brand, company }`. */
+function stageLevels(held = {}) {
+  const root = writeTree(Object.fromEntries(Object.entries(held).map(([level, tokens]) => [path.join(level, SIGN_IN_REL), JSON.stringify(tokens)])), 'omega-google-levels-');
+  return { brandRoot: path.join(root, 'brand'), companyRoot: path.join(root, 'company') };
+}
+
+/** The sign-in a level holds now, null for none. */
+function savedAt(root) {
+  const file = path.join(root, SIGN_IN_REL);
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+}
+
+/** Google's token address answers <tokens> for the rest of the case; any other address is asked for real. */
+function answerTokens(t, tokens) {
+  t.mock.method(global, 'fetch', async (url, init) => (url === GOOGLE_TOKEN_URL ? Response.json(tokens) : realFetch(url, init)));
+}
+
+// Each service as far as its first call to Google; cloud makes one before any operation
+const FIRST_CALLS = {
+  cloud: { service: require('../../../src/services/cloud/index.js'), operations: [] },
+  analytics: { service: require('../../../src/services/analytics/index.js'), operations: [{ name: 'google-streams', ensure: true }] },
+  advertising: { service: require('../../../src/services/advertising/index.js'), operations: [{ name: 'sites', ensure: true }] },
+};
+
+const SERVICES_CONFIG = {
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  cloud: { provider: 'firebase', shared: true, config: { projectId: 'fixture-proj' } },
+  analytics: { providers: { google: { propertyId: '123456' } } },
+  advertising: { providers: { adsense: { client: 'ca-pub-0000000000000000' } } },
+  targets: { web: { type: 'web' } },
+};
+
+/** One service of FIRST_CALLS run for a brand, with no terminal: a sign-in it opened would be an error. */
+function runToGoogle({ service, operations }, { brandRoot, companyRoot }) {
+  const brandConfig = structuredClone(SERVICES_CONFIG);
+  return service.run({
+    brandId: 'fixture-brand', brandRoot, companyRoot, brandConfig, operations,
+    brand: { id: 'fixture-brand', config: brandConfig, targets: [] }, targets: [],
+    options: { dryRun: true, env: ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' }) }, serviceData: {},
+  });
+}
+
 describe('google-auth', () => {
   test('google-auth: GOOGLE_SCOPES is the manager-wide union, no duplicates', () => {
     const required = [
@@ -96,8 +150,105 @@ describe('google-auth', () => {
     assert.strictEqual(new Set(GOOGLE_SCOPES).size, GOOGLE_SCOPES.length);
   });
 
-  test('google-auth: every service shares ONE token store path', () => {
-    assert.strictEqual(googleTokenStorePath('/brand'), path.join('/brand', '.omega', 'auth', 'google-tokens.json'));
+  test('google-auth: cloud, analytics and advertising each call Google with the company\'s token when the brand has no sign-in', async (t) => {
+    captureConsole(t);
+    const { mock } = t.mock.method(global, 'fetch', async () => Response.json({}));
+
+    for (const [name, call] of Object.entries(FIRST_CALLS)) {
+      mock.resetCalls();
+
+      await runToGoogle(call, stageLevels({ company: signInOf('company') }));
+
+      const callers = new Set(mock.calls.map(({ arguments: [, init] }) => init.headers.Authorization));
+      assert.deepStrictEqual([...callers], ['Bearer company-token'], name);
+    }
+  });
+
+  test('google-auth: a brand\'s sign-in that will not renew is named by its file, with the company\'s to use instead only when there is one', async (t) => {
+    const lines = captureConsole(t);
+    t.mock.method(global, 'fetch', async () => Response.json({ error: 'invalid_grant' }));
+    const brand = signInOf('brand', { expiry: 1 });
+    // The run ends on the missing sign-in, for cloud with a throw: the line before it is what is read
+    const refusedLine = async (call, levels) => {
+      lines.length = 0;
+      await Promise.allSettled([runToGoogle(call, levels)]);
+      return lines.find((line) => line.includes('Token refresh failed'));
+    };
+
+    // Whose token search asks with is search.test.js's; the line is the same for all four
+    const search = { service: require('../../../src/services/search/index.js'), operations: [{ name: 'property', ensure: true }] };
+    for (const [name, call] of Object.entries({ ...FIRST_CALLS, search })) {
+      const both = stageLevels({ brand, company: signInOf('company') });
+      const line = await refusedLine(call, both);
+      assert.ok(line.includes(path.join(both.brandRoot, SIGN_IN_REL)), `${name}: ${line}`);
+      assert.ok(line.includes(`delete it and rerun to use the company's (${path.join(both.companyRoot, SIGN_IN_REL)})`), `${name}: ${line}`);
+
+      const alone = stageLevels({ brand });
+      const aloneLine = await refusedLine(call, alone);
+      assert.ok(aloneLine.includes(path.join(alone.brandRoot, SIGN_IN_REL)), `${name}: ${aloneLine}`);
+      assert.ok(!aloneLine.includes('delete it'), `${name}: ${aloneLine}`);
+    }
+  });
+
+  test('google-auth: one sign-in is saved for the company, and a second brand of it gets a token with none', async (t) => {
+    const { brandRoot, companyRoot } = stageLevels();
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+    captureConsole(t);
+    answerTokens(t, { access_token: 'signed-in', refresh_token: 'r', expires_in: 3600 });
+    // The person agrees, and Google sends the browser back with a code
+    t.mock.method(opener, 'openExternal', async (url) => {
+      fetch(`${new URL(url).searchParams.get('redirect_uri')}?code=fixture-code`).catch(() => {});
+      return true;
+    });
+
+    const signIn = client(googleTokenStorePath({ brandRoot, companyRoot })).getAccessToken();
+    await tty.answer('Press Enter', '\r', SPAWN_TIMEOUT);
+
+    assert.strictEqual(await signIn, 'signed-in');
+    assert.strictEqual(savedAt(companyRoot).access_token, 'signed-in');
+    assert.strictEqual(savedAt(brandRoot), null);
+
+    const second = stageLevels();
+    assert.strictEqual(await headlessClient(googleTokenStorePath({ brandRoot: second.brandRoot, companyRoot })).getAccessToken(), 'signed-in');
+  });
+
+  // A run hands null for no company, and for one that is not on this machine
+  test('google-auth: with no company the sign-in is saved in the brand', () => {
+    const { brandRoot } = stageLevels();
+
+    client(googleTokenStorePath({ brandRoot, companyRoot: null })).saveTokens(signInOf('new'));
+
+    assert.strictEqual(savedAt(brandRoot).access_token, 'new-token');
+  });
+
+  test('google-auth: a run-out company token is renewed in the company\'s file, and the brand still holds none', async (t) => {
+    const { brandRoot, companyRoot } = stageLevels({ company: signInOf('company', { expiry: 1 }) });
+    answerTokens(t, { access_token: 'renewed', expires_in: 3600 });
+
+    assert.strictEqual(await headlessClient(googleTokenStorePath({ brandRoot, companyRoot })).getAccessToken(), 'renewed');
+
+    const { access_token, refresh_token } = savedAt(companyRoot);
+    assert.deepStrictEqual({ access_token, refresh_token }, { access_token: 'renewed', refresh_token: 'company-refresh' });
+    assert.strictEqual(savedAt(brandRoot), null);
+  });
+
+  test('google-auth: a brand\'s own run-out token is renewed in the brand\'s file, and the company\'s is as it was', async (t) => {
+    const company = signInOf('company');
+    const { brandRoot, companyRoot } = stageLevels({ brand: signInOf('brand', { expiry: 1 }), company });
+    answerTokens(t, { access_token: 'renewed', expires_in: 3600 });
+
+    assert.strictEqual(await headlessClient(googleTokenStorePath({ brandRoot, companyRoot })).getAccessToken(), 'renewed');
+
+    assert.strictEqual(savedAt(brandRoot).access_token, 'renewed');
+    assert.deepStrictEqual(savedAt(companyRoot), company);
+  });
+
+  test('google-auth: a brand\'s own sign-in that lacks an access is still the one used, so the brand is asked again', async (t) => {
+    captureConsole(t);
+    const { brandRoot, companyRoot } = stageLevels({ brand: signInOf('brand', { scopes: GOOGLE_SCOPES.slice(1) }), company: signInOf('company') });
+
+    await assert.rejects(headlessClient(googleTokenStorePath({ brandRoot, companyRoot })).getAccessToken(), { code: CONSENT_REQUIRED });
   });
 
   test('google-auth: cached token with the full scope grant serves without any flow', async () => {

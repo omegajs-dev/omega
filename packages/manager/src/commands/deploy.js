@@ -13,7 +13,7 @@ const path = require('node:path');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveDeployLane, dispatchRepo, resolveToken, deliverLane } = require('@omega.js/devkit/deploy');
-const { shortSha } = require('@omega.js/devkit/deploy-snapshot');
+const { shortSha } = require('@omega.js/devkit/github-api');
 const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
 
 const { runManage } = require('../manage.js');

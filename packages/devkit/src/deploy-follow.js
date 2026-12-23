@@ -13,17 +13,17 @@
 
 // Libraries
 const { setTimeout: delay } = require('node:timers/promises');
-const { ghHeaders, shortSha } = require('./deploy-snapshot.js');
+const { API_BASE, ghHeaders, shortSha } = require('./github-api.js');
+const { pollUntil } = require('./poll.js');
 const { hearStop, stopError } = require('./stop-signals.js');
 
 // Constants
-const API_BASE = 'https://api.github.com';
 // One tick of the follow. Job logs only change as steps close, so a faster tick
 // buys nothing but rate limit.
 const POLL_INTERVAL_MS = 5000;
 // GitHub registers a dispatched run a few seconds after it accepts the
 // dispatch: a minute of 2s looks, then a loud failure naming the workflow.
-const RUN_LOOKUP_MS = 60_000;
+const RUN_LOOKUP_ATTEMPTS = 30;
 const RUN_LOOKUP_INTERVAL_MS = 2000;
 // Consecutive polls the network may fail before the follower gives up: a minute
 // of 5s ticks. The runner keeps building whether or not this laptop can reach
@@ -80,39 +80,36 @@ async function getJson(url, { token, fetchFn }) {
  * @param {object} options - `owner` and `repo` (its bare name), `token`, and `fetchFn` and `sleepFn`, the seams.
  * @param {string} options.workflow - The workflow file the dispatch named.
  * @param {number} options.sinceMs - The instant read before the dispatch.
- * @param {number} options.timeoutMs - How long to look for it.
+ * @param {number} options.attempts - How many looks it gets.
  * @returns {Promise<object>} The run.
  * @throws {Error} When no run appears in the budget.
  */
 async function findRun(options) {
-  const { owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, timeoutMs } = options;
+  const { owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, attempts } = options;
   const url = `${API_BASE}/repos/${owner}/${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=5`;
-  const deadline = Date.now() + timeoutMs;
 
-  while (true) {
-    let runs = [];
-    try {
-      runs = (await getJson(url, { token, fetchFn })).workflow_runs || [];
-    } catch (e) {
-      // The listing is as transient as any other poll: the run that was just
-      // dispatched is worth the rest of the budget.
-      runs = [];
-    }
+  return pollUntil({
+    attempts,
+    delayMs: RUN_LOOKUP_INTERVAL_MS,
+    sleepFn,
+    check: async () => {
+      let runs = [];
+      try {
+        runs = (await getJson(url, { token, fetchFn })).workflow_runs || [];
+      } catch (e) {
+        // The listing is as transient as any other poll: the run that was just
+        // dispatched is worth the rest of the budget.
+        runs = [];
+      }
 
-    // The NEWEST match, never the first one listed: an older run of the same
-    // workflow is exactly what a dispatch lands beside.
-    const fresh = runs
-      .filter((run) => new Date(run.created_at).getTime() >= sinceMs - 1000)
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
-
-    if (fresh) return fresh;
-
-    if (Date.now() >= deadline) {
-      throw new Error(`${workflow} was dispatched on ${owner}/${repo} but no run appeared within ${Math.round(timeoutMs / 1000)}s. Check https://github.com/${owner}/${repo}/actions/workflows/${workflow}`);
-    }
-
-    await sleepFn(RUN_LOOKUP_INTERVAL_MS);
-  }
+      // The NEWEST match, never the first one listed: an older run of the same
+      // workflow is exactly what a dispatch lands beside.
+      return runs
+        .filter((run) => new Date(run.created_at).getTime() >= sinceMs - 1000)
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
+    },
+    failure: (seconds) => `${workflow} was dispatched on ${owner}/${repo} but no run appeared within ${seconds}s. Check https://github.com/${owner}/${repo}/actions/workflows/${workflow}`,
+  });
 }
 
 /**
@@ -122,7 +119,7 @@ async function findRun(options) {
  * @param {object} options - `owner`, `repo` (its bare name) and `workflow` (the file the dispatch named); `since`, the
  *   instant read BEFORE the dispatch; `token`; `headSha`, the sha this deploy pushed, which refuses a run on any other
  *   head (omitted on a push lane); `logger`, with `log`/`warn`; `fetchFn` and `sleepFn`, the seams (tests); `pollMs`
- *   between polls; `lookupMs`, how long to look for the run.
+ *   between polls; `lookupAttempts`, how many looks for the run.
  * @returns {Promise<{ run: object, conclusion: string }>} The completed run and its conclusion.
  * @throws {Error} When no run appears, its head is not `headSha`, the network fails MAX_TRANSIENT_POLLS
  *   times in a row, or it concludes as anything but success; stopError's for a stop.
@@ -158,13 +155,13 @@ async function follow(options, page) {
     fetchFn = fetch,
     sleepFn,
     pollMs = POLL_INTERVAL_MS,
-    lookupMs = RUN_LOOKUP_MS,
+    lookupAttempts = RUN_LOOKUP_ATTEMPTS,
   } = options;
 
   const log = (line) => { if (logger) logger.log(line); };
   const sinceMs = new Date(since).getTime();
 
-  const found = await findRun({ owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, timeoutMs: lookupMs });
+  const found = await findRun({ owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, attempts: lookupAttempts });
   page.url = found.html_url;
 
   // The run has to be building the tree this deploy pushed. GitHub resolves the

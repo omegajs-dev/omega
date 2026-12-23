@@ -25,10 +25,8 @@ drift.
 - `server.enabled: false` (or `server: false`): skip.
 - The entry id is `brand.id`.
 
-`SERVER_SERVICE_ACCOUNT` in the brand `.env` — a path to the company server's Firebase
-service-account JSON, absolute or relative to the brand root. The service account names the
-target project; omega-manager hardcoded the company project instead and read its secrets from
-the company-instance `.output/` tree.
+- `SERVER_SERVICE_ACCOUNT` in the brand's or its company's `.env`: a path to the company server's Firebase service-account JSON. The service account names the target project.
+  - A full path is read as it is. A relative one is the brand's own file, else the one in the company's folder ([company.md](company.md)); one that climbs out with `../` is refused.
 
 ## Gotcha
 

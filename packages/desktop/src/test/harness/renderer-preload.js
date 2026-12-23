@@ -14,7 +14,7 @@ function makeForwardingLogger() {
   for (const m of methods) {
     const fileLevel = m === 'log' ? 'info' : m;
     out[m] = function () {
-      const args = ['[omega]', ...Array.from(arguments)];
+      const args = ['[@omega.js/desktop:renderer]', ...Array.from(arguments)];
       const fn = console[m] || console.log;
       try { fn.apply(console, args); } catch (_) { /* ignore */ }
       try {

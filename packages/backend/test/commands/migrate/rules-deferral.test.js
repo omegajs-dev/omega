@@ -23,7 +23,7 @@ const {
   compileRules,
 } = require('../../../dist/cli/utils/compile-rules.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/backend/test');
 
 // A legacy consumer file: the brand's own rules above the managed block.
 const LEGACY_SOURCE = [
@@ -130,6 +130,28 @@ describe('firestore rules checks: one firebase.json value, a source never rewrit
     assert.match(source, /match \/leaderboards\/\{id\}/, "the brand's own rules survive the migration");
     assert.strictEqual(jetpack.read(path.join(targetPath, 'firebase.json'), 'json').firestore.rules, COMPILED_RULES_FILE, 'firebase.json is repointed at the compiled artifact');
     assert.strictEqual(jetpack.exists(path.join(targetPath, COMPILED_RULES_FILE)), 'file', 'the compiled artifact is written');
+  });
+
+  test('the-migration-verb-repoints-a-firebase-json-that-holds-a-comment-and-leaves-the-rest-of-its-text', async () => {
+    const targetPath = seedTarget('omega-rules-verb-comment-', LEGACY_SOURCE, {});
+    const firebaseJSON = path.join(targetPath, 'firebase.json');
+    // A layout no JSON writer makes: only an edit of the one value gives it back
+    const textNaming = (rules) => `{\n  // the brand's own note\n  "firestore": { "rules": "${rules}", "indexes": "indexes.json" }, // and one beside it\n  "functions": {"source":"dist"}\n}\n`;
+    jetpack.write(firebaseJSON, textNaming(BRAND_RULES_FILE));
+
+    await new MigrateRulesCommand({ firebaseProjectPath: targetPath, argv: {}, options: {} }).execute();
+
+    assert.strictEqual(jetpack.read(firebaseJSON), textNaming(COMPILED_RULES_FILE));
+  });
+
+  test('the-migration-verb-says-a-target-has-no-firebase-json-and-answers-1', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const targetPath = mkTmp('omega-rules-verb-none-');
+
+    const code = await new MigrateRulesCommand({ firebaseProjectPath: targetPath, argv: {}, options: {} }).execute();
+
+    assert.strictEqual(code, 1);
+    assert.match(lines.join('\n'), /No firebase\.json/);
   });
 
   test('the-migration-verb-is-idempotent', async () => {
