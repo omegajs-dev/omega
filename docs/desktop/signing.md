@@ -4,7 +4,7 @@ Cross-platform code signing reference. Covers macOS (sign + notarize), Windows (
 
 ## tl;dr
 
-- **macOS production**: Developer ID Application cert + notarization API key. Files in `config/certs/`. Env vars point at them.
+- **macOS production**: Developer ID Application cert + notarization API key. One set of files in the company's shared folder signs every app of its brands, and omega finds them there.
 - **Windows production**: EV USB token (self-hosted runner now) or cloud signing (future, pluggable via `platforms.windows.signing.strategy`).
 - **Linux**: No signing for AppImage/deb. Snap/Flatpak have their own pipelines.
 
@@ -27,21 +27,21 @@ Signing material lives in the SIGNING TREE and is read there, never copied into 
   config/certs/                        # gitignored, and EMPTY on a developer machine:
                                        # only a RUNNER writes here, decoding the pushed secrets
     README.md                          # the ONE tracked file here (#913): it says the above
-  .env                                 # gitignored, and it carries no signing PATH: only
-                                       # CSC_KEY_PASSWORD and the APPLE_* three
 ```
+
+- `CSC_KEY_PASSWORD`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and `APPLE_TEAM_ID` live in the `.env` of the company or of the brand. No path is needed there, unless a file has [another name](#a-file-with-another-name).
 
 There is no provisioning profile: Developer ID is direct distribution, signed and notarized,
 and needs none.
 
 ## Where the macOS certificate comes from (the lookup order)
 
-Every desktop boot (the CLI and gulp alike) derives the signing paths ONCE, at the env load
+Every desktop boot (the CLI and gulp alike) finds the signing files ONCE, at the env load
 ([src/utils/load-env.js](../../packages/desktop/src/utils/load-env.js), over `@omega.js/devkit/signing-env`), so
 the build, `omega validate-certs` and the deploy precheck's secret publish all read the same
 answer. `CSC_LINK` resolves in ONE order:
 
-1. **`CSC_LINK`** in the environment — an explicit answer always wins.
+1. **`CSC_LINK` as somebody typed it**, in the shell or in a `.env` ([below](#a-file-with-another-name)). It always wins.
 2. **The brand's own signing tree**:
    `<brandRoot>/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12`.
 3. **Its company's tree**, when the brand names a company and that company is on this
@@ -70,6 +70,24 @@ The password itself never lives in config: `CSC_KEY_PASSWORD` comes from the `.e
 cascade (the manager's certificates service writes it to the signing root's `.env`),
 and the config validator hard-fails secret-shaped config keys.
 
+### A file with another name
+
+- A file the signing tree does not know by its name is named by its path in `.env`, in the company's for every brand of it, or in the brand's own:
+
+  ```bash
+  CSC_LINK=".omega/certificates/apple/other.p12"
+  ```
+
+- Three keys take one: `CSC_LINK`, `APPLE_API_KEY` and `CSC_INSTALLER_LINK`, the certificate of a `.pkg` installer for a brand that adds one in `electronBuilder`. Its password is `CSC_INSTALLER_KEY_PASSWORD`.
+- **A relative path** is this target's own file when it has one, else the brand's, else its company's. The boot prints `CSC_LINK derived from <full path>`, and every later step reads that full path.
+- **A full path** is read as it is. A relative one that climbs out with `../` stops every desktop command, and the error names it. `~/` and `file://` are not expanded.
+- **A path that names no file** stays as typed, and the boot prints each place it looked: `CSC_LINK not derived: no file at <path> or <path> or <path>`.
+  - A value that does not read like a file's name, with an extension at its end, is not printed: the line gives its length alone.
+  - `omega dev` goes on, since it signs nothing. A build that signs and `validate-certs` end in an error, and [the send](#pushing-secrets-to-github-actions) sends nothing.
+- **The value can also be a web address, or the file itself as base64.** Neither is looked for on disk. Paste base64 only: any other text is taken for a path. omega never prints a secret pasted there, but electron-builder's own error in your terminal can.
+- Keep the file under `.omega/`: git ignores that folder in a brand and in a company alike.
+- A desktop project used alone, with no brand around it, looks in its own folder, then in its company's.
+
 ## What's universal vs per-brand
 
 **Universal (one set per Apple Developer team / Windows signing identity):**
@@ -83,7 +101,8 @@ and the config validator hard-fails secret-shaped config keys.
 - Provisioning profile (`.provisionprofile`) — only required if your app uses entitlements that Apple gates (push notifications, in-app purchase, network extensions, app groups, etc.)
 - Icons (`icon.icns`, `icon.ico`, `icon.png`)
 
-So for ITW Creative Works' multiple Electron apps signed by the same team, you generally drop the **same** `developer-id-application.p12` and `AuthKey_*.p8` into each app's `config/certs/`. The `.env` paths are identical across apps. Provisioning profiles, if needed, are unique per app.
+- **One universal set serves every app of a company.** The files sit in the company's `company/.omega/certificates/apple/`, and the passwords and ids in `company/.env`. Nothing is copied into an app.
+- A brand with an Apple account of its own holds its own files and its own `.env` lines, and those win for that brand.
 
 ## macOS setup
 
@@ -95,24 +114,29 @@ You need an Apple Developer Program membership ($99/year). Inside it:
 2. **App Store Connect API key** (preferred over Apple ID + app-specific password) — generate at App Store Connect → Users and Access → Keys → `+`. Download the `.p8` once (Apple won't show it again). Note the Key ID and Issuer ID shown on the page.
 3. **Team ID** — visible in your Apple Developer membership page.
 
-### 2. Drop files into your project
+### 2. Put the files in the company's shared folder
+
+- `npx omega manage --service=certificates` does this step for you once the three `APPLE_*` ids of step 3 are there: it makes or downloads the certificates, exports the `.p12` and files the `.p8` ([certificates.md](../manager/certificates.md)). By hand:
 
 ```bash
-cp ~/Downloads/developer-id-application.p12 config/certs/
-cp ~/Downloads/AuthKey_XXXXXXXXXX.p8        config/certs/
+# At the company brand's root. A brand with no company uses its own .omega/certificates/apple/
+mkdir -p company/.omega/certificates/apple/certificates
+cp ~/Downloads/developer-id-application.p12 company/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12
+cp ~/Downloads/AuthKey_XXXXXXXXXX.p8        company/.omega/certificates/apple/
 ```
 
-### 3. Wire `.env`
+- Under these names omega finds both files by itself. A file you keep under another name is named by its path ([above](#a-file-with-another-name)).
+
+### 3. Fill in the company's `.env`
 
 ```bash
-CSC_LINK=config/certs/developer-id-application.p12
-CSC_KEY_PASSWORD=<password you set on export>
+# company/.env. A brand with no company uses the .env at its own root
+CSC_KEY_PASSWORD="<password you set on export>"
 
-APPLE_API_KEY=config/certs/AuthKey_XXXXXXXXXX.p8
-APPLE_API_KEY_ID=XXXXXXXXXX             # 10 chars from key filename
-APPLE_API_ISSUER=00000000-0000-...      # UUID from App Store Connect
+APPLE_API_KEY_ID="XXXXXXXXXX"             # 10 chars from key filename
+APPLE_API_ISSUER="00000000-0000-..."      # UUID from App Store Connect
 
-APPLE_TEAM_ID=XXXXXXXXXX
+APPLE_TEAM_ID="XXXXXXXXXX"
 ```
 
 > **Empty values are safe.** The `.env` template ships these as `CSC_LINK=""` placeholders; @omega.js/desktop deletes empty/whitespace signing vars after loading `.env` (`src/utils/sanitize-signing-env.js`) so they read as *unset*. Without the guard, app-builder-lib only null-checks — `importCertificate('')` resolves `''` to the project root and the build dies with `"<projectRoot> not a file"`. With no `CSC_LINK` at all, electron-builder falls back to Keychain identity auto-discovery (so local `package:quick` builds still sign when an identity is installed).
@@ -147,11 +171,10 @@ Buy an EV code-signing cert from Sectigo, DigiCert, SSL.com, etc. Get a physical
 
 1. Plug the token into a Windows machine that's registered as a self-hosted GitHub Actions runner labeled `windows`, `self-hosted`, `ev-token`.
 2. Install the token's middleware (SafeNet, etc.) on that machine.
-3. Set `.env` (on the runner):
+3. Put both keys in the brand's `.env`, or in its company's for every brand of it, never in a file on the signing machine ([how they get there](runner.md#how-the-two-signing-keys-get-to-the-box)):
    ```
-   # config: { signing: { windows: { strategy: 'self-hosted' } } }
-   WIN_EV_TOKEN_PATH=<cert SHA1 thumbprint, or a path to a .pfx>
-   WIN_CSC_KEY_PASSWORD=<token PIN>
+   WIN_EV_TOKEN_PATH="<cert SHA1 thumbprint, or the path of a .pfx on the signing machine>"
+   WIN_CSC_KEY_PASSWORD="<token PIN>"
    ```
 4. The `windows-sign` job in `.github/workflows/build.yml` will route signing to that runner.
 
@@ -186,12 +209,12 @@ If no signing runner is available, CI uploads the unsigned `.exe` and a develope
 
 ## Pushing secrets to GitHub Actions
 
-`omega deploy`'s precheck pushes the target's **composed env** to the repo's GitHub Actions secrets over the same shared `gh` transport the other three frameworks use (`gh secret set`, which seals each value with the repo's public key locally): values travel on **stdin**, never in argv, and are never logged. For env vars whose value is a path to a local file (`.p12`, `.p8`, etc.), the secret value pushed is the **base64-encoded file contents**: the workflow decodes back to a temp file at job start.
+`omega deploy`'s precheck pushes the target's **composed env** to the repo's GitHub Actions secrets over the same shared `gh` transport the other three frameworks use (`gh secret set`, which seals each value with the repo's public key locally): values travel on **stdin**, never in argv, and are never logged. For `CSC_LINK`, `CSC_INSTALLER_LINK` and `APPLE_API_KEY` the secret is the **base64 of the file they name**: the workflow decodes the certificate and the notarization key back to a temp file at job start.
 
 There is no standalone `omega push-secrets` verb ([#891](https://github.com/omegajs-dev/omega/issues/891)): the push happens where it matters, and the manage walk's `repo` service runs the same function when you want a brand brought current without deploying.
 
 ```bash
-# Make sure the brand root's .env holds CSC_KEY_PASSWORD + the APPLE_* three, and `gh auth login` has run
+# Make sure the company's or the brand's .env holds CSC_KEY_PASSWORD + the APPLE_* three, and `gh auth login` has run
 npx omega deploy
 
 # See exactly what it would publish, and publish nothing
@@ -199,12 +222,15 @@ npx omega deploy --dry-run
 ```
 
 Behavior:
-- The source is `composeTargetEnv({ targetDir, target: 'desktop' })`: company `.env` ← brand `.env` ← target `.env`, the brand-side layers filtered by the env schema to the keys the desktop target reads. The brand root's `.env` is the one file you keep; a target `.env` is an optional per-key override.
+- The source is `composeTargetEnv({ targetDir, target: 'desktop' })`: company `.env` ← brand `.env` ← target `.env`, the brand-side layers filtered by the env schema to the keys the desktop target reads. The company's `.env` holds what its brands share, and the brand root's what is its own; a target `.env` is an optional per-key override.
 - Files only — the shell is never a source — and an empty value never claims a key, so unset keys simply don't publish.
-- Auto-detects "is this a path?" — relative or absolute paths ending in `.p12`/`.pem`/`.cer`/`.p8`/`.provisionprofile`/`.crt`/`.key`/`.json` that exist on disk (target root first, brand root second) get base64-encoded.
+- Three keys send a file's content: `CSC_LINK`, `CSC_INSTALLER_LINK` and `APPLE_API_KEY`. A web address or pasted base64 there is sent as it is.
+- Every other value is sent as it is written, a path included. `WIN_EV_TOKEN_PATH` and `SIGNTOOL_PATH` name what the Windows machine holds, so nothing looks for either on this one.
 - Publishes to the brand's SOURCE repo (`repo.owner` + `brand.id` → `<brand.id>-omega`), and REFUSES unless the checkout's own remote IS that repo: a fork, a template clone or a vendored target never arms a stranger's Actions with your certificates.
 - No PAT: the credential is `gh`'s auth session. A missing or signed-out `gh` fails loudly with install/auth instructions; a CI run, an empty cascade or a remote-less checkout skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line (`origin is <slug> but config derives <derived>: ...`, [#934](https://github.com/omegajs-dev/omega/issues/934)).
-- `CSC_LINK` and `APPLE_API_KEY` are DERIVED, never typed ([#891](https://github.com/omegajs-dev/omega/issues/891)): the env load resolved them from the signing tree, so the publish sends those files' bytes. A typed value still wins, and a key the config REQUIRES that neither the tree nor the `.env` answers STOPS the deploy (the step is `fatal`), naming both tier paths it looked in and `omega manage --service certificates`, publishing nothing.
+- The send finds the files by [the lookup above](#where-the-macos-certificate-comes-from-the-lookup-order), so nobody types a path for one of the signing tree ([#891](https://github.com/omegajs-dev/omega/issues/891)).
+- A key the config REQUIRES that neither the tree nor the `.env` answers STOPS the deploy (the step is `fatal`) and nothing is sent. The line names both tier paths it looked in and `omega manage --service certificates`.
+- A typed path that names no file, or climbs out with `../`, stops it too, on a dry run as well: `CSC_LINK: no file at <path> or <path> or <path>. Nothing was published.`
 - Logs key NAMES only; never a value.
 
 The corresponding decode step in CI looks like:
@@ -256,7 +282,7 @@ The workflow base64-decodes secrets into temp files inside `config/certs/` at jo
 - If absent: re-import your `.p12` to Keychain Access and make sure the private key is included.
 
 ### Notarization timeout
-- Confirm `APPLE_API_KEY` is the absolute path (or relative to repo root) and the file is readable.
+- Run `npx omega validate-certs`: it names the key file it found, or each place where `AuthKey_<APPLE_API_KEY_ID>.p8` was looked for. A typed `APPLE_API_KEY` is looked for [as any typed path](#a-file-with-another-name).
 - Confirm `APPLE_API_KEY_ID` matches the `XXXXXXXXXX` portion of the `AuthKey_XXXXXXXXXX.p8` filename.
 - Confirm `APPLE_API_ISSUER` is the issuer UUID from App Store Connect → Users and Access → Keys.
 
@@ -281,14 +307,12 @@ The workflow base64-decodes secrets into temp files inside `config/certs/` at jo
 - Token unplugged or middleware not running.
 - For cloud: verify `platforms.windows.signing.cloud.provider` in `config/omega.json5` matches the provider whose creds are in `.env`.
 
-## What lives in `build/`
+## What lives in `config/certs/`
 
-`build/` in a consumer project holds **only** code-signing certificate files. Everything else (entitlements, icons, electron-builder config) is generated by @omega.js/desktop into `dist/config/` at build time.
-
-- **`config/certs/`** — `.p12`, `.p8`, `.cer`, `.mobileprovision` files. Per-developer / per-CI-runner. **Never commit** — `.gitignore` blocks them.
-- **Nothing else.** `entitlements.mac.plist` is generated. App icons + DMG background + tray icons resolve from `config/icons/` (consumer override) → @omega.js/desktop's bundled defaults. `electron-builder.yml` is generated.
-
-The only file you usually create yourself in `build/` is the cert files in `config/certs/`. See [`config/certs/README.md`](../../packages/desktop/src/defaults/config/certs/README.md) for the full inventory.
+- **On your machine: its README and nothing else.** Signing files stay in the signing tree, and no build copies one here ([the inventory](../../packages/desktop/src/defaults/config/certs/README.md)).
+- **On GitHub's Mac**: the certificate and the notarization key, decoded from the pushed secrets for the length of the run.
+- **Never commit** a signing file: the target's `.gitignore` blocks them, here and anywhere else in the target.
+- Everything else is generated by @omega.js/desktop at build time: the entitlements into `dist/config/`, and `dist/electron-builder.yml`. App icons, the DMG background and tray icons resolve from `config/icons/`, else from @omega.js/desktop's own.
 
 ## Related docs
 

@@ -42,8 +42,8 @@ $avatar-sizes: (
 // ============================================
 // Forward Bootstrap with our configuration
 // ============================================
-// Your tokens reach Bootstrap here, so .btn/.card/.form-control get your colors; adjust the list to fit.
-@forward '../bootstrap/scss/bootstrap.scss' with (
+// Your tokens reach Bootstrap here; adjust the list to fit. The accent goes through css/base/_root.scss.
+@forward '../bootstrap/config' with (
   $primary: $primary,
   $secondary: $secondary,
   $success: $success,

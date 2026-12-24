@@ -20,7 +20,7 @@ const { exchangeAuthCode, TIKTOK_APP_URL, TIKTOK_APPS_URL, TIKTOK_AUTH_BASE, isA
  * Put a long-lived TikTok access token in the environment, walking the portal
  * authorization when the run can ask.
  *
- * @param {Object} context - Handler context ({ brandRoot, brandConfig, options };
+ * @param {Object} context - Handler context ({ brandRoot, companyRoot, brandConfig, options };
  *   `tiktokExchange` is the test seam that replaces the live exchange).
  * @param {Object} spec - The TikTok pixel spec (envVar, label, key).
  * @param {Object} [options]
@@ -29,7 +29,7 @@ const { exchangeAuthCode, TIKTOK_APP_URL, TIKTOK_APPS_URL, TIKTOK_AUTH_BASE, isA
  * @returns {Promise<boolean>} Whether the token is now in the run's env.
  */
 async function acquireTikTokToken(context, spec, options = {}) {
-  const { brandRoot, brandConfig, options: runOptions = {} } = context;
+  const { brandConfig, options: runOptions = {} } = context;
   const { env = process.env } = runOptions;
 
   if (env[spec.envVar]) {
@@ -133,9 +133,9 @@ async function acquireTikTokToken(context, spec, options = {}) {
     return false;
   }
 
-  writeEnvValue(brandRoot, spec.envVar, token);
+  const place = writeEnvValue(context, spec.envVar, token);
   env[spec.envVar] = token;
-  console.log(`      ${chalk.green('✓')} ${spec.envVar} minted and saved to the brand .env`);
+  console.log(`      ${chalk.green('✓')} ${spec.envVar} minted and saved to ${place}`);
   return true;
 }
 

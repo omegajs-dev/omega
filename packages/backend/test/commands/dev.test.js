@@ -29,7 +29,7 @@ async function runDev(t, config, main = {}) {
   fs.mkdirSync(path.join(tempDir, 'config'));
   fs.writeFileSync(path.join(tempDir, 'config', 'omega.json5'), `${config}\n`);
   const env = ownEnv({ OMEGA_HOME: mkTmp('omega-dev-checks-home-') });
-  const command = new DevCommand({ firebaseProjectPath: tempDir, default: {}, argv: { _: [] }, options: {}, env, ...main });
+  const command = new DevCommand({ firebaseProjectPath: tempDir, argv: { _: [] }, options: {}, env, ...main });
 
   const output = [];
   const restoreTee = attachLogFile.mark();

@@ -13,7 +13,7 @@
 const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const { missingApp } = require('@omega.js/devkit/test/missing-app');
 const {
-  KILL_GRACE_MS, appEnv, spawnApp, readChildOutput, childEnded, endChild, idleBudget, lastRuntimeLogLine,
+  KILL_GRACE_MS, testProfile, appEnv, spawnApp, readChildOutput, childEnded, endChild, idleBudget, lastRuntimeLogLine,
 } = require('./runners/app-child.js');
 
 /**
@@ -32,7 +32,9 @@ async function secondLaunch({ afterLine, env = {} }) {
   const launched = [];
 
   const launch = (role, launchEnv) => {
-    const child = spawnApp({ bin: boot.bin, entry: boot.appRoot, cwd: boot.projectRoot, env: launchEnv });
+    const child = spawnApp({
+      bin: boot.bin, entry: boot.appRoot, cwd: boot.projectRoot, env: launchEnv, profile: testProfile(boot.projectRoot),
+    });
     const record = { role, child, stopped: false };
     readChildOutput(child, () => {});
     child.once('exit', (code, signal) => {

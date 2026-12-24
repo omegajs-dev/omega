@@ -6,27 +6,15 @@
  * a check nothing can fix halts the run.
  *
  * The registry reads its state off the `main` object (`self.package`,
- * `self.gitignore`, `self.omegaConfigJSON`, `self.projectId`, the generated
- * rules on `self.default`), so `loadFiles` + `getRulesFile` below are the
- * preamble every run needs.
+ * `self.gitignore`, `self.omegaConfigJSON`, `self.projectId`), so `loadFiles`
+ * below is the preamble every run needs.
  */
-const path = require('path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const omegaConfig = require('@omega.js/config');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const ui = require('./ui');
-const { TEMPLATES_DIR } = require('../../utils/package-root.js');
-
-// The rules-marker regex is shared with the rules checks (used by getRulesFile)
-const { omegaAllRulesRegex, loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
-
-// The rules SCHEMA version — the stamp in `database.rules.json`'s open marker
-// and in the compiled firestore artifact's header. Owned by the rules compiler
-// (src/cli/utils/compile-rules.js) and re-exported here, the address every
-// caller already knows.
-const { RULES_VERSION } = require('./compile-rules');
+const { loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
 
 /**
  * Load the target files every check reads onto `main`.
@@ -53,24 +41,6 @@ function loadFiles(main) {
   main.gitignore = jetpack.read(`${main.firebaseProjectPath}/.gitignore`) || '';
 
   return main;
-}
-
-/**
- * Generate the realtime-database rules the rules checks compare against, onto
- * `main.default`. firestore.rules is COMPILED, not marker-managed: the
- * brand's file is pure source and the framework half ships in templates/, so
- * nothing here generates it. database.rules.json keeps the marker model.
- *
- * @param {object} main - The CLI's Main instance.
- * @returns {object} `main.default`, carrying the generated rules.
- */
-function getRulesFile(main) {
-  main.default.databaseRulesWhole = jetpack
-    .read(path.join(TEMPLATES_DIR, 'database.rules.json'))
-    .replace('(v0.0.0)', `(v${RULES_VERSION})`);
-  main.default.databaseRulesCore = main.default.databaseRulesWhole.match(omegaAllRulesRegex)[0];
-
-  return main.default;
 }
 
 /**
@@ -101,11 +71,6 @@ async function runTargetChecks(main) {
     ui.note(`Run an OMEGA verb from a backend target root (a package.json with the ${chalk.bold('@omega.js/backend')} dependency).`);
     process.exit(1);
   }
-
-  getRulesFile(main);
-  // The rules SCHEMA version rides in the block's open marker:
-  // `// ========== OMEGA Rules (v2.0.0) ==========`
-  main.default.rulesVersionRegex = new RegExp(`========== OMEGA Rules \\(v${escapeRegex(RULES_VERSION)}\\) ==========`);
 
   // Resolve project info: the checks read projectId (demo-* gating, console
   // URLs). ensureTarget() guarantees .firebaserc.
@@ -138,4 +103,4 @@ async function runTargetChecks(main) {
   return { passed: main.testCount + main.warnCount === main.testTotal, total: main.testTotal };
 }
 
-module.exports = { runTargetChecks, loadFiles, getRulesFile, RULES_VERSION };
+module.exports = { runTargetChecks, loadFiles };

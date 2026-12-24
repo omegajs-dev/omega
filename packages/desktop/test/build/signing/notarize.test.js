@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, captureConsole, PASTED_SECRETS, shownPieces } = require('@omega.js/desktop/test');
 
 const notarizeHook = require(path.join(__dirname, '..', '..', '..', 'dist', 'hooks', 'notarize.js'));
 const { isDeveloperIdSigned, readCodesign } = notarizeHook;
@@ -143,6 +143,21 @@ describe('notarize: only a Developer ID signed app is submitted, and the staple 
     await assert.rejects(async () => notarizeHook({ electronPlatformName: 'darwin', appOutDir: '/tmp' }, { env }), { message: /APPLE_API_KEY/ });
     // A non-mac leg is still the ONE legitimate skip
     assert.strictEqual(await notarizeHook({ electronPlatformName: 'win32', appOutDir: '/tmp' }, { env }), undefined);
+  }));
+
+  test('a key\'s own text pasted in APPLE_API_KEY THROWS, and no line or error shows any part of it', step(async (t) => {
+    const [pasted] = PASTED_SECRETS;
+    const printed = captureConsole(t, ['log', 'warn', 'error']);
+    const env = ownEnv({ APPLE_API_KEY: pasted, APPLE_API_KEY_ID: 'TESTKEYID1', APPLE_API_ISSUER: 'issuer-uuid' });
+
+    await assert.rejects(async () => notarizeHook(
+      { electronPlatformName: 'darwin', appOutDir: '/tmp', packager: { appInfo: { productFilename: 'App' } } },
+      { run: fakeTools().run, env },
+    ), (error) => {
+      assert.ok(error.message.includes(`a value of ${pasted.length} characters`), error.message);
+      assert.deepStrictEqual(shownPieces([...printed, error.message].join('\n'), pasted), []);
+      return true;
+    });
   }));
 
   test('an ad-hoc signed .app THROWS instead of publishing unnotarized', step(async () => {

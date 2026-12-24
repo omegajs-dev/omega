@@ -4,10 +4,11 @@
  * publisher is devkit's, the one every deploy precheck calls
  * (`@omega.js/devkit/target-secrets`).
  *
- * A REFUSAL (a key this brand's config requires that the cascade cannot value) is
- * an error and nothing is sent for that target: half a signing set on a runner is
- * a green build nobody can install. A key `gh` refuses is an error too, the rest of
- * that target's keys sent. Either way the next target is still tried.
+ * A REFUSAL (a key this brand's config requires that the cascade cannot value, or a
+ * signing key whose path names no file) is an error and nothing is sent for that
+ * target: half a signing set on a runner is a green build nobody can install. A key
+ * `gh` refuses is an error too, the rest of that target's keys sent. Either way the
+ * next target is still tried.
  */
 const chalk = require('chalk').default;
 const { failedKeys } = require('@omega.js/devkit/actions-secrets');

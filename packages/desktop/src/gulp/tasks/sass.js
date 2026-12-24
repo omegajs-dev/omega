@@ -11,6 +11,7 @@ const logger = build.logger('sass');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const sass = require('sass');
+const { schemaDefaults } = require('@omega.js/config');
 const { formatBytes } = require('@omega.js/devkit/bundle');
 const { composeBrandTokens, renderBrandScss } = require('@omega.js/devkit/brand-tokens');
 const { shownFile } = require('@omega.js/devkit/typed-path');
@@ -22,7 +23,7 @@ const outputRoot  = require('../../utils/dist-root.js')(projectRoot);
 module.exports = function sassTask(done) {
   const isProd = build.getMode().environment === 'production';
   const config = build.getConfig() || {};
-  const themeId = config.theme?.id || 'classy';
+  const themeId = config.theme?.id || schemaDefaults('desktop').theme.id;
 
   // `brand.color` is the ONE accent hex, and it reaches the css through this
   // GENERATED partial, written before every compile, never a literal a consumer

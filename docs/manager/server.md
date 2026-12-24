@@ -27,6 +27,7 @@ drift.
 
 - `SERVER_SERVICE_ACCOUNT` in the brand's or its company's `.env`: a path to the company server's Firebase service-account JSON. The service account names the target project.
   - A full path is read as it is. A relative one is the brand's own file, else the one in the company's folder ([company.md](company.md)); one that climbs out with `../` is refused.
+  - A path given at the question is saved for every brand of the company, as are the other three operator keys ([company.md](company.md#where-an-answer-is-saved)). Keep the file in the company's folder, or the next brand cannot find it.
 
 ## Gotcha
 

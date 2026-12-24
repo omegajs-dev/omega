@@ -4,9 +4,8 @@
  * own branch, so brands upload at once with no contention. Layout and URLs:
  * docs/backend/marketing-campaigns.md.
  *
- * Public, so keep the guards: the PNG magic-byte check, the per-kind path allowlist,
- * and the hardcoded repo owner (no env override), so a misconfigured caller cannot
- * send uploads elsewhere.
+ * Public, so keep the guards: the PNG magic-byte check, the per-kind path allowlist, no
+ * upload from a testing run, and the repo's hardcoded owner and name (no env override).
  */
 const { Octokit } = require('@octokit/rest');
 const env = require('../../../env.js');
@@ -36,16 +35,16 @@ const SUMMARY_PATH_REGEX  = /^content\/[A-Za-z0-9_-]+\/summary\.md$/;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /**
- * Upload newsletter assets as a single atomic commit; at least one asset is required.
- * @param {object} args
+ * Upload newsletter assets (at least one) as a single atomic commit; a testing run checks them and uploads none.
+ * @param {object} args - `args.ctx`, required, is the run's Context: it answers whether this is a testing run, and logs
  * @param {Array<{png: Buffer}>} [args.images] - section images (only `png` is used)
  * @param {string} [args.html] - newsletter.html; `args.markdown` and `args.summary` are the .md files
  * @param {string} args.brandId - lowercase brand slug (e.g. 'somiibo')
  * @param {string} args.campaignId - the `marketing-campaigns/{id}` doc ID, the folder name forever
  * @param {string} [args.subject] - for the commit message, which `args.commitMessage` overrides whole
  * @param {string} [args.cdnBase] - replaces raw.githubusercontent.com in URLs when USE_CDN_URLS is on
- * @param {string} [args.token] - GitHub token (defaults to env.get('GH_TOKEN')); `args.ctx` is the logger
- * @returns {Promise<{ urls: string[], paths: string[], htmlUrl?: string, htmlPath?: string, previewUrl?: string, folderUrl: string, commitSha: string }>}
+ * @param {string} [args.token] - GitHub token (defaults to env.get('GH_TOKEN'))
+ * @returns {Promise<{ urls: string[], paths: string[], htmlUrl?: string, htmlPath?: string, previewUrl?: string, folderUrl: ?string, commitSha: ?string }>}
  */
 async function uploadAssets({ images, html, markdown, summary, brandId, campaignId, subject, commitMessage, cdnBase, token, ctx }) {
   const hasImages = Array.isArray(images) && images.length > 0;
@@ -60,13 +59,7 @@ async function uploadAssets({ images, html, markdown, summary, brandId, campaign
   validateBrandId(brandId);
   validateCampaignId(campaignId);
 
-  const githubToken = token || env.get('GH_TOKEN');
-
-  if (!githubToken) {
-    throw new Error('image-host: GH_TOKEN env var (or token arg) is required');
-  }
-
-  const log = (msg) => ctx?.log ? ctx.log(`image-host: ${msg}`) : null;
+  const log = (msg) => ctx.log(`image-host: ${msg}`);
 
   // Brand branch — each brand gets its own branch, zero cross-brand contention
   const branch = brandId;
@@ -144,6 +137,20 @@ async function uploadAssets({ images, html, markdown, summary, brandId, campaign
       contentBase64: Buffer.from(summary, 'utf8').toString('base64'),
       kind: 'summary',
     });
+  }
+
+  // Stricter than isCapturing(): extended mode still writes and sends the newsletter for real,
+  // but no testing run may leave a file in the public repo
+  if (ctx.isTesting()) {
+    log('assets not uploaded (testing mode, extended included)');
+
+    return { urls: [], paths: [], folderUrl: null, commitSha: null };
+  }
+
+  const githubToken = token || env.get('GH_TOKEN');
+
+  if (!githubToken) {
+    throw new Error('image-host: GH_TOKEN env var (or token arg) is required');
   }
 
   const imageCount = files.filter((f) => f.kind === 'image').length;

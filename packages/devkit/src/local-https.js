@@ -16,7 +16,7 @@ const http = require('http');
 const https = require('https');
 const { execSync } = require('child_process');
 const jetpack = require('fs-jetpack');
-const { isPortFree, lostPortError } = require('@omega.js/config');
+const { isTcpPortFree, lostPortError } = require('@omega.js/config');
 const { commandOnPath } = require('./command-path.js');
 
 const NOOP = () => {};
@@ -315,8 +315,8 @@ async function startLocalHttpsProxy({ port, targetPort, certs, log = NOOP }) {
   });
 
   // The check covers what the listen cannot show: on macOS a program on 127.0.0.1 alone and this server
-  // share a port with no error
-  if (!(await isPortFree(port))) throw lostPortError(port, 'https');
+  // share a port with no error. TCP alone: a UDP socket on it may be this run's own hold
+  if (!(await isTcpPortFree(port))) throw lostPortError(port, 'https');
   await new Promise((resolve, reject) => {
     front.once('error', () => reject(lostPortError(port, 'https')));
     front.listen(port, resolve);

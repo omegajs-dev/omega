@@ -1,9 +1,6 @@
 /**
- * Brand .env writeback: persist a secret so every future run (and CI) sees the
- * same value. The key's first line or placeholder takes the new line and every
- * later assignment drops (appended when the file has none), then
- * converges through the marker engine (env-order.js); when the converge
- * declines, the plain replace/append result is written.
+ * The one writer of a key: persist it in the `.env` it belongs in, the brand's or
+ * its company's (answer-home.js), so every future run (and CI) sees the same value.
  *
  * mintGeneratedKey is the ONE mint for the env schema's `generated:` keys: the
  * workspace env-keys op and the setup contract (lib/service-input.js) both call
@@ -14,33 +11,71 @@ const { join } = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 
-const { generatedEnvKeys, assertEnvReadsBack, envLine } = require('@omega.js/config');
+const { generatedEnvKeys, envSchemaEntry, envFileValues, assertEnvReadsBack, envLine } = require('@omega.js/config');
 const { setEnvLines } = require('@omega.js/devkit/env-lines');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { answerHome, isShared } = require('./answer-home.js');
 const { convergeEnv } = require('./env-order.js');
 
+/** One folder's `.env` as written, empty with none. */
+const readEnv = (root) => jetpack.read(join(root, ENV_FILE)) || '';
+
 /**
- * Write NAME="value" into the brand .env (replace-or-append, then converge).
+ * The home of one key: answerHome, with a shared key the brand's own `.env` holds a
+ * value for kept in the brand, since that line would win over the company's.
  *
- * @param {string} brandRoot - Brand-monorepo root (its .env is the target)
- * @param {string} name - Env var name, e.g. 'CSC_KEY_PASSWORD'
- * @param {string} value - Value to persist
+ * @param {object} context - The run's folders ({ brandRoot, companyRoot })
+ * @param {string} name - Env var name
+ * @returns {{ root: string, place: string }}
  */
-function writeEnvValue(brandRoot, name, value) {
-  const envPath = join(brandRoot, ENV_FILE);
-  // envLine is the serializer SSOT (@omega.js/config); setEnvLines is the key-line grammar
-  const envContent = setEnvLines(jetpack.exists(envPath) ? jetpack.read(envPath) : '', { [name]: envLine(name, value) });
-  const converged = convergeEnv(envContent).content;
-  // One line cannot show it all: a trailing backslash can run into the next
-  assertEnvReadsBack(converged, { [name]: value });
-  jetpack.write(envPath, converged);
+function envHome(context, name) {
+  const home = answerHome(context, envSchemaEntry(name), ENV_FILE);
+  const inBrand = isShared(context, home) && envFileValues(readEnv(context.brandRoot))[name] !== undefined;
+
+  return inBrand ? answerHome(context, undefined, ENV_FILE) : home;
 }
 
 /**
- * Mint one of OMEGA's own generated keys into the brand .env and into the
+ * What a run that asks nobody says of the keys it misses: each name with the file it
+ * is added to by hand, the names of one file together.
+ *
+ * @param {object} context - The run's folders ({ brandRoot, companyRoot })
+ * @param {string[]} names - Env var names
+ * @returns {string} e.g. `STRIPE_SECRET_KEY: add to the brand .env`
+ */
+function addByHand(context, names) {
+  const byPlace = Object.groupBy(names, (name) => envHome(context, name).place);
+
+  return Object.entries(byPlace).map(([place, keys]) => `${keys.join(', ')}: add to ${place}`).join('; ');
+}
+
+/**
+ * Write NAME="value" into the key's `.env`, made when it is missing. The key's first
+ * line or placeholder takes the new line and every later assignment drops, then the file
+ * converges through the marker engine (env-order.js), or stays as edited when that declines.
+ *
+ * @param {object} context - Handler context ({ brandRoot, companyRoot })
+ * @param {string} name - Env var name, e.g. 'CSC_KEY_PASSWORD'
+ * @param {string} value - Value to persist
+ * @returns {string} The place it was written to, as a line names it
+ */
+function writeEnvValue(context, name, value) {
+  const { root, place } = envHome(context, name);
+  // envLine is the serializer SSOT (@omega.js/config); setEnvLines is the key-line grammar
+  const envContent = setEnvLines(readEnv(root), { [name]: envLine(name, value) });
+  const converged = convergeEnv(envContent).content;
+  // One line cannot show it all: a trailing backslash can run into the next
+  assertEnvReadsBack(converged, { [name]: value });
+  jetpack.write(join(root, ENV_FILE), converged);
+
+  return place;
+}
+
+/**
+ * Mint one of OMEGA's own generated keys into its `.env` and into the
  * run's env, so the same run that minted it can use it. Values are never
  * printed: the line names the key only.
- * @param {string} brandRoot - Brand-monorepo root (its .env is the target)
+ * @param {object} context - Handler context ({ brandRoot, companyRoot })
  * @param {string} name - An env-schema `generated:` key, e.g. 'OMEGA_WEBHOOK_KEY'
  * @param {object} [options]
  * @param {string} [options.indent] - Leading spaces for the success line, so a
@@ -48,7 +83,7 @@ function writeEnvValue(brandRoot, name, value) {
  * @param {object} [options.env] - The run's environment, which the key lands in (default: process.env)
  * @returns {string} The minted value
  */
-function mintGeneratedKey(brandRoot, name, options = {}) {
+function mintGeneratedKey(context, name, options = {}) {
   const { env = process.env } = options;
   const generate = generatedEnvKeys()[name];
   if (!generate) {
@@ -58,9 +93,9 @@ function mintGeneratedKey(brandRoot, name, options = {}) {
   }
 
   const value = generate();
-  writeEnvValue(brandRoot, name, value);
+  const place = writeEnvValue(context, name, value);
   env[name] = value;
-  console.log(`${options.indent ?? '      '}${chalk.green('✓')} ${name} minted into the brand .env`);
+  console.log(`${options.indent ?? '      '}${chalk.green('✓')} ${name} minted into ${place}`);
 
   return value;
 }
@@ -83,4 +118,4 @@ function requireGeneratedKey(env, name, service) {
   return env[name];
 }
 
-module.exports = { writeEnvValue, mintGeneratedKey, requireGeneratedKey };
+module.exports = { writeEnvValue, envHome, addByHand, mintGeneratedKey, requireGeneratedKey };

@@ -273,8 +273,8 @@
 
 // Billing toggle: segmented ink control. The track is the RAISED surface (--omega-surface +
 // the strong hairline lift it off the page in BOTH modes); the selected segment inverts to the
-// recessed surface-2, as the footer's appearance thumb does. The platform rail below is the
-// other reading of the same control: a recessed track with a raised selected segment.
+// recessed surface-2, as the footer's appearance thumb does. A button group is the other
+// reading (css/components/_buttons.scss): a recessed track with a raised selected segment.
 .omega-billing-toggle {
   display: inline-flex;
   padding: 0.25rem;
@@ -313,6 +313,11 @@
     box-shadow: none;
   }
 
+  // An outline, since a checked segment has no shadow to carry the ring
+  .btn-check:focus-visible + .btn {
+    outline: 0.1875rem solid var(--omega-accent-ring);
+  }
+
   // The gliding thumb carries the active surface once the engine is live
   &[data-omega-segmented-ready] .btn-check:checked + .btn {
     background: transparent;
@@ -323,51 +328,6 @@
   .omega-segmented__thumb {
     background: var(--omega-surface-2);
     border-color: var(--omega-line-strong);
-    box-shadow: none;
-  }
-}
-
-// Platform rail: the download page's segmented selector (Bootstrap tab machinery underneath:
-// .active is stamped by tab JS / platform detection). The recessed track sits straight on the
-// page ground and reads because surface-2 is a real well; the selected segment is raised white.
-.omega-platform-rail {
-  display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  padding: 0.25rem;
-  gap: 0.25rem;
-  background: var(--omega-surface-2);
-  border: 1px solid var(--omega-line);
-  border-radius: var(--omega-radius-m);
-
-  .btn {
-    --bs-btn-color: var(--omega-ink-muted);
-    --bs-btn-bg: transparent;
-    --bs-btn-border-color: transparent;
-    --bs-btn-hover-color: var(--omega-ink);
-    --bs-btn-hover-bg: transparent;
-    --bs-btn-hover-border-color: transparent;
-    --bs-btn-active-color: var(--omega-ink);
-    --bs-btn-active-bg: var(--omega-surface);
-    --bs-btn-active-border-color: var(--omega-line);
-
-    border-radius: var(--omega-radius-s) !important;
-    font-size: 0.875rem;
-    font-weight: 550;
-    padding: 0.4375rem 1rem;
-
-    &.active {
-      color: var(--omega-ink);
-      background: var(--omega-surface);
-      border-color: var(--omega-line);
-      box-shadow: var(--omega-shadow-1);
-    }
-  }
-
-  // The gliding thumb carries the active surface once the engine is live
-  &[data-omega-segmented-ready] .btn.active {
-    background: transparent;
-    border-color: transparent;
     box-shadow: none;
   }
 }
@@ -530,11 +490,6 @@
     &:not(.collapsed) {
       color: var(--omega-ink);
       background: transparent;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--omega-accent-ring);
-      outline-offset: -2px;
     }
 
     &::after {

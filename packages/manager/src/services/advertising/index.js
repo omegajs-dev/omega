@@ -82,7 +82,7 @@ module.exports.run = createServiceRunner({
     const accountId = client.replace(/^ca-/, '');
 
     if (!haveCreds) {
-      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env)' };
+      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env of the brand or its company)' };
     }
 
     return {

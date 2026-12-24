@@ -27,6 +27,7 @@ const { START_SCRIPT, MANAGE_SCRIPT, DEPLOY_SCRIPT } = require('./package-script
 // The marked .gitignore the workspace service heals every manage
 const { renderBrandGitignore } = require('./gitignore.js');
 const { TEMPLATE_URL, carriesTemplateMarker } = require('./template-marker.js');
+const { isOpen } = require('./config-flow.js');
 const { formatJson } = require('@omega.js/devkit/write-json');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 
@@ -40,24 +41,28 @@ const RUNTIME_DEP_TARGETS = ['backend'];
 // manager's number IS the family's number; nothing here keeps a copy of it.
 const FAMILY_VERSION = require('../../package.json').version;
 
-// The brand-level keys a target type needs beyond its own entry. A fresh
-// scaffold writes them into the config; a rerun that adds the type writes the
-// ones the brand lacks.
+// The reverse-DNS prefix every Bundle ID mints under
+const BUNDLE_ID_PREFIX = 'certificates.providers.apple.bundleIdPrefix';
+
+// The keys a target type needs beyond its own entry
 const TARGET_SEEDS = {
   // demo-* ids are EMULATOR-ONLY: the emulator boots before any real project exists
   backend: (answers) => ({ 'cloud.provider': 'firebase', 'cloud.config.projectId': `demo-${answers.id}` }),
-  // The reverse-DNS prefix every Bundle ID mints under
-  desktop: (answers) => (answers.bundleIdPrefix ? { 'certificates.providers.apple.bundleIdPrefix': answers.bundleIdPrefix } : {}),
+  desktop: (answers) => (answers.bundleIdPrefix ? { [BUNDLE_ID_PREFIX]: answers.bundleIdPrefix } : {}),
 };
 
 /**
- * The brand-level keys the answers' targets need, as config dot-paths.
+ * The keys the answers' targets need and the config leaves open, as config dot-paths. A
+ * fresh scaffold prints the `cloud` ones, which are always the brand's; the prefix, and
+ * every key of a rerun that adds a target, goes through the one writer (config-write.js).
  *
  * @param {Object} answers - { id, bundleIdPrefix, targets: [{ name, type }] }
+ * @param {Object} [config] - What the brand reads without them, its company's file included
  * @returns {Object<string, *>} Dot-path to value
  */
-function targetSeeds(answers) {
-  return Object.assign({}, ...answers.targets.map((entry) => TARGET_SEEDS[entry.type]?.(answers) ?? {}));
+function targetSeeds(answers, config) {
+  const seeds = Object.assign({}, ...answers.targets.map((entry) => TARGET_SEEDS[entry.type]?.(answers) ?? {}));
+  return Object.fromEntries(Object.entries(seeds).filter(([dotPath]) => isOpen(config, dotPath)));
 }
 
 /**
@@ -85,7 +90,7 @@ function renderOmegaConfig(answers) {
   }
 
   lines.push(`    url: ${JSON.stringify(answers.url)},`);
-  // A default Pages host derives no address, and an empty one is written nowhere
+  // No address where the company names one, or where a default Pages host derives none
   if (answers.email) {
     lines.push(
       '    contact: {',
@@ -108,8 +113,8 @@ function renderOmegaConfig(answers) {
     );
   }
 
-  // The GitHub owner the wizard settled on. Unanswered writes nothing: the
-  // repo service skips until `repo.owner` is set by hand.
+  // The brand's own GitHub owner. One its company names is inherited and written
+  // nowhere; with none at all, the repo service skips until `repo.owner` is set.
   if (answers.repo) {
     lines.push(
       '  // Where the brand\'s repos live: <brand.id>-omega and the rest, under this',
@@ -123,11 +128,12 @@ function renderOmegaConfig(answers) {
     '  // Social handles (platform: "handle"): each entry lights its footer icon, its JSON-LD sameAs entry, and a /<platform> shortlink.',
     '  socials: {},',
     '',
-    '  // Project-owned theme, seeded at onboarding, yours to change.',
-    '  theme: {',
-    '    id: "classy",',
-    '    appearance: "system", // "system" | "light" | "dark"',
-    '  },',
+    '  // Theme. Unset, this brand takes its company\'s, else "classy" with the "system"',
+    '  // look. Uncomment to pick its own:',
+    '  // theme: {',
+    '  //   id: "classy",',
+    '  //   appearance: "system", // "system" | "light" | "dark"',
+    '  // },',
     '',
     '  // AI translation (web /{lang}/ pages, extension _locales). Provider',
     '  // "claude" (default) rides the local Claude Code install, no API key;',
@@ -157,18 +163,20 @@ function renderOmegaConfig(answers) {
 
   // Backend brands get a bootable cloud project out of the box: demo-* ids
   // are the emulator-only convention (never touch live Firebase), so the
-  // emulator boots before any real project exists.
-  const seeds = targetSeeds(answers);
-  if (seeds['cloud.config.projectId']) {
+  // emulator boots before any real project exists. A company can name either key.
+  const { 'cloud.provider': cloudProvider, 'cloud.config.projectId': projectId } = targetSeeds(answers, answers.inherited);
+  if (projectId) {
     lines.push(
       '  // Cloud project (backend target). demo-* ids are EMULATOR-ONLY: the',
       '  // emulators boot against this immediately; swap in a real Firebase project',
       '  // id at launch (the cloud service can create one).',
+    );
+  }
+  if (cloudProvider || projectId) {
+    lines.push(
       '  cloud: {',
-      `    provider: ${JSON.stringify(seeds['cloud.provider'])},`,
-      '    config: {',
-      `      projectId: ${JSON.stringify(seeds['cloud.config.projectId'])},`,
-      '    },',
+      ...(cloudProvider ? [`    provider: ${JSON.stringify(cloudProvider)},`] : []),
+      ...(projectId ? ['    config: {', `      projectId: ${JSON.stringify(projectId)},`, '    },'] : []),
       '  },',
       '',
     );
@@ -201,24 +209,6 @@ function renderOmegaConfig(answers) {
     '  // },',
     '',
   );
-
-  // App-signing brands get their reverse-DNS bundle prefix derived at
-  // onboarding (parent company's domain when one exists, else the brand's)
-  if (seeds['certificates.providers.apple.bundleIdPrefix']) {
-    lines.push(
-      '  // Apple signing (certificates service): reverse-DNS prefix derived from',
-      '  // the company/brand domain at onboarding. Bundle IDs mint as',
-      '  // <prefix>.<brand id with dashes as dots>.',
-      '  certificates: {',
-      '    providers: {',
-      '      apple: {',
-      `        bundleIdPrefix: ${JSON.stringify(seeds['certificates.providers.apple.bundleIdPrefix'])},`,
-      '      },',
-      '    },',
-      '  },',
-      '',
-    );
-  }
 
   lines.push(
     '  // Key = the target NAME, which is its folder under targets/; `type` says',
@@ -362,7 +352,8 @@ function renderTargetPackageJson(answers, entry) {
 /**
  * Build the scaffold plan for a brand.
  *
- * @param {Object} answers - { id, name, description, tagline, url, email, targets: [{ name, type }] }
+ * @param {Object} answers - { id, name, description, tagline, url, email, targets: [{ name, type }],
+ *   inherited? (what the brand reads before it answers anything, whose keys its file never repeats) }
  * @returns {Array<{ path: string, contents: string }>} - Brand-root-relative file plan
  */
 function buildScaffoldPlan(answers) {
@@ -442,4 +433,4 @@ function printPlanResults({ created, kept, replaced, planned }) {
   }
 }
 
-module.exports = { buildScaffoldPlan, applyScaffoldPlan, printPlanResults, targetSeeds };
+module.exports = { buildScaffoldPlan, applyScaffoldPlan, printPlanResults, targetSeeds, BUNDLE_ID_PREFIX };

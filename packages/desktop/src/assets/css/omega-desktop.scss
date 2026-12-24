@@ -1,7 +1,7 @@
 // ============================================
 // OMEGA Desktop — Main SCSS Entry
 // ============================================
-// Consumer projects import via: `@use 'omega-desktop' as * with ($primary: #2563EB);`
+// Consumer projects import via: `@use 'omega-desktop' as * with ($border-radius: 0.5rem);`
 //
 // gulp/sass adds <omega-package-root>/dist/assets/css and <omega-package-root>/dist/assets/themes/<theme>
 // to the sass loadPaths so the bare 'omega-desktop' import resolves to this file.

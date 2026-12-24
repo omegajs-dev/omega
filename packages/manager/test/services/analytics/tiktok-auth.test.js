@@ -12,12 +12,14 @@ const assert = require('node:assert/strict');
 const { describe, test, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const JSON5 = require('json5');
 
 const opener = require('@omega.js/devkit/open');
 
 const { acquireTikTokToken } = require('../../../src/services/analytics/lib/tiktok-auth.js');
 const { exchangeAuthCode, TIKTOK_APP_URL, isAuthUrlFor, parseAuthCode } = require('../../../src/services/analytics/lib/tiktok-api.js');
 const { TIKTOK_PIXEL } = require('../../../src/services/analytics/lib/pixel-specs.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
@@ -190,6 +192,34 @@ describe('tiktok-auth', () => {
     } finally {
       tty.close();
     }
+  });
+
+  test('tiktok-auth: in a brand of a company the app id is saved for the company, and the token it mints stays in the brand', async (t) => {
+    const { env, companyRoot } = companyMachine('{}', { base: ownEnv(['TIKTOK_ACCESS_TOKEN']) });
+    const source = '{ brand: { id: "b" }, company: { id: "fixture-co" } }\n';
+    const context = makeContext({
+      brandRoot: makeBrandRoot(source),
+      companyRoot,
+      brandConfig: { brand: { id: 'b' }, analytics: { providers: { tiktok: {} } } },
+      options: { env },
+      tiktokExchange: async () => 'minted-token',
+    });
+    t.mock.method(opener, 'openExternal', async () => true);
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = acquireTikTokToken(context, TIKTOK_PIXEL, { gate: false, prompt: { pressEnterToOpen: async () => true } });
+    await tty.answer('TikTok developer app id', '7399999999999999999\r');
+    await tty.answer('TikTok app secret', 'app-secret-value\r');
+    await tty.answer('Advertiser authorization URL', 'https://business-api.tiktok.com/portal/auth?app_id=7399999999999999999&state=x&redirect_uri=https%3A%2F%2Fexample.com\r');
+    await tty.answer('redirect URL', 'AUTHCODE123\r');
+
+    assert.strictEqual(await run, true);
+    assert.deepStrictEqual(JSON5.parse(readConfigSource(companyRoot)), { analytics: { providers: { tiktok: { appId: '7399999999999999999' } } } });
+    assert.strictEqual(readConfigSource(context.brandRoot), source);
+    // A token at the company would make every brand of it a pixel with no question
+    assert.match(fs.readFileSync(path.join(context.brandRoot, '.env'), 'utf8'), /^TIKTOK_ACCESS_TOKEN="minted-token"$/m);
+    assert.strictEqual(fs.existsSync(path.join(companyRoot, '.env')), false);
   });
 
   test('tiktok-api: the exchange posts app_id + secret + auth_code and carries NO Access-Token header', async () => {

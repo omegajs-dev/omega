@@ -59,7 +59,8 @@ function aboutWorld(parent) {
   after(() => {
     if (world.restoreFacts) world.restoreFacts();
     if (world.done) world.done();
-    if (world.root) fs.rmSync(world.root, { recursive: true, force: true });
+    // The app's data is in this folder, and the app may still write there while it closes.
+    if (world.root) fs.rmSync(world.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
   });
 }
 

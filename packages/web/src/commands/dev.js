@@ -5,7 +5,7 @@
  *
  * Port: 4000 plus this target's position among the web targets; a taken port
  * bumps. `--port` or config `ports.website` PINS it: busy is a hard error.
- * One another program takes while the site builds ends the run.
+ * The run holds it to its end; lost to another program all the same, the run ends.
  * A sibling backend's live ports are read PER RESPONSE, never at boot: a backend
  * that boots after this server, or restarts onto bumped ports, is the normal
  * case. `--local` links the monorepo first (docs/shared/local-dev.md).
@@ -17,7 +17,7 @@ const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const { refreshLiveManifest } = require('../live-manifest.js');
 const {
-  CLASSIC_PORTS, isPortFree, lostPortError, resolvePorts, envPort,
+  CLASSIC_PORTS, isTcpPortFree, lostPortError, takenPortError, resolvePorts, envPort,
   readSiblingPorts, writePortsFile, clearPortsFile,
   hasOmegaConfig, loadConfig, targetPortOffset,
 } = require('@omega.js/config');
@@ -88,7 +88,7 @@ module.exports = async function (options) {
   const projectPackage = jetpack.read(path.join(paths.root, 'package.json'), 'json');
   const version = projectPackage?.version;
   const clientEntry = resolveClientEntry();
-  const { port, bumped } = await resolveWebsitePort(paths.root, Number(options.port) || null, { env });
+  const { port, wanted, bumped } = await resolveWebsitePort(paths.root, Number(options.port) || null, { env });
 
   // HTTPS (same contract as the backend's serve/emulator): the PUBLIC website
   // port speaks TLS through the shared mkcert proxy; eleventy sits on an
@@ -283,7 +283,7 @@ module.exports = async function (options) {
   process.on('exit', () => clearPortsFile(paths.root));
 
   if (bumped) {
-    logger.log(`Port ${CLASSIC_PORTS.website} was taken — bumped to ${port}`);
+    logger.log(`Port ${wanted} was taken, bumped to ${port}`);
   }
   logger.log(`Dev server: ${httpsCerts ? 'https' : 'http'}://localhost:${port}`);
 };
@@ -305,8 +305,8 @@ async function startServers(elev, port, httpsCerts) {
   }
 
   // The check covers what the port it took cannot show: on macOS a program on 127.0.0.1 alone and
-  // Eleventy's server share one with no error
-  if (!(await isPortFree(port)) || (await listenOn(elev, port)) !== port) throw lostPortError(port, 'website');
+  // Eleventy's server share one with no error. TCP alone: the UDP socket on it is this run's own hold
+  if (!(await isTcpPortFree(port)) || (await listenOn(elev, port)) !== port) throw lostPortError(port, 'website');
 }
 
 /**
@@ -762,31 +762,23 @@ function applyDevSiteUrl(siteData, origin) {
  * Resolve the website port through the allocator. An explicit `--port`
  * flag or a config `ports.website` entry PINS the port (busy = hard error);
  * otherwise start from OMEGA_WEBSITE_PORT (a parent that already allocated)
- * or the classic 4000 and bump +1 while taken.
+ * or the classic 4000 and bump +1 while taken. The port is held until this process ends.
  * @param {string} root - the target root
  * @param {number|null} [flagPort] - the `--port` flag
  * @param {object} [options]
  * @param {object} [options.env] - the environment naming that port, and the config's (default: process.env)
- * @returns {Promise<{ port: number, bumped: boolean }>}
+ * @returns {Promise<{ port: number, wanted: number, bumped: boolean }>} `wanted`: where an unpinned port starts from
  */
 async function resolveWebsitePort(root, flagPort, { env } = {}) {
-  const pins = {};
+  const configPin = flagPort ? null : loadPortPins(root, { env }).website;
+  const pins = typeof configPin === 'number' ? { website: configPin } : {};
 
-  if (flagPort) {
-    if (!(await isPortFree(flagPort))) {
-      throw new Error(`Port ${flagPort} (pinned via --port) is already in use — free it or pick another`);
-    }
-    pins.website = flagPort;
-  } else {
-    const configPin = loadPortPins(root, { env }).website;
-    if (typeof configPin === 'number') {
-      pins.website = configPin;
-    }
-  }
+  const wanted = flagPort || websiteWantedPort(root, { env });
+  const { ports, bumped } = await resolvePorts({ wanted: { website: wanted }, pins, hold: true });
+  // The flag is no config pin, so a move off it is refused here, in the flag's own name
+  if (flagPort && bumped.length > 0) throw takenPortError(flagPort, '--port');
 
-  const wanted = { website: websiteWantedPort(root, { env }) };
-  const { ports, bumped } = await resolvePorts({ wanted, pins });
-  return { port: ports.website, bumped: bumped.length > 0 };
+  return { port: ports.website, wanted, bumped: bumped.length > 0 };
 }
 
 /**

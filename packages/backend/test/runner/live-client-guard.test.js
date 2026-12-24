@@ -17,7 +17,7 @@ const { refuseSpawns } = require('../lib/_spawn-attempts.js');
 const { assertEmulator } = require('../../dist/test/emulator-admin.js');
 const { initFirebase } = require('../../dist/cli/commands/firebase-init.js');
 const { emulatorHostsEnv } = require('../../dist/cli/utils/emulator-hosts.js');
-const { loadFiles, getRulesFile } = require('../../dist/cli/utils/target-checks.js');
+const { loadFiles } = require('../../dist/cli/utils/target-checks.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
 const backendPackage = require('../../package.json');
 const { buildDemoServiceAccount } = require('../../dist/cli/commands/setup-tests/service-account.js');
@@ -61,8 +61,7 @@ describe('no test or dev process holds a live firebase-admin client', () => {
     const liveId = `real-brand-${suffix()}`;
     const root = target(liveId, { 'service-account.json': JSON.stringify(buildDemoServiceAccount(liveId)) });
     // The main as the target checks' runner builds it before the registry
-    const main = loadFiles({ firebaseProjectPath: root, default: {}, argv: { _: ['test'] }, packageJSON: backendPackage });
-    getRulesFile(main);
+    const main = loadFiles({ firebaseProjectPath: root, argv: { _: ['test'] }, packageJSON: backendPackage });
     main.projectId = liveId;
     const checks = getTests({ main, package: main.package, packageJSON: backendPackage, gitignore: main.gitignore });
     const spawned = refuseSpawns(t);

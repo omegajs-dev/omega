@@ -1,20 +1,18 @@
 /**
  * Config-landing flows: ask for a missing config value, by selection from an API
- * list or by paste, and land it in omega.json5 AND in the in-memory
- * brandConfig, so the rest of the run sees it. A headless or dry run gets null
- * back and the service keeps its clean skip.
+ * list or by paste, and land it in the omega.json5 it belongs in (config-write.js)
+ * AND in the in-memory brandConfig, so the rest of the run sees it. A headless or
+ * dry run gets null back and the service keeps its clean skip.
  *
  * The tri-state rule: a missing or null value means ASK, `false` at the path or
  * any ancestor section means the user OPTED OUT (never prompt or warn again),
  * and any other value means USE IT (docs/manager/index.md § The setup contract).
  */
 const chalk = require('chalk').default;
-const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
-const { setAtPath, getAtPath, resolveConfigPath } = require('@omega.js/config');
+const { setAtPath, getAtPath } = require('@omega.js/config');
 const { onUnlessOff } = require('@omega.js/config/env-when');
 const { input, select, isInteractive, openOrPrint } = require('@omega.js/devkit/prompt');
-const { writeBrandConfig } = require('./config-write.js');
+const { writeBrandConfig, configHome, writtenConfig } = require('./config-write.js');
 const { canPrompt } = require('./run-gates.js');
 
 const CREATE_NEW = '__CREATE_NEW__';
@@ -33,16 +31,28 @@ function readTriState(obj, path) {
 }
 
 /**
- * Whether the brand's own config/omega.json5 holds a dot path, whatever the
- * merged config says: the one way to tell a schema default from an answer.
+ * Whether a config leaves a path for somebody else to answer: no value there (a null
+ * placeholder is none), and no `false` at it or above it.
  *
- * @param {Object} context - Service context (brandRoot)
+ * @param {Object|null|undefined} config - A config, or the merge of several
+ * @param {string} path - Dot path
+ * @returns {boolean}
+ */
+function isOpen(config, path) {
+  const { optedOut, value } = readTriState(config, path);
+  return !optedOut && (value === undefined || value === null);
+}
+
+/**
+ * Whether the brand's own config/omega.json5 or its company's holds a dot path,
+ * whatever the merged config says: the one way to tell a schema default from an answer.
+ *
+ * @param {Object} context - Service context (brandRoot, and companyConfig, the company's file)
  * @param {string} path - Dot path
  * @returns {boolean}
  */
 function isAuthored(context, path) {
-  const file = resolveConfigPath(context.brandRoot);
-  return Boolean(file) && getAtPath(JSON5.parse(jetpack.read(file)), path) !== undefined;
+  return [writtenConfig(context.brandRoot), context.companyConfig].some((config) => getAtPath(config, path) !== undefined);
 }
 
 /**
@@ -120,8 +130,8 @@ function sortChoicesForBrand(items, brand, spec = {}) {
 }
 
 /**
- * Land a value: write it into omega.json5 (comment-preserving) and patch
- * the in-memory brandConfig so the rest of the run sees it.
+ * Land a value: write it into the omega.json5 it belongs in (comment-preserving)
+ * and patch the in-memory brandConfig so the rest of the run sees it.
  */
 function landValue(context, path, value) {
   writeBrandConfig(context, { [path]: value });
@@ -289,7 +299,7 @@ async function resolveConfigValue(context, spec) {
   if (!canPrompt(context.options)) {
     // A terminal that cannot prompt is a dry run
     const rerun = isInteractive({ env: context.options?.env }) ? 'run manage without --dry-run' : 'run manage in a terminal';
-    console.log(`    ${chalk.dim(`→ Set ${path} in config/omega.json5, or ${rerun} to answer`)}`);
+    console.log(`    ${chalk.dim(`→ Set ${path} in ${configHome(context, path).place}, or ${rerun} to answer`)}`);
     return null;
   }
 
@@ -326,6 +336,7 @@ module.exports = {
   resolveConfigValue,
   confirmSetup,
   readTriState,
+  isOpen,
   isAuthored,
   sortChoicesForBrand,
   landValue,

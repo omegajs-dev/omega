@@ -17,8 +17,8 @@ const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { PATHS } = require('./paths.js');
 
 // Last-match-wins, matched on the RAW scaffold-tree path (`_.gitignore`, before
-// the `_.` strip). No target .env is scaffolded: the brand root's is the one
-// edited file (docs/web/index.md).
+// the `_.` strip). No target .env is scaffolded: the brand root's and its
+// company's are the edited files (docs/web/index.md).
 const FILE_MAP = {
   '**/*': { overwrite: false },
   '_.gitignore': { mergeLines: true },

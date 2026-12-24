@@ -30,14 +30,15 @@ brand-named top-level key. **A missing provider entry is a deliberate absence**:
   ([#527](https://github.com/omegajs-dev/omega/issues/527)): there is no second `enabled`
   key. The API's account id is the same value without the `ca-` prefix. Missing, with
   credentials in hand, an interactive run offers the account selection flow (create-new opens
-  the AdSense signup) and lands it in omega.json5.
+  the AdSense signup) and lands it in the brand's omega.json5.
+  - It is never saved in the company's: its presence is the whole switch, so there it would put ads on every brand's website.
 
 Because `client` is schema-typed as a string, "Disable permanently" opts the PROVIDER out
 (`advertising.providers.adsense: false`) rather than landing `client: false`, which would fail
 validation forever.
 
 **Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` with the `adsense.readonly`
-scope.
+scope, shared by every brand of the company ([cloud.md](cloud.md#config)).
 
 ## Gotcha
 

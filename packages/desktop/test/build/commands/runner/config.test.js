@@ -11,6 +11,9 @@ const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../../dist/vendor/devkit/env-file.js');
 const { boxEnv, defaultHomeOn } = require('../../../lib/_box-env.js');
 
+// The two keys a signing job brings with it: no question, line or message of the box's names one.
+const SIGNING_KEYS = /WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD/;
+
 describe('runner command: the box config walk and private HOME', () => {
   const step = steps();
 
@@ -36,11 +39,11 @@ describe('runner command: the box config walk and private HOME', () => {
     }
   }));
 
-  test('the box owns its signing config: <runner home>/.env fills what the shell and CI did not set', step(() => {
-    // The PIN, the cert, signtool, the token and the orgs belong to the MACHINE,
-    // never to a brand's .env, and a value the shell or a CI job carries wins over
-    // the file. An empty delivered value counts as absent (sanitize-signing-env's
-    // rule), and an empty line in the file sets nothing.
+  test('the box owns four settings: <runner home>/.env fills what the shell and CI did not set', step(() => {
+    // The token, the orgs, signtool and the timestamp server belong to the MACHINE,
+    // and a value the shell or a CI job carries wins over the file. An empty
+    // delivered value counts as absent (sanitize-signing-env's rule), and an empty
+    // line in the file sets nothing.
     const jetpack = require('fs-jetpack');
     const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
 
@@ -50,11 +53,12 @@ describe('runner command: the box config walk and private HOME', () => {
     runnerEnv.loadRunnerEnv({ home, env: none });
     assert.deepStrictEqual(none, {});
 
-    // install lays the template down ONCE.
+    // install lays the template down ONCE: a line per setting, commented or not, and none for a signing key.
     assert.strictEqual(runnerEnv.ensureRunnerEnvFile(home, 'runner install'), true);
     assert.strictEqual(runnerEnv.ensureRunnerEnvFile(home, 'runner install'), false);
     const template = jetpack.read(path.join(home, ENV_FILE));
-    for (const key of runnerEnv.RUNNER_ENV_KEYS) assert.ok(template.includes(`${key}=""`), `expected ${JSON.stringify(template)} to include ${JSON.stringify(`${key}=""`)}`);
+    const lines = [...template.matchAll(/^#?\s*([A-Z][A-Z0-9_]*)=""$/gm)].map(([, key]) => key);
+    assert.deepStrictEqual(lines.sort(), ['GH_TOKEN', 'OMEGA_RUNNER_ORGS', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL']);
 
     // The template's empty values set nothing.
     const blank = {};
@@ -63,25 +67,39 @@ describe('runner command: the box config walk and private HOME', () => {
 
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN=ghp_from_the_box',
-      `WIN_EV_TOKEN_PATH=${'a'.repeat(40)}`,
-      'WIN_CSC_KEY_PASSWORD="pin with spaces"',
+      'OMEGA_RUNNER_ORGS="acme, zed"',
       'SIGNTOOL_PATH=',
       '# WIN_TIMESTAMP_URL=http://elsewhere',
     ].join('\n'));
 
-    const env = { WIN_EV_TOKEN_PATH: 'b'.repeat(40), GH_TOKEN: '   ' };
+    // A blank shell value is absent, and a set one wins.
+    const env = { GH_TOKEN: '   ', OMEGA_RUNNER_ORGS: 'solo' };
     runnerEnv.loadRunnerEnv({ home, env });
-    assert.strictEqual(env.GH_TOKEN, 'ghp_from_the_box');          // blank shell value = absent
-    assert.strictEqual(env.WIN_EV_TOKEN_PATH, 'b'.repeat(40));     // shell wins
-    assert.strictEqual(env.WIN_CSC_KEY_PASSWORD, 'pin with spaces');
-    assert.strictEqual('SIGNTOOL_PATH' in env, false);
-    assert.strictEqual('WIN_TIMESTAMP_URL' in env, false);
+    assert.deepStrictEqual(env, { GH_TOKEN: 'ghp_from_the_box', OMEGA_RUNNER_ORGS: 'solo' });
 
     // The report names keys, never values.
     const report = runnerEnv.runnerEnvReport({ env });
     assert.strictEqual(report.find((r) => r.key === 'GH_TOKEN').set, true);
     assert.strictEqual(report.find((r) => r.key === 'SIGNTOOL_PATH').set, false);
     assert.ok(!JSON.stringify(report).includes('ghp_from_the_box'), `expected ${JSON.stringify(JSON.stringify(report))} not to include ${JSON.stringify('ghp_from_the_box')}`);
+  }));
+
+  test('a signing key still in the box .env never reaches a run', step(() => {
+    // GitHub hands a signing job both keys: a line left here could sign with an old certificate.
+    const jetpack = require('fs-jetpack');
+    const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
+
+    const home = mkTmp('omega-runner-home-');
+    jetpack.write(path.join(home, ENV_FILE), [
+      'GH_TOKEN="ghp_from_the_box"',
+      `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`,
+      'WIN_CSC_KEY_PASSWORD="old-pin"',
+      'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
+    ].join('\n'));
+
+    const env = {};
+    runnerEnv.loadRunnerEnv({ home, env });
+    assert.deepStrictEqual(env, { GH_TOKEN: 'ghp_from_the_box', SIGNTOOL_PATH: 'C:/sdk/signtool.exe' });
   }));
 
   test('a job\'s empty value never hides the box\'s own, and the home\'s .env is the only file read', step(() => {
@@ -95,7 +113,7 @@ describe('runner command: the box config walk and private HOME', () => {
     jetpack.write(path.join(brand, 'config', 'omega.json5'), `{ brand: { id: 'acme' } }`);
     jetpack.write(path.join(brand, ENV_FILE), 'GH_TOKEN="ghp_of_the_brand"\n');
     jetpack.write(path.join(home, ENV_FILE), 'SIGNTOOL_PATH="C:/sdk/signtool.exe"\n');
-    jetpack.write(path.join(home, `${ENV_FILE}.production`), 'WIN_CSC_KEY_PASSWORD="from-an-overlay"\n');
+    jetpack.write(path.join(home, `${ENV_FILE}.production`), 'WIN_TIMESTAMP_URL="http://from-an-overlay"\n');
 
     for (const delivered of ['', '   ']) {
       const env = { SIGNTOOL_PATH: delivered, OMEGA_ENVIRONMENT: 'production' };
@@ -104,9 +122,9 @@ describe('runner command: the box config walk and private HOME', () => {
     }
 
     // A key the box does not hold either is absent, never blank.
-    const unset = { WIN_CSC_KEY_PASSWORD: '' };
+    const unset = { WIN_TIMESTAMP_URL: '' };
     runnerEnv.loadRunnerEnv({ home, env: unset });
-    assert.strictEqual('WIN_CSC_KEY_PASSWORD' in unset, false);
+    assert.strictEqual('WIN_TIMESTAMP_URL' in unset, false);
   }));
 
   test('a missing required key is asked for in a terminal, saved to the box .env, and refused without one', step(async () => {
@@ -124,39 +142,42 @@ describe('runner command: the box config walk and private HOME', () => {
       await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: false, prompt: {}, command: 'runner start' });
     } catch (e) { threw = e; }
     assert.notStrictEqual(threw, undefined);
-    assert.ok(threw.message.includes('GH_TOKEN, WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('GH_TOKEN, WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH')}`);
+    assert.match(threw.message, /GH_TOKEN, SIGNTOOL_PATH/);
+    assert.doesNotMatch(threw.message, SIGNING_KEYS);
     assert.ok(threw.message.includes(path.join(home, ENV_FILE)), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(path.join(home, ENV_FILE))}`);
     assert.ok(threw.message.includes('no terminal'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('no terminal')}`);
     assert.strictEqual(jetpack.exists(path.join(home, ENV_FILE)), 'file');   // the template was laid down anyway
 
-    // Only the signing scope: GH_TOKEN is not that caller's business.
+    // Only the signing scope: GH_TOKEN is not that caller's business, and the
+    // signing keys are the shell's.
     threw = undefined;
     try {
-      await runnerEnv.ensureRunnerConfig({ home, env: { WIN_EV_TOKEN_PATH: 'f'.repeat(40) }, scopes: ['signing'], interactive: false, prompt: {}, command: 'sign-windows' });
+      await runnerEnv.ensureRunnerConfig({ home, env: {}, scopes: ['signing'], interactive: false, prompt: {}, command: 'sign-windows' });
     } catch (e) { threw = e; }
-    assert.ok(threw.message.includes('WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH are not set'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH are not set')}`);
+    assert.match(threw.message, /SIGNTOOL_PATH/);
+    assert.doesNotMatch(threw.message, SIGNING_KEYS);
     assert.ok(!threw.message.includes('GH_TOKEN'), `expected ${JSON.stringify(threw.message)} not to include ${JSON.stringify('GH_TOKEN')}`);
 
     // Interactive: each missing required key is asked once, secrets through
     // the masked prompt, and the answers land in the file AND the env.
+    const prose = (text) => text.split('\n').filter((line) => line.startsWith('#') && !/^#\s*[A-Z][A-Z0-9_]*=/.test(line));
+    const template = jetpack.read(path.join(home, ENV_FILE));
     const asked = [];
     const fakePrompt = {
-      input:    async ({ message, default: suggestion }) => { asked.push(['input', message, suggestion]); return message.startsWith('SIGNTOOL_PATH') ? (suggestion || 'C:/sdk/signtool.exe') : 'a'.repeat(40); },
-      password: async ({ message }) => { asked.push(['password', message]); return message.startsWith('GH_TOKEN') ? 'ghp_answered' : '1234'; },
+      input:    async ({ message }) => { asked.push(['input', message]); return 'C:/sdk/signtool.exe'; },
+      password: async ({ message }) => { asked.push(['password', message]); return 'ghp_answered'; },
     };
     const env = { OMEGA_RUNNER_ORGS: 'acme' };
     const result = await runnerEnv.ensureRunnerConfig({ home, env, interactive: true, prompt: fakePrompt, command: 'runner start' });
-    assert.deepStrictEqual(result.asked, ['GH_TOKEN', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SIGNTOOL_PATH']);
-    assert.deepStrictEqual(asked.map((a) => a[0]), ['password', 'input', 'password', 'input']);
-    assert.strictEqual(asked.some((a) => a[1].startsWith('OMEGA_RUNNER_ORGS') || a[1].startsWith('WIN_TIMESTAMP_URL')), false);
+    assert.deepStrictEqual(result.asked, ['GH_TOKEN', 'SIGNTOOL_PATH']);
+    assert.deepStrictEqual(asked.map((a) => a[0]), ['password', 'input']);
     assert.strictEqual(env.GH_TOKEN, 'ghp_answered');
-    assert.strictEqual(env.WIN_CSC_KEY_PASSWORD, '1234');
+    assert.strictEqual(env.SIGNTOOL_PATH, 'C:/sdk/signtool.exe');
 
     const written = jetpack.read(path.join(home, ENV_FILE));
     assert.ok(written.includes('GH_TOKEN="ghp_answered"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('GH_TOKEN="ghp_answered"')}`);               // every value double-quoted
-    assert.ok(written.includes('WIN_CSC_KEY_PASSWORD="1234"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="1234"')}`);
-    assert.ok(written.includes(`WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`), `expected ${JSON.stringify(written)} to include ${JSON.stringify(`WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`)}`);
-    assert.ok(written.includes('# The token PIN'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('# The token PIN')}`);                       // comments survive
+    assert.ok(written.includes('SIGNTOOL_PATH="C:/sdk/signtool.exe"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('SIGNTOOL_PATH="C:/sdk/signtool.exe"')}`);
+    assert.deepStrictEqual(prose(written), prose(template));                   // comments survive
     assert.ok(written.includes('# WIN_TIMESTAMP_URL='), `expected ${JSON.stringify(written)} to include ${JSON.stringify('# WIN_TIMESTAMP_URL=')}`);                  // optional stays commented
     assert.strictEqual((written.match(/^GH_TOKEN=/gm) || []).length, 1);       // replaced in place, not appended
 
@@ -165,36 +186,38 @@ describe('runner command: the box config walk and private HOME', () => {
     assert.deepStrictEqual(again.asked, []);
 
     // An empty answer to a required key is still a refusal.
-    jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN=x\nWIN_EV_TOKEN_PATH=\nWIN_CSC_KEY_PASSWORD=\nSIGNTOOL_PATH=s\n');
+    jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN=x\nSIGNTOOL_PATH=\n');
     threw = undefined;
     try {
       await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: true, prompt: { input: async () => '  ', password: async () => '' }, command: 'runner start' });
     } catch (e) { threw = e; }
-    assert.ok(threw.message.includes('WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD are not set'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD are not set')}`);
+    assert.match(threw.message, /SIGNTOOL_PATH/);
     assert.ok(!threw.message.includes('no terminal'), `expected ${JSON.stringify(threw.message)} not to include ${JSON.stringify('no terminal')}`);
 
-    // Every value is written double-quoted, so a PIN with spaces or a `#`
-    // reads back whole and the file obeys the one .env quoting rule.
-    runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p in spaces #1', NEW_KEY: 'appended' }, 'runner config');
+    // Every value is written double-quoted, so a path with spaces or a `#`
+    // reads back whole and the file obeys the one .env quoting rule. A key the
+    // file has no line for is appended.
+    const spaced = 'C:/Windows Kits #1/signtool.exe';
+    runnerEnv.writeRunnerEnvValues(home, { SIGNTOOL_PATH: spaced, WIN_TIMESTAMP_URL: 'http://appended' }, 'runner config');
     const quoted = jetpack.read(path.join(home, ENV_FILE));
-    assert.ok(quoted.includes('WIN_CSC_KEY_PASSWORD="p in spaces #1"'), `expected ${JSON.stringify(quoted)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="p in spaces #1"')}`);
-    assert.ok(quoted.includes('NEW_KEY="appended"'), `expected ${JSON.stringify(quoted)} to include ${JSON.stringify('NEW_KEY="appended"')}`);
+    assert.ok(quoted.includes(`SIGNTOOL_PATH="${spaced}"`), `expected ${JSON.stringify(quoted)} to include ${JSON.stringify(`SIGNTOOL_PATH="${spaced}"`)}`);
+    assert.ok(quoted.includes('WIN_TIMESTAMP_URL="http://appended"'), `expected ${JSON.stringify(quoted)} to include ${JSON.stringify('WIN_TIMESTAMP_URL="http://appended"')}`);
     const back = {};
     runnerEnv.loadRunnerEnv({ home, env: back });
-    assert.strictEqual(back.WIN_CSC_KEY_PASSWORD, 'p in spaces #1');
-    assert.strictEqual(back.NEW_KEY, 'appended');
+    assert.strictEqual(back.SIGNTOOL_PATH, spaced);
+    assert.strictEqual(back.WIN_TIMESTAMP_URL, 'http://appended');
 
     // A `"` is written raw and reads back whole. A quote followed by # would
     // not, so it is refused naming the key, never the value, file untouched.
-    runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p in "quotes"' }, 'runner config');
-    delete back.WIN_CSC_KEY_PASSWORD;
+    runnerEnv.writeRunnerEnvValues(home, { SIGNTOOL_PATH: 'C:/the "kit"' }, 'runner config');
+    delete back.SIGNTOOL_PATH;
     runnerEnv.loadRunnerEnv({ home, env: back });
-    assert.strictEqual(back.WIN_CSC_KEY_PASSWORD, 'p in "quotes"');
+    assert.strictEqual(back.SIGNTOOL_PATH, 'C:/the "kit"');
     let refused;
-    try { runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p "x" #tail' }, 'runner config'); } catch (e) { refused = e; }
-    assert.ok(refused.message.includes('WIN_CSC_KEY_PASSWORD'), `expected ${JSON.stringify(refused.message)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD')}`);
+    try { runnerEnv.writeRunnerEnvValues(home, { SIGNTOOL_PATH: 'C:/"x" #tail' }, 'runner config'); } catch (e) { refused = e; }
+    assert.ok(refused.message.includes('SIGNTOOL_PATH'), `expected ${JSON.stringify(refused.message)} to include ${JSON.stringify('SIGNTOOL_PATH')}`);
     assert.ok(!refused.message.includes('#tail'), `expected ${JSON.stringify(refused.message)} not to include ${JSON.stringify('#tail')}`);
-    assert.ok(jetpack.read(path.join(home, ENV_FILE)).includes('WIN_CSC_KEY_PASSWORD="p in "quotes""'), `expected ${JSON.stringify(jetpack.read(path.join(home, ENV_FILE)))} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="p in "quotes""')}`);
+    assert.ok(jetpack.read(path.join(home, ENV_FILE)).includes('SIGNTOOL_PATH="C:/the "kit""'), `expected ${JSON.stringify(jetpack.read(path.join(home, ENV_FILE)))} to include ${JSON.stringify('SIGNTOOL_PATH="C:/the "kit""')}`);
   }));
 
   test('install and config are ONE walk: every key is asked with the current value as its default', step(async () => {
@@ -208,8 +231,6 @@ describe('runner command: the box config walk and private HOME', () => {
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN="ghp_saved"',
       'OMEGA_RUNNER_ORGS="acme"',
-      `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`,
-      'WIN_CSC_KEY_PASSWORD="old-pin"',
       'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
       'WIN_TIMESTAMP_URL=""',
     ].join('\n'));
@@ -228,11 +249,8 @@ describe('runner command: the box config walk and private HOME', () => {
     });
 
     // Every schema key of both scopes, in schema order, required or not.
-    assert.deepStrictEqual(asked.map((a) => a[0]), [
-      'GH_TOKEN', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL', 'OMEGA_RUNNER_ORGS',
-    ]);
+    assert.deepStrictEqual(asked.map((a) => a[0]), ['GH_TOKEN', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL', 'OMEGA_RUNNER_ORGS']);
     // The file's value is the default; a secret never echoes, it says so instead.
-    assert.strictEqual(asked.find((a) => a[0] === 'WIN_EV_TOKEN_PATH')[1], 'a'.repeat(40));
     assert.strictEqual(asked.find((a) => a[0] === 'SIGNTOOL_PATH')[1], 'C:/sdk/signtool.exe');
     assert.ok(asked.find((a) => a[0] === 'GH_TOKEN')[2].includes('Enter keeps the current value'), `expected ${JSON.stringify(asked.find((a) => a[0] === 'GH_TOKEN')[2])} to include ${JSON.stringify('Enter keeps the current value')}`);
     assert.ok(!asked.find((a) => a[0] === 'GH_TOKEN')[2].includes('ghp_saved'), `expected ${JSON.stringify(asked.find((a) => a[0] === 'GH_TOKEN')[2])} not to include ${JSON.stringify('ghp_saved')}`);
@@ -240,7 +258,7 @@ describe('runner command: the box config walk and private HOME', () => {
     // Enter everywhere: every key is still ANSWERED (and so rewritten
     // quoted), and the walk's answers: the box's own values: are what
     // the rest of the command sees.
-    assert.deepStrictEqual(result.answers.sort(), ['GH_TOKEN', 'SIGNTOOL_PATH', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH']);
+    assert.deepStrictEqual(result.answers.sort(), ['GH_TOKEN', 'SIGNTOOL_PATH']);
     assert.strictEqual(env.GH_TOKEN, 'ghp_saved');
     assert.strictEqual(env.OMEGA_RUNNER_ORGS, 'acme');
     assert.ok(jetpack.read(path.join(home, ENV_FILE)).includes('GH_TOKEN="ghp_saved"'), `expected ${JSON.stringify(jetpack.read(path.join(home, ENV_FILE)))} to include ${JSON.stringify('GH_TOKEN="ghp_saved"')}`);
@@ -256,13 +274,12 @@ describe('runner command: the box config walk and private HOME', () => {
     const home = mkTmp('omega-runner-home-');
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN=""',
-      `WIN_EV_TOKEN_PATH=""`,
-      'WIN_CSC_KEY_PASSWORD="1234"',
-      'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
+      'SIGNTOOL_PATH=""',
+      'WIN_TIMESTAMP_URL="http://ts.example"',
     ].join('\n'));
 
     const asked = [];
-    const env = { GH_TOKEN: 'ghp_from_the_shell', WIN_EV_TOKEN_PATH: 'e'.repeat(40) };
+    const env = { GH_TOKEN: 'ghp_from_the_shell', SIGNTOOL_PATH: 'C:/shell/signtool.exe' };
     const result = await runnerEnv.reconfigureRunnerEnv({
       home, env, interactive: true,
       prompt: {
@@ -274,15 +291,15 @@ describe('runner command: the box config walk and private HOME', () => {
     });
 
     // Offered as the default (secret: said, never echoed), and saved.
-    assert.strictEqual(asked.find((a) => a[0].startsWith('WIN_EV_TOKEN_PATH'))[1], 'e'.repeat(40));
+    assert.strictEqual(asked.find((a) => a[0].startsWith('SIGNTOOL_PATH'))[1], 'C:/shell/signtool.exe');
     assert.ok(asked.find((a) => a[0].startsWith('GH_TOKEN'))[0].includes('Enter keeps the current value'), `expected ${JSON.stringify(asked.find((a) => a[0].startsWith('GH_TOKEN'))[0])} to include ${JSON.stringify('Enter keeps the current value')}`);
     assert.ok(!asked.find((a) => a[0].startsWith('GH_TOKEN'))[0].includes('ghp_from_the_shell'), `expected ${JSON.stringify(asked.find((a) => a[0].startsWith('GH_TOKEN'))[0])} not to include ${JSON.stringify('ghp_from_the_shell')}`);
 
-    assert.deepStrictEqual(result.answers.sort(), ['GH_TOKEN', 'OMEGA_RUNNER_ORGS', 'SIGNTOOL_PATH', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH']);
+    assert.deepStrictEqual(result.answers.sort(), ['GH_TOKEN', 'OMEGA_RUNNER_ORGS', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL']);
     const written = jetpack.read(path.join(home, ENV_FILE));
     assert.ok(written.includes('GH_TOKEN="ghp_from_the_shell"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('GH_TOKEN="ghp_from_the_shell"')}`);
-    assert.ok(written.includes(`WIN_EV_TOKEN_PATH="${'e'.repeat(40)}"`), `expected ${JSON.stringify(written)} to include ${JSON.stringify(`WIN_EV_TOKEN_PATH="${'e'.repeat(40)}"`)}`);
-    assert.ok(written.includes('WIN_CSC_KEY_PASSWORD="1234"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="1234"')}`);       // kept: rewritten with the same value, quoted
+    assert.ok(written.includes('SIGNTOOL_PATH="C:/shell/signtool.exe"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('SIGNTOOL_PATH="C:/shell/signtool.exe"')}`);
+    assert.ok(written.includes('WIN_TIMESTAMP_URL="http://ts.example"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_TIMESTAMP_URL="http://ts.example"')}`);       // kept: rewritten with the same value, quoted
     assert.strictEqual((written.match(/^GH_TOKEN=/gm) || []).length, 1);
   }));
 
@@ -290,50 +307,43 @@ describe('runner command: the box config walk and private HOME', () => {
     // Every value the walk ends with is written, the kept ones too, and the
     // writer serializes `KEY="value"`: one walk brings a file of bare
     // `KEY=value` lines up to the quoting rule without changing a value.
-    const fs = require('fs');
     const jetpack = require('fs-jetpack');
     const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
 
-    const home = fs.mkdtempSync(path.join(SCRATCH_HOME, 'quoted-'));
-    try {
-      jetpack.write(path.join(home, ENV_FILE), [
-        'GH_TOKEN=abc',                                  // written by the pre-quoting code
-        'OMEGA_RUNNER_ORGS="acme"',
-        `WIN_EV_TOKEN_PATH=${'a'.repeat(40)}`,
-        'WIN_CSC_KEY_PASSWORD="old pin"',                // already quoted, spaces and all
-        'SIGNTOOL_PATH=C:/sdk/signtool.exe',
-        'WIN_TIMESTAMP_URL=http://timestamp.sectigo.com',
-      ].join('\n'));
+    const home = mkTmp('omega-runner-home-');
+    jetpack.write(path.join(home, ENV_FILE), [
+      'GH_TOKEN=abc',                                       // written by the pre-quoting code
+      'OMEGA_RUNNER_ORGS="acme"',
+      'SIGNTOOL_PATH="C:/Windows Kits/signtool.exe"',       // already quoted, spaces and all
+      'WIN_TIMESTAMP_URL=http://timestamp.sectigo.com',
+    ].join('\n'));
 
-      // Enter on everything, the same fake prompts the walk cases above use.
-      await runnerEnv.reconfigureRunnerEnv({
-        home, env: {}, interactive: true,
-        prompt: {
-          input:    async ({ default: current }) => current || '',
-          password: async () => '',
-          checkbox: async () => ['acme'],
-        },
-        discoverOrgs: async () => ['acme'], command: 'runner config',
-      });
+    // Enter on everything, the same fake prompts the walk cases above use.
+    await runnerEnv.reconfigureRunnerEnv({
+      home, env: {}, interactive: true,
+      prompt: {
+        input:    async ({ default: current }) => current || '',
+        password: async () => '',
+        checkbox: async () => ['acme'],
+      },
+      discoverOrgs: async () => ['acme'], command: 'runner config',
+    });
 
-      // Every KEY= line in the file is now KEY="…", commented ones included.
-      const written = jetpack.read(path.join(home, ENV_FILE));
-      const bare = written.split('\n').filter((line) => /^\s*[A-Z][A-Z0-9_]*\s*=/.test(line) && !/^[A-Z][A-Z0-9_]*="[^"]*"$/.test(line));
-      assert.deepStrictEqual(bare, []);
+    // Every KEY= line in the file is now KEY="…", commented ones included.
+    const written = jetpack.read(path.join(home, ENV_FILE));
+    const bare = written.split('\n').filter((line) => /^\s*[A-Z][A-Z0-9_]*\s*=/.test(line) && !/^[A-Z][A-Z0-9_]*="[^"]*"$/.test(line));
+    assert.deepStrictEqual(bare, []);
 
-      // …and not one value moved.
-      const back = {};
-      runnerEnv.loadRunnerEnv({ home, env: back });
-      assert.strictEqual(back.GH_TOKEN, 'abc');
-      assert.strictEqual(back.OMEGA_RUNNER_ORGS, 'acme');
-      assert.strictEqual(back.WIN_EV_TOKEN_PATH, 'a'.repeat(40));
-      assert.strictEqual(back.WIN_CSC_KEY_PASSWORD, 'old pin');
-      assert.strictEqual(back.SIGNTOOL_PATH, 'C:/sdk/signtool.exe');
-      assert.strictEqual(back.WIN_TIMESTAMP_URL, 'http://timestamp.sectigo.com');
-      assert.strictEqual((written.match(/^GH_TOKEN=/gm) || []).length, 1);
-    } finally {
-      jetpack.remove(home);
-    }
+    // …and not one value moved.
+    const back = {};
+    runnerEnv.loadRunnerEnv({ home, env: back });
+    assert.deepStrictEqual(back, {
+      GH_TOKEN: 'abc',
+      OMEGA_RUNNER_ORGS: 'acme',
+      SIGNTOOL_PATH: 'C:/Windows Kits/signtool.exe',
+      WIN_TIMESTAMP_URL: 'http://timestamp.sectigo.com',
+    });
+    assert.strictEqual((written.match(/^GH_TOKEN=/gm) || []).length, 1);
   }));
 
   test('the orgs checkbox lists orgs alphabetically and ticks the saved list, else this install\u2019s registered orgs, else nothing', step(async () => {
@@ -346,8 +356,6 @@ describe('runner command: the box config walk and private HOME', () => {
 
     const filled = (orgs) => [
       'GH_TOKEN="ghp_from_the_box"',
-      `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`,
-      'WIN_CSC_KEY_PASSWORD="1234"',
       'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
       `OMEGA_RUNNER_ORGS="${orgs}"`,
     ].join('\n');
@@ -390,8 +398,6 @@ describe('runner command: the box config walk and private HOME', () => {
     const home = mkTmp('omega-runner-home-');
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN="ghp_from_the_box"',
-      `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`,
-      'WIN_CSC_KEY_PASSWORD="1234"',
       'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
     ].join('\n'));
 
@@ -435,8 +441,6 @@ describe('runner command: the box config walk and private HOME', () => {
     const home = mkTmp('omega-runner-home-');
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN="ghp_from_the_box"',
-      `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`,
-      'WIN_CSC_KEY_PASSWORD="1234"',
       'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
     ].join('\n'));
 
@@ -469,7 +473,8 @@ describe('runner command: the box config walk and private HOME', () => {
       await runnerEnv.reconfigureRunnerEnv({ home, env: {}, interactive: false, prompt: {}, command: 'runner install' });
     } catch (e) { threw = e; }
     assert.notStrictEqual(threw, undefined);
-    assert.ok(threw.message.includes('WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH')}`);
+    assert.match(threw.message, /SIGNTOOL_PATH/);
+    assert.doesNotMatch(threw.message, SIGNING_KEYS);
     assert.ok(threw.message.includes(path.join(home, ENV_FILE)), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(path.join(home, ENV_FILE))}`);
     assert.ok(threw.message.includes('no terminal'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('no terminal')}`);
 
@@ -493,8 +498,6 @@ describe('runner command: the box config walk and private HOME', () => {
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN=ghp_old',
       'OMEGA_RUNNER_ORGS=acme',
-      `WIN_EV_TOKEN_PATH=${'a'.repeat(40)}`,
-      'WIN_CSC_KEY_PASSWORD=old-pin',
       'SIGNTOOL_PATH=C:/sdk/signtool.exe',
       'WIN_TIMESTAMP_URL=',
     ].join('\n'));
@@ -506,7 +509,7 @@ describe('runner command: the box config walk and private HOME', () => {
     let choices;
     const prompt = {
       input:    async ({ message, default: current }) => { asked.push(['input', message, current]); return message.startsWith('WIN_TIMESTAMP_URL') ? 'http://ts.example' : (current || ''); },
-      password: async ({ message }) => { asked.push(['password', message]); return message.startsWith('GH_TOKEN') ? 'ghp_new' : ''; },
+      password: async ({ message }) => { asked.push(['password', message]); return ''; },
       checkbox: async (opts) => { asked.push(['checkbox', opts.message]); choices = opts.choices; return ['acme', 'zed']; },
     };
 
@@ -517,16 +520,13 @@ describe('runner command: the box config walk and private HOME', () => {
     });
 
     // Every key of both scopes, in file order: the orgs checkbox IS the orgs question.
-    assert.deepStrictEqual(asked.map((a) => a[1].split(' ')[0]), [
-      'GH_TOKEN', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL', 'OMEGA_RUNNER_ORGS',
-    ]);
-    assert.strictEqual(asked.find((a) => a[1].startsWith('WIN_EV_TOKEN_PATH'))[2], 'a'.repeat(40));   // current value is the default
-    assert.ok(asked.find((a) => a[1].startsWith('WIN_CSC_KEY_PASSWORD'))[1].includes('Enter keeps the current value'), `expected ${JSON.stringify(asked.find((a) => a[1].startsWith('WIN_CSC_KEY_PASSWORD'))[1])} to include ${JSON.stringify('Enter keeps the current value')}`);
+    assert.deepStrictEqual(asked.map((a) => a[1].split(' ')[0]), ['GH_TOKEN', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL', 'OMEGA_RUNNER_ORGS']);
+    assert.strictEqual(asked.find((a) => a[1].startsWith('SIGNTOOL_PATH'))[2], 'C:/sdk/signtool.exe');   // current value is the default
+    assert.ok(asked.find((a) => a[1].startsWith('GH_TOKEN'))[1].includes('Enter keeps the current value'), `expected ${JSON.stringify(asked.find((a) => a[1].startsWith('GH_TOKEN'))[1])} to include ${JSON.stringify('Enter keeps the current value')}`);
 
     const written = jetpack.read(path.join(home, ENV_FILE));
-    assert.ok(written.includes('GH_TOKEN="ghp_new"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('GH_TOKEN="ghp_new"')}`);                 // changed
-    assert.ok(written.includes('WIN_CSC_KEY_PASSWORD="old-pin"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="old-pin"')}`);     // empty answer keeps the secret, rewritten in place quoted
-    assert.ok(written.includes('WIN_TIMESTAMP_URL="http://ts.example"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_TIMESTAMP_URL="http://ts.example"')}`);
+    assert.ok(written.includes('GH_TOKEN="ghp_old"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('GH_TOKEN="ghp_old"')}`);                 // empty answer keeps the secret, rewritten in place quoted
+    assert.ok(written.includes('WIN_TIMESTAMP_URL="http://ts.example"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_TIMESTAMP_URL="http://ts.example"')}`);     // changed
     assert.ok(written.includes('OMEGA_RUNNER_ORGS="acme,zed"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('OMEGA_RUNNER_ORGS="acme,zed"')}`);
     assert.strictEqual((written.match(/^GH_TOKEN=/gm) || []).length, 1);
 
@@ -556,17 +556,15 @@ describe('runner command: the box config walk and private HOME', () => {
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN=ghp_old',
       'OMEGA_RUNNER_ORGS=acme,ghost',
-      `WIN_EV_TOKEN_PATH=${'a'.repeat(40)}`,
-      'WIN_CSC_KEY_PASSWORD=old-pin',
       'SIGNTOOL_PATH=C:/sdk/signtool.exe',
-      'WIN_TIMESTAMP_URL=',
+      'WIN_TIMESTAMP_URL=http://ts.example',
     ].join('\n'));
 
     const logged = [];
     const logger = { log: (m) => logged.push(['log', String(m)]), warn: (m) => logged.push(['warn', String(m)]), error: (m) => logged.push(['error', String(m)]) };
     const prompt = {
-      input:    async ({ message, default: current }) => (message.startsWith('WIN_EV_TOKEN_PATH') ? 'b'.repeat(40) : (current || '')),
-      password: async ({ message }) => (message.startsWith('GH_TOKEN') ? 'ghp_new' : ''),
+      input:    async ({ message, default: current }) => (message.startsWith('SIGNTOOL_PATH') ? 'C:/new/signtool.exe' : (current || '')),
+      password: async () => 'ghp_new',
       checkbox: async () => { throw new Error('the operator hit Ctrl-C'); },
     };
 
@@ -583,8 +581,8 @@ describe('runner command: the box config walk and private HOME', () => {
     // Everything answered before the refusal survived it.
     const written = jetpack.read(path.join(home, ENV_FILE));
     assert.ok(written.includes('GH_TOKEN="ghp_new"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('GH_TOKEN="ghp_new"')}`);
-    assert.ok(written.includes(`WIN_EV_TOKEN_PATH="${'b'.repeat(40)}"`), `expected ${JSON.stringify(written)} to include ${JSON.stringify(`WIN_EV_TOKEN_PATH="${'b'.repeat(40)}"`)}`);
-    assert.ok(written.includes('WIN_CSC_KEY_PASSWORD="old-pin"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="old-pin"')}`);   // Enter kept it, rewritten in place quoted
+    assert.ok(written.includes('SIGNTOOL_PATH="C:/new/signtool.exe"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('SIGNTOOL_PATH="C:/new/signtool.exe"')}`);
+    assert.ok(written.includes('WIN_TIMESTAMP_URL="http://ts.example"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_TIMESTAMP_URL="http://ts.example"')}`);   // Enter kept it, rewritten in place quoted
     assert.ok(written.includes('OMEGA_RUNNER_ORGS=acme,ghost'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('OMEGA_RUNNER_ORGS=acme,ghost')}`);     // the question never finished
 
     // The saved list names an org the token cannot admin: said once, before the checkbox.

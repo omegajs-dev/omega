@@ -15,11 +15,15 @@ const { translateCached, isCachedOnly } = require('./cached.js');
 
 const translationOn = onUnlessOff('translation.enabled');
 
+// What a run says when the settings answer `enabled: false`
+const TRANSLATION_OFF = 'Translation is off: set translation.languages in config/omega.json5, and turn off neither the section nor its engine (translation.providers).';
+
 /**
  * Read + validate the `translation` section of a resolved config.
  * @param {object} config - resolved omega.json5 config
- * @returns {{ enabled: boolean, default: string, languages: string[], provider: string, model: string|null }}
- *   enabled is false when the section is off or lists no languages
+ * @returns {{ enabled: boolean, default: string, languages: string[], provider: string|null, model: string|null }}
+ *   enabled is false when the section is off, lists no languages, or turns every
+ *   provider off, which leaves provider null
  */
 function resolveTranslationSettings(config) {
   const section = config?.translation || {};
@@ -27,13 +31,15 @@ function resolveTranslationSettings(config) {
 
   assertKnownLanguages(languages);
 
+  // The engine is a KEY under translation.providers, and claude, which needs no API key,
+  // is the default
+  const provider = chosenProvider(section.providers, 'claude');
+
   return {
-    enabled: translationOn(config) && languages.length > 0,
+    enabled: translationOn(config) && languages.length > 0 && provider !== null,
     default: section.default || 'en',
     languages,
-    // The engine is a KEY under translation.providers; no block at all
-    // means claude, the no-API-key default.
-    provider: chosenProvider(section.providers) || 'claude',
+    provider,
     model: section.model || null,
   };
 }
@@ -50,5 +56,5 @@ module.exports = {
   // the one cached call
   translateCached, isCachedOnly,
   // config
-  resolveTranslationSettings,
+  resolveTranslationSettings, TRANSLATION_OFF,
 };

@@ -211,7 +211,7 @@ describe('env-order', () => {
     const envPath = path.join(root, '.env');
     fs.writeFileSync(envPath, `${renderEnvTemplate()}MINE="keep-me"\n`);
 
-    writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'minted-fake');
+    writeEnvValue({ brandRoot: root }, 'OMEGA_WEBHOOK_KEY', 'minted-fake');
     const env = fs.readFileSync(envPath, 'utf8');
     const [defaults, custom] = sections(env);
     assert.match(defaults, /^OMEGA_WEBHOOK_KEY="minted-fake"$/m);
@@ -219,13 +219,13 @@ describe('env-order', () => {
     assert.strictEqual(custom, 'MINE="keep-me"\n');
 
     // A second write replaces the value in place
-    writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'rotated-fake');
+    writeEnvValue({ brandRoot: root }, 'OMEGA_WEBHOOK_KEY', 'rotated-fake');
     assert.strictEqual(fs.readFileSync(envPath, 'utf8'), env.replace('minted-fake', 'rotated-fake'));
   });
 
   test('env-order: writeEnvValue marks a fresh file and puts an unknown key under Custom', () => {
     const root = mkTmp('omega-env-order-');
-    writeEnvValue(root, 'FIXTURE_SECRET', 'fresh-fake');
+    writeEnvValue({ brandRoot: root }, 'FIXTURE_SECRET', 'fresh-fake');
     const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
     assert.strictEqual(env.split('\n')[0], DEFAULT_MARKER);
     assert.strictEqual(sections(env)[1], 'FIXTURE_SECRET="fresh-fake"\n');

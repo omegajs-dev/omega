@@ -10,7 +10,12 @@
  * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the .env; tokens cache to
  * .omega/auth/google-tokens.json, the brand's own file or its company's.
  */
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
+
 const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
+
+// The code of an error a long-running operation itself reported, told from a look that failed
+const OPERATION_FAILED = 'OPERATION_FAILED';
 
 const FIREBASE_API_BASE = 'https://firebase.googleapis.com/v1beta1';
 const SERVICE_USAGE_API_BASE = 'https://serviceusage.googleapis.com/v1';
@@ -56,14 +61,14 @@ class FirebaseAPI {
    */
   async waitForOperation(operationName, apiBase, options = {}) {
     const maxAttempts = options.maxAttempts || 30;
-    const delayMs = options.delayMs || 2000;
+    const delayMs = options.delayMs ?? 2000;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const operation = await this.request(`${apiBase}/${operationName}`);
 
       if (operation.done) {
         if (operation.error) {
-          throw new Error(`Operation failed: ${operation.error.message}`);
+          throw errorWithCode(`Operation failed: ${operation.error.message}`, OPERATION_FAILED);
         }
         return operation.response;
       }
@@ -216,6 +221,55 @@ class FirebaseAPI {
     this._projectNumbers = this._projectNumbers || {};
     this._projectNumbers[projectId] = response.projectNumber;
     return response.projectNumber;
+  }
+
+  /**
+   * The organization a project sits in, straight or through folders. Unlike its
+   * neighbours a refused read throws: "could not read" is no "in none".
+   *
+   * @param {string} projectId
+   * @returns {Promise<string|null>} The organization's id, null for a project in none
+   * @throws {Error} Google's own, for an answer with a folder and no organization, or for an empty one
+   */
+  async getProjectOrganization(projectId) {
+    const { ancestor } = await this.request(`${RESOURCE_MANAGER_V1}/projects/${projectId}:getAncestry`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    // Google always lists the project itself first, so an answer without it says nothing
+    if (!ancestor?.length) throw new Error('Google\'s answer names neither the project nor what it sits in');
+    const idOf = (type) => ancestor.find(({ resourceId }) => resourceId.type === type)?.resourceId.id;
+
+    const organizationId = idOf('organization');
+    if (!organizationId && idOf('folder')) {
+      throw new Error(`Google names folder ${idOf('folder')} above it and no organization`);
+    }
+
+    return organizationId || null;
+  }
+
+  /**
+   * Move a project into an organization. Only Google's support can undo it, so the
+   * caller has a person's yes.
+   *
+   * @param {string} projectId
+   * @param {string} organizationId
+   * @returns {Promise<object>} waitForOperation's answer: `{ pending: true }` while Google still moves it,
+   *   and after a look at the running move that failed, which says nothing of the move
+   * @throws {Error} Google's own, for a move it refused
+   */
+  async moveProject(projectId, organizationId) {
+    const response = await this.request(`${RESOURCE_MANAGER_V3}/projects/${projectId}:move`, {
+      method: 'POST',
+      body: JSON.stringify({ destinationParent: `organizations/${organizationId}` }),
+    });
+
+    try {
+      return await this.waitForOperation(response.name, RESOURCE_MANAGER_V3, { pendingOk: true });
+    } catch (error) {
+      if (error.code === OPERATION_FAILED) throw error;
+      return { pending: true, operationName: response.name };
+    }
   }
 
   async getIamPolicy(projectId) {

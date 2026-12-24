@@ -1,20 +1,20 @@
 /**
  * Canonical schema for config/omega.json5: pure data, no logic. An entry:
- *   { path, type, itemType, required, min, max, match, enum, itemEnum, default, materialize, open, description }
+ *   { path, type, itemType, required, answerLevel, min, max, match, enum, itemEnum, default, open, description }
  * `itemType` is the type of every item of an ARRAY, `itemEnum` its allowed members, `type`
- * may be a union ('string|boolean'), and `description` is what a brand reads as the comment
- * in its own file.
+ * may be a union ('string|boolean'), `answerLevel: 'company'` has the manager save the
+ * owner's answer for every brand of a company, and `description` says what the key does.
  *
  * Rules run against the RESOLVED config, so targets.desktop.platforms validates as
  * `platforms`. Never give a `default:` to a section whose PRESENCE switches a service on
  * (monitoring.providers.sentry, advertising, repo): it would turn it on for every brand.
- * The rules: docs/shared/config.md § Defaults & self-healing and § Validation.
+ * The rules: docs/shared/config.md § Defaults and § Validation.
  */
 
 // Rule sets kept in their own files, one concern each.
 const { MANAGER_RULES } = require('./schema-manager.js');
 const { CLIENT_SECTIONS, CLIENT_RULES } = require('./schema-client.js');
-const { CLOUD_CONFIG_RULES } = require('./schema-cloud.js');
+const { CLOUD_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
 const { EDGE_RULES } = require('./schema-edge.js');
 const { LISTING_RULES } = require('./schema-listings.js');
@@ -186,6 +186,7 @@ const SHARED_SCHEMA = [
     path:        'brand.address',
     type:        'object',
     required:    false,
+    answerLevel: 'company',
     description: 'Postal address (line1, line2, city, region, postalCode, country). Legal pages + email footers.',
   },
   {
@@ -210,79 +211,15 @@ const SHARED_SCHEMA = [
     description: "Platform → handle ({ twitter: 'somiibo' }). The handle derives the profile URL every surface reads (JSON-LD sameAs, the footer row, omega_social), and @omega.js/web emits a redirect shortlink page at /<platform> for each entry. An entry that redirects somewhere OTHER than its profile URL takes the object form { handle, redirect }: the redirect target wins for the shortlink, the handle still names the profile.",
   },
 
-  // ── cloud (role: app/cloud platform; provider-discriminated) ─────────────
-  {
-    path:        'cloud.provider',
-    type:        'string',
-    required:    false,
-    enum:        ['firebase'],
-    description: "App/cloud platform provider. Only 'firebase' today; the discriminator exists so a second provider slots in without a key rename.",
-  },
-  {
-    path:        'cloud.enabled',
-    type:        'boolean',
-    required:    false,
-    description: "The cloud service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and nothing asks for the Google OAuth client on the cloud service's behalf again. Absence means on, and no default is materialized.",
-  },
-  ...CLOUD_CONFIG_RULES,
-  {
-    path:        'cloud.messaging.vapidKey',
-    type:        'string',
-    required:    false,
-    description: 'Web-push VAPID public key (Firebase console → Cloud Messaging → Web Push certificates). Public by design: it ships to every browser, and the private half stays in the console.',
-  },
-  {
-    path:        'cloud.shared',
-    type:        'boolean',
-    required:    false,
-    default:     false,
-    description: 'true = the cloud project is shared with other brands; only per-brand operations run (service-account, sdk-config).',
-  },
-  {
-    path:        'cloud.supportEmail',
-    type:        'string',
-    required:    false,
-    match:       /@/,
-    description: "OAuth consent screen support email. Defaults to the AUTHORIZING user's email, because the provider rejects any address the caller doesn't own; set only for an owned Google Group.",
-  },
-  {
-    path:        'cloud.oauthRedirectsConfigured',
-    type:        'boolean',
-    required:    false,
-    description: "true = the Google OAuth client's authorized origins + redirect URIs are configured by hand. The ONE reconcile flag config keeps: that surface has no API to re-check, so the cloud service asks once, writes the answer back here, and every later run trusts it. Never set it without doing the work: the confirm is the only proof there is.",
-  },
-  {
-    path:        'cloud.consentAudience',
-    type:        'boolean',
-    required:    false,
-    description: "false = stop asking about the OAuth consent screen's audience. A tri-state opt-out: Google gives NO API write for the audience, so an Internal screen (Error 403: org_internal for every non-org account) is a manage-time stopper that opens the console page and polls; `false` records the deliberate choice to live with an org-only sign-in, and only the cloud service's audience step goes quiet.",
-  },
-  {
-    path:        'cloud.apiSubdomain',
-    type:        'boolean',
-    required:    false,
-    default:     true,
-    description: 'false = skip the api.{domain} hosting custom domain.',
-  },
-  {
-    path:        'cloud.organizationId',
-    type:        'string|boolean',
-    required:    false,
-    description: 'Cloud organization ID the project is created inside, a tri-state: unset = ask at project create, false = no org (standalone), value = create inside it.',
-  },
-  {
-    path:        'cloud.billingAccount',
-    type:        'string|boolean',
-    required:    false,
-    description: "Billing account ('billingAccounts/XXXXXX-XXXXXX-XXXXXX'), a tri-state: unset = ask, false = stay on the free tier, value = auto-upgrade.",
-  },
+  // ── cloud: its own file ──────────────────────────────────────────────────
+  ...CLOUD_RULES,
 
   // ── analytics ────────────────────────────────────────────────────────────
   {
     path:        'analytics.enabled',
     type:        'boolean',
     required:    false,
-    description: "The analytics service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and the GA4 and pixel keys are never asked for again. Absence means on, and no default is materialized. Dropping one pixel platform is `analytics.providers.<meta|tiktok>: false`, never this switch.",
+    description: "The analytics service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and the GA4 and pixel keys are never asked for again. Absence means on. Dropping one pixel platform is `analytics.providers.<meta|tiktok>: false`, never this switch.",
   },
   {
     path:        'analytics.providers.google.id',
@@ -301,6 +238,7 @@ const SHARED_SCHEMA = [
     path:        'analytics.providers.google.accountId',
     type:        'string',
     required:    false,
+    answerLevel: 'company',
     description: "GA account id the property lives under (digits), read by the analytics property picker and the console bookmarks. A company-managed brand inherits the COMPANY layer's value through the merge chain; a brand-level value always wins.",
   },
   {
@@ -331,6 +269,7 @@ const SHARED_SCHEMA = [
     path:        'analytics.providers.tiktok.appId',
     type:        'string',
     required:    false,
+    answerLevel: 'company',
     description: 'TikTok DEVELOPER APP id the access-token mint authorizes through. Public config, so the manager can walk the portal without asking twice; setup writes it back here. The app secret is pasted once and never saved, and the token lands in .env (TIKTOK_ACCESS_TOKEN).',
   },
 
@@ -400,10 +339,6 @@ const SHARED_SCHEMA = [
     type:        'boolean',
     required:    false,
     default:     true,
-    // Resolution only: an opt-OUT written into every brand file as `true`
-    // would be noise, and the fact belongs to the brands that actually share
-    // somebody else's provider account.
-    materialize: false,
     description: "Whether the manage walk may repoint this company's provider ACCOUNT webhooks. `false` says the SendGrid Event Webhook and the Beehiiv webhook belong to someone else (a shared account whose one account-level webhook points at their production), so the campaigns and newsletter services leave them alone.",
   },
 
@@ -571,10 +506,6 @@ const SHARED_SCHEMA = [
     path:        'connections',
     type:        'object',
     required:    false,
-    // RESOLUTION-ONLY: this default is framework PRESENTATION, never an owner decision, so
-    // it resolves into every read and is never written into a brand's omega.json5, where
-    // five copied provider blocks would drift from the framework they came from.
-    materialize: false,
     // The five providers @omega.js/backend ships a module for, each with what the account
     // page's card DRAWS. `enabled` is false because a packaged provider still needs its
     // CONNECTIONS_<PROVIDER>_CLIENT_ID pair before a card could connect anything: turning
@@ -657,7 +588,7 @@ const SHARED_SCHEMA = [
     path:        'captcha.providers.recaptcha.enabled',
     type:        'boolean',
     required:    false,
-    description: "The reCAPTCHA provider's switch: `false` is the permanent opt-out the manage gate's Disable lands, and RECAPTCHA_SECRET_KEY is never asked for again. Absence means on, and no default is materialized.",
+    description: "The reCAPTCHA provider's switch: `false` is the permanent opt-out the manage gate's Disable lands, and RECAPTCHA_SECRET_KEY is never asked for again. Absence means on.",
   },
   {
     path:        'captcha.providers.recaptcha.project',
@@ -841,7 +772,8 @@ const SHARED_SCHEMA = [
     path:        'certificates.providers.apple.bundleIdPrefix',
     type:        'string',
     required:    false,
-    description: "Reverse-DNS prefix the brand's bundle id is composed from ('com.mycompany' + brand.id → com.mycompany.my.brand). The brand's own answer: the onboard wizard seeds it and setup asks for it; unset, the Apple operations have no id to reconcile.",
+    answerLevel: 'company',
+    description: "Reverse-DNS prefix the brand's bundle id is composed from ('com.mycompany' + brand.id → com.mycompany.my.brand). The brand's own answer, else its company's: where neither names one the onboard wizard makes it from the address and setup asks for it; unset, the Apple operations have no id to reconcile.",
   },
   {
     path:        'certificates.providers.apple.capabilities',
@@ -869,7 +801,7 @@ const SHARED_SCHEMA = [
     path:        'publishing.enabled',
     type:        'boolean',
     required:    false,
-    description: "The manage walk's ship-credential gate: the `publishing` service asks for every developer key and listing value the brand's declared formats need (`targets.<name>.platforms.<platform>.formats`). `false` is the permanent opt-out the gate's Disable lands; absence means ask, and no default is materialized. Dropping ONE store is the declaration's job (`platforms.<store>.formats.store: false`), never this switch.",
+    description: "The manage walk's ship-credential gate: the `publishing` service asks for every developer key and listing value the brand's declared formats need (`targets.<name>.platforms.<platform>.formats`). `false` is the permanent opt-out the gate's Disable lands; absence means ask. Dropping ONE store is the declaration's job (`platforms.<store>.formats.store: false`), never this switch.",
   },
 
   // ── devlog (role: commit-digest publishing; provider-discriminated) ──────
@@ -883,7 +815,7 @@ const SHARED_SCHEMA = [
     path:        'devlog.enabled',
     type:        'boolean',
     required:    false,
-    description: "true PUBLISHES AI-written commit-digest posts to the brand's live website. Case 3 (docs/shared/config.md): the literal true is the only ON, absence is off, and no default is materialized, so publishing is never implicit.",
+    description: "true PUBLISHES AI-written commit-digest posts to the brand's live website. Case 3 (docs/shared/config.md): the literal true is the only ON and absence is off, so publishing is never implicit.",
   },
 
   // ── seo ──────────────────────────────────────────────────────────────────
@@ -1008,7 +940,7 @@ const SHARED_SCHEMA = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: 'Monthly cold-contact prune across both providers. ON by default and materialized into every brand config; false is the per-brand off switch.',
+    description: 'Monthly cold-contact prune across both providers. ON by default; false is the off switch.',
   },
 
   // ── blog ─────────────────────────────────────────────────────────────────
@@ -1089,14 +1021,16 @@ const SHARED_SCHEMA = [
     path:        'theme.id',
     type:        'string',
     required:    false,
-    description: "Theme id (seeded 'classy' at onboarding). Project-owned: the manager never overwrites it.",
+    default:     'classy',
+    description: "The theme every target is built with, by id. Defaults to 'classy'. Themes are per framework, so a target that ships another set names its own in `targets.<name>.theme.id`.",
   },
   {
     path:        'theme.appearance',
     type:        'string',
     required:    false,
     enum:        ['system', 'light', 'dark'],
-    description: "Default appearance. 'system' follows the OS; a user's runtime choice persists in storage and wins.",
+    default:     'system',
+    description: "The look a page starts in. 'system', the default, follows the OS; a user's runtime choice persists in storage and wins.",
   },
 
   // ── ai ───────────────────────────────────────────────────────────────────
@@ -1104,7 +1038,7 @@ const SHARED_SCHEMA = [
     path:        'ai.enabled',
     type:        'boolean',
     required:    false,
-    description: "The manager's AI-provider setup gate: the `ai` service asks once for OPENAI_API_KEY / ANTHROPIC_API_KEY. `false` is the permanent opt-out the gate's Disable lands; absence means ask. No default is materialized, so a brand that never answers is never re-shaped.",
+    description: "The manager's AI-provider setup gate: the `ai` service asks once for OPENAI_API_KEY / ANTHROPIC_API_KEY. `false` is the permanent opt-out the gate's Disable lands; absence means ask.",
   },
 
   // ── translation: its own file ─────────────────────────────────────────────
@@ -1244,9 +1178,6 @@ const TARGET_SCHEMAS = {
       required:    false,
       min:         1,
       default:     2,
-      // Resolution only: the guard reads the resolved value, and a copy in
-      // every brand file would pin the framework's cap where nobody chose it.
-      materialize: false,
       description: 'Signups allowed per client IP per day (beforeUserCreated blocks the rest). Default 2. Raise it when the audience shares egress (NAT/CGNAT/VPN, offices, campuses).',
     },
   ],
@@ -1263,8 +1194,7 @@ const TARGET_SCHEMAS = {
     },
     // ── the rest of app.* ────────────────────────────────────────────────
     // The three DERIVED fields carry no schema `default:`: their answer comes
-    // from the brand (the bundle-id policy, brand.name, the year), so a
-    // materialized null would be a brand file restating "derive it".
+    // from the brand (the bundle-id policy, brand.name, the year).
     {
       path:        'app.appId',
       type:        'string',
@@ -1403,7 +1333,7 @@ const TARGET_SCHEMAS = {
       type:        'array',
       itemType:    'string',
       required:    false,
-      description: "Snap Store channels the publish pushes to. Unset, the publish uses ['stable']; ['edge'] is the pre-release lane. No schema `default:` on any of these four: materializing one would write a snap block into every brand that never mentioned it.",
+      description: "Snap Store channels the publish pushes to. Unset, the publish uses ['stable']; ['edge'] is the pre-release lane. No schema `default:` on any of these four: one would give a snap block to every brand that never mentioned it.",
     },
     {
       path:        'platforms.linux.formats.snap.confinement',
@@ -1636,7 +1566,7 @@ const TARGET_SCHEMAS = {
       type:        'string',
       required:    false,
       enum:        ['listed', 'unlisted'],
-      description: 'Which AMO channel the publish signs into. Unset reads as listed; `unlisted` self-distributes (signed, never listed on the store). No schema `default:`, for the same reason as the snap options: a materialized default would declare the format on a brand that never asked for it.',
+      description: 'Which AMO channel the publish signs into. Unset reads as listed; `unlisted` self-distributes (signed, never listed on the store). No schema `default:`, for the same reason as the snap options: one would declare the format on a brand that never asked for it.',
     },
     {
       path:        'platforms.edge',

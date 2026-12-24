@@ -105,6 +105,8 @@ export declare function runKitFixture(
 export declare function stubModule(file: string, exports: unknown): () => void;
 export declare function assertStubsLoaded(verbFile: string, modules: object[]): void;
 export declare function bundledModule(t: TestContext, entry: string, frameworkRoot: string): Promise<any>;
+export declare const PASTED_SECRETS: string[];
+export declare function shownPieces(text: string, value: string): string[];
 export declare function escapeRegex(text: string): string;
 
 // The context of a case that runs inside an app: the engine's own, smaller than Node's.

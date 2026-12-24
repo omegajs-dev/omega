@@ -98,7 +98,7 @@ describe('site-collection-content', () => {
 
     const post = pages.get('/blog/the-long-read');
     assert.ok(post, 'the post page built');
-    const truth = Number((post.match(/<span class="badge bg-primary">(\d+) min read<\/span>/) || [])[1]);
+    const truth = Number((post.match(/<span class="badge text-bg-primary">(\d+) min read<\/span>/) || [])[1]);
     assert.ok(truth > 1, `the post's own page counts a multi-minute read (got ${truth})`);
 
     const cover = home.match(/newsflash-hero__art[\s\S]*?<h2 class="h4 mb-1">The long read<\/h2>[\s\S]*?· (\d+) min read/);

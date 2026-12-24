@@ -112,7 +112,8 @@ To turn snap publishing on for a project that ships the format:
    ```bash
    snapcraft export-login -    # writes a credentials blob to stdout
    ```
-2. Paste the entire blob (multi-line) into `.env` as `SNAPCRAFT_STORE_CREDENTIALS=...`, or let `npx omega manage --service publishing` ask for it. The same walk registers the name (`brand.id`) with `snapcraft`, which it expects on the machine: the step prints the install line when it is missing. No target needs `snapcraft` to run, so `omega dev` and `omega status` never ask for it.
+2. Paste the entire blob (multi-line) into the company's `.env`, or the brand's own, as `SNAPCRAFT_STORE_CREDENTIALS=...`, or let `npx omega manage --service publishing` ask for it and save it.
+   - The same walk registers the name (`brand.id`) with `snapcraft`, which it expects on the machine: the step prints the install line when it is missing. No target needs `snapcraft` to run, so `omega dev` and `omega status` never ask for it.
 3. Run `npx omega deploy` (its precheck flows the secret to GitHub Actions).
 4. The next `npx omega release --target=<name>` at the brand root builds + uploads the snap automatically, with releases on. No config flip needed.
 

@@ -2,9 +2,8 @@
  * Schema rules for the keys the manager's services (and the backend's content
  * generators) read or write back: the brand switch, service switches, and the
  * Stripe, GA4, devlog, blog, SEO and account engine data. The zero-data
- * switches default ON here and are materialized into brand files. What stays
- * in the manager's MANAGER_DEFAULTS is data no schema default can carry; its
- * table says why.
+ * switches default ON here. What stays in the manager's MANAGER_DEFAULTS is
+ * data no schema default can carry; its table says why.
  */
 
 const MANAGER_RULES = [
@@ -55,8 +54,7 @@ const MANAGER_RULES = [
     type:        'array',
     required:    false,
     default:     [{ email: 'support@{domain}', account: true, marketing: true }],
-    materialize: false,
-    description: "The accounts the account service keeps in the brand's Firebase Auth ([{ email, account, marketing }], '{domain}' templating to the brand domain): `account: true` ensures the user with its derived password, roles.admin and the top plan, `marketing: true` pushes the contact to the marketing providers, and any other user holding roles.admin fails the service. Resolved, never written into a brand file, so a list the company config sets once still wins.",
+    description: "The accounts the account service keeps in the brand's Firebase Auth ([{ email, account, marketing }], '{domain}' templating to the brand domain): `account: true` ensures the user with its derived password, roles.admin and the top plan, `marketing: true` pushes the contact to the marketing providers, and any other user holding roles.admin fails the service. A list the company config sets once serves every brand of it that names none.",
   },
   {
     path:        'payment.providers.stripe.updateAccountInfo',
@@ -102,9 +100,9 @@ const MANAGER_RULES = [
   },
   {
     path:        'devlog.providers.ghostii',
-    type:        'object',
+    type:        'object|boolean',
     required:    false,
-    description: 'The devlog writer and its settings (orgs, lookbackDays, excludeRepos, excludeCommits, excludeTopics, includePrivate, postPath, destinations, overrides): the manager\'s devlog pipeline reads them here.',
+    description: 'The devlog writer and its settings (orgs, lookbackDays, excludeRepos, excludeCommits, excludeTopics, includePrivate, postPath, destinations, overrides): the manager\'s devlog pipeline reads them here. `false` turns it off.',
   },
   {
     path:        'blog.enabled',
@@ -116,7 +114,7 @@ const MANAGER_RULES = [
     path:        'blog.providers',
     type:        'object',
     required:    false,
-    description: 'The blog writer, a KEY under `providers` (ghostii when none is picked).',
+    description: 'The blog writer, a KEY under `providers` (ghostii when none is picked). `ghostii: false` with no other writer named means none, and the auto-publisher writes nothing.',
   },
   {
     path:        'blog.content',

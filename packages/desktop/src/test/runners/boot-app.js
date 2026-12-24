@@ -108,7 +108,7 @@ async function buildTestApp(projectRoot, testApp, { stop, env }) {
 /**
  * Stage the target root the boot tests build into and boot from, `<project>/.omega/test-app`
  * (gitignored): a real Electron target dir. Its package.json is the project's with `main`
- * pinned at the test bundle, so the app name and userData path resolve as the project's;
+ * pinned at the test bundle, so the app name resolves as the project's;
  * src/ and config/ link back to the project's; dist/ is the isolated build output.
  * @param {string} projectRoot - The project.
  * @returns {{appRoot: string, distRoot: string, bundlePath: string}}

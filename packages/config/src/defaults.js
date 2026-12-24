@@ -1,31 +1,22 @@
 /**
  * Schema-derived defaults: a schema entry declares its own `default:`, and everything
  * derives from that. `schemaDefaults(target)` builds the merge chain's LOWEST layer, and
- * `missingDefaults(config)` names the blocks the manage walk writes into a brand's file.
+ * `defaultsOver(brand, company)` names the lines of a brand's file that hold one over its
+ * company's answer. No default is ever written into a brand's or a company's file.
  *
  * A key with no sane framework answer (an owner decision, a tri-state that means "ask",
- * a provisioned id, anything secret-shaped) carries no `default:`. `materialize: false`
- * keeps a default resolving but never written, for a framework fact whose copy in every
- * brand file would drift. The rules: docs/shared/config.md § Defaults & self-healing.
+ * a provisioned id, anything secret-shaped) carries no `default:`.
+ * The rules: docs/shared/config.md § Defaults.
  */
 
 const { isDeepStrictEqual } = require('node:util');
 
 const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('./schema.js');
 const { isPlainObject } = require('./merge.js');
+const { getAtPath } = require('./paths.js');
 
 function hasDefault(rule) {
   return Object.prototype.hasOwnProperty.call(rule, 'default');
-}
-
-/**
- * Whether a rule's default is WRITTEN into a brand's file, not merely resolved.
- * `materialize: false` means resolution-only: the fact stays at the layer that owns it.
- * @param {object} rule
- * @returns {boolean}
- */
-function isMaterialized(rule) {
-  return rule.materialize !== false;
 }
 
 /**
@@ -62,58 +53,20 @@ function setAtPath(target, dotted, value) {
 }
 
 /**
- * The default config a brand that authors nothing gets — every schema
+ * The default config a brand that authors nothing gets: every schema
  * `default:` at its own dot-path. A fresh deep copy per call: a caller that
  * mutates the result can never reach back into the schema.
  * @param {string} [target] - Canonical target name; adds that target's refinements.
  * @returns {object}
  */
 function schemaDefaults(target) {
-  return defaultsFrom(defaultRules(target));
-}
-
-/**
- * The default config a given rule set describes — every `default:` at its own
- * dot-path, deep-copied per call.
- * @param {object[]} rules - Rules that carry a default.
- * @returns {object}
- */
-function defaultsFrom(rules) {
   const defaults = {};
 
-  for (const rule of rules) {
+  for (const rule of defaultRules(target)) {
     setAtPath(defaults, rule.path, structuredClone(rule.default));
   }
 
   return defaults;
-}
-
-/**
- * The guiding comments a materialized block travels with: dot-path →
- * description, for every defaulted key and for the container entries above
- * them (a `marketing` block insert is documented, and so is each key it
- * carries). The editor writes a comment only where it INSERTS that path, so
- * the map covers the whole default set and the file gets what it lacks.
- *
- * @param {string} [target] - Canonical target name; adds that target's refinements.
- * @returns {Object<string, string>}
- */
-function defaultComments(target) {
-  const rules = target && TARGET_SCHEMAS[target]
-    ? [...SHARED_SCHEMA, ...TARGET_SCHEMAS[target]]
-    : SHARED_SCHEMA;
-
-  const defaulted = rules.filter(hasDefault).filter(isMaterialized).map((rule) => rule.path);
-  const comments = {};
-
-  for (const rule of rules) {
-    const documents = defaulted.some((dotted) => dotted === rule.path || dotted.startsWith(`${rule.path}.`));
-    if (documents && rule.description) {
-      comments[rule.path] = rule.description;
-    }
-  }
-
-  return comments;
 }
 
 /**
@@ -153,23 +106,55 @@ function collectPlan(incoming, present, prefix, plan) {
 }
 
 /**
- * The schema-defaulted blocks a config does not carry yet, each at the HIGHEST
- * path that is missing (a brand with no `marketing` at all gets one
- * `marketing` block, not one edit per key inside it).
- *
- * Run against the RAW file contents the heal is about to edit, never a resolved
- * config: resolution already merged the defaults in, so every block reads as present.
- * @param {object} config - Parsed omega.json5 contents.
- * @param {string} [target] - Canonical target name; adds that target's refinements.
- * @returns {Array<{ path: string, value: * }>}
+ * Whether a value is a default, or a section holding nothing but parts of one. An
+ * empty section is no default: its presence can be a pick somebody made.
+ * @param {*} value - What a file holds.
+ * @param {*} fallback - The schema's default at the same path.
+ * @returns {boolean}
  */
-function missingDefaults(config, target) {
-  // Resolution-only defaults are skipped whole: a `materialize: false` rule's
-  // value belongs to the framework, and writing it here would hand a brand a
-  // copy to drift
-  const writable = defaultsFrom(defaultRules(target).filter(isMaterialized));
+function holdsOnlyDefaults(value, fallback) {
+  if (isDeepStrictEqual(value, fallback)) return true;
+  if (!isPlainObject(value) || !isPlainObject(fallback)) return false;
 
-  return planMerge(writable, config || {}).added;
+  const entries = Object.entries(value);
+  return entries.length > 0
+    && entries.every(([key, item]) => Object.hasOwn(fallback, key) && holdsOnlyDefaults(item, fallback[key]));
 }
 
-module.exports = { schemaDefaults, missingDefaults, defaultComments, defaultRules, planMerge, setAtPath };
+/**
+ * The lines of a brand's file that hold omega's own default over another answer of its
+ * company. A company's `targets.<name>` entry loses to the brand's shared keys and to its
+ * own `targets.<name>` alike, so it is read against both, and only for a declared target.
+ * @param {object} brand - The brand's omega.json5 as written.
+ * @param {object|null} company - The company's, null for a brand with none.
+ * @returns {Array<{ path: string, value: *, company: * }>} One entry per path, spelled as the brand's file does.
+ */
+function defaultsOver(brand, company) {
+  const { targets: brandTargets = {}, ...brandShared } = brand;
+  const { targets: companyTargets = {}, ...companyShared } = company || {};
+
+  const hidden = (answers, present, defaults, prefix = '') => planMerge(answers, present).kept
+    .filter(({ path, value }) => holdsOnlyDefaults(value, getAtPath(defaults, path)))
+    .map(({ path, value, incoming }) => ({ path: `${prefix}${path}`, value, company: incoming }));
+
+  const found = hidden(companyShared, brandShared, schemaDefaults());
+
+  for (const [name, answers] of Object.entries(companyTargets)) {
+    const target = brandTargets[name];
+    if (!isPlainObject(target) || !isPlainObject(answers)) continue;
+
+    const prefix = `targets.${name}.`;
+    const defaults = schemaDefaults(target.type);
+    const own = hidden(answers, target, defaults, prefix);
+    // A value the target's own entry chose beats the shared line, which then hides nothing
+    const shared = hidden(answers, brandShared, defaults)
+      .filter(({ path }) => getAtPath(target, path) === undefined || own.some((line) => line.path === `${prefix}${path}`));
+
+    found.push(...own, ...shared);
+  }
+
+  // One shared line can hide the answers of several targets
+  return found.filter(({ path }, index) => found.findIndex((line) => line.path === path) === index);
+}
+
+module.exports = { schemaDefaults, defaultRules, planMerge, defaultsOver, setAtPath };

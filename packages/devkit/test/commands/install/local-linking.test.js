@@ -839,10 +839,11 @@ describe('local', () => {
     const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
 
     await withRegistry(async ({ env }) => {
-      // Awaited, never a sync run: the registry npm reads is in this process
-      const npm = start('npm', ['install', '--package-lock-only'], { cwd: brand, env });
+      // Awaited, never a sync run: the registry npm reads is in this process. The age is
+      // typed, since the machine may hold a wait of its own for every npm install.
+      const npm = start('npm', ['install', '--package-lock-only', '--min-release-age=0'], { cwd: brand, env });
       assert.strictEqual((await npm.done).status, 0, npm.output());
-      assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0', 'the lock a plain npm wrote');
+      assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0', 'the lock an npm with no wait wrote');
 
       await regenerateLockfile({ root: brand, env });
       assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0');

@@ -4,8 +4,8 @@
 // the NAMES plus the light/dark/attribute plumbing below are the contract. `data-bs-theme`
 // (stamped by core/js/core/appearance.js) is keyed here in exactly one place on purpose;
 // `data-omega-type` on <html> re-pairs the font tokens. Surface-2 runs OPPOSITE ways per
-// mode, a theme that re-values a status hue MUST re-value its -rgb twin, and brand.color
-// ramps override the accent at build: the why of each is in docs/shared/theming.md.
+// mode, a theme that re-values the accent or a status hue MUST re-value its -rgb twin, and
+// brand.color ramps override the accent at build: the why is in docs/shared/theming.md.
 
 @mixin light-tokens {
   --omega-ground: #f5f5f4;
@@ -16,7 +16,11 @@
   --omega-ink-faint: #a1a19e;
   --omega-line: #e8e8e6;
   --omega-line-strong: #d8d8d5;
-  --omega-accent: #2563eb; // placeholder — brand.color wins at build
+  --omega-raised: #ffffff; // a selected button's card, its edge (a slider's groove too) and its shadow
+  --omega-raised-line: #d8d8d5;
+  --omega-raised-shadow: 0 1px 2px rgb(24 23 21 / 12%);
+  --omega-accent: #2563eb; // placeholder: brand.color wins at build
+  --omega-accent-rgb: 37, 99, 235;
   --omega-accent-hover: #1451d8;
   --omega-accent-active: #124ac6;
   --omega-accent-subtle: rgba(37, 99, 235, 0.12);
@@ -46,7 +50,11 @@
   --omega-ink-faint: #6c6c6e;
   --omega-line: #262628;
   --omega-line-strong: #333336;
-  --omega-accent: #5484ef; // placeholder — brand.color's dark ramp wins at build
+  --omega-raised: #333336;
+  --omega-raised-line: #3f3f43;
+  --omega-raised-shadow: 0 1px 2px rgb(0 0 0 / 40%);
+  --omega-accent: #5484ef; // placeholder: brand.color's dark ramp wins at build
+  --omega-accent-rgb: 84, 132, 239;
   --omega-accent-hover: #336dec;
   --omega-accent-active: #2060eb;
   --omega-accent-subtle: rgba(84, 132, 239, 0.16);

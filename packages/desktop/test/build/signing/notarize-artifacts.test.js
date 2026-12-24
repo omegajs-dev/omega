@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, captureConsole, PASTED_SECRETS, shownPieces } = require('@omega.js/desktop/test');
 
 const notarizeArtifacts = require(path.join(__dirname, '..', '..', '..', 'dist', 'hooks', 'notarize-artifacts.js'));
 
@@ -83,6 +83,18 @@ describe('notarize-artifacts: every DMG is notarized, stapled and proved before 
 
     const refused = fakeTools({ 'spctl --assess': new Error('/tmp/App.dmg: rejected') });
     await assert.rejects(async () => notarizeArtifacts({ file: '/tmp/App.dmg' }, { run: refused.run, env }), { message: /Gatekeeper refused/ });
+  }));
+
+  test('a key\'s own text pasted in APPLE_API_KEY throws, and no line or error shows any part of it', step(async (t) => {
+    const [pasted] = PASTED_SECRETS;
+    const printed = captureConsole(t, ['log', 'warn', 'error']);
+    const env = ownEnv({ APPLE_API_KEY: pasted, APPLE_API_KEY_ID: 'TESTKEYID1', APPLE_API_ISSUER: 'issuer-uuid' });
+
+    await assert.rejects(async () => notarizeArtifacts({ file: '/tmp/App.dmg' }, { run: fakeTools().run, env }), (error) => {
+      assert.ok(error.message.includes(`a value of ${pasted.length} characters`), error.message);
+      assert.deepStrictEqual(shownPieces([...printed, error.message].join('\n'), pasted), []);
+      return true;
+    });
   }));
 
   test('a DMG with no APPLE_* credentials throws instead of shipping unnotarized', step(async () => {

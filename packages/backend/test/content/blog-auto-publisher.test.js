@@ -5,7 +5,8 @@
  * unified pick/fallback resolution.
  *
  * Pure-function tests for exported utilities (contentSourceHash, isURL). Feed
- * processing and Firestore tracking tests run against the real emulator.
+ * processing and Firestore tracking tests run against the real emulator. The last group
+ * runs the daily job itself.
  */
 const path = require('path');
 const resolverPath = path.resolve(__dirname, '../../dist/omega/libraries/content/source-resolver.js');
@@ -13,6 +14,10 @@ const { contentSourceHash, isURL } = require(resolverPath);
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
+const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+const blogJob = loadHandler(require.resolve('../../dist/omega/events/cron/daily/blog-auto-publisher.js'));
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
 describe('content/blog-auto-publisher', () => {
   // ============================
@@ -397,5 +402,116 @@ describe('content/blog-auto-publisher', () => {
     assert.notStrictEqual(sources[4], '$brand', 'text is not $brand');
     assert.notStrictEqual(sources[4], '$parent', 'text is not $parent');
     try { new URL(sources[4]); assert.fail('text should not be URL'); } catch (e) { assert.ok(true, 'text is not URL'); }
+  });
+});
+
+// Two stories of one feed
+const HARBOUR = { id: 'harbour', title: 'Harbour reopens', text: 'Ships came in again.' };
+const RAINFALL = { id: 'rainfall', title: 'Record rainfall', text: 'Streets were flooded.' };
+
+/**
+ * Run the daily job once as an extended testing run does, on a database of its own.
+ * @param {object} t - The case's own context, with which the stand-ins end
+ * @param {object} options
+ * @param {object[]} options.stories - What the one feed holds
+ * @param {number} [options.quantity] - How many articles each entry asks for
+ * @param {object[]} [options.entries] - What each `blog.content` entry has of its own, all on that feed
+ * @param {object} [options.blog] - The rest of the brand's `blog` section
+ * @returns {Promise<{ written: string[], posts: number, marked: string[] }>} `written` is the id of
+ *   each article's story, `posts` how many went to the website, `marked` what the database now holds
+ */
+async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { providers: { ghostii: {} } } }) {
+  const own = await ownFirestore();
+  const omega = ownOmega({
+    admin: own.admin,
+    config: {
+      repo: { provider: 'github', owner: 'Acme-Org' },
+      blog: { enabled: true, ...blog, content: entries.map((own) => ({ quantity, chance: 1, sources: ['$feed:https://news.test/feed'], ...own })) },
+    },
+    env: { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: 'true' },
+  });
+  const written = [];
+  let posts = 0;
+
+  // The feed, its stories, the paid writer and the brand's own website: each somebody's real server
+  t.mock.method(globalThis, 'fetch', async (url, { body } = {}) => {
+    const { pathname } = new URL(url);
+    const story = stories.find(({ id }) => pathname === `/${id}`);
+
+    if (story) return new Response(`<article>${story.text}</article>`);
+
+    switch (pathname) {
+      case '/feed':
+        return Response.json({ items: stories.map(({ id, title, text }) => ({ id, title, url: `https://news.test/${id}`, content_text: text })) });
+      case '/writeGlobal/write/article': {
+        const { sourceContent } = JSON.parse(body);
+        written.push(stories.find(({ text }) => sourceContent.includes(text)).id);
+
+        return Response.json({
+          title: 'A title',
+          description: 'A description',
+          headerImageUrl: 'https://example.com/header.jpg',
+          categories: [],
+          keywords: [],
+          json: [{ name: 'heading-1', content: '# A title' }, { name: 'paragraph', content: 'The body.' }],
+        });
+      }
+      // The other brand an entry writes for
+      case '/omega/brand':
+        return Response.json({ brand: { id: 'other', name: 'Other', url: 'https://other.test' } });
+      // As the route answers a published post, so a post that did go out marks its source
+      case '/omega/admin/post':
+        posts += 1;
+        return Response.json({ url: 'a-title', path: 'targets/web/src/_posts/2026/blog/2026-01-14-a-title.md' });
+      default:
+        throw new Error(`Nothing stands in for ${url}`);
+    }
+  });
+
+  await blogJob({ omega, ctx: ownContext(omega).ctx, context: {} });
+
+  return { written, posts, marked: await own.changed() };
+}
+
+describe('The daily blog job on an extended testing run', () => {
+  test('writes its article, sends it to no website and marks no source as used', async (t) => {
+    const { written, posts, marked } = await extendedRun(t, { stories: [HARBOUR] });
+
+    assert.deepStrictEqual(written, ['harbour']);
+    assert.strictEqual(posts, 0, 'no post is sent');
+    assert.deepStrictEqual(marked, [], 'the source is still there to write from');
+  });
+
+  test('writes two articles from two stories, and marks neither as used', async (t) => {
+    const { written, marked } = await extendedRun(t, { stories: [HARBOUR, RAINFALL], quantity: 2 });
+
+    assert.deepStrictEqual(written.sort(), ['harbour', 'rainfall']);
+    assert.deepStrictEqual(marked, []);
+  });
+
+  test('writes a story once, though an entry for another brand reads its feed too', async (t) => {
+    const { written } = await extendedRun(t, { stories: [HARBOUR, RAINFALL], entries: [{}, { brand: true, brandUrl: 'https://other.test' }] });
+
+    assert.deepStrictEqual(written.sort(), ['harbour', 'rainfall']);
+  });
+
+  test('writes one article from a feed of one story, though the brand asks for two', async (t) => {
+    const { written } = await extendedRun(t, { stories: [HARBOUR], quantity: 2 });
+
+    assert.deepStrictEqual(written, ['harbour']);
+  });
+
+  for (const [what, blog] of [['names no writer', {}], ['turns another writer off', { providers: { other: false } }]]) {
+    test(`writes with ghostii for a brand that ${what}`, async (t) => {
+      const { written } = await extendedRun(t, { stories: [HARBOUR], blog });
+
+      assert.deepStrictEqual(written, ['harbour']);
+    });
+  }
+
+  test('asks for no article once the brand turns ghostii off', async (t) => {
+    const { written } = await extendedRun(t, { stories: [HARBOUR], blog: { providers: { ghostii: false } } });
+
+    assert.deepStrictEqual(written, []);
   });
 });

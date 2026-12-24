@@ -16,7 +16,7 @@ const WORKFLOW = '.github/workflows/deploy.yml';
 // Last-match-wins, matched on the RAW defaults-tree path (`_.gitignore`, before
 // the `_.` strip). A default copies on first scaffold unless its entry below says
 // otherwise, .gitignore marker-merges, and no target .env is scaffolded: the
-// brand root's is the one edited file (docs/backend/index.md, The env cascade).
+// brand root's and its company's are the edited files (docs/backend/index.md, The env cascade).
 const FILE_MAP = {
   '**/*': { overwrite: false },
   '_.gitignore': { mergeLines: true },

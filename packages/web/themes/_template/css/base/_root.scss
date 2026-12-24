@@ -2,6 +2,19 @@
 // Bridges SCSS config into runtime CSS variables. Components should read these
 // var(--*) tokens (never the raw SCSS values) so dark mode is one override block.
 
+// The accent of links, checks, sliders and buttons: this theme's own until brand.color fills it.
+// One shade for both modes here. For a lifted dark one, give the dark selector its own set.
+:root,
+:root[data-bs-theme] {
+  --omega-accent: #{$primary};
+  --omega-accent-rgb: #{red($primary)}, #{green($primary)}, #{blue($primary)};
+  --omega-accent-hover: #{mix(black, $primary, 10%)};
+  --omega-accent-active: #{mix(black, $primary, 16%)};
+  --omega-accent-subtle: #{rgba($primary, 0.12)};
+  --omega-accent-ink: #{color-contrast($primary)};
+  --omega-accent-ring: #{rgba($primary, 0.35)};
+}
+
 :root,
 [data-bs-theme="light"] {
   --bs-body-bg: #{$theme-bg-light};

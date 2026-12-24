@@ -1,18 +1,20 @@
 /**
- * The cloud service's shared-project ask: when the brand's own config file
- * does not author `cloud.shared` and the merged value is false, a terminal
+ * The cloud service's shared-project ask: when neither the brand's file nor its
+ * company's holds `cloud.shared` and the merged value is false, a terminal
  * run asks once (a two-choice select, default No) and lands the answer.
  * Runs against the fully converged project, so the ask is the run's only prompt.
+ * That a company's file counts is `isAuthored`'s, in the config-flow suite.
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
 
+const defaultsOp = require('../../../src/services/workspace/ensure/defaults.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { readConfigSource } = require('../../lib/config-fixture.js');
 const {
-  DOMAIN, PROJECT, EXPECTED_SDK, stagedRoot, brandConfig, fakeFirebase, fakeCf, runService, convergedResponses,
+  EXPECTED_SDK, stagedRoot, brandConfig, fakeFirebase, convergedCf, runService, convergedResponses,
 } = require('../../lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
@@ -38,9 +40,7 @@ function convergedRun(brandRoot) {
 
   return runService(config, {
     firebase: fakeFirebase(convergedResponses()),
-    cloudflare: fakeCf({
-      records: [{ id: 'c1', type: 'CNAME', name: `api.${DOMAIN}`, content: `${PROJECT}.web.app`, proxied: true }],
-    }),
+    cloudflare: convergedCf(),
     brandRoot,
   });
 }
@@ -51,6 +51,8 @@ describe('cloud-shared-ask', () => {
     const tty = openTtyPrompt(); // interactive: a second ask would hang the second run
 
     try {
+      // A whole run reads the defaults first, which leaves the question open
+      await defaultsOp({ brandRoot, options: {} });
       const run = convergedRun(brandRoot);
       await tty.answer('❯', '\r'); // the two-choice select, default No
       const result = await run;

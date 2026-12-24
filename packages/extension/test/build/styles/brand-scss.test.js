@@ -71,6 +71,14 @@ describe('brand scss: brand.color drives $primary and the runtime accent ramp', 
     // (the minifier drops the space after the colon in the query)
     assert.strictEqual(/@media \(prefers-color-scheme: ?dark\)[\s\S]*?--omega-accent: #ff3385/.test(css), true);
     assert.strictEqual(/\[data-bs-theme=["']?dark["']?\][\s\S]*?--omega-accent: #ff3385/.test(css), true);
+
+    // The channels an opacity of the accent is mixed from come with it, in both modes
+    // (the minifier drops the spaces between them)...
+    assert.ok(css.lastIndexOf('--omega-accent-rgb: 255,0,102') > css.lastIndexOf('--omega-accent-rgb: 37,99,235'), 'the brand\'s light channels come after the token sheet\'s');
+    assert.ok(css.lastIndexOf('--omega-accent-rgb: 255,51,133') > css.lastIndexOf('--omega-accent-rgb: 84,132,239'), 'and so do the dark ones');
+
+    // ...and what Bootstrap bakes from its primary reads the token.
+    assert.match(css, /--bs-list-group-active-bg: ?var\(--omega-accent\)/, 'the active item of a list group follows the accent');
   }));
 
   test('no brand.color compiles on the framework default', step(async () => {

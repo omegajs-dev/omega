@@ -80,9 +80,16 @@ section.bg-gradient-rainbow {
 .card.bg-primary {
   background-image: none !important;
   background-color: var(--omega-accent) !important;
-  color: #fff !important;
+  color: var(--omega-accent-ink) !important;
   @include nf-border();
   box-shadow: var(--nf-shadow-hard-hover) !important;
+
+  // Both name a color of their own, which the accent may swallow
+  h2,
+  h3,
+  .lead {
+    color: inherit;
+  }
 }
 
 // ============================================

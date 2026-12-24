@@ -38,7 +38,7 @@
   // the yellow signature accent; retune every interactive state from this line. Yellow stays
   // reserved for static signature blocks (kicker, highlight, hero, badges).
   --nb-accent-interactive: var(--bs-primary);
-  --nb-accent-interactive-ink: #ffffff; // readable text on the interactive fill
+  --nb-accent-interactive-ink: var(--omega-accent-ink); // readable text on the interactive fill
 
   // Map onto Bootstrap surfaces
   --bs-body-bg: #{$nb-paper};
@@ -74,7 +74,10 @@
   --omega-ink-faint: #{mix($nb-ink, $nb-paper, 48%)};
   --omega-line: #{$nb-ink}; // hard ink rules ARE the identity, no soft dividers
   --omega-line-strong: #{$nb-ink};
+  --omega-raised-line: #{rgba($nb-ink, 0.2)}; // a slider's groove
+  --omega-raised-shadow: none; // no soft shadow anywhere
   --omega-accent: #{$primary}; // placeholder; brand.color wins at build
+  --omega-accent-rgb: #{red($primary)}, #{green($primary)}, #{blue($primary)};
   --omega-accent-hover: #{mix(black, $primary, 12%)};
   --omega-accent-active: #{mix(black, $primary, 18%)};
   --omega-accent-subtle: #{rgba($primary, 0.12)};
@@ -93,7 +96,10 @@
   --omega-ink-faint: #{mix($nb-ink-dark, $nb-paper-dark, 48%)};
   --omega-line: #{$nb-ink-dark};
   --omega-line-strong: #{$nb-ink-dark};
+  --omega-raised-line: #{rgba($nb-ink-dark, 0.2)};
+  --omega-raised-shadow: none;
   --omega-accent: #{$primary}; // the flat saturated blue holds in both modes
+  --omega-accent-rgb: #{red($primary)}, #{green($primary)}, #{blue($primary)};
   --omega-accent-hover: #{mix(white, $primary, 12%)};
   --omega-accent-active: #{mix(white, $primary, 18%)};
   --omega-accent-subtle: #{rgba($primary, 0.16)};

@@ -1,6 +1,6 @@
 /**
  * Cloudflare API client — omega-manager's fetch wrapper, ported verbatim.
- * Token comes from CLOUDFLARE_TOKEN in the brand .env (loaded before services
+ * Token comes from CLOUDFLARE_TOKEN in the `.env` cascade (loaded before services
  * run) or is passed in directly.
  */
 
@@ -23,7 +23,7 @@ class CloudflareAPI {
     this.apiToken = options.apiToken || env.CLOUDFLARE_TOKEN;
 
     if (!this.apiToken) {
-      throw new Error('Cloudflare API token not configured. Set CLOUDFLARE_TOKEN in the brand .env');
+      throw new Error('Cloudflare API token not configured. Set CLOUDFLARE_TOKEN in the .env of the brand or its company');
     }
 
     this.headers = {

@@ -81,17 +81,18 @@ send time. A dry run names the groups it would create and writes nothing.
   views take that row's id.
 - `marketing.campaigns.providers.sendgrid.listId` — written back by `list`.
 - `marketing.campaigns.providers.sendgrid.groups.<key>` — written back by `unsubscribe-groups`.
-- `brand.address` — the physical mailing address CAN-SPAM requires on a sender. omega-manager
-  stamped the company's address on every brand; this ASKS for the brand's own
+- `brand.address`: the physical mailing address CAN-SPAM requires on a sender, the brand's own
+  else its company's. With neither, this ASKS for it
   ([#635](https://github.com/omegajs-dev/omega/issues/635)), five fields behind ONE gate,
   and warns only when nobody can be asked.
+  - The answer is saved for every brand of the company ([company.md](company.md#where-an-answer-is-saved)). A brand with an address of its own writes it in its own config.
 - `company` names whose backend the Event Webhook points at
   ([#677](https://github.com/omegajs-dev/omega/issues/677)): the RESOLVED `company.url`,
   which is this brand's own url when it names no company. `company: { webhooks: false }` is
   the one deliberate opt-out, for a shared provider ACCOUNT whose single account-level webhook
   belongs to somebody else.
 
-**Credentials**: `SENDGRID_API_KEY` in the brand `.env`. `OMEGA_WEBHOOK_KEY` is OMEGA's own
+**Credentials**: `SENDGRID_API_KEY`, saved in the brand's `.env` alone, since it switches mail on. `OMEGA_WEBHOOK_KEY` is OMEGA's own
 and is MINTED by the setup contract rather than asked for
 ([#635](https://github.com/omegajs-dev/omega/issues/635)), so the webhook operation can
 read it even when this service runs before the workspace one did.

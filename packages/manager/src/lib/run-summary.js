@@ -146,13 +146,13 @@ class RunSummary {
     }
 
     // Missing-secrets aggregate: services that skipped for lack of
-    // an env var name the exact keys HERE — and an interactive rerun asks
-    // for them and saves them to the brand .env
+    // an env var name the exact keys HERE: an interactive rerun asks
+    // for them, and each service's own line named the file each is saved in
     const missingEnv = this._getMissingEnv();
     if (missingEnv.length > 0) {
       const multiBrand = brandSet.size > 1;
       console.log('');
-      console.log(`  ${chalk.yellow('🔑')} Missing secrets: add to the brand .env, or rerun interactively to paste them:`);
+      console.log(`  ${chalk.yellow('🔑')} Missing secrets: rerun in a terminal to paste them, or add them by hand where each service's line says:`);
       for (const item of missingEnv) {
         const prefix = multiBrand ? `${item.brandName} · ` : '';
         console.log(`      ${prefix}${chalk.bold(item.serviceName)}: ${item.vars.join(', ')}`);

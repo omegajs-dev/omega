@@ -1,6 +1,6 @@
-// The signing box's OWN configuration, `<runner home>\.env` (docs/desktop/runner.md
-// § Environment variables). The runner is a MACHINE, not a brand, so no brand's `.env` ever
-// holds the box's PIN.
+// The signing box's OWN settings, `<runner home>\.env` (docs/desktop/runner.md § Environment
+// variables). The certificate and its PIN are none of them: a brand's or its company's `.env`
+// holds both, and the job GitHub hands the box brings them.
 //
 // A value the shell or a CI job delivers WINS over the file, and an empty one counts as
 // absent. A required key still missing is asked for in a terminal; off a TTY the command
@@ -71,22 +71,6 @@ const RUNNER_ENV_SCHEMA = [
     comment:  'Orgs to register against, comma-separated. Empty = every org the token administers.',
   },
   {
-    key:      'WIN_EV_TOKEN_PATH',
-    required: true,
-    secret:   false,
-    scope:    'signing',
-    prompt:   'EV cert: SHA1 thumbprint (SafeNet/eToken) or path to a .pfx',
-    comment:  'The EV cert: its SHA1 thumbprint (SafeNet/eToken) or a path to a .pfx.',
-  },
-  {
-    key:      'WIN_CSC_KEY_PASSWORD',
-    required: true,
-    secret:   true,
-    scope:    'signing',
-    prompt:   'Token PIN (typed into the SafeNet Token Logon dialog for you)',
-    comment:  'The token PIN — typed into the SafeNet Token Logon dialog for you.',
-  },
-  {
     key:      'SIGNTOOL_PATH',
     required: true,
     secret:   false,
@@ -113,9 +97,10 @@ const RUNNER_ENV_KEYS = RUNNER_ENV_SCHEMA.map((e) => e.key);
 
 // The file `runner install` lays down when the box has none yet.
 const RUNNER_ENV_TEMPLATE = [
-  '# omega-runner — THIS BOX\'s signing configuration. Never a brand\'s .env.',
+  '# omega-runner: THIS BOX\'s own settings. Never a brand\'s .env.',
   '# Read by `omega runner` and `omega sign-windows` from any directory. A value',
   '# already set in the shell, or delivered by a CI job, wins over this file.',
+  '# The certificate and its PIN come from the CI job: a line for either is not read here.',
   '# Survives `omega runner uninstall`. A missing required key is asked for.',
   '',
   ...RUNNER_ENV_SCHEMA.flatMap((e) => [`# ${e.comment}`, `${e.optionalComment ? '# ' : ''}${e.key}=""`]),
@@ -167,17 +152,20 @@ function detectSigntool({ env = process.env } = {}) {
   return null;
 }
 
-// Read the box's own file into `env` (process.env by default), under what the shell or a
-// job delivered. GitHub hands a signing job an empty value for every secret the brand did
-// not set, so a blank runner key is dropped first: it must not hide the box's own.
+// Read the box's own settings into `env` (process.env by default), under what the shell or a
+// job delivered, and pass over every other line of the file. GitHub hands a signing job an
+// empty value for every secret the brand did not set, so a blank one takes the box's own.
 function loadRunnerEnv(options) {
   const { home, env = process.env } = options || {};
+  const own = {};
+  loadEnvFile(runnerEnvFile(home || resolveRunnerHome({ env })), { env: own });
 
   for (const key of RUNNER_ENV_KEYS) {
-    if (isBlank(env[key])) delete env[key];
-  }
+    if (!isBlank(env[key])) continue;
 
-  loadEnvFile(runnerEnvFile(home || resolveRunnerHome({ env })), { env });
+    delete env[key];
+    if (key in own) env[key] = own[key];
+  }
 }
 
 // The file's OWN values, whatever the environment carries: the walk defaults each

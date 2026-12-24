@@ -75,6 +75,34 @@ const NPX_FORMS = [
   'gh issue comment 5 --body "Fix:\n```\nnpx omega build\n```"',
   "cat > notes.md <<EOF\nit's $(true; npx omega build)\nEOF",
   'cat > notes.md <<EOF\n```\nnpx omega build\n```\nEOF',
+  // A script handed to a shell as text is read like the command itself.
+  ...['bash', 'sh', 'zsh', 'dash', '/bin/bash'].flatMap((shell) => [`${shell} -c "npx omega build"`, `${shell} -c "true; npx omega build"`]),
+  "bash -lc 'npm ci && npx omega test'",
+  "bash -euo pipefail -c 'npm ci && npx omega test'",
+  "bash -l -c 'npm ci && npx omega test'",
+  "CI=1 bash -c 'npm ci && npx omega test'",
+  'bash -c "npm ci\nnpx omega build"',
+  "bash -c 'npm ci\nnpx omega build'",
+  "bash -c $'npm ci\\nnpx omega build'",
+  "eval 'true; npx omega build'",
+  'eval npx omega build',
+  'bash <<EOF\nnpm ci\nnpx omega build\nEOF',
+  "bash <<'EOF'\nnpm ci\nnpx omega build\nEOF",
+  'sh -e <<-EOF\n\tnpm ci\n\tnpx omega build\n\tEOF',
+  'bash -s prod <<EOF\nnpm ci\nnpx omega build\nEOF',
+  'bash <<EOF | tee out.log\nnpm ci\nnpx omega build\nEOF',
+  'bash <<<"true; npx omega build"',
+  'bash -c "bash -c \'true; npx omega build\'"',
+  'bash -c "echo $(date +%s); npx omega build"',
+  // A quote mark inside a quoted `${...}` is a letter, and a command in one still runs.
+  'echo "${x//"\'"/}"; npx omega build',
+  'echo "${x//\'"\'/}"; npx omega build',
+  'echo "${x:-it\'s}"; npx omega build',
+  'echo "${x:-$(true; npx omega build)}"',
+  // A `#` right behind the `)` of an expansion belongs to the word.
+  'echo $(date)#tag; npx omega build',
+  'echo $((1+1))#tag; npx omega build',
+  'cat <(ls)#tag; npx omega build',
 ];
 
 // Every form that only holds the text: in quotes, in a here-doc or in a comment.
@@ -100,6 +128,26 @@ const NPX_MENTIONS = [
   "gh issue comment 5 --body 'run `ls; npx omega deploy`'",
   'cat > notes.md <<EOF\n5" wide \\$(ls; npx omega deploy) \\`ls; npx omega deploy\\`\nEOF',
   ...["'EOF'", '"EOF"', '\\EOF'].map((end) => `cat > notes.md <<${end}\n$(ls; npx omega deploy)\n\`\`\`\nnpx omega deploy\n\`\`\`\nEOF`),
+  // Text inside a script handed to a shell, as it is outside one.
+  'bash -c \'echo "first; npx omega deploy"\'',
+  "bash -c 'ls # first; npx omega deploy'",
+  'bash -c \'git commit -m "first; npx omega deploy"\'',
+  "bash -c 'cat > notes.md <<EOF\nnpx omega deploy\nEOF'",
+  // An argument or the input of a script, and a script that runs on another machine.
+  "sh -c 'echo \"$1\"' _ 'first; npx omega deploy'",
+  'bash notes.sh "first; npx omega deploy"',
+  'bash notes.sh <<EOF\nnpx omega deploy\nEOF',
+  "bash -c 'cat' <<EOF\nnpx omega deploy\nEOF",
+  'ssh host "first; npx omega deploy"',
+  'docker run --rm node sh -c "first; npx omega deploy"',
+  // A shell inside a text runs nothing, and `-c` is a shell's option alone.
+  'gh issue comment 5 --body "run bash -c \'true; npx omega deploy\'"',
+  'grep -c "first; npx omega deploy" notes.md',
+  // Inside a quoted `${...}` and behind one, the text goes on up to its own closing quote.
+  'echo "${x:-first; npx omega deploy}"',
+  'echo "${x//"\'"/}; npx omega deploy"',
+  // Behind the `)` of a group a `#` starts a comment.
+  '(true)# first; npx omega deploy',
 ];
 
 describe('agent-plugins-npx', () => {
@@ -167,6 +215,27 @@ describe('agent-plugins-npx', () => {
     }
   });
 
+  test('npx: a cd counts where the shell it runs in goes on, and nowhere else', () => {
+    const installed = npxDir({ bin: true });
+    const bare = npxDir();
+    const hops = [
+      // [the command, the folder it is typed in, the hook's exit code]
+      [`cd ${bare} && bash -c "npx omega build"`, installed, 2],
+      [`cd ${installed} && bash -c "npx omega build"`, bare, 0],
+      [`bash -c "cd ${bare} && npx omega build"`, installed, 2],
+      // The cd of a script ends with its shell, and eval has no shell of its own.
+      [`bash -c "cd ${installed}"; npx omega build`, bare, 2],
+      [`eval "cd ${installed}"; npx omega build`, bare, 0],
+      // A relative hop fails open, for the script it stands in alone.
+      ['bash -c "cd sub && npx omega build"', bare, 0],
+      ['bash -c "cd sub"; npx omega build', bare, 2],
+    ];
+    for (const [command, cwd, status] of hops) {
+      const result = npx(command, cwd);
+      assert.strictEqual(result.status, status, `${command} from ${cwd === installed ? 'the installed' : 'the bare'} folder: ${describeRun(result)}`);
+    }
+  });
+
   test('npx: a command that only mentions the run is never refused', () => {
     const dir = npxDir();
     for (const command of NPX_MENTIONS) {
@@ -194,6 +263,14 @@ describe('agent-plugins-npx', () => {
   test('npx: a command of tens of kilobytes is read to its end', () => {
     const result = npx(`gh issue comment 5 --body "${'a note; b\n'.repeat(5000)}" && npx omega build`, npxDir());
     assert.strictEqual(result.status, 2, `the run after the long text was let through, timed out: ${result.timedOut}`);
+  });
+
+  test('npx: a script of tens of kilobytes is read to its last line', () => {
+    const script = `${'echo "a note; b"\n'.repeat(2000)}npx omega build`;
+    for (const [what, command] of [['a here-doc', `bash <<'EOF'\n${script}\nEOF`], ['a -c script', `bash -c '${script}'`]]) {
+      const result = npx(command, npxDir());
+      assert.strictEqual(result.status, 2, `the run at the end of ${what} was let through, timed out: ${result.timedOut}`);
+    }
   });
 
   test('npx: a missing command, garbage stdin, and no jq all fail open', () => {

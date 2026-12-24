@@ -40,9 +40,7 @@ Main.prototype.process = async function (args, { argv, env = process.env }) {
   self.testCount = 0;
   self.testTotal = 0;
   self.warnCount = 0;
-  self.default = {};
   self.packageJSON = PACKAGE_JSON;
-  self.default.version = self.packageJSON.version;
 
   // Parse arguments into options
   for (let i = 0; i < args.length; i++) {

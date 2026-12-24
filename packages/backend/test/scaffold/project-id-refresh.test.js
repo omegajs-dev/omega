@@ -13,6 +13,7 @@ const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/pr
 const DeployCommand = require('../../dist/cli/commands/deploy.js');
 const { resolveProjectId } = require('../../dist/cli/commands/firebase-init.js');
 const assert = require('node:assert/strict');
+const { loadConfig } = require('../../dist/vendor/config/index.js');
 const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
 
 function stage(configProjectId, firebasercProjectId) {
@@ -69,6 +70,26 @@ describe('Project-id consistency: fix refreshes the shared setup context', () =>
     await check.fix();
 
     assert.strictEqual(jetpack.read(path.join(tmp, '.firebaserc'), 'json').projects.default, 'real-project-abc');
+    assert.strictEqual(await check.run(), true);
+  });
+});
+
+describe('Project-id consistency: a brand target with no config file of its own', () => {
+  test('an-id-only-firebaserc-holds-lands-in-the-brand-file', async () => {
+    const root = writeTree({
+      'config/omega.json5': "{ brand: { id: 'pid-brand', name: 'PID Brand' }, cloud: { provider: 'firebase' }, targets: { backend: { type: 'backend' } } }",
+      'targets/backend/.firebaserc': '{ "projects": { "default": "real-project-abc" } }',
+    }, 'backend-pid-brand-');
+    const target = path.join(root, 'targets', 'backend');
+    const check = new ProjectIdConsistencyTest({ main: { firebaseProjectPath: target } });
+    // The staged copy of functions/ is another suite's
+    check.restage = () => {};
+
+    assert.strictEqual(await check.run(), false);
+    await check.fix();
+
+    assert.strictEqual(loadConfig(target, 'backend').config.cloud.config.projectId, 'real-project-abc');
+    assert.strictEqual(jetpack.exists(path.join(target, 'config')), false, 'the target gains no file of its own');
     assert.strictEqual(await check.run(), true);
   });
 });

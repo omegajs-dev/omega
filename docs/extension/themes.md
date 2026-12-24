@@ -18,7 +18,7 @@ Set in `config/omega.json5`:
 {
   theme: {
     id: 'classy',         // 'bootstrap' | 'classy' | '<your-theme>'
-    appearance: 'dark',   // 'dark' | 'light' (optional — drives {{ theme.appearance }})
+    appearance: 'dark',   // 'system' (the default) | 'dark' | 'light': drives {{ theme.appearance }}
   },
 }
 ```
@@ -52,7 +52,7 @@ dist/assets/themes/<theme-id>/   (vendored — the SSOT is @omega.js/web/themes/
 
 1. Copy `_template/` into your CONSUMER project's theme dir (or add the theme to @omega.js/web's `themes/` — the one tree every target vendors)
 2. Rename the directory (remove the `_` prefix — that's only for the template).
-3. Customize `_config.scss` — variables like `$primary`, `$font-family-base`, etc.
+3. Customize `_config.scss`: variables like `$font-family-sans-serif`, `$headings-font-weight`, etc. The accent is `brand.color`, not a variable.
 4. Add theme-specific styles under `scss/`.
 5. Update `_theme.scss` to forward your overrides.
 6. Activate via `config/omega.json5` → `theme.id: 'my-theme'`.
@@ -80,13 +80,13 @@ In a consumer's `src/assets/css/main.scss`:
 
 `$primary` is `brand.color`, not a literal: recoloring the extension is a config
 edit, and the same partial carries the runtime `--omega-accent` ramp. Want an
-accent that DIVERGES from the brand? Put the literal back in its place:
-`$primary: #2563EB,` ([#912](https://github.com/omegajs-dev/omega/issues/912),
+accent that DIVERGES from the brand? Set `targets.<name>.brand.color`: a literal
+`$primary` colors little ([#912](https://github.com/omegajs-dev/omega/issues/912),
 [shared/theming.md](../shared/theming.md)).
 
 ## `{{ theme.appearance }}`
 
-If `config.theme.appearance === 'dark'`, the HTML page template adds `class="dark"` (or `data-bs-theme="dark"`, depending on theme) to `<html>`. Theme SCSS can then key off `:root.dark` / `[data-bs-theme="dark"]` for dark-mode variants.
+The HTML page template writes `config.theme.appearance` on `<html>` as `data-bs-theme`, and `system` when the config names no look. Theme SCSS can then key off `[data-bs-theme="dark"]` for dark-mode variants. An extension that should always be dark names it: `targets.extension.theme.appearance: 'dark'`.
 
 Consumer views can use `{{ theme.appearance }}` in their HTML to apply per-page tweaks. See [templating.md](templating.md).
 

@@ -3,13 +3,15 @@
  * path at the brand, the company and the framework root resolves to the
  * strongest level holding it; a company not on this machine is a level with no
  * root, and a path that is absolute or climbs out of its level is a caller defect.
- * `levelTree` also answers where a file of one folder is written.
+ * `levelTree` also answers where a file of one folder is written, and `typedFile`
+ * finds the file of a path typed in `.env`, a full one included. `shownValue` is what a
+ * line may print of such a value.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree, captureConsole } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
-const { levelFile, levelDir, levelTree } = require('../../src/index.js');
+const { levelFile, levelDir, levelTree, typedFile, shownValue } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A company brand carrying `company/<files>`, a brand naming it with `<brandFiles>`, its
@@ -205,6 +207,61 @@ describe('levels', () => {
     assert.strictEqual(alone.path('new.key'), path.join(ghost.brandRoot, 'vault', 'new.key'));
     assert.deepStrictEqual(alone.dirs, [path.join(ghost.brandRoot, 'vault')]);
     assert.strictEqual(handedNone.path('new.key'), path.join(brandRoot, 'vault', 'new.key'));
+  });
+
+  // No company root is handed in: the lookup finds the company from the brand
+  test('typedFile: a relative path is the target\'s file, else the brand\'s, else the company\'s', () => {
+    const typed = '.omega/certificates/apple/other.p12';
+    const files = { [typed]: 'x' };
+    const everywhere = levelFixture('typed-target', { target: files, brand: files, company: files });
+    const shared = levelFixture('typed-brand', { brand: files, company: files });
+    const companyOnly = levelFixture('typed-company', { company: files });
+    const pathIn = ({ targetRoot, brandRoot, env }) => typedFile(typed, { targetRoot, brandRoot, env }).path;
+
+    assert.strictEqual(pathIn(everywhere), path.join(everywhere.targetRoot, typed));
+    assert.strictEqual(pathIn(shared), path.join(shared.brandRoot, typed));
+    assert.strictEqual(pathIn(companyOnly), path.join(companyOnly.companyDir, typed));
+  });
+
+  test('typedFile: a path no level holds answers null and every place asked, the target\'s first', () => {
+    const typed = 'certs/gone.p12';
+    const { env, targetRoot, brandRoot, companyDir } = levelFixture('typed-none', { company: { 'certs/other.p12': 'x' } });
+    const placesIn = (roots) => roots.map((root) => path.join(root, typed));
+
+    assert.deepStrictEqual(typedFile(typed, { targetRoot, brandRoot, env }), { path: null, places: placesIn([targetRoot, brandRoot, companyDir]) });
+    assert.deepStrictEqual(typedFile(typed, { targetRoot, brandRoot, companyRoot: null, env }), { path: null, places: placesIn([targetRoot, brandRoot]) });
+  });
+
+  test('typedFile: a full path answers itself, and is the one place asked when it names no file', () => {
+    const { env, targetRoot, brandRoot, frameworkRoot } = levelFixture('typed-full', { framework: { 'certs/other.p12': 'x' } });
+    const held = path.join(frameworkRoot, 'certs', 'other.p12');
+    const gone = path.join(frameworkRoot, 'certs', 'gone.p12');
+
+    assert.strictEqual(typedFile(held, { targetRoot, brandRoot, env }).path, held);
+    assert.deepStrictEqual(typedFile(gone, { targetRoot, brandRoot, env }), { path: null, places: [gone] });
+  });
+
+  test('shownValue: the name of a file is shown, and any other value by its length alone', () => {
+    const longest = `${'a'.repeat(1020)}.p12`;
+    for (const value of ['certs/app.p12', '/Users/someone/keys/AuthKey_ABC123.p8', 'C:\\certs\\ev.pfx', 'my certs/service account.json', longest]) {
+      assert.strictEqual(shownValue(value), value);
+    }
+
+    const others = [
+      ['certs/app', 9],
+      ['hunter2.secret', 14],
+      ['first line\nkey.p8', 17],
+      [`a${longest}`, 1025],
+    ];
+    for (const [value, length] of others) {
+      assert.strictEqual(shownValue(value), `a value of ${length} characters, not shown because it looks like no file name`);
+    }
+  });
+
+  test('levelFile: a name too long for any file is held by no level', () => {
+    const { env, brandRoot, frameworkRoot } = levelFixture('too-long');
+
+    assert.strictEqual(levelFile(`${'a'.repeat(5000)}.p12`, { brandRoot, frameworkRoot, env }), null);
   });
 
   test('levelFile: an empty path names no file, so it throws', () => {

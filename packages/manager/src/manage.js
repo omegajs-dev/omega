@@ -30,11 +30,10 @@ const RUN_TIMESTAMP = new Date().toISOString().replace(/[:.]/g, '-');
  * @param {string} serviceName - Service to run
  * @param {Object} brand - Loaded brand (from loadBrand)
  * @param {Object} options - Run options
+ * @param {Array} [operations] - The operations to run (default: all of the service's)
  * @returns {Object} - { status, error?, state?, output? }
  */
-async function runService(serviceName, brand, options = {}) {
-  const operations = OPERATIONS[serviceName] || [];
-
+async function runService(serviceName, brand, options = {}, operations = OPERATIONS[serviceName] || []) {
   // A service REGISTERED with nothing to do says so: disperse is
   // held open for the next thing that cannot ride the config hierarchy, and a
   // silent pass reads like a service that ran and found nothing.
@@ -91,15 +90,44 @@ async function runService(serviceName, brand, options = {}) {
 }
 
 /**
+ * Run the workspace service in two halves, split right after its company question. A
+ * company named there ends the first half and the service, because the later operations
+ * mint keys and write files that depend on what the company holds.
+ *
+ * @param {Object} brand - Loaded brand (from loadBrand)
+ * @param {Object} options - Run options
+ * @returns {Object} - One runService answer; `output.company` holds a company named just now
+ */
+async function runWorkspace(brand, options) {
+  const operations = OPERATIONS.workspace;
+  const split = operations.findIndex((operation) => operation.name === 'company') + 1;
+  // The list and this name sit in one package, so a miss is a rename that forgot this line
+  if (split === 0) throw new Error('the workspace service has no company operation to split at');
+
+  const first = await runService('workspace', brand, options, operations.slice(0, split));
+  if (first.status === 'error' || first.output?.company) return first;
+
+  const rest = await runService('workspace', brand, options, operations.slice(split));
+  const warned = [...(first.warned || []), ...(rest.warned || [])];
+
+  return {
+    ...rest,
+    status: rest.status === 'success' ? first.status : rest.status,
+    output: { ...first.output, ...rest.output },
+    ...(warned.length > 0 ? { warned } : {}),
+  };
+}
+
+/**
  * Run all services (in order) against the brand monorepo containing startDir.
  * @param {string} startDir - Any directory inside the brand monorepo
  * @param {Object} options - { service?, lane? ('boot' = the local slice a dev boot needs),
  *   continueOnError?, dryRun?, verbose?, strict? (a preflight failure fails hard),
  *   migration? (true = all, string = one; either walks the migrations service alone),
  *   execute? (without it the migrations only audit), limit?, ids? (migrations),
- *   resetAssets? (true = both kinds, or 'logos'/'templates'), force? (rebuild every
- *   target, ignoring the update cache), execFn? (the machine-tool probe; tests inject it),
- *   env? (the secrets source a minted key lands in too, `context.options.env`; default process.env) }
+ *   resetAssets? (true = both kinds, or 'logos'/'templates'), force? (rebuild every target, ignoring
+ *   the update cache), execFn? (the machine-tool probe), env? (the secrets source a minted key lands
+ *   in too; default process.env), shell? (that env before any `.env` load, from a run starting again) }
  * @returns {{ hasErrors: boolean, results: Object, brand: Object }}
  */
 async function runManage(startDir, options = {}) {
@@ -139,7 +167,7 @@ async function runManage(startDir, options = {}) {
   // `production` is PINNED, never the shell's answer: manage reconciles REAL
   // infrastructure, and a key that lives only in an overlay must be visible here
   // or the mint lane would re-mint it.
-  const shell = { ...env }; // before the load: a service starts a target's script from it (lib/target-env.js)
+  const { shell = { ...env } } = options; // before the load: a service starts a target's script from it (lib/target-env.js)
   loadEnv(brandRoot, { environment: 'production', env });
 
   // The company layer itself is folded by @omega.js/config off the same
@@ -246,7 +274,19 @@ async function runManage(startDir, options = {}) {
       };
     } else {
       const startedAt = Date.now();
-      result = await runService(serviceName, brand, { ...options, shell });
+      const serviceOptions = { ...options, shell };
+      result = serviceName === 'workspace'
+        ? await runWorkspace(brand, serviceOptions)
+        : await runService(serviceName, brand, serviceOptions);
+
+      // The owner named the company just now: its config, `.env` and folder are read
+      // at the start of a run, so the run starts again with them
+      if (serviceName === 'workspace' && result.output?.company) {
+        console.log('');
+        console.log(`  ${chalk.dim('→')} This brand now names company ${chalk.cyan(result.output.company.id)}: the run starts again with it`);
+        return runManage(startDir, serviceOptions);
+      }
+
       // Wall time for the services that actually ran — the gated branches
       // above step aside instantly, so timing them is noise
       result.durationMs = Date.now() - startedAt;

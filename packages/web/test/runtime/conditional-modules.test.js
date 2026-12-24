@@ -85,8 +85,8 @@ async function visit(switches, { development = false, iframed = false, client = 
     await main.default({ omega, options: { paths: { pagePath: '/' } } });
     // A module waits on the DOM before it draws, which a parsed page settles at once.
     await new Promise((resolve) => { setTimeout(resolve, 0); });
-    // The browser tells its observers in the order they were made, so the loader's has heard once this one does.
-    await new Promise((resolve) => { new IntersectionObserver(resolve).observe($lazy); });
+    // Chrome tells a frame's observers in one task, in no set order: by the next task the loader's has heard too.
+    await new Promise((resolve) => { new IntersectionObserver(() => setTimeout(resolve, 0)).observe($lazy); });
     // The auth module makes a sign-in link bring a signed-out visitor back.
     $signin.addEventListener('click', (event) => event.preventDefault());
     $signin.click();

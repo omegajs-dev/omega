@@ -60,6 +60,10 @@ describe('electron launch args', () => {
     assert.deepEqual(electronArgs('/x', { env: { TEST_EXTENDED_MODE: 'true' }, platform: 'darwin' }), ['--use-mock-keychain', ...APP_ARGS]);
   });
 
+  test('a launch given a data folder hands it to Chromium, ahead of the app folder', () => {
+    assert.deepEqual(electronArgs('/x', { env: {}, platform: 'linux', profile: '/x/data' }), ['--user-data-dir=/x/data', ...OFFLINE_ARGS, ...APP_ARGS]);
+  });
+
   test('an app launch starts the binary with the args for its env on this host', { skip: NO_RECORDED_TOOLS }, async () => {
     const root = mkTmp('desktop-electron-args-');
     const { env, calls } = recordTools({ electron: {} });

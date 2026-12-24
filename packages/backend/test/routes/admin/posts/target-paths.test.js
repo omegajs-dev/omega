@@ -24,6 +24,7 @@ const {
   editAgainst,
   writeAgainst,
 } = require('../../../lib/_cms-target-harness.js');
+const { LIVE_BRAND_ID } = require('../../../lib/_live-repo.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/backend/test');
 
@@ -140,6 +141,25 @@ describe('CMS routes: every commit lands inside the web target', () => {
     assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.match(writtenPath(run.calls), /^targets\/web\//, `the sandbox brand's post must land inside its web target, got ${writtenPath(run.calls)}`);
   });
+});
+
+describe('CMS routes: the live brand\'s writes reach its own repo and no website\'s', () => {
+  const brand = { id: LIVE_BRAND_ID, owner: 'the-account' };
+
+  for (const [route, run] of Object.entries({
+    create: () => createAgainst(ONE_WEBSITE, {}, { brand }),
+    edit: () => editAgainst(EXISTING_POST, {}, { brand }),
+    'repo content': async () => writeAgainst(await cmsOmega(ONE_WEBSITE, brand), { path: 'src/assets/data/authors.json', content: '{}' }),
+  })) {
+    test(`the ${route} route`, async () => {
+      const { sent, calls } = await run();
+      const writes = calls.filter((call) => call.method !== 'GET').map((call) => call.url);
+
+      assert.strictEqual(sent.code, 200, `the ${route} should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+      assert.notStrictEqual(writes.length, 0, 'something is written');
+      assert.deepStrictEqual(writes.filter((url) => !url.startsWith('https://api.github.com/repos/the-account/omega-live-test-omega/')), [], 'and nothing outside the live repo');
+    });
+  }
 });
 
 describe('CMS routes: the address names the one post that is written', () => {

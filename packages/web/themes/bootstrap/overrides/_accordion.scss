@@ -5,6 +5,15 @@
 // These are universal utilities available to all omega themes.
 
 // ============================================
+// Keyboard focus
+// ============================================
+// Themes switch Bootstrap's ring shadow off here. Doubled to beat a page sheet's repeat.
+.accordion-button.accordion-button:focus-visible {
+  outline: 2px solid var(--omega-accent-ring);
+  outline-offset: -2px;
+}
+
+// ============================================
 // Light Mode Accordion Icons
 // ============================================
 .accordion-button::after {

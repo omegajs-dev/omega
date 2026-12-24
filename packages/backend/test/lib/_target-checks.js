@@ -14,11 +14,9 @@ const Main = require('../../dist/cli/index.js');
  * @param {object} t - The test context.
  * @param {Function[]} checks - Setup-test classes, in registry order.
  * @param {string} targetPath - The target root.
- * @param {object} [options]
- * @param {function(object): void} [options.prepare] - Fills the driver with what a check reads beside firebase.json.
  * @returns {Promise<{ answers: Array, exitCode: ?number, output: string }>} What each check's run() answered, the exit code asked for (null for none) and what was printed.
  */
-async function driveChecks(t, checks, targetPath, { prepare = () => {} } = {}) {
+async function driveChecks(t, checks, targetPath) {
   const exit = t.mock.method(process, 'exit', () => {});
   const lines = captureConsole(t, ['log', 'warn', 'error']);
   const answers = [];
@@ -26,7 +24,6 @@ async function driveChecks(t, checks, targetPath, { prepare = () => {} } = {}) {
   main.options = {};
   main.firebaseProjectPath = targetPath;
   main.firebaseJSON = jetpack.read(path.join(targetPath, 'firebase.json'), 'json');
-  prepare(main);
 
   for (const Check of checks) {
     const check = new Check({ main });

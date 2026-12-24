@@ -474,7 +474,7 @@ function assertStoreLogins(config, { platform: hostPlatform, env = process.env }
     return `platforms.${entry.platform}.formats.${entry.format} (on by default until set to false) publishes to the ${spec.label} and needs ${spec.requires.join(', ')}, which is not set`;
   });
   throw new Error(`This ${platform} run cannot make its installers: ${lines.join('; ')}. `
-    + `Run \`${PUBLISHING_WALK}\` (it asks for the key and writes the brand .env), or set the format to \`false\`.`);
+    + `Run \`${PUBLISHING_WALK}\` (it asks for the key and saves it), or set the format to \`false\`.`);
 }
 
 /**

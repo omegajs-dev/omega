@@ -11,6 +11,7 @@
  * Env: OMEGA_TRANSLATE_ONLY=<route|file> limits the run to one page.
  */
 const Logger = require('@omega.js/devkit/logger');
+const { TRANSLATION_OFF } = require('@omega.js/devkit/translate');
 const { loadConfig, formatErrors } = require('@omega.js/config');
 const { consumerPaths } = require('../consumer.js');
 const { translateSite, warnSkippedCold } = require('../translate/index.js');
@@ -42,7 +43,7 @@ module.exports = async function (options) {
   });
 
   if (stats.skipped) {
-    logger.log('Translation is disabled — set translation.languages in config/omega.json5 to enable it.');
+    logger.log(TRANSLATION_OFF);
     return;
   }
 

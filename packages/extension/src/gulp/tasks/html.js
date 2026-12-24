@@ -6,6 +6,7 @@ const { src, dest, watch, series } = require('gulp');
 const { Transform } = require('node:stream');
 const jetpack = require('fs-jetpack');
 const path = require('path');
+const { schemaDefaults } = require('@omega.js/config');
 const { renderTokens, unresolvedTokens, unresolvedTokensError } = require('@omega.js/devkit/tokens');
 const { isInside } = require('@omega.js/devkit/typed-path');
 
@@ -103,7 +104,7 @@ function processHtml(templateContent) {
             title: config.brand?.name || 'Extension',
           },
           theme: {
-            appearance: config.theme?.appearance || 'dark',
+            appearance: config.theme?.appearance || schemaDefaults('extension').theme.appearance,
           },
           brand: config.brand || {},
           cacheBust: Date.now(),

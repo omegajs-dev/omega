@@ -20,6 +20,9 @@
 @import '../classy/css/components/receipt';
 @import '../classy/css/components/badges';
 
+// The primary button in the accent. Leave it out to fill yours from $primary.
+@import '../bootstrap/overrides/buttons-primary';
+
 // Your theme's styles (add base/layout/component partials as you grow)
 @import 'css/components/components';
 

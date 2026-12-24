@@ -12,7 +12,6 @@ const {
   runSchema,
   formatErrors,
   schemaDefaults,
-  missingDefaults,
   TARGETS,
   AMO_CATEGORIES,
 } = require('../../src/index.js');
@@ -154,17 +153,11 @@ describe('validate', () => {
     assert.deepStrictEqual(raised.errors, [], 'max: 2 passes');
   });
 
-  test('the max default is 1, and it resolves without being written into a brand file', () => {
+  test('the max default is 1 on each packaged provider', () => {
     const connections = schemaDefaults().connections;
 
     for (const [provider, entry] of Object.entries(connections)) {
       assert.strictEqual(entry.max, 1, `${provider} resolves one account per user unless the brand raises it`);
-    }
-
-    for (const authored of [{}, { connections: { google: { enabled: true } } }]) {
-      const paths = missingDefaults({ ...VALID, ...authored }).map((entry) => entry.path);
-
-      assert.ok(!paths.some((dotted) => dotted.startsWith('connections')), `no max is ever written into a brand file: ${paths.join(', ')}`);
     }
   });
 

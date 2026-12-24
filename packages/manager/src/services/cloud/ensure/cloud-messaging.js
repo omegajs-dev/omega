@@ -17,7 +17,7 @@ const VAPID_PUBLIC_PATH = 'cloud.messaging.vapidKey';
 const VAPID_PRIVATE_ENV = 'VAPID_PRIVATE_KEY';
 
 module.exports = async function ensureCloudMessaging(context) {
-  const { firebaseApi: api, brandConfig, brandRoot, projectId, options = {} } = context;
+  const { firebaseApi: api, brandConfig, projectId, options = {} } = context;
   const { env = process.env } = options;
 
   // === FCM API ===
@@ -94,10 +94,10 @@ module.exports = async function ensureCloudMessaging(context) {
   });
 
   writeBrandConfig(context, { [VAPID_PUBLIC_PATH]: vapidPublicKey.trim() });
-  writeEnvValue(brandRoot, VAPID_PRIVATE_ENV, vapidPrivateKey.trim());
+  const place = writeEnvValue(context, VAPID_PRIVATE_ENV, vapidPrivateKey.trim());
   env[VAPID_PRIVATE_ENV] = vapidPrivateKey.trim();
 
-  console.log(`      ${chalk.green('✓')} VAPID key pair saved ${chalk.dim(`(${VAPID_PUBLIC_PATH} + .env ${VAPID_PRIVATE_ENV})`)}`);
+  console.log(`      ${chalk.green('✓')} VAPID key pair saved ${chalk.dim(`(${VAPID_PUBLIC_PATH}, and ${VAPID_PRIVATE_ENV} in ${place})`)}`);
 
   return {};
 };

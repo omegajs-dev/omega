@@ -130,7 +130,8 @@ Campaigns with a `generator` field (e.g. `generator: 'newsletter'`) are handled 
 
 **Empty-run retry cap:** when the generator yields nothing (no sources, filter dropped everything), the campaign returns to `pending` with `generatorAttempts` incremented and retries next run. After `GENERATOR_MAX_ATTEMPTS` (36 ≈ 6h at the 10-minute cadence) a recurring campaign skips to its next occurrence (counter reset); a one-off is marked `failed`.
 
-**Test gating:** `generate()` short-circuits to `null` under `ctx.isTesting()` without `TEST_EXTENDED_MODE` — same convention as the marketing providers and the blog cron. A normal consumer test run never spends AI tokens or touches GitHub/Beehiiv; extended runs are production-equivalent.
+- **Test gating:** `generate()` short-circuits to `null` under `ctx.isTesting()` without `TEST_EXTENDED_MODE`, the same convention as the marketing providers and the blog cron. So a normal consumer test run never spends AI tokens or touches GitHub/Beehiiv.
+  - An extended run does what production does, except that its post is a draft, it uploads none of its files ([Asset hosting](#asset-hosting-production-cron-flow)) and it never publishes the linked article ([ghostii.md](ghostii.md#architecture)).
 
 The generator creates no post: the send in step 3 publishes it, through `sendCampaign()`'s newsletter leg (see [Campaign Types](#campaign-types)), published in production and a draft on a testing run. The generator returns the post's tags as `contentTags` and the report email's facts as `report`; once the send has answered, the cron mails the report (`generators/newsletter.js` `sendReport()`) to `alerts@{brandDomain}` with all asset links, its subject adapting to whether the post was published.
 
@@ -267,7 +268,7 @@ When `marketing.newsletter.content.article.enabled: true`, the newsletter genera
 Flow (runs in parallel with SVG generation, between structure and render):
 1. `buildLinkedArticle()` builds a brief from the lead section's title + body, folded with the shared `tone` + `instructions`.
 2. **Ghostii** (`libraries/content/ghostii.js` → `writeArticle()`) expands it into a full article + hero image.
-3. `publishArticle()` POSTs to the `admin/post` route (commits markdown + images to the website repo). Public URL = `{brand.url}/blog/{slug}`.
+3. `publishArticle()` POSTs to the `admin/post` route (commits markdown + images to the website repo). Public URL = `{brand.url}/blog/{slug}`. On a testing run, `--extended` included, it sends nothing and answers no path, so the newsletter ships with no article link.
 4. The URL is injected as `structure.sections[0].cta = { label: 'Read the full article', url }`. The MJML `sectionCard` and the markdown renderer both render `section.cta` automatically.
 
 **Failure is isolated** — if the article build throws, it resolves to `null`, no CTA is injected, and the newsletter ships normally. The newsletter never depends on the article succeeding.
@@ -347,6 +348,12 @@ Branch: {brandId}
 
 The `main` branch is a viewer hub (GitHub Pages) — no newsletter content.
 
+- **No testing run uploads anything, `--extended` included.** `uploadAssets()` (`lib/image-host.js`), the one function every upload goes through, checks the files, sends nothing and answers no folder. The campaign doc's `folderUrl`, `htmlUrl`, `markdownUrl` and `summaryUrl` are then `null`.
+  - The emulator is a testing run too, so its ten-minute job uploads nothing either.
+  - The repo's owner and name are fixed in the code: no option, config key or env var changes them.
+  - The upload itself is tested live in the private test repo ([test-framework.md](test-framework.md)).
+- **The files are read through a CDN address**, but for the folder: `https://cdn.<host>/newsletters/{brandId}/content/{campaignId}/<file>`. `<host>` is that of `company.url`, which is the brand's own url when it names no company. With neither set, they are read from `raw.githubusercontent.com`.
+
 `newsletter.md` is built programmatically from the same `structure` JSON the HTML is rendered from (no AI cost) by `lib/markdown-renderer.js`. Each section/dispatch becomes a standalone `## heading` block — drop it into the Beehiiv editor one block at a time and insert ad blocks between dispatches.
 
 The `campaignId` is the same Firestore doc ID the cron uses for the generated `marketing-campaigns/{newId}` doc, reserved up front so the GitHub URLs and the Firestore doc always match.
@@ -359,10 +366,10 @@ marketing-campaigns/{newId}: {
   assets: {
     campaignId,           // same as the doc id
     folderUrl,            // https://github.com/itw-creative-works/newsletter-assets/tree/{brandId}/content/{campaignId}
-    htmlUrl,              // https://raw.githubusercontent.com/.../newsletter.html  — paste this into Beehiiv as one block
-    markdownUrl,          // https://raw.githubusercontent.com/.../newsletter.md    — per-section blocks (ads between)
-    summaryUrl,           // https://raw.githubusercontent.com/.../summary.md       — share-snippet recap
-    imageUrls: [...],     // raw.githubusercontent.com URLs already embedded in contentHtml
+    htmlUrl,              // https://cdn.<host>/newsletters/{brandId}/content/{campaignId}/newsletter.html: paste this into Beehiiv as one block
+    markdownUrl,          // .../newsletter.md: per-section blocks (ads between)
+    summaryUrl,           // .../summary.md: share-snippet recap
+    imageUrls: [...],     // .../section-N.png, already embedded in contentHtml, on a testing run too
     tags: [...]           // AI-generated content tags (also the settings' `contentTags`, the post's tags)
   },
   meta:        { tokens, cost, durations, source scores },
@@ -397,11 +404,15 @@ Templates add their own fields on top (e.g. classic adds `intro` + `sections`; f
 
 This means the newsletter is never "stuck" — even with Beehiiv disabled or failing, you get an actionable email pointing to ready-to-paste assets. The report is best-effort; failure to send is logged but does not block the Firestore campaign-doc write.
 
-Requires `GH_TOKEN` env var (org-scoped, write access to `newsletter-assets`). Without it, the cron's HTML/image upload calls throw and the run aborts.
+- **The upload needs `GH_TOKEN`** (org-scoped, write access to `newsletter-assets`). Without it, or when GitHub refuses, the generator logs `asset upload failed` and goes on: the newsletter still sends, its folder, HTML, markdown and recap addresses are `null`, and nothing is at its picture addresses.
+- A testing run asks for no token.
 
 ## Iteration test asset story
 
-`NEWSLETTER_GITHUB_UPLOAD=1` in the iteration test enables the same upload flow against the same repo. Local-only by default for fast layout iteration (writes to `.temp/newsletter/run-<stamp>/newsletter.html`).
+- The iteration test (`test/email/newsletter/generate.test.js`) keeps its files on the machine, in `.temp/newsletter/run-<stamp>/`, and uploads none, `--extended` included.
+- After an AI run, its `newsletter.html` and `newsletter.md` show the pictures saved beside them (`section-N.png`), since nothing is at their public address.
+- `NEWSLETTER_BEEHIIV_UPLOAD=1` beside `NEWSLETTER_THEME_ONLY=1` makes a Beehiiv draft to look at. It stays there until you delete it.
+- The test's other switches: [ghostii.md](ghostii.md#newsletter-generation-full-ai-pipeline).
 
 | Module | Purpose |
 |---|---|

@@ -88,7 +88,7 @@ function getOperationHandler(serviceDir, operationName, type) {
  *
  * - `state`: a value a LATER operation of the same service needs this run (the
  *   zone id), never a file. A fact that must OUTLIVE the run goes to
- *   config/omega.json5 (lib/config-write.js), a secret one to the brand .env
+ *   config/omega.json5 (lib/config-write.js), a secret one to `.env`
  *   (lib/env-secret.js).
  * - `output`: counts and flags, for .omega/runs/{ts}.json.
  * - `status`, `error`, `reason`: metadata about the run.

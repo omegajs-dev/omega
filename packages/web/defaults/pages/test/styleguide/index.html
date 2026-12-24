@@ -49,7 +49,7 @@ meta:
     </div>
 
     <div class="row g-3" data-omega-reveal-stagger="40">
-      {% assign _swatches = "ground|surface|surface-2|ink|ink-muted|ink-faint|line|line-strong|accent|accent-hover|accent-subtle|accent-ring|ok|warn|danger" | split: "|" %}
+      {% assign _swatches = "ground|surface|surface-2|ink|ink-muted|ink-faint|line|line-strong|raised|raised-line|accent|accent-hover|accent-subtle|accent-ring|ok|warn|danger" | split: "|" %}
       {% for swatch in _swatches %}
         <div class="col-6 col-md-4 col-lg-3 col-xl-2" data-omega-reveal>
           <div class="card p-2 h-100">
@@ -123,6 +123,18 @@ meta:
         </button>
       </div>
 
+      <span class="omega-micro d-block mb-3">Group with a selected button</span>
+      <div class="mb-4">
+        <div class="btn-group" role="group" aria-label="Button group demo">
+          <input type="radio" class="btn-check" name="sg-group" id="sg-group-day" autocomplete="off"/>
+          <label class="btn btn-outline-adaptive" for="sg-group-day">Day</label>
+          <input type="radio" class="btn-check" name="sg-group" id="sg-group-week" autocomplete="off" checked/>
+          <label class="btn btn-outline-adaptive" for="sg-group-week">Week</label>
+          <input type="radio" class="btn-check" name="sg-group" id="sg-group-month" autocomplete="off"/>
+          <label class="btn btn-outline-adaptive" for="sg-group-month">Month</label>
+        </div>
+      </div>
+
       <span class="omega-micro d-block mb-3">With icons</span>
       <div class="d-flex flex-wrap align-items-center gap-2">
         <a href="#buttons" class="btn btn-adaptive omega-hover-nudge">
@@ -164,6 +176,14 @@ meta:
         <span class="omega-status omega-status--danger"><span class="omega-dot bg-danger rounded-circle"></span> Outage</span>
         <span class="badge text-bg-secondary">Badge</span>
         <span class="badge text-bg-primary">Primary badge</span>
+      </div>
+
+      <span class="omega-micro d-block mt-4 mb-3">Accent tints</span>
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <span class="bg-primary bg-opacity-10 text-primary rounded-2 px-3 py-2"><i class="fa-solid fa-bolt"></i></span>
+        <code class="small">bg-primary bg-opacity-10</code>
+        <span class="bg-primary-soft text-primary rounded-2 px-3 py-2"><i class="fa-solid fa-bolt"></i></span>
+        <code class="small">bg-primary-soft</code>
       </div>
     </div>
   </div>
@@ -217,6 +237,12 @@ meta:
           <div class="form-check text-start">
             <input class="form-check-input" type="checkbox" id="sg-check" checked/>
             <label class="form-check-label" for="sg-check">Checkbox, checked</label>
+          </div>
+          <div class="form-check text-start">
+            <input class="form-check-input" type="checkbox" id="sg-check-half"/>
+            <label class="form-check-label" for="sg-check-half">Checkbox, half checked</label>
+            <!-- No attribute half-checks a box, only its property does -->
+            <script>document.getElementById('sg-check-half').indeterminate = true;</script>
           </div>
           <div class="form-check text-start">
             <input class="form-check-input" type="radio" name="sg-radio" id="sg-radio1" checked/>

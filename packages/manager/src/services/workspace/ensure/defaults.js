@@ -1,90 +1,34 @@
 /**
- * Self-healing config: every manage run writes the schema-defaulted blocks the
- * brand's omega.json5 does not carry yet, so a setting is visible and editable in
- * the file and never an invisible framework fallback.
+ * Name the lines of the brand's omega.json5 that hold omega's own default over
+ * another answer of its company. A brand's line wins, so such a line hides what the
+ * company chose.
  *
- * It never overwrites, and a converged config stays byte-identical. A key with no
- * sane framework answer (an owner decision, a provisioned id, anything
- * secret-shaped) carries no schema default and is never written here.
+ * It writes nothing, and the run does not count as warned: a line somebody typed on
+ * purpose reads the same as one nobody chose, so only the owner can say which to delete.
  */
 const { join } = require('node:path');
-const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
-const JSON5 = require('json5');
 
-const {
-  missingDefaults, defaultComments, writeConfigValues, resolveConfigPath, FILE_NAME,
-  deepMerge, setAtPath, targetEntries, TARGETS,
-} = require('@omega.js/config');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { defaultsOver, FILE_NAME } = require('@omega.js/config');
 
-/**
- * The target-only defaults a brand file lacks: each framework target's
- * refinements, judged on the view loadConfig resolves for it (the shared
- * blocks, then `targets.<name>`) once the shared heal has landed, and written
- * back under `targets.<name>`, the layer that view reads them from.
- *
- * @param {object} raw - The parsed brand file.
- * @param {Array<{ path: string, value: * }>} shared - The shared heal.
- * @returns {{ missing: Array<{ path: string, value: * }>, comments: Object<string, string> }}
- */
-function targetDefaults(raw, shared) {
-  const filled = structuredClone(raw);
-  for (const entry of shared) setAtPath(filled, entry.path, structuredClone(entry.value));
-  const { targets = {}, ...base } = filled;
+const { writtenConfig } = require('../../../lib/config-write.js');
 
-  const missing = [];
-  const comments = {};
-  for (const { name, type } of targetEntries(raw).filter((entry) => TARGETS.includes(entry.type))) {
-    const prefix = `targets.${name}`;
-    for (const entry of missingDefaults(deepMerge(base, targets[name]), type)) {
-      missing.push({ path: `${prefix}.${entry.path}`, value: entry.value });
-    }
-    for (const [dotted, description] of Object.entries(defaultComments(type))) {
-      comments[`${prefix}.${dotted}`] = description;
-    }
-  }
-
-  return { missing, comments };
-}
-
-module.exports = async ({ brandRoot, options = {} }) => {
-  const configPath = resolveConfigPath(brandRoot);
-  if (!configPath) {
+module.exports = async ({ brandRoot, companyConfig }) => {
+  const written = writtenConfig(brandRoot);
+  if (!written) {
     console.log(`      ${chalk.dim(`⊘ no ${join('config', FILE_NAME)} yet (the config operation reports it)`)}`);
     return null;
   }
 
-  // The RAW file, not the resolved config: resolution already merged the
-  // defaults in, so every block would read as present.
-  const raw = JSON5.parse(jetpack.read(configPath));
-  const shared = missingDefaults(raw);
-  const target = targetDefaults(raw, shared);
-  const missing = [...shared, ...target.missing];
+  // The two files as written, never the resolved config: only a file says who answered
+  const lines = defaultsOver(written, companyConfig);
 
-  if (missing.length === 0) {
-    console.log(`      ${chalk.green('✓')} ${FILE_NAME} carries every schema default`);
-    return null;
+  if (lines.length === 0) {
+    console.log(`      ${chalk.green('✓')} no line of ${FILE_NAME} hides a company answer`);
+  }
+  for (const { path, value, company } of lines) {
+    console.log(`      ${chalk.yellow('⚠')} ${FILE_NAME} holds omega's default over the company's answer: ${chalk.cyan(path)} is ${JSON.stringify(value)}, the company says ${JSON.stringify(company)}. Delete the line to use the company's.`);
   }
 
-  const blocks = missing.map((entry) => entry.path);
-
-  if (options.dryRun) {
-    return dryRunPlan(
-      `materialize ${blocks.join(', ')} in ${FILE_NAME}`,
-      { output: { defaults: { planned: blocks } } },
-    );
-  }
-
-  writeConfigValues(
-    brandRoot,
-    Object.fromEntries(missing.map((entry) => [entry.path, entry.value])),
-    { comments: { ...defaultComments(), ...target.comments } },
-  );
-
-  for (const block of blocks) {
-    console.log(`      ${chalk.green('+')} ${FILE_NAME} ← ${chalk.cyan(block)} ${chalk.dim('(schema default)')}`);
-  }
-
-  return { output: { defaults: { materialized: blocks } } };
+  return { output: { defaults: { overCompany: lines.map(({ path }) => path) } } };
 };

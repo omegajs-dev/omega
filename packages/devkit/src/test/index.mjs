@@ -36,6 +36,7 @@ export { parentPid } from './parent-pid.js';
 export { stubModule } from './stub-module.js';
 export { assertStubsLoaded } from './stubs-loaded.js';
 export { bundledModule } from './bundled-module.js';
+export { PASTED_SECRETS, shownPieces } from './pasted-secrets.js';
 export { escapeRegex } from '../escape-regex.js';
 
 // The cap on a verb a suite runs to its end in a child: a build, or a target's checks and stage, then a runner pass.

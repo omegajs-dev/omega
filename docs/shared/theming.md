@@ -11,8 +11,9 @@ its quality hook fires on every stylesheet edit (contrast, focus, and reduced-mo
 
 1. **Tokens** — `packages/web/core/css/tokens/_index.scss` emits the
    `--omega-*` custom-property contract: neutrals (`ground`, `surface`,
-   `surface-2`, `ink`, `ink-muted`, `ink-faint`, `line`, `line-strong`), the
-   accent family (`accent`, `-hover`, `-active`, `-subtle`, `-ink`, `-ring`),
+   `surface-2`, `ink`, `ink-muted`, `ink-faint`, `line`, `line-strong`), the raised
+   card (`raised`, `raised-line`, `raised-shadow`), the accent
+   family (`accent`, `-rgb`, `-hover`, `-active`, `-subtle`, `-ink`, `-ring`),
    status (`ok`/`warn`/`danger`, each with an `-rgb` channel twin — see
    "One status hue site-wide" below), the categorical ramp (`chart-1`…`chart-6` —
    series-1 rides the accent, the rest are CVD-validated muted hues, cool half
@@ -66,11 +67,10 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
 `$classy-surface-2-light` (compile-time `$body-secondary-bg`) and
 `--bs-secondary-bg-rgb` in classy's root bridge.
 
-Two readings of a segmented control are both sanctioned, and both work in both
-modes: a RAISED track (surface + `--omega-line-strong` + `shadow-1`, selected
-segment recessed to surface-2, the billing toggle) or a RECESSED track
-(surface-2 straight on the ground, selected segment raised to white, the
-platform rail).
+- **Two readings of a segmented control are both sanctioned**, and both work in both modes:
+  - a RAISED track (surface + `--omega-line-strong` + `shadow-1`), its selected segment recessed to surface-2: the billing toggle;
+  - a RECESSED track (surface-2 with an `--omega-line` edge), its selected segment raised as a card: a [button group](#sliders-and-button-groups).
+- **The raised card has three tokens of its own**: `--omega-raised` (its ground), `--omega-raised-line` (its edge, and a slider's groove) and `--omega-raised-shadow` (its shadow, and a slider handle's). `.omega-ink-panel`, dark in both modes, sets their dark values for what lies on it.
 
 ## brand.color → the accent ramps
 
@@ -80,11 +80,16 @@ unset leaves the token sheet's neutral placeholder standing) and it drives
 `composeBrandTokens()` (`packages/devkit/src/brand-tokens.js`): a light ramp plus a **dark-mode variant**
 (darker brands lift into a legible lightness band for the charcoal ground;
 already-light brands pass through). `core/_includes/core/head.html` emits both
-as inline `:root` blocks AFTER the css bundles — same three-stamp plumbing as
-the token sheet — so the ramp wins the cascade everywhere, including
-`.btn-primary`, links, focus rings, `.form-check-input:checked`,
-`.progress-bar`, and `.text-primary`/`.bg-primary` (classy re-points those at
-the tokens).
+as inline `:root` blocks AFTER the css bundles, with the same three-stamp
+plumbing as the token sheet, so the ramp wins the cascade everywhere.
+
+- **In every theme the accent comes from the tokens, not from `$primary`.** Two files under `themes/bootstrap/` do it once for all of them:
+  - `overrides/_accent.scss` points Bootstrap's `--bs-primary`, `--bs-primary-rgb` and link variables at the tokens. So links, `.text-primary`, `.bg-primary` and `.border-primary` follow the brand and obey their opacity classes. `.bg-primary-soft` is `--omega-accent-subtle` (`overrides/_soft-colors.scss`).
+  - `_config.scss` hands Bootstrap the tokens where it would bake `$primary`: checked and half-checked boxes, active items, progress bars, sliders, focus rings. A theme with a Bootstrap of its own forwards that file, not `scss/bootstrap.scss`. A value in a theme's or a brand's own `with (...)` still wins.
+- **What `$primary` still colors**: the shades Sass mixes from it (`.bg-primary-subtle`, `.border-primary-subtle`, `.text-primary-emphasis`, `.table-primary`, `.link-primary` on hover) and, in newsflash and neobrutalism, `.btn-primary` and `.btn-outline-primary`. The other themes import `overrides/_buttons-primary.scss`, which fills those two from the tokens.
+  - Neobrutalism and the starter theme (`_template`) also take their accent tokens from it, and newsflash its dark ones, until `brand.color` fills them.
+- **A theme or a sheet that re-values `--omega-accent` re-values `--omega-accent-rgb` with it**, in each mode. The twin holds the same color as plain channels (`37, 99, 235`), which is what Bootstrap paints an accent with an opacity from. The three status hues have [the same rule](#one-status-hue-site-wide).
+- **An icon inside CSS (a `data:` image) cannot read a token**, so the check mark of a checked box is white under every brand color.
 
 ONE hex, three surfaces ([#912](https://github.com/omegajs-dev/omega/issues/912)).
 Desktop and the extension have no `<head>` of their own to inline into, so their
@@ -98,10 +103,22 @@ import for the variable, `@include brand.ramp;` below it for the css. The mixin
 is why the include sits below: a used module's css is emitted at its LOAD
 position, which is ahead of the token sheet and theme it has to beat, so a
 root-level rule in the partial would lose to the very placeholders it replaces.
-A brand that WANTS a different accent from `brand.color` puts a literal back in
-the `with (...)` block, in place of `brand.$primary`. No `brand.color` at all,
-and the renderer's own fallback (`#2563EB`, the hex the classy theme declares
-with `!default`) is what compiles.
+
+- **A target that wants an accent of its own names it in the config**, `targets.<name>.brand.color`, on all three surfaces. A literal `$primary` in the `with (...)` block recolors only what `$primary` still colors, above.
+- With no `brand.color` at all, the renderer's own fallback (`#2563EB`, the hex the classy theme declares with `!default`) is what compiles.
+
+## Sliders and button groups
+
+- **A `.form-range` is filled with the accent up to a white handle**, in every theme (`themes/bootstrap/overrides/_form-range.scss`). The groove is `--omega-raised-line`, and a ring in `--omega-accent-ring` shows on hover, drag and focus.
+  - It is CSS alone. The handle carries a view timeline, so the browser itself says where it is, and the fill is right for a slider a script adds and after a script's `.value =` that fires no event.
+  - `--omega-range-fill` is the filled part, from 0 to 1. At -1 the browser does not know the handle's place: the groove and the handle show, with no fill.
+  - Chrome and Edge fill it since version 116 and Safari since 26. Firefox has a filled part of its own, which takes the same color.
+- **In classy a `.btn-group` with a selected button is a tray, with that button raised on it as a card** (`themes/classy/css/components/_buttons.scss`). Selected is `.btn.active` or `.btn-check:checked`; the markup needs no class or attribute for the look. A group with nothing selected keeps Bootstrap's joined shape.
+  - `data-omega-segmented` on the group makes the card glide, where the page runs the [motion engine](#motion-library). Only web starts it by itself.
+  - The other themes keep the joined shape and fill the selected button.
+  - A gliding group's first child is the engine's thumb, so Bootstrap joins the first button to it. `themes/bootstrap/overrides/_button-groups.scss` gives that button its start back. A theme whose grouped buttons have a radius of their own names it in `--omega-group-radius`.
+- **Every `.btn` shows a ring when the keyboard is on it**, in the accent. Newsflash adds an outline in volt, alone on its outline buttons, and neobrutalism one in ink. Bootstrap paints the accent one from `--bs-btn-focus-shadow-rgb`, which `overrides/_buttons-adaptive.scss` sets once for all of them. A variant with a value of its own keeps it.
+  - A button whose look takes its `box-shadow` away has no ring left. It gets an `outline` in `--omega-accent-ring`, as the segments of the billing toggle do.
 
 ## Consumer customization (tier 1 — main.scss)
 
@@ -110,13 +127,9 @@ with `!default`) is what compiles.
   (framework / `theme:<id>` / consumer), and whether you already shadow it.
   - Each file's path is spelled from the folder the command runs in (`src/assets/css/main.scss`). `omega customize <path>` takes exactly that string and writes the file there with a provenance header, so nobody reads the theme source tree to guess a path.
   - The css lane lists `main.scss` alone, the one sheet sass resolves by layer: a page sheet loads from every layer, so a copy would double its rules, and a partial resolves against the file importing it, so a copy would never load.
-- **Recolor**: set `brand.color` in omega.json5. No CSS.
-- **Sass knobs**: every variable in `themes/classy/_config.scss` is `!default`
-  — `@use 'omega:main' with ($primary: …, $font-family-sans-serif: …,
-  $border-radius: …)` from the consumer main.scss.
-- **Token overrides**: redefine any `--omega-*` property in `:root` /
-  `[data-bs-theme='dark']` for surgical re-vibing (grays, radii, speeds,
-  shadows, type).
+- **Recolor**: set `brand.color` in omega.json5. No CSS, and no `$primary`, which [colors little](#brandcolor--the-accent-ramps).
+- **Sass knobs**: every variable in `themes/classy/_config.scss` is `!default`: `@use 'omega:main' with ($font-family-sans-serif: …, $border-radius: …)` from the consumer main.scss.
+- **Token overrides**: redefine any `--omega-*` property in `:root` / `[data-bs-theme='dark']` for surgical re-vibing (grays, radii, speeds, shadows, type), a color's `-rgb` twin with it.
 - **Type presets**: stamp `data-omega-type="sans|serif|mono"` on `<html>`
   (via `theme.html.attributes`) or re-point `--omega-font-marketing`
   / `--omega-font-display` directly. Default is the mix pairing — serif
@@ -367,7 +380,7 @@ exactly like icon-renderer.
 | `data-omega-rotate="2600"` | children cycle (hero word rotator, quotes) |
 | `data-omega-marquee` + `.omega-marquee__track/__item` | seamless loop — the set is cloned until half the track covers the container (never runs dry), constant px/s (attr value overrides); clones are `aria-hidden` with focusables detabbed (`tabindex=-1`, still mouse-clickable) so interactive sets (newsflash ticker headlines) stay accessible |
 | `data-omega-scroll-watch="24"` | stamps `data-omega-scrolled` (glassy nav) |
-| `data-omega-segmented` | gliding-thumb segmented control: engine injects `.omega-segmented__thumb` and tracks the checked/`.active` segment (billing toggle, platform rails, footer appearance) |
+| `data-omega-segmented` | gliding-thumb segmented control: engine injects `.omega-segmented__thumb` and tracks the checked/`.active` segment ([button groups](#sliders-and-button-groups), billing toggle, footer appearance) |
 | `data-omega-dotfield="22"` | canvas dot grid (value = px spacing): slow traveling wave, dots tint along ONE drifting rainbow gradient, pointer glow (tracked window-level so the fixed nav can't blind it); the loop starts only once first paint has settled and repaints at 30fps (below), reduced motion gets ONE still grid, and static CSS dots remain for no-JS |
 | `.omega-hover-lift/-raise/-dim`, `.omega-pressable`, `.omega-hover-nudge .omega-nudge` | pure-CSS hover/press effects |
 | `.omega-interactive` (+ `--lift`) | whole-surface click affordance: warm on hover/focus-visible, ring on focus, tint on press |
@@ -546,12 +559,9 @@ Resilience rules (load-bearing):
   autoplaying band at once (the hero's video demo, `marketing/product-demo`) —
   a section never forks its own pause. Once parked, a rescan leaves a video
   the visitor started alone.
-- The PurgeCSS safelist keeps every `omega-`-namespaced selector plus
-  Bootstrap's own JS-toggled transition classes (`collapse`/`collapsing`/
-  `show`/`showing`/`fade` — `src/assets.js`) because that state is
-  runtime-stamped and never visible to the content scan. **New
-  runtime-stamped classes must live in the `omega-` namespace** (or join the
-  safelist explicitly).
+- **The PurgeCSS safelist keeps what a script stamps at runtime** and the content scan never sees (`PURGE_SAFELIST` in `src/assets.js`): every `omega-`-namespaced selector, the share buttons' `social-share-<platform>` classes, and Bootstrap's own JS-toggled transition classes (`collapse`/`collapsing`/`show`/`showing`/`fade`).
+  - **New runtime-stamped classes must live in the `omega-` namespace**, or join the safelist explicitly.
+  - One selector shape is dropped whatever it names: [web/index.md](../web/index.md#key-contracts).
 
 **Classy never raises on hover** (Ian 2026-08-29,
 [#686](https://github.com/omegajs-dev/omega/issues/686)). Nothing travels

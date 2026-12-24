@@ -32,7 +32,7 @@ async function runOp(t, config, { env: vars = {}, stage } = {}) {
   if (stage) stage(brandRoot);
   const env = ownEnv(Object.fromEntries(Object.entries(vars).map(([name, value]) => [name, value ?? undefined])));
 
-  const lines = captureConsole(t);
+  const lines = captureConsole(t, ['log', 'warn', 'error']);
   const brand = loadBrand(brandRoot, { env });
   const result = await envRulesOp({ brandRoot: brand.root, brandConfig: brand.config, options: { env } });
   return { result, lines, keys: result.output.envRules.violations.map((violation) => violation.key) };
@@ -220,6 +220,20 @@ describe('env-rules', () => {
 
     assert.deepStrictEqual(keys.sort(), ['APPLE_API_KEY', 'CSC_LINK']);
     assert.match(lines.join('\n'), /certificates\.providers\.apple/);
+  });
+
+  // The tree answers APPLE_API_KEY, so a check cut short by the bad path would call it missing
+  test('env-rules op: a signing path that climbs out with ../, or names no file, is named, and the op goes on', async (t) => {
+    for (const [typed, named] of [['../outside.p12', '../outside.p12'], ['certs/gone.p12', path.join('certs', 'gone.p12')]]) {
+      const { lines, keys } = await runOp(t, APPLE_BRAND, {
+        env: { ...GA_KEYS, ...APPLE_ENV, CSC_LINK: typed, SNAPCRAFT_STORE_CREDENTIALS: null },
+        stage: stageSigningTree,
+      });
+
+      assert.ok(lines.some((line) => line.includes('CSC_LINK') && line.includes(named)), lines.join('\n'));
+      assert.ok(keys.includes('SNAPCRAFT_STORE_CREDENTIALS'), `a key that is missing is not among ${keys.join(', ')}`);
+      assert.ok(!keys.includes('APPLE_API_KEY'), 'a key the signing tree answers is called missing');
+    }
   });
 
   test('env-rules: the op runs in the workspace service', () => {

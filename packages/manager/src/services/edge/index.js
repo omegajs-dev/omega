@@ -6,7 +6,7 @@
  * write (Cloudflare requires current state before patching) and caches its
  * read step to .omega/cache/cloudflare/{op}.json.
  *
- * Auth: CLOUDFLARE_TOKEN in the brand .env. No token → the service skips.
+ * Auth: CLOUDFLARE_TOKEN in the `.env` cascade. No token → the service skips.
  * Subdomain projects (brand.url not an apex) use the parent zone and run only
  * zone + dns-records; zone-level settings belong to the parent brand.
  */

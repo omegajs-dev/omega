@@ -126,6 +126,27 @@ describe('mergeValue', () => {
   });
 });
 
+// A job that picks one provider takes the last live name of its map, so the order decides who runs
+describe('the order of the merged names', () => {
+  test('the names the more specific level writes come last, in the order it writes them', () => {
+    assert.deepStrictEqual(Object.keys(mergeValue({ a: 1, b: 1, c: 1 }, { b: 2, d: 2 })), ['a', 'c', 'b', 'd']);
+  });
+
+  test('an inner map follows the same order', () => {
+    const { list } = mergeValue({ list: { a: 1, b: 1, c: 1 } }, { list: { b: 2, d: 2 } });
+
+    assert.deepStrictEqual(Object.keys(list), ['a', 'c', 'b', 'd']);
+  });
+
+  test('a name whose value is undefined moves nothing', () => {
+    assert.deepStrictEqual(Object.keys(mergeValue({ a: 1, b: 1 }, { a: undefined })), ['a', 'b']);
+  });
+
+  test('each of three levels moves the names it writes behind those of the levels before it', () => {
+    assert.deepStrictEqual(Object.keys(deepMerge({ x: 1, y: 1 }, { y: 2 }, { x: 3 })), ['y', 'x']);
+  });
+});
+
 describe('a class instance is one value, never taken apart', () => {
   class Moment {
     constructor() {
@@ -169,7 +190,7 @@ describe('a key named __proto__', () => {
       const { theme } = merge({ theme: { id: 'a' } }, sent());
 
       assert.strictEqual(Object.getPrototypeOf(theme), Object.prototype);
-      assert.deepStrictEqual(Object.entries(theme), [['id', 'classy'], ['__proto__', { admin: true }]]);
+      assert.deepStrictEqual(Object.entries(theme), [['__proto__', { admin: true }], ['id', 'classy']]);
       assert.strictEqual(theme.id, 'classy');
     });
 

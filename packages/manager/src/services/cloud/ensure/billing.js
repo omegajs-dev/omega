@@ -19,7 +19,7 @@ function resolveBillingAccount(context, api) {
     label: 'Billing account',
     instructions: [
       'Blaze (pay-as-you-go) unlocks functions deploys and outbound network.',
-      'The account you pick links to this brand\'s projects from now on.',
+      'The account you pick links to the projects of every brand of your company from now on, or to this brand\'s alone when it has none.',
     ],
     choices: () => api.listBillingAccounts(),
     getName: (account) => `${account.displayName} (${account.name.replace('billingAccounts/', '')})${account.open === false ? ' [closed]' : ''}`,

@@ -178,9 +178,8 @@ function subscription({ email, received = NEWSLETTER_RECEIVED_FLOOR, openRate = 
 
 const NEWSLETTER_ENABLED = { campaigns: { enabled: true }, newsletter: { enabled: true } };
 
-// Both providers live, and the prune switched on explicitly: the same shape the
-// schema materializes into every brand config (`marketing.prune.enabled`,
-// default true).
+// Both providers live, and the prune switched on explicitly: the same shape every
+// loaded config has (`marketing.prune.enabled`, the schema's default true).
 const PRUNE_ENABLED = { ...NEWSLETTER_ENABLED, prune: { enabled: true } };
 
 // The per-brand off switch: the ONE value that stops the monthly run.
@@ -649,8 +648,8 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
   // ─── 10. The cron entry reads a DEFAULT-ON switch ───
   // `marketing.prune.enabled` carries the schema default `true`, so the entry
-  // runs unless it reads an explicit false: a config assembled outside
-  // loadConfig()'s materialization still runs the monthly prune.
+  // runs unless it reads an explicit false: a config put together without
+  // loadConfig(), so with no defaults in it, still runs the monthly prune.
   test('entry: a marketing block with no prune key still runs every lane', async () => {
     const { admin, logged } = await ownRun();
     const { ctx } = pruneCtx(admin);

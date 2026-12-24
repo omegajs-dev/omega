@@ -3,12 +3,12 @@
  *
  *   - Plain objects merge key by key; every other value REPLACES, the value itself: a later
  *     payment.products array wins whole, and a class instance is never taken apart.
- *   - `null` replaces, so a more specific level can null-out a value.
- *   - An `undefined` value is skipped. `deepMerge` also skips a falsy LAYER, so a caller
- *     passes an optional layer without guarding; `mergeValue` merges two values.
- *   - A key named `__proto__` is an ordinary key: every copy is built from entries, never
- *     by assignment, which would set the copy's prototype.
- *   - Inputs are never mutated. docs/shared/config.md § merge rules.
+ *   - The names the more specific level writes come last, in the order it writes them.
+ *   - `null` replaces, so a more specific level can null-out a value. `undefined` is skipped.
+ *   - `deepMerge` skips a falsy LAYER, so a caller passes an optional one without guarding;
+ *     `mergeValue` merges two values. Inputs are never mutated.
+ *   - A key named `__proto__` is an ordinary key: every copy is built from entries, never by
+ *     assignment, which would set the copy's prototype. docs/shared/config.md § merge rules.
  */
 
 // Plain is an object whose prototype is null or the root one, of any realm: an array, a Date,
@@ -37,7 +37,8 @@ function clone(value) {
 
 /**
  * The rule on two values: `over` wins unless it is undefined, and two plain objects merge
- * key by key into a fresh object. Never clones, so an untouched branch is shared.
+ * key by key into a fresh object, the names only `base` holds before every name `over`
+ * writes. Never clones, so an untouched branch is shared.
  * @param {*} base - The less specific value.
  * @param {*} over - The more specific value.
  * @returns {*} The merged value.
@@ -51,11 +52,13 @@ function mergeValue(base, over) {
     return over;
   }
 
-  const merged = Object.entries(over)
+  const written = Object.entries(over)
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => [key, mergeValue(Object.hasOwn(base, key) ? base[key] : undefined, value)]);
+  const names = new Set(written.map(([key]) => key));
+  const unwritten = Object.entries(base).filter(([key]) => !names.has(key));
 
-  return { ...base, ...Object.fromEntries(merged) };
+  return Object.fromEntries([...unwritten, ...written]);
 }
 
 /**

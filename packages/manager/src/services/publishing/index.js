@@ -3,7 +3,7 @@
  * SHIP, collected at setup time instead of discovered at release time, derived
  * from the declaration (`targets.<name>.platforms.<platform>.formats`) through
  * @omega.js/config's format table. It asks for the developer KEYS a shipped
- * format needs (brand `.env`, lib/service-input.js) and the per-listing store
+ * format needs (`.env`, lib/service-input.js) and the per-listing store
  * IDS (config, never `.env`, with a "not yet" skip), and it provisions the one
  * thing a store lets us create, the Snap Store name (ensure/snap-name.js).
  * `certificates` keeps the APPLE material. A run that cannot ask never prompts

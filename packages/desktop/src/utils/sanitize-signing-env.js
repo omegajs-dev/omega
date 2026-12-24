@@ -5,9 +5,12 @@
 // So an empty or whitespace-only value on these keys is deleted, and electron-builder's own
 // auto-discovery applies. Returns the removed keys, for logging.
 
+const { SIGNING_FILE_KEYS } = require('@omega.js/devkit/signing-env');
+
 const SIGNING_ENV_KEYS = [
-  'CSC_LINK',
+  ...SIGNING_FILE_KEYS,
   'CSC_KEY_PASSWORD',
+  'CSC_INSTALLER_KEY_PASSWORD',
   'CSC_NAME',
   // electron-builder's OWN Windows cert name — @omega.js/desktop's signer reads
   // WIN_EV_TOKEN_PATH.
@@ -16,7 +19,6 @@ const SIGNING_ENV_KEYS = [
   'WIN_EV_TOKEN_PATH',
   'WIN_TIMESTAMP_URL',
   'SIGNTOOL_PATH',
-  'APPLE_API_KEY',
   'APPLE_API_KEY_ID',
   'APPLE_API_ISSUER',
   'APPLE_ID',

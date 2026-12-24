@@ -36,6 +36,16 @@ const DRAIN_GRACE_MS = 1000;
 const DEFAULT_IDLE_MS = 60000;
 
 /**
+ * Where a project's test launches keep the app's data. Electron's own folder is named after
+ * the app alone, so two projects' runs on one machine would wipe it under each other.
+ * @param {string} projectRoot - The project the launch runs in.
+ * @returns {string} The folder, gitignored; the boot adds ` (Testing)` to it.
+ */
+function testProfile(projectRoot) {
+  return path.join(projectRoot, '.omega', 'test-profile');
+}
+
+/**
  * The Electron binary, resolved the way Node resolves from `root` (hoisted installs included).
  * @param {string} root - The project root.
  * @returns {string|null} The binary path, or null when Electron is not installed.
@@ -52,17 +62,19 @@ function resolveElectron(root) {
  * The args an Electron child launches with: a Linux CI runner gets `--no-sandbox`,
  * since Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted,
  * and macOS gets `--use-mock-keychain`, so `safeStorage` never asks the real keychain;
- * then devkit's `chromeArgs(env)`, the offline switch on a normal run and none under
- * `--extended`; then `-r` and the connect trap, for the main process's own sockets, which
- * reads the run's mode itself. Each is before the app folder, or it is the app's to read.
+ * then the app's data folder when one is given; then devkit's `chromeArgs(env)`, the offline
+ * switch on a normal run and none under `--extended`; then `-r` and the connect trap, for the
+ * main process's own sockets, which reads the run's mode itself. Each is before the app folder,
+ * or it is the app's to read.
  * @param {string} entry - The app directory Electron loads.
- * @param {{env?: object, platform?: string}} [options] - The environment and platform to read.
+ * @param {{env?: object, platform?: string, profile?: string}} [options] - The environment and platform to read, and the app's data folder.
  * @returns {string[]} The args.
  */
-function electronArgs(entry, { env = process.env, platform = process.platform } = {}) {
+function electronArgs(entry, { env = process.env, platform = process.platform, profile = null } = {}) {
   const sandbox = isCI(env) && platform === 'linux' ? ['--no-sandbox'] : [];
   const keychain = platform === 'darwin' ? ['--use-mock-keychain'] : [];
-  return [...sandbox, ...keychain, ...chromeArgs(env), '-r', CONNECT_TRAP, entry];
+  const data = profile ? [`--user-data-dir=${profile}`] : [];
+  return [...sandbox, ...keychain, ...data, ...chromeArgs(env), '-r', CONNECT_TRAP, entry];
 }
 
 /**
@@ -81,12 +93,12 @@ function appEnv(extra = {}) {
  * Spawn an app child with piped output, ended when this process exits: a file
  * process the kit ends never leaves its app behind. A page of it that crashes is
  * reported at once (devkit's empty-cores.js).
- * @param {{bin: string, entry: string, cwd: string, env: object}} options - The binary, the app it loads, its cwd and env.
+ * @param {{bin: string, entry: string, cwd: string, env: object, profile?: string}} options - The binary, the app it loads, its cwd, env and data folder.
  * @returns {object} The child.
  */
-function spawnApp({ bin, entry, cwd, env }) {
+function spawnApp({ bin, entry, cwd, env, profile }) {
   emptyCores();
-  const child = spawn(bin, electronArgs(entry, { env }), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(bin, electronArgs(entry, { env, profile }), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const onExit = () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   };
@@ -230,12 +242,12 @@ function reportedId(line) {
  * given; with every case reported it resolves on one gray line, since the silence
  * fails nothing. A non-zero exit rejects quoting the child's last stderr lines;
  * a clean exit resolves.
- * @param {{bin: string, entry: string, cwd: string, env: object, onLine: Function, label: string, cases: Array<{id: string}>, idleMs?: number, hint?: Function}} options
+ * @param {{bin: string, entry: string, cwd: string, env: object, onLine: Function, label: string, cases: Array<{id: string}>, idleMs?: number, hint?: Function, profile?: string}} options
  * @returns {Promise<void>}
  */
-function driveApp({ bin, entry, cwd, env, onLine, label, cases, idleMs = DEFAULT_IDLE_MS, hint = null }) {
+function driveApp({ bin, entry, cwd, env, onLine, label, cases, idleMs = DEFAULT_IDLE_MS, hint = null, profile }) {
   return new Promise((resolve, reject) => {
-    const child = spawnApp({ bin, entry, cwd, env });
+    const child = spawnApp({ bin, entry, cwd, env, profile });
     const reported = new Set();
     let timer = null;
     let settled = false;
@@ -288,5 +300,5 @@ function idleBudget(cases = [], { env = process.env } = {}) {
 }
 
 module.exports = {
-  EVENT_PREFIX, NO_ELECTRON_REASON, KILL_GRACE_MS, resolveElectron, electronArgs, appEnv, spawnApp, readChildOutput, childEnded, exitError, endChild, lastRuntimeLogLine, runtimeLogHint, driveApp, idleBudget,
+  EVENT_PREFIX, NO_ELECTRON_REASON, KILL_GRACE_MS, resolveElectron, testProfile, electronArgs, appEnv, spawnApp, readChildOutput, childEnded, exitError, endChild, lastRuntimeLogLine, runtimeLogHint, driveApp, idleBudget,
 };

@@ -81,10 +81,11 @@ esac
 
 if [ "$(basename "$file_path")" = "database.rules.json" ]; then
   refuse <<EOF
-omega:guard — $rel carries the OMEGA-managed realtime-database rules block.
-That block is generated: edit config/omega.json5 for what it reflects, and let
-the target checks rewrite the file (\`npx omega test\` in the backend target).
-The brand's OWN security rules source is firestore.rules, which is yours.
+omega:guard: $rel carries omega's block of Realtime Database rules.
+The text between the two OMEGA markers is omega's, and every omega verb keeps
+it up to date. A rule of the brand's own goes outside the block, typed by a
+person: this hook cannot tell the two parts apart.
+The brand's Firestore rules live in firestore.rules, which is yours to edit.
 EOF
 fi
 

@@ -8,7 +8,7 @@
  * missingEnvKeys for `publish`. Values are never read here, only names.
  */
 
-const { enabledFormats, formatKeys, getAtPath, FORMATS } = require('@omega.js/config');
+const { enabledFormats, formatKeys, getAtPath, schemaRule, FORMATS } = require('@omega.js/config');
 
 // The ONE walk that collects every ship credential. Named in each refusal, so
 // the fix is a command away instead of a hunt through the env schema.
@@ -54,7 +54,7 @@ function shipPlan(config, target) {
  */
 function shipKeyRefusal(missing) {
   const lines = missing.map(({ text, label }) => `  ${text}: `
-    + `${label} cannot publish without it. Run \`${PUBLISHING_WALK}\` (it asks for the key and writes the brand .env), then re-run.`);
+    + `${label} cannot publish without it. Run \`${PUBLISHING_WALK}\` (it asks for the key and saves it), then re-run.`);
 
   return `${missing.length} ship credential(s) this brand's declaration requires are empty in the .env cascade (company/brand/target).\n${lines.join('\n')}`;
 }
@@ -110,7 +110,11 @@ function listingManualStep({ label, console: consoleUrl, paths, asset }) {
   const steps = values.map((value) => value.how(consoleUrl));
   if (asset && values.includes(LISTING_VALUES.id)) steps.push(`upload ${asset} from the release`);
 
-  return `${label} has no ${values.map((value) => value.name).join(' and no ')} yet: ${steps.join(', ')}, then set ${paths.join(' and ')} in config/omega.json5 and re-run.`;
+  // An answer every brand of a company shares belongs in the company's file
+  const shared = values.filter((value, index) => schemaRule(paths[index])?.answerLevel === 'company').map((value) => value.name);
+  const home = shared.length > 0 ? ` (the ${shared.join(' and the ')} in the company's, when the brand has one)` : '';
+
+  return `${label} has no ${values.map((value) => value.name).join(' and no ')} yet: ${steps.join(', ')}, then set ${paths.join(' and ')} in config/omega.json5${home} and re-run.`;
 }
 
 module.exports = { shipPlan, shipKeyRefusal, listingValue, listingPaths, listingManualStep, PUBLISHING_WALK };

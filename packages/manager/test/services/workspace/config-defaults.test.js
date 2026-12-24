@@ -1,171 +1,98 @@
-// Tests for the workspace `defaults` ensure op — the self-healing config:
-// every manage
-// run materializes the schema-defaulted blocks a brand's omega.json5 is
-// missing, with the schema's own description as the guiding comment, and never
-// rewrites a value the brand authored. Real files in a temp dir, no mocks.
+// Tests for the workspace `defaults` ensure op: a manage run writes no default of
+// omega's own into a brand's omega.json5, so a company's answer reaches the brand,
+// and names each line an earlier run left over one. Which lines those are is
+// @omega.js/config's `defaultsOver` suite. Real brands in a temp dir, no mocks.
+
+require('../../lib/machine-floor.js');
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, mkTmp, writeTree, captureConsole } = require('@omega.js/devkit/test');
 const path = require('node:path');
-const JSON5 = require('json5');
+const { stripVTControlCharacters } = require('node:util');
+const { loadConfig, schemaDefaults, deepMerge } = require('@omega.js/config');
 
 const defaultsOp = require('../../../src/services/workspace/ensure/defaults.js');
+const { runManage } = require('../../../src/manage.js');
+const { companyMachine } = require('../../lib/company-machine.js');
+const { readConfigSource } = require('../../lib/config-fixture.js');
+const { installedMachine } = require('../../lib/fake-claude.js');
+const { toolProbe } = require('../../lib/tool-probe.js');
 
-// A hand-authored brand config: comments and blank lines are load-bearing,
-// marketing is switched OFF against the schema default, and whole sections
-// (search, monitoring, …) have never been written.
-const AUTHORED = `// Fixture Brand — hand-edited
+// `claude` is on the machine with the plugin current, and no question is asked.
+// A run writes into the env it is handed, so each case takes a copy.
+const BASE = { ...installedMachine().claudeOnPath(), OMEGA_NON_INTERACTIVE: '1' };
+
+/** A brand monorepo with a website, `lines` the rest of its hand-commented config. */
+function stageBrand(lines) {
+  return writeTree({
+    'config/omega.json5': `// Fixture Brand, by hand
 {
   brand: {
     id: 'fixture-brand', // single quotes, stay single
     name: "Fixture Brand",
+    url: 'https://fixture-brand.test',
   },
-
-  /* marketing — the brand disabled pruning on purpose */
-  marketing: {
-    prune: {
-      enabled: false,
-    },
-  },
-
-  targets: {
-    web: { type: 'web' },
-  },
+  ${lines}
+  targets: { web: { type: 'web' } },
 }
-`;
-
-function makeBrand(contents = AUTHORED) {
-  const root = mkTmp('omega-config-defaults-');
-  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), contents);
-  return root;
+`,
+    'package.json': JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }),
+    'targets/web/package.json': JSON.stringify({ name: 'fixture-web', private: true }),
+  }, 'omega-config-defaults-');
 }
 
-const configPath = (root) => path.join(root, 'config', 'omega.json5');
-const read = (root) => fs.readFileSync(configPath(root), 'utf8');
+/** The workspace step of `omega manage` over a brand: its result, and the lines the run printed. */
+async function manageWorkspace(t, root, env) {
+  const lines = captureConsole(t, ['log', 'warn']);
+  const report = await runManage(root, { service: 'workspace', env, execFn: toolProbe() });
+
+  return { result: report.results.workspace, printed: lines.map((line) => stripVTControlCharacters(line)) };
+}
 
 describe('config-defaults', () => {
-  test('defaults: a config missing a schema-defaulted block gains it, comments intact', async () => {
-    const root = makeBrand();
+  test('a brand of a company keeps its file byte for byte, and what it does not say comes from the company', async (t) => {
+    const { env } = companyMachine(`{
+  marketing: { newsletter: { enabled: false } },
+  payment: { currency: 'EUR' },
+  translation: { default: 'de' },
+}`, { base: BASE });
+    const root = stageBrand("company: { id: 'fixture-co' },");
+    const before = readConfigSource(root);
 
-    const result = await defaultsOp({ brandRoot: root, options: {} });
+    await manageWorkspace(t, root, env);
 
-    const source = read(root);
-    const parsed = JSON5.parse(source);
-
-    assert.strictEqual(parsed.marketing.campaigns.enabled, true, 'the missing sibling block materialized');
-    assert.strictEqual(parsed.search.providers.searchConsole.enabled, true, 'a whole missing section materialized');
-    assert.deepStrictEqual(parsed.search.providers.searchConsole.sitemapPaths, ['/sitemap.xml']);
-
-    // Every authored byte survives: comments, quote style, blank lines
-    assert.ok(source.includes('// Fixture Brand — hand-edited'));
-    assert.ok(source.includes("id: 'fixture-brand', // single quotes, stay single"));
-    assert.ok(source.includes('/* marketing — the brand disabled pruning on purpose */'));
-
-    // Every materialized key carries the schema's own guiding comment, wrapped
-    // at its own indent
-    assert.match(source, /\n {8}\/\/ false = skip sitemap submission to Google Search Console\.\n {8}submitSitemap: true,/);
-    assert.match(source, /\/\/ Role-level switch for email marketing[\s\S]*?\n {6}enabled: true,/);
-
-    assert.ok(result.output.defaults.materialized.includes('search'), 'the run output names what was healed');
+    assert.strictEqual(readConfigSource(root), before);
+    const { config } = loadConfig(root, undefined, { env });
+    assert.deepStrictEqual([config.marketing.newsletter.enabled, config.payment.currency, config.translation.default], [false, 'EUR', 'de']);
   });
 
-  test('a resolution-only default (connections) is never written into the brand file', async () => {
-    // `materialize: false` on the schema rule: the connection cards' presentation
-    // resolves from the framework and is never copied into a brand's config,
-    // where it would drift from the framework it came from.
-    const root = makeBrand();
+  test('a brand with no company keeps its file too, resolves every default, and has no line named', async (t) => {
+    const env = { ...BASE };
+    // A line that repeats omega's default hides nobody's answer here
+    const root = stageBrand("payment: { currency: 'USD' },");
+    const before = readConfigSource(root);
 
-    const result = await defaultsOp({ brandRoot: root, options: {} });
+    const { result } = await manageWorkspace(t, root, env);
 
-    const source = read(root);
-    const parsed = JSON5.parse(source);
-
-    assert.strictEqual(parsed.connections, undefined, `the brand file gained no connections block: ${source}`);
-    assert.ok(!source.includes('Per-provider user-connection settings'), 'nor its schema description as a comment');
-    assert.ok(!result.output.defaults.materialized.includes('connections'), 'and the run never claims to have healed one');
-    assert.ok(result.output.defaults.materialized.includes('search'), 'while the ordinary blocks still materialize');
+    assert.strictEqual(readConfigSource(root), before);
+    const { config } = loadConfig(path.join(root, 'targets', 'web'), 'web', { env });
+    assert.deepStrictEqual(deepMerge(config, schemaDefaults('web')), config, 'laying every default over the loaded config changes nothing');
+    assert.deepStrictEqual(result.output.defaults.overCompany, []);
   });
 
-  test('the repo block is never materialized, because its presence IS the switch', async () => {
-    // A defaulted `repo: { provider: 'github' }` would say every brand hosts its
-    // source somewhere, and the repo service would run for a brand that declared
-    // nothing.
-    const root = makeBrand();
+  test('a line that holds omega\'s default over the company\'s answer is named once with both values, kept, and warns nobody', async (t) => {
+    const { env } = companyMachine("{ payment: { currency: 'EUR' } }", { base: BASE });
+    const root = stageBrand("company: { id: 'fixture-co' }, payment: { currency: 'USD' },");
+    const before = readConfigSource(root);
 
-    const result = await defaultsOp({ brandRoot: root, options: {} });
+    const { result, printed } = await manageWorkspace(t, root, env);
 
-    assert.strictEqual(JSON5.parse(read(root)).repo, undefined);
-    assert.ok(!result.output.defaults.materialized.includes('repo'));
-  });
-
-  test('a target-only default (web meta.index) lands under targets.<name>, where loadConfig reads it', async () => {
-    const { missingDefaults, deepMerge, undeclaredAuthoredPaths } = require('@omega.js/config');
-    const root = makeBrand();
-
-    const result = await defaultsOp({ brandRoot: root, options: {} });
-
-    const parsed = JSON5.parse(read(root));
-    assert.strictEqual(parsed.targets.web.meta.index, true, 'the web refinement materialized in the web entry');
-    assert.strictEqual(parsed.meta, undefined, 'never at the root, which the strict schema reads as shared');
-    assert.deepStrictEqual(undeclaredAuthoredPaths(parsed), [], 'the healed file still validates');
-    assert.ok(result.output.defaults.materialized.includes('targets.web.meta'));
-
-    const { targets, ...shared } = parsed;
-    assert.deepStrictEqual(missingDefaults(deepMerge(shared, targets.web), 'web'), [], 'the web view carries every default');
-    assert.strictEqual(await defaultsOp({ brandRoot: root, options: {} }), null, 'and a second run is a no-op');
-  });
-
-  test('a target that already answers its own default is left alone', async () => {
-    const root = makeBrand(AUTHORED.replace("web: { type: 'web' },", "web: { type: 'web', meta: { index: false } },"));
-
-    await defaultsOp({ brandRoot: root, options: {} });
-
-    assert.strictEqual(JSON5.parse(read(root)).targets.web.meta.index, false);
-  });
-
-  test('defaults: a value the brand authored is never overwritten', async () => {
-    const root = makeBrand();
-
-    await defaultsOp({ brandRoot: root, options: {} });
-
-    const parsed = JSON5.parse(read(root));
-    assert.strictEqual(parsed.marketing.prune.enabled, false, 'the brand\'s own decision stands');
-    assert.strictEqual(parsed.brand.id, 'fixture-brand');
-  });
-
-  test('defaults: marketing.prune.enabled materializes TRUE for a brand that never wrote it', async () => {
-    const root = makeBrand(`{
-  brand: { id: 'fixture-brand', name: 'Fixture Brand' },
-}
-`);
-
-    await defaultsOp({ brandRoot: root, options: {} });
-
-    assert.strictEqual(JSON5.parse(read(root)).marketing.prune.enabled, true);
-  });
-
-  test('defaults: a second run heals nothing and leaves the file byte-identical', async () => {
-    const root = makeBrand();
-
-    await defaultsOp({ brandRoot: root, options: {} });
-    const healed = read(root);
-
-    const second = await defaultsOp({ brandRoot: root, options: {} });
-
-    assert.strictEqual(read(root), healed, 'not one byte rewritten');
-    assert.strictEqual(second, null, 'a converged config is a plain no-op');
-  });
-
-  test('defaults: a dry run reports the blocks and writes nothing', async () => {
-    const root = makeBrand();
-    const before = read(root);
-
-    const result = await defaultsOp({ brandRoot: root, options: { dryRun: true } });
-
-    assert.strictEqual(read(root), before, 'a dry run never touches the file');
-    assert.ok(result.output.defaults.planned.includes('search'));
+    const named = printed.filter((line) => line.includes('payment.currency'));
+    assert.strictEqual(named.length, 1, `one line names the path: ${printed.join('\n')}`);
+    for (const said of ['"USD"', '"EUR"']) assert.ok(named[0].includes(said), `${said} is missing from: ${named[0]}`);
+    assert.deepStrictEqual(result.output.defaults.overCompany, ['payment.currency']);
+    assert.strictEqual(readConfigSource(root), before);
+    assert.strictEqual(result.status, 'success', `the run is not warned: ${JSON.stringify(result.warned)}`);
   });
 
   test('defaults: a brand root with no config/omega.json5 steps aside', async () => {
@@ -179,12 +106,11 @@ describe('config-defaults', () => {
     const names = OPERATIONS.workspace.map((op) => op.name);
 
     assert.ok(OPERATIONS.workspace.some((op) => op.name === 'defaults' && op.ensure === true));
-    assert.strictEqual(names.indexOf('defaults'), names.indexOf('config') + 1, 'heals only after the config is known sane');
+    assert.strictEqual(names.indexOf('defaults'), names.indexOf('config') + 1, 'reads the file only after it is known sane');
   });
 
-  test('manager DEFAULTS derive from the schema — one home per default', () => {
+  test('manager DEFAULTS derive from the schema: one home per default', () => {
     const { DEFAULTS } = require('../../../src/config.js');
-    const { schemaDefaults } = require('@omega.js/config');
 
     // The schema answer reaches every manager read site through DEFAULTS…
     assert.strictEqual(DEFAULTS.search.providers.searchConsole.enabled, schemaDefaults().search.providers.searchConsole.enabled);
@@ -205,7 +131,7 @@ describe('config-defaults', () => {
 
   test('no key in MANAGER_DEFAULTS has a schema default', () => {
     const { MANAGER_DEFAULTS } = require('../../../src/config.js');
-    const { schemaDefaults, TARGETS } = require('@omega.js/config');
+    const { TARGETS } = require('@omega.js/config');
     const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
     const leaves = (node, prefix) => Object.entries(node).flatMap(([key, value]) => {
       const dotted = prefix ? `${prefix}.${key}` : key;

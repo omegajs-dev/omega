@@ -23,7 +23,7 @@ A token nothing resolves (a typo, a variable the table below does not carry) fai
 | `{{ page.name }}` | Component name (e.g. `popup`, `pages/dashboard`) | `popup` |
 | `{{ page.path }}` | The view's path under `src/views/`, without `.html` | `popup/index` |
 | `{{ page.title }}` | Page title: the brand name, `Extension` without one | `Tabblar` |
-| `{{ theme.appearance }}` | `config/omega.json5` → `theme.appearance`, `dark` by default | `dark` |
+| `{{ theme.appearance }}` | `config/omega.json5` → `theme.appearance`, `system` by default | `dark` |
 | `{{ cacheBust }}` | Cache-busting timestamp (build time, ms) | `1715568000000` |
 
 Every key of `brand` resolves the same way (`{{ brand.<key> }}`). Nothing else is in scope: the package version and the environment are not page variables.

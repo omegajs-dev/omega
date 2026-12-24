@@ -13,9 +13,13 @@ $_theme-color-names: "primary", "secondary", "success", "info", "warning", "dang
 // Soft Color Generation Loop
 // ============================================
 @each $color-name in $_theme-color-names {
-  // Soft background colors (50% opacity)
+  // Soft background colors (50% opacity; the accent has a tint token of its own)
   .bg-#{$color-name}-soft {
-    background-color: rgba(var(--bs-#{$color-name}-rgb), 0.5) !important;
+    @if $color-name == "primary" {
+      background-color: var(--omega-accent-subtle) !important;
+    } @else {
+      background-color: rgba(var(--bs-#{$color-name}-rgb), 0.5) !important;
+    }
   }
 
   // Soft text colors (more vibrant for readability)

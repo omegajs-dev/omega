@@ -1,9 +1,10 @@
 /**
- * The ONE cascade: the levels in order, the two lookups that answer which level's
- * file or folder wins, and the tree that also says where a new file goes. Wherever
- * two levels can hold the same thing at one relative path, the strongest level
- * holding it wins, and nothing is ever copied down a level. The config chain and
- * the `.env` folds read the same order. The rule: docs/shared/rulings.md.
+ * The ONE cascade: the levels in order, the lookups that answer which level's file
+ * or folder wins, the reading of a path typed in a `.env`, and the tree that also
+ * says where a new file goes. Wherever two levels can hold the same thing at one
+ * relative path, the strongest level holding it wins, and nothing is ever copied
+ * down a level. The config chain and the `.env` folds read the same order.
+ * The rule: docs/shared/rulings.md.
  */
 
 const fs = require('node:fs');
@@ -31,10 +32,25 @@ function assertLevelPath(relPath) {
   }
 }
 
+/**
+ * What sits at a path, or nothing. A name too long for any file is nothing too: that is a
+ * key's own text pasted where its path goes, and it must not end the command that asked.
+ * @param {string} candidate
+ * @returns {fs.Stats|undefined}
+ */
+function statAt(candidate) {
+  try {
+    return fs.statSync(candidate, { throwIfNoEntry: false });
+  } catch (error) {
+    if (error.code !== 'ENAMETOOLONG') throw error;
+    return undefined;
+  }
+}
+
 // A folder named like a file is no file, and the reverse, so neither ever hides a
 // weaker level's.
-const isFile = (candidate) => Boolean(fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
-const isFolder = (candidate) => Boolean(fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
+const isFile = (candidate) => Boolean(statAt(candidate)?.isFile());
+const isFolder = (candidate) => Boolean(statAt(candidate)?.isDirectory());
 
 /**
  * One level's own file, whatever the other levels hold.
@@ -49,7 +65,7 @@ function fileAt(root, relPath) {
 }
 
 /**
- * The one walk over the levels, strongest first, both lookups below are.
+ * The one walk over the levels, strongest first, every lookup below is.
  * @param {string|string[]} relPath
  * @param {object} options - levelFile's options
  * @param {function(string): boolean} isHeld - Whether a candidate path holds the thing looked for.
@@ -106,6 +122,41 @@ function levelDir(relPath, { isDir = isFolder, ...options }) {
 }
 
 /**
+ * The file a path typed in a `.env` names: a full path is read as it is, a relative one is
+ * levelFile's answer, with every place asked on the way.
+ * @param {string} typed - The path as typed.
+ * @param {object} options - levelFile's `targetRoot`, `brandRoot`, `companyRoot` and `env`.
+ * @returns {{ path: string|null, places: string[] }} `path` the file's full path, null when no
+ *   level holds it; `places` the full paths asked, strongest level first.
+ * @throws {Error} levelFile's own, for a relative path that climbs out of its level.
+ */
+function typedFile(typed, options) {
+  const places = [];
+  const asked = (place) => {
+    places.push(place);
+    return isFile(place);
+  };
+
+  if (path.isAbsolute(typed)) return { path: asked(typed) ? typed : null, places };
+
+  const found = strongestLevel(typed, options, asked);
+  return { path: found && found.path, places };
+}
+
+/**
+ * A value typed where a path goes, as a message may print it: a secret pasted there by
+ * mistake is counted, never shown. For a message only: the lookup reads any name.
+ * @param {string} value - The value as typed.
+ * @returns {string} The value itself when it reads like the name of a file: one line, at most
+ *   1024 characters, ending in a dot and 1 to 5 letters or digits. Else what to say of it.
+ */
+function shownValue(value) {
+  if (value.length <= 1024 && /^.*\.[a-z0-9]{1,5}$/i.test(value)) return value;
+
+  return `a value of ${value.length} characters, not shown because it looks like no file name`;
+}
+
+/**
  * One folder a brand and its company both hold, each file in it looked up on its own.
  * @param {string} folder - Relative to the brand root and the company tree alike.
  * @param {object} input - levelFile's `brandRoot`, `companyRoot` and `env`.
@@ -120,4 +171,4 @@ function levelTree(folder, { brandRoot, env, companyRoot = resolveCompanyRoot(br
   return { dirs, find, path: (rel) => find(rel)?.path || path.join(dirs.at(-1), rel) };
 }
 
-module.exports = { LEVELS, levelFile, levelDir, levelTree, fileAt };
+module.exports = { LEVELS, levelFile, levelDir, levelTree, typedFile, shownValue, fileAt };

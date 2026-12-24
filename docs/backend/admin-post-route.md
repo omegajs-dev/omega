@@ -88,4 +88,5 @@ If these need to become configurable later, promote to `config/omega.json5` rath
 - `src/omega/helpers/web-target.js`: `resolveWebTarget()`, the one-or-many rule every CMS route resolves its target through, and the two doors to the brand's repo
   - `cmsContext(config, data)`, the public read's, answers `{ octokit, source, target }` and sets the target and the brand's repo on `data`. It throws a 500 with no `GH_TOKEN` or no repo in config, and the 400s of the target rule.
   - `cmsWriteContext(config, { user, data })`, every write's, checks the caller first (401 signed out, 403 neither admin nor blogger), then answers the same.
+- `test/routes/admin/posts/{create,edit,repo-content}.test.js`: their live cases run these routes on the live test repo alone, never on a website's ([test-framework.md](test-framework.md))
 - `test/content/web-target.test.js`, `test/routes/admin/posts/target-paths.test.js`, `test/routes/content/post-target-scope.test.js`: the target rule, the committed paths, and the scoped read

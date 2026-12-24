@@ -4,9 +4,9 @@
  *
  * A service is named for its config ROLE key (`campaigns`, `captcha`); the
  * provider is a value inside it, never a service name. Every provisioned fact
- * lives in the brand's config/omega.json5, secrets in the brand .env, and a
- * run's own record in .omega/runs/. What each service reconciles:
- * docs/manager/index.md § The services.
+ * lives in config/omega.json5, secrets in the .env, each the brand's or its
+ * company's (lib/answer-home.js), and a run's own record in .omega/runs/. What
+ * each service reconciles: docs/manager/index.md § The services.
  */
 
 const { schemaDefaults, deepMerge, envSchemaEntry, ENV_SCHEMA, generatedEnvKeys, SHIP_SERVICE } = require('@omega.js/config');
@@ -41,7 +41,7 @@ const MANAGER_DEFAULTS = {
   // and lands it there, a headless one skips until it is set.
   cloud: {
     supportEmail: null,   // OAuth consent screen support email (defaults to the AUTHORIZING user's email — Google rejects any address the caller doesn't own; set only for an owned Google Group)
-    organizationId: null, // GCloud org ID, tri-state: null = ask at project create, false = no org (standalone), value = create inside it (proper default permissions)
+    organizationId: null, // GCloud org ID, tri-state: null = ask at project create, false = no org (standalone, never compared), value = create inside it (proper default permissions), and compared with where the project sits on every run
     billingAccount: null, // 'billingAccounts/XXXXXX-XXXXXX-XXXXXX' — tri-state: null = ask, false = stay on Spark, value = auto-upgrade to Blaze
   },
 
@@ -232,7 +232,7 @@ const MANAGER_DEFAULTS = {
   // are in the .env. Its switch (`assets.enabled`, on by default) is a schema default.
 
   // Apple signing for brands with desktop/mobile targets. The credentials are
-  // the brand .env's APPLE_* keys plus the AuthKey_<APPLE_API_KEY_ID>.p8 in
+  // the .env's APPLE_* keys plus the AuthKey_<APPLE_API_KEY_ID>.p8 in
   // .omega/certificates/apple/. bundleIdPrefix MUST be set: the reverse-DNS of
   // the brand domain, like 'com.mycompany' (docs/manager/certificates.md).
   certificates: {
@@ -283,7 +283,7 @@ const MANAGER_DEFAULTS = {
 
 // The manager's defaults layer: the schema's own answers first, this file's
 // service-owned data on top. Every read site (the walk's loadConfig
-// defaults, `DEFAULTS.account.admins`, the zone-settings diff) sees one
+// defaults, the wizard's answers, the zone-settings diff) sees one
 // composed object, and no default has two homes.
 const DEFAULTS = deepMerge(schemaDefaults(), MANAGER_DEFAULTS);
 
@@ -312,7 +312,7 @@ const SERVICE_ORDER = [
   'assets',          // derived logo variants, app icons, social icons (local, mtime-diffed)
   'certificates',    // Apple certs, bundle IDs, provisioning profiles (desktop/mobile targets only)
   'publishing',      // Every SHIP credential the brand's declared formats need: store keys + ids, Windows signing, the snap login
-  'ai',              // AI provider keys asked into the brand .env — the ONE file every target's runtime env composes from
+  'ai',              // AI provider keys, asked into the brand .env
   'disperse',        // registered with no operations today
   'seo',             // parasite SEO GitHub repos — low priority, no downstream deps
   'update',          // installs deps + builds every target

@@ -6,7 +6,7 @@ backend needs before it can call OpenAI or Anthropic (contact inference, content
 newsletter generation). The whole service is the shared setup contract's gate plus a line in
 the run record naming which providers the brand has credentials for.
 
-It runs before the delivery lane, because the keys must be in the brand `.env` before a
+It runs before the delivery lane, because the keys must be in the `.env` cascade before a
 target's runtime env composes from it.
 
 ## What it reconciles
@@ -21,7 +21,7 @@ the operation's output.
 - `ai.enabled: false` (or `ai: false`) is the tri-state opt-out. A brand that does not want AI answers "Disable
   permanently" once and is never asked again.
 
-`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the brand `.env`. Both are OPTIONAL
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, each saved in the brand's `.env` alone, since it switches AI on ([company.md](company.md#where-an-answer-is-saved)). Both are OPTIONAL
 (`gates: false`): preflight never gates a run on them, and the service asks in place. The
 legacy split — a company-wide `OMEGA_*` key beside the brand's bare one — is GONE: the bare
 name is the only name, and a company-wide value is simply the COMPANY layer of the `.env`

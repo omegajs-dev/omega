@@ -22,7 +22,7 @@ describe('security-fixes', () => {
 
   test('writeEnvValue appends through envLine, and dotenv reads the value back as given', () => {
     const root = mkTmp('omega-secfix-');
-    writeEnvValue(root, 'OMEGA_TEST_SECRET', 'pa"ss\\\nword');
+    writeEnvValue({ brandRoot: root }, 'OMEGA_TEST_SECRET', 'pa"ss\\\nword');
 
     const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
     assert.ok(content.includes('OMEGA_TEST_SECRET="pa"ss\\\\nword"'), `unexpected: ${content}`);
@@ -35,7 +35,7 @@ describe('security-fixes', () => {
     // next quote in the file when only a comment follows it.
     fs.writeFileSync(path.join(root, '.env'), 'OMEGA_TEST_SECRET="old"\n# a note ending in a quote"\n');
 
-    assert.throws(() => writeEnvValue(root, 'OMEGA_TEST_SECRET', 'ends-secret\\'), (error) => {
+    assert.throws(() => writeEnvValue({ brandRoot: root }, 'OMEGA_TEST_SECRET', 'ends-secret\\'), (error) => {
       assert.match(error.message, /OMEGA_TEST_SECRET/);
       assert.ok(!error.message.includes('ends-secret'), 'the value never reaches the message');
       return true;
@@ -45,10 +45,10 @@ describe('security-fixes', () => {
 
   test('writeEnvValue replace path does not expand $-patterns in the secret', () => {
     const root = mkTmp('omega-secfix-');
-    writeEnvValue(root, 'OMEGA_TEST_SECRET', 'first-value');
+    writeEnvValue({ brandRoot: root }, 'OMEGA_TEST_SECRET', 'first-value');
     // $& and $1 are String.replace expansion patterns — a replacer function
     // must deliver them verbatim
-    writeEnvValue(root, 'OMEGA_TEST_SECRET', 'weird$&pass$1word');
+    writeEnvValue({ brandRoot: root }, 'OMEGA_TEST_SECRET', 'weird$&pass$1word');
 
     const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
     assert.ok(content.includes('OMEGA_TEST_SECRET="weird$&pass$1word"'), `unexpected: ${content}`);
@@ -59,7 +59,7 @@ describe('security-fixes', () => {
     for (const later of ['export MY_SECRET="b"', '  MY_SECRET="b"']) {
       const root = mkTmp('omega-secfix-');
       fs.writeFileSync(path.join(root, '.env'), `MY_SECRET="a"\n${later}\n`);
-      writeEnvValue(root, 'MY_SECRET', 'new');
+      writeEnvValue({ brandRoot: root }, 'MY_SECRET', 'new');
 
       const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
       assert.strictEqual(content.match(/^\s*(?:export\s+)?MY_SECRET\s*=/gm).length, 1, later);
@@ -71,9 +71,9 @@ describe('security-fixes', () => {
     const root = mkTmp('omega-secfix-');
     // A marked file: its Custom section is kept verbatim, so nothing but the
     // writer can drop a continuation line
-    writeEnvValue(root, 'OTHER', 'x');
+    writeEnvValue({ brandRoot: root }, 'OTHER', 'x');
     fs.appendFileSync(path.join(root, '.env'), 'MY_SECRET="first\nsecond"\n');
-    writeEnvValue(root, 'MY_SECRET', 'new');
+    writeEnvValue({ brandRoot: root }, 'MY_SECRET', 'new');
 
     const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
     assert.strictEqual(content.includes('second'), false, `a continuation line survived: ${content}`);

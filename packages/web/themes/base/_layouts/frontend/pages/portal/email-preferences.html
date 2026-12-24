@@ -42,14 +42,14 @@ layout: frontend/core/cover
 
         <!-- Email preferences Form -->
         <form id="email-preferences-form" autocomplete="off" data-form-state="initializing" onsubmit="return false">
-          <!-- Action selector — segmented (gliding thumb rides .active) -->
+          <!-- Action selector: a segmented group, its gliding thumb rides .active -->
           <div class="mb-4">
-            <div class="d-flex" role="group" aria-label="Email preference action" data-omega-segmented>
-              <button type="button" class="btn flex-fill active" data-action="unsubscribe">
+            <div class="btn-group d-flex" role="group" aria-label="Email preference action" data-omega-segmented>
+              <button type="button" class="btn btn-outline-adaptive flex-fill active" data-action="unsubscribe" aria-pressed="true">
                 <i class="fa-solid fa-bell-slash fa-sm me-1"></i>
                 Unsubscribe
               </button>
-              <button type="button" class="btn flex-fill" data-action="resubscribe">
+              <button type="button" class="btn btn-outline-adaptive flex-fill" data-action="resubscribe" aria-pressed="false">
                 <i class="fa-solid fa-bell fa-sm me-1"></i>
                 Resubscribe
               </button>

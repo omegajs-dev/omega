@@ -1,47 +1,27 @@
 const BaseTest = require('./base-test');
+const path = require('path');
 const jetpack = require('fs-jetpack');
-const chalk = require('chalk').default;
 const { omegaAllRulesRegex } = require('./helpers.js');
+const { REALTIME_RULES_FILE, NO_BLOCK } = require('../../utils/realtime-rules');
 
+/**
+ * The brand's database.rules.json holds omega's block. The scaffold writes the file and keeps
+ * the block current; one with no block stops the run untouched, since a deploy of it ships
+ * none of omega's rules and only the brand can say where in its own file the block goes.
+ */
 class RealtimeRulesFileTest extends BaseTest {
   getName() {
-    return 'update realtime rules file';
+    return 'realtime rules file has the OMEGA block';
   }
 
   async run() {
-    const self = this.self;
-    const exists = jetpack.exists(`${self.firebaseProjectPath}/database.rules.json`);
-    const contents = jetpack.read(`${self.firebaseProjectPath}/database.rules.json`) || '';
-
-    const containsCore = contents.match(omegaAllRulesRegex);
-    const matchesVersion = contents.match(self.default.rulesVersionRegex);
-
-    return (exists && !!containsCore && !!matchesVersion);
-  }
-
-  async fix() {
-    const self = this.self;
-    const name = 'database.rules.json';
-    const path = `${self.firebaseProjectPath}/${name}`;
-    const exists = jetpack.exists(path);
-    let contents = jetpack.read(path) || '';
-
-    if (!exists || !contents) {
-      console.log(chalk.yellow(`Writing new ${name} file...`));
-      jetpack.write(path, self.default.databaseRulesWhole);
-      contents = jetpack.read(path) || '';
-    }
+    const contents = jetpack.read(path.join(this.self.firebaseProjectPath, REALTIME_RULES_FILE)) || '';
 
     if (!contents.match(omegaAllRulesRegex)) {
-      throw new Error(`${name} has no "// ========== OMEGA Rules (vX.Y.Z) ==========" block: add the template's block, or delete the file so the next verb writes it`);
+      return new Error(NO_BLOCK);
     }
 
-    const matchesVersion = contents.match(self.default.rulesVersionRegex);
-    if (!matchesVersion) {
-      contents = contents.replace(omegaAllRulesRegex, self.default.databaseRulesCore);
-      jetpack.write(path, contents);
-      console.log(chalk.yellow(`Writing core rules to ${name} file...`));
-    }
+    return true;
   }
 }
 

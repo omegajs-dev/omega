@@ -214,6 +214,22 @@ describe('requests', () => {
     assert.strictEqual(requests('/service-worker.js').length, 1);
   });
 
+  test('a suite that asks a service worker the moment it appears is answered', async () => {
+    const { call, page } = await casePage({ routes: { '/service-worker.js': { body: 'self.version = 1;' } } });
+    const asked = new Promise((resolve, reject) => {
+      page.browserContext().on('targetcreated', (target) => {
+        if (target.type() === 'service_worker') target.worker().then((worker) => worker.evaluate(() => self.version)).then(resolve, reject);
+      });
+    });
+
+    const [version] = await Promise.all([
+      asked,
+      call(async () => { await navigator.serviceWorker.register('/service-worker.js'); }),
+    ]);
+
+    assert.strictEqual(version, 1);
+  });
+
   // The next page is open before the sending one closes, as a late request of an ended case
   // meets it: a request outlives its page by less time than a page takes to open.
   test('a request sent as its page closes is no request of the next page, and no fault of it', async () => {

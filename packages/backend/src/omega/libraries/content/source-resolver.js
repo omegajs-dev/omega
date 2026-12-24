@@ -67,23 +67,23 @@ const PROMPT = `
 /**
  * Create the per-call resolver state. Caches parsed feeds and the parent pool, so
  * one resolveSources() call never fetches either twice.
- *
  * @param {object} args
  * @param {string[]} args.sources - The entry's source pool ($feed:/$parent/$brand/URL/text)
  * @param {string[]} [args.categories] - Categories for $parent fetches
  * @param {object} [args.admin] - firebase-admin (used-source checks; omit to skip)
  * @param {object} [args.omega] - Omega instance (parent URL resolution)
  * @param {object} args.ctx - logger
+ * @param {Set<string>} [args.sessionUsed] - Item urls/ids already used, added to as items resolve
  * @returns {object} state
  */
-function createResolverState({ sources, categories, admin, omega, ctx }) {
+function createResolverState({ sources, categories, admin, omega, ctx, sessionUsed = new Set() }) {
   return {
     pool: [...(sources || [])],
     categories: categories || [],
     admin,
     omega,
     ctx,
-    sessionUsed: new Set(),   // item url/id already returned this call
+    sessionUsed,              // item url/id already returned, by this call or an earlier one of its run
     feedCache: new Map(),     // feedUrl → { items: [...], dead: bool }
     parentPool: null,         // null = not fetched yet; [] = fetched (possibly exhausted)
   };
@@ -393,8 +393,7 @@ async function resolvePick(state, source) {
 // ── Main entry: resolve N sources from a pool ────────────────────────
 
 /**
- * Resolve `count` sources from the entry's pool, or fewer when the pools run dry. The
- * caller marks each used through trackContentSource(resolved.trackingData).
+ * Resolve up to `count` sources from the entry's pool. The caller marks each used (trackContentSource).
  * @param {object} args
  * @param {string[]} args.sources - The entry's source pool
  * @param {number} [args.count=1] - How many resolved sources to return
@@ -402,12 +401,13 @@ async function resolvePick(state, source) {
  * @param {object} [args.admin] - firebase-admin
  * @param {object} [args.omega]
  * @param {object} args.ctx
+ * @param {Set<string>} [args.sessionUsed] - Shared by the calls of one run, so no two resolve one item
  * @returns {Promise<object[]>} resolved sources ({ type, id, title, url, content, feedUrl?, raw?, trackingData })
  */
-async function resolveSources({ sources, count, categories, admin, omega, ctx }) {
+async function resolveSources({ sources, count, categories, admin, omega, ctx, sessionUsed }) {
   count = count || 1;
 
-  const state = createResolverState({ sources, categories, admin, omega, ctx });
+  const state = createResolverState({ sources, categories, admin, omega, ctx, sessionUsed });
 
   if (!state.pool.length) {
     ctx.log('resolveSources(): Empty source pool');

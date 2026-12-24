@@ -38,7 +38,7 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 | `company.id` | Whose backend the webhook points at: the RESOLVED `company.url`, which is this brand's own url when it names no company ([#677](https://github.com/omegajs-dev/omega/issues/677)). |
 | `company.webhooks: false` | The one deliberate opt-out: the provider ACCOUNT is shared and its single account-level webhook belongs to somebody else, so the walk leaves it alone. |
 
-**Credentials**: `BEEHIIV_API_KEY` in the brand `.env`; `OMEGA_WEBHOOK_KEY` is minted by the
+**Credentials**: `BEEHIIV_API_KEY`, saved in the brand's `.env` alone, since it switches the newsletter on; `OMEGA_WEBHOOK_KEY` is minted by the
 setup contract, never asked for.
 
 ## Gotchas

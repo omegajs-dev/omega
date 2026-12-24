@@ -11,27 +11,25 @@
  * reconciles nothing.
  */
 const chalk = require('chalk').default;
-const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 
-const { resolveConfigPath, FILE_NAME } = require('@omega.js/config');
+const { FILE_NAME } = require('@omega.js/config');
 
 const { askCompanyId } = require('../../../lib/company-question.js');
-const { writeBrandConfig } = require('../../../lib/config-write.js');
+const { writeBrandConfig, writtenConfig } = require('../../../lib/config-write.js');
 const { canPrompt } = require('../../../lib/run-gates.js');
 
 module.exports = async (context, deps = {}) => {
   const { brandRoot, options = {} } = context;
 
-  const configPath = resolveConfigPath(brandRoot);
-  if (!configPath) {
+  const written = writtenConfig(brandRoot);
+  if (!written) {
     console.log(`      ${chalk.dim(`⊘ no ${FILE_NAME} yet (the config operation reports it)`)}`);
     return null;
   }
 
   // The RAW file, not the resolved config: the loader FILLS `company` on every
   // brand, so only the authored key says the question was answered.
-  const authored = JSON5.parse(jetpack.read(configPath)).company;
+  const authored = written.company;
 
   if (authored) {
     console.log(`      ${chalk.green('✓')} company ${chalk.dim(`(${authored.id})`)}`);

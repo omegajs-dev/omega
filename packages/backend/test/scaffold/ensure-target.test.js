@@ -19,6 +19,7 @@ const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
 const BuildCommand = require('../../dist/cli/commands/build.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { writeJson } = require('../../dist/vendor/devkit/write-json.js');
+const { RULES_VERSION } = require('../../dist/cli/utils/compile-rules.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, captureWrites } = require('@omega.js/backend/test');
 
@@ -39,6 +40,12 @@ const PROJECT_SCRIPTS = projectScripts(frameworkPackage);
 // The backend's door: a handler-body call, since a top-level import cannot use it
 const DOOR = "omega.require('fs-jetpack') inside the handler body";
 
+// The Realtime rules as a new brand gets them: the shipped file with today's number in its marker
+const SHIPPED_RULES = jetpack.read(path.join(__dirname, '..', '..', 'templates', 'database.rules.json')).replace('(v0.0.0)', `(v${RULES_VERSION})`);
+
+// omega's block in a brand's rules file, its two marker lines with it
+const RULES_BLOCK = /\/\/ =+ OMEGA Rules \(v[\d.]+\) =+[\s\S]*\/\/ =+ End OMEGA Rules =+/;
+
 /** The target manifest, parsed. */
 function manifestOf(dir) {
   return JSON.parse(jetpack.read(path.join(dir, 'package.json')));
@@ -47,8 +54,9 @@ function manifestOf(dir) {
 /** ensureTarget with its output captured, its peer install recorded and never run. */
 async function run(dir) {
   const lines = [];
-  const { result, peers } = await ensureTargetOffline({ projectDir: dir, log: (message) => lines.push(message) });
-  return { ...result, lines, peers };
+  const warnings = [];
+  const { result, peers } = await ensureTargetOffline({ projectDir: dir, log: (message) => lines.push(message), warn: (message) => warnings.push(message) });
+  return { ...result, lines, warnings, peers };
 }
 
 /** runEnsureTarget as a verb runs it, every line it prints captured. */
@@ -204,6 +212,48 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
       assert.ok(result.written.includes('firebase.json'), `a firebase.json of ${JSON.stringify(contents)} is reported written`);
       assert.deepStrictEqual(JSON.parse(jetpack.read(path.join(dir, 'firebase.json'))), template, `a firebase.json of ${JSON.stringify(contents)} takes the template`);
     }
+  });
+
+  test('a-realtime-rules-file-that-is-missing-or-empty-is-written-with-todays-number', async () => {
+    for (const contents of [null, '']) {
+      const dir = seedTarget();
+      if (contents !== null) jetpack.write(path.join(dir, 'database.rules.json'), contents);
+
+      const { written } = await run(dir);
+
+      assert.ok(written.includes('database.rules.json'), `a file of ${JSON.stringify(contents)} is reported written`);
+      assert.strictEqual(jetpack.read(path.join(dir, 'database.rules.json')), SHIPPED_RULES, `a file of ${JSON.stringify(contents)} takes the shipped rules`);
+    }
+  });
+
+  test('an-older-realtime-block-is-replaced-and-the-brands-own-rules-beside-it-stay', async () => {
+    const dir = seedTarget();
+    const file = path.join(dir, 'database.rules.json');
+    const brandFile = (block) => `{\n  // Ours\n  "rules": {\n    "scores": { ".read":true },\n    ${block}\n\n    "chat": { "$room": { ".write": "auth != null" } }\n  }\n}`;
+    jetpack.write(file, brandFile('// ========== OMEGA Rules (v1.0.0) ==========\n    "sessions": { ".write": true },\n    // ========== End OMEGA Rules =========='));
+
+    const first = await run(dir);
+
+    assert.strictEqual(jetpack.read(file), brandFile(SHIPPED_RULES.match(RULES_BLOCK)[0]), 'the block is the shipped one, and the rest is byte for byte as before');
+    assert.ok(first.changed.some((line) => line.includes('database.rules.json')), `the run names the file, got ${JSON.stringify(first.changed)}`);
+
+    const stamp = fs.statSync(file).mtimeMs;
+    const second = await run(dir);
+
+    assert.deepStrictEqual([second.written, second.changed], [[], []], 'a second run has nothing to say');
+    assert.strictEqual(fs.statSync(file).mtimeMs, stamp, 'and writes no file');
+  });
+
+  test('a-realtime-rules-file-with-no-block-is-left-alone-and-said', async () => {
+    const dir = seedTarget();
+    const contents = '{\n  "rules": {\n    "sessions": { ".read": false }\n  }\n}\n';
+    jetpack.write(path.join(dir, 'database.rules.json'), contents);
+
+    const { written, changed, warnings } = await run(dir);
+
+    assert.strictEqual(jetpack.read(path.join(dir, 'database.rules.json')), contents, 'the file is byte for byte as before');
+    assert.deepStrictEqual([...written, ...changed].filter((line) => line.includes('database.rules.json')), [], 'the run claims no change to it');
+    assert.strictEqual(warnings.filter((line) => line.includes('database.rules.json')).length, 1, 'and one warning names it, since a deploy ships it as it stands');
   });
 
   test('the-standard-scripts-sync-to-their-defaults-on-every-run', async () => {

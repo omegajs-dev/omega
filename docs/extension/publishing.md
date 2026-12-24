@@ -31,7 +31,7 @@ targets: {
 },
 ```
 
-The store API credentials go in your project's `.env` (gitignored):
+The store API credentials go in the `.env` of your company, for every brand of it, or in the brand's own (both gitignored). `npx omega manage --service=publishing` asks for each and saves it there:
 
 ```bash
 # Chrome Web Store
@@ -61,7 +61,8 @@ still in a `.env` with its config home.
 3. Generate a refresh token via the OAuth flow (one-time)
 4. `listings.chrome.id` is the item's 32-letter id: in its listing URL, and on its Package tab in the [Developer Dashboard](https://chrome.google.com/webstore/devconsole)
 5. `listings.chrome.publisher` is the publisher ID of the account that owns the item, under Publisher > Settings in the same dashboard
-   - Brands that publish from one account share it, so their company config can set it once, at the same path (`targets.<name>.listings.chrome.publisher`): it reaches each brand that declares that target, and a brand without it is untouched
+   - Brands that publish from one account share it, so `omega manage` saves it in the company's config when there is one ([company.md](../manager/company.md#where-an-answer-is-saved)), at the same path (`targets.<name>.listings.chrome.publisher`)
+   - From there it reaches each brand that declares a target of that name, and a brand without it is untouched. A brand whose extension target has another name is asked for it again
 6. With credentials set and either value missing, nothing uploads to Chrome: the publish prints the manual step naming what to set, and goes on with the other stores
 
 ### Firefox Add-ons

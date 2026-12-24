@@ -105,7 +105,7 @@ npx omega test test/boot
 
 | Entry | What it is |
 |---|---|
-| `package.json` | The project's own, verbatim except `main`, pinned at the test build's bundle, so Electron derives the same app name, version and userData path a real boot does. |
+| `package.json` | The project's own, verbatim except `main`, pinned at the test build's bundle, so Electron derives the same app name and version a real boot does. |
 | `dist/` | The isolated build output. `<appRoot>/dist/views/*`, `<appRoot>/dist/preload.bundle.js` and the tray icon lookup resolve against it with **no runtime change**. |
 | `src`, `config` | Symlinks back to the project's, so runtime lookups against `app.getAppPath()` still find the consumer's real files. |
 

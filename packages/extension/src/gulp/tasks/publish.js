@@ -490,7 +490,7 @@ async function publishToChrome(options) {
 
   // Validate
   if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error('Missing Chrome credentials. Set CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN in .env');
+    throw new Error('Missing Chrome credentials. Set CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN in the .env of the brand or its company');
   }
 
   const { id, publisher } = requireListing(resolveConfig(options), 'chrome');
@@ -552,7 +552,7 @@ async function publishToFirefox(options) {
 
   // Validate
   if (!apiKey || !apiSecret) {
-    throw new Error('Missing Firefox credentials. Set FIREFOX_API_KEY, FIREFOX_API_SECRET in .env');
+    throw new Error('Missing Firefox credentials. Set FIREFOX_API_KEY, FIREFOX_API_SECRET in the .env of the brand or its company');
   }
 
   // A declared listing id means the listing EXISTS: this is an update. The
@@ -633,7 +633,7 @@ async function publishToEdge(options) {
 
   // Validate
   if (!clientId || !apiKey) {
-    throw new Error('Missing Edge credentials. Set EDGE_CLIENT_ID, EDGE_API_KEY in .env');
+    throw new Error('Missing Edge credentials. Set EDGE_CLIENT_ID, EDGE_API_KEY in the .env of the brand or its company');
   }
 
   const { id: productId } = requireListing(resolveConfig(options), 'edge');

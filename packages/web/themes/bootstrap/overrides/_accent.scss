@@ -1,0 +1,27 @@
+// =============================================================================
+// Accent Bridge
+// =============================================================================
+// Bootstrap's primary and link variables follow the accent tokens, so brand.color reaches all
+// that reads them, opacity classes included. `:root[data-bs-theme]` outranks the :root block
+// a theme's page sheet repeats from Bootstrap.
+
+:root,
+:root[data-bs-theme] {
+  --bs-primary: var(--omega-accent);
+  --bs-primary-rgb: var(--omega-accent-rgb);
+  --bs-link-color: var(--omega-accent);
+  --bs-link-color-rgb: var(--omega-accent-rgb);
+  --bs-link-hover-color: var(--omega-accent-hover);
+  --bs-link-hover-color-rgb: var(--omega-accent-rgb);
+}
+
+// Bootstrap hovers a link through the channels above, which the ramp has for the accent alone.
+// Weighs under every class, and over the plain `a` a page sheet repeats.
+html body :where(a:hover) {
+  color: var(--omega-accent-hover);
+}
+
+// Bootstrap picks these words from $primary at build. Doubled to beat a page sheet's repeat.
+.text-bg-primary.text-bg-primary {
+  color: var(--omega-accent-ink) !important;
+}

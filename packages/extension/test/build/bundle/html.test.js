@@ -54,4 +54,12 @@ describe('html task: views render through the page template, and a leftover toke
     assert.ok(page.includes('<h1>Staged Brand</h1>'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('<h1>Staged Brand</h1>')}`);
     assert.ok(!page.includes('{{'), `expected ${JSON.stringify(page)} not to include ${JSON.stringify('{{')}`);
   });
+
+  test('a config that names no look builds its pages on `system`', async () => {
+    const { tmp, failure } = await runHtml({ 'src/views/popup/index.html': '<p>{{ theme.appearance }}</p>\n' });
+
+    assert.ok(!failure);
+    const page = fs.readFileSync(path.join(tmp, 'dist', 'views', 'popup', 'index.html'), 'utf8');
+    assert.ok(page.includes('<p>system</p>'), page);
+  });
 });

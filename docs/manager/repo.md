@@ -83,7 +83,7 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
   The push belongs to a deploy first (that is when a runner needs them), and Ian's call was that
   it "could happen elsewhere like manage too", so a brand can be brought current without
   deploying anything. A REFUSAL (a key this brand's config requires that the cascade cannot
-  value) is the operation's `status: 'error'` with the key and its fix line, and nothing is
+  value, or a signing path that names no file or climbs out with `../`) is the operation's `status: 'error'` with the key and its fix line, and nothing is
   published on that path. A dry run prints the key NAMES it would send and issues no `gh` call.
   - A key `gh` refuses is the same `status: 'error'`, naming the target, the key and gh's own reason, never a value.
   - That target's other keys are sent, and either way the next target is still tried.

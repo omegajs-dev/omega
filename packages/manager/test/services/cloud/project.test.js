@@ -1,5 +1,5 @@
 /**
- * Firebase service tests — the 13 operations against a method-level recording
+ * Firebase service tests: the 14 operations against a method-level recording
  * fake of the FirebaseAPI surface (plus a Cloudflare fake for hosting's DNS
  * writes). Proves skip/shared semantics, the converged-project zero-mutation
  * no-op, per-operation drift writes, the de-ITW'd billing guidance, warned
@@ -18,7 +18,7 @@ const { openTtyPrompt } = require('../../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const {
   DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, ACT_AS_ROLE, ALL_SERVICES, EXPECTED_SDK,
-  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, runService, convergedResponses,
+  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
 } = require('../../lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
@@ -229,12 +229,14 @@ describe('cloud', () => {
   });
 
   // ─── The flagship: converged project = zero-mutation no-op ───────────────────
-  test('cloud: fully converged project is a zero-mutation no-op across all 13 operations', async () => {
-    const config = brandConfig({ sdkConfig: { ...EXPECTED_SDK } });
-    const api = fakeFirebase(convergedResponses());
-    const cf = fakeCf({
-      records: [{ id: 'c1', type: 'CNAME', name: `api.${DOMAIN}`, content: `${PROJECT}.web.app`, proxied: true }],
+  test('cloud: fully converged project is a zero-mutation no-op across all 14 operations', async () => {
+    const config = brandConfig({ cloud: { organizationId: '123456789' }, sdkConfig: { ...EXPECTED_SDK } });
+    const api = fakeFirebase({
+      ...convergedResponses(),
+      getProjectOrganization: '123456789',
+      listOrganizations: [{ name: 'organizations/123456789', displayName: 'Fixture Co' }],
     });
+    const cf = convergedCf();
 
     config.cloud.oauthRedirectsConfigured = true;
     config.cloud.messaging = { vapidKey: 'B'.repeat(87) };

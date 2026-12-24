@@ -11,12 +11,12 @@
  * target, including the ones that do not exist yet.
  */
 const path = require('node:path');
-const { levelDir } = require('@omega.js/config');
+const { levelDir, schemaDefaults } = require('@omega.js/config');
 const reads = require('@omega.js/devkit/reads');
 const { PATHS } = require('./paths.js');
 
 // The skin a config naming no theme rides.
-const DEFAULT_THEME = 'classy';
+const DEFAULT_THEME = schemaDefaults('web').theme.id;
 
 // One row per lane: the folder each level contributes, joined under that level's
 // root, or null where the level has no part in the lane. The framework level is

@@ -157,11 +157,11 @@ describe('account', () => {
 
     // Writes converge onto the marker sections (env-order.test.js owns the
     // layout contract): this test pins the value semantics only
-    writeEnvValue(root, 'FIXTURE_SECRET', 'first');
+    writeEnvValue({ brandRoot: root }, 'FIXTURE_SECRET', 'first');
     assert.match(jetpack.read(join(root, '.env')), /^FIXTURE_SECRET="first"$/m);
 
     jetpack.write(join(root, '.env'), 'OTHER_VAR="keep"\nFIXTURE_SECRET="first"\nTRAILING_VAR="keep"\n');
-    writeEnvValue(root, 'FIXTURE_SECRET', 'second');
+    writeEnvValue({ brandRoot: root }, 'FIXTURE_SECRET', 'second');
     const env = jetpack.read(join(root, '.env'));
     assert.match(env, /^FIXTURE_SECRET="second"$/m);
     assert.doesNotMatch(env, /"first"/);

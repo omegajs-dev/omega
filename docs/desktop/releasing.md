@@ -102,26 +102,10 @@ npx omega build
 - Creates the public releases repo, or brings its visibility and description up to date, in one `provision-repos:` line: `created <slug>`, `<slug> already exists`, `<slug> updated: <changes>`, or `DRY RUN, planned: <changes>` on a dry run that would write.
 - Pushes the composed `.env` → GitHub Actions secrets over the `gh` CLI (`gh auth login`; a CI run, an empty cascade, or no GitHub remote skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line, `origin is <slug> but config derives <derived>: fix repo.owner in config/omega.json5 or move the repo`, [#934](https://github.com/omegajs-dev/omega/issues/934)).
 
-Now drop your cert files:
+### The signing files and keys
 
-```bash
-cp ~/Downloads/developer-id-application.p12 config/certs/
-cp ~/Downloads/AuthKey_XXXXXXXXXX.p8        config/certs/
-```
-
-Edit `.env`:
-
-```bash
-GH_TOKEN="ghp_..."
-
-CSC_LINK="config/certs/developer-id-application.p12"
-CSC_KEY_PASSWORD="<password>"
-
-APPLE_API_KEY="config/certs/AuthKey_XXXXXXXXXX.p8"
-APPLE_API_KEY_ID="XXXXXXXXXX"
-APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000"
-APPLE_TEAM_ID="XXXXXXXXXX"
-```
+- **They are set up once for a company, not per app.** The files go to `company/.omega/certificates/apple/`, the passwords and ids to `company/.env` ([signing.md](signing.md#macos-setup)). An app of a brand whose company has them needs nothing here.
+- `GH_TOKEN` goes into the same `.env`, or into the brand's own.
 
 Deploy to push the now-populated secrets to GitHub:
 

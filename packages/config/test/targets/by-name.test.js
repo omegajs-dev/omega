@@ -1,16 +1,19 @@
 /**
  * The targets map keyed by NAME: entry enumeration and its missing-type
  * throw, the name-IS-the-folder path derivation, the target-dir walk, the
- * public-url resolution, and the dev-port offset among same-type siblings.
+ * public-url resolution, the dev-port offset among same-type siblings, and the
+ * order every load lists them in.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const {
+  loadConfig, composeTargetConfig,
   targetEntries, targetsOfType, hasTargetOfType, targetPath, targetNameFromDir, targetUrl, targetPortOffset,
   TARGET_NAME_PATTERN, TARGET_TYPES,
 } = require('../../src/index.js');
+const { ownHome } = require('../lib/_machine-home.js');
 
 // One brand, every case: two web targets, a backend, a desktop, a custom one
 const BRAND = {
@@ -23,6 +26,41 @@ const BRAND = {
     docs: { type: 'custom' },
   },
 };
+
+const DECLARED = ['web', 'admin', 'backend'];
+
+/**
+ * A brand on disk that declares DECLARED, two websites and a backend, where the own
+ * files of web and of backend each name their target again.
+ * @param {string} [folder] - Where the brand sits in the tree
+ * @param {string} [keys] - What the brand's file adds
+ * @returns {Object<string, string>} writeTree's files
+ */
+function declaringBrand(folder = '', keys = '') {
+  return {
+    [path.join(folder, 'config/omega.json5')]: `{
+      brand: { id: 'acme', name: 'Acme' },
+      targets: { web: { type: 'web' }, admin: { type: 'web' }, backend: { type: 'backend' } },
+      ${keys}
+    }`,
+    [path.join(folder, 'targets/web/config/omega.json5')]: '{ targets: { web: {} } }',
+    [path.join(folder, 'targets/admin/package.json')]: '{}',
+    [path.join(folder, 'targets/backend/config/omega.json5')]: '{ targets: { backend: {} } }',
+  };
+}
+
+// The config each reader of the brand at <root> gets, and the one a backend deploy uploads
+function everyView(root, options) {
+  const dir = (name) => path.join(root, 'targets', name);
+
+  return {
+    brand: loadConfig(root, undefined, options).config,
+    web: loadConfig(dir('web'), 'web', options).config,
+    admin: loadConfig(dir('admin'), 'web', options).config,
+    backend: loadConfig(dir('backend'), 'backend', options).config,
+    upload: composeTargetConfig(dir('backend'), 'backend', options).config,
+  };
+}
 
 describe('targets', () => {
   // ─── targetEntries ───
@@ -180,5 +218,44 @@ describe('targets', () => {
     // Unknown names stay at the classic base
     assert.strictEqual(targetPortOffset(config, 'nope'), 0);
     assert.strictEqual(targetPortOffset(undefined, 'web'), 0);
+  });
+
+  // ─── The order every load lists them in ───
+  test('every load lists the targets as the brand declares them, so each website keeps its port', () => {
+    const views = everyView(writeTree(declaringBrand(), 'omega-config-targets-order-'));
+
+    for (const [view, config] of Object.entries(views)) {
+      assert.deepStrictEqual(Object.keys(config.targets), DECLARED, view);
+      assert.deepStrictEqual([targetPortOffset(config, 'web'), targetPortOffset(config, 'admin')], [0, 1], view);
+    }
+  });
+
+  test('an environment file naming a target gives it values and moves it nowhere', () => {
+    const root = writeTree({
+      ...declaringBrand(),
+      'config/omega.production.json5': `{ targets: { web: { url: 'https://www.acme.test' } } }`,
+    }, 'omega-config-targets-order-overlay-');
+    const views = everyView(root, { environment: 'production' });
+
+    assert.strictEqual(views.brand.targets.web.url, 'https://www.acme.test');
+    for (const [view, config] of Object.entries(views)) {
+      assert.deepStrictEqual(Object.keys(config.targets), DECLARED, view);
+    }
+  });
+
+  test('a company naming the targets in another order gives them values and moves none', () => {
+    const company = { id: 'acme-co', name: 'Acme Inc', url: 'https://acme-co.test' };
+    const root = writeTree({
+      'parent/config/omega.json5': JSON.stringify({ brand: company, company: { id: 'self' } }),
+      'parent/company/config/omega.json5': `{ targets: { admin: { url: 'https://console.acme.test' }, web: {} } }`,
+      ...declaringBrand('acme', `company: { id: 'acme-co' },`),
+    }, 'omega-config-targets-order-company-');
+    const { env } = ownHome({ home: path.join(root, 'home'), parent: { ...company, root: path.join(root, 'parent') } });
+    const views = everyView(path.join(root, 'acme'), { env });
+
+    assert.strictEqual(views.brand.targets.admin.url, 'https://console.acme.test');
+    for (const [view, config] of Object.entries(views)) {
+      assert.deepStrictEqual(Object.keys(config.targets), DECLARED, view);
+    }
   });
 });

@@ -76,7 +76,6 @@ any of them from your project's main.scss:
 ```scss
 // src/assets/css/main.scss (consuming project)
 @use 'omega:main' with (
-  $primary: #0E7C3A,                  // swap vermilion for forest green
   $nf-volt: #FFD966,                  // warmer highlighter
   $nf-radius: 12px,                   // tighter frames
   $nf-font-display: ('Lora', serif),  // different serif voice

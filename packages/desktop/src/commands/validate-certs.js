@@ -11,9 +11,9 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { execute } = require('node-powertools');
 const { certificateExpiry, EXPIRY_WARN_DAYS } = require('@omega.js/devkit/certs');
-const { signingPathCandidates } = require('@omega.js/devkit/signing-env');
+const { signingPathCandidates, signingValueKind } = require('@omega.js/devkit/signing-env');
 const { isInside, shownPath } = require('@omega.js/devkit/typed-path');
-const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS, windowsCloudProviderKeys, missingEnvKeys } = require('@omega.js/config');
+const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS, windowsCloudProviderKeys, missingEnvKeys, shownValue } = require('@omega.js/config');
 
 const build = require('../build.js');
 const logger = build.logger('validate-certs');
@@ -61,8 +61,8 @@ module.exports = async function (options) {
 };
 
 /**
- * The mac rungs, in order: the certificate, the notarization key, the team id,
- * and the Keychain identity the build falls back to when the env names no
+ * The mac rungs, in order: the certificate, an installer's own, the notarization key,
+ * the team id, and the Keychain identity the build falls back to when the env names no
  * certificate at all. DARWIN ONLY: no other leg ships mac, and the
  * credentials are blanked on the ones that do not.
  *
@@ -94,13 +94,18 @@ async function checkMac(issues, config, { env = process.env, execFn = execute } 
     issues.push({ severity: severity('CSC_LINK'), message: `CSC_LINK is not set${treeNote(projectRoot, 'CSC_LINK', { env })}, so this build cannot be signed for macOS. Run \`omega manage --service certificates\` to produce the signing material.` });
   }
 
+  // A `.pkg` installer's certificate, for a brand that adds one: only a typed key names it
+  if (env.CSC_INSTALLER_LINK) {
+    checkCertRef(issues, { key: 'CSC_INSTALLER_LINK', value: env.CSC_INSTALLER_LINK, describe: '.pkg certificate' });
+  }
+
   // 2. Notarization API key (.p8): derived from the same tree, judged the same
   // way. The non-mac legs of the build workflow carry the base64 secret itself.
   const apiKeyEnv = env.APPLE_API_KEY;
   if (apiKeyEnv) {
     checkNotarizationKey(issues, apiKeyEnv, projectRoot, { env });
   } else {
-    issues.push({ severity: severity('APPLE_API_KEY'), message: `APPLE_API_KEY is not set${treeNote(projectRoot, 'APPLE_API_KEY', { env })}, so this build cannot be notarized. Set APPLE_API_KEY_ID in the .env and run \`omega manage --service certificates\` to produce the key.` });
+    issues.push({ severity: severity('APPLE_API_KEY'), message: `APPLE_API_KEY is not set${treeNote(projectRoot, 'APPLE_API_KEY', { env })}, so this build cannot be notarized. Set APPLE_API_KEY_ID in the .env of the brand or its company and run \`omega manage --service certificates\` to produce the key.` });
   }
 
   // 3. Apple Team ID format check
@@ -148,44 +153,26 @@ function treeNote(projectRoot, key, { env }) {
 }
 
 /**
- * What a signing credential's env value CARRIES: a path to the file, an https
- * URL, or the file ITSELF as inline base64. Never stat an inline value as a path
- * unguarded: it is thousands of characters and the stat throws ENAMETOOLONG.
+ * What a signing credential's env value CARRIES: a path to the file, a web address,
+ * or the file ITSELF as inline base64. The env load made the path of every file it
+ * found a full one, so a relative path here names a file no level holds.
  *
- * @param {string} value - The raw env value (CSC_LINK, APPLE_API_KEY).
- * @param {string} projectRoot - The target root, for resolving a relative path.
+ * @param {string} value - The env value (CSC_LINK, CSC_INSTALLER_LINK, APPLE_API_KEY).
  * @returns {{ kind: 'url'|'inline'|'file'|'unreadable', path?: string, exists?: boolean, reason?: string }}
  */
-function describeCertRef(value, projectRoot) {
-  if (/^https?:\/\//i.test(value)) {
-    return { kind: 'url' };
+function describeCertRef(value) {
+  const kind = signingValueKind(value);
+  if (kind !== 'path') {
+    return { kind };
   }
 
-  const candidate = path.isAbsolute(value) ? value : path.join(projectRoot, value);
-
-  let exists;
   try {
-    exists = !!jetpack.exists(candidate);
+    return { kind: 'file', path: value, exists: path.isAbsolute(value) && jetpack.exists(value) === 'file' };
   } catch (e) {
-    // A value no filesystem can even answer for. Base64 is the known case (a
-    // name past the OS limit); anything else is reported, never thrown.
-    if (looksInline(value)) {
-      return { kind: 'inline' };
-    }
-    return { kind: 'unreadable', reason: e.message };
+    // A value no file system can even answer for is reported, never thrown. The error's own
+    // text spells the value, so only its code is told
+    return { kind: 'unreadable', reason: `${e.code} for ${shownValue(value)}` };
   }
-
-  if (!exists && looksInline(value)) {
-    return { kind: 'inline' };
-  }
-
-  return { kind: 'file', path: candidate, exists };
-}
-
-// A value that is no path at all: one long unbroken run of characters. A real
-// .p12/.p8 path is short and carries a separator; base64 carries neither.
-function looksInline(value) {
-  return value.length > 200 && !value.includes('/') && !value.includes(path.sep);
 }
 
 /**
@@ -195,12 +182,12 @@ function looksInline(value) {
  * is no file. Null means it was already reported as a hard failure.
  *
  * @param {object[]} issues - The run's issue list, appended to.
- * @param {object} options - `{ key, value, projectRoot, describe }`.
+ * @param {object} options - `{ key, value, describe }`.
  * @returns {object|null} the described reference, or null when it failed.
  */
 function checkCertRef(issues, options) {
-  const { key, value, projectRoot, describe } = options;
-  const ref = describeCertRef(value, projectRoot);
+  const { key, value, describe } = options;
+  const ref = describeCertRef(value);
 
   if (ref.kind === 'unreadable') {
     issues.push({ severity: 'error', message: `${key} could not be read as a path: ${ref.reason}` });
@@ -208,7 +195,7 @@ function checkCertRef(issues, options) {
   }
 
   if (ref.kind === 'file' && !ref.exists) {
-    issues.push({ severity: 'error', message: `${key} points to a missing file: ${ref.path}` });
+    issues.push({ severity: 'error', message: `${key} points to a missing file: ${shownValue(ref.path)}` });
     return null;
   }
 
@@ -227,7 +214,7 @@ function checkCertRef(issues, options) {
  * that decrypts it, read from `options.env` (default: process.env).
  */
 function checkSigningCert(issues, value, projectRoot, { env = process.env } = {}) {
-  const cert = checkCertRef(issues, { key: 'CSC_LINK', value, projectRoot, describe: 'certificate' });
+  const cert = checkCertRef(issues, { key: 'CSC_LINK', value, describe: 'certificate' });
   if (!cert) {
     return;
   }
@@ -269,7 +256,7 @@ function checkSigningCert(issues, value, projectRoot, { env = process.env } = {}
  * because notarytool takes all three; both come from `options.env` (default: process.env).
  */
 function checkNotarizationKey(issues, value, projectRoot, { env = process.env } = {}) {
-  const apiKey = checkCertRef(issues, { key: 'APPLE_API_KEY', value, projectRoot, describe: 'key' });
+  const apiKey = checkCertRef(issues, { key: 'APPLE_API_KEY', value, describe: 'key' });
   if (!apiKey) {
     return;
   }

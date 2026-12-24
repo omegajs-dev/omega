@@ -223,7 +223,7 @@ describe('migrate:markers — pre-family markers converted ONCE, then quiet', ()
     const after = read(targetPath, 'database.rules.json');
 
     assert.strictEqual(after.includes('backend-manager'), false, 'the placeholder is gone');
-    assert.match(after, /\/\/ ========== OMEGA Rules \(v0\.0\.0\) ==========/, 'the whole managed block lands at v0.0.0, so the setup checks converge the core next run');
+    assert.match(after, /\/\/ ========== OMEGA Rules \(v0\.0\.0\) ==========/, 'the whole managed block lands at v0.0.0, which the next verb brings to today\'s version');
     assert.match(after, /\/\/ ========== End OMEGA Rules ==========/, 'the block is closed by the family marker');
     assert.match(after, /"sessions"/, "the template's core rules came with it");
 

@@ -2,7 +2,7 @@
  * Sentry API client (api/0) — organizations, teams, projects, client keys.
  * Named-method surface so tests can fake it method-for-method.
  *
- * Auth: SENTRY_AUTH_TOKEN in the brand .env (a PERSONAL auth token with
+ * Auth: SENTRY_AUTH_TOKEN in the `.env` cascade (a PERSONAL auth token with
  * project+team write scopes — org tokens are CI-scoped and cannot create
  * teams/projects). Multi-region SaaS: every org carries
  * links.regionUrl; setRegionUrl() repoints the client so all org-scoped

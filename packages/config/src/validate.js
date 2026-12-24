@@ -481,6 +481,17 @@ function schemaFor(target) {
 }
 
 /**
+ * The rule that declares a path as a file spells it, a `targets.<name>.` in front left out.
+ * @param {string} path - e.g. 'cloud.billingAccount', 'targets.extension.listings.chrome.publisher'.
+ * @returns {object|undefined} The rule, undefined for a path no rule names.
+ */
+function schemaRule(path) {
+  const declared = path.replace(/^targets\.[^.]+\./, '');
+
+  return [...SHARED_SCHEMA, ...Object.values(TARGET_SCHEMAS).flat()].find((rule) => rule.path === declared);
+}
+
+/**
  * The paths a config carries that no rule declares, for one target's view:
  * what the strict check fails, for a caller (a converter) that drops them.
  * @param {object} config - A resolved config (a target's keys at the top level).
@@ -680,4 +691,4 @@ function formatErrors(errors) {
   return errors.map((e, i) => `  ${i + 1}. ${e}`).join('\n');
 }
 
-module.exports = { validateConfig, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors };
+module.exports = { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors };

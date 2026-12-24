@@ -1,7 +1,7 @@
 // Classy v2 configuration: the theme's consumer-override surface.
 // ALL customizable variables are defined here with !default; a consuming
 // project overrides any of them from its main.scss:
-//   @use 'omega:theme' with ($primary: #d6336c, $border-radius: .75rem);
+//   @use 'omega:main' with ($headings-font-weight: 700, $border-radius: .75rem);
 // Compile-time knobs live here; RUNTIME paint reads the shared --omega-*
 // tokens (core/css/tokens/_index.scss), which consumers can also override
 // per-mode in plain CSS. brand.color in omega.json5 recolors the accent
@@ -115,8 +115,6 @@ $btn-font-size-sm: 0.8125rem !default;
 
 $input-bg: $classy-surface-light !default;
 $input-border-color: #d8d8d5 !default;
-$input-focus-border-color: $primary !default;
-$input-focus-box-shadow: 0 0 0 0.25rem rgba($primary, 0.15) !default;
 $input-placeholder-color: #a1a19e !default;
 
 $card-border-color: $classy-line-light !default;
@@ -137,8 +135,6 @@ $accordion-button-focus-box-shadow: none !default;
 
 $badge-font-weight: 600 !default;
 
-$focus-ring-color: rgba($primary, 0.25) !default;
-
 // ============================================
 // Component sizing
 // ============================================
@@ -157,8 +153,9 @@ $avatar-sizes: (
   5xl: 15rem
 ) !default;
 
-// Forward Bootstrap with our configuration
-@forward '../bootstrap/scss/bootstrap.scss' with (
+// Forward Bootstrap with our configuration. What follows the accent (focus, checks, active
+// items) has its values in ../bootstrap/_config.scss, and `with (...)` reaches those too.
+@forward '../bootstrap/config' with (
   $primary: $primary,
   $secondary: $secondary,
   $success: $success,
@@ -216,8 +213,6 @@ $avatar-sizes: (
   $btn-font-size-sm: $btn-font-size-sm,
   $input-bg: $input-bg,
   $input-border-color: $input-border-color,
-  $input-focus-border-color: $input-focus-border-color,
-  $input-focus-box-shadow: $input-focus-box-shadow,
   $input-placeholder-color: $input-placeholder-color,
   $card-border-color: $card-border-color,
   $card-border-radius: $card-border-radius,
@@ -233,6 +228,5 @@ $avatar-sizes: (
   $accordion-border-radius: $accordion-border-radius,
   $accordion-button-focus-box-shadow: $accordion-button-focus-box-shadow,
   $badge-font-weight: $badge-font-weight,
-  $focus-ring-color: $focus-ring-color,
   $enable-negative-margins: true
 );

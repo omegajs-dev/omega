@@ -19,6 +19,6 @@ SCRATCH_DIRS.forEach((dir) => { fs.rmSync(dir, { recursive: true, force: true })
 process.on('exit', () => SCRATCH_DIRS.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 
 // A box .env with every key the runner's config walk requires, filled.
-const FILLED = { GH_TOKEN: 'ghp_from_the_box', WIN_EV_TOKEN_PATH: 'a'.repeat(40), WIN_CSC_KEY_PASSWORD: '1234', SIGNTOOL_PATH: 'C:/sdk/signtool.exe' };
+const FILLED = { GH_TOKEN: 'ghp_from_the_box', SIGNTOOL_PATH: 'C:/sdk/signtool.exe' };
 
 module.exports = { SCRATCH_HOME, SCRATCH_STARTUP_DIR, FILLED };

@@ -4,8 +4,9 @@
 // Base Bootstrap theme with universal overrides.
 // All omega themes that extend Bootstrap inherit these utilities.
 
-// Import Bootstrap
-@use './scss/bootstrap.scss' as *;
+// Forward the configuration, which loads Bootstrap (a consuming project can override it)
+@forward './config';
 
 // Import the omega universal overrides
 @use './overrides' as *;
+@use './overrides/buttons-primary';

@@ -1,23 +1,43 @@
 /**
- * The signing paths, derived ONCE: CSC_LINK and APPLE_API_KEY name FILES in the
- * signing tree, so nobody types them into a `.env`. An explicit env value always
- * wins, then the brand's own file, then its company's; with none, the key stays unset
- * and electron-builder's Keychain discovery is the default.
+ * The signing paths, found ONCE, so every reader after this reads one full path. A path typed
+ * in a `.env` names the target's file, else the brand's, else its company's. CSC_LINK and
+ * APPLE_API_KEY nobody typed come from the signing tree, the brand's file over its company's;
+ * with none, the key stays unset and electron-builder's Keychain discovery is the default.
  *
- * A file that exists and cannot be USED (a `.p12` the password does not open) is a
- * PROBLEM, never a silent skip. Nothing here logs or throws; the caller speaks. No
- * provisioning profile is derived: Developer ID distribution needs none.
+ * A file that cannot be found or USED is a PROBLEM the caller speaks; only a path that climbs
+ * out of its level throws. No provisioning profile: Developer ID distribution needs none.
  */
 const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
-const { findBrandRoot } = require('@omega.js/config');
+const { findBrandRoot, typedFile, shownValue } = require('@omega.js/config');
 
+const { refusal } = require('./scaffold-guard.js');
 const { signingTree } = require('./signing-tree.js');
 
 // Tree-relative paths, the ONE home of both: the certificates walk writes them
 // here and every reader asks this module for them.
 const CERT_REL = join('certificates', 'DEVELOPER_ID_APPLICATION_G2.p12');
 const authKeyRel = (keyId) => `AuthKey_${keyId.trim()}.p8`;
+
+// The `.env` keys that name a signing FILE. The Windows keys name what the Windows
+// machine holds, so they are never here: this machine must not look for either.
+const SIGNING_FILE_KEYS = ['CSC_LINK', 'CSC_INSTALLER_LINK', 'APPLE_API_KEY'];
+
+// A file pasted as base64, the line breaks `base64` wraps it at included. A slash is base64
+// too, so it tells nothing; the dot of a file's extension is not, so no path matches.
+const INLINE_BASE64 = /^[A-Za-z0-9+/=\r\n]{200,}$/;
+
+/**
+ * What the value of a signing key is, told by its text alone: nothing is read from disk.
+ * @param {string} value - The value of one of SIGNING_FILE_KEYS.
+ * @returns {'url'|'inline'|'path'} A web address, the file itself, or the path of the file.
+ */
+function signingValueKind(value) {
+  if (/^https?:\/\//i.test(value)) return 'url';
+  if (value.startsWith('data:') || INLINE_BASE64.test(value)) return 'inline';
+
+  return 'path';
+}
 
 /**
  * Does this password actually open the container? OpenSSL 3 needs `-legacy` for the
@@ -69,27 +89,79 @@ function isSet(value) {
 }
 
 /**
- * Derive the signing paths this target's tree implies. MUTATES `values`.
+ * Turn each path typed under a signing key into the full path of its file. MUTATES `values`.
+ * A web address, or the file itself as base64, is left alone. A path that names no file stays
+ * as typed, so the step that signs still refuses it.
  *
+ * @param {object} input - deriveSigningEnv's, `brandRoot` the target's (null for a project used alone).
+ * @returns {{ derived: Array<object>, problems: Array<object>, climbing: string[] }} deriveSigningEnv's
+ *   rows, and a line for each path that climbs out of its level.
+ */
+function findTypedPaths({ env, values, targetDir, brandRoot }) {
+  // A project used alone stands at the brand's level, its company under it
+  const roots = brandRoot ? { targetRoot: targetDir, brandRoot, env } : { brandRoot: targetDir, env };
+  const derived = [];
+  const problems = [];
+  const climbing = [];
+
+  for (const key of SIGNING_FILE_KEYS) {
+    const typed = values[key];
+    if (!isSet(typed) || signingValueKind(typed) !== 'path') continue;
+
+    // Both the places and levelFile's own error spell the value, and a secret may be pasted here
+    const shown = shownValue(typed);
+    try {
+      const { path, places } = typedFile(typed, roots);
+      if (path) {
+        values[key] = path;
+        derived.push({ key, value: path });
+      } else {
+        problems.push({ key, reason: shown === typed ? `no file at ${places.join(' or ')}` : `no file for ${shown}` });
+      }
+    } catch (error) {
+      if (error.code !== 'LEVEL_PATH') throw error;
+      climbing.push(`${key}: ${shown === typed ? error.message : `a path must be relative and stay inside its level, and this is ${shown}`}`);
+    }
+  }
+
+  return { derived, problems, climbing };
+}
+
+/**
+ * Find each typed path, then what the target's tree implies for a key nobody typed. MUTATES `values`.
  * @param {object} input
- * @param {object} input.env - The environment the tree is resolved and openssl is run in.
+ * @param {object} input.env - The environment the levels are resolved and openssl is run in.
  * @param {object} [input.values] - The map to read and derive into (default: `env` itself); the
  *   secrets publish hands the target's composed values, which hold no `PATH`.
  * @param {string} input.targetDir - The target root; its brand names the tree.
  * @returns {{ derived: Array<{ key: string, value: string }>, problems: Array<{ key: string, reason: string }> }}
- *   `derived` is what was written (absolute tree paths); `problems` are files
- *   that exist and cannot be used. Both empty outside a brand.
+ *   `derived` the full paths found; `problems` a typed path that names no file, its value kept,
+ *   and a file of the tree that cannot be used, its key left unset.
+ * @throws {Error} A refusal coded 'LEVEL_PATH': a typed path climbs out of its level.
  */
 function deriveSigningEnv({ env, values = env, targetDir }) {
-  const derived = [];
-  const problems = [];
-
-  // Outside a brand there is no tree, so there is nothing to derive.
   const brandRoot = findBrandRoot(targetDir);
-  if (!brandRoot) {
-    return { derived, problems };
+  const typed = findTypedPaths({ env, values, targetDir, brandRoot });
+  // Outside a brand there is no tree, so there is nothing more to derive
+  const tree = brandRoot ? deriveFromTree({ env, values, brandRoot }) : { derived: [], problems: [] };
+
+  // Last, so a caller that catches it holds what every other key derived
+  if (typed.climbing.length > 0) {
+    throw Object.assign(refusal(typed.climbing.join('\n')), { code: 'LEVEL_PATH' });
   }
 
+  return { derived: [...typed.derived, ...tree.derived], problems: [...typed.problems, ...tree.problems] };
+}
+
+/**
+ * The signing tree's half: CSC_LINK and APPLE_API_KEY when nobody typed them. MUTATES `values`.
+ *
+ * @param {object} input - deriveSigningEnv's, `brandRoot` the target's.
+ * @returns {{ derived: Array<object>, problems: Array<object> }} deriveSigningEnv's rows.
+ */
+function deriveFromTree({ env, values, brandRoot }) {
+  const derived = [];
+  const problems = [];
   const tree = signingTree({ brandRoot, env });
 
   // CSC_LINK: the Developer ID Application certificate.
@@ -155,4 +227,4 @@ function signingPathCandidates({ env, values = env, targetDir }) {
     .map(({ key, rel }) => ({ key, paths: dirs.map((dir) => join(dir, rel)) }));
 }
 
-module.exports = { deriveSigningEnv, signingPathCandidates, opensWith, authKeyRel, CERT_REL };
+module.exports = { deriveSigningEnv, signingPathCandidates, signingValueKind, opensWith, authKeyRel, CERT_REL, SIGNING_FILE_KEYS };

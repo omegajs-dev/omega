@@ -14,7 +14,7 @@ translation: {
   enabled: true,          // optional master switch (default true)
   default: 'en',          // source language (default 'en')
   languages: ['es', 'fr'],// target codes — EMPTY/ABSENT = translation off
-  providers: { claude: {} },// the engine is a KEY (#425): claude | chatgpt. Absent block = claude
+  providers: { claude: {} },// the engine is a KEY (#425): claude | chatgpt. None named = claude; `claude: false` with no other engine = translation off
   model: null,            // optional override for the chosen engine (claude → 'sonnet' alias, chatgpt → 'gpt-5.4-nano')
   include: ['**', '!blog/**'], // web only: true, false or globs over BRAND page routes, `!` negates; this is the framework default, a brand value replaces it (#858; the framework's own default pages are excluded on their own, #605)
 }
@@ -221,7 +221,7 @@ every known language-code folder.
 - It takes three shapes, the same at every level ([#1405](https://github.com/omegajs-dev/omega/issues/1405)): `true` (every route, the list `['**']`), `false` (none, the list `[]`), or a list of route GLOBS.
 - A list reads like a `.gitignore`: `!` negates and the LAST pattern that matches a route decides it. A route no pattern matches is not translated, so an empty list translates nothing.
 - A folder pattern covers the folder itself as well as its contents, so `!blog/**` takes `/blog` out along with every post under it.
-- The framework default lives in the DEFAULTS layer of the merge chain (the schema's own `default:`, resolution-only so no brand file carries a copy of it):
+- The framework default lives in the DEFAULTS layer of the merge chain (the schema's own `default:`, [config.md](config.md#defaults)):
 
 ```json5
 translation: { include: ['**', '!blog/**'] }   // the default: the whole site except the blog

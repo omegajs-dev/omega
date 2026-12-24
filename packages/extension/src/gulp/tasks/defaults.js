@@ -57,8 +57,8 @@ const FILE_MAP = {
   },
 
   // Marker-section merges (framework owns Default, consumer owns Custom).
-  // A target-root .env is never scaffolded: the brand root's .env is the one file
-  // the manager edits, and a target's is an optional override a HUMAN writes.
+  // A target-root .env is never scaffolded: the manager edits the brand root's and its
+  // company's, and a target's is an optional override a HUMAN writes.
   '_.gitignore': {
     mergeLines: true,
   },

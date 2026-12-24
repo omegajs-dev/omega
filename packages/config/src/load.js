@@ -524,6 +524,21 @@ function foldLayers({ defaults = [], layers, name = null }) {
 }
 
 /**
+ * The merged `targets` map, in the order the brand file declares its targets, then any name
+ * only a later brand or target file declares. A site's dev port is its place in this map, so
+ * a layer that only gives a declared target values must not move it.
+ * @param {Array<{ level: string, layer: object|null }>} layers - configLayers()'s layers.
+ * @returns {object} The map, `{}` when no layer has one.
+ */
+function mergedTargets(layers) {
+  const merged = deepMerge(...layers.map(({ layer }) => layer && layer.targets));
+  const names = ownTargetNames(...layers.filter(({ level }) => level !== 'company').map(({ layer }) => layer));
+
+  // Every merged name is an own one: configLayers() drops a company entry no own layer declares
+  return Object.fromEntries([...new Set(names)].map((name) => [name, merged[name]]));
+}
+
+/**
  * The brand level's own `brand.url`: the strongest one stated at the company
  * or the brand level, the base a target derives its own url from.
  * @param {Array<{ level: string, layer: object|null }>} layers - configLayers()'s layers.
@@ -580,9 +595,8 @@ function loadConfig(projectDir, target, options) {
   const environment = resolveOverlayEnvironment(options.environment, envEnvironment({ env }));
   const { layers, files } = configLayers({ localPath, brandPath, hostRoot: companyHostRoot(projectDir), environment, env });
 
-  const fileLayers = layers.map(({ layer }) => layer);
-  const hasTargets = fileLayers.some((layer) => !!(layer && layer.targets));
-  const targets = deepMerge(...fileLayers.map((layer) => (layer ? layer.targets : null)));
+  const hasTargets = layers.some(({ layer }) => !!(layer && layer.targets));
+  const targets = mergedTargets(layers);
 
   // WHICH target this is comes from its dir name: targets/community is
   // the `community` entry. Only brand-monorepo targets resolve through the
@@ -599,8 +613,9 @@ function loadConfig(projectDir, target, options) {
 
   const config = foldLayers({ defaults: [schemaDefaults(target), options.defaults], layers, name });
 
-  // Keep the merged targets map on the resolved config (presence = enabled)
-  if (target && hasTargets) {
+  // Keep the merged targets map on the resolved config (presence = enabled). A whole merge
+  // takes it too: the fold alone leaves the targets in the merge's order, not the brand's
+  if (hasTargets) {
     config.targets = targets;
   }
 
@@ -694,21 +709,19 @@ function composeTargetConfig(projectDir, target, options) {
   // Same collapse as loadConfig: the target dir NAMES the entry that is this
   // compose's target layer (outside a brand, the file's single target of this
   // framework's type).
-  const fileLayers = layers.map(({ layer }) => layer);
-  const mergedTargets = deepMerge(...fileLayers.map((layer) => (layer ? layer.targets : null)));
-  const name = targetNameFromDir(targetRoot) || standaloneTargetName(mergedTargets, target);
+  const targets = mergedTargets(layers);
+  const name = targetNameFromDir(targetRoot) || standaloneTargetName(targets, target);
 
   const config = foldLayers({ layers, name });
 
-  const hasTargets = fileLayers.some((layer) => !!(layer && layer.targets));
+  const hasTargets = layers.some(({ layer }) => !!(layer && layer.targets));
   if (hasTargets) {
-    config.targets = Object.fromEntries(Object.keys(mergedTargets).map((entryName) => {
-      const entry = mergedTargets[entryName];
-      return [entryName, isPlainObject(entry) && entry.type ? { type: entry.type } : {}];
-    }));
+    config.targets = Object.fromEntries(Object.entries(targets).map(([entryName, entry]) => (
+      [entryName, isPlainObject(entry) && entry.type ? { type: entry.type } : {}]
+    )));
   }
 
-  fillPagesBrandUrl(config, mergedTargets);
+  fillPagesBrandUrl(config, targets);
 
   // The resolved company rides the upload like every other layer above it: the
   // deployed runtime has no registry and no company tree, so the facts have to

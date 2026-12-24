@@ -2,7 +2,7 @@
  * The ONE setup contract every service asks its inputs through, the
  * env-side twin of config-flow's resolveConfigValue. A missing input is asked
  * for RIGHT THEN with three outcomes: Provide (Enter opens the page that mints
- * it, a masked paste lands in the brand .env and this run), Skip for now, or
+ * it, a masked paste lands in the key's own .env and this run), Skip for now, or
  * Disable permanently (the tri-state `false` lands in omega.json5). A run that
  * cannot prompt prints a loud skip and returns the `missingEnv` list the 🔑
  * summary aggregates. A key OMEGA mints is minted, never asked, and only past
@@ -15,13 +15,14 @@ const chalk = require('chalk').default;
 const { generatedEnvKeys, serviceAskedKeys } = require('@omega.js/config');
 const { REQUIRES, serviceInputs } = require('../config.js');
 const { canPrompt, dryRunPlan } = require('./run-gates.js');
-const { writeEnvValue, mintGeneratedKey } = require('./env-secret.js');
+const { savedFor } = require('./answer-home.js');
+const { writeEnvValue, envHome, addByHand, mintGeneratedKey } = require('./env-secret.js');
 const { confirmSetup, readTriState } = require('./config-flow.js');
 
 /**
  * Ask for a service's missing inputs, with the three-outcome gate.
- * @param {object} context - Service context ({ brandRoot, brandConfig, brandId, options }); `options.env`
- *   is what each input is read from and lands in (default: process.env).
+ * @param {object} context - Service context ({ brandRoot, companyRoot, brandConfig, brandId, options });
+ *   `options.env` is what each input is read from and lands in (default: process.env).
  * @param {object} spec - serviceInputSpec(name)'s spec: `service`, `label`, `disablePath`,
  *   `instructions?`, `gate?` (false = the caller ran it), `narrowed?` (the caller named its inputs, each
  *   a key it is about to use, so one this brand does not owe skips the service) and `inputs`
@@ -84,7 +85,7 @@ async function requestServiceInput(context, spec, deps = {}) {
 
   const mintAll = () => {
     for (const input of mintable) {
-      mintGeneratedKey(context.brandRoot, input.name, { indent: '    ', env });
+      mintGeneratedKey(context, input.name, { indent: '    ', env });
     }
   };
 
@@ -92,7 +93,7 @@ async function requestServiceInput(context, spec, deps = {}) {
   // the workspace env-keys op does.
   if (options.dryRun) {
     for (const input of mintable) {
-      dryRunPlan(`mint ${input.name} into the brand .env`);
+      dryRunPlan(`mint ${input.name} into ${envHome(context, input.name).place}`);
     }
   }
 
@@ -118,7 +119,8 @@ async function requestServiceInput(context, spec, deps = {}) {
   if (!canPrompt(options)) {
     // Loud: a run that cannot ask still says exactly which keys it wants and
     // where they go, instead of a bare "skipped".
-    console.log(`    ${chalk.yellow('🔑')} ${spec.label} needs ${chalk.bold(names.join(', '))} ${chalk.dim('(not in the brand .env)')}`);
+    const missingKeys = addByHand(context, names);
+    console.log(`    ${chalk.yellow('🔑')} ${spec.label} needs ${missingKeys}`);
     for (const input of pending) {
       if (input.url) {
         console.log(`      ${chalk.dim(`→ ${input.name}: mint it at ${input.url}`)}`);
@@ -127,7 +129,7 @@ async function requestServiceInput(context, spec, deps = {}) {
 
     return {
       skip: true,
-      reason: `missing ${names.join(', ')}: add to the brand .env, or rerun interactively to paste`,
+      reason: `missing ${missingKeys}, or rerun interactively to paste`,
       missingEnv: names,
     };
   }
@@ -190,9 +192,10 @@ async function requestServiceInput(context, spec, deps = {}) {
       };
     }
 
-    writeEnvValue(context.brandRoot, input.name, value);
+    const home = envHome(context, input.name);
+    writeEnvValue(context, input.name, value);
     env[input.name] = value;
-    console.log(`    ${chalk.green('✓')} ${input.name} saved to the brand .env`);
+    console.log(`    ${chalk.green('✓')} ${input.name} saved to ${home.place}${savedFor(context, home)}`);
   }
 
   return null;

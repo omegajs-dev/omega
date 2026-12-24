@@ -16,7 +16,7 @@ Where this file and a comp disagree, this file wins (it encodes Ian's latest wor
 ## Identity decisions
 
 - **The name stays `classy`** — full gut renovation in place ("remake classy FROM SCRATCH"); D10's new-name lean is overridden. No meridian anything.
-- **Bootstrap 5 stays the base** — classy's existing `_config.scss → @forward '../bootstrap/scss/bootstrap.scss' with (…)` pattern is preserved architecture ("build upon Bootstrap's core, don't reinvent the wheel").
+- **Bootstrap 5 stays the base**: classy's existing `_config.scss → @forward '../bootstrap/config' with (…)` pattern is preserved architecture ("build upon Bootstrap's core, don't reinvent the wheel").
 - **Built ON the shared OMEGA theming system** (C3 systems slice): paints via the `--omega-*` token contract (`core/css/tokens/_index.scss`), rides `.omega-shell` mechanics (`core/css/shell/_index.scss`), brand accent flows from `brand.color` → `composeBrandTokens` inline ramp. C4 later hands the same token sheet to desktop/extension — this is what keeps every target harmonious.
 
 ## Binding constraints (Ian, 2026-07-15 feedback round)
@@ -80,7 +80,7 @@ Ink on paper. Glassy nav (transparent until scroll → blur + hairline; ink CTA)
 
 - **Tier 1 — customize classy from your target's `main.scss`** (most consumers stay here):
   - `omega.json5 → brand.color` recolors every accent surface at build time (zero CSS).
-  - Sass knobs: `@use 'omega:theme' with ($primary: …, $font-family-sans-serif: …, $border-radius: …)` — every `_config.scss` var ships `!default`.
+  - Sass knobs: `@use 'omega:main' with ($font-family-sans-serif: …, $border-radius: …)`: every `_config.scss` var ships `!default`.
   - Token overrides: redefine any `--omega-*` custom property in `:root` / `[data-bs-theme=dark]` for surgical re-vibing (grays, radii, speed, type presets, density).
 - **Tier 2 — build your own theme**: fork `themes/_template`, same layer chain; classy remains the fall-through reference.
 - **Stable API line (don't churn once consumers exist):** token NAMES, `_config.scss` variable names, shell markup contract, `_includes` section names. Everything behind that line (partial internals, exact values) stays freely iterable.

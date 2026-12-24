@@ -8,7 +8,7 @@
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs, shownPieces } = require('@omega.js/devkit/test');
 const jetpack = require('fs-jetpack');
 
 const opener = require('@omega.js/devkit/open');
@@ -167,6 +167,16 @@ describe('forms', () => {
 
     await assert.rejects(runService(brandConfig(), { brandRoot: path.join(root, 'brand'), keyFile: '../slapform.json' }), (error) => {
       assert.ok(error.message.includes('../slapform.json'), error.message);
+      return true;
+    });
+  });
+
+  test('forms: a key file pasted whole where its path goes is an error that shows no part of it', async () => {
+    const pasted = JSON.stringify({ project_id: 'demo-omega-pasted', client_email: 'suite@demo-omega-pasted.test', private_key: 'fixture-key' });
+
+    await assert.rejects(runService(brandConfig(), { brandRoot: mkTmp('omega-slapform-brand-'), keyFile: pasted }), (error) => {
+      assert.ok(error.message.includes(`a value of ${pasted.length} characters`), error.message);
+      assert.deepStrictEqual(shownPieces(error.message, pasted), []);
       return true;
     });
   });
