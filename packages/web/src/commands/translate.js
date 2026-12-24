@@ -12,7 +12,7 @@
  */
 const Logger = require('@omega.js/devkit/logger');
 const { TRANSLATION_OFF } = require('@omega.js/devkit/translate');
-const { loadConfig, formatErrors } = require('@omega.js/config');
+const { loadConfig, assertValidConfig } = require('@omega.js/config');
 const { consumerPaths } = require('../consumer.js');
 const { translateSite, warnSkippedCold } = require('../translate/index.js');
 const jetpack = require('fs-jetpack');
@@ -23,10 +23,7 @@ module.exports = async function (options) {
   const { env = process.env } = options || {};
   const paths = consumerPaths();
   const { config, errors } = loadConfig(paths.root, 'web', { env });
-
-  if (errors && errors.length) {
-    throw new Error(`config/omega.json5 is invalid:\n${formatErrors(errors)}`);
-  }
+  assertValidConfig(errors);
 
   if (!jetpack.exists(paths.out)) {
     logger.error('No built site found (dist/) — run `omega build` first.');

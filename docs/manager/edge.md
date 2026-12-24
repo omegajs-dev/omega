@@ -280,15 +280,11 @@ names what is still owed. An unreachable SendGrid or a subdomain project answer 
 way: the unproxied record is the safe half of the pair (with no key or no authenticated
 domain, the SendGrid records are skipped outright).
 
-A host with NO link-branding entry is the one NO that never waits — the `campaigns` service
-creates and validates the branding LATER IN THE SAME WALK, when campaigns is enabled for the
-brand ([#693](https://github.com/omegajs-dev/omega/issues/693)), so waiting on it here would
-never end. The line says so, the record lands grey (exactly the state SendGrid validates
-against), and the step is not **warned**: there is nothing pending for this service to finish.
-When the campaigns service's validation passes, it flips that same record to proxied itself;
-this handler's next live read agrees, because a valid branding desires a proxied record. On a
-brand's FIRST walk this handler writes no SendGrid records at all — the live domain-auth read
-finds nothing yet — so the campaigns service writes both link CNAMEs itself.
+- **A host with NO link-branding entry is the one NO that never waits.** The `campaigns` service creates and validates the branding LATER IN THE SAME WALK ([#693](https://github.com/omegajs-dev/omega/issues/693)), so waiting on it here would never end.
+  - That holds with marketing email off too: account email needs the branding, so the service [still makes it](campaigns.md#with-marketing-email-off).
+  - The line says so, the record lands grey (exactly the state SendGrid validates against), and the step is not **warned**: there is nothing pending for this service to finish.
+  - When the campaigns service's validation passes, it flips that same record to proxied itself. This handler's next live read agrees, because a valid branding desires a proxied record.
+  - On a brand's FIRST walk this handler writes no SendGrid records at all, since the live domain-auth read finds nothing yet. The campaigns service writes both link CNAMEs itself.
 
 ## Other gotchas
 

@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/web/test');
+const { describe, test, after, writeTree } = require('@omega.js/web/test');
 
 const { buildAssets } = require('../../dist/assets.js');
 const { buildWith, miniData } = require('../lib/build.js');
@@ -188,6 +188,35 @@ describe('critical-css', () => {
     // and the lane warns.
     assert.ok(bytes < 72 * 1024, `the critical block is ${bytes} bytes, under the 73728-byte ceiling`);
     assert.ok(bytes < mainBytes / 2, `${bytes} bytes is a fraction of the ${mainBytes}-byte sheet it defers`);
+  });
+
+  // Inside a <style> a byte-order mark is a character like any other: it joins the first
+  // rule's selector, and that rule matches nothing.
+  test('a sheet that holds a non-ASCII character starts with its first rule, in a block and in a file', async () => {
+    const site = writeTree({
+      'css/main.scss': "@use 'omega:main';\n.omega-nav::after { content: '→'; }\n",
+      'css/pages/arrow/index.scss': ".arrow::after { content: '→'; }\n",
+      'css/layouts/arrow.scss': ".arrow::before { content: '→'; }\n",
+    }, 'omega-critical-charset-');
+    const themeRoots = ['classy', 'base'].map((id) => path.join(THEMES_DIR, id));
+
+    for (const dev of [false, true]) {
+      const outDir = path.join(site, dev ? 'dev' : 'production');
+      const { css } = await buildCss(['classy', 'base'], { layers: [site, ...themeRoots, CORE_DIR], outDir, dev });
+      const textOf = ({ inline, href }) => inline ?? fs.readFileSync(path.join(outDir, href), 'utf8');
+
+      const [[page], [layout]] = [css.pages['arrow/index'], css.layouts.arrow];
+      const sheets = { 'main sheet': textOf({ href: css.main }), 'page sheet': textOf(page), 'layout sheet': textOf(layout) };
+      // A dev build has no first-paint block, and links what a production build inlines
+      if (!dev) sheets['first-paint block'] = css.critical;
+      assert.deepStrictEqual([page, layout].map(({ inline }) => Boolean(inline)), [!dev, !dev], 'a production build inlines the two small sheets');
+
+      for (const [name, sheet] of Object.entries(sheets)) {
+        assert.ok(sheet.includes('→'), `the ${name} holds the character`);
+        assert.ok(!sheet.startsWith('\uFEFF'), `a byte-order mark stands before the ${name}`);
+        assert.ok(!sheet.includes('@charset'), `the ${name} names its charset`);
+      }
+    }
   });
 
   test('a dev build ships no critical block, so its head stays blocking', async () => {

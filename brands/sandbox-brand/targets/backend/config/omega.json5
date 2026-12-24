@@ -39,12 +39,6 @@
                 enabled: false,
                 author: null,
               },
-              theme: {
-                primaryColor: '#5B5BFF',
-                secondaryColor: '#1E1E2A',
-                accentColor: '#F6F7FB',
-                font: 'Inter, system-ui, sans-serif',
-              },
               sponsorships: [],
             },
           ],

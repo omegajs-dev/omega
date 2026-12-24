@@ -21,9 +21,6 @@ const TERMINAL = {
   rule:  '#1f2937',  // subtle grid rule
 };
 
-// Default oxblood/ink primary — overridden by theme.primaryColor if set.
-const DEFAULT_INK = '#7a1f1f';
-
 /**
  * Render a mono "kicker" label. Goes above a headline. Examples:
  *   - "DISPATCH"
@@ -33,7 +30,7 @@ const DEFAULT_INK = '#7a1f1f';
  * Uppercase, heavy letter-spacing, in the ink color.
  */
 function kicker({ text, color }) {
-  return `<div style="font-family: ${MONO_FONT}; font-size: 10px; letter-spacing: 4px; text-transform: uppercase; font-weight: 700; color: ${color || DEFAULT_INK};">${escape(text || '')}</div>`;
+  return `<div style="font-family: ${MONO_FONT}; font-size: 10px; letter-spacing: 4px; text-transform: uppercase; font-weight: 700; color: ${color};">${escape(text || '')}</div>`;
 }
 
 /**
@@ -112,14 +109,13 @@ function tldrStrip({ tldr, gutter }) {
  * before the divider to the next one. Like the "30" mark in old wire copy.
  */
 function dispatchTerminator({ inkColor }) {
-  return `<div style="text-align: center; font-family: ${MONO_FONT}; font-size: 10px; letter-spacing: 6px; color: ${inkColor || DEFAULT_INK}; padding: 0 0 0 0;">— END DISPATCH —</div>`;
+  return `<div style="text-align: center; font-family: ${MONO_FONT}; font-size: 10px; letter-spacing: 6px; color: ${inkColor}; padding: 0 0 0 0;">// END DISPATCH //</div>`;
 }
 
 module.exports = {
   SERIF_FONT,
   MONO_FONT,
   TERMINAL,
-  DEFAULT_INK,
   kicker,
   issueStrap,
   dispatchDateline,

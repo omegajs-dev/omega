@@ -7,8 +7,8 @@
  * offers to create segments by driving the dashboard (lib/segment-automation.js).
  * See docs/manager/newsletter.md.
  */
-const { chosenProvider, emailProviderForRole } = require('@omega.js/config');
-const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
+const { emailProviderForRole } = require('@omega.js/config');
+const { SERVICE_SWITCHES, emailRoleOn } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -19,16 +19,10 @@ module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   enabled: SERVICE_SWITCHES.newsletter,
   setup: async (context) => {
-    const newsletter = context.brandConfig.marketing?.newsletter || {};
-
-    // The vendor is a KEY under marketing.newsletter.providers: no
-    // entry means none chosen and this service skips.
-    const provider = chosenProvider(newsletter.providers);
-    if (!provider) {
-      return { skip: true, reason: 'no marketing.newsletter.providers entry' };
-    }
-    if (provider !== emailProviderForRole('newsletter').id) {
-      return { skip: true, reason: `marketing.newsletter.providers.${provider} is not a known newsletter provider` };
+    // The vendor is a KEY under marketing.newsletter.providers, read by the backend's own rule
+    const newsletterOn = emailRoleOn('newsletter');
+    if (!newsletterOn(context.brandConfig)) {
+      return { skip: true, reason: newsletterOn.offLine(context.brandConfig) };
     }
 
     const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');

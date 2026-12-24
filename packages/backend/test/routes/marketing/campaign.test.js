@@ -1,9 +1,7 @@
 /**
  * Test: POST /marketing/campaign: Send a marketing campaign (Single Send)
  *
- * Normal mode: creates campaign doc in Firestore, verifies structure
- * Extended mode (TEST_EXTENDED_MODE=true): sends a real test campaign via SendGrid/Beehiiv
- *   targeting the test_admin segment (hello@itwcreativeworks.com only)
+ * Over HTTP: creates campaign doc in Firestore, verifies structure
  * In-process: the real handler on an instance of the case's own, its Firestore the case's
  *   own on the emulator, for an immediate send the ten-minute job runs beside and one that fails
  */
@@ -58,57 +56,6 @@ async function campaignsOf(own) {
 }
 
 describe('Marketing campaign (POST create + send)', () => {
-  const state = {};
-
-  test('send-test-campaign', { skip: !process.env.TEST_EXTENDED_MODE
-    ? 'TEST_EXTENDED_MODE not set (real provider send)'
-    : false }, async (t) => {
-    const http = (await emulator()).http.as('admin');
-    t.after(async () => {
-      if (state.campaignId) {
-        console.log(`Campaign ID: ${state.campaignId}`);
-      }
-      if (state.sendgridId) {
-        console.log(`SendGrid Single Send ID: ${state.sendgridId}`);
-      }
-    });
-
-    const response = await http.post('omega/marketing/campaign', {
-      name: '@omega.js/backend Test Campaign',
-      subject: 'Test Marketing Email',
-      template: 'card',
-      data: {
-        content: {
-          title: 'Test Marketing Email',
-          message: 'This is a **test marketing email** sent from the @omega.js/backend test suite.\n\nIf you received this, the SendGrid Single Send pipeline is working correctly.',
-          button: { text: 'Visit Dashboard →', url: '{brand.url}' },
-        },
-      },
-      test: true,
-      sendAt: 'now',
-    });
-
-    assertSuccess(response, 'Campaign creation should succeed');
-    assert.notStrictEqual(response.data.id, undefined, 'Response should contain campaign ID');
-    assert.notStrictEqual(response.data.providers, undefined, 'Response should contain provider results');
-
-    const providers = response.data.providers || {};
-
-    console.log('Campaign results:', JSON.stringify(providers, null, 2));
-
-    if (providers.campaigns) {
-      state.sendgridId = providers.campaigns.id;
-
-      assert.strictEqual(response.data.providers.campaigns.success, true, `SendGrid should succeed. Error: ${providers.campaigns.error || 'none'}`);
-    }
-
-    if (providers.newsletter) {
-      assert.notStrictEqual(response.data.providers.newsletter, undefined, 'Should have Beehiiv result');
-    }
-
-    state.campaignId = response.data.id;
-  });
-
   test('create-future-campaign-is-pending', async () => {
     const { firestore } = await emulator();
     const http = (await emulator()).http.as('admin');

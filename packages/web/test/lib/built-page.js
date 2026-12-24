@@ -11,7 +11,7 @@ const sharp = require('sharp');
 const { casePage, mkTmp, ownEnv } = require('@omega.js/web/test');
 
 const { buildSite } = require('../../dist/build.js');
-const { relativeLuminance } = require('../../dist/vendor/devkit/brand-tokens.js');
+const brandTokens = require('../../dist/vendor/devkit/brand-tokens.js');
 const { buildSite: renderSite, BARE } = require('./build.js');
 const { ownSite } = require('./own-site.js');
 const { CLIENT_ENTRY } = require('./web-target.js');
@@ -37,6 +37,15 @@ post:
 The post's words.
 `;
 
+/** What is drawn in the brand's color, one of each on the place it is named for. */
+const drawn = (place) => `
+  <div class="p-3"><input type="range" class="form-range" id="slider-${place}" min="0" max="100" value="50" aria-label="On the ${place}"></div>
+  <p><a href="#" id="link-${place}">A plain link</a> <span class="text-primary" id="word-${place}">A word</span></p>
+  <div class="p-3"><button type="button" class="btn btn-outline-primary" id="outline-${place}">Outline</button></div>
+  <input type="checkbox" class="form-check-input" id="box-${place}" aria-label="Checked" checked>
+  <div class="form-check form-switch"><input type="checkbox" role="switch" class="form-check-input" id="switch-${place}" aria-label="On" checked></div>
+  <div class="progress" id="track-${place}"><div class="progress-bar" id="bar-${place}" style="width: 50%"></div></div>`;
+
 // Each control stands in a padded box, so what lies behind it is seen around it, and all of them clear of the nav.
 const CONTROLS = `---
 layout: frontend/core/base
@@ -45,13 +54,11 @@ permalink: /controls
 <div class="container" style="padding-block: 10rem">
   <div class="p-3"><div id="accent" style="height: 2rem; background-color: var(--omega-accent)"></div></div>
   <span id="accent-hover" style="background-color: var(--omega-accent-hover)"></span>
-  <p><a href="#" id="link">A plain link</a></p>
   <span id="raised" style="background-color: var(--omega-raised)"></span>
   <span id="tray" style="background-color: var(--omega-surface-2)"></span>
   <span id="ground"></span>
-
-  <div class="p-3"><input type="range" class="form-range" id="slider-page" min="0" max="100" value="50" aria-label="On the page"></div>
-  <div class="card"><div class="card-body p-3"><input type="range" class="form-range" id="slider-card" min="0" max="100" value="50" aria-label="On a card"></div></div>
+  ${drawn('page')}
+  <div class="card"><div class="card-body p-3">${drawn('card')}</div></div>
   <div class="p-3"><input type="range" class="form-range" id="slider-ten" min="10" max="20" value="15" aria-label="From ten"></div>
 
   <div class="p-3">
@@ -88,6 +95,8 @@ permalink: /controls
   <div class="bg-primary bg-opacity-10 p-3"><i class="fa-solid fa-star text-primary" id="icon-on-opacity"></i></div>
   <div class="bg-primary-soft p-3"><i class="fa-solid fa-star text-primary" id="icon-on-soft"></i></div>
   <div class="bg-primary p-3" id="solid"></div>
+  <button type="button" class="btn btn-primary" id="primary">Primary</button>
+  <span class="badge text-bg-primary" id="badge">New</span>
 
   <input type="checkbox" class="form-check-input" id="half" aria-label="Half checked">
   <ul class="list-group">
@@ -160,8 +169,8 @@ function asLoaded(html, mode) {
   // Neobrutalism's fonts come from Google, and a case asks no other host
   $('link[href^="https://fonts.googleapis.com"]').remove();
   $('html').attr('data-bs-theme', mode).removeAttr('data-page-loading');
-  // A color is read where it ends up, never on the way there
-  $('head').append('<style>*, *::before, *::after { transition: none !important; }</style>');
+  // A color is read where it ends up, never on the way there, and not under newsflash's paper grain, which moves each pixel by a step
+  $('head').append('<style>*, *::before, *::after { transition: none !important; } body::after { content: none !important; }</style>');
 
   return $.html();
 }
@@ -280,14 +289,13 @@ async function builtPage(address, { mode = 'light', theme, color, open = casePag
 }
 
 /**
- * The WCAG contrast of two colors.
+ * The WCAG contrast of two painted colors.
  * @param {number[]} one - red, green and blue, 0 to 255
  * @param {number[]} other
  * @returns {number} 1 for the same color, up to 21
  */
 function contrast(one, other) {
-  const [dark, light] = [one, other].map(([r, g, b]) => relativeLuminance({ r, g, b })).sort((a, b) => a - b);
-  return (light + 0.05) / (dark + 0.05);
+  return brandTokens.contrast(...[one, other].map(([r, g, b]) => ({ r, g, b })));
 }
 
 module.exports = { builtSite, builtPage, contrast, PLATFORMS };

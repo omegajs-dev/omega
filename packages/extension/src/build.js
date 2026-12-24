@@ -119,7 +119,7 @@ function getManifest() {
 // walk-up applies in brand monorepos). Secrets never live in the file; the loader
 // hard-fails on secret-shaped keys.
 function getConfig({ env = process.env } = {}) {
-  const { hasOmegaConfig, loadConfig, formatErrors } = require('@omega.js/config');
+  const { hasOmegaConfig, loadConfig, assertValidConfig } = require('@omega.js/config');
 
   // The overlay to compose is the word this file set at load, so the config a
   // build reads and the environment its bundles bake are never two words.
@@ -138,9 +138,7 @@ function getConfig({ env = process.env } = {}) {
   // nothing, so a build that only warned would ship a bundle missing whatever
   // lives under it. Thrown on EVERY call, never once per process, or the later
   // calls would build on the bad config in silence.
-  if (errors.length) {
-    throw new Error(`[@omega.js/extension] config/omega.json5 is invalid:\n${formatErrors(errors)}`);
-  }
+  assertValidConfig(errors);
 
   return config;
 }

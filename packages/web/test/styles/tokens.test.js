@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { composeBrandTokens } = require('../../dist/vendor/devkit/brand-tokens.js');
+const { composeBrandTokens, parseHex } = require('../../dist/vendor/devkit/brand-tokens.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 const { builtSite, builtPage, contrast, PLATFORMS } = require('../lib/built-page.js');
@@ -28,8 +28,12 @@ const MODES = ['light', 'dark'];
 // The accent of a site whose brand names no color
 const DEFAULT_ACCENT = { light: [37, 99, 235], dark: [84, 132, 239] };
 
-// The contrast a control's shape needs to be seen, by WCAG 1.4.11
+// The contrast a control's shape needs to be seen, by WCAG 1.4.11, and a word on a filled shape to be read, by 1.4.3
 const SEEN = 3;
+const READ = 4.5;
+
+// The brand color that is hard to see on each mode's page: a yellow too pale, a blue too deep
+const HARD_TO_SEE = [['light', '#FFD600'], ['dark', '#0000FF']];
 
 /** One sheet compiled on its own, its warnings unheard. */
 const compiled = (...file) => sass.compile(path.join(...file), { quietDeps: true, logger: { warn: () => {}, debug: () => {} } }).css;
@@ -46,18 +50,24 @@ function accentTwins(css) {
     .filter(({ accent }) => accent !== undefined);
 }
 
-/** A hex color spelled as its `-rgb` twin is: red, green and blue. */
-function channelsOf(hex) {
-  const long = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex;
+/** A hex color's red, green and blue, 0 to 255. */
+const channelsOf = (hex) => Object.values(parseHex(hex));
 
-  return long.match(/[0-9a-f]{2}/gi).map((pair) => parseInt(pair, 16)).join(', ');
+/** What a css text sets under one mode's explicit stamp. */
+const stampedBlock = (css, mode) => css.match(new RegExp(`data-bs-theme=['"]?${mode}['"]?\\]\\s*\\{([^}]*)\\}`))[1];
+
+/** The colors of the page, of a card and of the gray well in one mode, as the token sheet sets them. */
+function groundsOf(mode) {
+  const block = stampedBlock(compiled(CORE_DIR, 'css', 'tokens', '_index.scss'), mode);
+
+  return ['--omega-ground', '--omega-surface', '--omega-surface-2'].map((token) => channelsOf(lastValue(block, token)));
 }
 
 /** A painted color stands out from what is behind it. */
-function assertSeen(paint, behind, what) {
+function assertSeen(paint, behind, what, enough = SEEN) {
   assert.ok(paint, `${what} is painted`);
   const ratio = contrast(paint, behind);
-  assert.ok(ratio >= SEEN, `${what}, ${paint} on ${behind}, is ${ratio.toFixed(2)} to 1`);
+  assert.ok(ratio >= enough, `${what}, ${paint} on ${behind}, is ${ratio.toFixed(2)} to 1`);
 }
 
 /** Wait until a slider says how much of it is filled. A pixel of its handle's place is far under a hundredth. */
@@ -113,11 +123,11 @@ describe('tokens', () => {
       assert.strictEqual(lastValue(css, '--bs-primary'), 'var(--omega-accent)', `${theme}: the LAST --bs-primary is the accent`);
       assert.strictEqual(lastValue(css, '--bs-primary-rgb'), 'var(--omega-accent-rgb)', `${theme}: and so are the channels an opacity is mixed from`);
       for (const { accent, channels } of accentTwins(css)) {
-        assert.strictEqual(channels, channelsOf(accent), `${theme}: ${accent} and its twin are one color`);
+        assert.strictEqual(channels, channelsOf(accent).join(', '), `${theme}: ${accent} and its twin are one color`);
       }
       // The other two fill it from a color of their own
       if (!['newsflash', 'neobrutalism'].includes(theme)) {
-        assert.match(css, /\.btn-primary \{[^}]*--bs-btn-bg: var\(--omega-accent\)/, `${theme}: the primary button is the accent too`);
+        assert.match(css, /\.btn-primary \{[^}]*--bs-btn-bg: var\(--omega-accent-fill\)/, `${theme}: the primary button is filled with the brand's own color`);
       }
     }
 
@@ -136,6 +146,27 @@ describe('tokens', () => {
       assert.ok(hues.length >= 2, `--omega-${token} carries a light AND a dark value`);
       assert.strictEqual(channels.length, hues.length, `--omega-${token}-rgb tracks it stamp for stamp: a lone hue lets the two drift apart`);
     }
+  });
+
+  test('any brand.color, from black to white, is drawn so that it is seen on the sheet\'s page and card, and a moved one on its well', () => {
+    const grounds = { light: groundsOf('light'), dark: groundsOf('dark') };
+    const unseen = [];
+
+    // Every three-digit hex: each hue, at each strength and lightness
+    for (let digits = 0; digits <= 0xfff; digits += 1) {
+      const color = `#${digits.toString(16).padStart(3, '0')}`;
+      const { dark, ...light } = composeBrandTokens(color);
+
+      for (const [mode, { accent, accentFill }] of Object.entries({ light, dark })) {
+        // A color seen on the page and on a card is not moved, and may sink a little into the well
+        const [page, card, well] = grounds[mode];
+        for (const ground of accent === accentFill ? [page, card] : [page, card, well]) {
+          if (contrast(channelsOf(accent), ground) < SEEN) unseen.push(`${color} is ${accent} on ${ground} (${mode})`);
+        }
+      }
+    }
+
+    assert.strictEqual(unseen.length, 0, `${unseen.length} cannot be seen, such as ${unseen.slice(0, 5).join('; ')}`);
   });
 
   test('main.scss wires the token sheet ahead of the theme', () => {
@@ -170,7 +201,20 @@ describe('tokens', () => {
     const twins = accentTwins(html);
     assert.strictEqual(twins.find(({ accent }) => accent === '#d6336c').channels, '214, 51, 108', 'the brand\'s own channels in light');
     assert.ok(twins.some(({ accent }) => accent === darkRamp.accent), 'and a dark block beside it');
-    for (const { accent, channels } of twins) assert.strictEqual(channels, channelsOf(accent), `${accent} and its twin are one color`);
+    for (const { accent, channels } of twins) assert.strictEqual(channels, channelsOf(accent).join(', '), `${accent} and its twin are one color`);
+  });
+
+  test('every value of the brand\'s ramp stands in <head> under its property, in both modes', async () => {
+    const html = (await buildWith({ ...miniData, brand: { ...miniData.brand, color: '#FFD600' } })).get('/pricing');
+    const { dark, ...light } = composeBrandTokens('#FFD600');
+
+    for (const [mode, ramp] of Object.entries({ light, dark })) {
+      const printed = stampedBlock(html, mode).split(';').map((declaration) => declaration.trim());
+      // accentFillRgb is --omega-accent-fill-rgb
+      const expected = Object.entries(ramp).map(([key, value]) => `--omega-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}:${value}`);
+
+      assert.deepStrictEqual(printed.sort(), expected.sort(), mode);
+    }
   });
 
   test('no brand.color → no inline ramp (the sheet placeholder stands)', async () => {
@@ -186,6 +230,7 @@ describe('controls', () => {
   before(async () => {
     await builtSite();
     await builtSite('newsflash');
+    await builtSite('neobrutalism');
   });
 
   for (const mode of MODES) {
@@ -212,16 +257,6 @@ describe('controls', () => {
         if (ratio < SEEN) unseen[platform] = `${icon} on ${button}, ${ratio.toFixed(2)} to 1`;
       }
       assert.deepStrictEqual(unseen, {}, 'no icon sinks into its button');
-    });
-
-    test(`a slider's fill and its handle's edge are seen, on the page and on a card (${mode})`, async () => {
-      const shown = await builtPage('/controls', { mode });
-
-      for (const slider of ['#slider-page', '#slider-card']) {
-        const [[behind, fill], [, edge]] = await shown.down(slider, 0.25, 0.5);
-        assertSeen(fill, behind, `the fill of ${slider}`);
-        assertSeen(edge, behind, `the edge of the handle of ${slider}`);
-      }
     });
 
     test(`every word of a group with a selected button is read on the tray or the card it lies on (${mode})`, async () => {
@@ -260,6 +295,98 @@ describe('controls', () => {
       const [[, fill], [, edge]] = await shown.down('#slider-page', 0.25, 0.5);
       assert.deepStrictEqual(fill, swatch, 'the fill is the brand\'s accent');
       assert.deepStrictEqual(edge, swatch, 'and so is the edge of the handle');
+    });
+
+    test(`with no brand.color a shape is filled with the accent, in every theme (${mode})`, async () => {
+      for (const theme of [undefined, 'newsflash', 'neobrutalism']) {
+        const { call } = await builtPage('/controls', { mode, theme });
+        const [accent, fill] = await call(() => {
+          const root = getComputedStyle(document.documentElement);
+          return ['--omega-accent', '--omega-accent-fill'].map((token) => (
+            ['', '-rgb', '-hover', '-active'].map((part) => root.getPropertyValue(`${token}${part}`))
+          ));
+        });
+        assert.deepStrictEqual(fill, accent, theme);
+      }
+    });
+  }
+
+  for (const [mode, color] of [['light'], ['dark'], ...HARD_TO_SEE]) {
+    test(`a slider's fill and its handle's edge are seen, on the page and on a card (${mode}, ${color ?? 'no brand.color'})`, async () => {
+      const shown = await builtPage('/controls', { mode, color });
+
+      for (const slider of ['#slider-page', '#slider-card']) {
+        const [[behind, fill], [, edge]] = await shown.down(slider, 0.25, 0.5);
+        assertSeen(fill, behind, `the fill of ${slider}`);
+        assertSeen(edge, behind, `the edge of the handle of ${slider}`);
+      }
+    });
+  }
+
+  for (const [mode, color] of HARD_TO_SEE) {
+    test(`a link, a word, an outline button, a checked box, a switch and a progress bar are seen, on the page and on a card (${mode}, ${color})`, async () => {
+      const shown = await builtPage('/controls', { mode, color });
+
+      for (const place of ['page', 'card']) {
+        const [link, word, outline, track, bar] = await shown.colors(...['link', 'word', 'outline', 'track', 'bar'].map((name) => `#${name}-${place}`));
+        assertSeen(link.word, link.ground, `the link on the ${place}`);
+        assertSeen(word.word, word.ground, `the word on the ${place}`);
+        assertSeen(outline.word, outline.ground, `the word of the outline button on the ${place}`);
+        assertSeen(bar.ground, track.ground, `the progress bar on its track on the ${place}`);
+
+        const [[behind, edge]] = await shown.down(`#outline-${place}`, 0.5);
+        assertSeen(edge, behind, `the edge of the outline button on the ${place}`);
+
+        for (const control of ['box', 'switch']) {
+          const [fill, mark] = await shown.face(`#${control}-${place}`);
+          assertSeen(fill, behind, `the ${control} on the ${place}`);
+          assertSeen(mark, fill, `the mark of the ${control} on the ${place}`);
+        }
+      }
+    });
+
+    test(`a half-checked box and its mark are seen on the page (${mode}, ${color})`, async () => {
+      const shown = await builtPage('/controls', { mode, color });
+      await shown.call(() => { document.querySelector('#half').indeterminate = true; });
+
+      const [{ ground: page }] = await shown.colors('#ground');
+      const [fill, mark] = await shown.face('#half');
+      assertSeen(fill, page, 'the half-checked box');
+      assertSeen(mark, fill, 'its mark');
+    });
+
+    test(`a link under the pointer changes color and is still seen (${mode}, ${color})`, async () => {
+      const { colors, page } = await builtPage('/controls', { mode, color });
+
+      for (const link of ['#link-page', '#link-card']) {
+        const [{ word: rest }] = await colors(link);
+        await page.hover(link);
+        const [{ word, ground }] = await colors(link);
+        assert.notDeepStrictEqual(word, rest, `${link} answers the pointer`);
+        assertSeen(word, ground, `${link} under the pointer`);
+      }
+    });
+  }
+
+  test('a shape with words on it keeps a pale brand.color as it is, and its words are read', async () => {
+    const shown = await builtPage('/controls', { color: '#FFD600' });
+    const [solid, button, badge, item] = await shown.colors('#solid', '#primary', '#badge', '#listed');
+
+    assert.deepStrictEqual(solid.ground, [255, 214, 0], 'bg-primary');
+    for (const [what, { word, ground }] of Object.entries({ button, badge, item })) {
+      assert.deepStrictEqual(ground, [255, 214, 0], what);
+      assertSeen(word, ground, `the words of the ${what}`, READ);
+    }
+  });
+
+  for (const theme of ['newsflash', 'neobrutalism']) {
+    test(`a link and a slider's fill are seen on the page in a pale brand.color (${theme})`, async () => {
+      const shown = await builtPage('/controls', { theme, color: '#FFD600' });
+      const [link] = await shown.colors('#link-page');
+      const [[behind, fill]] = await shown.down('#slider-page', 0.25);
+
+      assertSeen(link.word, link.ground, 'the link');
+      assertSeen(fill, behind, 'the slider\'s fill');
     });
   }
 
@@ -328,11 +455,11 @@ describe('controls', () => {
   for (const theme of [undefined, 'newsflash', 'neobrutalism']) {
     test(`a plain link takes the hover shade of the accent under the pointer (${theme ?? 'the default theme'})`, async () => {
       const { colors, page } = await builtPage('/controls', { theme });
-      const [{ ground: accent }, { ground: hover }, { word: rest }] = await colors('#accent', '#accent-hover', '#link');
+      const [{ ground: accent }, { ground: hover }, { word: rest }] = await colors('#accent', '#accent-hover', '#link-page');
       assert.deepStrictEqual(rest, accent, 'the accent itself at rest');
 
-      await page.hover('#link');
-      const [{ word }] = await colors('#link');
+      await page.hover('#link-page');
+      const [{ word }] = await colors('#link-page');
       assert.deepStrictEqual(word, hover);
     });
   }

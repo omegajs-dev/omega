@@ -20,12 +20,33 @@ const NEWSLETTER_MIN_AGE_DAYS = 180;
 const NEWSLETTER_DELETE_CHUNK = 50;
 
 /**
+ * Whether a stage skips its role because it is off, logging why.
+ * @param {object} omega - The instance, whose config and env decide
+ * @param {object} ctx - Assistant (for logging)
+ * @param {string} role - The role word (`campaigns`, `newsletter`)
+ * @returns {boolean}
+ */
+function skipsRole(omega, ctx, role) {
+  const why = Marketing.roleOff(omega.config, role, { env: instanceEnv(omega) });
+
+  if (why) {
+    ctx.log(`Marketing prune: the ${role} role is off (${why}), skipping`);
+  }
+
+  return why !== null;
+}
+
+/**
  * Stage 1: Send re-engagement email to contacts inactive 5+ months
  * (excluding 6+ months, which stage 2 prunes). It goes through the campaigns
  * role alone, whose provider holds the engagement segments, and sendCampaign
  * scopes the audience to the brand.
  */
 async function stageReengage(omega, ctx) {
+  if (skipsRole(omega, ctx, 'campaigns')) {
+    return;
+  }
+
   ctx.log('Marketing prune: Stage 1: Re-engagement');
 
   const mailer = ctx.email;
@@ -83,8 +104,7 @@ async function stagePrune(omega, ctx) {
     return;
   }
 
-  if (!Marketing.roleOn(omega.config, 'campaigns', { env: instanceEnv(omega) })) {
-    ctx.log('Marketing prune: SendGrid not configured, skipping');
+  if (skipsRole(omega, ctx, 'campaigns')) {
     return;
   }
 
@@ -212,8 +232,7 @@ async function stageNewsletterPrune(omega, ctx) {
     return;
   }
 
-  if (!Marketing.roleOn(omega.config, 'newsletter', { env: instanceEnv(omega) })) {
-    ctx.log('Marketing prune: Beehiiv not configured, skipping');
+  if (skipsRole(omega, ctx, 'newsletter')) {
     return;
   }
 

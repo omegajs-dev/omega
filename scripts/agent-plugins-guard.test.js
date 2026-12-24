@@ -13,14 +13,15 @@ const { ROOT, readJson, project, brand, monorepo, binOf } = require('./agent-plu
 
 const GUARD_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'guard', 'run.sh');
 
-// An Edit payload carries no content; a Write carries what is about to land —
-// which is the only thing a brand-new shadow path can be judged on.
-const guard = (filePath, { content, env } = {}) => run(GUARD_HOOK, [], {
+// An Edit payload carries the change (`edit`: its old_string, new_string and
+// replace_all), which only database.rules.json is judged on; a Write carries what
+// is about to land, the only thing a brand-new shadow path can be judged on.
+const guard = (filePath, { content, edit, env } = {}) => run(GUARD_HOOK, [], {
   input: JSON.stringify({
     hook_event_name: 'PreToolUse',
     tool_name: content === undefined ? 'Edit' : 'Write',
     tool_input: content === undefined
-      ? { file_path: filePath }
+      ? { file_path: filePath, ...edit }
       : { file_path: filePath, content },
   }),
   env: { ...process.env, ...(env || {}) },
@@ -78,13 +79,46 @@ const guardBrand = () => {
   return dir;
 };
 
+// The SHIPPED template, so a change to omega's marker lines reaches the hook here.
+const RULES_TEMPLATE = fs.readFileSync(path.join(ROOT, 'packages', 'backend', 'templates', 'database.rules.json'), 'utf8');
+const TEMPLATE_MARKER = '    // ========== OMEGA Rules (v0.0.0) ==========\n';
+const MARKER = '    // ========== OMEGA Rules (v1.0.0) ==========\n';
+const OWN_RULE = '    "notes": { ".read": false },\n';
+
+// A brand's file as a verb leaves it, a rule of the brand's own above omega's
+// block, and the same file with no block in it.
+const RULES = RULES_TEMPLATE.replace(TEMPLATE_MARKER, `${OWN_RULE}${MARKER}`);
+const RULES_WITHOUT_BLOCK = `{\n  "rules": {\n${OWN_RULE}  }\n}\n`;
+
+// Text that stands in omega's block alone.
+const INSIDE = {
+  old_string: '    // A client reads, creates, changes and deletes its own records alone: the ones whose uid is its own.\n    // gatherings',
+  new_string: '    // gatherings',
+};
+
+// The path of a backend's database.rules.json in a brand with the template installed,
+// holding `body`, or not written yet.
+const rulesFile = (body) => {
+  const dir = guardBrand();
+  install(dir, 'backend', { 'templates/database.rules.json': RULES_TEMPLATE });
+  const rel = 'targets/backend/database.rules.json';
+  return body === undefined ? path.join(dir, rel) : write(dir, rel, body);
+};
+
+const passes = (result, what) => assert.strictEqual(result.status, 0, `${what} was refused: ${describeRun(result)}`);
+
+const refusesRules = (result, what) => {
+  assert.strictEqual(result.status, 2, `${what} was let through: ${describeRun(result)}`);
+  assert.match(result.stderr, /omega:guard/);
+  assert.match(result.stderr, /outside the block, under other names/, `${what}: the refusal does not say where the brand's own rules go`);
+};
+
 describe('agent-plugins-guard', () => {
   test('guard: generated and vendored files are refused outright', () => {
     const dir = guardBrand();
     const cases = [
       ['node_modules/@omega.js/web/core/_includes/core/head.html', /node_modules/],
       ['targets/web/dist/index.html', /dist/],
-      ['targets/backend/database.rules.json', /firestore\.rules/],
     ];
     for (const [rel, names] of cases) {
       const result = guard(path.join(dir, rel));
@@ -180,6 +214,21 @@ describe('agent-plugins-guard', () => {
     assert.strictEqual(guard(path.join(dir, rel)).status, 2, 'a marker on line six counted');
   });
 
+  test('guard: the marker in the first five lines of a large Write passes, and on line six it does not', () => {
+    const file = path.join(guardBrand(), 'targets/web/src/_includes/core/head.html');
+    const marker = '<!-- omega:consumer-override: this brand ships its own head -->\n';
+    const large = '<p>text</p>\n'.repeat(17000);
+    passes(guard(file, { content: `${marker}${large}` }), 'a large Write with the marker on line one');
+    assert.strictEqual(guard(file, { content: `${'\n'.repeat(5)}${marker}${large}` }).status, 2, 'a large Write with the marker on line six was let through');
+  });
+
+  test('guard: the marker of a large file on disk passes an Edit of it', () => {
+    // One long line, as an inlined image or script is: the first five lines are themselves large
+    const file = write(guardBrand(), 'targets/web/src/_includes/core/head.html',
+      `<!-- omega:consumer-override: this brand ships its own head -->\n<style>${'a{}'.repeat(68000)}</style>\n`);
+    passes(guard(file), 'an Edit of a large file with the marker on line one');
+  });
+
   test('guard: a NEW shadow path is judged on the content being written', () => {
     const dir = guardBrand();
     const file = path.join(dir, 'targets', 'web', 'src', '_includes', 'core', 'head.html');
@@ -190,6 +239,7 @@ describe('agent-plugins-guard', () => {
 
     const allowed = guard(file, { content: '{% comment %}\n  omega:consumer-override: materialized by omega customize src/_includes/core/head.html\n{% endcomment %}\n' });
     assert.strictEqual(allowed.status, 0, `the marker in the written content did not let it through: ${describeRun(allowed)}`);
+    assert.strictEqual(guard(file, { edit: { content: '<!-- omega:consumer-override: stray -->\n' } }).status, 2, "a marker in an Edit's stray content counted");
   });
 
   test('guard: OMEGA_CONSUMER_OVERRIDE=1 skips class 2 and never class 1', () => {
@@ -199,9 +249,66 @@ describe('agent-plugins-guard', () => {
     const flagged = guard(shadow, { env });
     assert.strictEqual(flagged.status, 0, `the env flag did not skip the shadow check: ${describeRun(flagged)}`);
 
-    for (const rel of ['node_modules/@omega.js/web/core/css/main.scss', 'targets/web/dist/index.html', 'targets/backend/database.rules.json']) {
+    for (const rel of ['node_modules/@omega.js/web/core/css/main.scss', 'targets/web/dist/index.html']) {
       assert.strictEqual(guard(path.join(dir, rel), { env }).status, 2, `${rel} escaped through the env flag`);
     }
+    refusesRules(guard(rulesFile(RULES), { edit: INSIDE, env }), "omega's block, under the env flag");
+  });
+
+  test('guard: an Edit of database.rules.json outside omega\'s block passes', () => {
+    const file = rulesFile(RULES);
+    passes(guard(file, { edit: { old_string: '"notes": { ".read": false }', new_string: '"notes": { ".read": true }' } }), "a change to the brand's own rule");
+    passes(guard(file, { edit: { old_string: OWN_RULE, new_string: `${OWN_RULE}    "drafts": { ".read": false },\n` } }), "a new rule of the brand's own");
+  });
+
+  test('guard: an Edit inside omega\'s block is refused, naming where the brand\'s own rules go', () => {
+    refusesRules(guard(rulesFile(RULES), { edit: INSIDE }), "an Edit inside omega's block");
+    refusesRules(guard(rulesFile(RULES), { edit: { ...INSIDE, content: RULES } }), "an Edit inside omega's block that carries a Write's content too");
+  });
+
+  test('guard: an Edit that starts outside omega\'s block and reaches into it is refused', () => {
+    const file = rulesFile(RULES);
+    refusesRules(guard(file, { edit: { old_string: `${OWN_RULE}${MARKER}`, new_string: OWN_RULE } }), 'an Edit that takes the opening marker');
+    // The same reach with the block left as it reads is an edit of the brand's own rule alone
+    passes(guard(file, { edit: { old_string: `${OWN_RULE}${MARKER}`, new_string: MARKER } }), "an Edit that names the marker and leaves it");
+  });
+
+  test('guard: a replace_all whose text also stands in omega\'s block is refused', () => {
+    const file = rulesFile(RULES);
+    refusesRules(guard(file, { edit: { old_string: '".read": false', new_string: '".read": true', replace_all: true } }), 'a replace_all that reaches the block');
+    passes(guard(file, { edit: { old_string: '"notes"', new_string: '"memos"', replace_all: true } }), "a replace_all of the brand's own text");
+  });
+
+  test('guard: a Write of database.rules.json that leaves omega\'s block as it reads passes', () => {
+    passes(guard(rulesFile(RULES), { content: RULES.replace('"notes"', '"memos"') }), 'a Write with the block untouched');
+  });
+
+  test('guard: a Write that drops omega\'s block, or changes one letter of it, is refused', () => {
+    const file = rulesFile(RULES);
+    refusesRules(guard(file, { content: RULES_WITHOUT_BLOCK }), 'a Write with no block');
+    refusesRules(guard(file, { content: RULES.replace('"gatherings"', '"gatheringz"') }), 'a Write with one letter changed');
+  });
+
+  test('guard: with no block in database.rules.json, or no file, all but a block of omega\'s may be written', () => {
+    const file = rulesFile(RULES_WITHOUT_BLOCK);
+    passes(guard(file, { edit: { old_string: '"notes"', new_string: '"memos"' } }), 'an Edit of a file with no block');
+    refusesRules(guard(file, { content: RULES }), 'a Write that brings a block in');
+    refusesRules(guard(file, { edit: { old_string: OWN_RULE, new_string: RULES } }), 'an Edit that brings a block in');
+
+    const absent = rulesFile();
+    passes(guard(absent, { content: RULES_WITHOUT_BLOCK }), 'a new file with no block');
+    refusesRules(guard(absent, { content: RULES }), 'a new file with a block');
+    refusesRules(guard(absent, { edit: { old_string: '', new_string: RULES } }), 'a new file with a block, made by an Edit');
+  });
+
+  test('guard: an Edit of database.rules.json is matched as the Edit tool matches it', () => {
+    // The tool reads CRLF as LF, and finds a straight quote by a curly one
+    const windows = rulesFile(RULES.replaceAll('\n', '\r\n'));
+    refusesRules(guard(windows, { edit: INSIDE }), 'an Edit across two CRLF lines of the block');
+    passes(guard(windows, { edit: { old_string: OWN_RULE, new_string: '' } }), 'an Edit outside the block of a CRLF file');
+    passes(guard(windows, { content: RULES }), 'a Write with the block untouched but for its line ends');
+
+    refusesRules(guard(rulesFile(RULES), { edit: { old_string: 'the caller’s own', new_string: 'their own', replace_all: true } }), 'an Edit that finds the block by a curly quote');
   });
 
   test('a brand whose installed framework lacks the layout the guard reads is let through', () => {

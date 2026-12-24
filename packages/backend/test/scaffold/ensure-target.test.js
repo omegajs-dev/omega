@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const JSON5 = require('json5');
 
 /** The vendored devkit module whose peer installer ensureTarget runs on each verb. */
 const TARGET_DEPENDENCIES = path.join(__dirname, '..', '..', 'dist', 'vendor', 'devkit', 'target-dependencies.js');
@@ -20,6 +21,9 @@ const BuildCommand = require('../../dist/cli/commands/build.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { writeJson } = require('../../dist/vendor/devkit/write-json.js');
 const { RULES_VERSION } = require('../../dist/cli/utils/compile-rules.js');
+const { renderNewsletter } = require('../../dist/omega/libraries/email/generators/lib/mjml-template.js');
+const { loadConfig } = require('../lib/_shared-config.js');
+const NEWSLETTER_ISSUE = require('../fixtures/email/clean.json');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, captureWrites } = require('@omega.js/backend/test');
 
@@ -114,6 +118,28 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
     } finally {
       jetpack.remove(dir);
     }
+  });
+
+  test('a-brand-color-added-to-the-copied-config-is-the-newsletters', async () => {
+    const dir = seedTarget();
+    const file = path.join(dir, 'config', 'omega.json5');
+
+    await run(dir);
+
+    const copied = JSON5.parse(jetpack.read(file));
+    writeJson(file, { ...copied, brand: { ...copied.brand, color: '#166534' } });
+
+    const { brand, marketing } = loadConfig(dir, 'backend', { record: false }).config;
+    const { html } = await renderNewsletter({
+      brand,
+      newsletterConfig: marketing.newsletter.content[0],
+      structure: structuredClone(NEWSLETTER_ISSUE),
+      imagePaths: [],
+      campaign: 'fixture',
+    });
+    const seen = ['#166534', '#5b5bff'].filter((color) => html.toLowerCase().includes(color));
+
+    assert.deepStrictEqual(seen, ['#166534'], 'the newsletter is in the brand\'s color, with nothing in omega\'s purple');
   });
 
   test('a-project-used-alone-names-the-toolchain-node-at-its-root', async () => {

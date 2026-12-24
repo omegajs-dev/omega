@@ -72,11 +72,10 @@ function logo(brand, theme) {
   const brandName = brand?.name || '';
   const brandUrl = brand?.url || '#';
   const logoUrl = brand?.images?.brandmark || '';
-  const primaryColor = theme?.primaryColor || '#5B5BFF';
 
   const inner = logoUrl
     ? `<img src="${escape(logoUrl)}" alt="${escape(brandName)}" width="96" style="width: 96px; height: auto; display: inline-block;" />`
-    : `<span style="font-size: 20px; font-weight: 700; color: ${primaryColor};">${escape(brandName)}</span>`;
+    : `<span style="font-size: 20px; font-weight: 700; color: ${theme.primaryColor};">${escape(brandName)}</span>`;
 
   return `
     <mj-section padding="40px 0 0 0">
@@ -108,7 +107,6 @@ function cardWrapper(content) {
 function signoff(data, theme) {
   const s = data?.signoff || {};
   const brandName = data?.brand?.name || '';
-  const primaryColor = theme?.primaryColor || '#5B5BFF';
   const isPersonal = s.type === 'personal' && s.name;
 
   if (isPersonal) {
@@ -116,7 +114,7 @@ function signoff(data, theme) {
       ? `<img src="${escape(s.image)}" alt="${escape(s.name)}" width="60" style="width: 60px; height: 60px; border-radius: 50%; display: block;" />`
       : '';
     const link = s.url
-      ? `<br/><a href="${safeUrl(s.url)}" style="color: ${primaryColor}; font-size: 14px; text-decoration: none;">${escape(s.urlText || s.url)}</a>`
+      ? `<br/><a href="${safeUrl(s.url)}" style="color: ${theme.primaryColor}; font-size: 14px; text-decoration: none;">${escape(s.urlText || s.url)}</a>`
       : '';
 
     const inner = img

@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('../../src/paths.js');
+const { keyPath, itemPath, pathSteps, spellSteps, getAtPath, offAt } = require('../../src/paths.js');
 
 describe('paths', () => {
   test('keyPath: a key at the root is the key alone, under a parent it joins with a dot', () => {
@@ -31,6 +31,18 @@ describe('paths', () => {
     // A path with no position: its steps join back to the same path
     assert.deepStrictEqual(pathSteps('marketing.campaigns.enabled'), ['marketing', 'campaigns', 'enabled']);
     assert.strictEqual(pathSteps('marketing.campaigns.enabled').join('.'), 'marketing.campaigns.enabled');
+  });
+
+  test('offAt: the first step from the top that holds false or null, and null when none does', () => {
+    const at = (marketing) => offAt({ marketing }, 'marketing.campaigns.providers');
+
+    assert.deepStrictEqual(at(false), { path: 'marketing', value: false });
+    assert.deepStrictEqual(at({ campaigns: null }), { path: 'marketing.campaigns', value: null });
+    assert.deepStrictEqual(at({ campaigns: { providers: false } }), { path: 'marketing.campaigns.providers', value: false });
+
+    // A step below the path, and one nobody wrote, are no answer to it
+    assert.strictEqual(at({ campaigns: { providers: { sendgrid: false } } }), null);
+    assert.strictEqual(at({}), null);
   });
 
   test('getAtPath: a [key=value] step picks an object holding the key, never a list by its own length', () => {

@@ -44,7 +44,7 @@ async function runCron(seed, { sendCampaign, generate } = {}) {
   const { admin, all } = await ownFirestore({ docs: Object.fromEntries(Object.entries(seed).map(([id, doc]) => [`${COLLECTION}/${id}`, doc])) });
 
   // The campaigns switch off keeps the recurring campaigns out of the store these cases count
-  const omega = ownOmega({ admin, config: { brand: BRAND_WITHOUT_URL, marketing: { campaigns: { enabled: false } } } });
+  const omega = ownOmega({ admin, config: { brand: BRAND_WITHOUT_URL, marketing: { campaigns: { enabled: false }, newsletter: { providers: { beehiiv: {} } } } } });
   const { ctx, calls } = ownContext(omega);
 
   // The send's one door to the providers, which are clouds

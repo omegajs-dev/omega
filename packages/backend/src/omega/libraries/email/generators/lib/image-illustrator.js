@@ -4,6 +4,8 @@
  * on newsletterConfig.method.image = 'svg', and both answer the same contract:
  * { png: Buffer, fallback, meta }.
  */
+const { newsletterTheme } = require('./newsletter-theme.js');
+
 const DEFAULT_MODEL = 'gpt-image-2';
 const DEFAULT_SIZE = '1024x1024';     // square reads best for flat section art
 const DEFAULT_QUALITY = 'medium';     // medium is plenty for flat vector; ~40-50s/image
@@ -13,7 +15,7 @@ const DEFAULT_QUALITY = 'medium';     // medium is plenty for flat vector; ~40-5
  *
  * @param {object} args
  * @param {string} args.imagePrompt - Visual description from the structure
- * @param {object} args.brand - { name, tagline, color: { primary, secondary, ... } }
+ * @param {object} args.brand - { name, tagline, color }
  * @param {object} args.newsletterConfig - marketing.newsletter.content
  * @param {object} args.ai - ctx.ai instance
  * @param {object} args.ctx - @omega.js/backend ctx
@@ -25,9 +27,9 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
   const size = newsletterConfig?.image?.size || DEFAULT_SIZE;
   const quality = newsletterConfig?.image?.quality || DEFAULT_QUALITY;
 
-  const palette = resolvePalette(brand, newsletterConfig);
+  const theme = newsletterTheme({ brand, newsletterConfig });
   const subject = imagePrompt || 'An abstract geometric shape representing the topic.';
-  const prompt = buildImagePrompt({ brand, palette, subject });
+  const prompt = buildImagePrompt({ brand, theme, subject });
 
   let png = null;
   let fallback = false;
@@ -84,25 +86,10 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
 }
 
 /**
- * Resolve brand palette — same precedence as svg-illustrator.js#resolvePalette:
- * newsletter theme colors → brand.color.* → sensible defaults.
- */
-function resolvePalette(brand, newsletterConfig) {
-  const theme = newsletterConfig?.theme || {};
-
-  return {
-    primary:   theme.primaryColor   || brand?.color?.primary   || '#4B5BFF',
-    secondary: theme.secondaryColor || brand?.color?.secondary || '#1E1E2A',
-    accent:    theme.accentColor    || brand?.color?.accent    || '#F4F6FA',
-  };
-}
-
-/**
- * Build the flat-vector art-direction prompt with brand identity + palette baked in.
+ * Build the flat-vector art-direction prompt with brand identity + colors baked in.
  * Mirrors the validated prompt from scripts/.temp/ai-image-test/generate.js.
  */
-function buildImagePrompt({ brand, palette, subject }) {
-  const { primary, secondary, accent } = palette;
+function buildImagePrompt({ brand, theme, subject }) {
   const name = brand?.name || 'the brand';
   const tagline = brand?.tagline ? ` — ${brand.tagline}` : '';
 
@@ -120,9 +107,9 @@ function buildImagePrompt({ brand, palette, subject }) {
     'tool (Figma/Illustrator), NOT rendered or photographed.',
     '',
     'PALETTE (use ONLY these flat colors, plus white):',
-    `- Primary:   ${primary}`,
-    `- Secondary: ${secondary}`,
-    `- Accent:    ${accent}`,
+    `- Primary:   ${theme.fillColor}`,
+    `- Secondary: ${theme.secondaryColor}`,
+    `- Accent:    ${theme.accentColor}`,
     'Flat solid fills only. A clean white or very-light background.',
     '',
     'COMPOSITION: single clear simple subject, lots of clean negative space,',

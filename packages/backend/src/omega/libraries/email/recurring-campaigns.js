@@ -12,7 +12,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const _ = require('lodash');
 const { nextWeekday, nextNthWeekday } = require('./constants.js');
-const { marketingOn } = require('@omega.js/config/env-when');
+const { emailRoleOn } = require('@omega.js/config/env-when');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const COLLECTION = 'marketing-campaigns';
@@ -196,7 +196,7 @@ async function ensureRecurringCampaigns(admin, config) {
   const firestore = admin.firestore();
   const created = [];
   const enforced = [];
-  const campaigns = recurringCampaigns().filter((campaign) => campaign.doc.generator !== 'newsletter' || marketingOn('newsletter')(config));
+  const campaigns = recurringCampaigns().filter((campaign) => campaign.doc.generator !== 'newsletter' || emailRoleOn('newsletter')(config));
 
   for (const campaign of campaigns) {
     const ref = firestore.doc(`${COLLECTION}/${campaign.id}`);

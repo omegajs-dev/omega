@@ -2,9 +2,13 @@
 // forwards this file, and a value a theme or a brand passes in its own `with (...)` wins.
 
 @forward './scss/bootstrap.scss' with (
-  // Checked boxes, active items and progress
-  $component-active-bg: var(--omega-accent) !default,
+  // Active items carry words, so they take the brand's own color
+  $component-active-bg: var(--omega-accent-fill) !default,
   $component-active-color: var(--omega-accent-ink) !default,
+
+  // Checked boxes and progress are drawn, so they take the shade that can be seen
+  $form-check-input-checked-bg-color: var(--omega-accent) !default,
+  $form-check-input-indeterminate-bg-color: var(--omega-accent) !default,
   $progress-bar-bg: var(--omega-accent) !default,
 
   // Focus

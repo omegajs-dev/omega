@@ -38,11 +38,10 @@ const { pageAssets, layoutAssets, modulePreloads } = require('./page-assets.js')
 const { resolvePathPrefix, prefixHtml } = require('./path-prefix.js');
 const { SAMPLE_SETS, resolveAnchor, generateSampleSet } = require('./sample-content.js');
 const { composePricing } = require('./pricing.js');
-const { composeBrandTokens } = require('@omega.js/devkit/brand-tokens');
 const { resolveFontAwesomeRoots, createIconLoader } = require('@omega.js/devkit/icons');
 const { inlineIcons } = require('./inline-icons.js');
 const { getEnvironment, setEnvironment } = require('@omega.js/config/environment');
-const { registerHeadGlobals } = require('./head-globals.js');
+const { registerHeadGlobals, headBrandTokens } = require('./head-globals.js');
 const {
   CONFIG_SECTIONS, DEAD_SITE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
   templateReads, randomIdReads, assignsRandomId,
@@ -206,7 +205,7 @@ function buildConfig(eleventyConfig, options) {
   // Brand accent ramp: brand.color → the --omega-accent-* family,
   // emitted by head.html after the CSS bundles. null (no/invalid color) =
   // the token sheet's neutral placeholder stands.
-  site.brandTokens = composeBrandTokens(config.brand?.color);
+  site.brandTokens = headBrandTokens(config.brand?.color);
 
   // The license verdict, the production build's one deploy-time check: its `attribution`
   // decides the footer's "Powered by omegajs.dev" block. Nothing handed in (dev, a test,

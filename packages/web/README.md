@@ -480,12 +480,13 @@ radius, motion) defined light-first, redefined at the token level for
 tokens — components read `var(--omega-*)`, never hardcoded values. The
 sheet emits before the theme in main.scss (themes win at equal
 specificity) and is pinned to ZERO sass deprecations — the bar for all
-new core css. `brand.color` drives the accent family: the engine derives
-a ramp ([@omega.js/devkit/brand-tokens](../devkit/src/brand-tokens.js): hover/active shifts,
-WCAG-picked on-accent ink, subtle/ring alphas) and head.html emits it
-inline AFTER the bundles so the brand wins the cascade. No/invalid color
-→ the sheet's neutral placeholder stands. Token VALUES are C3 scaffolding
-until Ian's direction notes land; the names + plumbing are the contract.
+new core css.
+
+- `brand.color` drives the accent family. The engine derives a ramp per mode ([@omega.js/devkit/brand-tokens](../devkit/src/brand-tokens.js)), and head.html emits both inline AFTER the bundles, so the brand wins the cascade.
+  - `--omega-accent-fill` is the brand's own color, for a shape with words in `--omega-accent-ink` on it. `--omega-accent` is a shade of it that can be seen on the page, for everything that is drawn.
+  - Which rule reads which, and how a shade is worked out: [theming.md](../../docs/shared/theming.md#brandcolor--the-accent-ramps).
+  - With no color, or one that cannot be read, the sheet's neutral placeholder stands.
+- The token names and the plumbing are the contract; the values are the skin.
 
 The categorical ramp (`--omega-chart-1`…`-6`) serves three surfaces from one
 palette: chart series ([core/js/libs/charts.js](core/js/libs/charts.js) — the

@@ -34,10 +34,10 @@
   --nb-accent-orange: #{$nb-accent-orange};
 
   // INTERACTIVE accent: the one token every hover/active fill points at (nav, footer and body
-  // links, dropdown items, mobile toggler). It tracks the rendered primary blue (--bs-primary), NOT
+  // links, dropdown items, mobile toggler). It is the brand's own color (--omega-accent-fill), NOT
   // the yellow signature accent; retune every interactive state from this line. Yellow stays
   // reserved for static signature blocks (kicker, highlight, hero, badges).
-  --nb-accent-interactive: var(--bs-primary);
+  --nb-accent-interactive: var(--omega-accent-fill);
   --nb-accent-interactive-ink: var(--omega-accent-ink); // readable text on the interactive fill
 
   // Map onto Bootstrap surfaces

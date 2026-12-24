@@ -9,22 +9,14 @@ its quality hook fires on every stylesheet edit (contrast, focus, and reduced-mo
 
 ## The three layers
 
-1. **Tokens** — `packages/web/core/css/tokens/_index.scss` emits the
-   `--omega-*` custom-property contract: neutrals (`ground`, `surface`,
-   `surface-2`, `ink`, `ink-muted`, `ink-faint`, `line`, `line-strong`), the raised
-   card (`raised`, `raised-line`, `raised-shadow`), the accent
-   family (`accent`, `-rgb`, `-hover`, `-active`, `-subtle`, `-ink`, `-ring`),
-   status (`ok`/`warn`/`danger`, each with an `-rgb` channel twin — see
-   "One status hue site-wide" below), the categorical ramp (`chart-1`…`chart-6` —
-   series-1 rides the accent, the rest are CVD-validated muted hues, cool half
-   before warm), shadows
-   (`shadow-1`/`shadow-2`), shape (`radius-xs/s/m/l/xl`), motion (`speed`,
-   `speed-slow`, `speed-first-paint`, `ease`), and the type slots (`font-ui`, `font-serif`,
-   `font-mono`, plus the pairing slots `font-marketing` and `font-display`).
-   Light + dark values ship together: OS preference carries via
-   `@media (prefers-color-scheme: dark)`, and the `data-bs-theme` stamp
-   (core/js/core/appearance.js) beats it in both directions. **Names are the
-   stable API; values are the skin.**
+1. **Tokens**: `packages/web/core/css/tokens/_index.scss` emits the `--omega-*` custom-property contract. **Names are the stable API; values are the skin.**
+   - Neutrals: `ground`, `surface`, `surface-2`, `ink`, `ink-muted`, `ink-faint`, `line`, `line-strong`. The raised card: `raised`, `raised-line`, `raised-shadow`.
+   - The accent family: `accent`, `-rgb`, `-hover`, `-active`, `-subtle`, `-ink`, `-ring`, and the brand's own color for a filled shape, `accent-fill`, with its `-rgb`, `-hover` and `-active`.
+   - Status: `ok`, `warn`, `danger`, each with an `-rgb` channel twin ([One status hue site-wide](#one-status-hue-site-wide)).
+   - The categorical ramp, `chart-1` to `chart-6`: series 1 rides the accent, the rest are CVD-validated muted hues, the cool half before the warm.
+   - Shadows (`shadow-1`, `shadow-2`), shape (`radius-xs/s/m/l/xl`) and motion (`speed`, `speed-slow`, `speed-first-paint`, `ease`).
+   - The type slots: `font-ui`, `font-serif`, `font-mono`, plus the pairing slots `font-marketing` and `font-display`.
+   - Light and dark values ship together: OS preference carries via `@media (prefers-color-scheme: dark)`, and the `data-bs-theme` stamp (core/js/core/appearance.js) beats it in both directions.
 2. **Mechanics** — `core/css/shell/_index.scss` (the `.omega-shell` app
    chrome: 264px sidebar / 68px rail / 60px topbar, drawer under 1200px; the
    rail clips nothing — its nav scrolls inside the `__sidebar-scroll` region
@@ -74,38 +66,53 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
 
 ## brand.color → the accent ramps
 
-`omega.json5 → brand.color` is an optional hex string (`#RGB` / `#RRGGBB`,
-schema-validated since [#272](https://github.com/omegajs-dev/omega/issues/272);
-unset leaves the token sheet's neutral placeholder standing) and it drives
-`composeBrandTokens()` (`packages/devkit/src/brand-tokens.js`): a light ramp plus a **dark-mode variant**
-(darker brands lift into a legible lightness band for the charcoal ground;
-already-light brands pass through). `core/_includes/core/head.html` emits both
-as inline `:root` blocks AFTER the css bundles, with the same three-stamp
-plumbing as the token sheet, so the ramp wins the cascade everywhere.
+- `omega.json5 → brand.color` is an optional hex string (`#RGB` / `#RRGGBB`), which the schema checks ([#272](https://github.com/omegajs-dev/omega/issues/272)). Unset leaves the token sheet's neutral placeholder standing.
+- `composeBrandTokens()` (`packages/devkit/src/brand-tokens.js`) makes two ramps from it, one for light mode and one for dark.
+- `core/_includes/core/head.html` emits both as inline `:root` blocks AFTER the css bundles, with the same three-stamp plumbing as the token sheet, so the ramp wins the cascade everywhere.
+- **Each ramp holds the brand's color twice: the fill and the accent.**
+  - `--omega-accent-fill` is the brand's own color, for a shape that carries words. In dark mode a darker color is lifted first, for the charcoal ground, and an already light one passes through.
+  - `--omega-accent` is the shade that is drawn. It is the fill itself when that reaches 3 to 1 on the page and on a card, the contrast a shape needs to be seen (WCAG 1.4.11).
+  - A color that does not is moved until it reaches 3 to 1 on the page, on a card and on the well (`--omega-surface-2`): darker in light mode, lighter in dark mode.
+    - Only its lightness moves, so a yellow is drawn as a dark gold. Its hover and active shades go further the same way.
+  - `--omega-accent-ring` follows the accent, and `--omega-accent-subtle` is a light tint of the fill.
+  - `--omega-accent-ink` is the color of the words on the fill: dark or white, whichever reads better on it by contrast.
+  - With no `brand.color` the fill is the accent. The token sheet says so once, so no theme sets it.
+- **Which one a rule reads**: a shape with words in `--omega-accent-ink` on it reads the fill. Everything else reads the accent.
 
+  | The fill | The accent |
+  |---|---|
+  | primary buttons, and an outline button under the mouse or pressed | links, `.text-primary`, `.border-primary`, an outline button at rest |
+  | `.bg-primary` and `.text-bg-primary`, badges and cards included | sliders, progress bars, checked boxes, switches |
+  | the active item of a list, a menu or the page numbers | focus rings, dots, icons, charts |
+  | the browser's own bar (`theme-color`) | the native controls of desktop and extension |
+
+- **The page, card and well colors stand in two files**: the token sheet, and `packages/devkit/src/brand-tokens.js` for the contrast sum. A change to one is made in both.
+  - A case in `packages/web/test/styles/tokens.test.js` reads all three from the compiled sheet, and fails when any `brand.color` is drawn under 3 to 1 on the page or on a card, or a moved one on the well. A color that is not moved can be a little under on the well.
+  - They are the default theme's. In a theme with a darker page or a lighter dark card, a color can land a little under.
 - **In every theme the accent comes from the tokens, not from `$primary`.** Two files under `themes/bootstrap/` do it once for all of them:
-  - `overrides/_accent.scss` points Bootstrap's `--bs-primary`, `--bs-primary-rgb` and link variables at the tokens. So links, `.text-primary`, `.bg-primary` and `.border-primary` follow the brand and obey their opacity classes. `.bg-primary-soft` is `--omega-accent-subtle` (`overrides/_soft-colors.scss`).
-  - `_config.scss` hands Bootstrap the tokens where it would bake `$primary`: checked and half-checked boxes, active items, progress bars, sliders, focus rings. A theme with a Bootstrap of its own forwards that file, not `scss/bootstrap.scss`. A value in a theme's or a brand's own `with (...)` still wins.
+  - `overrides/_accent.scss` points Bootstrap's `--bs-primary`, `--bs-primary-rgb` and link variables at the accent, and `.bg-primary` and `.text-bg-primary` at the fill.
+    - So links, `.text-primary`, `.bg-primary` and `.border-primary` follow the brand and obey their opacity classes.
+    - `.bg-primary-soft` is `--omega-accent-subtle` (`overrides/_soft-colors.scss`).
+    - A theme's own color for `.bg-primary` needs two classes to win, such as `.card.bg-primary`.
+  - `_config.scss` hands Bootstrap the tokens where it would bake `$primary`: the fill for active items, and the accent for checked and half-checked boxes, progress bars, sliders and focus rings.
+    - A theme with a Bootstrap of its own forwards that file, not `scss/bootstrap.scss`. A value in a theme's or a brand's own `with (...)` still wins.
+    - A theme that passes `$component-active-bg` also passes `$form-check-input-checked-bg-color` and `$form-check-input-indeterminate-bg-color`, or its checked boxes keep the other shade.
 - **What `$primary` still colors**: the shades Sass mixes from it (`.bg-primary-subtle`, `.border-primary-subtle`, `.text-primary-emphasis`, `.table-primary`, `.link-primary` on hover) and, in newsflash and neobrutalism, `.btn-primary` and `.btn-outline-primary`. The other themes import `overrides/_buttons-primary.scss`, which fills those two from the tokens.
   - Neobrutalism and the starter theme (`_template`) also take their accent tokens from it, and newsflash its dark ones, until `brand.color` fills them.
 - **A theme or a sheet that re-values `--omega-accent` re-values `--omega-accent-rgb` with it**, in each mode. The twin holds the same color as plain channels (`37, 99, 235`), which is what Bootstrap paints an accent with an opacity from. The three status hues have [the same rule](#one-status-hue-site-wide).
+  - Where a `brand.color` is set the fill is a color of its own, so filled shapes follow `--omega-accent-fill` and its own `-rgb` twin.
+  - A sheet that sets `--omega-accent` on an element, not on `:root`, sets `--omega-accent-fill` and its `-rgb` twin there too, or the filled shapes inside it keep the page's color.
 - **An icon inside CSS (a `data:` image) cannot read a token**, so the check mark of a checked box is white under every brand color.
 
-ONE hex, three surfaces ([#912](https://github.com/omegajs-dev/omega/issues/912)).
-Desktop and the extension have no `<head>` of their own to inline into, so their
-sass tasks write the SAME ramp to a generated partial before every compile:
-`<dist>/assets/scss/_brand.scss` on desktop, `<dist>/assets/css/_brand.scss` on
-the extension, both rendered by `renderBrandScss()` beside the ramp math. The
-partial carries `$primary` (the compile-time accent Bootstrap's color ramp
-derives from) plus a `ramp` mixin holding the runtime `--omega-accent` family,
-and the scaffold's `main.scss` reads both: `@use 'brand'` above the framework
-import for the variable, `@include brand.ramp;` below it for the css. The mixin
-is why the include sits below: a used module's css is emitted at its LOAD
-position, which is ahead of the token sheet and theme it has to beat, so a
-root-level rule in the partial would lose to the very placeholders it replaces.
-
-- **A target that wants an accent of its own names it in the config**, `targets.<name>.brand.color`, on all three surfaces. A literal `$primary` in the `with (...)` block recolors only what `$primary` still colors, above.
-- With no `brand.color` at all, the renderer's own fallback (`#2563EB`, the hex the classy theme declares with `!default`) is what compiles.
+- **ONE hex, four surfaces**: web, desktop, the extension ([#912](https://github.com/omegajs-dev/omega/issues/912)) and the AI newsletter.
+  - Desktop and the extension have no `<head>` of their own to inline into, so their sass tasks write the SAME ramp to a generated partial before every compile, rendered by `renderBrandScss()` beside the ramp math.
+    - It is `<dist>/assets/scss/_brand.scss` on desktop and `<dist>/assets/css/_brand.scss` on the extension.
+  - The partial carries `$primary` (the brand's own color, which Bootstrap's color ramp compiles from) plus a `ramp` mixin holding the runtime `--omega-accent` family.
+  - The scaffold's `main.scss` reads both: `@use 'brand'` above the framework import for the variable, `@include brand.ramp;` below it for the css.
+  - The mixin is why the include sits below: a used module's css is emitted at its LOAD position, ahead of the token sheet and theme it has to beat. A root-level rule in the partial would lose to the very placeholders it replaces.
+  - The newsletter reads the light ramp: the fill for its pictures and its button, the accent for its links ([marketing-campaigns.md](../backend/marketing-campaigns.md#the-newsletters-colors)).
+- **A target that wants an accent of its own names it in the config**, `targets.<name>.brand.color`, the backend's for the newsletter. A literal `$primary` in the `with (...)` block recolors only what `$primary` still colors, above.
+- With no `brand.color` at all, the renderer's own fallback (`#2563EB`, the hex the classy theme declares with `!default`) is what compiles. The newsletter has a default of its own.
 
 ## Sliders and button groups
 

@@ -212,12 +212,8 @@
                 enabled: false,        // expand lead section into a full blog post via Ghostii
                 author: null,
               },
-              theme: {
-                primaryColor: '#5B5BFF',
-                secondaryColor: '#1E1E2A',
-                accentColor: '#F6F7FB',
-                font: 'Inter, system-ui, sans-serif',
-              },
+              // The newsletter takes its color from brand.color. To give it a look of its own, add
+              // theme: { primaryColor, secondaryColor, accentColor, font }: each key written wins.
               sponsorships: [],
             },
           ],

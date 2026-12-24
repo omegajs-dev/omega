@@ -26,7 +26,6 @@ const {
   SERIF_FONT,
   MONO_FONT,
   TERMINAL,
-  DEFAULT_INK,
   kicker,
   issueStrap,
   dispatchDateline,
@@ -50,7 +49,7 @@ const SPACING_OVERRIDES = {
 function build({ structure, imagePaths, theme: themeIn, brandName, brandUrl, brandAddress, now, sponsorships }) {
   const theme = resolveTheme(themeIn, SPACING_OVERRIDES);
   const gutter = theme.spacing.gutter;
-  const inkColor = theme.primaryColor || DEFAULT_INK;
+  const inkColor = theme.primaryColor;
   const dispatches = Array.isArray(structure.dispatches) ? structure.dispatches : [];
 
   // Build each dispatch block (no leading/trailing divider — orchestrator joins them).
@@ -135,7 +134,7 @@ function build({ structure, imagePaths, theme: themeIn, brandName, brandUrl, bra
       background: PAPER_DEEP,
       topRule: `<div class="footer-stamp">FILED · ${escape(brandName).toUpperCase()}</div>`,
       extraLine: `VOL. ${computeIssueNumber(now || new Date())}`,
-      linkStyle: 'border-bottom: none; font-family: ' + MONO_FONT + ';',
+      linkStyle: `border-bottom: none; font-family: ${MONO_FONT};`,
     },
   };
 
@@ -280,7 +279,7 @@ function fieldReportDispatch({ dispatch, imagePath, theme, inkColor, brandName, 
     })
     : '';
 
-  // Terminator row — small "— END DISPATCH —" mono marker.
+  // Terminator row: the small "// END DISPATCH //" mono marker.
   const terminatorRow = singleColumnSection({
     background: PAPER,
     padding: `32px ${gutter} 0 ${gutter}`,

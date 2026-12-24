@@ -1,8 +1,9 @@
 /**
  * head-globals: the values head.html needs from a JS home that Liquid cannot
- * reach, registered as Eleventy globals so the template prints the one home's
- * answer instead of keeping a copy of its own.
+ * reach, registered as Eleventy globals or set on `site`, so the template prints
+ * the one home's answer instead of keeping a copy of its own.
  */
+const { composeBrandTokens, rampDeclarations } = require('@omega.js/devkit/brand-tokens');
 const { ogLocale } = require('@omega.js/devkit/translate');
 const { applyStagger } = require('@omega.js/client/modules/reveal-stagger.js');
 const { installEarlyErrorBuffer } = require('@omega.js/monitoring/browser');
@@ -26,4 +27,18 @@ function registerHeadGlobals(eleventyConfig, { language }) {
   eleventyConfig.addGlobalData('earlyErrorBuffer', String(installEarlyErrorBuffer));
 }
 
-module.exports = { registerHeadGlobals };
+/**
+ * `site.brandTokens`: the brand's accent ramps, and each mode's as the css the head inlines.
+ * @param {string} [color] - `brand.color`
+ * @returns {object|null} composeBrandTokens()'s answer plus `css: { light, dark }`, or null with no usable color
+ */
+function headBrandTokens(color) {
+  const ramp = composeBrandTokens(color);
+  if (!ramp) return null;
+
+  const inlined = (half) => rampDeclarations(half).map((declaration) => declaration.join(':')).join(';');
+
+  return { ...ramp, css: { light: inlined(ramp), dark: inlined(ramp.dark) } };
+}
+
+module.exports = { registerHeadGlobals, headBrandTokens };

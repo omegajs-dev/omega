@@ -67,9 +67,17 @@ through the comment-preserving editor, so a converged brand leaves omega.json5 b
 backend group key with no name+description row here throws at the top of the operation, not at
 send time. A dry run names the groups it would create and writes nothing.
 
+## With marketing email off
+
+- `marketing.campaigns.enabled: false` turns marketing email off, and it is the one off switch. The config check refuses `false` or `null` at any section above the unsubscribe groups ([config.md](../shared/config.md#validation)).
+- Three of the eight operations still run, since account and payment email need them too: `domain-auth`, `link-branding` and `unsubscribe-groups`. So the seven groups are made and their ids written with marketing off.
+- The other five serve marketing alone, so no sender, list, field, segment or webhook is read or written, and `OMEGA_WEBHOOK_KEY` is not minted here.
+- With no `SENDGRID_API_KEY` the service skips and asks for none, before it looks at `brand.url`: `marketing.campaigns.enabled = false, and no SENDGRID_API_KEY for account email`.
+  - A person who picks "Disable" on the key's ask has written this very switch, so the ask never comes back.
+
 ## Config
 
-- `marketing.campaigns.enabled: false` (or `marketing.campaigns: false`): skip.
+- `marketing.campaigns.enabled: false`: [the steps account email needs, and no other](#with-marketing-email-off).
 - `brand.url`: none skips the service, and so does one on a default Pages host (`*.github.io`,
   the address an unset `brand.url` resolves to, [config.md](../shared/config.md)), with
   `brand.url is the hosting provider's default address (<host>): no domain to manage`, before the SendGrid key ask: there is no

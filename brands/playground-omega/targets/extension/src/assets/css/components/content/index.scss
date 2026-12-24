@@ -17,14 +17,14 @@
   padding: 0.5rem 0.875rem;
   border: 0;
   border-radius: var(--omega-radius-m);
-  background: var(--omega-accent);
+  background: var(--omega-accent-fill);
   color: var(--omega-accent-ink);
   box-shadow: var(--omega-shadow-2);
   font: 500 0.875rem/1.2 var(--omega-font-ui);
   cursor: pointer;
 
   &:hover {
-    background: var(--omega-accent-hover);
+    background: var(--omega-accent-fill-hover);
   }
 
   &:focus-visible {

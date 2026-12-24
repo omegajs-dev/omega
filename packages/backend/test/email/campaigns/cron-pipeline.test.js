@@ -31,7 +31,15 @@ function emailSettings(name) {
       },
     },
     test: true,
+    // An empty list sends through no role, so a brand's own SendGrid key is never used
+    providers: [],
   };
+}
+
+/** A campaign that went through its send: no role sent it, and that is stored as its end. */
+function assertSentByNoRole({ status, results }) {
+  assert.deepStrictEqual(results, {}, 'No role was asked to send');
+  assert.strictEqual(status, 'failed', 'A send that no role took is stored as failed');
 }
 
 describe('Campaign cron pipeline (frequent cron processes all campaign types)', () => {
@@ -184,7 +192,7 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
     const doc = await firestore.get('marketing-campaigns/_test-oneoff');
 
     assert.ok(doc, 'One-off campaign doc should exist');
-    assert.ok(doc.status === 'sent' || doc.status === 'failed', `One-off campaign status should be sent or failed, got: ${doc.status}`);
+    assertSentByNoRole(doc);
     assert.ok(doc.metadata?.updated, 'Should have updated metadata');
   }));
 
@@ -214,7 +222,7 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
     assert.ok(!snapshot.empty, 'Should have a history doc from the recurring campaign');
 
     const history = snapshot.docs[0].data();
-    assert.ok(history.status === 'sent' || history.status === 'failed', 'History doc status should be sent or failed');
+    assertSentByNoRole(history);
     assert.strictEqual(history.recurringId, '_test-recurring', 'Should reference the recurring campaign');
   }));
 
@@ -240,7 +248,8 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
     const doc = await firestore.get('marketing-campaigns/_test-stale-processing');
 
     assert.ok(doc, 'Stale-processing campaign doc should exist');
-    assert.ok(doc.status === 'sent' || doc.status === 'failed', `Reclaimed campaign should be processed to sent/failed, got: ${doc.status}`);
+    // A reclaim alone stores no results, so these say the campaign was processed after it
+    assertSentByNoRole(doc);
   }));
 
   test('fresh-processing-lease-untouched', step(async () => {

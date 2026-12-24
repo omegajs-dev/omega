@@ -268,7 +268,7 @@ The key inventory (owner, targets, generated-or-third-party, required, descripti
   - a transactional email's SendGrid key, and the one an unsubscribe link's suppression is sent with.
 - **`omega.env`** is the reader over it. `envReader({ env })` of `libraries/env.js` builds one over any env object; the module's own `get`, `has` and `require` take `{ env }` too, and read `process.env` without one.
 - **These functions take `env` themselves**, a key of their options with `process.env` as the default:
-  - `verify` (reCAPTCHA), `validate` (email), `inferContact`, `buildUnsubscribeUrl`, `Marketing.roleOn`, `resolveAuthInfo` and `isAdminKey` (MCP);
+  - `verify` (reCAPTCHA), `validate` (email), `inferContact`, `buildUnsubscribeUrl`, `Marketing.roleOff`, `Marketing.roleOn`, `resolveAuthInfo` and `isAdminKey` (MCP);
   - `isCapturing` and the newsletter's `generate`, whose default is the instance's env instead;
   - `assertLicensedPayments` and each payment provider's `init`, which keeps one client or token per env object;
   - PayPal's, Chargebee's and Coinbase's `request`, which hands it to `init` and never to the fetch, Chargebee's `setMetaData`, Stripe's `resolvePriceId` and PayPal's `resolvePlanId`;
@@ -419,7 +419,10 @@ See [docs/backend/cli-firestore-auth.md](cli-firestore-auth.md) and [docs/backen
   - A write leaves the user's own uid in the record, or deletes it.
   - A record with no uid, or an empty one, is the backend's alone. omega's routes read and write both trees through the Admin SDK, which no rule stops.
   - The next user of a device cannot write over the last one's record. An app deletes its record before it signs its user out.
-- **A brand's own rules go outside the block**, under other names than those two, since one file cannot hold a name twice. A person types them: in a brand, the [guard hook](../../agent-plugins/claude/README.md#the-guard-hook) refuses an agent's edit of this file.
+- **A brand's own rules go outside the block**, under other names than those two, since one file cannot hold a name twice.
+  - Realtime Database rules cascade, so a `.read: true` or `.write: true` at the top of `rules` opens omega's two trees as well.
+  - An agent may edit them too. In a brand, the [guard hook](../../agent-plugins/claude/README.md#the-guard-hook) refuses only an edit that touches the block.
+  - An agent cannot add the block to a file that has none. It deletes the file, runs any verb, and puts the brand's own rules back outside the block.
 
 ## Dependency Resolution
 

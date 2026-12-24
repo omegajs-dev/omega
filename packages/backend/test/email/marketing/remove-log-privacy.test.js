@@ -18,8 +18,9 @@ const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
-// Both providers on: a role is off while its key is unset.
+// Both providers on: a role is off while its key is unset or its provider is not picked.
 applyEnv({ SENDGRID_API_KEY: 'sg-test-710', BEEHIIV_API_KEY: 'bh-test-710' });
+const MARKETING = { campaigns: { providers: { sendgrid: {} } }, newsletter: { providers: { beehiiv: {} } } };
 
 const EMAIL = 'contact.person@omegajs-test.dev';
 
@@ -47,7 +48,7 @@ const REVOKED = { consent: { marketing: { status: 'revoked' } } };
  * passed them, and `order` the same lines as they came.
  */
 function ownRequest(admin) {
-  const { ctx, calls } = ownContext(ownOmega({ admin, config: { marketing: {} }, env: { TEST_EXTENDED_MODE: '1' } }));
+  const { ctx, calls } = ownContext(ownOmega({ admin, config: { marketing: MARKETING }, env: { TEST_EXTENDED_MODE: '1' } }));
   const at = (level) => calls.filter((call) => call.level === level).map(({ args }) => args);
 
   return {

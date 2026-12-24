@@ -15,7 +15,7 @@ import pushid from 'pushid';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
 import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
-import { marketingOn } from '@omega.js/config/env-when';
+import { marketingOn, emailRoleOn } from '@omega.js/config/env-when';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
@@ -95,16 +95,18 @@ export default async ({ ctx, omega }) => {
     if (generator) {
       // The brand turned its newsletter off: a recurring one skips its occurrence
       // (the doc kept), a one-off has no next occurrence and fails
-      const newsletterOn = marketingOn('newsletter');
+      const newsletterOn = emailRoleOn('newsletter');
       if (generator === 'newsletter' && !newsletterOn(omega.config)) {
+        const line = newsletterOn.offLine(omega.config);
+
         if (!recurrence) {
-          await failCampaign(ref, ctx, `The newsletter is off (${newsletterOn.path} is false)`);
+          await failCampaign(ref, ctx, `The newsletter is off (${line})`);
           return;
         }
 
         const words = await advanceOccurrence(ref, data, now);
 
-        ctx.log(`Newsletter is off (${newsletterOn.path}: false) on ${campaignId}, occurrence skipped, ${words}`);
+        ctx.log(`Newsletter is off (${line}) on ${campaignId}, occurrence skipped, ${words}`);
         return;
       }
 

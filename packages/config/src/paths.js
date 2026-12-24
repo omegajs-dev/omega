@@ -2,8 +2,9 @@
  * The one spelling of a config path: keys joined with `.`, a list position in
  * brackets (`seo.github.content[0].org`). Every walker that reports a path
  * builds it here, `pathSteps` is the one parser that reads it back,
- * `getAtPath` is the one reader of a value at a path, and `findKeyPaths` the
- * one search for keys by name.
+ * `getAtPath` is the one reader of a value at a path, `offAt` the one walk to
+ * the line that turns a path off, and `findKeyPaths` the one search for keys by
+ * name.
  */
 
 const { isPlainObject } = require('./merge.js');
@@ -106,6 +107,22 @@ function getAtPath(parsed, path) {
 }
 
 /**
+ * The line that takes a path away: its first step, from the top, that holds `false` or `null`.
+ * @param {*} config - A parsed config.
+ * @param {string} path - e.g. 'marketing.newsletter.providers.beehiiv'
+ * @returns {{ path: string, value: false|null }|null} That step, or null when none does.
+ */
+function offAt(config, path) {
+  const steps = pathSteps(path);
+  const off = steps
+    .map((step, index) => spellSteps(steps.slice(0, index + 1)))
+    .map((at) => ({ path: at, value: getAtPath(config, at) }))
+    .find(({ value }) => value === false || value === null);
+
+  return off || null;
+}
+
+/**
  * The path of every key a config holds whose NAME passes a test, at any depth.
  * @param {*} object - A parsed config, or any part of one.
  * @param {(key: string) => boolean} matches - The test of a key's name.
@@ -132,4 +149,4 @@ function findKeyPaths(object, matches) {
   return found;
 }
 
-module.exports = { keyPath, itemPath, pathSteps, spellSteps, parsePath, getAtPath, findKeyPaths };
+module.exports = { keyPath, itemPath, pathSteps, spellSteps, parsePath, getAtPath, offAt, findKeyPaths };

@@ -12,8 +12,9 @@
  */
 const crypto = require('crypto');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, before, emulator, assertSuccess, assertError, ownEnv, CASE_TIMEOUT, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const { providerModule } = require('../../../dist/omega/libraries/email/providers/index.js');
 const { User } = require('../../../dist/omega/helpers/account.js');
 const { buildUnsubscribeUrl } = require('../../../dist/omega/libraries/email/prepare.js');
 const { callHandler } = require('../../lib/_route-harness.js');
@@ -22,7 +23,6 @@ const { productionEnv } = require('../../lib/_signal-env.js');
 
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/marketing/email-preferences/post.js'));
 
-const TEST_EMAIL = 'rachel.greene+backend-unsub@gmail.com';
 const TEST_ASM_ID = '24077';
 
 // The seeded persona every authenticated case writes consent to: never `basic`
@@ -33,12 +33,16 @@ function generateSig(email) {
 }
 
 describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
+  // An address of the brand's own domain, since a live run writes it to both providers
+  let testEmail;
+  before(async () => { testEmail = `_test-email-preferences@${(await emulator()).config.domain}`; });
+
   // ─── Anonymous HMAC flow ───
   test('anon-unsubscribe-valid-sig-succeeds', async () => {
     const { http } = await emulator();
-    const sig = generateSig(TEST_EMAIL);
+    const sig = generateSig(testEmail);
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       asmId: TEST_ASM_ID,
       action: 'unsubscribe',
       sig,
@@ -49,9 +53,9 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
 
   test('anon-subscribe-valid-sig-succeeds', async () => {
     const { http } = await emulator();
-    const sig = generateSig(TEST_EMAIL);
+    const sig = generateSig(testEmail);
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       asmId: TEST_ASM_ID,
       action: 'subscribe',
       sig,
@@ -63,9 +67,9 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
   test('anon-resubscribe-rejected', async () => {
     const { http } = await emulator();
     // The 'resubscribe' action is refused: the action is 'subscribe'
-    const sig = generateSig(TEST_EMAIL);
+    const sig = generateSig(testEmail);
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       asmId: TEST_ASM_ID,
       action: 'resubscribe',
       sig,
@@ -76,7 +80,7 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
   test('anon-invalid-sig-rejected', async () => {
     const { http } = await emulator();
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       asmId: TEST_ASM_ID,
       action: 'unsubscribe',
       sig: 'invalid-signature-value',
@@ -87,8 +91,8 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
   test('anon-link-is-checked-with-the-key-the-instance-signed-it-with', async () => {
     const { omega } = await emulator();
     const env = ownEnv({ UNSUBSCRIBE_HMAC_KEY: 'own-signing-key' });
-    const link = new URL(buildUnsubscribeUrl({ email: TEST_EMAIL, groupId: TEST_ASM_ID, template: 'order', websiteUrl: 'https://brand.test', env }));
-    const data = { email: TEST_EMAIL, asmId: TEST_ASM_ID, action: 'unsubscribe', sig: link.searchParams.get('sig') };
+    const link = new URL(buildUnsubscribeUrl({ email: testEmail, groupId: TEST_ASM_ID, template: 'order', websiteUrl: 'https://brand.test', env }));
+    const data = { email: testEmail, asmId: TEST_ASM_ID, action: 'unsubscribe', sig: link.searchParams.get('sig') };
     const open = (on) => callHandler({ omega: on, handler, functionName: 'marketing-email-preferences', user: new User({}), data });
 
     const own = await open(omegaOn(omega, env));
@@ -110,7 +114,7 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
     });
 
     for (const action of ['unsubscribe', 'subscribe']) {
-      const data = { email: TEST_EMAIL, asmId: TEST_ASM_ID, action, sig: generateSig(TEST_EMAIL) };
+      const data = { email: testEmail, asmId: TEST_ASM_ID, action, sig: generateSig(testEmail) };
       const response = await callHandler({ omega: own, handler, functionName: 'marketing-email-preferences', user: new User({}), data });
 
       assert.strictEqual(response.code, 500, `${action} reports the refusal, got ${response.code}: ${JSON.stringify(response.body)}`);
@@ -144,9 +148,9 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
 
   test('anon-missing-asmid-rejected', async () => {
     const { http } = await emulator();
-    const sig = generateSig(TEST_EMAIL);
+    const sig = generateSig(testEmail);
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       action: 'unsubscribe',
       sig,
     });
@@ -155,9 +159,9 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
 
   test('anon-invalid-action-rejected', async () => {
     const { http } = await emulator();
-    const sig = generateSig(TEST_EMAIL);
+    const sig = generateSig(testEmail);
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       asmId: TEST_ASM_ID,
       action: 'delete',
       sig,
@@ -167,10 +171,10 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
 
   test('anon-wrong-email-sig-rejected', async () => {
     const { http } = await emulator();
-    // sig generated for a different email: must not validate against TEST_EMAIL
+    // sig generated for a different email: must not validate against testEmail
     const sig = generateSig('someone-else@gmail.com');
     const response = await http.post('omega/marketing/email-preferences', {
-      email: TEST_EMAIL,
+      email: testEmail,
       asmId: TEST_ASM_ID,
       action: 'unsubscribe',
       sig,
@@ -265,5 +269,19 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
       action: 'unsubscribe',
     });
     assertError(response, 400, 'Unauthenticated request without HMAC fields should 400');
+  });
+
+  // ─── What a live run made ───
+  test('the-address-is-removed-from-both-providers', { skip: process.env.TEST_EXTENDED_MODE ? false : 'TEST_EXTENDED_MODE not set (removes what a live run wrote)', timeout: SUITE_TIMEOUT }, async (t) => {
+    const { http, omega } = await emulator();
+
+    // It lifts the last suppression, and SendGrid adds a contact in a job of its own: one it does not
+    // show yet would outlive the delete
+    const data = { email: testEmail, asmId: TEST_ASM_ID, action: 'subscribe', sig: generateSig(testEmail) };
+    const lifted = await callHandler({ omega, handler, functionName: 'marketing-email-preferences', user: new User({}), data });
+    assert.strictEqual(lifted.code, 200, JSON.stringify(lifted.body));
+    await t.waitFor(async () => assert.ok(await providerModule('sendgrid').findContact(testEmail), 'SendGrid shows the contact'), { timeout: CASE_TIMEOUT, interval: 2000 });
+
+    assertSuccess(await http.as('admin').delete('omega/marketing/contact', { email: testEmail }));
   });
 });

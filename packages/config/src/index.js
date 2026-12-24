@@ -15,7 +15,7 @@ const { clientConfig, CLIENT_FACT_KEYS } = require('./client-config.js');
 const { deepMerge } = require('./merge.js');
 const { findSecretKeys, SECRET_KEY_PATTERN } = require('./secrets.js');
 const { chosenProvider } = require('./providers.js');
-const { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors } = require('./validate.js');
+const { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors, assertValidConfig } = require('./validate.js');
 const { resolvedBrandHost } = require('./brand-host.js');
 const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('./paths.js');
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
@@ -344,6 +344,7 @@ module.exports = {
   undeclaredLine,
   runSchema,
   formatErrors,
+  assertValidConfig,
   // The rule that declares a path as a file spells it: the manager reads whose
   // answer a value is off it
   schemaRule,

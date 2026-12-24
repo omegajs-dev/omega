@@ -378,8 +378,9 @@
           },
         },
       },
-      // Role-level switch for email marketing (default true). false skips the
-      // campaigns service and the backend contact sync.
+      // Role-level switch for email marketing (default true). false turns off the
+      // backend contact sync and the campaigns; `omega manage` still keeps the
+      // domain auth, link branding and unsubscribe groups account email needs.
       enabled: true,
     },
     // No newsletter for the rehearsal brand: the beehiiv
