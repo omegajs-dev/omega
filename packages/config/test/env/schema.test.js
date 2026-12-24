@@ -108,6 +108,17 @@ const CLOUD_KEYS = [...AZURE_KEYS, ...SSLCOM_KEYS, 'DIGICERT_API_KEY', 'DIGICERT
 const SELF_HOSTED_KEYS = ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD'];
 const owed = (config, keys) => keys.filter((name) => envSchemaEntry(name).requiredWhen(config));
 
+// ─── The keys one account serves every brand of a company with ───
+
+const COMPANY_KEYS = [
+  'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SENTRY_AUTH_TOKEN',
+  'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', ...SELF_HOSTED_KEYS, ...CLOUD_KEYS, 'SNAPCRAFT_STORE_CREDENTIALS',
+  'CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN', 'FIREFOX_API_KEY', 'FIREFOX_API_SECRET', 'EDGE_CLIENT_ID', 'EDGE_API_KEY',
+  'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
+  // The one of them omega makes: the password of the company's shared certificates
+  'CSC_KEY_PASSWORD',
+];
+
 describe('env-schema', () => {
   test('every entry carries the full rule shape', () => {
     const groupIds = new Set(ENV_GROUPS.map((group) => group.id));
@@ -149,7 +160,19 @@ describe('env-schema', () => {
           assert.strictEqual(typeof entry[field], 'function', `${where}: ${field} is a rule from env-when.js`);
         }
       }
+      // A key with no `answerLevel` is the brand's own, so the field says one thing alone
+      if ('answerLevel' in entry) {
+        assert.strictEqual(entry.answerLevel, 'company', `${where}: answerLevel`);
+      }
     }
+  });
+
+  // A key more here would turn its feature on for every brand of a company, and one less is
+  // asked again in each of them
+  test('answerLevel: exactly the keys one account serves every brand with are saved for the company', () => {
+    const saved = ENV_SCHEMA.filter((entry) => entry.answerLevel).map((entry) => entry.name);
+
+    assert.deepStrictEqual(saved.sort(), [...COMPANY_KEYS].sort());
   });
 
   test('names are unique and every group is used', () => {
@@ -513,7 +536,9 @@ describe('env-schema', () => {
   });
 
   test('cloud signing: no rule in the env schema reads the cloud provider path with `chosen`', () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'env-schema.js'), 'utf8');
+    // The rows sit in env-schema.js and the files of its groups beside it
+    const src = path.join(__dirname, '..', '..', 'src');
+    const source = fs.readdirSync(src).filter((name) => name.startsWith('env-schema')).map((name) => fs.readFileSync(path.join(src, name), 'utf8')).join('\n');
     const PROVIDER_PATH = 'platforms.windows.signing.cloud.provider';
     // A name the path is bound to counts as the path itself
     const aliases = [...source.matchAll(/(\w+)\s*=\s*['"`]platforms\.windows\.signing\.cloud\.provider['"`]/g)].map((match) => match[1]);

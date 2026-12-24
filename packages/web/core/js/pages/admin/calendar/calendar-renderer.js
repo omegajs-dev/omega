@@ -63,7 +63,7 @@ export default class CalendarRenderer {
         ${VIEW_MODES.map((mode) => `
           <button type="button"
                   class="btn btn-sm btn-outline-adaptive ${core.viewMode === mode ? 'active' : ''}"
-                  data-calendar-view="${mode}">
+                  aria-pressed="${core.viewMode === mode}" data-calendar-view="${mode}">
             ${this._getViewIcon(mode)} ${upperFirst(mode)}
           </button>
         `).join('')}

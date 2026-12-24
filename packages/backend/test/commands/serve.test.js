@@ -139,6 +139,19 @@ describe('omega serve', { skip: process.platform === 'win32' && 'no signal reach
     assert.deepStrictEqual(pids(), [], 'no server and no watcher was started');
   });
 
+  test('a --port another program holds is refused in the flag\'s own name, and nothing is staged or started', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const port = await freePort();
+    t.after(await holdPort(port));
+    const { run, at, pids } = await startServe(t, { port, flags: ['--no-https'] });
+    const { status } = await run.done;
+
+    assert.strictEqual(status, 1, run.output());
+    assert.match(run.output(), new RegExp(`Port ${port} \\(pinned via --port\\)`), 'the flag is what it names');
+    assert.ok(!run.output().includes('config ports'), `never a setting the brand may not have: ${run.output()}`);
+    assert.strictEqual(fs.existsSync(at('dist/index.js')), false, 'the target was not staged');
+    assert.deepStrictEqual(pids(), [], 'no server and no watcher was started');
+  });
+
   test('a target whose hosting port is one firebase never serves hosting on is served on a later one', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
     const { run, at } = await serving(t, {
       port: null,

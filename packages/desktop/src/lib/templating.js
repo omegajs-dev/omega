@@ -8,6 +8,7 @@
 //   renderPage(pageTemplate, vars)    // render the outer page shell
 
 const LoggerLite = require('./logger-lite.js');
+const { schemaDefaults } = require('@omega.js/config');
 const { renderTokens } = require('@omega.js/devkit/tokens');
 
 const logger = new LoggerLite('templating');
@@ -45,7 +46,7 @@ const templating = {
       app:   appBlock,
       // 'system' is inert as a data-bs-theme value (Bootstrap knows light/dark only) —
       // the preload's theme applier replaces it with the RESOLVED appearance at runtime.
-      theme: { appearance: cfg.theme?.appearance || 'system' },
+      theme: { appearance: cfg.theme?.appearance || schemaDefaults('desktop').theme.appearance },
       page: {
         name:  pageName,
         title: (extras && extras.title) || cfg.app?.productName || cfg.brand?.name || 'App',

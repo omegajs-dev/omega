@@ -14,6 +14,8 @@ const opener = require('@omega.js/devkit/open');
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/domain/index.js');
 const { NamecheapAPI, API_ACCESS_URL, isWhitelistError } = require('../../../src/services/domain/lib/namecheap-api.js');
+const { brandRun } = require('../../lib/brand-run.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
@@ -99,10 +101,11 @@ function fakeNamecheap({ current = [], getDnsError = null, rejections = 0 } = {}
   return api;
 }
 
-function runService(config, { cloudflare, namecheap, options = {}, brandRoot } = {}) {
+function runService(config, { cloudflare, namecheap, options = {}, brandRoot, companyRoot = null } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot: brandRoot || '/tmp/omega-manager-domain-unused', // the registrar ask writes config/omega.json5 when given a real root
+    companyRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
@@ -158,6 +161,33 @@ describe('domain', () => {
     } finally {
       tty.close();
     }
+  });
+
+  test('domain: a registrar picked in a brand of a company is saved for the company, and the next brand goes on with it unasked', async (t) => {
+    const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
+    const { env, companyRoot } = companyMachine('{}', { base: ownEnv(REGISTRAR_CREDENTIALS) });
+    const config = `{ brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' }, company: { id: 'fixture-co' }, targets: { web: { type: 'web' } } }\n`;
+    const [first, second] = [makeBrandRoot(config), makeBrandRoot(config)];
+    const settle = (root, namecheap) => {
+      const run = brandRun(root, env);
+      return runService(run.brandConfig, { ...run, cloudflare: fakeCloudflare(zone), namecheap });
+    };
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const picking = settle(first, fakeNamecheap({ current: ['dns1.registrar-servers.com'] }));
+    await tty.answer('Set up now?', '\r');
+    await tty.answer('namecheap', 'namecheap\r');
+    assert.strictEqual((await picking).status, 'success');
+    tty.close();
+
+    assert.deepStrictEqual(JSON5.parse(readConfigSource(companyRoot)).domain.providers, { namecheap: {} });
+    assert.strictEqual(readConfigSource(first), config);
+
+    // No terminal: a question here would skip the service
+    const next = fakeNamecheap({ current: ['dns1.registrar-servers.com'] });
+    assert.strictEqual((await settle(second, next)).status, 'success');
+    assert.deepStrictEqual(next.mutations()[0].nameservers, CF_NS_SORTED);
   });
 
   test('domain: Disable at the registrar ask lands domain.enabled: false and skips', async () => {

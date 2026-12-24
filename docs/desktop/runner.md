@@ -45,9 +45,17 @@ Prerequisites first — none of these are things `omega` can install for you:
 Then, in a normal (non-elevated) PowerShell:
 
 1. `npm install -g @omega.js/desktop` (or run from a checkout of this monorepo, or from any brand — every step below works from any directory).
-2. `npx omega runner install`. It writes the box's config file, `%LOCALAPPDATA%\omega-runner\.env`, and walks EVERY key of it — `GH_TOKEN`, `OMEGA_RUNNER_ORGS`, `WIN_EV_TOKEN_PATH` (the cert thumbprint), `WIN_CSC_KEY_PASSWORD` (the token PIN, masked), `SIGNTOOL_PATH` (the newest SDK one is offered), `WIN_TIMESTAMP_URL` — each question defaulting to the value that key has now. Enter keeps it, and every answer is written back double-quoted, so one walk brings a file from before that rule up to it. Have the thumbprint ready: `Get-ChildItem Cert:\CurrentUser\My | Format-Table Subject, Thumbprint`.
+2. `npx omega runner install`. It writes the box's config file, `%LOCALAPPDATA%\omega-runner\.env`, and walks EVERY key of it: `GH_TOKEN` (masked), `OMEGA_RUNNER_ORGS`, `SIGNTOOL_PATH` (the newest SDK one is offered) and `WIN_TIMESTAMP_URL`, each question defaulting to the value that key has now. Enter keeps it, and every answer is written back double-quoted, so one walk brings a file from before that rule up to it.
+   - It never asks for the certificate or its PIN. Read the thumbprint here, `Get-ChildItem Cert:\CurrentUser\My | Format-Table Subject, Thumbprint`, and put it and the PIN in the brand's `.env` on your Mac, or in its company's for every brand of it ([below](#how-the-two-signing-keys-get-to-the-box)).
 3. The file is THIS BOX's configuration, never a brand's `.env`. `npx omega runner config` is the SAME walk, run again, or open the file in an editor. A required key left empty, or a run with no terminal to ask in, stops the command naming the file and the keys: the runner never starts half configured.
-4. `npx omega sign-windows --smoke` — copies `where.exe` to a temp dir, signs it (the PIN is typed into SafeNet's Token Logon dialog for you), verifies it, cleans up. If this fails, stop and fix it: the runner calls exactly the same `signtool` underneath. Then `npx omega test --extended ../../node_modules/@omega.js/desktop/test/build/signing/windows-e2e.test.js` from a desktop target: the Windows-gated end-to-end suite, an `--extended` lane because it drives the real token (the bare lane skips its five signing cases everywhere, this box included), which signs, verifies, checks that verify rejects an unsigned file, reads back the event log, and runs one `windows-sign` job's command against the token (it skips itself everywhere but here). That rejection case leans on `where.exe` being catalog-signed rather than embedded-signed, so `signtool verify /pa` reports the unsigned copy as unsigned; if it comes back signed on your box, the sample carries an embedded signature there and the case needs a different one.
+4. Set the two signing keys in this shell, for this window alone. `Read-Host` keeps the PIN out of the shell's history:
+
+   ```powershell
+   $env:WIN_EV_TOKEN_PATH = '<thumbprint>'
+   $env:WIN_CSC_KEY_PASSWORD = Read-Host 'Token PIN'
+   ```
+
+   - Then `npx omega sign-windows --smoke` copies `where.exe` to a temp dir, signs it (the PIN is typed into SafeNet's Token Logon dialog for you), verifies it, cleans up. If this fails, stop and fix it: the runner calls exactly the same `signtool` underneath. Then `npx omega test --extended ../../node_modules/@omega.js/desktop/test/build/signing/windows-e2e.test.js` from a desktop target: the Windows-gated end-to-end suite, an `--extended` lane because it drives the real token (the bare lane skips its five signing cases everywhere, this box included), which signs, verifies, checks that verify rejects an unsigned file, reads back the event log, and runs one `windows-sign` job's command against the token (it skips itself everywhere but here). That rejection case leans on `where.exe` being catalog-signed rather than embedded-signed, so `signtool verify /pa` reports the unsigned copy as unsigned; if it comes back signed on your box, the sample carries an embedded signature there and the case needs a different one.
 5. `npx omega runner install` again. It tears down any prior install of its own, downloads the pinned `actions/runner`, registers one runner per org in `OMEGA_RUNNER_ORGS` (every org you administer when it is empty), writes each Startup shortcut, and then brings every registered runner online detached, leaving your terminal free. A scripted install ends online too: nothing about that step needs a terminal.
 6. `npx omega runner status` — confirm the config keys are set, one Startup shortcut and one live listener per org, and that no listener reports `session=0`.
 7. Read the two allow lists the install wrote, and narrow them if you want to ([#875](https://github.com/omegajs-dev/omega/issues/875), § The job guard below): `%LOCALAPPDATA%\omega-runner\allowed-repos.txt` and `allowed-actors.txt`. The install fills them with `<org>/*` for every org it registered and with your `GH_TOKEN` user's login; both are plain text, one entry per line, `#` comments allowed, and nothing rewrites a line you changed.
@@ -142,15 +150,13 @@ A miss prints ONE line naming the check and the value it saw, and the job dies w
 
 Split by who sets them.
 
-**The box's own file**: `%LOCALAPPDATA%\omega-runner\.env`. The runner is a machine, not a brand: the token, the PIN, signtool and the orgs it serves belong to the box, and `omega runner` and `omega sign-windows` read this file from whatever directory they run in (this monorepo, a brand, a global install), and they read NO project `.env`, so a brand's values can never reach the box. `runner install` writes the template; `runner status` names which keys are set; `runner uninstall` keeps the file, and the `logs\` folder beside it. A value already in the shell, or delivered by a CI job, wins over it at RUN time, and an empty one counts as not set: GitHub hands a job an empty value for every secret the brand did not set, and those never hide the box's own ([#1418](https://github.com/omegajs-dev/omega/issues/1418)). The file is read through `@omega.js/config`'s `loadEnvFile`, alone: no `.env` above the folder and no `.env.<environment>` beside it. In the config walk the file's own value is what each question defaults to. Every value is written through `@omega.js/config`'s `envLine`, double-quoted (`KEY="value"`) with a `"` inside it kept raw; a value dotenv would read back changed is refused naming the key ([config.md](../shared/config.md)).
+**The box's own file**: `%LOCALAPPDATA%\omega-runner\.env`. The runner is a machine, not a brand: its GitHub token, the orgs it serves, `signtool` and the timestamp server belong to the box, and the four keys below are all that is read from the file. Any other line in it is passed over, `WIN_EV_TOKEN_PATH` and `WIN_CSC_KEY_PASSWORD` included. `omega runner` and `omega sign-windows` read this file from whatever directory they run in (this monorepo, a brand, a global install), and they read NO project `.env`: what a brand hands the box comes through a job alone. `runner install` writes the template; `runner status` names which keys are set; `runner uninstall` keeps the file, and the `logs\` folder beside it. A value already in the shell, or delivered by a CI job, wins over it at RUN time, and an empty one counts as not set: GitHub hands a job an empty value for every secret the brand did not set, and those never hide the box's own ([#1418](https://github.com/omegajs-dev/omega/issues/1418)). The file is read through `@omega.js/config`'s `loadEnvFile`, alone: no `.env` above the folder and no `.env.<environment>` beside it. In the config walk the file's own value is what each question defaults to. Every value is written through `@omega.js/config`'s `envLine`, double-quoted (`KEY="value"`) with a `"` inside it kept raw; a value dotenv would read back changed is refused naming the key ([config.md](../shared/config.md)).
 
 | Var | Purpose |
 |---|---|
 | `GH_TOKEN` | Classic PAT with `repo` + `workflow` + `admin:org`. Required by `install` and `register-org` |
 | `OMEGA_RUNNER_ORGS` | Comma/space-separated allow-list of orgs to register against. `install` and `config` always ask for it, as a checkbox of your admin orgs ticked to what this box already answered (the saved list, else the orgs it registered, else nothing). Empty — off a TTY, where the question cannot be asked — means every org you administer |
-| `WIN_EV_TOKEN_PATH` | The cert reference: a SHA1 thumbprint (SafeNet/eToken, selected with `/sha1`) or a path to a `.pfx` (`/f` + `/p`). This is the ONE name — the `WIN_CSC_LINK` alias was removed in [#337](https://github.com/omegajs-dev/omega/issues/337) |
-| `WIN_CSC_KEY_PASSWORD` | Token PIN. Required in `.pfx` mode; in thumbprint mode SafeNet owns it and it is typed into the Token Logon dialog for you (`automately`) |
-| `SIGNTOOL_PATH` | Full path to `signtool.exe`. Defaults to `signtool` on `PATH` |
+| `SIGNTOOL_PATH` | Full path to `signtool.exe`. Required: the walk offers the newest one the Windows SDK installed |
 | `WIN_TIMESTAMP_URL` | The RFC 3161 timestamp server. Defaults to `http://timestamp.sectigo.com`; point it elsewhere when Sectigo is having a bad day |
 
 Shell-only (they decide where the file IS, so they cannot live in it): `OMEGA_RUNNER_HOME` overrides the runner home, `OMEGA_RUNNER_STARTUP_DIR` the Startup folder the shortcuts are written to and swept from (framework tests only — it is the folder's scratch seam), and `OMEGA_SIGN_LOG` the signing event log path.
@@ -164,7 +170,20 @@ task, so there is no separate account to configure: `WIN_RUNNER_LOGON_ACCOUNT`,
 `WIN_RUNNER_LOGON_PASSWORD` and the `set-credentials` subcommand were retired in
 [#337](https://github.com/omegajs-dev/omega/issues/337).
 
-**Delivered by CI**: a brand on the default strategy owes `WIN_EV_TOKEN_PATH` and `WIN_CSC_KEY_PASSWORD` in its `.env`. `omega deploy`'s precheck refuses without them and pushes them as GitHub Actions secrets; the `windows-sign` job's env block carries them and they win over the box file. `SIGNTOOL_PATH` stays optional. A brand that signs on the box alone turns the installer off (`platforms.windows: false` or `formats.nsis: false`) or writes a cloud strategy.
+### How the two signing keys get to the box
+
+| Key | What it holds |
+|---|---|
+| `WIN_EV_TOKEN_PATH` | The cert reference: a SHA1 thumbprint (SafeNet/eToken, selected with `/sha1`) or the path of a `.pfx` on this box (`/f` + `/p`) |
+| `WIN_CSC_KEY_PASSWORD` | The token PIN, or the password of the `.pfx`. A `.pfx` needs it; with a thumbprint it is typed into the Token Logon dialog for you (`automately`) |
+
+- **They live on your Mac, in the brand's own `.env` or in its company's.** The brand's line wins for that brand. The company's serves every brand that has none of its own.
+- **`omega deploy` and `omega manage` save both as secrets of that brand's GitHub repo**, sent as they are written. A changed PIN reaches a brand's signing job at its next `omega deploy` or `omega manage`.
+- **GitHub hands them to the `windows-sign` job.** They are there for as long as that job runs, and omega never writes them into the box's own `.env`.
+- The box never looks in the brand's `.env` or in its company's: the job is the only way in.
+- A brand that ships the Windows installer on the default strategy owes both, and a deploy refuses without them. One that ships none sets `platforms.windows: false` or `formats.nsis: false`; another way of signing is another strategy.
+- **A run by hand reads them from the shell** and says so before it signs: `Reading WIN_EV_TOKEN_PATH and WIN_CSC_KEY_PASSWORD from the shell environment.`
+  - With no certificate, or a `.pfx` and no password, it stops, and the error names both keys and where they are read. A thumbprint with no PIN still signs: the token's own window asks for it.
 
 The signing strategy itself is config, not env: `platforms.windows.signing.strategy` in `config/omega.json5`, `self-hosted` by default.
 
@@ -182,6 +201,8 @@ The signing strategy itself is config, not env: `platforms.windows.signing.strat
 ## Signing without a release
 
 Everything above can be run by hand on the box, which is how you debug it.
+
+- Set the two signing keys in the shell first, as in step 4 of [the setup](#one-time-setup-on-the-windows-box).
 
 ```powershell
 npx omega sign-windows --smoke                                   # sign a temp copy of where.exe
@@ -226,7 +247,7 @@ The file path resolves in this order, first match wins:
 
 ## The pitfalls that bite
 
-### Session 0 vs Session 1 — the reason for all of this
+### Session 0 vs Session 1: the reason for all of this
 
 An EV certificate on a SafeNet/eToken lives in **your user's** `CurrentUser\My` store, and the token's "Token Logon" PIN prompt is a window that needs a desktop to render on. A Windows service, and a Scheduled Task, both run in Session 0: no desktop, and a different account's certificate store. `signtool` there reports "No certificates were found that met all the given criteria" no matter how correct your configuration is.
 

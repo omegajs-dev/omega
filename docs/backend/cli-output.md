@@ -117,7 +117,8 @@ lines) to surface a compact version in the summary block — see
 [`setup-tests/omega-config.js`](../../packages/backend/src/cli/commands/setup-tests/omega-config.js),
 which lists the `config/omega.json5` schema errors.
 
-`--continue` records the failure but keeps going instead of halting.
+- `--continue` records a check whose `fix()` failed and keeps going instead of halting.
+- It never goes past a check that returns an `Error`: that one has no fix, so the run halts with or without the flag. A `database.rules.json` with no omega block is one.
 
 > **No more `UnhandledPromiseRejection`.** Hard failures exit cleanly via
 > `haltSetup()` / `process.exit(1)`, and `bin/omega` wraps the run in a

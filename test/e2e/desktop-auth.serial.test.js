@@ -276,8 +276,9 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
       const log = require('fs').openSync(process.env.OMEGA_E2E_SECOND_INSTANCE_LOG, 'w');
       // The duplicate boots the SAME staged app the primary booted, its args from
       // the drivers' own helper, so a Linux CI run gets the same --no-sandbox.
-      const { electronArgs } = require(process.env.OMEGA_E2E_APP_CHILD);
-      const child = spawn(process.env.OMEGA_E2E_ELECTRON_BIN, [...electronArgs(appRoot, { env }), url], {
+      // In the primary's own data folder, where the lock it has to lose is.
+      const { electronArgs, testProfile } = require(process.env.OMEGA_E2E_APP_CHILD);
+      const child = spawn(process.env.OMEGA_E2E_ELECTRON_BIN, [...electronArgs(appRoot, { env, profile: testProfile(process.cwd()) }), url], {
         cwd: appRoot,
         env,
         stdio: ['ignore', log, log],

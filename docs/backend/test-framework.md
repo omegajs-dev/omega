@@ -7,7 +7,13 @@ Tests run against a **real Firebase emulator** (real Firestore/Auth). **Do NOT h
 - Call routes over `http.as(...)`; call handlers/helpers with the real `omega`/`ctx` from `emulator()`; read/write/verify with the real `firestore` helper.
 - **A pure function is called directly**: one with zero I/O can be `require()`d and called with plain inputs (nothing to mock). The instant it touches Firestore, it must run for real against the emulator.
 - **A normal run never calls a real external service** (OpenAI, PayPal, GitHub, SendGrid, Beehiiv, Stripe): the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins), [Extended Mode](#extended-mode-test_extended_mode)).
-- **Anything an extended test creates in an external system must be cleaned up by the test** (delete the GitHub file, cancel the PayPal invoice, etc.) — the runner's pre-test wipe only covers local Firestore/Auth.
+- **Anything an extended test creates in an external system must be cleaned up by the test** (cancel the PayPal invoice, etc.): the runner's pre-test wipe only covers local Firestore/Auth.
+- **A live GitHub case writes to one repo of its own, never to a website's or to the public newsletter assets repo**: `<account>/omega-live-test-omega`, private, `<account>` the owner of the run's `GH_TOKEN` (`test/lib/_live-repo.js`).
+  - No website, workflow or deploy is built from it, so what a run cut off halfway leaves there can go nowhere.
+  - Each case clears it first: its two branches go to one new commit that holds a README and the case's own files, and every other branch is deleted. So nothing is deleted at the end.
+  - The upload of a newsletter's files, whose repo is fixed in shipped code, runs there too: `inPlaceOf()` puts the live repo in place of the public one at the test's own `fetch`, and stops a request for any other repo before it leaves.
+  - The first live run makes the repo. So does an `--extended` run of omega's own tests in any brand, on that token's account.
+  - A repo of that name that was not made for this is refused, never cleared: it is told by its description.
 
 If you're writing `const mockX = {...}` to satisfy a function under test, STOP and pass the real `omega` or `ctx` from `emulator()` instead.
 
@@ -99,7 +105,7 @@ npx omega test
 1. **It refuses a word or flag no run takes** by name and runs nothing (`readTestArgs` in `@omega.js/devkit/test/scope`, [testing.md](../shared/testing.md#the-flags)): a prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, `backend:`) naming `--scope`, a mistyped or gone flag, an unknown `--scope`, a `--filter` with no text after `=`, and a `--pool` other than 1, since every suite shares the one emulator. A `--lane` with a `--scope` other than `framework` is refused too: a lane's suites are the framework's.
 2. **It names `testing`** for the run and tees it to `logs/test.log` ([Log Files](#log-files)); `--extended` sets `TEST_EXTENDED_MODE` and prints the warning lines.
 3. **The target checks**: `ensureTarget` scaffolds what a fresh target lacks, then the checks run, healing what they can and halting on what they cannot. The bundled fixture skips both.
-   - `--continue` goes on past a check it could not fix, its failure still in the summary, instead of halting there ([cli-output.md](cli-output.md)).
+   - `--continue` goes on past a check whose fix failed, its failure still in the summary, instead of halting there. A check that has no fix, such as a `database.rules.json` with no omega block, halts the run all the same ([cli-output.md](cli-output.md)).
 4. **The paths are checked before anything boots**, against each scope's suites by the kit's own suite walk (`runScopes` in `@omega.js/devkit/test/run-kit`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1, so a typo costs a second rather than a whole stack.
 5. **It stages `dist/`**, writes the [test-mode file](#extended-mode-test_extended_mode), reads the port map (a running emulator's published map wins) and loads the config.
    - A missing `config/omega.json5`, `cloud.config.projectId`, admin key, webhook key, `brand.id` or `brand.url` is one error line, and the run exits 1.
@@ -306,6 +312,10 @@ export default ({ config }) => ({
 `TEST_EXTENDED_MODE` is the **shared, unprefixed** extended-mode switch standardized across all four frameworks. It opts **in** to REAL external services (off by default). The CLI shorthand `--extended` sets it for you, so `npx omega test --extended` is equivalent to `TEST_EXTENDED_MODE=true npx omega test`. Either form works; the flag is just sugar over the env var.
 
 Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispute handlers, marketing libraries) when `TEST_EXTENDED_MODE` is unset in the instance's env, so unit tests don't fire real webhook side effects. Transactional email is the one that no longer SKIPS: it is built, rendered and [captured](#testing-mode-email-capture--how-a-test-reads-what-was-sent) instead of delivered, which is what makes an email assertable offline ([#774](https://github.com/omegajs-dev/omega/issues/774)). Set the flag (or pass `--extended`) to opt **in** to real delivery and the rest of those side effects for a full end-to-end run.
+
+- Two things stay off in extended mode, since each would go public:
+  - an AI-written article is written for real and never published ([ghostii.md](ghostii.md#architecture));
+  - a newsletter is written for real, its post is a draft, and its files are never uploaded ([marketing-campaigns.md](marketing-campaigns.md#asset-hosting-production-cron-flow)).
 
 **@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them the command's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the `.temp/test-mode.json` shared state file written pre-flight by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
 
@@ -590,8 +600,14 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 | `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering (16 tests) | No |
 | `newsletter/generate.test.js` | Full AI newsletter generation (5min timeout) | Yes |
+| `newsletter/image-host.test.js` | Where a newsletter's files go: the public assets repo in production, nowhere on a testing run | Only the upload to the live test repo |
 | `marketing/contact-lifecycle.test.js` | Contact lifecycle (add/sync/remove) | Yes |
 | `marketing/consent-lifecycle.test.js` | Consent webhook round-trip | Yes |
+
+- **The campaign suites share one harness**, `test/lib/_campaign-harness.js`. `fakeProviderApi()` stands in for SendGrid, Beehiiv, the parent's newsletter sources and GitHub, and keeps every call.
+  - `runNewsletter(api, options)` is one real run of the newsletter generator, sent when `sendAt` is given.
+  - `api.githubCalls()` is what it asked of GitHub.
+- **The extended case of `campaigns/recurring.test.js` deletes the Beehiiv draft it made**, by the id its own run stored, and only while the post is a draft. A run cut off before that leaves the draft, which nobody gets.
 
 Extended email tests send to `_test-<purpose>@{domain}` addresses (e.g. `_test-email-send@somiibo.com`). See [docs/backend/email-system.md](email-system.md) for the full email system reference.
 
@@ -635,15 +651,11 @@ the framework's, for instance) compiles one and loads it into its own emulator
 project with `initializeTestEnvironment` — `test/lib/_environment.js` is the
 shared plumbing, and `test/rules/brand-merge.test.js` the worked example.
 
-**Realtime Database rules** ride the same emulator through the same library, but
-not through the `rules` client, which is Firestore-only. `test/rules/sessions.test.js`
-loads `templates/database.rules.json` — the very file `ensureTarget()` ships to a
-brand, so there is no copy to drift — into its OWN emulator project, reads the
-Database emulator's port off `OMEGA_DATABASE_PORT`, and drives the tree with
-`context.database()`. The separate project id matters: the RTDB emulator keys a
-namespace by project id, so sharing the fixture's would overwrite the rules the
-fixture booted with and `clearDatabase()` would wipe the personas' seeded
-sessions.
+- **Realtime Database rules** ride the same emulator through the same library, but not through the `rules` client, which is Firestore-only.
+  - `test/rules/sessions.test.js` covers both trees of omega's block, `sessions` and `gatherings`: they carry the same rules, so each of its cases runs on one room of each. What the block allows: [index.md](index.md#realtime-database-rules-omegas-block).
+  - It loads `templates/database.rules.json`, the very file `ensureTarget()` writes into a brand, so there is no copy to drift.
+  - It opens its OWN emulator project, reads the Database emulator's port off `OMEGA_DATABASE_PORT`, and drives the trees with `context.database()`.
+  - The separate project id matters: the RTDB emulator keys a namespace by project id, so sharing the fixture's would overwrite the rules the fixture booted with, and `clearDatabase()` would wipe the personas' seeded sessions.
 
 ## Test Account Isolation (CRITICAL)
 

@@ -1,6 +1,7 @@
 /**
  * Port auto-allocation: classic defaults, probe at boot, bump +1 if taken. A pin (config
- * `ports` section) never bumps: a busy one throws.
+ * `ports` section) never bumps: a busy one throws. `hold` keeps a UDP socket on the number until
+ * the process ends: every other run reads the port as taken, and a TCP server still gets it.
  *
  * The RESOLVED map reaches sibling processes through `<projectDir>/.temp/ports.json` and
  * spawned children through `OMEGA_<NAME>_PORT`. The website's dev ORIGIN rides the same
@@ -57,7 +58,7 @@ const FAMILY_UNAVAILABLE = ['EADDRNOTAVAIL', 'EAFNOSUPPORT', 'EINVAL'];
 /**
  * Attempt one bind (the probe primitive). On macOS/BSD, wildcard and
  * specific-address listeners COEXIST on the same port, so no single bind
- * can see every listener; isPortFree composes four TCP binds and two UDP.
+ * can see every listener; isTcpPortFree composes four.
  * @param {object} listenOptions - net listen options ({ port } = wildcard).
  * @param {boolean} [ignoreMissingFamily] - Treat address-family-unavailable
  *   errors (no IPv6 on this host) as free rather than busy.
@@ -79,47 +80,81 @@ function bindProbe(listenOptions, ignoreMissingFamily = false) {
 }
 
 /**
- * Attempt one UDP bind on a family's wildcard (the UDP twin of bindProbe),
- * with no address reuse, so any UDP socket already on the port fails it.
+ * Open one UDP socket on a family's wildcard, with no address reuse, so any
+ * UDP socket already on the port fails it.
  * @param {'udp4'|'udp6'} type - Socket type; picks the wildcard (0.0.0.0 or ::).
- * @param {number} port - Port to probe.
- * @returns {Promise<boolean>} True when the bind succeeded. A host with no
- *   IPv6 reads free for `udp6`.
+ * @param {number} port - Port to bind.
+ * @returns {Promise<{ socket?: object, error?: Error }>} The open socket, or why it could not be had.
  */
-function udpProbe(type, port) {
+function openUdp(type, port) {
   return new Promise((resolve) => {
     const socket = dgram.createSocket(type);
     socket.once('error', (error) => {
       socket.close();
-      if (type === 'udp6' && FAMILY_UNAVAILABLE.includes(error.code)) {
-        return resolve(true);
-      }
-      resolve(false);
+      resolve({ error });
     });
-    socket.bind({ port, address: type === 'udp4' ? '0.0.0.0' : '::' }, () => {
-      socket.close(() => resolve(true));
-    });
+    socket.bind({ port, address: type === 'udp4' ? '0.0.0.0' : '::' }, () => resolve({ socket }));
   });
 }
 
 /**
- * Is this port free for a dev server to take? SIX binds, all must succeed.
- * Four TCP (127.0.0.1, ::1, 0.0.0.0, and the bare `::` wildcard): on
- * macOS/BSD specific-address and wildcard listeners coexist per port, and
- * so do the two wildcard families, so any single bind misses a holder.
- * Two UDP (the 0.0.0.0 and `::` wildcards): firebase-tools' macOS check
- * (`lsof -i :<port> -sTCP:LISTEN`) still lists a UDP socket as taken.
- * A host with no IPv6 skips ::1 and the UDP `::`.
+ * Attempt one UDP bind (the UDP twin of bindProbe).
+ * @param {'udp4'|'udp6'} type - Socket type, as openUdp takes it.
+ * @param {number} port - Port to probe.
+ * @returns {Promise<boolean>} True when the bind succeeded. A host with no
+ *   IPv6 reads free for `udp6`.
+ */
+async function udpProbe(type, port) {
+  const { socket, error } = await openUdp(type, port);
+  if (error) return type === 'udp6' && FAMILY_UNAVAILABLE.includes(error.code);
+
+  await new Promise((resolve) => socket.close(resolve));
+  return true;
+}
+
+/**
+ * Keep a port taken until this process ends: an open UDP socket nothing is sent on. The system
+ * gives it to one program only and closes it with the process, a crash or a `kill -9` included.
+ * It never keeps the process alive.
+ * @param {number} port - The port to hold.
+ * @returns {Promise<boolean>} True once the socket is open, false when another program was faster.
+ */
+async function holdPort(port) {
+  const { socket } = await openUdp('udp4', port);
+  if (!socket) return false;
+
+  socket.unref();
+  return true;
+}
+
+/**
+ * Is this port free of any TCP listener? Four binds, all must succeed: 127.0.0.1, ::1, 0.0.0.0
+ * and the bare `::` wildcard. On macOS/BSD specific-address and wildcard listeners coexist per
+ * port, and so do the two wildcard families, so any single bind misses a holder. A host with no
+ * IPv6 skips ::1. A run asks this alone about a port it holds itself, right before its server starts.
+ * @param {number} port - Port to probe.
+ * @returns {Promise<boolean>} True when nothing listens on it over TCP.
+ */
+async function isTcpPortFree(port) {
+  return (await bindProbe({ port, host: '127.0.0.1' }))
+    && (await bindProbe({ port, host: '::1' }, true))
+    && (await bindProbe({ port, host: '0.0.0.0' }))
+    && (await bindProbe({ port }));
+}
+
+/**
+ * Is this port free for a dev server to take? The two UDP wildcards, then isTcpPortFree.
+ * A UDP socket is another run's hold (holdPort), or one firebase-tools' macOS check
+ * (`lsof -i :<port> -sTCP:LISTEN`) lists as taken. UDP goes first: a look at a held port stops
+ * there and never binds the TCP port its run is about to serve on.
+ * A host with no IPv6 skips the UDP `::`.
  * @param {number} port - Port to probe.
  * @returns {Promise<boolean>} True when the port is free.
  */
 async function isPortFree(port) {
-  return (await bindProbe({ port, host: '127.0.0.1' }))
-    && (await bindProbe({ port, host: '::1' }, true))
-    && (await bindProbe({ port, host: '0.0.0.0' }))
-    && (await bindProbe({ port }))
-    && (await udpProbe('udp4', port))
-    && (await udpProbe('udp6', port));
+  return (await udpProbe('udp4', port))
+    && (await udpProbe('udp6', port))
+    && isTcpPortFree(port);
 }
 
 /**
@@ -146,20 +181,32 @@ function noHostingPortError(pinnedVia) {
 }
 
 /**
- * Resolve a port map: each wanted port keeps its value when free, bumps +1 until free
- * when taken.
+ * The refusal of a pinned port something else already holds.
+ * @param {number} port - The pinned port.
+ * @param {string} pinnedVia - Where the pin was made: `--port`, or `config ports.<name>`.
+ * @returns {Error}
+ */
+function takenPortError(port, pinnedVia) {
+  return new Error(`Port ${port} (pinned via ${pinnedVia}) is already in use: free it or pick another`);
+}
+
+/**
+ * Resolve a port map: a wanted port keeps its value when free, and bumps +1 until free when taken.
  * @param {object} options
  * @param {object} options.wanted - Name → desired port.
  * @param {object} [options.pins] - Name → port from config `ports`, used verbatim.
  * @param {Set<number>} [options.claimed] - Ports already claimed in this process run,
  *   shared across resolvePorts calls so two names never land on one number.
  * @param {string[]} [options.hosting] - The names firebase serves hosting on, kept off NO_HOSTING_PORT.
+ * @param {boolean} [options.hold] - Keep each answered port taken until this process ends (holdPort).
  * @returns {Promise<{ ports: object, bumped: string[] }>} Map + the names that moved.
  * @throws {Error} When a pinned port is busy, or one firebase never serves hosting on.
  */
-async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = ['hosting'] }) {
+async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = ['hosting'], hold = false }) {
   const ports = {};
   const bumped = [];
+  // With `hold` a port counts as free only once this run has it: another may take it right after the check
+  const take = async (port) => (await isPortFree(port)) && (!hold || holdPort(port));
 
   for (const [name, wantedPort] of Object.entries(wanted)) {
     const pin = pins[name];
@@ -167,8 +214,8 @@ async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = 
 
     if (typeof pin === 'number') {
       if (neverServed(pin)) throw noHostingPortError(`config ports.${name}`);
-      if (claimed.has(pin) || !(await isPortFree(pin))) {
-        throw new Error(`Port ${pin} (pinned via config ports.${name}) is already in use — free it or change the pin`);
+      if (claimed.has(pin) || !(await take(pin))) {
+        throw takenPortError(pin, `config ports.${name}`);
       }
       ports[name] = pin;
       claimed.add(pin);
@@ -176,7 +223,7 @@ async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = 
     }
 
     let candidate = wantedPort;
-    while (neverServed(candidate) || claimed.has(candidate) || !(await isPortFree(candidate))) {
+    while (neverServed(candidate) || claimed.has(candidate) || !(await take(candidate))) {
       candidate += 1;
     }
 
@@ -384,9 +431,11 @@ module.exports = {
   CLASSIC_DEV_ORIGIN,
   FAMILY_UNAVAILABLE,
   isPortFree,
+  isTcpPortFree,
   lostPortError,
   NO_HOSTING_PORT,
   noHostingPortError,
+  takenPortError,
   resolvePorts,
   writePortsFile,
   readPortsFile,

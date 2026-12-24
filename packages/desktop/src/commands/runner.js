@@ -755,7 +755,7 @@ async function removeRunnerHomeWithRetry(keepDirs, home, { env } = {}) {
   if (jetpack.exists(root) !== 'dir') return;
 
   // The box's own .env is configuration, not install state: it survives every
-  // uninstall, so a re-install never asks for the PIN or the token again. So
+  // uninstall, so a re-install never asks for the GitHub token again. So
   // does its logs dir — runner.log is the trail of this very uninstall, still
   // open by the tee while the removal runs.
   const envFile = runnerEnvFile(root);

@@ -35,7 +35,7 @@
 .social-share-linkedin { --share-color: #0077B5; }
 .social-share-pinterest { --share-color: #E60023; }
 .social-share-reddit { --share-color: #FF4500; }
-.social-share-whatsapp { --share-color: #25D366; }
+.social-share-whatsapp { --share-color: color-mix(in srgb, #25D366 65%, var(--bs-dark)); } // white is unreadable on the plain green
 .social-share-telegram { --share-color: #0088CC; }
 .social-share-email { --share-color: #6c757d; }
 .social-share-copy { --share-color: #6c757d; }

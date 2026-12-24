@@ -75,10 +75,10 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
 | Key | Meaning |
 |---|---|
 | `certificates.enabled: false` (or `certificates: false`) | Skip. Also skipped with no desktop or mobile target. |
-| `certificates.providers.apple.bundleIdPrefix` | The reverse-DNS prefix. A brand without one is ASKED ([#635](https://github.com/omegajs-dev/omega/issues/635)). |
+| `certificates.providers.apple.bundleIdPrefix` | The reverse-DNS prefix, the brand's own else its company's. Onboarding makes one where neither names it ([README](../../packages/manager/README.md#what-a-new-brand-takes-from-its-company)), and a run that finds none ASKS ([#635](https://github.com/omegajs-dev/omega/issues/635)). |
 | `certificates.providers.apple.certificates` | Which cert types to reconcile. |
 
-`APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_TEAM_ID` in the brand `.env` are required.
+`APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_TEAM_ID` are required, each saved for every brand of the company, as the prefix is ([company.md](company.md#where-an-answer-is-saved)).
 `CSC_KEY_PASSWORD` is auto-generated on the first real run and persisted to the SIGNING ROOT's
 `.env` (the company tree for a brand of a company: shared `.p12` files need the one shared
 password), only when no level holds one. `APPLE_KEYCHAIN_PASSWORD` is optional and suppresses macOS keychain prompts.

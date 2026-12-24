@@ -12,8 +12,11 @@ const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const opener = require('@omega.js/devkit/open');
 const { makeStreams, DOWN_ARROW, UP_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const JSON5 = require('json5');
+const { join } = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 const { resolveConfigValue, sortChoicesForBrand, isAuthored } = require('../../../src/lib/config-flow.js');
+const { brandRun } = require('../../lib/brand-run.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
@@ -30,6 +33,12 @@ function makeContext({ config, options = {} } = {}) {
   const brandConfig = config || JSON5.parse(CONFIG_SOURCE);
   const brandRoot = makeBrandRoot(CONFIG_SOURCE);
   return { brandId: BRAND.id, brandRoot, brandConfig, options };
+}
+
+/** What a run hands a service in a brand of a company, whose own file says nothing of the cloud unless `cloud` is its line. */
+function companyContext(companyConfig, cloud = '') {
+  const { env } = companyMachine(JSON.stringify(companyConfig));
+  return brandRun(makeBrandRoot(`{ brand: ${JSON.stringify(BRAND)}, company: { id: 'fixture-co' }${cloud} }\n`), env);
 }
 
 const afterEachHook = () => {
@@ -141,6 +150,26 @@ describe('config-flow', () => {
     assert.ok(printed.includes(CHATSY_HEADLESS_LINE), `headless line missing from: ${printed}`);
   });
 
+  test('config-flow: in a brand of a company the headless line names the file the answer would be saved in', async (t) => {
+    t.after(afterEachHook);
+    setPromptStreams(makeStreams({ tty: false }));
+    const lines = captureConsole(t);
+    const headlessLine = async (context, path) => {
+      lines.length = 0;
+      assert.strictEqual(await resolveConfigValue(context, { path, label: 'The answer', entry: { message: 'The answer:' } }), null);
+      return stripVTControlCharacters(lines.join('\n'));
+    };
+
+    const shared = companyContext({});
+    const line = await headlessLine(shared, 'cloud.billingAccount');
+    assert.match(line, /→ Set cloud\.billingAccount in .+, or run manage in a terminal to answer/);
+    assert.ok(line.includes(join(shared.companyRoot, 'config', 'omega.json5')), line);
+
+    assert.ok((await headlessLine(companyContext({}), 'inbound.chat.providers.chatsy.agentId')).includes(CHATSY_HEADLESS_LINE), 'an answer of the brand\'s own');
+    // A line in the brand's file wins over the company's, so the answer belongs there
+    assert.match(await headlessLine(companyContext({}, ', cloud: { billingAccount: null }'), 'cloud.billingAccount'), /→ Set cloud\.billingAccount in config\/omega\.json5, or run/);
+  });
+
   test('config-flow: dry-run returns null without prompting, even with a TTY, and names the rerun without --dry-run', async (t) => {
     t.after(afterEachHook);
     const tty = openTtyPrompt();
@@ -196,7 +225,7 @@ describe('config-flow', () => {
     }
   });
 
-  // ─── isAuthored: the brand's own file, never the merged view ─────────────────
+  // ─── isAuthored: the brand's or its company's own file, never the merged view ─
   test('config-flow: isAuthored is true when the brand file holds the path, false-valued included', (t) => {
     t.after(afterEachHook);
     const brandRoot = makeBrandRoot(`{
@@ -207,6 +236,12 @@ describe('config-flow', () => {
     const context = { brandId: BRAND.id, brandRoot, brandConfig: { cloud: { shared: false } }, options: {} };
 
     assert.strictEqual(isAuthored(context, 'cloud.shared'), true);
+  });
+
+  test('config-flow: isAuthored is true when the company file alone holds the path, false-valued included', (t) => {
+    t.after(afterEachHook);
+
+    assert.strictEqual(isAuthored(companyContext({ cloud: { shared: false } }), 'cloud.shared'), true);
   });
 
   test('config-flow: isAuthored is false when only the merged config holds the path', (t) => {
@@ -221,6 +256,7 @@ describe('config-flow', () => {
 
     assert.strictEqual(isAuthored(context, 'cloud.shared'), false);
     assert.strictEqual(isAuthored(context, 'domain.providers'), false); // no section at all
+    assert.strictEqual(isAuthored(companyContext({ cloud: { supportEmail: 'help@fixtureco.com' } }), 'cloud.shared'), false, 'a company that says nothing of it');
   });
 
   // ─── Entry mode (paste-back) ─────────────────────────────────────────────────

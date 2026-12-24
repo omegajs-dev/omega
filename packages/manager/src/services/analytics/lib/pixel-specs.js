@@ -40,7 +40,7 @@ const TIKTOK_PIXEL = {
   accountLabel: 'advertiser',
   acquire: acquireTikTokToken,
   instructions: [
-    `1. Set the developer app's id at ${chalk.cyan('analytics.providers.tiktok.appId')} in omega.json5`,
+    `1. Paste the developer app's id when asked: it is saved at ${chalk.cyan('analytics.providers.tiktok.appId')}`,
     '2. Paste its app secret once: it authorizes the portal and is never saved',
     `3. The exchange runs here and saves only ${chalk.cyan('TIKTOK_ACCESS_TOKEN')}`,
   ],

@@ -113,9 +113,17 @@ function blocksToPost(json) {
  * @param {number} args.id - Post ID (unix timestamp)
  * @param {string} [args.author] - Author slug (admin/post picks a default if unset)
  * @param {string} [args.postPath='ghostii'] - Sub-folder under _posts/{year}/
- * @returns {Promise<object>} { post, url, slug, path } — `url` is the public blog URL
+ * @returns {Promise<object>} { post, url, slug, path }: `url` is the public blog URL, `path` null when nothing was published
  */
 async function publishArticle(ctx, { brand, article, id, author, postPath, source }) {
+  // Stricter than isCapturing(): extended mode still writes the article for real, but no
+  // testing run may commit to a website's repo, where the next deploy would ship it
+  if (ctx.isTesting()) {
+    ctx.log('publishArticle(): Article not published (testing mode, extended included)');
+
+    return { post: null, url: null, slug: '', path: null };
+  }
+
   const apiUrl = ctx.omega.getApiUrl();
 
   // Transform Ghostii's generic JSON into @omega.js/backend's post shape (title + header image

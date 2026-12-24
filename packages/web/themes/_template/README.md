@@ -28,6 +28,8 @@ place; "Consumer themes" below has the one caveat and the lighter alternative.
 3. **Customize** `_config.scss` (tokens), `css/` (styles), and `_theme.js`
    (behaviors). Restyle Bootstrap's own classes (`.btn`, `.card`, `.navbar`,
    `.form-control`) so the shared layouts pick up your look with no HTML edits.
+   - The accent of links, buttons, checked boxes, sliders and focus rings is the `--omega-accent` tokens. `css/base/_root.scss` fills them from this theme's `$primary`, and a brand's `brand.color` wins over it.
+   - Re-value the whole family together, `--omega-accent-rgb` with it, when dark mode wants a shade of its own.
 4. **Layouts, includes, and section JSON are inherited automatically — zero
    copies.** The engine resolves every file through a layered union
    (consumer → your theme → classy → core), so all ~40 page layouts render
@@ -48,7 +50,7 @@ namespaces you keep, or override the layouts whose markup you replace.
 ## Consumer themes: sibling resolution, and the lighter partial route
 
 This template is a **full sibling theme** — its `_config.scss` forwards
-`../bootstrap/scss/bootstrap.scss` (its own Bootstrap) and its `_theme.scss`
+`../bootstrap/config` (its own Bootstrap, with the accent tokens in it) and its `_theme.scss`
 imports classy's token-pure floor partials and `../bootstrap/overrides`. Copied
 verbatim into `src/themes/my-theme/`, **it compiles**. A relative `@use`/
 `@import` is tried against the importing file first — `src/themes/bootstrap/`,
@@ -74,9 +76,9 @@ make it one —
 1. Put the hatch on the FIRST line of `_theme.scss`, and pass your tokens
    through it (`themes/classy/_config.scss` names every `!default` knob):
    ```scss
-   @forward 'omega:theme' with ($primary: #d6336c, $border-radius: .75rem);
+   @forward 'omega:theme' with ($border-radius: .75rem, $headings-font-weight: 700);
    ```
-2. Drop the `@forward '../bootstrap/scss/bootstrap.scss' with (…)` clause from
+2. Drop the `@forward '../bootstrap/config' with (…)` clause from
    `_config.scss` (keep the file for your own sass variables), and drop the
    `../classy/*` and `../bootstrap/overrides` imports from `_theme.scss` — the
    hatch emits that whole configured chain, and your rules land after it so

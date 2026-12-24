@@ -4,8 +4,9 @@
  *
  * The fake stands at `globalThis.fetch`, which every provider's request and Octokit
  * reach per call. It answers only the endpoints a send reaches and throws on anything
- * else, so no call can leave the machine. The two that speak over no fetch, the AI and
- * the report's mail, are replaced on the ctx. `_`-prefixed: a helper, never a suite.
+ * else, so no call leaves the machine but to the GitHub a live case hands it. The two that
+ * speak over no fetch, the AI and the report's mail, are replaced on the ctx.
+ * `_`-prefixed: a helper, never a suite.
  */
 const sharp = require('sharp');
 // The process's ONE instance: a provider reads the brand's config off it, so it is the one booted here
@@ -15,7 +16,9 @@ const campaignCron = loadHandler(require.resolve('../../dist/omega/events/cron/f
 const { SENDERS, senderFrom } = require('../../dist/omega/libraries/email/constants.js');
 const { PROVIDER_MODULES } = require('../../dist/omega/libraries/email/providers/index.js');
 const { recurringCampaigns } = require('../../dist/omega/libraries/email/recurring-campaigns.js');
+const newsletterGenerator = require('../../dist/omega/libraries/email/generators/newsletter.js');
 const { ownOmega, ownContext } = require('./_own-omega.js');
+const { ownFirestore } = require('./_own-firestore.js');
 const { githubDouble } = require('./_cms-target-harness.js');
 
 const BRAND = {
@@ -84,16 +87,17 @@ const PARENT_SOURCES = /^https:\/\/api\.acme\.test\/newsletter-sources\?/;
  * list is a listing outage, a 503. `verifiedSenders` is the account's sender list,
  * the row-built one unless given. `subscriptionPage(n)` answers the nth page of the
  * publication's subscriptions. Each listing of the parent's sources has a new url, so
- * a newsletter run twice has one to write from both times.
+ * a newsletter run twice has one to write from both times. `github` is a githubDouble()
+ * unless given: a live case hands in inPlaceOf()'s, the real one (_live-repo.js).
  */
 function fakeProviderApi({
   sendgridSegments = {},
   beehiivSegments = {},
   verifiedSenders = rowSenders(),
   subscriptionPage = () => { throw new Error('fake provider API: this publication lists no subscriptions'); },
+  github = githubDouble(),
 } = {}) {
   const calls = [];
-  const github = githubDouble();
   let nextId = 0;
 
   const sendgridById = Object.fromEntries(Object.entries(sendgridSegments || {}).map(([name, segment]) => [segment.id, { name, ...segment }]));
@@ -171,6 +175,7 @@ function fakeProviderApi({
     tempSegments: () => to('POST', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/),
     subscriptionListings: () => to('GET', SUBSCRIPTIONS),
     beehiivPosts: () => to('POST', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/posts$/),
+    githubCalls: () => github.calls,
   };
 }
 
@@ -238,14 +243,48 @@ function campaignCtx({ admin, config = brandConfig(), env = SENDING, mail } = {}
 
 const NEWSLETTER_FIXTURE = require('../fixtures/email/clean.json');
 
-/** Stand in for the paid AI on `ctx`: a fit score for the source, the clean fixture's structure, and a png for each image. */
-function standInAi(ctx) {
+/**
+ * Stand in for the paid AI on `ctx`: a fit score for the source, the newsletter's structure and a png for each image.
+ * @param {object} ctx - The run's ctx
+ * @param {{ structure?: object, color?: string }} [answers] - The structure, the clean fixture unless given, and what each image is filled with
+ */
+function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff' } = {}) {
   ctx.ai.request = async (request) => ({
     content: (request.schema?.required || []).includes('scores')
       ? { scores: [{ id: PARENT_SOURCE.id, fit: 9, reason: 'on brand' }] }
-      : structuredClone(NEWSLETTER_FIXTURE),
+      : structuredClone(structure),
   });
-  ctx.ai.image = async () => ({ png: await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ffffff' } }).png().toBuffer() });
+  ctx.ai.image = async () => ({ png: await sharp({ create: { width: 1, height: 1, channels: 3, background: color } }).png().toBuffer() });
+}
+
+// The campaign a run of runNewsletter() is, which names the folder its files are uploaded to
+const NEWSLETTER_CAMPAIGN_ID = 'campaign_1';
+
+/**
+ * One run of the real newsletter generator on the recurring newsletter's settings, over a Firestore of
+ * the case's own, then the cron's send of what it made when `sendAt` says when.
+ * @param {object} api - A fakeProviderApi()
+ * @param {object} [options]
+ * @param {object} [options.on] - The instance's own env (default: a run whose sends go out)
+ * @param {object} [options.env] - The generator's `env` option
+ * @param {string|number} [options.sendAt] - When the campaign sends; nothing is sent without it
+ * @param {object} [options.answers] - standInAi's
+ * @returns {Promise<object|null>} What the generator returned
+ */
+async function runNewsletter(api, { on, env, sendAt, answers } = {}) {
+  const { admin } = await ownFirestore();
+
+  return withProviderApi(api, async () => {
+    const { ctx } = campaignCtx({ admin, env: on });
+
+    standInAi(ctx, answers);
+
+    const generated = await newsletterGenerator.generate(ctx.omega, ctx, structuredClone(recurringNewsletter().doc.settings), { campaignId: NEWSLETTER_CAMPAIGN_ID, env });
+
+    if (generated && sendAt) await ctx.email.sendCampaign({ ...generated, sendAt });
+
+    return generated;
+  });
 }
 
 /**
@@ -313,7 +352,8 @@ module.exports = {
   withProviderApi,
   campaignCtx,
   NEWSLETTER_FIXTURE,
-  standInAi,
+  NEWSLETTER_CAMPAIGN_ID,
+  runNewsletter,
   withCampaignCron,
   onPruneDay,
   visibleText,

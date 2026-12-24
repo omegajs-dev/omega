@@ -11,9 +11,10 @@ everything that depends on a backend.
 
 | Operation | What it does |
 |---|---|
-| `billing` | The Blaze plan. `cloud.billingAccount` set → linked; `false` → the user chose Spark, silently; missing → an interactive run picks from the accounts the authed user can see (or creates one) and lands the answer in omega.json5. |
+| `billing` | The Blaze plan. `cloud.billingAccount` set → linked; `false` → the user chose Spark, silently; missing → an interactive run picks from the accounts the authed user can see (or creates one) and saves the answer for every brand of the company ([company.md](company.md#where-an-answer-is-saved)). |
 | `services` | The required Google Cloud APIs (serviceusage first — the Firebase CLI's preflight needs it — then firebase, firestore, storage, hosting, database, identitytoolkit, cloudfunctions, cloudbuild, run, artifactregistry, iap, recaptchaenterprise, fcm) plus the compute service account's Cloud Functions deploy roles. Reads the enabled set first, so a converged project is a zero-mutation no-op. |
 | `project-settings` | The GCP display name matches `brand.name`, and a web app named "Web App" exists. Diffed before writing. |
+| `organization` | Where the project sits, compared with the organization `cloud.organizationId` names, on every run. A project in none moves only on a person's yes ([below](#the-organization-a-project-sits-in)). |
 | `oauth-consent` | The OAuth consent screen (IAP brand): application title, support email, and the AUDIENCE (below). |
 | `service-account` | The Admin SDK service account with `firebase.admin`, `firebaseauth.admin`, `datastore.owner`, `serviceusage.serviceUsageConsumer`, `cloudscheduler.admin`, its key downloaded, and `iam.serviceAccountUser` on the App Engine and compute default service accounts, the grant a runner's functions deploy needs to act as them ([#878](https://github.com/omegajs-dev/omega/issues/878)). Every IAM grant diffs the policy first. |
 | `hosting` | The default hosting site gets `api.{domain}`: ONE api domain, shared by every web target the brand runs ([#588](https://github.com/omegajs-dev/omega/issues/588)); DNS is written through Cloudflare. The main domain is NOT added: the website hosts on GitHub Pages. |
@@ -37,9 +38,11 @@ everything that depends on a backend.
   offers the selection/creation flow and lands it in omega.json5; otherwise the service skips.
 - `cloud.config.*` — the SDK keys (`apiKey`, `authDomain`, `databaseURL`, `projectId`,
   `storageBucket`, `messagingSenderId`, `appId`, `measurementId`), owned by `sdk-config`.
-- `cloud.billingAccount`, `cloud.organizationId` — both tri-state
+- `cloud.billingAccount`, `cloud.organizationId`: both tri-state
   ([#33](https://github.com/omegajs-dev/omega/issues/33)): a value, `false` for a deliberate
   opt-out, or missing to be asked once.
+  - A value answered at the question is saved in the company's config, and a `false` in the brand's ([company.md](company.md#where-an-answer-is-saved)).
+  - `cloud.organizationId` is asked for while a project is made. From then on every run compares it with where the project sits ([below](#the-organization-a-project-sits-in)).
 - `cloud.supportEmail` — the consent screen's support address.
 - `cloud.oauthRedirectsConfigured` — the one-time confirm that the OAuth client's redirect
   URIs are set (there is no API for them).
@@ -52,12 +55,12 @@ everything that depends on a backend.
   project's settings. The DEPLOY lane honors the same key
   ([#882](https://github.com/omegajs-dev/omega/issues/882)): the backend deploy quits with
   one line and exit 0 on every lane, so a shared project is never deployed into
-  ([deploys.md](../shared/deploys.md)). The schema's `false` default is no answer, so while the
-  brand's own `config/omega.json5` does not hold the key the walk asks once (default No) and
-  lands the answer there either way; a headless or dry run prints the one line naming
+  ([deploys.md](../shared/deploys.md)). The schema's `false` default is no answer, so while neither
+  the brand's `config/omega.json5` nor its company's holds the key the walk asks once (default No) and
+  lands the answer in the brand either way; a headless or dry run prints the one line naming
   `cloud.shared` instead.
 
-**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` in the brand's or its company's `.env`. The first run prints an auth URL.
+**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` in the brand's or its company's `.env`; pasted at the question, both are saved in the company's. The first run prints an auth URL.
 
 - **One Google sign-in serves every brand of a company.** It is `.omega/auth/google-tokens.json`: the brand's own file when it has one, else its company's ([company.md](company.md)).
   - A new sign-in is saved in the company's folder, or in the brand's when it has no company on this machine. A refreshed one goes back to the file it was read from.
@@ -65,6 +68,24 @@ everything that depends on a backend.
   - A brand's own copy wins even when it lacks an access omega needs, so that brand is asked again. Delete the copy to use the company's.
   - When Google refuses to refresh a sign-in, the run names its file, and says that deleting the brand's own copy uses the company's when the company holds one.
 - **A sign-in works only with the Google app that made it.** A brand with a `GOOGLE_CLIENT_ID` of its own keeps a sign-in of its own: put an empty file at `.omega/auth/google-tokens.json` in that brand before its first one, or it is saved over the company's.
+
+## The organization a project sits in
+
+- The `organization` step runs right before the consent screen, since Google makes a consent screen only in a project of an organization.
+- It asks Google where the project sits. A project in a folder counts as in that folder's organization.
+
+| The project sits in | What the step does |
+|---|---|
+| the organization the config names | One line: `✓ Organization: Acme (123456789)`. |
+| none | A run in a terminal asks: "Not now" (the default), "Move it", or "Leave it outside, don't ask again", which writes `cloud.organizationId: false` in the brand. After a move the same run goes on to the consent screen. |
+| another one | A warning with both names. omega never moves a project from one organization to another. |
+
+- **What a move means**: the organization's rules and access apply to the project from then on, and only Google's support can undo it. The question says so.
+- **Only a person's yes moves a project.** `--yes` never answers this question. With no terminal the move is listed among the steps that need a person, and a dry run says what it would ask.
+- **`false` in a brand whose company names an organization** prints one line that names the brand's file: delete the line there to follow the company. Google is not asked.
+- **Nothing set, or `false` with nothing at the company**: nothing is read and nothing is said. A `cloud.shared: true` project skips the step.
+- **A refusal of Google costs one warning, never the run.** A refused read asks nothing. A refused move gives Google's reason and what the account needs: Project IAM Admin on the project and Project Creator on the organization.
+- A move Google has not finished says so, and the next run reads where the project sits. A connection lost while Google moves it reads the same way, never as a refusal.
 
 ## The consent screen's audience — a manage-time STOPPER
 
@@ -88,6 +109,8 @@ attempting a write that cannot exist:
 Creating the screen is org-only too: on a project that belongs to no organization the create answers
 400 "Project must belong to an organization", and the ensure names that cause with the console consent URL
 instead of the generic could-not-create line.
+
+- The [`organization` step](#the-organization-a-project-sits-in) offers to move such a project.
 
 ## The branding page — a NAMED manual step
 

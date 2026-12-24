@@ -41,7 +41,7 @@ class NamecheapAPI {
     this.apiKey = options.apiKey || env.NAMECHEAP_API_KEY;
 
     if (!this.username || !this.apiKey) {
-      throw new Error('Namecheap API not configured. Set NAMECHEAP_USERNAME and NAMECHEAP_API_KEY in the brand .env');
+      throw new Error('Namecheap API not configured. Set NAMECHEAP_USERNAME and NAMECHEAP_API_KEY in the .env of the brand or its company');
     }
   }
 

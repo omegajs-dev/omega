@@ -1075,6 +1075,23 @@ describe('load', () => {
     assert.strictEqual(config.company.name, 'Acme Inc');
   });
 
+  test('company layer: a list both files write reads in the brand\'s order, after what the company alone names', () => {
+    const { brandRoot, env } = ownHome(makeCompanyFixture('company-order', {
+      'parent/company/config/omega.json5': `{ socials: { linkedin: 'acme-co', discord: 'acme-co' } }`,
+      'brands/acme/config/omega.json5': `{
+        brand: { id: 'acme', name: 'Acme' },
+        company: { id: 'acme-co' },
+        socials: { facebook: 'acme', linkedin: 'acme' },
+      }`,
+    }));
+
+    assert.deepStrictEqual(Object.entries(loadConfig(brandRoot, undefined, { env }).config.socials), [
+      ['discord', 'acme-co'],
+      ['facebook', 'acme'],
+      ['linkedin', 'acme'],
+    ]);
+  });
+
   // ─── Company target entries: values for the brand's targets, never a declaration ───
   test('company layer: a target entry with no type, under a website-only brand, loads clean from the root and the website', () => {
     const { brandRoot, env } = ownHome(companyTargetFixture('company-target-untyped'));

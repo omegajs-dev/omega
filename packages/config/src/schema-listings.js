@@ -15,7 +15,8 @@ const LISTING_RULES = [
     path:        'listings.chrome.publisher',
     type:        'string',
     required:    false,
-    description: 'The Chrome Web Store PUBLISHER ID of the account that owns the item (Publisher > Settings in the developer dashboard): the store API addresses an item under it. An identifier, not a secret, so it lives here and not in .env. A company config may set it at the same path, as long as every brand under that company declares the target; the manage walk asks a brand that has none.',
+    answerLevel: 'company',
+    description: 'The Chrome Web Store PUBLISHER ID of the account that owns the item (Publisher > Settings in the developer dashboard): the store API addresses an item under it. An identifier, not a secret, so it lives here and not in .env. A company config may set it at the same path, and a brand that declares no such target passes over it; the manage walk asks a brand that has none.',
   },
   {
     path:        'listings.chrome.url',

@@ -33,6 +33,9 @@
   --omega-ink-faint: #777673;
   --omega-line: #313134;
   --omega-line-strong: #3f3f43;
+  --omega-raised: #333336;
+  --omega-raised-line: #3f3f43;
+  --omega-raised-shadow: 0 1px 2px rgb(0 0 0 / 40%);
 
   color: var(--omega-ink);
   background: #161618;
@@ -179,17 +182,13 @@
   color: var(--omega-accent) !important;
 }
 
-// Interaction/soft-color names some pages still use, mapped onto the v2 language.
+// An interaction name some pages still use, mapped onto the v2 language.
 .hover-flex {
   transition: border-color var(--omega-speed) var(--omega-ease);
 
   &:hover {
     border-color: var(--omega-line-strong);
   }
-}
-
-.bg-primary-soft {
-  background: var(--omega-accent-subtle) !important;
 }
 
 // Gradient class names, neutralized to flat token paint so markup still carrying

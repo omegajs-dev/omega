@@ -108,8 +108,10 @@ function setupForm() {
       currentAction = $btn.dataset.action;
 
       // Update active state
-      $actionButtons.forEach($b => $b.classList.remove('active'));
-      $btn.classList.add('active');
+      $actionButtons.forEach(($b) => {
+        $b.classList.toggle('active', $b === $btn);
+        $b.setAttribute('aria-pressed', String($b === $btn));
+      });
 
       // Toggle info messages
       $infoUnsubscribe.hidden = currentAction !== 'unsubscribe';

@@ -152,5 +152,9 @@ describe('ship-plan', () => {
     assert.match(publisher, /Chrome Web Store has no publisher ID yet/);
     assert.ok(publisher.includes(PUBLISHER), publisher);
     assert.doesNotMatch(publisher, /create the listing|extension-chrome\.zip|listings\.chrome\.id/);
+
+    // The publisher ID is one account of the whole company, the listing id is the brand's
+    for (const line of [both, publisher]) assert.match(line, /\(the publisher ID in the company's, when the brand has one\)/);
+    assert.doesNotMatch(listingManualStep({ ...store, paths: [ID] }), /company/);
   });
 });

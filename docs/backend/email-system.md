@@ -421,6 +421,9 @@ Outside extended mode, `Transactional.send()` **records** the email instead of d
 - Asked by a handler for its own outside work: signup's marketing sync, the marketing contact, email-preferences and webhook routes, and the payment transition handlers.
 - Do not add an `isTesting()` check around a new `send()` call: the seam already covers it.
 - Not covered: a send scheduled past `SEND_AT_LIMIT` is queued to `emails-queue` before the seam is reached (assert it there), and extended mode still sends real mail.
+- Stricter: two steps ask `ctx.isTesting()`, so extended mode holds them back too:
+  - publishing an AI-written article, which is still written ([ghostii.md](ghostii.md#architecture));
+  - uploading a newsletter's files, which are still made ([marketing-campaigns.md](marketing-campaigns.md#asset-hosting-production-cron-flow)).
 
 **The store is a file:** `<projectDir>/.temp/test-emails.jsonl`, one JSON record per line, beside `test-mode.json` and resolved the same way (the parent of `omega.cwd`). A file rather than a `_test/emails` Firestore collection because a test drives the mailer from three places and only a file serves all three: the emulator's function worker (another process from the test runner, so an in-memory array is impossible), the test-runner process itself, and a plain-node case with no emulator and therefore no Firestore to read. It also needs no rules, no index and no cleanup lane, and `.temp/` is already gitignored. Cross-process appends stay atomic by keeping every record under `PIPE_BUF` (the summary absorbs the trim).
 

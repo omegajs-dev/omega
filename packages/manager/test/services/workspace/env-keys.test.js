@@ -10,10 +10,12 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { parseEnv } = require('node:util');
 
 const { ENV_SCHEMA, generatedEnvKeys } = require('@omega.js/config');
 const { CUSTOM_MARKER } = require('@omega.js/devkit/merge-line-files');
 const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 
 const GENERATED_ENV_KEYS = generatedEnvKeys();
 
@@ -27,8 +29,8 @@ function cascade(present = {}) {
   return { ...ownEnv(Object.keys(GENERATED_ENV_KEYS)), ...present };
 }
 
-function runOp(brandRoot, { env = cascade(), ...options } = {}) {
-  return envKeysOp({ brandRoot, options: { env, ...options } });
+function runOp(brandRoot, { env = cascade(), companyRoot = null, ...options } = {}) {
+  return envKeysOp({ brandRoot, companyRoot, options: { env, ...options } });
 }
 
 describe('env-keys', () => {
@@ -77,6 +79,17 @@ describe('env-keys', () => {
 
     const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
     assert.ok(!/^UNSUBSCRIBE_HMAC_KEY=/m.test(env), 'the brand file never shadows the company value');
+  });
+
+  test('env-keys op: the keys omega makes for one brand stay in it, never in its company\'s .env', async () => {
+    const { env, companyRoot } = companyMachine('{}', { base: cascade() });
+    const brandRoot = mkTmp('omega-env-keys-');
+
+    await runOp(brandRoot, { env, companyRoot });
+
+    const written = parseEnv(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'));
+    assert.deepStrictEqual(Object.keys(written).sort(), Object.keys(GENERATED_ENV_KEYS).sort());
+    assert.strictEqual(fs.existsSync(path.join(companyRoot, '.env')), false);
   });
 
   test('env-keys op: dry run plans, writes nothing', async () => {

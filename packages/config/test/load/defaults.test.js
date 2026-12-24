@@ -1,17 +1,16 @@
 /**
  * Schema-derived defaults:
  * the schema is the ONE home of every config default, the merge chain's lowest
- * layer derives from it, and `missingDefaults()` names the blocks a brand file
- * has yet to materialize (the manage-walk heal reads exactly this list).
+ * layer derives from it, and `defaultsOver()` names each line of a brand file
+ * that holds one of them over its company's answer.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const JSON5 = require('json5');
 
 const {
-  schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath, loadConfig, validateConfig, writeConfigValues,
+  schemaDefaults, defaultsOver, planMerge, setAtPath, loadConfig, validateConfig,
 } = require('../../src/index.js');
 const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../../src/schema.js');
 
@@ -40,7 +39,7 @@ describe('defaults', () => {
   });
 
   test('schemaDefaults: marketing.prune.enabled defaults TRUE', () => {
-    // Pruning is ON by default, visible in config, per-brand disableable.
+    // Pruning is ON by default, and a brand can turn it off.
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'marketing.prune.enabled');
 
     assert.strictEqual(rule.default, true);
@@ -83,6 +82,7 @@ describe('defaults', () => {
   test('schemaDefaults: every default satisfies its own rule (the schema validates itself)', () => {
     const config = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
 
+    assert.deepStrictEqual(config.theme, { id: 'classy', appearance: 'system' }, 'the look of a brand that names none');
     assert.deepStrictEqual(validateConfig(config).errors, []);
   });
 
@@ -141,18 +141,6 @@ describe('defaults', () => {
     assert.deepStrictEqual(schemaDefaults('web').translation.include, ['**', '!blog/**']);
   });
 
-  test('the include default RESOLVES but is never materialized into a brand file', () => {
-    // A framework presentation fact: writing it into every brand config
-    // would hand each one a copy to drift from the framework's own answer.
-    const rule = SHARED_SCHEMA.find((entry) => entry.path === 'translation.include');
-
-    assert.strictEqual(rule.materialize, false);
-
-    const block = missingDefaults({ brand: { id: 'mini' } }).find((entry) => entry.path === 'translation');
-    assert.ok(block, 'the translation block still materializes');
-    assert.strictEqual(block.value.include, undefined, 'but never with the include list inside it');
-  });
-
   test('a brand include list REPLACES the default rather than merging with it', () => {
     const root = makeBrand('translation-include', `{
   brand: { id: 'mini', name: 'MiniCo' },
@@ -166,54 +154,60 @@ describe('defaults', () => {
     assert.deepStrictEqual(config.translation.include, ['docs/**'], 'the brand list wins whole');
   });
 
-  // ─── missingDefaults (the heal list) ───
-  test('missingDefaults: reports the HIGHEST missing branch, once', () => {
-    const missing = missingDefaults({ brand: { id: 'mini', name: 'MiniCo' } });
-    const paths = missing.map((entry) => entry.path);
-
-    assert.ok(paths.includes('marketing'), 'the whole missing section materializes as one block');
-    assert.ok(!paths.some((dotted) => dotted.startsWith('marketing.')), 'never a second edit inside the block it just added');
-
-    const marketing = missing.find((entry) => entry.path === 'marketing');
-    assert.strictEqual(marketing.value.prune.enabled, true);
-  });
-
-  test('defaultComments: every defaulted key and the containers above it are documented', () => {
-    const comments = defaultComments();
-
-    assert.match(comments['marketing.prune.enabled'], /ON by default/);
-    assert.match(comments.marketing, /\S/, 'the container a materialized block lands at is documented too');
-    assert.strictEqual(comments['brand.id'], undefined, 'a key with no default is never written, so it needs no comment');
-  });
-
-  test('missingDefaults: an existing block keeps its values and gains only what it lacks', () => {
-    const missing = missingDefaults({
+  // ─── defaultsOver: a default the brand's file holds over its company's answer ───
+  test('defaultsOver: each path where the brand holds the default and the company another value, a list and a section turned off included', () => {
+    const brand = {
       brand: { id: 'mini', name: 'MiniCo' },
-      marketing: { campaigns: { enabled: false } },
+      payment: { enabled: true, currency: 'USD' },
+      marketing: { newsletter: { enabled: true } },
+      // Some of the section's defaults, as a file from before the others has it
+      forms: { providers: { slapform: { enabled: true, updateFormInfo: true } } },
+      search: { providers: { searchConsole: { sitemapPaths: ['/sitemap.xml'] } } },
+      targets: { web: { type: 'web' } },
+    };
+    const company = {
+      payment: { currency: 'EUR' },
+      marketing: { newsletter: false },
+      forms: { providers: { slapform: false } },
+      search: { providers: { searchConsole: { sitemapPaths: ['/pages.xml'] } } },
+    };
+
+    const byPath = Object.fromEntries(defaultsOver(brand, company).map(({ path: dotted, ...values }) => [dotted, values]));
+
+    assert.deepStrictEqual(byPath, {
+      'payment.currency': { value: 'USD', company: 'EUR' },
+      'marketing.newsletter': { value: { enabled: true }, company: false },
+      'forms.providers.slapform': { value: { enabled: true, updateFormInfo: true }, company: false },
+      'search.providers.searchConsole.sitemapPaths': { value: ['/sitemap.xml'], company: ['/pages.xml'] },
     });
-    const paths = missing.map((entry) => entry.path);
-
-    assert.ok(!paths.includes('marketing'), 'the section is present — never rewritten whole');
-    assert.ok(!paths.includes('marketing.campaigns.enabled'), 'an authored value is never overwritten');
-    assert.ok(paths.includes('marketing.newsletter'), 'the missing sibling block is named');
-    assert.ok(paths.includes('marketing.prune'), 'the new subsystem appears on the next run');
-
-    const prune = missing.find((entry) => entry.path === 'marketing.prune');
-    assert.deepStrictEqual(prune.value, { enabled: true });
   });
 
-  test('missingDefaults: a block the brand deliberately switched off is left alone', () => {
-    // `marketing: false` is an authored value, not a hole to fill — diving into
-    // it would clobber the brand's own decision.
-    const paths = missingDefaults({ brand: { id: 'mini' }, marketing: false }).map((entry) => entry.path);
+  test('defaultsOver: a line the company agrees with, a line that is no default and a line of the brand\'s own are never named', () => {
+    const pairs = [
+      ['the default, which the company says too', { payment: { currency: 'USD' } }, { payment: { currency: 'USD' } }],
+      ['no default', { payment: { currency: 'GBP' } }, { payment: { currency: 'EUR' } }],
+      ['a section holding an id of the brand\'s', { marketing: { newsletter: { enabled: true, providers: { beehiiv: { publicationId: 'pub-1' } } } } }, { marketing: { newsletter: false } }],
+      ['the Apple name prefix', { certificates: { providers: { apple: { bundleIdPrefix: 'com.mini' } } } }, { certificates: { providers: { apple: { bundleIdPrefix: 'com.acme' } } } }],
+    ];
 
-    assert.ok(!paths.some((dotted) => dotted.startsWith('marketing')), 'nothing is written under an authored non-object');
+    for (const [what, brand, company] of pairs) {
+      assert.deepStrictEqual(defaultsOver({ brand: { id: 'mini', name: 'MiniCo' }, ...brand }, company), [], what);
+    }
   });
 
-  test('missingDefaults: a fully materialized config has nothing left to heal', () => {
-    const config = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
+  test('defaultsOver: a company\'s target entry is read against the brand\'s entry of that name and its shared keys', () => {
+    // The brand's entry alone says which framework `docs` runs, so which defaults it has
+    const brand = {
+      brand: { id: 'mini', name: 'MiniCo' },
+      payment: { currency: 'USD' },
+      targets: { web: { type: 'web', meta: { index: true } }, docs: { type: 'web', meta: { index: true } } },
+    };
+    const over = (company) => defaultsOver(brand, company);
 
-    assert.deepStrictEqual(missingDefaults(config), []);
+    assert.deepStrictEqual(over({ targets: { web: { meta: { index: false } } } }), [{ path: 'targets.web.meta.index', value: true, company: false }]);
+    assert.deepStrictEqual(over({ targets: { docs: { meta: { index: false } } } }), [{ path: 'targets.docs.meta.index', value: true, company: false }]);
+    assert.deepStrictEqual(over({ targets: { web: { payment: { currency: 'EUR' } } } }), [{ path: 'payment.currency', value: 'USD', company: 'EUR' }], 'the line to delete is the brand\'s shared one');
+    assert.deepStrictEqual(over({ targets: { extension: { payment: { currency: 'EUR' } } } }), [], 'an entry for a target the brand lacks reaches nobody');
   });
 
   test('the connections defaults carry a card for each packaged provider', () => {
@@ -269,29 +263,7 @@ describe('defaults', () => {
     assert.deepStrictEqual(validateConfig(config, { target: 'web' }).errors, [], 'the resolved web config validates');
   });
 
-  // ─── materialize: false — a default that resolves but is never written ───
-  test('a `materialize: false` default feeds resolution and is never written into a brand file', () => {
-    // Framework PRESENTATION, not an owner decision: the connection cards' names,
-    // logos and descriptions belong to the framework, and a copy in every brand's
-    // omega.json5 is a copy that drifts. It resolves like any other default…
-    assert.strictEqual(schemaDefaults().connections.google.name, 'Google');
-
-    // …and the heal list never names it
-    const paths = missingDefaults({ brand: { id: 'mini', name: 'MiniCo' } }).map((entry) => entry.path);
-
-    assert.ok(!paths.includes('connections'), `the block is never materialized: ${paths.join(', ')}`);
-    assert.ok(!paths.some((dotted) => dotted.startsWith('connections')), 'nor any key inside it');
-    assert.ok(paths.includes('marketing'), 'while an ordinary defaulted block still heals');
-
-    // A block that is never written needs no guiding comment either
-    assert.strictEqual(defaultComments().connections, undefined, 'and it carries no materialization comment');
-
-    const rule = SHARED_SCHEMA.find((entry) => entry.path === 'connections');
-
-    assert.strictEqual(rule.materialize, false, 'the flag lives on the rule, beside the default it governs');
-  });
-
-  test('edge.providers.cloudflare.webAnalytics.enabled resolves true and is never written into a brand file', () => {
+  test('edge.providers.cloudflare.webAnalytics.enabled resolves true for a brand that names only its zone', () => {
     const root = makeBrand('web-analytics', `{
   brand: { id: 'mini', name: 'MiniCo', url: 'https://mini.test' },
   edge: { providers: { cloudflare: { zone: 'zone-1' } } },
@@ -300,23 +272,6 @@ describe('defaults', () => {
 `);
 
     assert.strictEqual(loadConfig(root, 'web').config.edge.providers.cloudflare.webAnalytics.enabled, true);
-
-    // The heal writes every missing default through the editor; this one is not among them
-    const file = path.join(root, 'config', 'omega.json5');
-    const raw = JSON5.parse(fs.readFileSync(file, 'utf8'));
-    writeConfigValues(root, Object.fromEntries(missingDefaults(raw).map((entry) => [entry.path, entry.value])));
-
-    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /webAnalytics/);
-  });
-
-  test('a brand that authored a connections block still heals its OTHER holes', () => {
-    const paths = missingDefaults({
-      brand: { id: 'mini', name: 'MiniCo' },
-      connections: { google: { enabled: true } },
-    }).map((entry) => entry.path);
-
-    assert.ok(!paths.some((dotted) => dotted.startsWith('connections')), 'the framework never fills in the rest of a brand\'s connections');
-    assert.ok(paths.includes('marketing'), 'and the ordinary blocks are unaffected');
   });
 
   test('planMerge: a path the present config lacks is added at its highest missing point, a differing authored value is kept', () => {

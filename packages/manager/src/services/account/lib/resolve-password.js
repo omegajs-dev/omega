@@ -76,9 +76,9 @@ function createPasswordResolver({ brandRoot, domain, brand, dryRun, env = proces
         console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate ACCOUNT_PASSWORD_SEED and save it to the brand .env`);
       } else if (!seed) {
         seed = randomBytes(24).toString('base64url');
-        writeEnvValue(brandRoot, 'ACCOUNT_PASSWORD_SEED', seed);
+        const place = writeEnvValue({ brandRoot }, 'ACCOUNT_PASSWORD_SEED', seed);
         env.ACCOUNT_PASSWORD_SEED = seed;
-        console.log(`      ${chalk.green('✓')} Generated ACCOUNT_PASSWORD_SEED and saved to the brand .env`);
+        console.log(`      ${chalk.green('✓')} Generated ACCOUNT_PASSWORD_SEED and saved to ${place}`);
       }
     }
 

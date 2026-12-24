@@ -39,6 +39,8 @@ env:
   AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
   AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
   AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+  CSC_INSTALLER_KEY_PASSWORD: ${{ secrets.CSC_INSTALLER_KEY_PASSWORD }}
+  CSC_INSTALLER_LINK: ${{ secrets.CSC_INSTALLER_LINK }}
   CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
   CSC_LINK: ${{ secrets.CSC_LINK }}
   DIGICERT_API_KEY: ${{ secrets.DIGICERT_API_KEY }}
@@ -218,6 +220,8 @@ jobs:
         env:
           CSC_LINK: ''
           CSC_KEY_PASSWORD: ''
+          CSC_INSTALLER_LINK: ''
+          CSC_INSTALLER_KEY_PASSWORD: ''
           APPLE_API_KEY: ''
         working-directory: targets/desktop
         run: npm run release:local
@@ -258,6 +262,8 @@ jobs:
           # signs separately.
           CSC_LINK: ''
           CSC_KEY_PASSWORD: ''
+          CSC_INSTALLER_LINK: ''
+          CSC_INSTALLER_KEY_PASSWORD: ''
           # Same for the notarization key: base64 in this env, mac-only, and the
           # precheck should never be handed a .p8 on a leg that cannot notarize.
           APPLE_API_KEY: ''
@@ -344,8 +350,8 @@ jobs:
         shell: cmd
     # Signing credentials (the EV token's WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD and
     # SIGNTOOL_PATH, or the set `platforms.windows.signing.cloud.provider` names) arrive
-    # through the generated env block: set them in the brand .env, and `npx omega deploy`'s
-    # precheck pushes them.
+    # through the generated env block: set them in the .env of the brand or its company, and
+    # `npx omega deploy`'s precheck pushes them.
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

@@ -96,6 +96,7 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
     - **`OMEGA_TEST_SHOW=1`** surfaces windows normally to watch a run live; the predicate is read per window.
   - **App-level activation is suppressed too (macOS).** Under the same predicate (`src/utils/test-stealth.js`: testing and `OMEGA_TEST_SHOW` unset), `main.js` and the test harness flip the app to the **accessory activation policy** (`app.dock.hide()`): no activation, no dock icon, no focus steal, windows rendering the same.
   - `main.js#initialize` isolates userData per environment: a testing run gets `<userData> (Testing)`, **wiped at boot** (`OMEGA_TEST_KEEP_USERDATA=1` skips the wipe). See [boot-sequence.md](boot-sequence.md).
+    - Every app `omega test` launches has its userData in the project, `.omega/test-profile (Testing)` (`testProfile` in `src/test/runners/app-child.js`), so two projects' runs on one machine never wipe each other's.
   - **The main-layer harness exposes a CDP endpoint.** `src/test/harness/main-entry.js` appends `--remote-debugging-port=0` (loopback, OS-assigned) and publishes the port as **`process.env.OMEGA_CDP_PORT`** before the call runs, overwriting any inherited value. Pinned by `test/main/runner/harness-cdp.test.js`.
   - Other lib code branches on `omega.isTesting()` to suppress dock bounce, login-item changes and OS protocol-handler registration.
 - A consumer's own runner names the same input (`"test": "OMEGA_ENVIRONMENT=testing vitest"`), and its code gates test-only behavior on `omega.isTesting()`.

@@ -11,7 +11,7 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
+const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { shownPath } = require('@omega.js/devkit/typed-path');
@@ -165,7 +165,7 @@ function stageFunctions(options) {
   staged.push('config/omega.json5 (composed)');
 
   // ─── Composed .env: the artifact's own env ───────────────────────────────
-  //     The brand root's .env is the ONE file humans and the manager edit;
+  //     Humans and the manager edit the brand root's .env and its company's;
   //     the target's own .env is an optional per-key override.
   const composed = composeTargetEnv({ targetDir: projectDir, target: 'backend', environment: options.environment, env });
   //     The composer also resolves the runner-only keys, which the secrets
@@ -281,12 +281,17 @@ function watchAndStage(options) {
     });
   }
 
-  // Config layers: the target's own config/ and the brand's config/ + secrets
+  // Config layers: each level's own config/ folder, and the brand's secrets
   const brandRoot = findBrandRoot(projectDir);
+  // A standalone project names its company in its own config, as the loader reads it
+  const companyRoot = resolveCompanyRoot(brandRoot || projectDir, { env });
   watch(path.join(projectDir, 'config'), restage('local config'));
   if (brandRoot) {
     watch(path.join(brandRoot, 'config'), restage('brand config'));
     watch(path.join(brandRoot, SECRETS_DIR), restage('brand secrets'));
+  }
+  if (companyRoot) {
+    watch(path.join(companyRoot, 'config'), restage('company config'));
   }
 
   return {

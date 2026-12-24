@@ -239,6 +239,8 @@ describe('env-delivery', () => {
       'AZURE_CLIENT_SECRET',
       'AZURE_TENANT_ID',
       'AZURE_TRUSTED_SIGNING_ENDPOINT',
+      'CSC_INSTALLER_KEY_PASSWORD',
+      'CSC_INSTALLER_LINK',
       'CSC_KEY_PASSWORD',
       'CSC_LINK',
       'DIGICERT_API_KEY',

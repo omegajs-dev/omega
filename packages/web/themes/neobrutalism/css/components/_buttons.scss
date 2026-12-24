@@ -23,10 +23,11 @@
   // Same transition the stat cards use → identical feel.
   @include nb-press();
 
-  // Focus shows an OUTLINE ring (outside the box, never conflicts with the offset
-  // shadow). No focus box-shadow — that was the "flash of border".
+  // Focus shows an OUTLINE ring (outside the box, never conflicts with the offset shadow),
+  // on the label of a focused radio too.
   &:focus { outline: 0; }
-  &:focus-visible {
+  &:focus-visible,
+  .btn-check:focus-visible + & {
     outline: 3px solid var(--nb-border-color);
     outline-offset: 3px;
   }

@@ -3,9 +3,10 @@
  * through @omega.js/config's `levelFile`, `levelDir` or `levelTree`. A path built
  * straight on a brand's or a company's root, or holding `.omega`, asks one level
  * alone, so each one in the packages' code is on the list below with the reason.
+ * An answer is saved the same way: one manager file writes a config value and one a
+ * key, so the level is picked in one place.
  * Out of its reach: a root under another name, a path built in two steps (a folder
- * opened on the root, then a file in it), a path on a target's root, and an answer
- * saved at the wrong level.
+ * opened on the root, then a file in it), and a path on a target's root.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,13 +67,13 @@ const ONE_LEVEL = {
     'devkit/src/deploy-snapshot.js {COMPANY_RESOLVED_FILE}',
     'devkit/src/deploy-snapshot.js {entry}',
   ],
-  'a write to the one level it is for: a key omega makes, new files, a post, the art drawn for a brand': [
+  'a write to the one level it is for: an answer, new files, a post, the art drawn for a brand': [
     'manager/src/company-init.js {COMPANY_DIR}',
     'manager/src/company-init.js {relative}',
     'manager/src/devlog/lib/publish-website.js {relativePath}',
+    'manager/src/lib/answer-home.js {file}',
     'manager/src/lib/company-scaffold.js .omega/certificates/apple/certificates',
     'manager/src/lib/company-scaffold.js .omega/certificates/apple/csr',
-    'manager/src/lib/env-secret.js {ENV_FILE}',
     'manager/src/lib/scaffold.js {path}',
     'manager/src/services/assets/ensure/logo-gen.js {source}',
     'manager/src/services/assets/index.js {BRANDMARK_SOURCE}',
@@ -106,7 +107,6 @@ const ONE_LEVEL = {
   'a message naming the place': [
     'devkit/src/deploy-snapshot.js {WORKFLOWS_DIR}',
     'devkit/src/deploy.js .github/workflows',
-    'manager/src/lib/preflight.js {ENV_FILE}',
     'manager/src/services/cloud/ensure/service-account.js .omega/secrets/',
     'manager/src/services/edge/ensure/workers.js workers/{script}',
   ],
@@ -114,7 +114,7 @@ const ONE_LEVEL = {
     'manager/src/lib/gitignore.js .omega/',
     'manager/src/services/update/lib/fingerprint.js .omega',
   ],
-  'a dev session watches the brand\'s own files, and reads the company\'s at its start': [
+  'a dev session watches each level\'s own files': [
     'backend/src/cli/utils/stage-functions.js config',
     'backend/src/cli/utils/stage-functions.js {SECRETS_DIR}',
   ],
@@ -122,6 +122,15 @@ const ONE_LEVEL = {
     'devkit/src/omega-home.js .omega',
   ],
 };
+
+// What the manager saves, the calls that put it in a file, and the one file that makes them
+const WRITERS = {
+  'a config value': { calls: ['writeConfigValues', 'writeConfigFileValues', 'applyConfigEdits'], home: 'manager/src/lib/config-write.js' },
+  'a key': { calls: ['setEnvLines'], home: 'manager/src/lib/env-secret.js' },
+};
+
+// `omega migrate` renames a key in the file it already sits in: no answer, so no level to pick
+const MIGRATE = 'manager/src/migrate/';
 
 const nameOf = (node) => (node.type === 'MemberExpression' ? nameOf(node.property) : node.name || node.type);
 
@@ -193,6 +202,20 @@ function rootPaths(source) {
   return found.map(({ line, path: built }) => ({ line, path: built }));
 }
 
+/**
+ * Each line where one source calls a function of one of these names.
+ * @param {string} source
+ * @param {string[]} names
+ * @returns {number[]}
+ */
+function callLines(source, names) {
+  const lines = [];
+  visit(parse(source), (node) => {
+    if (node.type === 'CallExpression' && names.includes(nameOf(node.callee))) lines.push(node.loc.start.line);
+  });
+  return lines;
+}
+
 describe('brand-paths', () => {
   test('every path built on a brand\'s or a company\'s root is on the list of what one level alone holds, and each on the list is still built', () => {
     const files = productionFiles().filter((file) => file !== LOOKUP);
@@ -209,6 +232,19 @@ describe('brand-paths', () => {
 
     const gone = listed.filter((entry) => !built.some((one) => one.entry === entry));
     assert.deepStrictEqual(gone, [], `no file builds these any more, so take each off the list:\n${gone.join('\n')}`);
+  });
+
+  test('one manager file writes a config value and one writes a key, so no service picks the level of an answer', () => {
+    const files = productionFiles()
+      .map((file) => path.relative(PACKAGES_DIR, file))
+      .filter((name) => name.startsWith('manager/src/') && !name.startsWith(MIGRATE));
+
+    for (const [what, { calls, home }] of Object.entries(WRITERS)) {
+      const made = files.flatMap((name) => callLines(fs.readFileSync(path.join(PACKAGES_DIR, name), 'utf8'), calls).map((line) => ({ name, line })));
+      const others = made.filter(({ name }) => name !== home).map(({ name, line }) => `${name}:${line}`);
+      assert.deepStrictEqual(others, [], `${home} alone writes ${what}: hand it the answer`);
+      assert.ok(made.length > 0, `${home} writes ${what} no more, so this case proves nothing`);
+    }
   });
 
   test('a file or a login read straight from a root is found with its line, and one the lookup is asked for is not', () => {

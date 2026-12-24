@@ -11,14 +11,24 @@ Signing material is READ IN PLACE from the signing tree, never copied into a tar
 <company root>/company/.omega/certificates/apple/    # the rest, when the brand names a company
 ```
 
-The `omega manage --service certificates` walk produces that tree, and every desktop boot (the CLI and gulp alike) derives the paths into it once, through `@omega.js/devkit/signing-env`:
+The `omega manage --service certificates` walk produces that tree, and every desktop boot (the CLI and gulp alike) finds the files once, through `@omega.js/devkit/signing-env`:
 
 | Env var | Derived from |
 |---|---|
 | `CSC_LINK` | `certificates/DEVELOPER_ID_APPLICATION_G2.p12` in the tree, when `CSC_KEY_PASSWORD` opens it |
 | `APPLE_API_KEY` | `AuthKey_<APPLE_API_KEY_ID>.p8` in the tree |
 
-So the build, `omega validate-certs` and the deploy precheck's secret publish all read one answer. An EXPLICIT `CSC_LINK` or `APPLE_API_KEY` in the env always wins, and with neither set nor derivable, electron-builder falls back to macOS Keychain identity discovery.
+So the build, `omega validate-certs` and the deploy precheck's secret publish all read one answer. With neither set nor derivable, electron-builder falls back to macOS Keychain identity discovery.
+
+A file with another name is named by its path, in the `.env` of the brand or of its company. That line wins over the table above:
+
+```
+CSC_LINK=".omega/certificates/apple/other.p12"
+```
+
+- `CSC_LINK`, `APPLE_API_KEY` and `CSC_INSTALLER_LINK` (the certificate of a `.pkg` installer) each take one.
+- A relative path is this target's own file, else the brand's, else its company's. A full path is read as it is, and one that climbs out with `../` is refused.
+- Keep the file under `.omega/`, which git ignores in a brand and in a company alike.
 
 There is no provisioning profile: Developer ID is DIRECT distribution, signed and notarized, and needs none.
 
@@ -28,7 +38,7 @@ The generated `.github/workflows/build.yml` decodes the pushed base64 secrets ba
 
 ## The rest of the signing set
 
-These are values, not files, and live in the brand `.env` (never here):
+These are values, not files, and live in the `.env` of the brand or of its company (never here):
 
 - `CSC_KEY_PASSWORD`: the password for the `.p12`
 - `APPLE_API_KEY_ID`: 10-char Key ID (it also names the `.p8` file in the tree)

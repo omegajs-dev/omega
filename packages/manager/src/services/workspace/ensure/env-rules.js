@@ -23,7 +23,7 @@ const TARGETLESS = new Set(ENV_SCHEMA.filter((entry) => entry.name && entry.targ
 
 /**
  * The env a target's rules are judged against. A desktop target's CSC_LINK and
- * APPLE_API_KEY are DERIVED from the signing tree, never pasted, so they are
+ * APPLE_API_KEY come from the signing tree when nobody typed them, so they are
  * derived here too, or this op would call missing a key the repo service
  * publishes. Over a COPY: every later service reads the run's env.
  *
@@ -38,7 +38,17 @@ function envFor(type, targetDir, { env }) {
   }
 
   const values = { ...env };
-  deriveSigningEnv({ env, values, targetDir });
+
+  try {
+    const { problems } = deriveSigningEnv({ env, values, targetDir });
+    for (const { key, reason } of problems) {
+      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(key)} cannot be used: ${reason}`);
+    }
+  } catch (error) {
+    // A typed path that climbs out of its level is said here, and the walk goes on
+    if (error.code !== 'LEVEL_PATH') throw error;
+    console.log(`      ${chalk.yellow('⚠')} ${error.message}`);
+  }
 
   return values;
 }

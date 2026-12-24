@@ -17,10 +17,10 @@ const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('@omega.
 const build = require('../build.js');
 const logger = build.logger('sign-windows');
 
-// The box's own signing configuration (`<runner home>\.env`) is read into process.env
-// before anything below looks at it, so a manual sign, `--smoke` and the e2e suite work
-// from any directory; a CI-delivered value wins over the file (utils/runner-env.js). A
-// handed `env` is filled by ensureRunnerConfig below.
+// The box's own settings (`<runner home>\.env`: where signtool is, the timestamp server) are
+// read into process.env before anything below looks at them, so a sign works from any
+// directory; a CI-delivered value wins over the file (utils/runner-env.js). A handed `env`
+// is filled by ensureRunnerConfig below. The certificate and its PIN are never in that file.
 const runnerEnv = require('../utils/runner-env.js');
 runnerEnv.loadRunnerEnv();
 const attachLogFile = require('../utils/attach-log-file.js');
@@ -30,6 +30,11 @@ const { assertConsoleUnlocked } = require('../lib/sign-helpers/console-lock.js')
 const { execWithLimit } = require('../lib/sign-helpers/exec-with-limit.js');
 const { writeUpdateInfo } = require('../lib/sign-helpers/update-info.js');
 const signEvents = require('../lib/sign-helpers/sign-events.js');
+
+// The certificate and its PIN come from the environment alone: the line a sign opens with,
+// and the sentence each refusal over one of the two ends on.
+const READING_KEYS = 'Reading WIN_EV_TOKEN_PATH and WIN_CSC_KEY_PASSWORD from the shell environment.';
+const KEYS_SOURCE = 'sign-windows reads WIN_EV_TOKEN_PATH and WIN_CSC_KEY_PASSWORD from the shell environment: the windows-sign job delivers them from the brand\'s or its company\'s .env, and for a run by hand, set both in the shell first.';
 
 module.exports = async function (options) {
   options = options || {};
@@ -87,6 +92,7 @@ async function runSignCommand(options) {
   // and password cache are all working — no @omega.js/desktop build required.
   if (options.smoke) {
     await runnerEnv.ensureRunnerConfig({ env, logger, scopes: ['signing'], command: 'sign-windows' });
+    logger.log(READING_KEYS);
     return smokeTest({ env });
   }
 
@@ -116,11 +122,11 @@ async function runSignCommand(options) {
     }
   }
 
-  // Signing HERE needs the box's cert, PIN and signtool: ask for what is missing
-  // in a terminal, refuse without one. The cloud strategy has no such needs.
-  // After the input checks on purpose: a mistyped --target fails before anyone
-  // is asked for a PIN.
-  if (strategy === 'self-hosted' || strategy === 'local') {
+  // Signing or verifying HERE needs the box's signtool: its path is asked for in a
+  // terminal, and refused without one. The cloud strategy has no such needs. After
+  // the input checks on purpose: a mistyped --target fails before anyone is asked.
+  const signsHere = strategy === 'self-hosted' || strategy === 'local';
+  if (signsHere) {
     await runnerEnv.ensureRunnerConfig({ env, logger, scopes: ['signing'], command: 'sign-windows' });
   }
 
@@ -131,11 +137,12 @@ async function runSignCommand(options) {
 
   jetpack.dir(outDir);
 
+  if (signsHere) logger.log(READING_KEYS);
   logger.log(`Signing ${targets.length} artifact(s): strategy=${strategy}, in=${shownFile(inDir, { env })}, out=${shownFile(outDir, { env })}`);
 
-  if (strategy === 'self-hosted' || strategy === 'local') {
+  if (signsHere) {
     if (strategy === 'local') {
-      logger.warn('strategy=local — this command will run signtool against whatever cert config the local box has. Make sure your EV token is plugged in.');
+      logger.warn('strategy=local: this command signs with signtool on this machine. Make sure your EV token is plugged in.');
     }
     await signWithSigntool(targets, inDir, outDir, { env });
     return;
@@ -187,7 +194,7 @@ function isThumbprint(value) {
 function resolveSigntoolEnv({ env = process.env } = {}) {
   const tokenRef = env.WIN_EV_TOKEN_PATH;
   if (!tokenRef) {
-    throw new Error('WIN_EV_TOKEN_PATH not set — cannot sign. Set it to the EV cert SHA1 thumbprint (SafeNet/eToken) or a .pfx path.');
+    throw new Error(`WIN_EV_TOKEN_PATH is not set. ${KEYS_SOURCE}`);
   }
 
   const password      = env.WIN_CSC_KEY_PASSWORD;
@@ -196,7 +203,7 @@ function resolveSigntoolEnv({ env = process.env } = {}) {
   // Thumbprint mode (SafeNet/eToken): signtool finds cert in user store, SafeNet handles auth.
   // File mode (.pfx): /f + /p, password handed to signtool directly.
   if (!useThumbprint && !password) {
-    throw new Error('WIN_CSC_KEY_PASSWORD not set — required when WIN_EV_TOKEN_PATH is a .pfx path.');
+    throw new Error(`WIN_CSC_KEY_PASSWORD is not set, and a .pfx needs it. ${KEYS_SOURCE}`);
   }
 
   return {

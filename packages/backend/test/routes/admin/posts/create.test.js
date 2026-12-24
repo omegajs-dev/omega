@@ -1,23 +1,17 @@
 /**
  * Test: POST /admin/post
- * Tests the admin create post endpoint
- * Creates blog posts via GitHub with image extraction and @post/ body rewriting
- * Requires admin/blogger role, GitHub API key, and a resolvable source repo (repo.owner + brand.id -> <brand.id>-omega)
+ * What the endpoint refuses, over the run's own backend, and on the extended lane one post
+ * created on the real GitHub, in the live repo alone (_live-repo.js).
  */
-const { Octokit } = require('@octokit/rest');
 const sharp = require('sharp');
-
-const { IMAGE_MAX_DIMENSION } = require('../../../../dist/omega/routes/admin/post/images.js');
 const assert = require('node:assert/strict');
-const { describe, test, after, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
-const { removeLivePost } = require('../../../lib/_live-post.js');
+const { describe, test, emulator, assertError, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { ONE_WEBSITE, createAgainst } = require('../../../lib/_cms-target-harness.js');
+const { LIVE_BRANCHES, seedLiveRepo } = require('../../../lib/_live-repo.js');
 
-describe('Admin create post on GitHub', () => {
-  const state = {};
-  const step = steps();
-
-  // --- Validation tests (no GitHub needed) ---
-  test('missing-title-rejected', step(async () => {
+// Refused before anything reaches GitHub, so these run in every mode
+describe('Admin create post: what it refuses', () => {
+  test('missing-title-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/post', {
       url: 'test-post',
@@ -27,9 +21,9 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 400, 'Missing title should return 400');
-  }));
+  });
 
-  test('missing-url-rejected', step(async () => {
+  test('missing-url-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/post', {
       title: 'Test Post',
@@ -39,9 +33,9 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 400, 'Missing URL should return 400');
-  }));
+  });
 
-  test('missing-description-rejected', step(async () => {
+  test('missing-description-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/post', {
       title: 'Test Post',
@@ -51,9 +45,9 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 400, 'Missing description should return 400');
-  }));
+  });
 
-  test('missing-header-image-rejected', step(async () => {
+  test('missing-header-image-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/post', {
       title: 'Test Post',
@@ -63,9 +57,9 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 400, 'Missing headerImageURL should return 400');
-  }));
+  });
 
-  test('missing-body-rejected', step(async () => {
+  test('missing-body-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/post', {
       title: 'Test Post',
@@ -75,121 +69,9 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 400, 'Missing body should return 400');
-  }));
+  });
 
-  // --- Integration: create post with inline image, verify @post/ rewriting ---
-  test('create-post-rewrites-body-images', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set' : false }, step(async () => {
-    const { config } = await emulator();
-    const http = (await emulator()).http.as('admin');
-    if (!process.env.GH_TOKEN) {
-      assert.fail('GH_TOKEN env var not set');
-      return;
-    }
-
-    const { sourceRepo, targetsOfType, targetPath } = require('../../../lib/_shared-config.js');
-    const source = sourceRepo(config);
-    if (!source) {
-      assert.fail('source repo not resolvable (set repo.owner + brand.id)');
-      return;
-    }
-
-    const [website] = targetsOfType(config, 'web');
-    assert.ok(website, 'the brand declares a web target');
-
-    // Parse owner/repo for cleanup later
-    const repoMatch = [null, source.owner, source.name];
-
-    state.owner = repoMatch[1];
-    state.repo = repoMatch[2];
-
-    // Use a real public .jpg for the inline image
-    const inlineImageURL = 'https://picsum.photos/id/10/200/200.jpg';
-    // Oversized header image (its 5000px long edge is over IMAGE_MAX_DIMENSION) to
-    // verify the resize step runs end-to-end and the committed file is clamped.
-    const headerImageURL = 'https://picsum.photos/id/1/5000/3000.jpg';
-
-    // deploy: false, since the test post must never build onto the live site
-    const response = await http.post('omega/admin/post', {
-      title: '@omega.js/backend Test Create Post',
-      url: 'backend-test-create-post',
-      description: 'Test post created by @omega.js/backend test suite to verify @post/ body rewriting.',
-      headerImageURL: headerImageURL,
-      body: `# @omega.js/backend Test Create Post\n\nSome intro text.\n\n![Test inline image](${inlineImageURL})\n\nMore text after the image.`,
-      postPath: 'guest',
-      target: website.name,
-      deploy: false,
-    });
-
-    assertSuccess(response, 'Create post should succeed');
-    assert.notStrictEqual(response.data.id, undefined, 'Response should have post id');
-    assert.notStrictEqual(response.data.path, undefined, 'Response should have post file path');
-
-    // Store for the checks below and the cleanup. The images land under the website's own folder, beside its posts
-    state.postPath = response.data.path;
-    state.imageDir = `${targetPath(config, website.name)}/src/assets/images/blog/post-${response.data.id}`;
-  }));
-
-  test('verify-body-has-at-post-prefix', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set' : false }, step(async () => {
-    if (!state.postPath) {
-      return; // Previous test didn't run
-    }
-
-    const octokit = new Octokit({ auth: process.env.GH_TOKEN });
-
-    // Fetch the committed post from GitHub
-    const { data: fileData } = await octokit.rest.repos.getContent({
-      owner: state.owner,
-      repo: state.repo,
-      path: state.postPath,
-    });
-
-    const content = Buffer.from(fileData.content, 'base64').toString();
-    state.currentSha = fileData.sha;
-
-    // The body should contain @post/ prefix instead of the original external URL
-    assert.ok(content.includes('@post/'), 'Post body should contain @post/ prefix for downloaded images');
-
-    assert.ok(!content.includes('picsum.photos/id/10'), 'Post body should NOT contain the original external inline image URL');
-  }));
-
-  test('verify-oversized-header-image-was-resized', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set' : false }, step(async () => {
-    if (!state.imageDir) {
-      return; // Previous test didn't run
-    }
-
-    const octokit = new Octokit({ auth: process.env.GH_TOKEN });
-
-    // List committed images and pick the header (matches the slugified URL "backend-test-create-post")
-    const { data: dirData } = await octokit.rest.repos.getContent({
-      owner: state.owner,
-      repo: state.repo,
-      path: state.imageDir,
-    });
-
-    const headerFile = dirData.find((f) => f.name === 'backend-test-create-post.jpg');
-    assert.ok(headerFile, 'Header image should be committed at expected slug');
-
-    // Fetch the raw bytes and read dimensions
-    const { data: blob } = await octokit.rest.git.getBlob({
-      owner: state.owner,
-      repo: state.repo,
-      file_sha: headerFile.sha,
-    });
-
-    const buffer = Buffer.from(blob.content, 'base64');
-    const meta = await sharp(buffer).metadata();
-
-    // The source we requested was 5000x3000.
-    // After resize, the long edge should be clamped to IMAGE_MAX_DIMENSION.
-    const longEdge = Math.max(meta.width, meta.height);
-    assert.ok(longEdge <= IMAGE_MAX_DIMENSION, `Committed header image long edge (${meta.width}x${meta.height}) should be <= IMAGE_MAX_DIMENSION (${IMAGE_MAX_DIMENSION})`);
-
-    // And the resize should actually have happened (source was 5000x3000 → expect width=IMAGE_MAX_DIMENSION)
-    assert.strictEqual(meta.width, IMAGE_MAX_DIMENSION, 'Resized width should equal IMAGE_MAX_DIMENSION');
-  }));
-
-  // --- Auth rejection tests ---
-  test('unauthenticated-rejected', step(async () => {
+  test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
     const response = await http.post('omega/admin/post', {
       title: 'Test Post',
@@ -200,9 +82,9 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 401, 'Create post should fail without authentication');
-  }));
+  });
 
-  test('non-admin-rejected', step(async () => {
+  test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
     const response = await http.post('omega/admin/post', {
       title: 'Test Post',
@@ -213,14 +95,38 @@ describe('Admin create post on GitHub', () => {
     });
 
     assertError(response, 403, 'Create post should fail for non-admin user');
-  }));
+  });
+});
 
-  // Cleanup - delete the test post and its images, and cancel workflows. A hook, since a step after a failed one never runs
-  after(async () => {
-    if (!process.env.GH_TOKEN || !state.postPath) {
-      return;
+describe('Admin create post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set' : false }, () => {
+  const POST = 'targets/web/src/_posts/2026/guest/2026-01-14-a-post.md';
+  const IMAGES = 'targets/web/src/assets/images/blog/post-1234';
+  const INLINE_IMAGE = 'https://picsum.photos/id/10/200/200.jpg';
+
+  test('the post and both its pictures are on both branches, the 5000 pixel one made 2048 wide', async (t) => {
+    const { brand, github, read } = await seedLiveRepo();
+    const { sent } = await createAgainst(ONE_WEBSITE, {
+      headerImageURL: 'https://picsum.photos/id/1/5000/3000.jpg',
+      body: `Some intro text.\n\n![Test inline image](${INLINE_IMAGE})\n\nMore text after the image.`,
+      // The live repo has no workflow to dispatch
+      deploy: false,
+    }, { brand, github });
+
+    assert.strictEqual(sent.code, 200, `the create should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+
+    for (const branch of LIVE_BRANCHES) {
+      // GitHub may answer a read right after the commit from before it
+      const [post, header] = await t.waitFor(async () => {
+        const files = await Promise.all([POST, `${IMAGES}/a-post.jpg`, `${IMAGES}/test-inline-image.jpg`].map((file) => read(file, branch)));
+        assert.deepStrictEqual(files.map((file) => file !== null), [true, true, true], `the post and its two pictures are on ${branch || 'the default branch'}`);
+
+        return files;
+      }, { timeout: SPAWN_TIMEOUT, interval: 1000 });
+      const text = post.toString();
+
+      assert.ok(text.includes('](@post/test-inline-image.jpg)'), `the text names the post's own copy, got ${text}`);
+      assert.ok(!text.includes(INLINE_IMAGE), 'and the outside address no longer');
+      assert.strictEqual((await sharp(header).metadata()).width, 2048);
     }
-
-    await removeLivePost({ owner: state.owner, repo: state.repo, paths: [state.postPath, state.imageDir] });
   });
 });

@@ -43,19 +43,19 @@ mark {
 }
 
 // Links: bold, underlined, no fade — they look clickable and stay readable in both
-// modes. Hover shifts to the interactive accent (blue), matching every other hover
-// in the theme. Buttons/nav/dropdown/footer links opt out of this generic rule via
-// their own higher-specificity hover, so this only catches plain in-content links.
+// modes. Hover takes the accent's hover shade. Buttons/nav/dropdown/footer links opt
+// out of this generic rule via their own higher-specificity hover, so this only
+// catches plain in-content links.
 a {
   font-weight: 600;
   text-underline-offset: 0.15em;
   text-decoration-thickness: 2px;
 
-  &:hover { color: var(--nb-accent-interactive); }
+  &:hover { color: var(--omega-accent-hover); }
 }
 
 // Buttons are <a> too, but set their text via --bs-btn-color. A direct `color` on
-// `a:hover` would beat that var and turn button labels blue — exclude them so the
+// `a:hover` would beat that var and turn button labels the accent, so exclude them: the
 // button keeps its own (frozen) text color. Nav/dropdown/footer links already win
 // on specificity with their explicit white hover, so they need no guard here.
 a.btn:hover { color: var(--bs-btn-color); }

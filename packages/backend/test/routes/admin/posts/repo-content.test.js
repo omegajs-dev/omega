@@ -1,103 +1,94 @@
 /**
  * Test: POST /admin/repo/content
- * Tests the admin write repo content endpoint
- * Writes arbitrary content to a GitHub repository
- * Requires admin/blogger role, GitHub API key, and a resolvable source repo (repo.owner + brand.id -> <brand.id>-omega)
- *
- * IMPORTANT: The GitHub cases require GH_TOKEN and a resolvable github repo to be configured.
- * If GitHub is not configured, they will fail.
- *
- * They are one group because we need to clean up created files and cancel workflows after tests.
+ * What the endpoint refuses, over the run's own backend, and on the extended lane its writes
+ * on the real GitHub, in the live repo alone (_live-repo.js).
  */
+const { Octokit } = require('@octokit/rest');
 const assert = require('node:assert/strict');
-const { describe, test, after, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
-const { removeLivePost } = require('../../../lib/_live-post.js');
+const { describe, test, emulator, assertError, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { ONE_WEBSITE, cmsOmega, writeAgainst } = require('../../../lib/_cms-target-harness.js');
+const { LIVE_BRANCHES, seedLiveRepo } = require('../../../lib/_live-repo.js');
 
-// Test file paths that will be created and need cleanup
-const CONTENT_FILE = '_test/backend-write-test.txt';
-const TYPE_FILE = '_test/type-test.txt';
+/**
+ * Write each file through the content route, then wait until both branches hold it.
+ * @param {object} t - The case
+ * @param {object} live - What seedLiveRepo() answered
+ * @param {Object<string, string>} files - `{ path: text }`, each path from the website's folder
+ */
+async function writeToBoth(t, { brand, github, read }, files) {
+  const omega = await cmsOmega(ONE_WEBSITE, brand);
+
+  for (const [path, content] of Object.entries(files)) {
+    const { sent } = await writeAgainst(omega, { path, content }, { github });
+
+    assert.strictEqual(sent.code, 200, `the write should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+  }
+
+  for (const branch of LIVE_BRANCHES) {
+    for (const [path, content] of Object.entries(files)) {
+      await t.waitFor(async () => assert.strictEqual(String(await read(`targets/web/${path}`, branch)), content, `${path} on ${branch || 'the default branch'}`), { timeout: SPAWN_TIMEOUT, interval: 1000 });
+    }
+  }
+}
 
 describe('Admin write content to GitHub repo', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set (skipping GitHub write tests)' : false }, () => {
-  const state = {};
-  const step = steps();
+  test('a file an earlier run left on both branches is gone once the repo is seeded', async (t) => {
+    await writeToBoth(t, await seedLiveRepo(), { '_test/left-behind.txt': 'What a cut-off run left.' });
 
-  // Test 1: Missing path returns 400 error
-  test('missing-path-rejected', step(async () => {
+    const { brand, repo } = await seedLiveRepo({ 'targets/web/_test/own.txt': 'The case\'s own file.' });
+    const octokit = new Octokit({ auth: process.env.GH_TOKEN });
+
+    for (const branch of LIVE_BRANCHES) {
+      await t.waitFor(async () => {
+        const { data } = await octokit.rest.git.getTree({ owner: brand.owner, repo, tree_sha: branch || 'HEAD', recursive: '1' });
+
+        assert.deepStrictEqual(data.tree.filter(({ type }) => type === 'blob').map((file) => file.path), ['README.md', 'targets/web/_test/own.txt'], `on ${branch || 'the default branch'}`);
+      }, { timeout: SPAWN_TIMEOUT, interval: 1000 });
+    }
+  });
+
+  test('a third branch an earlier run left is gone once the repo is seeded', async (t) => {
+    const { brand, repo } = await seedLiveRepo();
+    const octokit = new Octokit({ auth: process.env.GH_TOKEN });
+    const at = { owner: brand.owner, repo };
+    const branches = async () => (await octokit.rest.repos.listBranches(at)).data.map(({ name }) => name).sort();
+    const { default_branch: main } = (await octokit.rest.repos.get(at)).data;
+    const two = LIVE_BRANCHES.map((branch) => branch || main).sort();
+    const { data: head } = await octokit.rest.repos.getBranch({ ...at, branch: main });
+
+    await octokit.rest.git.createRef({ ...at, ref: 'refs/heads/left-behind', sha: head.commit.sha });
+    await t.waitFor(async () => assert.deepStrictEqual(await branches(), [...two, 'left-behind'].sort()), { timeout: SPAWN_TIMEOUT, interval: 1000 });
+
+    await seedLiveRepo();
+
+    await t.waitFor(async () => assert.deepStrictEqual(await branches(), two), { timeout: SPAWN_TIMEOUT, interval: 1000 });
+  });
+
+  test('two files written one after the other are both on both branches', async (t) => {
+    await writeToBoth(t, await seedLiveRepo(), { '_test/first.txt': 'The first file.', '_test/second.txt': 'The second file.' });
+  });
+});
+
+// Refused before anything reaches GitHub, so these run in every mode
+describe('Admin write repo content: what it refuses', () => {
+  test('missing-path-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/repo/content', {
       content: 'Test content',
     });
 
     assertError(response, 400, 'Missing path should return 400');
-  }));
+  });
 
-  // Test 2: Missing content returns 400 error
-  test('missing-content-rejected', step(async () => {
+  test('missing-content-rejected', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/repo/content', {
       path: '_test/backend-test-file.txt',
     });
 
     assertError(response, 400, 'Missing content should return 400');
-  }));
-
-  // Test 3: Admin can write content
-  test('admin-can-write-content', step(async () => {
-    // The cleanup needs the token here, whatever the backend holds
-    assert.ok(process.env.GH_TOKEN, 'GH_TOKEN env var not set');
-    const { config } = await emulator();
-    const http = (await emulator()).http.as('admin');
-    const { sourceRepo, targetsOfType, targetPath } = require('../../../lib/_shared-config.js');
-    const source = sourceRepo(config);
-    assert.ok(source, 'source repo not resolvable (set repo.owner + brand.id)');
-    const [website] = targetsOfType(config, 'web');
-    assert.ok(website, 'the brand declares a web target');
-
-    // Stored before the first write, so a write that half landed is cleaned too. A path is
-    // site-relative to the route, which writes it under the website's own folder
-    state.target = website.name;
-    state.owner = source.owner;
-    state.repo = source.name;
-    state.paths = [CONTENT_FILE, TYPE_FILE].map((file) => `${targetPath(config, website.name)}/${file}`);
-
-    const uniqueContent = `@omega.js/backend Test - ${new Date().toISOString()}`;
-    const response = await http.post('omega/admin/repo/content', {
-      path: CONTENT_FILE,
-      content: uniqueContent,
-      target: state.target,
-    });
-
-    assertSuccess(response, 'Admin should be able to write content');
-    assert.notStrictEqual(response.data.path, undefined, 'Response should contain path');
-    assert.strictEqual(response.data.path, CONTENT_FILE, 'Path should match');
-  }));
-
-  // Test 4: Content type defaults to text
-  test('content-type-default', step(async () => {
-    const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/repo/content', {
-      path: TYPE_FILE,
-      content: 'Test content with default type',
-      target: state.target,
-    });
-
-    assertSuccess(response, 'Write with default type should succeed');
-    assert.notStrictEqual(response.data.type, undefined, 'Response should contain type');
-    assert.strictEqual(response.data.type, 'text', 'Default type should be text');
-  }));
-
-  // Cleanup - delete the test files and cancel workflows. A hook, since a step after a failed one never runs
-  after(async () => {
-    if (!process.env.GH_TOKEN || !state.paths) {
-      return;
-    }
-
-    await removeLivePost({ owner: state.owner, repo: state.repo, paths: state.paths });
   });
-});
 
-// Refused before anything reaches GitHub, so these run in every mode
-describe('Admin write repo content: who may call it', () => {
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
     const response = await http.post('omega/admin/repo/content', {

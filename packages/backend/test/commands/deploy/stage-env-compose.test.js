@@ -1,13 +1,14 @@
 /**
  * Test: `dist/.env` is COMPOSED from the env cascade on every stage.
  *
- * The brand root's .env is the one file humans and the manager edit; the
+ * Humans and the manager edit the brand root's .env and its company's; the
  * target's own .env is an optional per-key override. A key added to the root
  * .env reaches the deployed artifact with no `manage` run in between.
  *
  * Also pinned here: the watcher's env inputs (the brand-root and company .env
- * paths). The watch itself is fs.watch on real directories: this asserts the
- * PATH RESOLUTION it wires up, which is the part that can silently be wrong.
+ * paths) and the company's config folder. The watch itself is fs.watch on real
+ * directories: this asserts the PATH RESOLUTION it wires up, which is the part
+ * that can silently be wrong.
  */
 const fs = require('fs');
 const path = require('path');
@@ -22,10 +23,10 @@ const { describe, test, mkTmp, waitTimedOut, SPAWN_TIMEOUT } = require('@omega.j
 
 /**
  * A backend target inside a brand monorepo whose brand names a COMPANY:
- * the parent brand's company/ tree holds the shared .env, and the machine
- * registry (the suite's scratch home) says where the parent is.
+ * the parent brand's company/ tree holds the shared .env and config, and the
+ * machine registry (the suite's scratch home) says where the parent is.
  */
-function seedBrand({ companyEnv, brandEnv, brandEnvOverlays, brandConfig, brandConfigOverlays, targetEnv }) {
+function seedBrand({ companyEnv, companyConfig, brandEnv, brandEnvOverlays, brandConfig, brandConfigOverlays, targetEnv }) {
   const root = fs.realpathSync(mkTmp('omega-stage-env-'));
   const parentRoot = path.join(root, 'parent');
   const companyRoot = path.join(parentRoot, 'company');
@@ -37,6 +38,7 @@ function seedBrand({ companyEnv, brandEnv, brandEnvOverlays, brandConfig, brandC
     company: { id: 'self' },
   }));
   jetpack.write(path.join(companyRoot, '.env'), companyEnv || '');
+  if (companyConfig !== undefined) jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), companyConfig);
   jetpack.write(path.join(process.env.OMEGA_HOME, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
     brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
@@ -70,6 +72,11 @@ function stagedEnv(targetDir, options) {
 /** One key out of the dist/.env sitting on disk right now (no re-stage). */
 function stagedValue(targetDir, key) {
   return require('dotenv').parse(jetpack.read(path.join(targetDir, 'dist', '.env')) || '')[key];
+}
+
+/** The composed config sitting on disk right now (no re-stage). */
+function stagedConfig(targetDir) {
+  return JSON5.parse(jetpack.read(path.join(targetDir, 'dist', 'config', 'omega.json5')));
 }
 
 // How often an unarmed watch's input is touched again.
@@ -236,16 +243,16 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
       },
     });
 
-    const stagedConfig = (environment) => {
+    const stagedFor = (environment) => {
       stageFunctions({ projectDir: targetDir, environment });
-      return JSON5.parse(jetpack.read(path.join(targetDir, 'dist', 'config', 'omega.json5')));
+      return stagedConfig(targetDir);
     };
 
     try {
-      const upload = stagedConfig('production');
+      const upload = stagedFor('production');
       assert.strictEqual(upload.payment.providers.stripe.publishableKey, 'pk_live_base', 'the deploy upload carries the base value, never the development override');
 
-      const local = stagedConfig('development');
+      const local = stagedFor('development');
       assert.strictEqual(local.payment.providers.stripe.publishableKey, 'pk_test_dev', 'a local stage carries the development overlay, the same word its .env used');
     } finally {
       jetpack.remove(root);
@@ -376,6 +383,39 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
       watcher.close();
       jetpack.remove(root);
     }
+  });
+
+  test('a-company-config-edit-re-stages-and-says-so', async (t) => {
+    const companyConfig = '{ payment: { currency: "EUR" } }\n';
+    const { companyRoot, targetDir } = seedBrand({ companyConfig });
+    const companyFile = path.join(companyRoot, 'config', 'omega.json5');
+
+    stageFunctions({ projectDir: targetDir, environment: 'development' });
+    assert.strictEqual(stagedConfig(targetDir).payment.currency, 'EUR', 'the first stage reads the company');
+
+    const lines = [];
+    const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20, log: (line) => lines.push(line) });
+    t.after(() => watcher.close());
+
+    await waitUntilArmed(t, lines, companyFile, companyConfig, { reason: 'company config' });
+    jetpack.write(companyFile, '{ payment: { currency: "GBP" } }\n');
+    await t.waitFor(() => assert.strictEqual(stagedConfig(targetDir).payment.currency, 'GBP'), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('a-brand-with-no-company-watches-none', async (t) => {
+    const brandEnv = 'GH_TOKEN="brand-gh"\n';
+    // The company is on this machine; the brand names none
+    const { companyRoot, brandRoot, targetDir } = seedBrand({ companyConfig: '{ payment: { currency: "EUR" } }\n', brandEnv, brandConfig: { company: undefined } });
+
+    const lines = [];
+    const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20, log: (line) => lines.push(line) });
+    t.after(() => watcher.close());
+
+    await waitUntilArmed(t, lines, path.join(brandRoot, '.env'), brandEnv, { reason: 'brand .env' });
+    jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), '{ payment: { currency: "GBP" } }\n');
+    // The re-stage of a later brand edit is in, so one the company's edit caused would be too
+    await waitUntilArmed(t, lines, path.join(brandRoot, '.env'), brandEnv, { reason: 'brand .env' });
+    assert.deepStrictEqual(lines.filter((line) => line.startsWith('Re-staged dist/ (company')), []);
   });
 
   // An empty target fails every re-stage, so the watcher logs only

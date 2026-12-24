@@ -20,7 +20,7 @@ const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 // `database.rules.json`'s marker block. Bump it ONLY when the generated rules'
 // meaning changes, never with the package version, which would rewrite every
 // consumer's rules files at each release.
-const RULES_VERSION = '3.0.0';
+const RULES_VERSION = '4.0.0';
 
 // The brand's authored source, at the target root — the file the brand edits.
 const BRAND_RULES_FILE = 'firestore.rules';

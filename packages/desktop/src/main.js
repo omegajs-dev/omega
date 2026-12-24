@@ -275,16 +275,16 @@ class Omega {
     }
 
     // 1b. Isolate the userData path per environment, so a dev or test run never touches
-    //     installed-app data. MUST run before storage.initialize(): electron-store reads
-    //     the path at construction. The testing one is wiped at BOOT, so a run's state
-    //     stays on disk until the next (OMEGA_TEST_KEEP_USERDATA=1 skips the wipe).
+    //     installed-app data. MUST run before storage.initialize(), which reads the path. The
+    //     testing one is wiped at BOOT (OMEGA_TEST_KEEP_USERDATA=1 keeps it), with retries:
+    //     the app of the run before may still write there while it closes.
     this._bootGuard.step('user-data');
     if (this.isTesting()) {
       const before = app.getPath('userData');
       const after  = `${before} (Testing)`;
       const keep   = process.env.OMEGA_TEST_KEEP_USERDATA === '1';
       if (!keep) {
-        require('fs').rmSync(after, { recursive: true, force: true });
+        require('fs').rmSync(after, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
       }
       app.setPath('userData', after);
       this.logger.log(`userData path: ${before} -> ${after} (testing mode, ${keep ? 'kept' : 'wiped at boot'})`);

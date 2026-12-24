@@ -23,6 +23,7 @@ const {
   loadConfig, targetEntries, TARGETS, ENV_SCHEMA, generatedEnvKeys, serializeEnv, FORMATS, formatKeys, missingEnvKeys,
 } = require('@omega.js/config');
 const { missingRequiredSecrets } = require('@omega.js/devkit/target-secrets');
+const { SIGNING_FILE_KEYS } = require('@omega.js/devkit/signing-env');
 
 const pkg = (...parts) => require(path.join(ROOT, 'packages', ...parts));
 const { envReader } = pkg('backend', 'src', 'omega', 'libraries', 'env.js');
@@ -47,7 +48,8 @@ const OWNED_NAMES = [...new Set(NAMED.flatMap((entry) => [entry.name, entry.deli
 const ENVS = {
   empty: {},
   generated: Object.fromEntries(Object.keys(generatedEnvKeys()).map((key) => [key, 'x'])),
-  full: Object.fromEntries(NAMED.map((entry) => [entry.name, 'x'])),
+  // A signing key names a file, looked for on disk, unless it is a web address
+  full: Object.fromEntries(NAMED.map(({ name }) => [name, SIGNING_FILE_KEYS.includes(name) ? 'https://signing.test/file' : 'x'])),
 };
 
 // ─── Synthetic configs: the rules the in-repo brands leave unexercised ──────

@@ -20,6 +20,7 @@ const MONOREPO_ROOT = path.join(__dirname, '..');
 const { runOnboard } = require(path.join(MONOREPO_ROOT, 'packages', 'manager', 'src', 'onboard.js'));
 const { ONBOARD_TARGETS } = require(path.join(MONOREPO_ROOT, 'packages', 'manager', 'src', 'lib', 'default-targets.js'));
 const { loadSiteData } = require('@omega.js/web');
+const { writeConfigValues } = require('@omega.js/config');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 
@@ -27,7 +28,7 @@ const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 const CELL_TIMEOUT = 300000;
 
 // One row per brand shape. targets: null takes the onboard default (the
-// website alone); theme flips the seeded config; post drops a real _posts
+// website alone); theme is written into the config; post drops a real _posts
 // entry before the build.
 
 // twoWeb adds a SECOND named web target and proves the sweep across siblings
@@ -56,17 +57,6 @@ const THEME_OVERRIDE_FIXTURE = path.join(__dirname, 'corpus-fixtures', 'theme-ov
 
 function expectedTargets(cell) {
   return cell.targets ? cell.targets.split(',') : ONBOARD_TARGETS;
-}
-
-/** Flip the seeded theme id in the cell's config (scaffold seeds classy). */
-function flipTheme(brandRoot, themeId) {
-  const configPath = path.join(brandRoot, 'config', 'omega.json5');
-  const raw = fs.readFileSync(configPath, 'utf8');
-  const flipped = raw.replace(/id: "classy"/, `id: "${themeId}"`);
-  if (flipped === raw) {
-    throw new Error(`could not flip theme to ${themeId}: the scaffold's classy seed line moved`);
-  }
-  fs.writeFileSync(configPath, flipped);
 }
 
 function writePost(webTargetDir) {
@@ -383,7 +373,7 @@ async function runCell(cell) {
     } else if (cell.themeOverride) {
       failures.push(...await proveThemeOverride(brandRoot, cell));
     } else if (targets.includes('web')) {
-      if (cell.theme) flipTheme(brandRoot, cell.theme);
+      if (cell.theme) writeConfigValues(brandRoot, { 'theme.id': cell.theme });
       if (cell.post) writePost(path.join(brandRoot, 'targets', 'web'));
       failures.push(...assertWebInvariants(cell, await buildWebTarget(brandRoot)));
     }

@@ -14,11 +14,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const chalk = require('chalk').default;
 const { resolvePackageDir } = require('@omega.js/devkit/local');
-const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { isInside } = require('@omega.js/devkit/typed-path');
 
 const { serviceAskedKeys, targetType } = require('@omega.js/config');
 const { REQUIRES, serviceInputs, describeServiceInputs } = require('../config.js');
+const { isShared } = require('./answer-home.js');
+const { envHome, addByHand } = require('./env-secret.js');
 const { canPrompt } = require('./run-gates.js');
 const { googleTokenStorePath } = require('./google-auth.js');
 
@@ -115,28 +116,16 @@ function checkService(serviceName, declaration, brandConfig, tokenStore, { env =
 }
 
 /**
- * WHERE a missing key belongs, in ONE shape for every entry this file prints.
- * A brand of a
- * company inherits that company's `.env` tier, so the Apple trio (and every
- * other credential a company shares) is added ONCE, in the company file, and
- * every sibling brand gets it; the brand file stays the per-brand override.
- * A standalone brand has only its own file, and the line is unchanged.
+ * WHERE a fix line sends a missing key: the file a paste of it is saved in, and for
+ * the company's, that a value of the brand's own still wins.
  *
- * @param {object|null} company - The resolved company (@omega.js/config's
- *   resolveCompany), or nothing when the caller resolved none.
+ * @param {object} folders - { brandRoot, companyRoot }
+ * @param {string} name - The key
  * @returns {string} The place a fix line names.
  */
-function envHome(company) {
-  // A company named but not on this machine, or a parent carrying no company
-  // tree, can name no file: inheritance is off for this run, so the brand's own
-  // .env is the only home there is.
-  if (!company || !company.id || !company.root || !company.dir) {
-    return 'the brand .env';
-  }
-
-  // `dir` is the resolver's own `<root>/company` (@omega.js/config's
-  // COMPANY_DIR), never that path spelled again here.
-  return `the company .env (${path.join(company.dir, ENV_FILE)}); the brand .env overrides it`;
+function fixPlace(folders, name) {
+  const home = envHome(folders, name);
+  return `${home.place}${isShared(folders, home) ? '; the brand .env overrides it' : ''}`;
 }
 
 /**
@@ -144,11 +133,11 @@ function envHome(company) {
  * the exact vars/scopes (never values) so run records and the 🔑 aggregate
  * say precisely what to add where.
  */
-function buildReason(finding, company) {
+function buildReason(finding, folders) {
   const parts = [];
 
   if (finding.missingEnv.length > 0) {
-    parts.push(`missing ${finding.missingEnv.map((entry) => entry.name).join(', ')}: add to ${envHome(company)}, or rerun interactively to paste`);
+    parts.push(`missing ${addByHand(folders, finding.missingEnv.map((entry) => entry.name))}, or rerun interactively to paste`);
   }
   parts.push(...consentParts(finding));
 
@@ -188,7 +177,7 @@ function buildPending(finding) {
  * service: what's missing, why the service needs it, the exact fix, then
  * the rerun verb. Env VALUES never appear — names, labels, and mint URLs only.
  */
-function printWalkthrough(findings, gates, tokenStore, strict, company) {
+function printWalkthrough(findings, gates, tokenStore, strict, folders) {
   console.log('');
   console.log(`  ${chalk.yellow('⚑ Preflight')}: ${findings.length} service${findings.length === 1 ? ' is' : 's are'} missing requirements${strict ? chalk.red(' (--strict: failing hard)') : ''}:`);
 
@@ -207,7 +196,7 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
     }
 
     for (const entry of finding.missingEnv) {
-      console.log(`      ${chalk.dim('fix:')}    add ${chalk.bold(`${entry.name}=<value>`)} to ${envHome(company)}${entry.label ? chalk.dim(` (${entry.label})`) : ''}`);
+      console.log(`      ${chalk.dim('fix:')}    add ${chalk.bold(`${entry.name}=<value>`)} to ${fixPlace(folders, entry.name)}${entry.label ? chalk.dim(` (${entry.label})`) : ''}`);
       if (entry.url) {
         console.log(`              ${chalk.dim(`→ mint it at ${entry.url}`)}`);
       }
@@ -239,14 +228,15 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
  * @param {string[]} params.services - Services this manage run will walk
  * @param {object} params.brandConfig - Merged brand config
  * @param {string} params.brandRoot - Brand monorepo root
- * @param {object} [params.company] - The resolved company, whose `.env` each shared-credential fix line names
+ * @param {object} [params.company] - The resolved company, whose `.env` the fix line of a key every brand of it shares names
  * @param {object} params.options - Run options ({ strict?, dryRun?, env?, … })
  * @returns {{ findings: object[], gates: Object<string, { action: 'run'|'skip'|'error', reason: string, missingEnv: string[], needsInteractive?: string }> }}
  */
 function runPreflight({ services, brandConfig, brandRoot, company = null, options = {} }) {
   const interactive = canPrompt(options);
   const strict = Boolean(options.strict);
-  const tokenStore = readTokenStore({ brandRoot, companyRoot: company?.dir });
+  const folders = { brandRoot, companyRoot: company?.dir };
+  const tokenStore = readTokenStore(folders);
 
   const findings = [];
   for (const serviceName of services) {
@@ -272,14 +262,14 @@ function runPreflight({ services, brandConfig, brandRoot, company = null, option
 
     gates[finding.service] = {
       action,
-      reason: buildReason(finding, company),
+      reason: buildReason(finding, folders),
       missingEnv: finding.missingEnv.map((entry) => entry.name),
       ...(pending ? { needsInteractive: pending } : {}),
     };
   }
 
   if (findings.length > 0) {
-    printWalkthrough(findings, gates, tokenStore, strict, company);
+    printWalkthrough(findings, gates, tokenStore, strict, folders);
   }
 
   return { findings, gates };

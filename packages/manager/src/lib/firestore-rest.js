@@ -7,10 +7,9 @@
  * an env var holding a file path, absolute, or relative to the brand root or the
  * company's folder.
  */
-const { isAbsolute, join } = require('node:path');
 const fs = require('node:fs');
 
-const { levelTree } = require('@omega.js/config');
+const { typedFile, shownValue } = require('@omega.js/config');
 const { encodeFields, decodeFields } = require('@omega.js/devkit/firestore-values');
 const { createTokenProvider } = require('./google-token.js');
 
@@ -37,16 +36,16 @@ function quoteFieldPath(path) {
  * @param {string} file - Path to the JSON, from an env var or a constant
  * @param {Object} roots
  * @param {string} roots.brandRoot - Brand monorepo root
- * @param {string|null} [roots.companyRoot] - The company tree, as levelTree takes it (null: the brand's alone)
+ * @param {string|null} [roots.companyRoot] - The company tree, as typedFile takes it (null: the brand's alone)
  * @returns {Object} Parsed service-account credentials
  */
 function loadServiceAccount(file, { brandRoot, companyRoot }) {
-  const { dirs, find } = levelTree('.', { brandRoot, companyRoot });
-  const path = isAbsolute(file) ? file : find(file)?.path;
+  const { path, places } = typedFile(file, { brandRoot, companyRoot });
 
-  if (!path || !fs.existsSync(path)) {
-    const places = path ? [path] : dirs.map((dir) => join(dir, file));
-    throw new Error(`Service-account file not found: looked in ${places.join(' and ')}`);
+  if (!path) {
+    // The JSON itself may be pasted where its path goes, and a key is never printed
+    const shown = shownValue(file);
+    throw new Error(`Service-account file not found: ${shown === file ? `looked in ${places.join(' and ')}` : shown}`);
   }
 
   let serviceAccount;

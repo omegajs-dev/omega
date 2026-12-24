@@ -44,8 +44,8 @@ const { isCapturing } = require('../../capture-gate.js');
  */
 async function generate(omega, ctx, settings, opts = {}) {
   // Same convention as the marketing providers (email/marketing/index.js):
-  // default test runs never hit the real pipeline (AI calls + GitHub commit).
-  // TEST_EXTENDED_MODE opts into production-equivalent side effects.
+  // a default test run never starts the real pipeline. TEST_EXTENDED_MODE opts into its
+  // AI calls; no test run uploads the assets or publishes the article.
   if (isCapturing(ctx, { env: opts.env })) {
     ctx.log('Newsletter generator: skipped in test mode (set TEST_EXTENDED_MODE to run the real pipeline)');
     return null;
@@ -338,9 +338,9 @@ async function generate(omega, ctx, settings, opts = {}) {
       : null,
   };
 
-  // Public asset URLs, stamped onto the generated campaign doc by the cron. Null
-  // entries mean the GitHub upload failed (logged above). The post's id rides the
-  // campaign's `results.newsletter`.
+  // Public asset URLs, stamped onto the generated campaign doc by the cron. A null entry
+  // means nothing was uploaded: a testing run, or a GitHub upload that failed (logged
+  // above). The post's id rides the campaign's `results.newsletter`.
   const assets = {
     campaignId,
     folderUrl: assetsFolderUrl,

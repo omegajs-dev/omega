@@ -1,0 +1,126 @@
+// =============================================================================
+// Range Slider
+// =============================================================================
+// The groove is filled with the accent up to a white handle, by CSS alone: the handle carries
+// a view timeline, so the browser itself says where it is, after a script's `.value =` too.
+// The class is doubled to beat the Bootstrap a theme's page sheet repeats after this one.
+
+$_groove: 6px;
+$_handle: 16px;
+$_ring: 4px;
+
+// How far the slider is filled, from 0 to 1. At -1 the fill ends before the groove begins, so
+// nothing is painted where the browser does not know the handle's place.
+@property --omega-range-fill {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: -1;
+}
+
+// A view timeline starts with the handle at the far end.
+@keyframes omega-range-fill {
+  from {
+    --omega-range-fill: 1;
+  }
+
+  to {
+    --omega-range-fill: 0;
+  }
+}
+
+@mixin _groove($color) {
+  height: $_groove;
+  background-color: $color;
+  border-radius: var(--omega-radius-pill);
+}
+
+// The fill ends under the middle of the handle.
+@mixin _fill($side) {
+  background-image: linear-gradient(
+    to #{$side},
+    var(--omega-accent) calc(#{$_handle * 0.5} + (100% - #{$_handle}) * var(--omega-range-fill)),
+    transparent 0
+  );
+}
+
+@mixin _handle {
+  width: $_handle;
+  height: $_handle;
+  border: 1.5px solid var(--omega-accent);
+  border-radius: var(--omega-radius-pill);
+  box-shadow: var(--omega-raised-shadow);
+}
+
+.form-range.form-range {
+  // The timeline needs the clipped box. It is wider by the ring on each side, so the ring is
+  // not cut at the ends, and the margin gives that width back.
+  width: calc(100% + #{$_ring * 2});
+  height: $_handle + $_ring * 2;
+  padding: 0 $_ring;
+  margin-inline: -$_ring;
+  overflow: hidden;
+
+  &::-webkit-slider-runnable-track {
+    @include _groove(var(--omega-raised-line));
+    @include _fill(right);
+  }
+
+  &::-webkit-slider-thumb {
+    @include _handle;
+    margin-top: ($_groove - $_handle) * 0.5;
+  }
+
+  &::-moz-range-track {
+    @include _groove(var(--omega-raised-line));
+  }
+
+  &::-moz-range-progress {
+    @include _groove(var(--omega-accent));
+  }
+
+  &::-moz-range-thumb {
+    @include _handle;
+  }
+
+  &:hover,
+  &:active,
+  &:focus {
+    &::-webkit-slider-thumb {
+      box-shadow: 0 0 0 $_ring var(--omega-accent-ring);
+    }
+
+    &::-moz-range-thumb {
+      box-shadow: 0 0 0 $_ring var(--omega-accent-ring);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+@supports (timeline-scope: --omega-range) {
+  .form-range.form-range {
+    timeline-scope: --omega-range;
+    animation: omega-range-fill linear both;
+    animation-timeline: --omega-range;
+    animation-range: contain;
+
+    &::-webkit-slider-thumb {
+      view-timeline: --omega-range inline;
+      view-timeline-inset: $_ring;
+    }
+  }
+}
+
+// Right to left the fill starts at the other end. Safari counts the timeline from there too.
+// Chrome counts it from the left in both directions, so there the count is turned around.
+[dir='rtl'] .form-range.form-range {
+  &::-webkit-slider-runnable-track {
+    @include _fill(left);
+  }
+
+  @supports not (font: -apple-system-body) {
+    animation-direction: reverse;
+  }
+}

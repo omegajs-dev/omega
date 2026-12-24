@@ -1,0 +1,38 @@
+// =============================================================================
+// Primary Buttons
+// =============================================================================
+// Bootstrap's compiled $primary variables re-pointed at the accent tokens, so brand.color
+// reaches the button with no recompile. Not in the index: a theme that fills its primary
+// button from $primary on purpose (newsflash, neobrutalism) leaves this file out.
+
+.btn-primary {
+  --bs-btn-color: var(--omega-accent-ink);
+  --bs-btn-bg: var(--omega-accent);
+  --bs-btn-border-color: var(--omega-accent);
+  --bs-btn-hover-color: var(--omega-accent-ink);
+  --bs-btn-hover-bg: var(--omega-accent-hover);
+  --bs-btn-hover-border-color: var(--omega-accent-hover);
+  --bs-btn-active-color: var(--omega-accent-ink);
+  --bs-btn-active-bg: var(--omega-accent-active);
+  --bs-btn-active-border-color: var(--omega-accent-active);
+  --bs-btn-disabled-color: var(--omega-accent-ink);
+  --bs-btn-disabled-bg: var(--omega-accent);
+  --bs-btn-disabled-border-color: var(--omega-accent);
+  --bs-btn-focus-shadow-rgb: none;
+
+  &:focus-visible {
+    box-shadow: 0 0 0 0.1875rem var(--omega-accent-ring);
+  }
+}
+
+.btn.btn-outline-primary {
+  --bs-btn-color: var(--omega-accent);
+  --bs-btn-border-color: var(--omega-accent);
+  --bs-btn-hover-color: var(--omega-accent-ink);
+  --bs-btn-hover-bg: var(--omega-accent);
+  --bs-btn-hover-border-color: var(--omega-accent);
+  --bs-btn-active-color: var(--omega-accent-ink);
+  --bs-btn-active-bg: var(--omega-accent-active);
+  --bs-btn-active-border-color: var(--omega-accent-active);
+  --bs-btn-focus-shadow-rgb: var(--omega-accent-rgb);
+}

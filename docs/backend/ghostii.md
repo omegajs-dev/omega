@@ -18,10 +18,14 @@ resolveSources({ count: 1 }) -- unified resolver: random pick + type fallback + 
   |
 provider.writeArticle() -- call provider API (e.g. Ghostii: api.ghostii.ai/write/article)
   |
-provider.publishArticle() -- POST to admin/post -> GitHub commit (passes source URL)
+provider.publishArticle() -- POST to admin/post -> GitHub commit (passes source URL); nothing on a testing run
   |
-trackContentSource() -- Firestore, AFTER successful publish
+trackContentSource() -- Firestore, ONLY for an article that was published
 ```
+
+- **No testing run publishes an article, `--extended` included.** `publishArticle()` then sends nothing and answers `{ post: null, url: null, slug: '', path: null }`.
+  - The article is still written for real under `--extended`, and its source stays unused.
+  - The emulator is a testing run too, so the job run by hand there (`POST /admin/hook`) publishes nothing either.
 
 ### Key files
 
@@ -92,7 +96,10 @@ content-sources/{sha256(origin + '::' + url).slice(0,20)}: {
 
 The blog auto-publisher prevents near-duplicate articles at two levels:
 
-1. **Per-item dedup** (structural): the resolver queries `content-sources` before picking — feed items by `feedUrl`, parent sources by `origin == '$parent'`. Used items are never re-picked. Within one `resolveSources()` call, a session-used set also prevents the same item from resolving twice.
+1. **Per-item dedup** (structural): the resolver queries `content-sources` before picking: feed items by `feedUrl`, parent sources by `origin == '$parent'`. Used items are never re-picked.
+   - Within one run, a used set does the same before anything is stored. The blog job keeps one set for its whole run and hands it to every `resolveSources()` call (`sessionUsed`), so no two of its articles share a story, published or not.
+   - The set lives for the run alone. A run that publishes nothing marks nothing for the next day.
+   - `$brand`, a URL and a plain text are prompts, not stories, so one in `sources` may be picked again in the same run.
 
 2. **Topic dedup** (prompt-based): Before generating each article, `harvest()` appends all recent titles (Firestore history + same-run) to the Ghostii prompt as a strict avoidance list. The prompt forbids writing about the same topic, theme, or keyword combination — not just the same story.
 
@@ -150,6 +157,9 @@ blog: {
 }
 ```
 
+- **The writer is a key under `providers`**, `ghostii` when none is named ([config.md](../shared/config.md#one-provider-per-role)).
+- `providers: { ghostii: false }` means no writer: the job asks for no article and logs `Blog auto-publisher skipped: no writer is named in blog.providers`.
+
 ### Per-entry overrides
 
 All Ghostii API params were previously hardcoded in `writeArticle()`. They now accept per-entry overrides via the `overrides` object. Unspecified values fall back to framework defaults (length: 'long', research: true, etc.).
@@ -201,20 +211,19 @@ npm test -- test/content/ghostii-blocks.test.js        # 8 tests: blocksToPost()
 # In packages/backend. Config check only (fast, free)
 npm test -- test/content/blog-generate.test.js
 
-# Full AI pipeline — generates article, does NOT publish
-BLOG_NO_PUBLISH=1 TEST_EXTENDED_MODE=1 npm test -- test/content/blog-generate.test.js
+# Full AI pipeline: writes the article, publishes nothing
+TEST_EXTENDED_MODE=1 npm test -- test/content/blog-generate.test.js
 
 # Override source type
 BLOG_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
-  BLOG_NO_PUBLISH=1 TEST_EXTENDED_MODE=1 npm test -- test/content/blog-generate.test.js
+  TEST_EXTENDED_MODE=1 npm test -- test/content/blog-generate.test.js
 ```
 
 | Env var | Description |
 |---|---|
 | `TEST_EXTENDED_MODE=1` | Enable full AI pipeline (costs ~$0.10-0.50 per run) |
-| `BLOG_NO_PUBLISH=1` | Generate but do NOT publish to website repo |
 | `BLOG_SOURCE=<type>` | Override source: `$brand`, `$parent`, `$feed:<url>`, URL, or text |
-| `BLOG_OPEN=1` | Auto-open generated article (macOS only) |
+| `BLOG_OPEN=1` | Open the run's output folder (macOS only) |
 
 ### Newsletter generation (full AI pipeline)
 
@@ -222,7 +231,7 @@ BLOG_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
 # Fixture render only (fast, free)
 npm test -- test/email/newsletter/generate.test.js
 
-# Full AI pipeline with feed source — generates newsletter, does NOT publish article
+# Full AI pipeline with feed source: writes the newsletter, uploads no file, publishes no article
 NEWSLETTER_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
   NEWSLETTER_NO_IMAGES=1 TEST_EXTENDED_MODE=1 npm test -- test/email/newsletter/generate.test.js
 ```
@@ -232,10 +241,8 @@ NEWSLETTER_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
 | `TEST_EXTENDED_MODE=1` | Enable full AI pipeline |
 | `NEWSLETTER_SOURCE=<type>` | Override source: `$feed:<url>`, `$parent`. Without it the issue is written from the parent sources the test picked, which the generator asks for through its own resolver |
 | `NEWSLETTER_NO_IMAGES=1` | Pay for no image: each section gets a blank one (fast iteration on copy) |
-| `NEWSLETTER_CREATE_ARTICLE=1` | Publish linked blog article (OFF by default) |
 | `NEWSLETTER_FIXTURE=<name>` | Load specific fixture for render test |
 | `NEWSLETTER_TEMPLATE=<name>` | Override layout template |
 | `NEWSLETTER_OPEN=1` | Auto-open preview (macOS only) |
 | `NEWSLETTER_PEEK=1` | List ready parent sources, don't generate |
 | `NEWSLETTER_SOURCE_ID=<id>` | Test specific parent source |
-| `NEWSLETTER_CAMPAIGN_ID=<id>` | Override campaign folder name |

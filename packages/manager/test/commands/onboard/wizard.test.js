@@ -6,20 +6,21 @@
  * scaffold, testing honestly nudging toward the update service.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, ownEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
-const { driveWizard } = require('../../lib/onboard-seams.js');
-const { recordBrand } = require('@omega.js/config');
+const { driveWizard, CONSOLE_METHODS } = require('../../lib/onboard-seams.js');
+const { loadConfig } = require('@omega.js/config');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 
 const { runOnboard, deriveId, deriveUrl, deriveEmail } = require('../../../src/onboard.js');
 const { runManage } = require('../../../src/manage.js');
 const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { createMachine } = require('../../lib/fake-claude.js');
 const { liveSite } = require('../../lib/live-site.js');
@@ -165,7 +166,9 @@ describe('onboard', () => {
       url: 'https://acme.io',
       contact: { email: 'support@acme.io' },
     });
-    assert.deepStrictEqual(config.theme, { id: 'classy', appearance: 'system' });
+    // No theme is written, since a line here would beat a company's; the brand still loads one
+    assert.strictEqual(config.theme, undefined);
+    assert.deepStrictEqual(loadConfig(root).config.theme, { id: 'classy', appearance: 'system' });
     // Socials seed EMPTY: every surface that reads the block (the footer
     // row, sameAs, the /<platform> shortlinks) shows what the brand DECLARED —
     // a seeded platform key would print a link to a profile nobody owns
@@ -464,23 +467,10 @@ describe('onboard', () => {
 
   // ─── The company field ────────────────────────────────────────────────
   test('company: the wizard asks ONE field, and the answer lands as the top-level key', async (t) => {
-    const dir = mkTmp('omega-onboard-co-');
-    const root = path.join(dir, 'acme');
-    fs.mkdirSync(root);
+    const root = mkTmp('omega-onboard-');
+    const { env } = companyMachine();
     const tty = openTtyPrompt();
-
-    // The parent on this machine: its own run's registry line is what makes a
-    // child's `company: { id }` resolvable
-    const parent = path.join(dir, 'fixture-co');
-    fs.mkdirSync(path.join(parent, 'config'), { recursive: true });
-    fs.writeFileSync(path.join(parent, 'config', 'omega.json5'), `{
-    brand: { id: 'fixture-co', name: 'Fixture Co', url: 'https://fixture-co.com' },
-    company: { id: 'self' },
-  }`);
-
     t.after(() => tty.close());
-    const env = ownEnv({ OMEGA_HOME: path.join(dir, 'home') });
-    recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.com' }, { env });
 
     const run = runOnboard(root, { id: 'acme', name: 'Acme', url: 'https://acme.com', targets: 'web', manage: false, env });
 
@@ -509,6 +499,86 @@ describe('onboard', () => {
     assert.strictEqual(again.mode, 'resume');
     assert.strictEqual(again.created.length, 0);
     assert.deepStrictEqual(readConfig(root).company, { id: 'fixture-co' });
+  });
+
+  test('company: what it answers is not written into a new brand, which loads it from there', async () => {
+    const { env } = companyMachine(`{
+  brand: { contact: { email: 'help@fixtureco.com' } },
+  theme: { id: 'newsflash', appearance: 'dark' },
+  cloud: { provider: 'firebase', config: { projectId: 'fixture-co-app' } },
+  certificates: { providers: { apple: { bundleIdPrefix: 'com.holding' } } },
+}`);
+    const root = mkTmp('omega-onboard-');
+
+    const report = await runOnboard(root, { id: 'acme', url: 'https://acme.io', company: 'fixture-co', targets: 'web,backend,desktop', manage: false, env, execFn: toolProbe() });
+
+    assert.strictEqual(report.valid, true);
+    const answers = (config) => ({
+      contact: config.brand.contact,
+      theme: config.theme,
+      project: config.cloud?.config?.projectId,
+      prefix: config.certificates?.providers?.apple?.bundleIdPrefix,
+    });
+    assert.deepStrictEqual(answers(readConfig(root)), { contact: undefined, theme: undefined, project: undefined, prefix: undefined });
+    assert.deepStrictEqual(answers(loadConfig(root, undefined, { env }).config), {
+      contact: { email: 'help@fixtureco.com' },
+      theme: { id: 'newsflash', appearance: 'dark' },
+      project: 'fixture-co-app',
+      prefix: 'com.holding',
+    });
+  });
+
+  test('company: the Apple prefix made from its address is saved in its file, so the next brand of it changes neither file for it', async () => {
+    const { env, companyRoot } = companyMachine();
+    const companyFile = path.join(companyRoot, 'config', 'omega.json5');
+    const onboard = async (id, options = {}) => {
+      const root = mkTmp('omega-onboard-');
+      await runOnboard(root, { id, url: `https://${id}.io`, company: 'fixture-co', targets: 'desktop', manage: false, env, execFn: toolProbe(), ...options });
+      return root;
+    };
+    const before = fs.readFileSync(companyFile, 'utf8');
+
+    await onboard('planned', { dryRun: true });
+    assert.strictEqual(fs.readFileSync(companyFile, 'utf8'), before, 'a dry run writes nothing');
+
+    const first = await onboard('acme');
+    const saved = fs.readFileSync(companyFile, 'utf8');
+    assert.deepStrictEqual(JSON5.parse(saved).certificates, { providers: { apple: { bundleIdPrefix: 'com.fixtureco' } } });
+    assert.strictEqual(readConfig(first).certificates, undefined);
+
+    const second = await onboard('roadrunner');
+    assert.strictEqual(fs.readFileSync(companyFile, 'utf8'), saved);
+    assert.strictEqual(readConfig(second).certificates, undefined);
+    assert.strictEqual(loadConfig(second, undefined, { env }).config.certificates.providers.apple.bundleIdPrefix, 'com.fixtureco');
+  });
+
+  test('company: one that is not on this machine may name an Apple prefix nobody can read here, so none is made', async () => {
+    const root = mkTmp('omega-onboard-');
+
+    const report = await runOnboard(root, { id: 'acme', url: 'https://acme.io', company: 'nowhere-co', targets: 'desktop', manage: false });
+
+    assert.strictEqual(report.valid, true);
+    assert.deepStrictEqual(readConfig(root).company, { id: 'nowhere-co' });
+    assert.strictEqual(readConfig(root).certificates, undefined);
+  });
+
+  test('company: its admin accounts are the list the wizard shows, and it says whose they are', async (t) => {
+    const { env } = companyMachine("{ account: { admins: [{ email: 'boss@holding.test', account: true, marketing: false }] } }");
+    const lines = captureConsole(t, CONSOLE_METHODS);
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runOnboard(mkTmp('omega-onboard-'), { id: 'acme', name: 'Acme', url: 'https://acme.io', company: 'fixture-co', targets: 'web', manage: false, env });
+    await tty.answer('Brand description', '\r');
+    // From here to the question, the only word of a company is whose the list is
+    const from = [lines.length, tty.streams.getRendered().length];
+    await tty.answer('Brand tagline', '\r');
+    await tty.answer('Keep this account list?', '\r');
+    const shown = [...lines.slice(from[0]), tty.streams.getRendered().slice(from[1])].join('\n');
+    await run;
+
+    assert.match(shown, /boss@holding\.test/);
+    assert.match(shown, /company/i);
   });
 
   // ─── Manage pins ─────────────────────────────────────────────────────────────

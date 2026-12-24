@@ -84,7 +84,6 @@ describe('workspace-dry-run', () => {
 
     // Each op had real work, so an identical tree means it was skipped
     const { output } = result;
-    assert.ok(output.defaults.planned.length > 0);
     assert.strictEqual(output.gitignore.brand, 'planned');
     assert.strictEqual(output.agents, 'planned');
     assert.match(JSON.stringify(output.claudeSettings), /planned/);

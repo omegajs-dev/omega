@@ -40,7 +40,7 @@ function isCleanSecret(secret) {
 }
 
 module.exports = async function ensureGoogleStreams(context) {
-  const { analyticsApi: api, propertyId, accountId, domain, brandConfig, brandRoot, options = {} } = context;
+  const { analyticsApi: api, propertyId, accountId, domain, brandConfig, options = {} } = context;
   const { env = process.env } = options;
 
   // Config drift check: a propertyId pointing at a deleted/inaccessible
@@ -210,9 +210,9 @@ module.exports = async function ensureGoogleStreams(context) {
     // The secret's home is the brand .env — written only on drift, so a
     // converged rerun leaves the file alone
     if (apiSecret && !options.dryRun && env[secretEnvName] !== apiSecret) {
-      writeEnvValue(brandRoot, secretEnvName, apiSecret);
+      const place = writeEnvValue(context, secretEnvName, apiSecret);
       env[secretEnvName] = apiSecret;
-      console.log(`        ${chalk.green('✓')} .env ← ${chalk.cyan(secretEnvName)}`);
+      console.log(`        ${chalk.green('✓')} ${place} ← ${chalk.cyan(secretEnvName)}`);
     }
   }
 

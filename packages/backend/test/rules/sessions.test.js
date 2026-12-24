@@ -1,13 +1,12 @@
 /**
- * Test: Realtime Database Security Rules - Sessions
- * The `sessions/$room` tree records the devices a user is signed in on. A route reads it
+ * Test: Realtime Database Security Rules - Sessions and gatherings
+ * Both trees hold one record per device a user is signed in on. The routes read them
  * through the Admin SDK, which bypasses rules, so `database.rules.json` is the ONLY thing
- * standing between a client and every other user's session list.
+ * standing between a client and every other user's records: a signed-in user reads, makes,
+ * changes and deletes a record that carries their own uid, and no other. The two trees
+ * carry the same rules, so each case runs on both.
  *
- * A query on the caller's own uid passes; an unfiltered list, another uid, and a point
- * read of or write to someone else's record are denied.
- *
- * @see templates/database.rules.json (the file a verb's scaffold copies into a brand)
+ * @see templates/database.rules.json (the file a verb's scaffold writes into a brand)
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -15,30 +14,35 @@ const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@fir
 const { envPort, CLASSIC_PORTS } = require('../../dist/vendor/config/index.js');
 const { describe, test } = require('@omega.js/backend/test');
 
-// The REAL shipped ruleset, read straight from templates/ — the same file the
-// verbs' scaffold copies into a brand's target root as `database.rules.json`
-// (src/cli/utils/ensure-target.js). No test copy exists to drift out of sync.
+// The REAL shipped ruleset, read straight from templates/, the same file the verbs'
+// scaffold writes into a brand's target root. No test copy exists to drift out of sync.
 const DATABASE_RULES = path.resolve(__dirname, '..', '..', 'templates', 'database.rules.json');
 
-// Its own emulator project, so the ruleset this suite loads (and the data it
-// clears) can never touch the fixture project's namespace — where the boot seed
-// keeps the personas' real sessions. Mirrors the firestore suites that carry
-// their own ruleset (see ./_environment.js).
+// Its own emulator project, so the ruleset this suite loads (and the data it clears)
+// can never touch the fixture project's namespace, where the boot seed keeps the
+// personas' real sessions.
 const PROJECT_ID = 'demo-rtdb-sessions';
 
-// `app` is the room both sessions routes default to (schemas/user/sessions/get.js).
-const ROOM = 'sessions/app';
+// One room of each tree: the one the sessions routes default to, and the one a sign-out clears
+const ROOMS = ['sessions/app', 'gatherings/online'];
 
-const OWNER = 'rtdb-rules-owner';
+const USER = 'rtdb-rules-user';
 const OTHER = 'rtdb-rules-other';
-const OTHER_SESSION = 'rtdb-rules-other-session';
+const RECORD = 'rtdb-rules-record';
+
+/** A device's record that carries this uid. */
+function recordOf(uid) {
+  return { uid, platform: 'macos', timestampUNIX: 1787000000 };
+}
 
 /**
- * A rules-testing environment on the shipped ruleset, holding one session
- * record that belongs to somebody else — the record every denial case aims at.
- * @returns {Promise<object>}
+ * A room on the shipped ruleset that holds `records` alone, and two clients of it.
+ * @param {object} t - The case; the environment ends with it
+ * @param {string} room - The room, one of ROOMS
+ * @param {Object<string, object>} [records] - The records it starts with, by id
+ * @returns {Promise<{ user: object, guest: object }>} The database as USER, signed in, and as a caller who is not
  */
-async function environment() {
+async function open(t, room, records = {}) {
   const env = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     database: {
@@ -47,87 +51,118 @@ async function environment() {
       rules: jetpack.read(DATABASE_RULES),
     },
   });
+  t.after(() => env.cleanup());
 
   // The namespace is shared with whatever ran before on the same emulator.
   await env.clearDatabase();
 
   await env.withSecurityRulesDisabled(async (context) => {
-    await context.database().ref(`${ROOM}/${OTHER_SESSION}`).set({
-      uid: OTHER,
-      platform: 'macos',
-      timestampUNIX: 1787000000,
-    });
+    await context.database().ref(room).set(records);
   });
 
-  return env;
+  return { user: env.authenticatedContext(USER).database(), guest: env.unauthenticatedContext().database() };
 }
 
-describe('Realtime Database security rules for sessions', () => {
-  test('own-uid-query-read-passes', async () => {
-    const env = await environment();
+for (const room of ROOMS) {
+  const at = `${room}/${RECORD}`;
 
-    try {
-      const db = env.authenticatedContext(OWNER).database();
+  describe(`Realtime Database security rules for ${room}`, () => {
+    test('own-uid-query-read-passes', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(OTHER) });
 
-      await assertSucceeds(db.ref(ROOM).orderByChild('uid').equalTo(OWNER).once('value'));
-    } finally {
-      await env.cleanup();
-    }
-  });
+      await assertSucceeds(user.ref(room).orderByChild('uid').equalTo(USER).once('value'));
+    });
 
-  test('cross-uid-query-read-denied', async () => {
-    const env = await environment();
+    test('cross-uid-query-read-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(OTHER) });
 
-    try {
-      const db = env.authenticatedContext(OWNER).database();
+      await assertFails(user.ref(room).orderByChild('uid').equalTo(OTHER).once('value'));
+    });
 
-      await assertFails(db.ref(ROOM).orderByChild('uid').equalTo(OTHER).once('value'));
-    } finally {
-      await env.cleanup();
-    }
-  });
+    test('query-of-another-field-for-the-own-uid-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: { ...recordOf(OTHER), platform: USER } });
 
-  test('unfiltered-list-read-denied', async () => {
-    const env = await environment();
+      await assertFails(user.ref(room).orderByChild('platform').equalTo(USER).once('value'));
+    });
 
-    try {
-      const db = env.authenticatedContext(OWNER).database();
+    test('unfiltered-list-read-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(OTHER) });
 
       // The tree above the room, where every room would come back at once
-      await assertFails(db.ref('sessions').once('value'));
-      // …and the room with no `equalTo` filter: the enumeration vector the
-      // room rule exists to close
-      await assertFails(db.ref(ROOM).once('value'));
-    } finally {
-      await env.cleanup();
-    }
+      await assertFails(user.ref(room.split('/')[0]).once('value'));
+      // The room with no `equalTo` filter, which would list every user's records
+      await assertFails(user.ref(room).once('value'));
+    });
+
+    test('point-read-of-another-users-record-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(OTHER) });
+
+      await assertFails(user.ref(at).once('value'));
+    });
+
+    test('write-of-another-users-record-that-keeps-its-owner-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(OTHER) });
+
+      await assertFails(user.ref(at).set({ ...recordOf(OTHER), platform: 'hijacked' }));
+    });
+
+    test('delete-of-another-users-record-denied-signed-in-or-not', async (t) => {
+      const { user, guest } = await open(t, room, { [RECORD]: recordOf(OTHER) });
+
+      await assertFails(user.ref(at).remove());
+      await assertFails(guest.ref(at).remove());
+    });
+
+    test('takeover-of-another-users-record-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(OTHER) });
+
+      await assertFails(user.ref(at).set(recordOf(USER)));
+    });
+
+    test('write-over-another-users-record-with-an-empty-uid-denied-signed-in-or-not', async (t) => {
+      const { user, guest } = await open(t, room, { [RECORD]: recordOf(OTHER) });
+
+      await assertFails(user.ref(at).set(recordOf('')));
+      await assertFails(guest.ref(at).set(recordOf('')));
+    });
+
+    test('create-with-an-empty-uid-denied-signed-in-or-not', async (t) => {
+      const { user, guest } = await open(t, room);
+
+      await assertFails(user.ref(at).set(recordOf('')));
+      await assertFails(guest.ref(at).set(recordOf('')));
+    });
+
+    test('own-record-given-to-another-uid-or-to-nobody-denied', async (t) => {
+      const { user } = await open(t, room, { [RECORD]: recordOf(USER) });
+
+      await assertFails(user.ref(at).update({ uid: OTHER }));
+      await assertFails(user.ref(at).update({ uid: '' }));
+    });
+
+    test('another-users-record-named-by-the-callers-uid-denied', async (t) => {
+      const { user } = await open(t, room, { [USER]: recordOf(OTHER) });
+
+      await assertFails(user.ref(`${room}/${USER}`).once('value'));
+      await assertFails(user.ref(`${room}/${USER}`).update({ platform: 'hijacked' }));
+    });
+
+    test('record-with-no-owner-is-nobodys', async (t) => {
+      const { user, guest } = await open(t, room, { [RECORD]: recordOf('') });
+
+      await assertFails(guest.ref(at).once('value'));
+      await assertFails(user.ref(at).set(recordOf(USER)));
+      await assertFails(user.ref(at).remove());
+    });
+
+    test('own-record-create-change-read-list-and-delete-pass', async (t) => {
+      const { user } = await open(t, room);
+
+      await assertSucceeds(user.ref(at).set(recordOf(USER)));
+      await assertSucceeds(user.ref(at).update({ platform: 'windows' }));
+      await assertSucceeds(user.ref(at).once('value'));
+      await assertSucceeds(user.ref(room).orderByChild('uid').equalTo(USER).once('value'));
+      await assertSucceeds(user.ref(at).remove());
+    });
   });
-
-  test('point-read-of-another-users-session-denied', async () => {
-    const env = await environment();
-
-    try {
-      const db = env.authenticatedContext(OWNER).database();
-
-      await assertFails(db.ref(`${ROOM}/${OTHER_SESSION}`).once('value'));
-    } finally {
-      await env.cleanup();
-    }
-  });
-
-  test('client-write-of-another-users-session-denied', async () => {
-    const env = await environment();
-
-    try {
-      const db = env.authenticatedContext(OWNER).database();
-
-      await assertFails(db.ref(`${ROOM}/${OTHER_SESSION}`).set({
-        uid: OTHER,
-        platform: 'hijacked',
-        timestampUNIX: 1787000001,
-      }));
-    } finally {
-      await env.cleanup();
-    }
-  });
-});
+}

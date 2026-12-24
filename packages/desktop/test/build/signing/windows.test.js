@@ -5,12 +5,29 @@
 const path = require('path');
 const fs = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, applyEnv, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, withEnv, writeTree } = require('@omega.js/desktop/test');
 
 const signWindows = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'sign-windows.js'));
+const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 
 // For the whole file: the process names no runner home, as on a machine that is no box.
 applyEnv(['OMEGA_RUNNER_HOME']);
+
+/**
+ * A program in `dir` that stands in for signtool, which only Windows has: it writes its
+ * arguments down and says a file is signed. `calls()` answers one line per call, unquoted.
+ */
+function standInSigntool(dir) {
+  const windows = process.platform === 'win32';
+  const written = path.join(dir, 'calls.txt');
+  const signtool = path.join(dir, windows ? 'signtool.cmd' : 'signtool');
+  fs.writeFileSync(signtool, windows
+    ? `@echo %* >> "${written}"\r\n@echo Successfully verified\r\n`
+    : `#!/bin/sh\necho "$*" >> "${written}"\necho "Successfully verified"\n`, { mode: 0o755 });
+
+  const calls = () => fs.readFileSync(written, 'utf8').trim().split('\n').map((line) => line.replaceAll('"', '').trim());
+  return { signtool, calls };
+}
 
 describe('sign-windows: signtool command construction + retry policy', () => {
   test('this suite can never sign for real: every call that reaches signtool injects its exec', () => {
@@ -100,15 +117,8 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     const scratch = mkTmp('omega-verify-only-');
     const file = path.join(scratch, 'App.exe');
     const out = path.join(scratch, 'signed');
-    const calls = path.join(scratch, 'calls.txt');
+    const { signtool, calls } = standInSigntool(scratch);
     fs.writeFileSync(file, 'MZ');
-
-    // Stands in for signtool: it writes its arguments down and says a file is signed.
-    const windows = process.platform === 'win32';
-    const signtool = path.join(scratch, windows ? 'signtool.cmd' : 'signtool');
-    fs.writeFileSync(signtool, windows
-      ? `@echo %* >> "${calls}"\r\n@echo Successfully verified\r\n`
-      : `#!/bin/sh\necho "$*" >> "${calls}"\necho "Successfully verified"\n`, { mode: 0o755 });
 
     const argv = parseArgv(['sign-windows', '--target', file, '--out', out, '--verify-only'], { booleans: BOOLEAN_FLAGS });
     const answer = await signWindows({ ...argv, env: ownEnv({
@@ -119,10 +129,39 @@ describe('sign-windows: signtool command construction + retry policy', () => {
       WIN_CSC_KEY_PASSWORD: '1234',
     }) });
 
-    const verbs = fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => line.split(' ')[0]);
-    assert.deepStrictEqual(verbs, ['verify']);
+    assert.deepStrictEqual(calls().map((line) => line.split(' ')[0]), ['verify']);
     assert.deepStrictEqual(answer, { signed: 1, unsigned: 0, errored: 0, total: 1 });
     assert.strictEqual(fs.existsSync(out), false, 'the output folder was never made');
+  });
+
+  test('a signing job signs with the certificate and password it brings, on a box whose file holds neither', async () => {
+    // A .pfx on purpose: a thumbprint starts the helper that types a PIN. An .msi needs no latest.yml.
+    const scratch = writeTree({
+      'release/App.msi': 'unsigned bytes',
+      [`home/${ENV_FILE}`]: 'GH_TOKEN="ghp_from_the_box"\n',
+    }, 'omega-sign-job-');
+    const release = path.join(scratch, 'release');
+    const certificate = path.join(scratch, 'ev.pfx');
+    const { signtool, calls } = standInSigntool(scratch);
+
+    await signWindows({ _: ['sign-windows'], in: release, out: path.join(release, 'signed'), env: ownEnv({
+      OMEGA_RUNNER_HOME: path.join(scratch, 'home'),
+      OMEGA_SIGN_LOG: path.join(scratch, 'omega-signing.log'),
+      SIGNTOOL_PATH: signtool,
+      WIN_EV_TOKEN_PATH: certificate,
+      WIN_CSC_KEY_PASSWORD: 'the-token-pin',
+    }) });
+
+    const [signed, verified, ...more] = calls();
+    assert.ok(signed.startsWith(`sign /f ${certificate} /p the-token-pin `), signed);
+    assert.ok(verified.startsWith('verify '), verified);
+    assert.deepStrictEqual(more, []);
+
+    // Where both keys are read is said before anything is signed.
+    const log = fs.readFileSync(path.join(scratch, 'home', 'logs', 'runner.log'), 'utf8');
+    const read = log.indexOf('Reading WIN_EV_TOKEN_PATH and WIN_CSC_KEY_PASSWORD from the shell environment.');
+    const proved = log.indexOf('Signed and verified: signtool verify /pa accepts App.msi.');
+    assert.ok(read !== -1 && read < proved, log);
   });
 
   test('a 40-hex value is a thumbprint, a path is not', () => {
@@ -249,13 +288,18 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     assert.strictEqual(set.timestampUrl, 'http://timestamp.digicert.com');
   });
 
-  test('a .pfx without WIN_CSC_KEY_PASSWORD refuses; a thumbprint without one is fine', () => {
-    let threw;
-    try {
-      signWindows.resolveSigntoolEnv({ env: { WIN_EV_TOKEN_PATH: 'C:\\certs\\ev.pfx' } });
-    } catch (e) { threw = e; }
-    assert.notStrictEqual(threw, undefined);
-    assert.match(threw.message, /WIN_CSC_KEY_PASSWORD/);
+  test('with no certificate named it refuses, naming both signing keys and the shell environment they are read from', () => {
+    assert.throws(() => signWindows.resolveSigntoolEnv({ env: {} }), (error) => {
+      for (const said of ['WIN_EV_TOKEN_PATH is not set', 'WIN_CSC_KEY_PASSWORD', 'shell environment']) assert.ok(error.message.includes(said), error.message);
+      return true;
+    });
+  });
+
+  test('a .pfx without WIN_CSC_KEY_PASSWORD refuses, naming both keys and the shell environment; a thumbprint without one is fine', () => {
+    assert.throws(() => signWindows.resolveSigntoolEnv({ env: { WIN_EV_TOKEN_PATH: 'C:\\certs\\ev.pfx' } }), (error) => {
+      for (const said of ['WIN_CSC_KEY_PASSWORD is not set', 'WIN_EV_TOKEN_PATH', 'shell environment']) assert.ok(error.message.includes(said), error.message);
+      return true;
+    });
 
     // Thumbprint mode: SafeNet owns the PIN, so no password is required here.
     assert.strictEqual(signWindows.resolveSigntoolEnv({ env: { WIN_EV_TOKEN_PATH: 'f'.repeat(40) } }).password, undefined);

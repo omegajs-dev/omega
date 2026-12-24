@@ -1,15 +1,14 @@
 /**
  * nodeVersions(projectDir, type, { env }): the one reader of the `node` block.
  * `toolchain` is what every machine runs omega on, `runtime` what Google runs a
- * backend's functions on. Both cascade like any key and are never written into a
- * brand file.
+ * backend's functions on. Both cascade like any key.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { nodeVersions, loadConfig, missingDefaults, registryFile, schemaDefaults } = require('../../src/index.js');
+const { nodeVersions, loadConfig, registryFile } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A brand with a website and a backend target under a company on this machine.
@@ -131,15 +130,5 @@ describe('node-versions', () => {
       assert.deepStrictEqual(nodeVersions(brandRoot, undefined, { env: { ...env, OMEGA_ENVIRONMENT: environment } }), { toolchain: 26 }, environment);
     }
     assert.strictEqual(fs.readFileSync(registryFile({ env }), 'utf8'), registry);
-  });
-
-  test('a missing-defaults pass over a brand file names no node path, though both versions resolve', () => {
-    assert.deepStrictEqual(schemaDefaults('backend').node, { toolchain: 24, runtime: 22 });
-
-    for (const authored of [{}, { node: {} }]) {
-      const paths = missingDefaults({ brand: { id: 'mini', name: 'MiniCo' }, ...authored }, 'backend').map((entry) => entry.path);
-
-      assert.deepStrictEqual(paths.filter((dotted) => dotted.split('.')[0] === 'node'), []);
-    }
   });
 });

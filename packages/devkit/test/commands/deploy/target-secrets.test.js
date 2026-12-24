@@ -11,7 +11,9 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, mkTmp, ownEnv, runOk, withOrigin } = require('@omega.js/devkit/test');
+const jetpack = require('fs-jetpack');
+const { describe, test, mkTmp, ownEnv, runOk, withOrigin, writeTree, PASTED_SECRETS, shownPieces } = require('@omega.js/devkit/test');
+const { recordBrand, serializeEnv } = require('@omega.js/config');
 const assert = require('node:assert/strict');
 
 const { CI_FLAGS } = require('../../../src/ci.js');
@@ -20,19 +22,23 @@ const { collectTargetSecrets, publishTargetSecrets } = require('../../../src/tar
 const quiet = { log() {}, warn() {}, error() {} };
 const noExec = () => { throw new Error('the boundary must not run'); };
 
+const base64 = (text) => Buffer.from(text).toString('base64');
+
 /**
  * A brand root with one target under targets/<target>, the brand .env holding
  * `brandEnv`, and the brand's repo OWNER declared when `owner` is given (the SOURCE
  * repo derives from it as `my-brand-omega`). `parent` places it inside
  * another directory (a nested brand's enclosing checkout); default the tmpdir.
+ * `company` is the id of the company its config names.
  */
-function tmpBrand({ target, brandEnv, owner, parent }) {
+function tmpBrand({ target, brandEnv, owner, parent, company }) {
   const brand = parent ? path.join(parent, 'devkit-target-secrets') : mkTmp('devkit-target-secrets-');
   fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
   fs.writeFileSync(path.join(brand, 'config', 'omega.json5'), [
     '{',
     "  brand: { id: 'my-brand', name: 'My Brand', url: 'https://my.brand' },",
     ...(owner ? [`  repo: { owner: '${owner}' },`] : []),
+    ...(company ? [`  company: { id: '${company}' },`] : []),
     `  targets: { ${target}: {} },`,
     '}',
   ].join('\n'));
@@ -46,6 +52,41 @@ function tmpBrand({ target, brandEnv, owner, parent }) {
   fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({ name: `my-brand-${target}`, private: true }));
 
   return { brand, targetDir };
+}
+
+/**
+ * A desktop brand whose checkout is its declared repo, and the company it names: the
+ * company's `.env` holds `companyEnv`, and `env` is a run on a machine whose own list
+ * says where that company is.
+ */
+function tmpDesktopBrand({ brandEnv, companyEnv = '' }) {
+  const { brand, targetDir } = tmpBrand({ target: 'desktop', brandEnv, owner: 'acme', company: 'acme-co' });
+  withOrigin(brand, 'git@github.com:acme/my-brand-omega.git');
+
+  const parent = writeTree({
+    'config/omega.json5': "{ brand: { id: 'acme-co' }, company: { id: 'self' } }",
+    'company/.env': companyEnv,
+  }, 'devkit-target-secrets-company-');
+  const env = { ...ownEnv(CI_FLAGS), OMEGA_HOME: mkTmp('devkit-target-secrets-home-') };
+  recordBrand({ id: 'acme-co', root: parent, name: 'Acme Co', url: 'https://acme.test' }, { env });
+
+  return { brand, targetDir, companyDir: path.join(parent, 'company'), env };
+}
+
+/** What a desktop target's send hands `gh`: each secret's value, by its name. */
+function sentDesktopSecrets({ targetDir, env }) {
+  const sent = {};
+  publishTargetSecrets({
+    targetDir,
+    target: 'desktop',
+    logger: quiet,
+    env,
+    execFn: (file, args, options) => {
+      if (args[0] === 'secret') sent[args[2]] = options.input;
+      return '';
+    },
+  });
+  return sent;
 }
 
 describe('target-secrets', () => {
@@ -91,6 +132,24 @@ describe('target-secrets', () => {
     assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'web' }), {
       MY_CUSTOM_THING: 'custom',
     });
+  });
+
+  // One repo holds the secrets of every target of a brand, so a target that sent
+  // these two as its own keys would write over what the desktop app sent.
+  test('collect: the installer certificate and its password are the desktop target\'s alone', () => {
+    const installer = { CSC_INSTALLER_LINK: 'https://certs.example.com/installer.p12', CSC_INSTALLER_KEY_PASSWORD: 'installer-pin' };
+    const brand = writeTree({
+      'config/omega.json5': "{ brand: { id: 'acme' }, targets: { desktop: { type: 'desktop' }, extension: { type: 'extension' }, website: { type: 'web' } } }",
+      '.env': serializeEnv(installer),
+      'targets/desktop/package.json': '{}',
+      'targets/extension/package.json': '{}',
+      'targets/website/package.json': '{}',
+    }, 'devkit-target-secrets-installer-');
+    const collect = (name, target) => collectTargetSecrets({ targetDir: path.join(brand, 'targets', name), target });
+
+    assert.deepStrictEqual(collect('desktop', 'desktop'), installer);
+    assert.deepStrictEqual(collect('extension', 'extension'), {});
+    assert.deepStrictEqual(collect('website', 'web'), {});
   });
 
   // the backend's whole delivered set in one read, the OAuth family
@@ -168,7 +227,7 @@ describe('target-secrets', () => {
       target: 'web',
       logger: quiet,
       env: ownEnv(CI_FLAGS),
-      resolveValue: (value, key) => (key === 'OMEGA_LICENSE_KEY' ? Buffer.from(value).toString('base64') : null),
+      resolveValue: (value, key) => (key === 'OMEGA_LICENSE_KEY' ? base64(value) : null),
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
 
@@ -178,7 +237,7 @@ describe('target-secrets', () => {
       '--version', 'api user',
       'secret set OMEGA_LICENSE_KEY --repo acme/my-brand-omega',
     ]);
-    assert.deepStrictEqual(gh.slice(2).map((call) => call.input), [Buffer.from('omg_live_fixture').toString('base64')]);
+    assert.deepStrictEqual(gh.slice(2).map((call) => call.input), [base64('omg_live_fixture')]);
   });
 
   test('publish: the four skips are loud, and none of them touches gh', () => {
@@ -367,9 +426,111 @@ describe('target-secrets', () => {
 
     const sent = new Map(gh.slice(2).map((call) => [call.args[2], call.input]));
     assert.ok(result.published.includes('APPLE_API_KEY'));
-    assert.strictEqual(sent.get('APPLE_API_KEY'), Buffer.from('authkey-bytes').toString('base64'), 'the absolute path publishes as bytes');
-    assert.strictEqual(sent.get('CSC_LINK'), Buffer.from('p12-bytes').toString('base64'), 'a relative path still resolves under the target');
+    assert.strictEqual(sent.get('APPLE_API_KEY'), base64('authkey-bytes'), 'the absolute path publishes as bytes');
+    assert.strictEqual(sent.get('CSC_LINK'), base64('p12-bytes'), 'a relative path still resolves under the target');
     assert.strictEqual(sent.get('CSC_KEY_PASSWORD'), 'pw', 'a value that names no file travels verbatim');
+  });
+
+  test('desktop: a signing file only the company holds, named by a path in its .env, is sent as its bytes', () => {
+    const files = { CSC_LINK: 'app.p12', CSC_INSTALLER_LINK: 'installer.p12', APPLE_API_KEY: 'key.p8' };
+    const { targetDir, companyDir, env } = tmpDesktopBrand({
+      companyEnv: Object.entries(files).map(([key, name]) => `${key}=".omega/certificates/apple/${name}"\n`).join(''),
+    });
+    for (const name of Object.values(files)) {
+      jetpack.write(path.join(companyDir, '.omega', 'certificates', 'apple', name), `bytes of ${name}`);
+    }
+
+    assert.deepStrictEqual(sentDesktopSecrets({ targetDir, env }), {
+      CSC_LINK: base64('bytes of app.p12'),
+      CSC_INSTALLER_LINK: base64('bytes of installer.p12'),
+      APPLE_API_KEY: base64('bytes of key.p8'),
+    });
+  });
+
+  test('desktop: a signing path that names no file stops the send and the dry run, naming each place', () => {
+    const { brand, targetDir, companyDir, env } = tmpDesktopBrand({ brandEnv: 'CSC_LINK="certs/gone.p12"\n' });
+    const places = [targetDir, brand, companyDir].map((root) => path.join(root, 'certs', 'gone.p12'));
+
+    for (const dryRun of [false, true]) {
+      assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env, dryRun, execFn: noExec }), (error) => {
+        assert.ok(error.message.includes(`CSC_LINK: no file at ${places.join(' or ')}. Nothing was published.`), error.message);
+        return true;
+      });
+    }
+  });
+
+  test('desktop: a secret pasted where a signing path goes stops the send, and no line or error shows any part of it', () => {
+    const { brand, targetDir, env } = tmpDesktopBrand({});
+    const said = [];
+    const say = (line) => said.push(String(line));
+
+    for (const key of ['CSC_LINK', 'CSC_INSTALLER_LINK', 'APPLE_API_KEY']) {
+      for (const pasted of PASTED_SECRETS) {
+        fs.writeFileSync(path.join(brand, '.env'), serializeEnv({ [key]: pasted }));
+
+        assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: { log: say, warn: say, error: say }, env, execFn: noExec }), (error) => {
+          assert.ok(error.message.includes(key) && error.message.includes(`a value of ${pasted.length} characters`), error.message);
+          say(error.message);
+          return true;
+        });
+      }
+    }
+
+    assert.deepStrictEqual(PASTED_SECRETS.flatMap((pasted) => shownPieces(said.join('\n'), pasted)), []);
+  });
+
+  test('desktop: a signing path that climbs out with ../ stops the send naming it, though a file is there', () => {
+    const typed = '../certs/other.p12';
+    const { targetDir, env } = tmpDesktopBrand({ brandEnv: `CSC_LINK="${typed}"\n` });
+    jetpack.write(path.join(targetDir, typed), 'p12-bytes');
+
+    assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env, execFn: noExec }), (error) => {
+      assert.ok(error.message.includes(typed), error.message);
+      return true;
+    });
+  });
+
+  // The path is one on the Windows machine, so a file of that name on this one is another file
+  test('desktop: a Windows certificate path is sent as its text, though the brand holds a file there', () => {
+    const { brand, targetDir, env } = tmpDesktopBrand({ brandEnv: 'WIN_EV_TOKEN_PATH="certs/ev.pfx"\n' });
+    jetpack.write(path.join(brand, 'certs', 'ev.pfx'), 'pfx-bytes');
+
+    assert.deepStrictEqual(sentDesktopSecrets({ targetDir, env }), { WIN_EV_TOKEN_PATH: 'certs/ev.pfx' });
+  });
+
+  test('desktop: a thumbprint and paths of the Windows machine are sent as written, and refused for no missing file', () => {
+    for (const certificate of ['a'.repeat(40), 'C:\\certs\\ev.pfx']) {
+      const values = { WIN_EV_TOKEN_PATH: certificate, SIGNTOOL_PATH: 'C:\\sdk\\signtool.exe' };
+      const brandEnv = Object.entries(values).map(([key, value]) => `${key}="${value}"\n`).join('');
+
+      assert.deepStrictEqual(sentDesktopSecrets(tmpDesktopBrand({ brandEnv })), values);
+    }
+  });
+
+  test('desktop: both Windows signing keys come from the company\'s .env, and a brand\'s own line wins', () => {
+    const companyEnv = `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"\nWIN_CSC_KEY_PASSWORD="company-pin"\n`;
+
+    assert.deepStrictEqual(sentDesktopSecrets(tmpDesktopBrand({ companyEnv })), {
+      WIN_EV_TOKEN_PATH: 'a'.repeat(40),
+      WIN_CSC_KEY_PASSWORD: 'company-pin',
+    });
+    assert.deepStrictEqual(sentDesktopSecrets(tmpDesktopBrand({ companyEnv, brandEnv: 'WIN_CSC_KEY_PASSWORD="brand-pin"\n' })), {
+      WIN_EV_TOKEN_PATH: 'a'.repeat(40),
+      WIN_CSC_KEY_PASSWORD: 'brand-pin',
+    });
+  });
+
+  test('desktop: a refused send names the company\'s .env too, for a missing key every brand of it shares', () => {
+    const { brand, targetDir, env } = tmpDesktopBrand({});
+    const file = path.join(brand, 'config', 'omega.json5');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('desktop: {}', "desktop: { type: 'desktop' }"));
+
+    assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env, execFn: noExec }), (error) => {
+      for (const key of ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']) {
+        assert.match(error.message, new RegExp(`${key} .*: set it in the \\.env of the brand or its company, then re-run\\.`));
+      }
+      return true;
+    });
   });
 
   test('seams: backend brings the service-account key as an extra secret, from the brand chain', () => {

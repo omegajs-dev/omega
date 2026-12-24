@@ -13,6 +13,13 @@ const { composeBrandTokens, parseHex, relativeLuminance, renderBrandScss, DEFAUL
 
 const HEX = /^#[0-9a-f]{6}$/;
 
+/** What one block of the partial's mixin sets, property to value, in whatever order it prints them. */
+function blockOf(scss, selector) {
+  const [, rest] = scss.split(`\n  ${selector} {\n`);
+
+  return Object.fromEntries(rest.slice(0, rest.indexOf('}')).trim().split('\n').map((line) => line.trim().replace(/;$/, '').split(': ')));
+}
+
 describe('brand-tokens', () => {
   // ─── Ramp math ───────────────────────────────────────────────────────────────
   test('composeBrandTokens: full ramp from a mid blue, white ink, darkening hover', () => {
@@ -64,33 +71,35 @@ describe('brand-tokens', () => {
 
     assert.ok(scss.includes('$primary: #ff0066;'), 'the compile-time accent Bootstrap derives from');
 
-    // The light ramp, the same six properties head.html inlines on web.
-    assert.ok(scss.includes([
-      '  :root {',
-      '    --omega-accent: #ff0066;',
-      '    --omega-accent-hover: #db0058;',
-      '    --omega-accent-active: #c70050;',
-      '    --omega-accent-subtle: rgba(255, 0, 102, 0.12);',
-      '    --omega-accent-ink: #111213;',
-      '    --omega-accent-ring: rgba(255, 0, 102, 0.35);',
-      '  }',
-    ].join('\n')), 'light ramp block');
+    // The light ramp, the same seven properties head.html inlines on web.
+    assert.deepStrictEqual(blockOf(scss, ':root'), {
+      '--omega-accent': '#ff0066',
+      '--omega-accent-rgb': '255, 0, 102',
+      '--omega-accent-hover': '#db0058',
+      '--omega-accent-active': '#c70050',
+      '--omega-accent-subtle': 'rgba(255, 0, 102, 0.12)',
+      '--omega-accent-ink': '#111213',
+      '--omega-accent-ring': 'rgba(255, 0, 102, 0.35)',
+    }, 'light ramp block');
 
     // The dark variant, under the explicit stamp (the OS-preference block
-    // carries the same six, one indent deeper).
-    assert.ok(scss.includes([
-      "  :root[data-bs-theme='dark'] {",
-      '    --omega-accent: #ff3385;',
-      '    --omega-accent-hover: #ff0f6f;',
-      '    --omega-accent-active: #fa0064;',
-      '    --omega-accent-subtle: rgba(255, 51, 133, 0.16);',
-      '    --omega-accent-ink: #111213;',
-      '    --omega-accent-ring: rgba(255, 51, 133, 0.35);',
-      '  }',
-    ].join('\n')), 'dark ramp block');
+    // carries the same seven, one indent deeper).
+    assert.deepStrictEqual(blockOf(scss, ":root[data-bs-theme='dark']"), {
+      '--omega-accent': '#ff3385',
+      '--omega-accent-rgb': '255, 51, 133',
+      '--omega-accent-hover': '#ff0f6f',
+      '--omega-accent-active': '#fa0064',
+      '--omega-accent-subtle': 'rgba(255, 51, 133, 0.16)',
+      '--omega-accent-ink': '#111213',
+      '--omega-accent-ring': 'rgba(255, 51, 133, 0.35)',
+    }, 'dark ramp block');
 
-    assert.strictEqual((scss.match(/--omega-accent: #ff3385;/g) || []).length, 2, 'the dark ramp is stamped twice: the OS preference and the explicit stamp');
-    assert.strictEqual((scss.match(/--omega-accent: #ff0066;/g) || []).length, 2, 'and the light ramp twice: bare :root and the explicit stamp');
+    for (const line of ['--omega-accent: #ff3385;', '--omega-accent-rgb: 255, 51, 133;']) {
+      assert.strictEqual(scss.split(line).length - 1, 2, `the dark ramp is stamped twice, the OS preference and the explicit stamp: ${line}`);
+    }
+    for (const line of ['--omega-accent: #ff0066;', '--omega-accent-rgb: 255, 0, 102;']) {
+      assert.strictEqual(scss.split(line).length - 1, 2, `and the light ramp twice, bare :root and the explicit stamp: ${line}`);
+    }
 
     assert.ok(scss.includes('@media (prefers-color-scheme: dark) {'), 'OS preference carries');
     assert.ok(scss.includes(":root[data-bs-theme='dark'] {"), 'the explicit dark stamp beats the OS');

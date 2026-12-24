@@ -21,6 +21,9 @@ const UNREACHED = Object.fromEntries(['_download', '_discoverOrgs', '_registerOr
 const OMEGA_HOME = 'C:\\Users\\me\\AppData\\Local\\omega-runner';
 const HOMES      = [OMEGA_HOME];
 
+// The two keys a signing job brings with it: no line or message of the box's names one.
+const SIGNING_KEYS = /WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD/;
+
 describe('runner command: Windows EV-token signing runner', () => {
   const step = steps();
 
@@ -378,20 +381,21 @@ describe('runner command: Windows EV-token signing runner', () => {
     assert.match(threw.message, /Usage:.*register-org/);
   }));
 
-  test('runner install without GH_TOKEN throws: off a TTY, naming the key, nothing registered', step(async () => {
+  test('runner install with nothing set throws: off a TTY, naming the box\'s two required settings alone, nothing registered', step(async () => {
     const jetpack = require('fs-jetpack');
     const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
 
     jetpack.write(path.join(SCRATCH_HOME, ENV_FILE), 'GH_TOKEN=""\n');   // and the home has none saved either
 
     let threw;
-    // The platform gate passes: the TOKEN check is what must fire.
+    // The platform gate passes: the settings check is what must fire.
     try {
       await runner({ _: ['runner', 'install'], _home: SCRATCH_HOME, env: boxEnv({}), _interactive: false, ...UNREACHED });
     } catch (e) { threw = e; }
 
     assert.notStrictEqual(threw, undefined);
-    assert.ok(threw.message.includes('GH_TOKEN'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('GH_TOKEN')}`);
+    assert.match(threw.message, /GH_TOKEN, SIGNTOOL_PATH/);
+    assert.doesNotMatch(threw.message, SIGNING_KEYS);
     assert.ok(threw.message.includes('no terminal to ask in'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('no terminal to ask in')}`);
     // Off a TTY it refuses BEFORE it acts: no download, no registration.
     assert.strictEqual(jetpack.exists(path.join(SCRATCH_HOME, '_template')), false);
@@ -806,15 +810,15 @@ describe('runner command: Windows EV-token signing runner', () => {
   }));
 
   test('uninstall removes the runner home but keeps the box .env and its logs', step(async () => {
-    // Configuration is not install state: a re-install never asks for the PIN or
-    // the token again. Nor is the box's own trail: runner.log is what this very
-    // uninstall is writing. With neither on disk the home goes whole.
+    // Configuration is not install state: a re-install never asks for the token
+    // again. Nor is the box's own trail: runner.log is what this very uninstall
+    // is writing. With neither on disk the home goes whole.
     const jetpack = require('fs-jetpack');
     const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
     const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
 
     const home = mkTmp('omega-runner-home-');
-    jetpack.write(path.join(home, ENV_FILE), 'WIN_CSC_KEY_PASSWORD=keep-me');
+    jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN=keep-me');
     jetpack.write(runnerEnv.runnerLogFile(home), '# omega log\n');
     jetpack.write(path.join(home, 'config.json'), { registeredOrgs: ['foo'] });
     jetpack.write(path.join(home, 'actions-runner-foo', 'config.cmd'), 'rem foo');
@@ -830,7 +834,7 @@ describe('runner command: Windows EV-token signing runner', () => {
     await runner.removeRunnerHomeWithRetry(new Set(), home);
 
     assert.deepStrictEqual(jetpack.list(home).sort(), [ENV_FILE, 'allowed-actors.txt', 'allowed-repos.txt', 'logs']);
-    assert.strictEqual(jetpack.read(path.join(home, ENV_FILE)), 'WIN_CSC_KEY_PASSWORD=keep-me');
+    assert.strictEqual(jetpack.read(path.join(home, ENV_FILE)), 'GH_TOKEN=keep-me');
     assert.strictEqual(jetpack.read(runnerEnv.runnerLogFile(home)), '# omega log\n');
     assert.strictEqual(jetpack.read(path.join(home, 'allowed-repos.txt')), 'omegajs-dev/omega-omega\n');
 
@@ -876,8 +880,6 @@ describe('runner command: Windows EV-token signing runner', () => {
     jetpack.write(path.join(home, ENV_FILE), [
       'GH_TOKEN="ghp_from_the_box"',
       'OMEGA_RUNNER_ORGS="acme"',
-      `WIN_EV_TOKEN_PATH="${'a'.repeat(40)}"`,
-      'WIN_CSC_KEY_PASSWORD="1234"',
       'SIGNTOOL_PATH="C:/sdk/signtool.exe"',
     ].join('\n'));
 
@@ -901,6 +903,23 @@ describe('runner command: Windows EV-token signing runner', () => {
     assert.ok(written.includes("This box's signing configuration"), `expected ${JSON.stringify(written)} to include ${JSON.stringify("This box's signing configuration")}`);
     assert.ok(written.includes('Saved to'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('Saved to')}`);
     assert.strictEqual((written.match(/# omega log/g) || []).length, 2);   // both runs kept
+  }));
+
+  test('`status` says which of the box\'s settings are set, and names neither signing key', step(async () => {
+    const jetpack = require('fs-jetpack');
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
+
+    const home = mkTmp('omega-runner-home-');
+    jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN="ghp_from_the_box"\nSIGNTOOL_PATH="C:/sdk/signtool.exe"\n');
+
+    await runner({ _: ['runner', 'status'], _home: home, env: boxEnv({}), _interactive: false });
+
+    // What a subcommand prints is in the box's own log too.
+    const said = jetpack.read(runnerEnv.runnerLogFile(home));
+    assert.match(said, /GH_TOKEN/);
+    assert.match(said, /SIGNTOOL_PATH/);
+    assert.doesNotMatch(said, SIGNING_KEYS);
   }));
 
   test('off Windows a subcommand refuses BEFORE it writes: no runner home left in the cwd', step(async (t) => {

@@ -7,7 +7,8 @@
 // loads, the pure checks included, and only a cloud session skips those cases.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, needs } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, needs, freePort } = require('@omega.js/devkit/test');
+const dgram = require('node:dgram');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -198,6 +199,20 @@ describe('local-https', () => {
       assert.strictEqual(refusal.lostPort, port);
     });
   }
+
+  test('a port with a UDP socket on it is listened on: it is the sign a run keeps its own port with', { skip: needs('mkcert') }, async (t) => {
+    const certs = await ensureLocalHttpsCerts({ certsDir: mkTmp('devkit-https-kept-') });
+    assert.ok(certs, 'certs available');
+    const port = await freePort();
+    const sign = dgram.createSocket('udp4').bind(port);
+    t.after(() => sign.close());
+    await once(sign, 'listening');
+
+    const proxy = await startLocalHttpsProxy({ port, targetPort: 9, certs });
+    t.after(() => proxy.close());
+
+    assert.strictEqual(proxy.address().port, port);
+  });
 
   test('plain http on the TLS port → 307 redirect to https (same host + path)', { skip: needs('mkcert') }, async () => {
     const dir = mkTmp('devkit-https-redirect-');

@@ -115,8 +115,8 @@ describe('cli', () => {
       assert.ok(fs.existsSync(path.join(root, file)), `${file} scaffolded`);
     }
 
-    // No `.env` scaffolds: the brand root's .env is the one file humans and the
-    // manager edit, a target .env is an optional per-key override a HUMAN
+    // No `.env` scaffolds: humans and the manager edit the brand root's and its
+    // company's, a target .env is an optional per-key override a HUMAN
     // writes, and no machine writes one.
     assert.ok(!fs.existsSync(path.join(root, '.env')), 'no target .env is scaffolded');
 

@@ -84,7 +84,7 @@ module.exports.run = createServiceRunner({
     }
 
     if (!haveCreds) {
-      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env)' };
+      return gate || { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env of the brand or its company)' };
     }
 
     const firebaseApi = makeApi();
@@ -102,8 +102,8 @@ module.exports.run = createServiceRunner({
       console.log(`    ${chalk.green('✓')} Access healed: ${chalk.cyan(access.grantor)} granted ${chalk.cyan(access.manageEmail)} ${chalk.cyan(access.roles.join(' + '))} on ${chalk.cyan(projectId)}`);
     }
 
-    // The schema's `false` default is no answer, so a brand that never wrote
-    // the key is asked once and the answer lands either way
+    // The schema's `false` default is no answer, so a brand is asked once when neither
+    // its file nor its company's holds the key, and the answer lands either way
     await resolveConfigValue(context, {
       path: 'cloud.shared',
       label: 'Shared Firebase project',

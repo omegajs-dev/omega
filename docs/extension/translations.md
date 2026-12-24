@@ -67,7 +67,8 @@ The [test-framework.md](test-framework.md) ships a `locales.test.js` pattern tha
 
 ## Disabling translations
 
-Leave `translation.languages` unset (or empty) in omega.json5 — translation is opt-in and off by default.
+- Leave `translation.languages` unset (or empty) in omega.json5: translation is opt-in and off by default.
+- With languages named, any of these turns it off: `translation: false`, `translation.enabled: false`, or `translation.providers: { claude: false }` with no other engine named. The build then logs one line and ships the source language alone.
 
 ## Cost / API key
 

@@ -13,20 +13,20 @@
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const chalk = require('chalk').default;
-const jetpack = require('fs-jetpack');
 
 const { input, checkbox, confirm } = require('@omega.js/devkit/prompt');
 const { readOrigin } = require('@omega.js/devkit/git-remote');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
-const { TARGETS, TARGET_TYPE_ROWS, targetEntries, resolveCompany, deriveBundleIdPrefix, sourceRepo, repoDrift, getAtPath, defaultAddressReason } = require('@omega.js/config');
+const { TARGETS, TARGET_TYPE_ROWS, targetEntries, resolveCompany, deriveBundleIdPrefix, sourceRepo, repoDrift, getAtPath, deepMerge, defaultAddressReason } = require('@omega.js/config');
 
 const { DEFAULTS } = require('./config.js');
 const { resolveBrandRoot, loadBrand } = require('./lib/brand.js');
 const { askCompanyId, validateCompanyId } = require('./lib/company-question.js');
-const { buildScaffoldPlan, applyScaffoldPlan, printPlanResults, targetSeeds } = require('./lib/scaffold.js');
+const { buildScaffoldPlan, applyScaffoldPlan, printPlanResults, targetSeeds, BUNDLE_ID_PREFIX } = require('./lib/scaffold.js');
 const { isTemplateCopy } = require('./lib/template-marker.js');
 const { askOwner } = require('./lib/github-owners.js');
-const { writeBrandConfig } = require('./lib/config-write.js');
+const { writeBrandConfig, configHome } = require('./lib/config-write.js');
+const { isOpen } = require('./lib/config-flow.js');
 const { startProgram } = require('@omega.js/devkit/start-program');
 const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 const { stopError } = require('@omega.js/devkit/stop-signals');
@@ -45,15 +45,37 @@ const ID_HINT = 'lowercase letters, numbers, dashes; starts with a letter';
 const isAdminEmail = (value) => value.trim().includes('@');
 
 /**
- * The bundle-id prefix a brand derives: reverse-DNS of its COMPANY's domain
- * when it names one, else its own. The fresh wizard and a rerun both read it,
- * and the config gets it only for targets that sign apps.
+ * The bundle-id prefix a brand derives: reverse-DNS of its COMPANY's domain when
+ * it names one, else its own. The fresh wizard and a rerun both read it, and the
+ * config gets it only for targets that sign apps, where nothing names one. An app
+ * id is for good, so a company that is not on this machine derives none: its file,
+ * unread here, may name another.
  *
- * @param {{ url?: string }} company - The resolved company
+ * @param {{ id: string|null, root: string|null, url: string|null }} company - The resolveCompany() answer
  * @param {string} url - The brand's own url
- * @returns {string} The prefix
+ * @returns {string|null} The prefix, or null for none
  */
-const bundleIdPrefixFor = (company, url) => deriveBundleIdPrefix(company.url || url);
+function bundleIdPrefixFor(company, url) {
+  if (!company.id) return deriveBundleIdPrefix(url);
+  return company.root ? deriveBundleIdPrefix(company.url) : null;
+}
+
+/**
+ * Save the bundle-id prefix a fresh brand's targets need and nobody names: for the whole
+ * company it was made from, so its next brand reads it, else in the brand's new file.
+ *
+ * @param {string} brandRoot - The new brand's root
+ * @param {object} answers - The collectAnswers() answer
+ * @param {object} options - The run options
+ */
+function saveBundleIdPrefix(brandRoot, answers, options) {
+  const context = { brandRoot, companyRoot: answers.companyRoot, options };
+  const { [BUNDLE_ID_PREFIX]: prefix } = targetSeeds(answers, answers.inherited);
+  // A dry run made no brand file to plan an edit of
+  const unmade = options.dryRun && configHome(context, BUNDLE_ID_PREFIX, prefix).root === brandRoot;
+
+  if (prefix && !unmade) writeBrandConfig(context, { [BUNDLE_ID_PREFIX]: prefix });
+}
 
 const removalLine = (name) => `Removing a target is by hand: delete targets/${name} and its entry in config/omega.json5.`;
 
@@ -165,19 +187,19 @@ function warnMissingTools(targets, { execFn, env }) {
 }
 
 /**
- * The admin-account list a fresh brand would inherit without writing
- * anything: the company layer's account.admins when the brand names a company
- * whose tree resolves here, else the manager's built-in default.
+ * The admin-account list a fresh brand inherits without writing anything, and
+ * who names it: the company's file, else omega's default.
  *
- * @param {object} company - The resolveCompany() answer for this brand.
+ * @param {object} inherited - What the brand reads before it answers anything
+ * @param {object|null} companyConfig - The company's file, null with none
  * @returns {{ list: Array, source: string }}
  */
-function inheritedAdmins(company) {
-  const companyAdmins = company.config?.account?.admins;
-
-  return Array.isArray(companyAdmins) && companyAdmins.length > 0
-    ? { list: companyAdmins, source: 'company config' }
-    : { list: DEFAULTS.account.admins, source: 'built-in default' };
+function inheritedAdmins(inherited, companyConfig) {
+  return {
+    // `account: false` at the company leaves no list
+    list: getAtPath(inherited, 'account.admins') || [],
+    source: getAtPath(companyConfig, 'account.admins') === undefined ? 'built-in default' : 'company config',
+  };
 }
 
 /**
@@ -331,6 +353,9 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
     brand: { name, url },
     ...(companyId ? { company: { id: companyId } } : {}),
   }, { env });
+  // What the brand reads before it answers anything, by the loader's own merge: a key
+  // answered here is neither asked nor written
+  const inherited = deepMerge(DEFAULTS, company.config);
 
   // description / tagline — optional; empty answers stay out of the config
   let description = options.description ?? null;
@@ -350,39 +375,47 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
   }
   warnMissingTools(targetEntriesFromTypes(targetTypes), options);
 
-  const owner = await resolveOwner(options, interactive, id, origin);
+  const owner = await resolveOwner(options, interactive, id, origin, getAtPath(inherited, 'repo.owner'));
 
-  // accounts — inherit by default (null writes nothing); customizing lands
+  // accounts: inherit by default (null writes nothing); customizing lands
   // the brand's own account.admins
-  const accountAdmins = await collectAccountAdmins(inheritedAdmins(company), interactive, url, options);
+  const accountAdmins = await collectAccountAdmins(inheritedAdmins(inherited, company.config), interactive, url, options);
 
   return {
     id,
     name,
     url,
     company: companyId ? { id: companyId } : null,
+    companyRoot: company.dir,
     description: description || null,
     tagline: tagline || null,
-    email: deriveEmail(url),
+    email: isOpen(inherited, 'brand.contact.email') ? deriveEmail(url) : null,
     targets: targetEntriesFromTypes(targetTypes),
     repo: owner ? { owner } : null,
     accountAdmins,
     bundleIdPrefix: bundleIdPrefixFor(company, url),
+    inherited,
   };
 }
 
 /**
- * The GitHub owner of the brand's repos: the --owner flag, else the question in
- * a TTY (the origin's owner as its default), else the origin's owner.
+ * The GitHub owner of the brand's repos: the --owner flag, else the company's (unless
+ * the folder came from another owner's repo), else the question in a TTY (the origin's
+ * owner as its default), else the origin's owner.
  *
  * @returns {Promise<string|null>} The owner, or null to write no `repo` block
  */
-async function resolveOwner(options, interactive, brandId, origin) {
+async function resolveOwner(options, interactive, brandId, origin, companyOwner) {
   if (options.owner != null) {
     if (typeof options.owner !== 'string' || !options.owner.trim()) {
       throw new Error('Invalid --owner: pass the GitHub owner (--owner=acme)');
     }
     return options.owner.trim();
+  }
+  // GitHub logins compare case-insensitively
+  if (companyOwner && (!origin.owner || origin.owner.toLowerCase() === companyOwner.toLowerCase())) {
+    console.log(`${chalk.dim('•')} GitHub owner: ${chalk.cyan(companyOwner)} ${chalk.dim('(the company\'s)')}`);
+    return null;
   }
   if (!interactive) {
     return origin.owner || null;
@@ -419,8 +452,6 @@ function answersFromBrand(brand) {
     // scaffolds targets/admin around whichever framework it declares.
     // A brand with none keeps none: a rerun never writes default targets.
     targets: targetEntries(brand.config),
-    // The loaded config's `company` is always resolved: a standalone brand's is its own name and url
-    bundleIdPrefix: brand.config.certificates?.providers?.apple?.bundleIdPrefix || bundleIdPrefixFor(brand.config.company, url),
   };
 }
 
@@ -536,14 +567,13 @@ async function addTargets(brandRoot, answers, options, interactive) {
     throw new Error(`targets.${taken.name} is already another type's name: add the ${taken.type} target to config/omega.json5 by hand under a free name`);
   }
   if (added.length > 0) {
-    // Each new target also gets the brand-level keys a fresh scaffold would
-    // write for it, where the brand (company layer included) has none yet
+    // Each new target also gets the keys a fresh brand would get for it,
+    // where the brand (company layer included) has none yet
     const { config } = loadBrand(brandRoot, { env: options.env });
-    const has = (dotPath) => getAtPath(config, dotPath) != null;
-    const seeds = Object.entries(targetSeeds({ ...answers, targets: added })).filter(([dotPath]) => !has(dotPath));
-    writeBrandConfig({ brandRoot, options }, {
+    const company = resolveCompany(brandRoot, undefined, { env: options.env });
+    writeBrandConfig({ brandRoot, companyRoot: company.dir, options }, {
       ...Object.fromEntries(added.map((entry) => [`targets.${entry.name}`, { type: entry.type }])),
-      ...Object.fromEntries(seeds),
+      ...targetSeeds({ ...answers, targets: added, bundleIdPrefix: bundleIdPrefixFor(company, answers.url) }, config),
     });
   }
   warnMissingTools([...answers.targets, ...added], options);
@@ -640,6 +670,7 @@ async function runOnboard(cwd, options = {}) {
   const plan = buildScaffoldPlan(answers);
   const results = applyScaffoldPlan(brandRoot, plan, { dryRun: options.dryRun });
   printPlanResults(results);
+  if (mode === 'fresh') saveBundleIdPrefix(brandRoot, answers, options);
 
   if (options.dryRun) {
     console.log('');

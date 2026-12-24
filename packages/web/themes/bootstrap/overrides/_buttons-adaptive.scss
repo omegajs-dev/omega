@@ -6,6 +6,16 @@
 // Uses CSS custom properties from _color-shades.scss for hover/active states.
 
 // ============================================
+// Keyboard focus
+// ============================================
+
+// Bootstrap mixes its focus ring from this value, and paints none where a button has no value.
+// `:where` weighs nothing, so a variant's own value wins.
+:where(.btn) {
+  --bs-btn-focus-shadow-rgb: var(--omega-accent-rgb);
+}
+
+// ============================================
 // Solid Adaptive Buttons
 // ============================================
 // Dark button in light mode, light button in dark mode

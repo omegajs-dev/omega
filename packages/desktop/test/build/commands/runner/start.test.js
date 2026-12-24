@@ -7,7 +7,7 @@
 const { SCRATCH_HOME, SCRATCH_STARTUP_DIR, FILLED } = require('../../../../dist/test/utils/runner-scratch.js');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../../dist/vendor/devkit/env-file.js');
 const { boxEnv, defaultHomeOn } = require('../../../lib/_box-env.js');
 
@@ -81,7 +81,9 @@ describe('runner command: start and restart', () => {
       await runner({ _: ['runner', 'start'], _home: home, env: boxEnv({}), _logger: logger, _prompt: {}, _interactive: false });
     } catch (e) { threw = e; }
     assert.notStrictEqual(threw, undefined);
-    assert.ok(threw.message.includes('GH_TOKEN'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('GH_TOKEN')}`);
+    // The box's own settings alone: a signing job brings its two keys with it.
+    assert.match(threw.message, /GH_TOKEN, SIGNTOOL_PATH/);
+    assert.doesNotMatch(threw.message, /WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD/);
     assert.ok(threw.message.includes(path.join(home, ENV_FILE)), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(path.join(home, ENV_FILE))}`);
     assert.ok(threw.message.includes('no terminal'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('no terminal')}`);
 
@@ -92,14 +94,48 @@ describe('runner command: start and restart', () => {
     await runner.startPreflight({
       home, env, logger, interactive: true,
       prompt: {
-        input:    async ({ message, default: suggestion }) => (message.startsWith('SIGNTOOL_PATH') ? (suggestion || 'C:/sdk/signtool.exe') : 'a'.repeat(40)),
-        password: async ({ message }) => (message.startsWith('GH_TOKEN') ? 'ghp_answered' : '1234'),
+        input:    async () => 'C:/sdk/signtool.exe',
+        password: async () => 'ghp_answered',
         checkbox: async () => { checkboxes++; return []; },
       }, command: 'runner start',
     });
     assert.strictEqual(env.GH_TOKEN, 'ghp_answered');
     assert.ok(jetpack.read(path.join(home, ENV_FILE)).includes('GH_TOKEN="ghp_answered"'), `expected ${JSON.stringify(jetpack.read(path.join(home, ENV_FILE)))} to include ${JSON.stringify('GH_TOKEN="ghp_answered"')}`);
     assert.strictEqual(checkboxes, 0);        // the orgs question belongs to install and config
+  }));
+
+  test('`start` goes on and asks nothing on a box with its own settings and neither signing key', step(async (t) => {
+    const jetpack = require('fs-jetpack');
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const shortcut = path.join(SCRATCH_STARTUP_DIR, `omega-runner-${require('os').hostname().toLowerCase()}-acme.cmd`);
+    t.after(() => jetpack.remove(shortcut));
+    jetpack.write(shortcut, '@echo off\r\n');
+
+    const home = mkTmp('omega-runner-home-');
+    // Installed and current, so `start` goes straight to its spawns.
+    jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
+    jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
+    jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
+    jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN="ghp_from_the_box"\nSIGNTOOL_PATH="C:/sdk/signtool.exe"\n');
+
+    // The shell holds no value of the box's and neither signing key, and a person sits at the terminal.
+    const env = {
+      ...ownEnv(['GH_TOKEN', 'OMEGA_RUNNER_ORGS', 'SIGNTOOL_PATH', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']),
+      OMEGA_RUNNER_FORCE: '1',
+    };
+    const asked = [];
+    const ask = async ({ message }) => { asked.push(message); return ''; };
+    const spawned = [];
+
+    const code = await runner({
+      _: ['runner', 'start'], _home: home, env, _interactive: true, _prompt: { input: ask, password: ask, checkbox: ask },
+      _listeners: () => [],
+      _spawn: (dir) => { spawned.push(dir); return { ok: true, pid: 1001 }; },
+    });
+
+    assert.deepStrictEqual(asked, []);
+    assert.deepStrictEqual(spawned, [path.join(home, 'actions-runner-acme')]);
+    assert.strictEqual(code, undefined);
   }));
 
   test('`start` warns when OMEGA_RUNNER_ORGS names orgs this install never registered', step(async () => {

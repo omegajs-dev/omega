@@ -21,7 +21,6 @@ In your consuming project's `src/assets/css/main.scss`:
 // 1. Import the framework, configuring Classy's !default variables — the
 //    theme loads with YOUR values
 @use 'omega:main' with (
-  $primary: #FF0000,          // Change primary color to red
   $classy-bg-light: #F5F5F5,  // Change light mode background
   $classy-bg-dark: #1A1A1A,   // Change dark mode background
   $font-family-sans-serif: ('Inter', sans-serif),  // Change font
@@ -43,7 +42,7 @@ look, author a new theme instead — see `docs/shared/theming.md`.)
 See `_config.scss` for the full list of variables you can override:
 
 ### Bootstrap Colors
-- `$primary` - Primary brand color
+- The brand's color is no Sass variable: set `brand.color` in `config/omega.json5`
 - `$secondary` - Secondary color
 - `$success`, `$info`, `$warning`, `$danger` - Utility colors
 - `$light`, `$dark` - Light and dark variants

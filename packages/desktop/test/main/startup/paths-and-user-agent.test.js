@@ -1,6 +1,7 @@
 // Verifies the early-init customizations applied in main.js#initialize:
 //   - userData path gets an environment suffix: " (Testing)" under the test
-//     harness, " (Development)" in dev, untouched in production
+//     harness, " (Development)" in dev, untouched in production; a test run's
+//     is in the project it runs in
 //   - app.userAgentFallback is set to a branded template via node-powertools.template
 //
 // These are observable side-effects of `omega.initialize()` so we just inspect
@@ -24,6 +25,14 @@ describe('startup paths + global user agent', () => {
       assert.strictEqual(type, 'string');
       assert.strictEqual(userData.endsWith(' (Testing)'), true);
     });
+
+    // The launch runs in the project, so its cwd is where the folder has to be.
+    test('a test run keeps its userData in its own project', step(() => {
+      const fs = require('fs');
+      const path = require('path');
+      const { app } = require('electron');
+      return { folder: fs.realpathSync(path.dirname(app.getPath('userData'))), own: fs.realpathSync(path.join(process.cwd(), '.omega')) };
+    }), ({ folder, own }) => assert.strictEqual(folder, own));
 
     test('testing userData dir is freshly created (wiped at boot)', step(() => {
       const fs = require('fs');

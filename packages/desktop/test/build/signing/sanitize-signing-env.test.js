@@ -8,13 +8,11 @@ const { describe, test } = require('@omega.js/desktop/test');
 
 describe('sanitize-signing-env', () => {
   test('deletes empty-string signing keys and reports them', () => {
-    const env = { CSC_LINK: '', CSC_KEY_PASSWORD: '', PATH: '/usr/bin' };
+    const env = { CSC_LINK: '', CSC_INSTALLER_LINK: '', CSC_KEY_PASSWORD: '', PATH: '/usr/bin' };
     const removed = sanitizeSigningEnv(env);
 
-    assert.deepStrictEqual(removed.sort(), ['CSC_KEY_PASSWORD', 'CSC_LINK']);
-    assert.strictEqual('CSC_LINK' in env, false);
-    assert.strictEqual('CSC_KEY_PASSWORD' in env, false);
-    assert.strictEqual(env.PATH, '/usr/bin');
+    assert.deepStrictEqual(removed.sort(), ['CSC_INSTALLER_LINK', 'CSC_KEY_PASSWORD', 'CSC_LINK']);
+    assert.deepStrictEqual(env, { PATH: '/usr/bin' });
   });
 
   test('whitespace-only values count as empty', () => {

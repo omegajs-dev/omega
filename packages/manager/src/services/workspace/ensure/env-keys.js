@@ -10,11 +10,11 @@
 const chalk = require('chalk').default;
 
 const { generatedEnvKeys } = require('@omega.js/config');
-const { mintGeneratedKey } = require('../../../lib/env-secret.js');
+const { mintGeneratedKey, envHome } = require('../../../lib/env-secret.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 module.exports = async (context) => {
-  const { brandRoot, options = {} } = context;
+  const { options = {} } = context;
   const { env = process.env } = options;
 
   const minted = [];
@@ -28,14 +28,14 @@ module.exports = async (context) => {
     }
 
     if (options.dryRun) {
-      dryRunPlan(`mint ${name} into the brand .env`);
+      dryRunPlan(`mint ${name} into ${envHome(context, name).place}`);
       planned.push(name);
       continue;
     }
 
     // The mint — and its success line — live once, in lib/env-secret.js, so
     // this op and the setup contract report an identical key identically
-    mintGeneratedKey(brandRoot, name, { env });
+    mintGeneratedKey(context, name, { env });
     minted.push(name);
   }
 

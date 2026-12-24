@@ -10,12 +10,10 @@
  *
  * Nothing here imports desktop or backend: devkit never requires a framework.
  */
-const path = require('node:path');
 const fs = require('node:fs');
 const jetpack = require('fs-jetpack');
-const { findBrandRoot } = require('@omega.js/config');
 
-const { deriveSigningEnv, signingPathCandidates } = require('./signing-env.js');
+const { deriveSigningEnv, signingPathCandidates, signingValueKind, SIGNING_FILE_KEYS } = require('./signing-env.js');
 const { resolveServiceAccountPath } = require('./service-account.js');
 
 // The env schema's name for the backend deploy credential
@@ -27,55 +25,39 @@ const SERVICE_ACCOUNT_KEY = 'OMEGA_SERVICE_ACCOUNT_JSON';
 const CERTIFICATES_WALK = 'omega manage --service certificates';
 
 /**
- * Desktop's value seam: base64 for a value that names an existing file, the
- * value itself otherwise.
+ * Desktop's value seam: the base64 of the FILE a signing key names, every other value as it
+ * is written. The deriver below ran first, so a signing key's path is a full one to a file.
  *
- * The derived signing paths are ABSOLUTE and resolve as given. A RELATIVE one
- * resolves under the target root then the brand root, because an operator may type
- * `CSC_LINK=config/certs/mine.p12` by hand.
- *
- * @param {object} options
- * @param {string} options.targetDir - The target root.
- * @returns {function} `(value, key) => string`
+ * @param {string} value - The composed value.
+ * @param {string} key - Its key.
+ * @returns {string}
  */
-function fileValueResolver({ targetDir }) {
-  const brandRoot = findBrandRoot(targetDir);
-
-  return (value) => fileContentsBase64(value, { targetDir, brandRoot }) || value;
-}
-
-// The base64 contents of the file `value` names, or null when it names none.
-// Heuristic: a path-shaped value (a separator, or a typical cert/key extension)
-// that resolves to a real file. A path-shaped value that exists nowhere is
-// pushed as-is: it is a string.
-function fileContentsBase64(value, { targetDir, brandRoot }) {
-  const looksLikePath = /[/\\]/.test(value) || /\.(p12|pem|cer|p8|provisionprofile|crt|key|json)$/i.test(value);
-  if (!looksLikePath) return null;
-
-  const roots = path.isAbsolute(value) ? [''] : [targetDir, brandRoot].filter(Boolean);
-  for (const root of roots) {
-    const absolute = path.isAbsolute(value) ? value : path.join(root, value);
-    if (fs.existsSync(absolute) && fs.statSync(absolute).isFile()) {
-      return fs.readFileSync(absolute).toString('base64');
-    }
-  }
-
-  return null;
+function resolveSigningFile(value, key) {
+  return SIGNING_FILE_KEYS.includes(key) && signingValueKind(value) === 'path'
+    ? fs.readFileSync(value).toString('base64')
+    : value;
 }
 
 /**
- * Desktop's COMPOSED-map seam: the signing paths the brand's signing tree
- * holds, by the SAME derivation the desktop env load runs, plus the fix line
- * each key the tree could not answer should carry.
+ * Desktop's COMPOSED-map seam: the signing files, by the SAME derivation the
+ * desktop env load runs, plus the fix line each key the tree could not answer
+ * should carry.
  *
  * @param {object} options
  * @param {string} options.targetDir - The target root.
- * @param {object} [options.env] - The environment the tree is resolved in (default: process.env).
- * @returns {function} `(values) => { derived, fixes }`
+ * @param {object} [options.env] - The environment the levels are resolved in (default: process.env).
+ * @returns {function} `(values) => { derived, fixes }`; it throws on a typed path that names no file.
  */
 function signingValueDeriver({ targetDir, env = process.env }) {
   return (values) => {
     const { derived, problems } = deriveSigningEnv({ env, values, targetDir });
+
+    // A key with a problem and still a value was TYPED: its path would be sent as the certificate
+    const lost = problems.filter(({ key }) => values[key]?.trim());
+    if (lost.length > 0) {
+      throw new Error(`${lost.map(({ key, reason }) => `${key}: ${reason}.`).join('\n')} Nothing was published.`);
+    }
+
     const problemFor = new Map(problems.map(({ key, reason }) => [key, reason]));
 
     const fixes = {};
@@ -111,7 +93,7 @@ function serviceAccountSecret(targetDir) {
 // extension: plain string secrets, nothing to reshape.
 const SEAMS = {
   desktop: ({ targetDir, env }) => ({
-    resolveValue: fileValueResolver({ targetDir }),
+    resolveValue: resolveSigningFile,
     deriveValues: signingValueDeriver({ targetDir, env }),
   }),
   backend: ({ targetDir }) => ({
@@ -133,4 +115,4 @@ function targetSeams({ target, targetDir, env = process.env }) {
   return build ? build({ targetDir, env }) : {};
 }
 
-module.exports = { targetSeams, fileValueResolver, signingValueDeriver, serviceAccountSecret, SERVICE_ACCOUNT_KEY };
+module.exports = { targetSeams, signingValueDeriver, serviceAccountSecret, SERVICE_ACCOUNT_KEY };

@@ -2,10 +2,9 @@
  * Schema rules for `edge`: the Cloudflare switch and zone id, then the engine
  * data the manager's edge service reconciles a zone to (mail-auth DNS, zone
  * settings, the speed test, cache rules, the ruleset phases). Each engine
- * default is a PLATFORM default, resolved but never written into a brand file
- * (`materialize: false`), so a company or brand override, arrays replacing
- * whole, still wins. Company records (DMARC report addresses, BIMI logo,
- * verification TXTs, extra CSP hosts) are config, never a default here.
+ * default is a PLATFORM default, and a company or brand override, arrays
+ * replacing whole, wins over it. Company records (DMARC report addresses, BIMI
+ * logo, verification TXTs, extra CSP hosts) are config, never a default here.
  */
 
 const EDGE_RULES = [
@@ -37,7 +36,6 @@ const EDGE_RULES = [
       dmarcPolicy: 'quarantine', // 'none' | 'quarantine' | 'reject'
       spfIncludes: ['_spf.google.com', 'sendgrid.net'], // provider include appended automatically
     },
-    materialize: false,
     description: "The zone's mail-auth DNS: `spf` ('strict' for -all, 'soft' for ~all), `dmarcPolicy` ('none', 'quarantine', 'reject') and `spfIncludes` (the mailbox provider's include is appended automatically), beside the brand's own `dmarcReports` { rua, ruf }, `bimiLogo` and `records` [...]. The SendGrid domain-auth CNAMEs are never config: the edge service reads them live from SendGrid each run.",
   },
   {
@@ -109,7 +107,6 @@ const EDGE_RULES = [
       log_to_cloudflare: 'on',
       filter_logs_to_cloudflare: 'off',
     },
-    materialize: false,
     description: "Zone settings as a flat map keyed by the Cloudflare API setting id, bulk and addon (speed_brain, fonts) alike. The edge service's `zone-settings` operation diffs every key in one pass; a brand overrides any one with `edge.providers.cloudflare.settings.<setting_id>`.",
   },
   {
@@ -117,7 +114,6 @@ const EDGE_RULES = [
     type:        'object',
     required:    false,
     default:     { frequency: 'WEEKLY', region: 'us-central1' },
-    materialize: false,
     description: "The zone's scheduled speed test ({ frequency, region }), reconciled by its own operation.",
   },
   {
@@ -125,7 +121,6 @@ const EDGE_RULES = [
     type:        'boolean',
     required:    false,
     default:     true,
-    materialize: false,
     description: "Cloudflare Web Analytics for the zone: the beacon Cloudflare injects at the edge (static.cloudflareinsights.com), outside the consent gate. The edge service's `web-analytics` operation turns the account's RUM site for the zone on or off to match; the token needs \"Account Settings Write\".",
   },
   {
@@ -156,7 +151,6 @@ const EDGE_RULES = [
         priority: 200,
       },
     ],
-    materialize: false,
     description: "The zone's cache rules ([{ name, expression, edgeTtl, browserTtl, enabled, priority }]). The web build content-hashes every bundle under /assets, so those bytes cache for a year, and /build.js rides the same rule because every loader of it carries the build stamp (`?cb=`); HTML keeps its URL, so browsers hold it a minute and the edge copy is what a deploy purges. The HTML rule excludes /assets so one path has one lifetime, and it guards by host because a cache rule is zone-scoped: the api host (`api.` plus the target's own domain at every shape) answers extensionless user-scoped GETs (/authorize, /token, /omega/**, /mcp/**), and emailurl.<domain> is the proxied SendGrid link-tracking CNAME whose click and open URLs must reach SendGrid every time.",
   },
   {
@@ -175,7 +169,6 @@ const EDGE_RULES = [
         addSecurityHeaders: false,
       },
     },
-    materialize: false,
     description: "The zone's Managed Transforms, request and response, one switch per transform.",
   },
   {
@@ -194,7 +187,6 @@ const EDGE_RULES = [
         priority: 100,
       },
     ],
-    materialize: false,
     description: "The zone's response-header rules ([{ name, expression, headers, enabled, priority }]); `{ domain }` templates to the brand domain. A brand or company list replaces the default whole, so an override that appends CSP hosts restates the frame-ancestors rule.",
   },
   {
@@ -214,7 +206,6 @@ const EDGE_RULES = [
         priority: 100,
       },
     ],
-    materialize: false,
     description: "The zone's dynamic redirect rules, ORDERED, and the ONE home for a TEMPLATED redirect, i.e. one whose destination is computed from the request path: [{ name, expression, statusCode, preserveQueryString, targetUrl, enabled }]. `expression` and `targetUrl` ({ value } for a fixed URL, { expression } for a computed one) are Cloudflare's own filter language, because only the edge can answer a URL the build cannot enumerate: DashQR's printed `/c/<id>` codes redirect to `/code?id=<id>` with `targetUrl.expression: concat(\"https://\", http.host, \"/code?id=\", substring(http.request.uri.path, 3))`. The @omega.js/manager edge service reconciles them by `name`. A redirect whose URLs CAN be enumerated is a redirect PAGE instead (docs/web/index.md), never config. The default strips a trailing slash; a brand list replaces it whole.",
   },
   {
@@ -234,7 +225,6 @@ const EDGE_RULES = [
         priority: 100,
       },
     ],
-    materialize: false,
     description: "The zone's custom security rules ([{ name, action, expression, skipProducts, skipPhases, skipRuleset, logging, enabled, priority }]); the default lets the api host skip the browser-facing checks.",
   },
 ];

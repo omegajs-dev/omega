@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mock, mkTmp, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const JSON5 = require('json5');
 
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const opener = require('@omega.js/devkit/open');
@@ -18,6 +19,7 @@ const opener = require('@omega.js/devkit/open');
 const { missingEnvKeys } = require('@omega.js/config');
 const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputs, serviceInputSpec } = require('../../../src/config.js');
 const { run } = require('../../../src/services/publishing/index.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -360,6 +362,42 @@ describe('publishing', () => {
       tty.close();
       browser.restore();
     }
+  });
+
+  test('publishing: in a brand of a company the Chrome publisher ID is saved for the company, and the listing id stays in the brand', async (t) => {
+    const { env, companyRoot } = companyMachine('{}', { base: ownEnv(CHROME_KEYS) });
+    const { brandRoot, brandConfig } = chromeOnlyBrand();
+    const tty = openTtyPrompt();
+    const browser = stubBrowser();
+    t.after(() => { tty.close(); browser.restore(); });
+
+    const running = run({ ...context(brandRoot, brandConfig, { env }), companyRoot });
+    await tty.answer('Set up now?', '\r');
+    await tty.answer('Chrome Web Store listing id:', 'chrome-item\r');
+    await tty.answer('Chrome Web Store publisher ID:', 'chrome-publisher\r');
+    assert.strictEqual((await running).status, 'success');
+
+    assert.deepStrictEqual(JSON5.parse(readConfigSource(companyRoot)).targets, { extension: { listings: { chrome: { publisher: 'chrome-publisher' } } } });
+    assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).targets.extension.listings, { chrome: { id: 'chrome-item' } });
+  });
+
+  test('publishing: in a brand of a company the Snap Store login is saved in the company\'s .env, and that run goes on with it', async (t) => {
+    const { env, companyRoot } = companyMachine();
+    const brandConfig = snapBrand();
+    const brandRoot = makeBrandRoot(`${JSON.stringify(brandConfig)}\n`);
+    const tty = openTtyPrompt();
+    const browser = stubBrowser();
+    t.after(() => { tty.close(); browser.restore(); });
+
+    const running = run({ ...context(brandRoot, brandConfig, { execFn: snapcraftWorld({ names: [SNAP_ID] }), env }), brandId: SNAP_ID, companyRoot });
+    await tty.answer('Set up now?', '\r');
+    await tty.answer('Press Enter to open the Snap Store credentials page', '\r');
+    await tty.answer('Paste SNAPCRAFT_STORE_CREDENTIALS', 'snap-blob\r');
+    assert.strictEqual((await running).status, 'success');
+
+    assert.strictEqual(env.SNAPCRAFT_STORE_CREDENTIALS, 'snap-blob');
+    assert.match(fs.readFileSync(path.join(companyRoot, '.env'), 'utf8'), /^SNAPCRAFT_STORE_CREDENTIALS="snap-blob"$/m);
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
   });
 
   test('publishing: "not yet" on the listing id asks for nothing else of that store, and the manual step names both', async (t) => {

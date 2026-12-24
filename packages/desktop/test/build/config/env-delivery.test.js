@@ -8,15 +8,16 @@ const fs = require('fs');
 const jetpack = require('fs-jetpack');
 
 const { publishSecretKeys, bakeKeys, renderSecretsBlock, WORKFLOW_OWNED_KEYS } = require('../../../dist/vendor/config/env-delivery.js');
-const { composeTargetEnv } = require('../../../dist/vendor/config/index.js');
+const { composeTargetEnv, recordBrand } = require('../../../dist/vendor/config/index.js');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'dist');
+const { loadDesktopEnv } = require(path.join(SRC, 'utils', 'load-env.js'));
 const build = require(path.join(SRC, 'build.js'));
 const { ensureTarget } = require(path.join(SRC, 'commands', 'lib', 'ensure-target.js'));
 const bundleTask = require(path.join(SRC, 'gulp', 'tasks', 'bundle.js'));
 const { collectTargetSecrets } = require('../../../dist/vendor/devkit/target-secrets.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 
 const package = build.getPackage('main');
@@ -121,6 +122,29 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
 
     // No stream configured, nothing owed.
     assert.deepStrictEqual(bundleTask.bakeDefinitions({}, { config: {}, mode: { build: true }, logger: quiet }), {});
+  });
+
+  test('a path the company\'s .env types for a signing file reaches a desktop command as the company\'s file, in full', () => {
+    const typed = {
+      CSC_LINK: '.omega/certificates/apple/other.p12',
+      CSC_INSTALLER_LINK: '.omega/certificates/apple/installer.p12',
+      APPLE_API_KEY: '.omega/certificates/apple/other.p8',
+    };
+    const root = writeTree({
+      'parent/config/omega.json5': "{ brand: { id: 'acme-co' }, company: { id: 'self' } }",
+      [`parent/company/${ENV_FILE}`]: Object.entries(typed).map(([key, file]) => `${key}="${file}"\n`).join(''),
+      ...Object.fromEntries(Object.values(typed).map((file) => [`parent/company/${file}`, 'signing-bytes'])),
+      'brand/config/omega.json5': "{ brand: { id: 'acme' }, company: { id: 'acme-co' } }",
+      'brand/targets/desktop/package.json': '{ "name": "acme-desktop" }',
+    }, 'desktop-company-');
+    const env = { ...ownEnv([...Object.keys(typed), 'CSC_KEY_PASSWORD', 'APPLE_API_KEY_ID']), OMEGA_HOME: path.join(root, 'home') };
+    recordBrand({ id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' }, { env });
+
+    loadDesktopEnv(path.join(root, 'brand', 'targets', 'desktop'), { env });
+
+    for (const [key, file] of Object.entries(typed)) {
+      assert.strictEqual(env[key], path.join(root, 'parent', 'company', file));
+    }
   });
 
   test('the secrets publish sends the schema DELIVERY set: a key CI never reads stays home', () => {

@@ -8,10 +8,11 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { schemaDefaults } = require('@omega.js/config');
 
 // The extension's default theme — the fallback, and what a target with no
 // theme.id builds with.
-const DEFAULT_THEME_ID = 'classy';
+const DEFAULT_THEME_ID = schemaDefaults('extension').theme.id;
 
 // One warning per unknown id, not per resolve site: sass and the bundler both
 // resolve the same id in a build, and the consumer has ONE thing to fix.

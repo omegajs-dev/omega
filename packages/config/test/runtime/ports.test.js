@@ -4,9 +4,13 @@
 // bump-if-taken runs against a real blocker server, and the ports file
 // round-trips through a real temp dir. Test ports live in the uncommon
 // 42xxx range so parallel suites/CI don't collide with real services.
+// Another run that keeps its port is a real process.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, freePort, applyEnv } = require('@omega.js/devkit/test');
+const {
+  describe, test, mkTmp, freePort, applyEnv, start, SPAWN_TIMEOUT,
+} = require('@omega.js/devkit/test');
+const { randomInt } = require('node:crypto');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -16,6 +20,7 @@ const {
   CLASSIC_PORTS,
   FAMILY_UNAVAILABLE,
   isPortFree,
+  isTcpPortFree,
   resolvePorts,
   writePortsFile,
   readPortsFile,
@@ -51,6 +56,36 @@ function holdUdp(port, type) {
       resolve(() => new Promise((done) => socket.close(done)));
     });
   });
+}
+
+const PORTS = require.resolve('../../src/ports.js');
+
+// Another run: once told to, it picks a website's port as `omega dev` does, prints it, and lives on until it is ended.
+const RUN = `
+const { resolvePorts } = require(process.argv[1]);
+process.stdin.once('data', async () => {
+  const { ports } = await resolvePorts({ wanted: { website: Number(process.argv[2]) }, hold: true });
+  console.log(ports.website);
+});
+console.log('loaded');
+`;
+
+/**
+ * Start `count` other runs that each want the port `wanted`, and tell them all to pick once every one has loaded.
+ * @param {object} t - The case's context; the runs end with it.
+ * @param {number} wanted - The port each asks for.
+ * @param {number} [count] - How many runs.
+ * @returns {Promise<{run: object, port: number}[]>} Each run still living, and the port it picked.
+ */
+async function otherRuns(t, wanted, count = 1) {
+  const runs = Array.from({ length: count }, () => start(process.execPath, ['-e', RUN, PORTS, String(wanted)], { stdin: 'open' }));
+  t.after(() => Promise.all(runs.map((run) => run.end('SIGKILL'))));
+  const allPrint = (line) => t.waitFor(() => runs.forEach((run) => assert.match(run.stdout(), line, run.output())), { timeout: SPAWN_TIMEOUT });
+
+  await allPrint(/^loaded\n/);
+  for (const run of runs) run.child.stdin.write('pick\n');
+  await allPrint(/^loaded\n\d+\n/);
+  return runs.map((run) => ({ run, port: Number(run.stdout().split('\n')[1]) }));
 }
 
 describe('ports', () => {
@@ -143,6 +178,16 @@ describe('ports', () => {
     }
   });
 
+  test('isPortFree: a look at a port with a UDP socket on it never takes it over TCP', async (t) => {
+    // The run behind that socket may be starting its server at this very moment, and a look that binds would take its port.
+    const port = await freePort();
+    t.after(await holdUdp(port, 'udp4'));
+    const { mock: binds } = t.mock.method(net.Server.prototype, 'listen');
+
+    assert.strictEqual(await isPortFree(port), false);
+    assert.strictEqual(binds.callCount(), 0);
+  });
+
   // ---- resolvePorts
   test('resolvePorts: all free → classic values untouched, nothing bumped', async () => {
     const { ports, bumped } = await resolvePorts({ wanted: { a: 42810, b: 42811 } });
@@ -208,7 +253,7 @@ describe('ports', () => {
   });
 
   test('resolvePorts: a name firebase serves hosting on passes over 5001, and a pin on it is refused before any probe', async (t) => {
-    // A look at the real probe, whose first bind is a net server's.
+    // A look at the real probe's TCP binds.
     const { mock: binds } = t.mock.method(net.Server.prototype, 'listen');
 
     await assert.rejects(resolvePorts({ wanted: { a: 42880 }, pins: { a: 5001 }, hosting: ['a'] }), {
@@ -220,6 +265,57 @@ describe('ports', () => {
     assert.ok(ports.a > 5001, `${ports.a} should be past 5001`);
     assert.deepStrictEqual(bumped, ['a']);
     assert.ok(binds.callCount() > 0, 'a probe is seen when there is one');
+  });
+
+  test('resolvePorts: a website steps past the port another run keeps', async (t) => {
+    // From below the ports a system hands out by itself, where any outbound socket may hold the next one.
+    const [first] = await otherRuns(t, randomInt(20000, 32000));
+    const [second] = await otherRuns(t, first.port);
+
+    assert.strictEqual(second.port, first.port + 1);
+  });
+
+  test('resolvePorts: a pin on the port another run keeps is refused, naming the pin', async (t) => {
+    const [{ port }] = await otherRuns(t, await freePort());
+
+    await assert.rejects(resolvePorts({ wanted: { website: port }, pins: { website: port }, hold: true }), {
+      message: new RegExp(`^Port ${port} \\(pinned via config ports\\.website\\) is already in use`),
+    });
+  });
+
+  test('resolvePorts: four runs that ask for one port at the same moment each get their own', async (t) => {
+    const picked = (await otherRuns(t, await freePort(), 4)).map(({ port }) => port);
+
+    assert.strictEqual(new Set(picked).size, 4, `the runs picked ${picked.join(', ')}`);
+  });
+
+  test('resolvePorts: a run keeps its port until it is killed, and not after', async (t) => {
+    const [{ run, port }] = await otherRuns(t, await freePort());
+    assert.strictEqual(await isPortFree(port), false, 'the run lives');
+
+    run.child.kill('SIGKILL');
+    await run.done;
+
+    assert.strictEqual(await isPortFree(port), true, 'the run is gone');
+  });
+
+  test('resolvePorts: the port a run keeps is still there for its own server', async () => {
+    const { ports } = await resolvePorts({ wanted: { website: await freePort() }, hold: true });
+    assert.strictEqual(await isPortFree(ports.website), false, 'another run reads it taken');
+    assert.strictEqual(await isTcpPortFree(ports.website), true, 'the look before its own server reads it free');
+
+    // Each rejects when its server cannot listen: on every address, then on 127.0.0.1 alone.
+    for (const host of [null, '127.0.0.1']) {
+      const close = await block(ports.website, host);
+      await close();
+    }
+  });
+
+  test('resolvePorts: a port picked for a child is left for that child to keep', async (t) => {
+    const { ports } = await resolvePorts({ wanted: { website: await freePort() } });
+    const [child] = await otherRuns(t, ports.website);
+
+    assert.strictEqual(child.port, ports.website);
   });
 
   // ---- ports file

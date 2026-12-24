@@ -1,8 +1,9 @@
 /**
- * FirebaseAPI long-operation tests — the poller's two endings: a terminal
- * failure (the operation reported an error, or the caller has no notion of
- * "still running") and a KNOWN-PENDING state (a hosting custom-domain claim
- * runs until DNS verification lands, which is normal).
+ * FirebaseAPI tests: the poller's two endings, a terminal failure (the
+ * operation reported an error, or the caller has no notion of "still running")
+ * and a KNOWN-PENDING state (a hosting custom-domain claim runs until DNS
+ * verification lands, which is normal), then the two organization calls: where
+ * a project sits, and the move into another organization.
  *
  * Every test drives the real class with a stubbed `request` (the one seam
  * that would touch the network).
@@ -19,9 +20,23 @@ function stubbedApi(responder) {
   const api = new FirebaseAPI({ clientId: 'x', clientSecret: 'y' });
   api.calls = [];
   api.request = async (url, options = {}) => {
-    api.calls.push({ url, method: options.method || 'GET' });
+    api.calls.push({ url, method: options.method || 'GET', ...(options.body ? { body: JSON.parse(options.body) } : {}) });
     return responder(url, options);
   };
+  return api;
+}
+
+const ORGANIZATION = '123456789';
+const RESOURCE_MANAGER = 'https://cloudresourcemanager.googleapis.com';
+
+/** getAncestry's answer: the project first, then each `[type, id]` above it, nearest first. */
+const ancestry = (...above) => ({ ancestor: [['project', 'fixture-proj'], ...above].map(([type, id]) => ({ resourceId: { type, id } })) });
+
+/** A move whose operation answers each look with `poll`, its waits cut to nothing. */
+function movingApi(poll) {
+  const api = stubbedApi((url, options) => (options.method === 'POST' ? { name: 'operations/pm.1' } : poll));
+  const wait = api.waitForOperation.bind(api);
+  api.waitForOperation = (name, base, options) => wait(name, base, { ...options, delayMs: 0 });
   return api;
 }
 
@@ -132,5 +147,61 @@ describe('firebase-api', () => {
 
     await assert.rejects(api.enableFirestorePITR('fixture-proj'), { message: /Operation failed: update rejected/ });
     assert.strictEqual(api.calls.length, 1, 'the failure comes from the PATCH response itself, never a poll');
+  });
+
+  // ─── Where a project sits, and the move ──────────────────────────────────────
+  test('getProjectOrganization: the organization a project sits in, straight or through folders, and null for a project in none', async () => {
+    const answers = [
+      [ancestry(['organization', ORGANIZATION]), ORGANIZATION],
+      [ancestry(['folder', '55'], ['folder', '44'], ['organization', ORGANIZATION]), ORGANIZATION],
+      [ancestry(), null],
+    ];
+
+    for (const [answer, organization] of answers) {
+      const api = stubbedApi(() => answer);
+      assert.strictEqual(await api.getProjectOrganization('fixture-proj'), organization);
+      // Google takes this read as a POST alone
+      assert.deepStrictEqual(api.calls.map(({ url, method }) => [method, url]), [['POST', `${RESOURCE_MANAGER}/v1/projects/fixture-proj:getAncestry`]]);
+    }
+  });
+
+  test('getProjectOrganization: a refused read throws Google\'s reason, and a folder with no organization above it is no answer either', async () => {
+    const refused = stubbedApi(() => { throw new Error('The caller does not have permission'); });
+    await assert.rejects(refused.getProjectOrganization('fixture-proj'), { message: /The caller does not have permission/ });
+
+    // The account sees the folder and nothing over it: "in no organization" would be a guess
+    await assert.rejects(stubbedApi(() => ancestry(['folder', '55'])).getProjectOrganization('fixture-proj'));
+    // What the client answers for an empty body
+    await assert.rejects(stubbedApi(() => ({ success: true })).getProjectOrganization('fixture-proj'));
+  });
+
+  test('moveProject: one move names the organization as the destination, and the wait ends with the operation', async () => {
+    const api = movingApi({ done: true, response: { name: 'projects/fixture-proj' } });
+
+    const result = await api.moveProject('fixture-proj', ORGANIZATION);
+
+    assert.notStrictEqual(result?.pending, true);
+    const [move, ...looks] = api.calls;
+    assert.deepStrictEqual(move, { method: 'POST', url: `${RESOURCE_MANAGER}/v3/projects/fixture-proj:move`, body: { destinationParent: `organizations/${ORGANIZATION}` } });
+    assert.deepStrictEqual(looks, [{ method: 'GET', url: `${RESOURCE_MANAGER}/v3/operations/pm.1` }]);
+  });
+
+  test('moveProject: a move still running when the wait ends says so, and one Google fails throws', async () => {
+    assert.strictEqual((await movingApi({ done: false }).moveProject('fixture-proj', ORGANIZATION)).pending, true);
+
+    await assert.rejects(
+      movingApi({ done: true, error: { message: 'the policy forbids it' } }).moveProject('fixture-proj', ORGANIZATION),
+      { message: /the policy forbids it/ },
+    );
+  });
+
+  test('moveProject: a move Google refuses throws, and a lost look at one it took is a move still running', async () => {
+    await assert.rejects(stubbedApi(() => { throw new Error('denied'); }).moveProject('fixture-proj', ORGANIZATION), { message: /denied/ });
+
+    const lost = stubbedApi((url, options) => {
+      if (options.method === 'POST') return { name: 'operations/pm.1' };
+      throw new Error('fetch failed');
+    });
+    assert.strictEqual((await lost.moveProject('fixture-proj', ORGANIZATION)).pending, true);
   });
 });

@@ -7,7 +7,7 @@ const { spawnShell } = require('../utils/spawn-shell');
 const { createChildLog } = require('../utils/attach-log-file');
 const { refuseWhenCustom } = require('../utils/project-type');
 const { hostingPortReader } = require('./emulator-lost-port');
-const { isDemoProject, NO_HOSTING_PORT, noHostingPortError } = require('@omega.js/config');
+const { isDemoProject, NO_HOSTING_PORT, noHostingPortError, takenPortError } = require('@omega.js/config');
 
 class ServeCommand extends BaseCommand {
   async execute() {
@@ -21,7 +21,7 @@ class ServeCommand extends BaseCommand {
     // mirrored to our stdout. The dist/dev.log wired further down is the
     // child-only view, and the one that rolls on each reload.
     this.attachVerbLog('dev');
-    const { isPortFree, lostPortError, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
+    const { lostPortError, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
     const { loadEmulatorPorts } = require('./setup-tests/emulator-config.js');
 
     // HTTPS: proxy on the public port (classic 5002), firebase serve on an
@@ -32,25 +32,19 @@ class ServeCommand extends BaseCommand {
     // (a second brand's serve just lands next door). An explicit --port (or
     // positional) PINS: busy = hard error, never a silent move.
     const flagPort = parseInt(self.argv.port || self.argv?._?.[1], 10) || null;
-    const pins = {};
-    if (flagPort) {
-      if (flagPort === NO_HOSTING_PORT && !httpsEnabled) throw noHostingPortError('--port');
-      if (!(await isPortFree(flagPort))) {
-        throw new Error(`Port ${flagPort} (pinned via --port) is already in use — free it or pick another`);
-      }
-      pins.public = flagPort;
-    }
+    if (flagPort === NO_HOSTING_PORT && !httpsEnabled) throw noHostingPortError('--port');
     const { ports: servePorts, bumped } = await resolvePorts({
       wanted: {
         public: flagPort || loadEmulatorPorts(projectDir).hosting || 5000,
         internal: 5443,
       },
-      pins,
       // Firebase gets the public port when no certificate can be had. A pinned one is refused here by its flag
       hosting: flagPort ? [] : ['public'],
     });
     const port = servePorts.public;
     const internalPort = servePorts.internal;
+    // The flag is no config pin, so a move off it is refused here, in the flag's own name
+    if (flagPort && port !== flagPort) throw takenPortError(flagPort, '--port');
     if (bumped.length) {
       this.log(chalk.yellow(`  Ports bumped (classic taken): ${bumped.map((name) => `${name}→${servePorts[name]}`).join(', ')}\n`));
     }

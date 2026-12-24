@@ -10,7 +10,7 @@
  * either way). The five recurring ids are global, so the first step deletes them.
  */
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, SUITE_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps, SPAWN_TIMEOUT, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const { GENERATOR_MAX_ATTEMPTS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const { recurringCampaigns } = require('../../../dist/omega/libraries/email/recurring-campaigns.js');
@@ -58,6 +58,26 @@ async function seedCampaign(t, id, doc) {
 
   await firestore.set(`marketing-campaigns/${id}`, doc);
   t.after(() => firestore.delete(`marketing-campaigns/${id}`));
+}
+
+/**
+ * Delete the draft a case's own run made at Beehiiv, which keeps none of it, and wait until its id answers a 404.
+ * A post that is anything but a draft stays: a testing run makes no other.
+ * @param {object} t - The case
+ * @param {string} postId - The post, by the id the run stored
+ */
+async function deleteDraft(t, postId) {
+  const { config, omega } = await emulator();
+  const url = `https://api.beehiiv.com/v2/publications/${config.marketing.newsletter.providers.beehiiv.publicationId}/posts/${postId}`;
+  const ask = (method) => fetch(url, { method, headers: { Authorization: `Bearer ${omega.env.get('BEEHIIV_API_KEY')}` } });
+
+  const found = await ask('GET');
+  assert.equal(found.status, 200, `Beehiiv shows the post ${postId}`);
+  assert.equal((await found.json()).data.status, 'draft', `the post ${postId} is a draft, or it is left alone`);
+
+  const deleted = await ask('DELETE');
+  assert.ok(deleted.ok, `Beehiiv deletes the draft ${postId}, got ${deleted.status}`);
+  await t.waitFor(async () => assert.equal((await ask('GET')).status, 404, `the draft ${postId} is gone`), { timeout: SPAWN_TIMEOUT, interval: 1000 });
 }
 
 describe('The frequent cron ensures the recurring campaigns', () => {
@@ -246,16 +266,23 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     await seedCampaign(t, '_test-gen-run', { ...NEWSLETTER.doc, sendAt: now - 600 });
     await runCron();
 
+    const history = await firestore.collection('marketing-campaigns').where('generatedFrom', '==', '_test-gen-run').get();
+    t.after(() => Promise.all(history.docs.map((entry) => entry.ref.delete())));
+
+    // Ahead of the other checks, so one that fails leaves no draft behind. A failed send made none
+    for (const made of history.docs) {
+      const { success, id } = made.data().results?.newsletter || {};
+      if (success) await deleteDraft(t, id);
+    }
+
     const doc = await firestore.get('marketing-campaigns/_test-gen-run');
     assert.equal(doc.status, 'pending', 'a recurring campaign returns to pending');
     assert.ok(doc.sendAt > now, 'sendAt advances to a future occurrence');
-
-    const history = await firestore.collection('marketing-campaigns').where('generatedFrom', '==', '_test-gen-run').get();
-    t.after(() => Promise.all(history.docs.map((entry) => entry.ref.delete())));
     assert.equal(history.size, 1, 'one history doc is written');
 
     const entry = history.docs[0].data();
     assert.ok(['sent', 'failed'].includes(entry.status), `the history doc is sent or failed, got ${entry.status}`);
+    assert.equal(entry.assets.folderUrl, null, 'the history doc names no folder: a testing run uploads nothing');
     assert.equal(entry.generator, undefined, 'the history doc carries no generator');
     assert.equal(entry.settings?.article, undefined, 'the history settings carry no article');
   });

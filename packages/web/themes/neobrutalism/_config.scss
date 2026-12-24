@@ -115,7 +115,7 @@ $avatar-sizes: (
 // ============================================
 // Forward Bootstrap with our configuration
 // ============================================
-@forward '../bootstrap/scss/bootstrap.scss' with (
+@forward '../bootstrap/config' with (
   $primary: $primary,
   $secondary: $secondary,
   $success: $success,

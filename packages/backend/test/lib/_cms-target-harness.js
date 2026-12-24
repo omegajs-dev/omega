@@ -7,7 +7,7 @@
  *
  * GitHub is doubled at `globalThis.fetch`, the seam Octokit resolves per call, and the
  * double RECORDS every call, so the request Octokit would have sent is the assertion.
- *
+ * A live case hands the same helpers the real GitHub and the live brand (_live-repo.js).
  * `_`-prefixed, so the runner never discovers it as a suite.
  */
 const path = require('node:path');
@@ -23,8 +23,14 @@ const editPost = loadHandler(require.resolve('../../dist/omega/routes/admin/post
 const readPost = loadHandler(require.resolve('../../dist/omega/routes/content/post/get.js'));
 const writeContent = loadHandler(require.resolve('../../dist/omega/routes/admin/repo/content/post.js'));
 
-// The token every CMS route asks for, in the process of each suite that loads this file.
-applyEnv({ GH_TOKEN: 'test-token' });
+/** The token of a process that has none: every CMS route asks for one. */
+const STAND_IN_TOKEN = 'test-token';
+
+// In the process of each suite that loads this file. A run's own token stays, for the live cases
+if (!process.env.GH_TOKEN) applyEnv({ GH_TOKEN: STAND_IN_TOKEN });
+
+/** The brand a case runs on unless it names another. */
+const ACME = { id: 'acme', name: 'Acme', owner: 'Acme-Org' };
 
 /**
  * A real brand config on disk, composed through the real backend loader.
@@ -35,8 +41,8 @@ applyEnv({ GH_TOKEN: 'test-token' });
 function brandConfig(targets) {
   const root = writeTree({
     'config/omega.json5': `{
-    brand: { id: 'acme', name: 'Acme' },
-    repo: { provider: 'github', owner: 'Acme-Org' },
+    brand: { id: '${ACME.id}', name: '${ACME.name}' },
+    repo: { provider: 'github', owner: '${ACME.owner}' },
     targets: ${JSON.stringify(targets)},
   }`,
   }, 'cms-target-');
@@ -45,18 +51,19 @@ function brandConfig(targets) {
 }
 
 /**
- * A real Omega on the run's staged project, its brand this suite's and its `targets` the
- * case's: what a deployed backend of that brand boots.
+ * A real Omega on the run's staged project, its brand and its `targets` the case's: what a
+ * deployed backend of that brand boots.
  *
  * @param {object} targets - The `targets` map, as brandConfig() takes it.
+ * @param {object} [brand] - `{ id, owner }`, whose repo is `<owner>/<id>-omega`, and a `name`, its id unless given (default ACME).
  * @returns {Promise<object>} The instance.
  */
-async function cmsOmega(targets) {
+async function cmsOmega(targets, { id, owner, name = id } = ACME) {
   const { config } = await emulator();
 
   return stagedOmegaWith(config, (staged) => {
-    staged.brand = { ...staged.brand, id: 'acme', name: 'Acme' };
-    staged.repo = { provider: 'github', owner: 'Acme-Org' };
+    staged.brand = { ...staged.brand, id, name };
+    staged.repo = { provider: 'github', owner };
     staged.targets = targets;
   });
 }
@@ -125,8 +132,37 @@ function folderList(target, { contents = {}, truncated = false, listRefusal }) {
 }
 
 /**
+ * One request as a call log keeps it.
+ *
+ * @param {string} url - The address, as a fetch takes it.
+ * @param {object} [init] - The fetch's options.
+ * @returns {{ method: string, url: string, body: object|null }} The entry.
+ */
+function callOf(url, init) {
+  const { method = 'GET', body } = init || {};
+
+  return { method: method.toUpperCase(), url: String(url), body: body ? JSON.parse(body) : null };
+}
+
+/** The host of POST_SETTINGS' header image: somebody else's, asked at the same fetch seam. */
+const PICTURE_HOST = 'https://images.unsplash.com/';
+
+/**
+ * The picture host's reply to the post route's download: a REAL 8x8 JPEG, so the
+ * download, sharp's metadata read and the base64 encode downstream are the real ones.
+ *
+ * @returns {Promise<Response>} The reply.
+ */
+async function imageResponse() {
+  const sharp = require('sharp');
+  const buffer = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
+
+  return new Response(buffer, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+}
+
+/**
  * A GitHub API double: every call the CMS routes make, answered from memory and
- * RECORDED.
+ * RECORDED. It answers the picture host too, which is no call of the log.
  *
  * @param {object} [options] - `{ contents }` a path -> file-body map the contents API and the folder list serve, `{ truncated }` whether GitHub says it cut the list short, `{ listRefusal }` the reason it refuses the list with a 403.
  * @returns {{ fetch: Function, calls: Array<object> }} The fetch seam and the call log.
@@ -137,10 +173,12 @@ function githubDouble(options) {
   let blobs = 0;
 
   const fetchDouble = async (url, init) => {
-    const method = ((init || {}).method || 'GET').toUpperCase();
-    const body = (init || {}).body ? JSON.parse(init.body) : null;
-    const target = String(url);
-    calls.push({ method: method, url: target, body: body });
+    const call = callOf(url, init);
+    const { method, url: target } = call;
+
+    if (target.startsWith(PICTURE_HOST)) return imageResponse();
+
+    calls.push(call);
 
     // The posts folder's list behind GET /content/post
     if (target.includes('/git/trees/')) return folderList(target, settings);
@@ -185,9 +223,9 @@ function githubDouble(options) {
 }
 
 /**
- * Run the thunk with GitHub doubled, restoring the fetch after.
+ * Run the thunk on this GitHub, restoring the fetch after.
  *
- * @param {object} github - A githubDouble() result.
+ * @param {object} github - A githubDouble() result, or seedLiveRepo()'s `github`.
  * @param {Function} fn - The thunk.
  * @returns {Promise<*>} Whatever the thunk returns.
  */
@@ -201,19 +239,6 @@ async function withGithub(github, fn) {
   } finally {
     globalThis.fetch = originalFetch;
   }
-}
-
-/**
- * The image host's reply to the post route's download: a REAL 8x8 JPEG, so the
- * download, sharp's metadata read and the base64 encode downstream are the real ones.
- *
- * @returns {Promise<Response>} The reply.
- */
-async function imageResponse() {
-  const sharp = require('sharp');
-  const buffer = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
-
-  return new Response(buffer, { status: 200, headers: { 'content-type': 'image/jpeg' } });
 }
 
 /** The two callers the CMS routes accept. */
@@ -231,7 +256,7 @@ const POST_SETTINGS = {
   title: 'A Post',
   url: 'a-post',
   description: 'A post about posting',
-  headerImageURL: 'https://images.unsplash.com/photo-1',
+  headerImageURL: `${PICTURE_HOST}photo-1`,
   body: 'The body of the post.',
   postPath: 'guest',
   id: 1234,
@@ -271,10 +296,11 @@ function postsAt(...filePaths) {
  * @param {object} targets - The `targets` map, as brandConfig() takes it.
  * @param {object} settings - The request data.
  * @param {object} github - A githubDouble().
+ * @param {object} [brand] - As cmsOmega() takes it.
  * @returns {Promise<{ sent: object, calls: Array<object> }>} What it sent and what GitHub saw.
  */
-async function readAgainst(targets, settings, github) {
-  const omega = await cmsOmega(targets);
+async function readAgainst(targets, settings, github, brand) {
+  const omega = await cmsOmega(targets, brand);
   const { ctx, sent } = routeContext(omega);
 
   await withGithub(github, () => readPost({ ctx, omega, data: settings, analytics: { event() {} } }));
@@ -287,18 +313,15 @@ async function readAgainst(targets, settings, github) {
  *
  * @param {object} targets - The `targets` map, as brandConfig() takes it.
  * @param {object} [overrides] - Request data laid on POST_SETTINGS.
- * @param {object} [options] - `{ now }` the request's start, `{ user }` the caller, `{ github }` a githubDouble() of the case's own, to read when the route throws.
+ * @param {object} [options] - `{ now }` the request's start, `{ user }` the caller, `{ brand }` as cmsOmega() takes it, `{ github }` a githubDouble() of the case's own, to read when the route throws.
  * @returns {Promise<{ sent: object, calls: Array<object>, settings: object }>} What it sent, what GitHub saw, and the data as the route left it.
  */
-async function createAgainst(targets, overrides, { now = NOW, user = ADMIN_USER, github = githubDouble() } = {}) {
-  const omega = await cmsOmega(targets);
+async function createAgainst(targets, overrides, { now = NOW, user = ADMIN_USER, brand, github = githubDouble() } = {}) {
+  const omega = await cmsOmega(targets, brand);
   const { ctx, sent } = routeContext(omega, { now });
   const settings = { ...POST_SETTINGS, ...overrides };
 
-  // The header image sits on somebody else's host, answered at the same fetch seam
-  const fetch = (url, init) => (String(url).startsWith(settings.headerImageURL) ? imageResponse() : github.fetch(url, init));
-
-  await withGithub({ fetch }, () => createPost({ ctx, omega, user, data: settings, analytics: { event() {} } }));
+  await withGithub(github, () => createPost({ ctx, omega, user, data: settings, analytics: { event() {} } }));
 
   return { sent, calls: github.calls, settings: settings };
 }
@@ -308,12 +331,11 @@ async function createAgainst(targets, overrides, { now = NOW, user = ADMIN_USER,
  *
  * @param {string} existing - The path of the one post the website holds, as EXISTING_POST.
  * @param {object} [overrides] - Request data laid on the edit's own.
- * @param {object} [options] - `{ user }`, as createAgainst() takes it.
+ * @param {object} [options] - `{ user, brand, github }`, as createAgainst() takes them.
  * @returns {Promise<{ sent: object, calls: Array<object>, asked: string }>} What it sent, what GitHub saw, and the address it asked the read for.
  */
-async function editAgainst(existing, overrides, { user = ADMIN_USER } = {}) {
-  const github = githubDouble({ contents: postsAt(existing) });
-  const omega = await cmsOmega(ONE_WEBSITE);
+async function editAgainst(existing, overrides, { user = ADMIN_USER, brand, github = githubDouble({ contents: postsAt(existing) }) } = {}) {
+  const omega = await cmsOmega(ONE_WEBSITE, brand);
   const { ctx, sent } = routeContext(omega);
   let asked;
 
@@ -325,7 +347,7 @@ async function editAgainst(existing, overrides, { user = ADMIN_USER } = {}) {
     const query = Object.fromEntries(new URL(url).searchParams);
     asked = query.url;
 
-    const { sent: read } = await readAgainst(ONE_WEBSITE, query, github);
+    const { sent: read } = await readAgainst(ONE_WEBSITE, query, github, brand);
 
     return typeof read.body === 'string' ? new Response(read.body, { status: read.code }) : jsonResponse(read.code, read.body);
   };
@@ -352,6 +374,7 @@ async function writeAgainst(omega, settings, { user = ADMIN_USER, github = githu
 }
 
 module.exports = {
+  STAND_IN_TOKEN,
   ADMIN_USER,
   BLOGGER_USER,
   ONE_WEBSITE,
@@ -359,6 +382,7 @@ module.exports = {
   EXISTING_POST,
   brandConfig,
   cmsOmega,
+  callOf,
   githubDouble,
   postsAt,
   readAgainst,

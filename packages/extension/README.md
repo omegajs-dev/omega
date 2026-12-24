@@ -137,7 +137,7 @@ targets: {
 },
 ```
 
-Add the store API credentials to your `.env`:
+Add the store API credentials to the `.env` of your company, for every brand of it, or to the brand's own:
 
 ```bash
 # Chrome Web Store

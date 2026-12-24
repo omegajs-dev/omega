@@ -12,9 +12,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 const {
   folder, readConfig, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough, ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
-const { recordBrand } = require('@omega.js/config');
 
 const { runOnboard } = require('../../../src/onboard.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { toolProbe } = require('../../lib/tool-probe.js');
@@ -111,33 +111,38 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(snapshot(path.join(root, 'targets', 'web')), web, 'the website files are untouched');
   });
 
-  test('a rerun seeds what a fresh scaffold writes: desktop added to a company brand gets the fresh scaffold\'s bundleIdPrefix', async (t) => {
-    const parent = folder('fixture-co');
-    fs.mkdirSync(path.join(parent, 'config'));
-    fs.writeFileSync(path.join(parent, 'config', 'omega.json5'), `{
-    brand: { id: 'fixture-co', name: 'Fixture Co', url: 'https://fixtureco.com' },
-    company: { id: 'self' },
-  }`);
-    recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixtureco.com' });
-    captureConsole(t, CONSOLE_METHODS);
-    const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false };
-    const answers = { ...ENTER_THE_REST, 'Company brand id': 'fixture-co\r' };
-    const prefixOf = (root) => readConfig(root).certificates?.providers?.apple?.bundleIdPrefix;
+  test('a rerun saves what a fresh scaffold saves: desktop added to a brand of a company puts the same Apple prefix in the company\'s file', async (t) => {
+    // What each onboard of one brand, on a machine of its own, left under `certificates` at the two levels
+    const onboarded = async (...picks) => {
+      const { env, companyRoot } = companyMachine();
+      const root = folder('acme');
+      const left = [];
+      for (const [run, targets] of picks.entries()) {
+        const identity = run === 0 ? { id: 'acme', name: 'Acme', url: 'https://acme.test', company: 'fixture-co' } : {};
+        await quietly(t, () => runOnboard(root, { ...identity, targets, manage: false, env, execFn: TOOLS_PRESENT }));
+        left.push({ company: readConfig(companyRoot).certificates, brand: readConfig(root).certificates });
+      }
+      return left;
+    };
+    const saved = { company: { providers: { apple: { bundleIdPrefix: 'com.fixtureco' } } }, brand: undefined };
 
-    const fresh = folder('fresh');
-    const freshTty = openTtyPrompt();
-    await driveWizard(freshTty, runOnboard(fresh, { ...flags, targets: 'web,backend,desktop', execFn: TOOLS_PRESENT }), answers);
-    freshTty.close();
+    assert.deepStrictEqual(await onboarded('web,desktop'), [saved]);
+    // No signing target yet, no prefix at either level
+    assert.deepStrictEqual(await onboarded('web', 'web,desktop'), [{ company: undefined, brand: undefined }, saved]);
+  });
 
-    const grown = folder('grown');
-    const grownTty = openTtyPrompt();
-    await driveWizard(grownTty, runOnboard(grown, { ...flags, targets: 'web' }), answers);
-    grownTty.close();
-    assert.strictEqual(prefixOf(grown), undefined, 'no signing target yet, no prefix');
-    await runOnboard(grown, { targets: 'web,desktop', manage: false });
+  test('a rerun seeds nothing the company answers: desktop and backend added write their targets alone', async (t) => {
+    const { env } = companyMachine(`{
+  cloud: { provider: 'firebase', config: { projectId: 'fixture-co-app' } },
+  certificates: { providers: { apple: { bundleIdPrefix: 'com.holding' } } },
+}`);
+    const root = folder('company-brand');
+    await quietly(t, () => runOnboard(root, { id: 'company-brand', ...FLAGS, company: 'fixture-co', targets: 'web', env }));
+    const before = readConfig(root);
 
-    assert.strictEqual(prefixOf(fresh), 'com.fixtureco', 'the fresh scaffold signs under the company domain');
-    assert.strictEqual(prefixOf(grown), prefixOf(fresh), 'the rerun seeded the same prefix');
+    await quietly(t, () => runOnboard(root, { targets: 'web,backend,desktop', manage: false, env, execFn: TOOLS_PRESENT }));
+
+    assert.deepStrictEqual(readConfig(root), { ...before, targets: { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } } });
   });
 
   test('a rerun in a terminal shows web checked; checking backend adds it, unchecking web removes nothing', async (t) => {

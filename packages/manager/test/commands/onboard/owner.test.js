@@ -1,8 +1,9 @@
 /**
  * The GitHub owner question in onboard, written as `repo.owner`: the origin
- * remote's owner is the default, `--owner` is the flag form, and a missing or
- * signed-out GitHub CLI skips the question with one line. The CLI is the fake
- * `gh` the seams put first on PATH; nothing here reaches GitHub.
+ * remote's owner is the default, `--owner` is the flag form, a company that
+ * names an owner answers it, and a missing or signed-out GitHub CLI skips the
+ * question with one line. The CLI is the fake `gh` the seams put first on PATH;
+ * nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
 const { describe, test, captureConsole, withOrigin } = require('@omega.js/devkit/test');
@@ -13,7 +14,9 @@ const {
   ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
 
+const { loadConfig } = require('@omega.js/config');
 const { runOnboard } = require('../../../src/onboard.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { createGh } = require('../../lib/fake-gh.js');
 const { createMachine } = require('../../lib/fake-claude.js');
@@ -68,6 +71,44 @@ describe('onboard-owner', () => {
     await quietly(t, () => runOnboard(root, { id: 'acme', owner: 'acme-co', ...FLAGS }));
 
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme-co' });
+  });
+
+  test('a company that names the owner answers it: nothing is asked in a terminal, and no repo block is written', async (t) => {
+    const { env } = companyMachine("{ repo: { owner: 'acme-co' } }", { base: useGh({ user: 'jane', orgs: ['acme', 'zeta'] }) });
+    const flags = { id: 'acme', ...FLAGS, company: 'fixture-co', env };
+
+    const root = folder('company-brand');
+    const { tty } = terminal(t);
+    const { asked } = await driveWizard(tty, runOnboard(root, flags), { ...ENTER_THE_REST, zeta: '\r' });
+    assert.ok(!asked.includes('zeta'), 'the list of owners never showed');
+    assert.ok(!('repo' in readConfig(root)));
+    assert.strictEqual(loadConfig(root, undefined, { env }).config.repo.owner, 'acme-co');
+    tty.close();
+
+    // A clone of the company's own repo gives the same answer, so it is no answer of the brand's
+    const cloned = withOrigin(folder('acme-omega'), 'https://github.com/acme-co/acme-omega.git');
+    await quietly(t, () => runOnboard(cloned, flags));
+    assert.ok(!('repo' in readConfig(cloned)));
+  });
+
+  test('over the owner a company names, --owner and the owner of the repo the folder came from are the brand\'s own', async (t) => {
+    const { env } = companyMachine("{ repo: { owner: 'acme-co' } }", { base: useGh({ user: 'jane', orgs: ['acme', 'someone', 'zeta'] }) });
+    const flags = { id: 'acme', ...FLAGS, company: 'fixture-co', env };
+
+    const flagged = folder('flagged');
+    await quietly(t, () => runOnboard(flagged, { ...flags, owner: 'other' }));
+    assert.deepStrictEqual(readConfig(flagged).repo, { owner: 'other' });
+
+    const headless = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
+    await quietly(t, () => runOnboard(headless, flags));
+    assert.deepStrictEqual(readConfig(headless).repo, { owner: 'someone' });
+
+    // In a terminal the question is asked, that owner first: Enter takes it
+    const typed = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
+    const { tty } = terminal(t);
+    const { asked } = await driveWizard(tty, runOnboard(typed, flags), { ...ENTER_THE_REST, zeta: '\r' });
+    assert.ok(asked.includes('zeta'), 'the list of owners was asked');
+    assert.deepStrictEqual(readConfig(typed).repo, { owner: 'someone' });
   });
 
   test('--org is no alias: --org=acme-co writes no repo block', async (t) => {

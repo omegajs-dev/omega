@@ -64,7 +64,7 @@ any of them from your project's main.scss:
 ```scss
 // src/assets/css/main.scss (consuming project)
 @use 'omega:main' with (
-  $primary:           #FF5C00,   // your brand color
+  $primary:           #FF5C00,   // the accent, where the brand sets no `brand.color`
   $nb-border-width:   4px,       // chunkier borders
   $nb-shadow-offset:  7px,       // deeper hard shadow
   $nb-accent-yellow:  #D4FF00,   // swap the signature highlight

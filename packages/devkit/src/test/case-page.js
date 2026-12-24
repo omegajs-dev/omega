@@ -99,12 +99,15 @@ function thrownText({ exception, text, stackTrace }) {
 /**
  * Hear the errors of one thing a case's context opened: its page, a popup, a frame of another
  * site, a worker. A new session is told what was thrown before it, so no error comes too early.
+ * A worker is heard on the session its `worker()` holds, the one a suite asks it on: of two
+ * asked for at once, puppeteer closes one.
  * @param {object} target - The puppeteer Target.
  * @param {(thrown: string) => void} onThrown - Handed each error's own stack.
  * @returns {Promise<void>}
  */
 async function hearErrors(target, onThrown) {
-  const session = await target.createCDPSession();
+  const worker = await target.worker();
+  const session = worker ? worker.client : await target.createCDPSession();
   session.on('Runtime.exceptionThrown', ({ exceptionDetails }) => onThrown(thrownText(exceptionDetails)));
   await session.send('Runtime.enable');
 }

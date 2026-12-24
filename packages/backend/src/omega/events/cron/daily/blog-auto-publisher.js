@@ -9,6 +9,7 @@
 import powertools from 'node-powertools';
 import moment from 'moment';
 import fetch from 'wonderful-fetch';
+import { chosenProvider } from '@omega.js/config';
 
 import {
   PROMPT_SOURCE,
@@ -37,6 +38,13 @@ export default async ({ ctx, omega, context }) => {
     return;
   }
 
+  const blog = omega.config.blog;
+  const providerName = chosenProvider(blog.providers, 'ghostii');
+  if (!providerName) {
+    ctx.log('Blog auto-publisher skipped: no writer is named in blog.providers');
+    return;
+  }
+
   ctx.log('Starting...');
 
   postId = moment().unix();
@@ -44,13 +52,14 @@ export default async ({ ctx, omega, context }) => {
   const brandConfig = buildPublicConfig(omega.config);
   ctx.log('Brand config', brandConfig);
 
-  const blog = omega.config.blog;
   const contentArray = powertools.arrayify(blog.content);
   const admin = omega.firebase.admin;
 
-  const providerName = Object.keys(blog.providers || {}).find((key) => blog.providers[key]) || 'ghostii';
   // A path known only at the call: the article engine the config names
   const { default: provider } = await import(`../../../libraries/content/${providerName}.js`);
+
+  // The source items this run used, so no two of its articles share one, published or not
+  const sessionUsed = new Set();
 
   for (const entry of contentArray) {
     entry.quantity = entry.quantity || 0;
@@ -88,7 +97,7 @@ export default async ({ ctx, omega, context }) => {
       continue;
     }
 
-    const result = await harvest(ctx, entry, admin, provider, omega).catch((e) => e);
+    const result = await harvest(ctx, entry, admin, provider, omega, sessionUsed).catch((e) => e);
     if (result instanceof Error) {
       throw result;
     }
@@ -105,7 +114,7 @@ async function fetchRemoteBrand(brandUrl) {
   });
 }
 
-async function harvest(ctx, entry, admin, provider, omega) {
+async function harvest(ctx, entry, admin, provider, omega, sessionUsed) {
   ctx.log(`harvest(): Starting ${entry.brand.brand.id}...`);
 
   const recentTitles = admin
@@ -125,8 +134,8 @@ async function harvest(ctx, entry, admin, provider, omega) {
 
     const allKnownTitles = [...recentTitles, ...runTitles];
 
-    // ONE random source per article — fallback hierarchy handled by the resolver.
-    // Tracking between iterations means the next resolve sees this run's usage.
+    // ONE random source per article: the resolver holds the fallback hierarchy, and
+    // `sessionUsed` tells it what this run used, marked in Firestore or not.
     const [source] = await resolveSources({
       sources: entry.sources,
       count: 1,
@@ -134,6 +143,7 @@ async function harvest(ctx, entry, admin, provider, omega) {
       admin,
       omega,
       ctx,
+      sessionUsed,
     });
 
     if (!source) {
@@ -193,7 +203,7 @@ async function harvest(ctx, entry, admin, provider, omega) {
       break;
     }
 
-    ctx.log('harvest(): Uploaded post', uploadedPost);
+    ctx.log('harvest(): Publish result', uploadedPost);
 
     if (generatedTitle) {
       runTitles.push(generatedTitle);
@@ -202,15 +212,15 @@ async function harvest(ctx, entry, admin, provider, omega) {
       runTitles.push(source.trackingData.itemTitle);
     }
 
-    // Mark the source used ONLY now that the article actually published.
-    // $brand/url/text picks have no trackingData — synthesize one for $brand
-    // so recent-title dedup still sees the post.
+    // Mark the source used ONLY for an article that published: an answer with no path did not.
+    // $brand/url/text picks have no trackingData, so synthesize one for $brand
+    // and recent-title dedup still sees the post.
     const trackingData = source.trackingData || {
       url: uploadedPost.slug || `brand-${postId}`,
       origin: '$brand',
     };
 
-    if (admin) {
+    if (admin && uploadedPost.path) {
       await trackContentSource(admin, {
         ...trackingData,
         usedBy: 'blog',

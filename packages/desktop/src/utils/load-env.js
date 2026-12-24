@@ -10,7 +10,7 @@ const { loadEnv } = require('@omega.js/config');
 const { deriveSigningEnv } = require('@omega.js/devkit/signing-env');
 
 /**
- * Load the `.env` cascade for a desktop target and derive its signing paths.
+ * Load the `.env` cascade for a desktop target and find its signing files.
  *
  * @param {string} projectRoot - The target root.
  * @param {object} [options]
@@ -18,6 +18,7 @@ const { deriveSigningEnv } = require('@omega.js/devkit/signing-env');
  *   once when given, and handed back for the caller to report otherwise.
  * @param {object} [options.env] - The env map to populate (default process.env).
  * @returns {{ derived: Array<{ key: string, value: string }>, problems: Array<{ key: string, reason: string }> }}
+ * @throws {Error} A refusal, which stops the verb: a signing key's path climbs out of its level.
  */
 function loadDesktopEnv(projectRoot, { logger, env = process.env } = {}) {
   // The cascade first (shell > target .env > brand .env > company .env). The
@@ -44,9 +45,9 @@ function reportSigningEnv({ derived, problems }, logger) {
     logger.log(`${key} derived from ${value}`);
   }
 
-  // A file that is THERE and cannot be used is never silent: the key stays
-  // unset (Keychain discovery stays the default), and the reason is said out
-  // loud so the next rung's error is not the first anyone hears of it.
+  // A file that cannot be found or used is never silent, so the next rung's error is not
+  // the first anyone hears of it. A typed path keeps its value; a file of the signing tree
+  // leaves its key unset, and Keychain discovery stays the default.
   for (const { key, reason } of problems) {
     logger.warn(`${key} not derived: ${reason}`);
   }

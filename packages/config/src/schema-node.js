@@ -3,9 +3,7 @@
  * numbers. Every other place that names one reads it through node-versions.js.
  */
 
-// Resolution only (`materialize: false`): a copy in a brand file would hold that
-// brand on the old major when the framework moves.
-const nodeMajor = (key, major, description) => ({ path: `node.${key}`, type: 'integer', required: false, default: major, materialize: false, description });
+const nodeMajor = (key, major, description) => ({ path: `node.${key}`, type: 'integer', required: false, default: major, description });
 
 const SHARED = [
   nodeMajor('toolchain', 24, 'The Node major every machine runs this brand on: installs, omega commands, tests and CI, for every target. The manage walk writes it into the root `.nvmrc` and the root `package.json` (`devEngines.runtime`), and npm refuses any other major.'),

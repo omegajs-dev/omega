@@ -1,14 +1,14 @@
 /**
- * signing-env tests: the ONE derivation of CSC_LINK and APPLE_API_KEY.
+ * signing-env tests: the ONE derivation of the Apple signing files.
  *
  * Real material only: openssl makes the key, the certificate and a real `.p12`
  * export, so the password gate is the actual container check the build runs,
- * not a stub of it. The cases are the four rungs the desktop signing lookup
- * always had (explicit env wins, the brand's file, its company's, nothing set) plus
- * the two ways a file can be there and unusable.
+ * not a stub of it. A key nobody typed is the brand's file, its company's or
+ * nothing, and there are two ways a file can be there and unusable. A typed key
+ * is a path found at the target, the brand or the company, or it is left as typed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, runOk } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, runOk, PASTED_SECRETS } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -19,6 +19,10 @@ const appleTree = (root) => path.join(root, '.omega', 'certificates', 'apple');
 
 const PASSWORD = 'fixture-password';
 const KEY_ID = 'FIXKEY1234';
+
+// The keys that name a signing file, and a path a company's `.env` types for one
+const FILE_KEYS = ['CSC_LINK', 'CSC_INSTALLER_LINK', 'APPLE_API_KEY'];
+const TYPED = '.omega/certificates/apple/other.p12';
 
 // ─── Real openssl material: a key, a self-signed cert, and a real .p12 ──────
 const FIXTURE_DIR = mkTmp('omega-signing-env-');
@@ -34,32 +38,34 @@ const P12 = jetpack.read(path.join(FIXTURE_DIR, 'fixture.p12'), 'buffer');
 
 /** A case's own env: no signing key of this machine's, its machine home at `home`, then `vars`. */
 function signingEnv(home, vars = {}) {
-  return { ...ownEnv(['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID']), OMEGA_HOME: home, ...vars };
+  return { ...ownEnv([...FILE_KEYS, 'CSC_KEY_PASSWORD', 'APPLE_API_KEY_ID']), OMEGA_HOME: home, ...vars };
 }
 
 /**
  * A brand monorepo on disk: `<root>/config/omega.json5` (findBrandRoot needs
  * it) and a desktop target under `targets/`. `company` stages a SECOND brand
- * whose `company/` tree this one inherits, registered in a temp machine home so
- * the resolver can find it. `envWith(vars)` is an env on that home.
+ * whose `company/` folder (`companyDir`) this one inherits, registered in a temp machine
+ * home so the resolver can find it. `alone` is a desktop project at the root itself, with
+ * no `targets/`. `envWith(vars)` is an env on that home.
  */
-function stage(t, { company = false, config = {} } = {}) {
+function stage(t, { company = false, alone = false, config = {} } = {}) {
   const root = mkTmp('omega-brand-');
   const home = mkTmp('omega-home-');
 
   const brandConfig = { brand: { id: 'fixture-brand' }, ...config };
   jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify(brandConfig));
 
-  const targetDir = path.join(root, 'targets', 'desktop');
+  const targetDir = alone ? root : path.join(root, 'targets', 'desktop');
   jetpack.dir(targetDir);
 
-  let companyTree = null;
+  let companyDir = null;
   if (company) {
     const parentRoot = path.join(root, '..', `parent-${path.basename(root)}`);
     t.after(() => fs.rmSync(parentRoot, { recursive: true, force: true }));
 
+    companyDir = path.join(parentRoot, 'company');
     jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), JSON.stringify({ brand: { id: 'parent-brand' } }));
-    jetpack.dir(path.join(parentRoot, 'company'));
+    jetpack.dir(companyDir);
 
     // The machine registry is how a sibling's `company: { id }` resolves.
     jetpack.write(path.join(home, 'brands.json'), JSON.stringify({
@@ -70,11 +76,16 @@ function stage(t, { company = false, config = {} } = {}) {
       ...brandConfig,
       company: { id: 'parent-brand' },
     }));
-
-    companyTree = appleTree(path.join(parentRoot, 'company'));
   }
 
-  return { root, targetDir, brandTree: appleTree(root), companyTree, envWith: (vars) => signingEnv(home, vars) };
+  return {
+    root,
+    targetDir,
+    companyDir,
+    brandTree: appleTree(root),
+    companyTree: companyDir && appleTree(companyDir),
+    envWith: (vars) => signingEnv(home, vars),
+  };
 }
 
 describe('signing-env', () => {
@@ -116,6 +127,106 @@ describe('signing-env', () => {
       { key: 'CSC_LINK', value: path.join(companyTree, CERT_REL) },
       { key: 'APPLE_API_KEY', value: path.join(brandTree, `AuthKey_${KEY_ID}.p8`) },
     ]);
+  });
+
+  test('signing-env: a typed relative path becomes the company\'s file, the brand\'s own in its place, then the target\'s', (t) => {
+    const { root, targetDir, companyDir, envWith } = stage(t, { company: true });
+
+    // The weakest level first, so each file written next has to win over the ones already there
+    for (const level of [companyDir, root, targetDir]) {
+      const file = path.join(level, TYPED);
+      jetpack.write(file, 'signing-bytes');
+
+      for (const key of FILE_KEYS) {
+        const env = envWith({ [key]: TYPED });
+        const { derived, problems } = deriveSigningEnv({ env, targetDir });
+
+        assert.deepStrictEqual({ value: env[key], derived, problems }, { value: file, derived: [{ key, value: file }], problems: [] });
+      }
+    }
+  });
+
+  test('signing-env: a typed full path to a file is used as it is', (t) => {
+    const { targetDir, envWith } = stage(t);
+    const file = path.join(mkTmp('omega-signing-elsewhere-'), 'other.p12');
+    jetpack.write(file, 'signing-bytes');
+
+    const env = envWith({ CSC_LINK: file });
+    const { problems } = deriveSigningEnv({ env, targetDir });
+
+    assert.deepStrictEqual({ value: env.CSC_LINK, problems }, { value: file, problems: [] });
+  });
+
+  test('signing-env: a typed path that names no file is a PROBLEM naming each place, and stays as it was typed', (t) => {
+    const { root, targetDir, companyDir, envWith } = stage(t, { company: true });
+    const full = path.join(root, 'elsewhere', 'other.p12');
+    const everyLevel = [targetDir, root, companyDir].map((level) => path.join(level, TYPED));
+
+    for (const [typed, places] of [[TYPED, everyLevel], [full, [full]]]) {
+      const env = envWith({ CSC_LINK: typed });
+      const { derived, problems } = deriveSigningEnv({ env, targetDir });
+
+      assert.deepStrictEqual(problems.map(({ key, reason }) => [key, reason]), [['CSC_LINK', `no file at ${places.join(' or ')}`]]);
+      assert.deepStrictEqual({ value: env.CSC_LINK, derived }, { value: typed, derived: [] });
+    }
+  });
+
+  test('signing-env: a secret pasted where a path goes is a PROBLEM that shows no part of it', (t) => {
+    const { targetDir, envWith } = stage(t);
+
+    for (const key of FILE_KEYS) {
+      for (const pasted of PASTED_SECRETS) {
+        const { problems } = deriveSigningEnv({ env: envWith({ [key]: pasted }), targetDir });
+
+        assert.deepStrictEqual(problems.map((problem) => [problem.key, problem.reason]), [
+          [key, `no file for a value of ${pasted.length} characters, not shown because it looks like no file name`],
+        ]);
+      }
+    }
+  });
+
+  // A project with no brand around it: its own config names the company
+  test('signing-env: a desktop project used alone is asked first, then the company its config names', (t) => {
+    const { targetDir, companyDir, envWith } = stage(t, { company: true, alone: true });
+
+    for (const level of [companyDir, targetDir]) {
+      const file = path.join(level, TYPED);
+      jetpack.write(file, 'signing-bytes');
+
+      const env = envWith({ CSC_LINK: TYPED });
+      deriveSigningEnv({ env, targetDir });
+      assert.strictEqual(env.CSC_LINK, file);
+    }
+  });
+
+  test('signing-env: a typed path that climbs out with ../ throws naming its key and it, the other keys derived first', (t) => {
+    const { targetDir, brandTree, envWith } = stage(t);
+    const typed = '../certs/other.p12';
+    const authKey = path.join(brandTree, `AuthKey_${KEY_ID}.p8`);
+    jetpack.write(path.join(targetDir, typed), 'signing-bytes');
+    jetpack.write(authKey, 'authkey-bytes');
+
+    const env = envWith({ CSC_LINK: typed, APPLE_API_KEY_ID: KEY_ID });
+    assert.throws(() => deriveSigningEnv({ env, targetDir }), (error) => {
+      assert.ok(error.message.startsWith('CSC_LINK: ') && error.message.includes(typed), error.message);
+      // A command prints a refusal's message alone, with no stack trace
+      assert.deepStrictEqual({ code: error.code, refusal: error.refusal }, { code: 'LEVEL_PATH', refusal: true });
+      return true;
+    });
+    assert.strictEqual(env.APPLE_API_KEY, authKey);
+  });
+
+  test('signing-env: a web address, a data: value and the file as base64 are never taken for a path', (t) => {
+    const { targetDir, envWith } = stage(t);
+    // A real certificate's base64 nearly always holds a `/`, the mark of a path
+    const base64 = 'MIIKvwIBAzCC/n8G'.repeat(20);
+
+    for (const value of ['https://certs.example.com/dev-id.p12', `data:application/x-pkcs12;base64,${base64}`, base64, base64.match(/.{1,64}/g).join('\n')]) {
+      const env = envWith({ CSC_LINK: value });
+      const { derived, problems } = deriveSigningEnv({ env, targetDir });
+
+      assert.deepStrictEqual({ value: env.CSC_LINK, derived, problems }, { value, derived: [], problems: [] });
+    }
   });
 
   test('signing-env: an explicit CSC_LINK always wins and is never overwritten', (t) => {

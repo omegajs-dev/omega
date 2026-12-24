@@ -7,7 +7,7 @@
  * `{brand name} ({key})`. They auto-verify because domain-auth runs first.
  * The backend resolves the sender id at runtime by from_email.
  *
- * CAN-SPAM requires the brand's own physical mailing address (brand.address),
+ * CAN-SPAM requires a physical mailing address (brand.address, the brand's or its company's),
  * asked for once per run and warned about only when nobody can be asked.
  */
 const chalk = require('chalk').default;
@@ -15,6 +15,7 @@ const { input } = require('@omega.js/devkit/prompt');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { confirmSetup, landValue } = require('../../../lib/config-flow.js');
+const { configHome } = require('../../../lib/config-write.js');
 const { BACKEND_SENDERS, senderFrom } = require('../../../lib/backend-marketing.js');
 
 // The five fields brand.address carries. Only the three SendGrid cannot
@@ -166,8 +167,8 @@ module.exports = async function ensureSenderIdentity(context) {
     return { output: { senderIdentities } };
   }
 
-  // The address is the brand's own (no company default to fall back on), so
-  // a run that can ask ASKS for it here, once for every row it makes.
+  // No address at the brand or its company: a run that can ask ASKS for it here,
+  // once for every row it makes.
   const complete = (candidate) => Boolean(candidate?.line1 && candidate?.city && candidate?.country);
 
   let address = brandConfig.brand?.address;
@@ -178,7 +179,7 @@ module.exports = async function ensureSenderIdentity(context) {
   if (!complete(address)) {
     const emails = pending.map((plan) => plan.email).join(', ');
     console.log(`      ${chalk.yellow('⚠')} No sender ${chalk.cyan(emails)} yet, and CAN-SPAM requires a physical mailing address`);
-    console.log(`      ${chalk.dim('→')} Set brand.address (line1, city, region, postalCode, country) in omega.json5, then rerun`);
+    console.log(`      ${chalk.dim('→')} Set brand.address (line1, city, region, postalCode, country) in ${configHome(context, 'brand.address').place}, then rerun`);
     pending.forEach((plan) => {
       senderIdentities[plan.key] = { fromEmail: plan.email, missingAddress: true };
     });

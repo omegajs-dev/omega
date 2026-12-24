@@ -3,18 +3,18 @@
  * reads and a source resolves (no AI, no publishing). With `--extended`
  * (`npm test -- --extended test/content/blog-generate.test.js` in packages/backend)
  * it runs the daily cron's pipeline: resolve a source, have Ghostii write the
- * article, publish it through admin/post. That costs AI tokens and needs
+ * article, which no testing run publishes. That costs AI tokens and needs
  * OMEGA_ADMIN_KEY, OPENAI_API_KEY and, for a $parent source, PARENT_API_URL
  * (or `parent` in config/omega.json5). Extended-only knobs: BLOG_SOURCE=<type>
  * ('$brand', '$parent', '$feed:<url>', a URL or text; default a random source of
- * the first content entry), BLOG_NO_PUBLISH=1 (write, never commit) and
- * BLOG_OPEN=1 (open the article, macOS).
+ * the first content entry) and BLOG_OPEN=1 (open the output folder, macOS).
  */
 const path = require('path');
 const { execSync } = require('child_process');
 const jetpack = require('fs-jetpack');
 const powertools = require('node-powertools');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+const { chosenProvider } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
 const { test, emulator, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 
@@ -22,9 +22,8 @@ test('Generate a blog article (config check by default, full AI pipeline with TE
   const { omega, ctx, config } = await emulator();
   const env = process.env;
   const blogConfig = omega.config.blog;
-  // Same tri-state read the auto-publisher uses: the enabled key under
-  // blog.providers names the article provider
-  const providerName = Object.keys(blogConfig?.providers || {}).find((key) => blogConfig.providers[key]) || 'ghostii';
+  // The pick the auto-publisher makes
+  const providerName = chosenProvider(blogConfig?.providers, 'ghostii');
 
   // --- Default mode: config validation ---
   if (!env.TEST_EXTENDED_MODE) {
@@ -96,22 +95,7 @@ test('Generate a blog article (config check by default, full AI pipeline with TE
   console.log(`\n[blog-generate] Extended mode: full AI pipeline`);
   console.log(`  provider: ${providerName}`);
   console.log(`  sources: ${content[0].sources.join(', ')}`);
-  console.log(`  publish: ${env.BLOG_NO_PUBLISH ? 'NO (BLOG_NO_PUBLISH=1)' : 'YES'}`);
   console.log(`  output: ${outDir}`);
-
-  // Intercept publishArticle if BLOG_NO_PUBLISH is set
-  if (env.BLOG_NO_PUBLISH) {
-    const provider = require(path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'content', `${providerName}.js`));
-    const originalPublish = provider.publishArticle;
-    provider.publishArticle = async (ast, args) => {
-      console.log(`[blog-generate] SKIPPED publishArticle (BLOG_NO_PUBLISH=1)`);
-      console.log(`  title: ${args.article?.title || '(unknown)'}`);
-      return { post: null, url: null, slug: 'dry-run', path: null };
-    };
-
-    // Restore after test
-    process.on('exit', () => { provider.publishArticle = originalPublish; });
-  }
 
   // Run the publisher
   await publisher({
@@ -125,7 +109,6 @@ test('Generate a blog article (config check by default, full AI pipeline with TE
     mode: 'extended',
     provider: providerName,
     sources: content[0].sources,
-    published: !env.BLOG_NO_PUBLISH,
     timestamp: new Date().toISOString(),
   }, null, 2));
 

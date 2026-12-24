@@ -1,0 +1,27 @@
+// Bootstrap, with the accent tokens where it would bake $primary. Every theme's _config.scss
+// forwards this file, and a value a theme or a brand passes in its own `with (...)` wins.
+
+@forward './scss/bootstrap.scss' with (
+  // Checked boxes, active items and progress
+  $component-active-bg: var(--omega-accent) !default,
+  $component-active-color: var(--omega-accent-ink) !default,
+  $progress-bar-bg: var(--omega-accent) !default,
+
+  // Focus
+  $focus-ring-color: var(--omega-accent-ring) !default,
+  $btn-link-focus-shadow-rgb: var(--omega-accent-rgb) !default,
+
+  // Bootstrap mixes these two with a Sass color function, which stops on a token.
+  $input-focus-border-color: var(--omega-accent) !default,
+  $form-range-thumb-active-bg: #fff !default,
+
+  // The slider's white handle, in every state (overrides/_form-range.scss)
+  $form-range-thumb-bg: #fff !default,
+  $form-range-thumb-disabled-bg: #fff !default,
+
+  // Bootstrap paints these inside a `data:` image, which cannot read a token.
+  $form-check-input-checked-color: #fff !default,
+  $form-check-input-indeterminate-color: #fff !default,
+  $form-switch-checked-color: #fff !default,
+  $form-switch-focus-color: #6c757d !default
+);

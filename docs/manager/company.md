@@ -39,6 +39,8 @@ One name, one shape, at every level (the same-name doctrine, [../shared/rulings.
 
 The onboard and manage walks ask for `company.id` like any other field: joining a company is a single answer.
 
+- Answered during `omega manage`, it ends the workspace step there and starts the run again, now with the company's config, its `.env` and its folder. So no key is made, no `.env` is written and nothing more is asked without the company.
+
 ## The company tree
 
 The company's shared files live in `company/`, INSIDE the company brand's repo, shaped like a brand:
@@ -163,14 +165,73 @@ Today's readers:
 | The brand image of a build | `company/assets/logo/brandmark.svg` | `resolveBrandImage` in every web, desktop and extension build: the target's own file, then the brand's brandmark, then the company's, then the framework default |
 | Website themes | `company/themes/<id>/` | `levelDir` in the web's theme layers: the target's `src/themes/<id>`, else the brand's `themes/<id>`, else the company's, else the packaged one ([../shared/theming.md](../shared/theming.md)) |
 | The Google sign-in | `company/.omega/auth/google-tokens.json` | `levelTree` in the cloud, analytics, search and advertising services and the preflight: the brand's own sign-in, else the company's. A new one is saved in the company's folder, and a refreshed one goes back to the file it was read from ([cloud.md](cloud.md)) |
-| Key files a `.env` line names | the path in `company/`, such as `company/.omega/secrets/slapform.json` | `levelTree` in the forms, chat, email, server, directory and assets services: a relative `*_SERVICE_ACCOUNT` path is the brand's own file, else the company's. A full path is read as it is, and one that climbs out with `../` is refused |
+| Key files a `*_SERVICE_ACCOUNT` names | the path in `company/`, such as `company/.omega/secrets/slapform.json` | `typedFile` in the forms, chat, email, server, directory and assets services ([below](#a-path-typed-in-env)) |
+| Apple files a `.env` line names | the path in `company/`, such as `company/.omega/certificates/apple/other.p12` | `typedFile` in the desktop env load and in the send of the secrets ([signing.md](../desktop/signing.md#a-file-with-another-name)) |
 | Support facts | `company/config/chatsy.md`, `company/config/replyify.md` | `levelFile` in the chat and email services: the brand's own file, else the company's, never the two mixed ([chat.md](chat.md), [email.md](email.md)) |
 | Apple signing files | `company/.omega/certificates/apple/` | `levelTree` in the signing tree ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
 | The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
-| The preflight fix line | `company/.env` | `company.dir` in the manage preflight: it names the company `.env` as the place to add a missing key |
+| The preflight fix line | `company/.env` | `envHome` in the manage preflight: the line for a missing key names the file a paste of it is saved in, the company `.env` for a key every brand shares ([below](#where-an-answer-is-saved)) |
 | The deploy snapshot | `config/company-resolved.json5`, `config/company-resolved/` | the snapshot writes the resolved company layer, and the shared files a build reads, beside the brand config for a runner with no company tree |
 
 **Resolved, never copied** (Ian: "RESOLVED at runtime, right? similar with certs"): the child's `.env` never receives company values, and the loaded environment has them.
+
+### A path typed in `.env`
+
+- A relative path is the brand's own file, else its company's. A signing file can also be the target's own, which wins over both.
+- A full path is read as it is. A relative one that climbs out with `../` is refused.
+- `~/` and `file://` are not expanded.
+- One helper answers it, `typedFile` in `@omega.js/config`, with `levelFile` inside.
+
+## Where an answer is saved
+
+- An answer or a key that every brand of a company shares is saved once, in `company/config/omega.json5` or `company/.env`, so the next brand is not asked. Every other answer stays in the brand that gave it.
+- This is about the writing alone. The reading stays as above: a brand's own line wins over its company's.
+- One field says that an answer is the company's, `answerLevel: 'company'` on its row in the config schema or the env schema ([config.md](../shared/config.md#whose-answer-it-is-answerlevel)).
+
+| Saved for the company | Which |
+|---|---|
+| Config values | `cloud.billingAccount`, `cloud.organizationId`, `analytics.providers.google.accountId`, `analytics.providers.tiktok.appId`, `certificates.providers.apple.bundleIdPrefix`, `domain.providers`, `brand.address`, an extension's `listings.chrome.publisher` |
+| Keys of an account | `CLOUDFLARE_TOKEN`, `NAMECHEAP_USERNAME`, `NAMECHEAP_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SENTRY_AUTH_TOKEN` |
+| Keys that sign and publish | the three `APPLE_*` ids, `CSC_KEY_PASSWORD`, the eleven Windows signing keys, `SNAPCRAFT_STORE_CREDENTIALS`, the seven browser store keys |
+| Paths of the operator keys | `SLAPFORM_SERVICE_ACCOUNT`, `CHATSY_SERVICE_ACCOUNT`, `REPLYIFY_SERVICE_ACCOUNT`, `SERVER_SERVICE_ACCOUNT` |
+
+- **What would turn something on for every brand stays in the brand**: the Meta and TikTok ad accounts and their tokens, the AdSense account, the mail provider and the forwarding list, the SendGrid and Beehiiv keys, the OpenAI and Anthropic keys, and the Sentry organization.
+- **So does what is the brand's own account**: the reCAPTCHA, Stripe, PayPal, Chargebee and Coinbase keys, and the GitHub owner and admin accounts of onboarding.
+- To share one of these with every brand, write it in the company's file by hand.
+
+### When a shared answer goes to the brand all the same
+
+- It is a no: "Stay on the free plan" and every other `false` turns something off for the brand that said it.
+- The brand's own file already holds that path, even as `null`, or its `.env` a value for that key. That line would win, so the answer belongs there.
+- No company file can hold it: the brand has no company, its company is not on this machine, or `company/` has no `config/omega.json5`. For a key only the folder is needed, and a missing `company/.env` is made.
+- The company's config turned that section off (`tiktok: false`) and the brand turned it back on. Nothing can be written under a `false`, and the answer is this brand's alone.
+
+### What the owner sees
+
+- The line that says an answer was saved names the file: `✓ CLOUDFLARE_TOKEN saved to the company .env (<full path>), for every brand of it`. A line that asks for a missing key or value names the same file.
+- **Two brands, two answers**: the first is saved for the company. A brand that needs another one writes it in its own file. To change it for all, edit the company's file.
+- **A company file that cannot be written stops that service**, with an error that names the file. The answer is not put in the brand instead.
+- The company brand is a brand of its own company: a shared answer given there lands in its `company/` folder.
+- The company's repo then has a line to commit, and the next `omega manage` builds each of its brands once more.
+- A Chrome publisher is saved under `targets.<name>`, so it reaches only the brands whose extension target has that name.
+- An operator key is a path. Keep the file in the company's folder: one kept in the brand alone stops the next brand, whose error names both places it looked.
+
+## Lines that hide a company answer
+
+- A brand's own line wins over its company's. So a line that holds omega's default hides what the company chose, though nobody may have picked it.
+- The `defaults` operation of `omega manage` names each one:
+
+```
+⚠ omega.json5 holds omega's default over the company's answer: payment.currency is "USD", the company says "EUR". Delete the line to use the company's.
+```
+
+- **It changes nothing, and the run does not count as warned.** omega cannot tell such a line from one the owner wrote on purpose with the same value, so the line may stay.
+- **A line is named only when it holds omega's default and the company says something else.** An equal answer, another value, and a section that holds anything of the brand's own are never named, and a brand with no company has nothing to name.
+- **A section the company turned off with `false` is one path**, when the brand's section holds nothing but omega's defaults.
+- **A company's `targets.<name>` entry** is read against the brand's own entry of that name and against its shared keys, whichever of them hides it.
+- **Only the two `config/omega.json5` files are read.** An environment overlay and `config/seo.json5` are not. A line in the brand's own `targets.<name>` entry over a shared line of the company is not named either.
+- **The Apple name prefix is never named.** It is part of each app's id, so an app that has shipped keeps its line.
+- The paths land in the run's record under `defaults.overCompany`.
 
 ## Where the company IS: the machine registry
 

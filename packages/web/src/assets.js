@@ -851,10 +851,10 @@ function unquoteFamily(name) {
   return name.trim().replace(/^['"]|['"]$/g, '').trim();
 }
 
-// The framework's own safelist — what no content scan can see (see purgeCss).
+// The framework's own safelist: what no content scan can see (see purgeCss).
 // It is the DEFAULT, not the whole truth: a brand's `targets.web.purgecss`
 // safelist merges over it.
-const PURGE_SAFELIST = { greedy: [/omega-/], standard: ['collapse', 'collapsing', 'show', 'showing', 'fade'] };
+const PURGE_SAFELIST = { greedy: [/omega-/, /social-share-/], standard: ['collapse', 'collapsing', 'show', 'showing', 'fade'] };
 
 /**
  * Compile one configured pattern-lane entry. `new RegExp`'s own throw names
@@ -921,10 +921,9 @@ async function purgeCss(options) {
     // classes at build time (they survive `omega dev`, which never purges).
     content: [path.join(options.outDir, '**/*.html'), path.join(options.outDir, '**/*.js')],
     css: [cssFile],
-    // The content scan cannot see what JS stamps at runtime: the omega namespace
-    // (greedy) and Bootstrap's toggled transition classes (standard), which
-    // without the safelist are purged and snap. A brand adds its own through
-    // targets.web.purgecss.safelist.
+    // The content scan cannot see what JS stamps at runtime: the omega namespace and the
+    // share buttons' platform classes (greedy), and Bootstrap's toggled transition classes
+    // (standard). A brand adds its own through targets.web.purgecss.safelist.
     safelist: mergeSafelist(options.purgecss && options.purgecss.safelist),
   });
 

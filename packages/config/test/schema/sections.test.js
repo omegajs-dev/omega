@@ -53,10 +53,10 @@ describe('schema', () => {
     }
 
     // `advertising` stays presence-gated end to end: no adsense rule carries a
-    // materialized default, so no brand grows an advertising block (the build's
+    // default, so no brand resolves an advertising block it never wrote (the build's
     // automatic vert placements key on `site.advertising` existing at all).
     for (const adsenseRule of SHARED_SCHEMA.filter((entry) => entry.path.startsWith('advertising.'))) {
-      assert.strictEqual(Object.prototype.hasOwnProperty.call(adsenseRule, 'default'), false, `${adsenseRule.path} materializes an advertising block into every brand`);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(adsenseRule, 'default'), false, `${adsenseRule.path} gives every brand an advertising block`);
     }
     assert.strictEqual(require('../../src/defaults.js').schemaDefaults('web').advertising, undefined, 'no brand grows an advertising block');
 
@@ -278,7 +278,7 @@ describe('schema', () => {
       assert.ok(rules.get(path).description, `${path} documents what false skips`);
     }
 
-    // The default is materialized, so a brand's own config carries the answer.
+    // The default sits in the defaults layer, so every brand resolves the answer.
     const defaults = schemaDefaults('web');
     assert.strictEqual(defaults.search.providers.searchConsole.enabled, true);
     assert.strictEqual(defaults.edge.providers.cloudflare.enabled, true);
@@ -294,9 +294,9 @@ describe('schema', () => {
   });
 
   // Devlog publishes AI-written posts to the brand's LIVE site, so the literal
-  // `true` is the only ON, absence is off, and no devlog block is written into
-  // a brand's omega.json5 (the gating doctrine, docs/shared/config.md).
-  test('devlog.enabled is declared, with no materialized default', () => {
+  // `true` is the only ON and absence is off (the gating doctrine,
+  // docs/shared/config.md).
+  test('devlog.enabled is declared, with no default', () => {
     const { SHARED_SCHEMA } = require('../../src/schema.js');
     const { validateConfig } = require('../../src/validate.js');
     const { schemaDefaults } = require('../../src/defaults.js');
@@ -305,7 +305,7 @@ describe('schema', () => {
     assert.ok(rule, 'missing devlog.enabled');
     assert.strictEqual(rule.type, 'boolean', 'a truthy string must not read as ON');
     assert.strictEqual(rule.required, false, 'a brand that never devlogs says nothing');
-    assert.ok(!('default' in rule), 'no default — a materialized devlog block would put the switch in every brand\'s config');
+    assert.ok(!('default' in rule), 'no default: the switch is the brand\'s own to write');
     assert.match(rule.description, /publish/i, 'the description names what true turns on: published devlog posts');
 
     assert.strictEqual(schemaDefaults('web').devlog, undefined, 'nothing devlog lands in the defaults layer');
@@ -332,7 +332,7 @@ describe('schema', () => {
       'certificates.providers.apple.profiles': 'array',
       'certificates.providers.apple.certificates': 'array',
       'captcha.providers.recaptcha.domainsConfirmed': 'array',
-      'domain.providers.namecheap': 'object',
+      'domain.providers.namecheap': 'object|boolean',
       'analytics.providers.tiktok.appId': 'string',
       'search.providers.searchConsole.gaLinked': 'boolean',
       'advertising.fallback': 'string|boolean',
@@ -345,11 +345,11 @@ describe('schema', () => {
       assert.strictEqual(rule.type, type, `${path} declares its shape`);
       assert.strictEqual(rule.required, false, `${path} is the brand's own answer, never demanded`);
       assert.ok(rule.description, `${path} documents what it drives`);
-      // No materialized default: these are owner decisions (the Apple prefix, the
-      // registrar) and machine-written confirmations. A default would write the
-      // block into every brand's omega.json5: Apple signing declared by a
-      // website-only brand, a registrar in a brand that owns no domain.
-      assert.ok(!('default' in rule), `${path} must not materialize a default`);
+      // No default: these are owner decisions (the Apple prefix, the registrar)
+      // and machine-written confirmations. A default would resolve in every
+      // brand: Apple signing in a website-only brand, a registrar in a brand
+      // that owns no domain.
+      assert.ok(!('default' in rule), `${path} must carry no default`);
     }
 
     assert.deepStrictEqual(schemaDefaults('desktop').certificates, { enabled: true }, 'only the service switch lands in the defaults layer, never an Apple key');
@@ -375,9 +375,9 @@ describe('schema', () => {
       assert.strictEqual(rule.type, 'integer', `${path} is an ASM group id`);
       assert.strictEqual(rule.required, false, `${path} is machine-written, never demanded`);
       assert.ok(rule.description, `${path} documents which email it gates`);
-      // No materialized default: the id belongs to the brand's own SendGrid
-      // account, so a written-in answer would be another account's group.
-      assert.ok(!('default' in rule), `${path} must not materialize a default`);
+      // No default: the id belongs to the brand's own SendGrid account, so
+      // omega's answer would be another account's group.
+      assert.ok(!('default' in rule), `${path} must carry no default`);
     }
 
     assert.strictEqual(schemaDefaults('backend').marketing?.campaigns?.providers?.sendgrid?.groups, undefined, 'no group ids land in the defaults layer');
@@ -403,14 +403,13 @@ describe('schema', () => {
       assert.ok(rules.get(path).description, `${path} documents what it drives`);
     }
 
-    // The two switches carry @omega.js/client's own polarity (both default ON),
-    // so the answer is materialized into the brand file like consent's.
+    // The two switches carry @omega.js/client's own polarity: both default ON.
     const defaults = schemaDefaults('web');
     assert.strictEqual(defaults.client.exitPopup.enabled, true);
     assert.strictEqual(defaults.client.serviceWorker.enabled, true);
-    // The policy is a PAGE decision (the auth layouts set it in frontmatter) and
-    // its framework answer is "none" — nothing to write into a brand's config.
-    assert.ok(!('default' in rules.get('client.auth.config.policy')), 'the policy must not materialize a default');
+    // The policy is a PAGE decision (the auth layouts set it in frontmatter), so
+    // the config answers nothing.
+    assert.ok(!('default' in rules.get('client.auth.config.policy')), 'the policy must carry no default');
 
     const base = { brand: { id: 'mini', name: 'MiniCo' } };
     const { errors, warnings } = validateConfig({
@@ -548,26 +547,19 @@ describe('schema', () => {
 
   test('the manager switches default ON in the schema; its Stripe and GA4 data keep no default', () => {
     const { SHARED_SCHEMA, configSections } = require('../../src/schema.js');
-    const { schemaDefaults, missingDefaults } = require('../../src/defaults.js');
+    const { schemaDefaults } = require('../../src/defaults.js');
     const rules = new Map(SHARED_SCHEMA.map((rule) => [rule.path, rule]));
 
-    // Zero-data switches (case 2): default ON, materialized like every other
+    // Zero-data switches (case 2): default ON
     for (const path of ['enabled', 'server.enabled', 'assets.enabled', 'payment.enabled']) {
       assert.strictEqual(rules.get(path)?.type, 'boolean', `${path} owes a boolean rule`);
       assert.strictEqual(rules.get(path).default, true, `${path} defaults ON`);
-      assert.strictEqual(rules.get(path).materialize, undefined, `${path} is written into a brand file`);
     }
     const defaults = schemaDefaults();
     assert.strictEqual(defaults.enabled, true);
     assert.strictEqual(defaults.server.enabled, true);
     assert.strictEqual(defaults.assets.enabled, true);
     assert.strictEqual(defaults.payment.enabled, true);
-
-    // A brand that authored none of them gets all four backfilled; one it switched off keeps its false
-    const missing = missingDefaults({ brand: { id: 'x' }, payment: { enabled: false } });
-    const paths = missing.map((entry) => entry.path);
-    for (const path of ['enabled', 'server', 'assets']) assert.ok(paths.includes(path), `${path} is backfilled`);
-    assert.ok(!paths.includes('payment.enabled'), 'an authored false is a decision, never overwritten');
 
     // Data the payment and analytics services write back: no framework answer
     for (const [path, type] of [
@@ -587,8 +579,36 @@ describe('schema', () => {
     assert.ok(!configSections('web').includes('enabled'));
   });
 
-  // The manage walk copies each description into a brand's omega.json5 as the
-  // materialized block's comment, so a description is a clean present-tense line.
+  // A value more here would switch its feature on for every brand of a company, and one less
+  // is asked again in each of them
+  test('answerLevel: exactly the values one answer serves every brand with are saved for the company', () => {
+    const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../../src/schema.js');
+    const rules = [...SHARED_SCHEMA, ...Object.values(TARGET_SCHEMAS).flat()].filter((rule) => 'answerLevel' in rule);
+
+    assert.deepStrictEqual([...new Set(rules.map((rule) => rule.path))].sort(), [
+      'analytics.providers.google.accountId',
+      'analytics.providers.tiktok.appId',
+      'brand.address',
+      'certificates.providers.apple.bundleIdPrefix',
+      'cloud.billingAccount',
+      'cloud.organizationId',
+      'domain.providers',
+      'listings.chrome.publisher',
+    ]);
+    assert.deepStrictEqual([...new Set(rules.map((rule) => rule.answerLevel))], ['company'], 'the field has one value');
+  });
+
+  test('schemaRule finds the rule of a path as a file spells it, inside a target entry of any name too', () => {
+    const { schemaRule } = require('../../src/index.js');
+
+    assert.strictEqual(schemaRule('cloud.billingAccount').path, 'cloud.billingAccount');
+    assert.strictEqual(schemaRule('targets.addon.listings.chrome.publisher').path, 'listings.chrome.publisher');
+    assert.strictEqual(schemaRule('targets.site.analytics.providers.google.accountId').path, 'analytics.providers.google.accountId');
+    assert.strictEqual(schemaRule('cloud.unlisted'), undefined);
+    assert.strictEqual(schemaRule('targets.addon.unlisted'), undefined);
+  });
+
+  // An owner reads a key's description, so it is a clean present-tense line.
   test('every schema description reads clean: no issue tag', () => {
     const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../../src/schema.js');
     const rules = [...SHARED_SCHEMA, ...Object.values(TARGET_SCHEMAS).flat()];

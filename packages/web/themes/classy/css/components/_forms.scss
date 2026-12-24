@@ -125,11 +125,6 @@
   }
 }
 
-.form-switch .form-check-input:checked {
-  background-color: var(--omega-accent);
-  border-color: var(--omega-accent);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .form-switch .form-check-input {
     transition: none;

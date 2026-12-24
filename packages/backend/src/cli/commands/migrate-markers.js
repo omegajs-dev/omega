@@ -5,6 +5,7 @@ const { shownPath } = require('@omega.js/devkit/typed-path');
 const BaseCommand = require('./base-command');
 const { omegaAllRulesRegex, loadJSON, hasContent } = require('./setup-tests/helpers');
 const { BRAND_RULES_FILE } = require('../utils/compile-rules');
+const { REALTIME_RULES_FILE } = require('../utils/realtime-rules');
 const {
   deferredRulesTarget,
   isPreFamilyMarkerFile,
@@ -12,10 +13,6 @@ const {
   preFamilyPlaceholderRegex,
 } = require('../utils/rules-migration');
 const { TEMPLATES_DIR } = require('../../utils/package-root.js');
-
-// The realtime rules file, at the target root, is marker-managed (only
-// firestore.rules is on the compiled model).
-const REALTIME_RULES_FILE = 'database.rules.json';
 
 // The framework's own realtime template, whose family zone a placeholder-only
 // file is given wholesale.
@@ -67,7 +64,7 @@ class MigrateMarkersCommand extends BaseCommand {
     const oldRules = deferredRulesTarget({ projectDir, firebaseJSON });
     const next = oldRules
       ? `run ${chalk.bold('npx omega migrate:rules')}: ${shownPath('firebase.json', { env: this.env })} still names ${shownPath(oldRules, { env: this.env })}, and the target checks stop until that verb repoints it.`
-      : `run ${chalk.bold('npx omega test')}: the target checks converge the core rules and the Default zones from here.`;
+      : `run ${chalk.bold('npx omega test')}: it brings the rules block and the Default zones up to date, as every verb does.`;
 
     this.ui.blank();
     this.ui.status('running', `Next: read the diff (${chalk.bold(`git diff ${converted.join(' ')}`)}), then ${next}`);
@@ -124,8 +121,8 @@ class MigrateMarkersCommand extends BaseCommand {
    *   - tests/resources dividers → dropped (the family has no twin for them)
    *   - end marker → the family close
    * A placeholder-only file has no block to re-cut, so it is given the current
-   * template's whole managed block at v0.0.0 — which the setup checks then
-   * converge to the live rules version.
+   * template's whole managed block at v0.0.0, which the next verb brings to
+   * today's rules version.
    * @param {string} projectDir - The target root.
    * @returns {string|null} The file as printed when it was rewritten.
    */
@@ -154,7 +151,7 @@ class MigrateMarkersCommand extends BaseCommand {
 /**
  * The version the legacy stamp declared, for the family open marker's label.
  * Unparseable (or absent, which is the placeholder flavor) reads as 0.0.0, and
- * the setup checks converge it to the live rules version on the next run.
+ * the next verb brings it to today's rules version.
  * @param {string} contents - The pre-family file.
  * @returns {string} An `X.Y.Z` version.
  */

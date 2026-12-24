@@ -10,10 +10,10 @@ const { execFileSync } = require('child_process');
 
 const validateCerts = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'validate-certs.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, ownEnv, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv, mkTmp, captureConsole, PASTED_SECRETS, shownPieces } = require('@omega.js/desktop/test');
 
 // The mac credentials, named to remove each from a case's own env.
-const MAC_KEYS = ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID'];
+const MAC_KEYS = ['CSC_LINK', 'CSC_KEY_PASSWORD', 'CSC_INSTALLER_LINK', 'APPLE_API_KEY', 'APPLE_API_KEY_ID'];
 
 // A REAL signing certificate: a self-signed cert exported to a .p12 with a
 // password, so the expiry read is the same openssl path a build takes.
@@ -116,14 +116,14 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   }));
 
   // BOTH mac credentials take three shapes: a path, an https URL, or the file
-  // itself as inline base64. The build workflow ships two of them (only the mac
-  // job decodes the base64 secrets to files), and base64 read as a path throws
-  // ENAMETOOLONG out of the precheck.
-  test('CSC_LINK carrying an inline base64 cert is reported, not statted', step(() => {
+  // itself as inline base64, which nearly always holds a `/`. The build workflow
+  // ships two of them (only the mac job decodes the base64 secrets to files), and
+  // base64 read as a path throws ENAMETOOLONG out of the precheck.
+  test('CSC_LINK carrying an inline base64 cert with a / in it is reported, not statted', step(() => {
     const tmpDir = mkTmp('desktop-csc-');
-    const inline = 'MIIKvwIBAzCCCn8GCSqGSIb3DQEHAaCCCnAEggpsMIIKaDCCBR8'.repeat(60);
+    const inline = 'MIIKvwIBAzCCCn8GCSqGSIb3DQEHAaCC/nAEggpsMIIKaDCCBR8'.repeat(60);
 
-    assert.strictEqual(validateCerts.describeCertRef(inline, tmpDir).kind, 'inline');
+    assert.strictEqual(validateCerts.describeCertRef(inline).kind, 'inline');
 
     const issues = [];
     validateCerts.checkSigningCert(issues, inline, tmpDir, { env: ownEnv({ CSC_KEY_PASSWORD: 'hunter2' }) });
@@ -134,17 +134,18 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     const tmpDir = mkTmp('desktop-csc-');
     const url = 'https://certs.example.com/dev-id.p12';
 
-    assert.strictEqual(validateCerts.describeCertRef(url, tmpDir).kind, 'url');
+    assert.strictEqual(validateCerts.describeCertRef(url).kind, 'url');
 
     const issues = [];
     validateCerts.checkSigningCert(issues, url, tmpDir, { env: ownEnv({ CSC_KEY_PASSWORD: 'hunter2' }) });
     assert.deepStrictEqual(issues, []);
   }));
 
+  // The env load leaves a path it found nowhere as it was typed, so a relative one is a missing file
   test('CSC_LINK naming a missing file is an error', step(() => {
     const tmpDir = mkTmp('desktop-csc-');
 
-    const described = validateCerts.describeCertRef('config/certs/dev-id.p12', tmpDir);
+    const described = validateCerts.describeCertRef('config/certs/dev-id.p12');
     assert.strictEqual(described.kind, 'file');
     assert.strictEqual(described.exists, false);
 
@@ -153,6 +154,24 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     assert.strictEqual(issues.length, 1);
     assert.strictEqual(issues[0].severity, 'error');
     assert.ok(issues[0].message.includes('CSC_LINK points to a missing file'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('CSC_LINK points to a missing file')}`);
+    assert.ok(issues[0].message.includes('dev-id.p12'), `expected ${JSON.stringify(issues[0].message)} to name the file`);
+  }));
+
+  test('a secret pasted where a path goes is an error, and no line or issue shows any part of it', step((t) => {
+    const tmpDir = mkTmp('desktop-pasted-');
+    const env = ownEnv({ CSC_KEY_PASSWORD: 'any', APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: 'x' });
+    const printed = captureConsole(t, ['log', 'warn', 'error']);
+
+    for (const value of PASTED_SECRETS) {
+      for (const [key, check] of [['CSC_LINK', validateCerts.checkSigningCert], ['APPLE_API_KEY', validateCerts.checkNotarizationKey]]) {
+        const issues = [];
+        check(issues, value, tmpDir, { env });
+
+        const errors = issues.filter((issue) => issue.severity === 'error').map((issue) => issue.message);
+        assert.ok(errors.some((message) => message.includes(key) && message.includes(`a value of ${value.length} characters`)), `${key}: ${errors.join('\n')}`);
+        assert.deepStrictEqual(shownPieces(JSON.stringify(issues) + printed.join('\n'), value), []);
+      }
+    }
   }));
 
   // A certificate nobody can open signs nothing: a warning here would ship
@@ -227,7 +246,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     const tmpDir = mkTmp('desktop-key-');
     const inline = 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tTUlHVEFnRUFNQk1HQnlxR1NNNDk'.repeat(50);
 
-    assert.strictEqual(validateCerts.describeCertRef(inline, tmpDir).kind, 'inline');
+    assert.strictEqual(validateCerts.describeCertRef(inline).kind, 'inline');
 
     // An inline key has no filename, so the AuthKey_<id>.p8 cross-check has
     // nothing to read, while the id and issuer are still wanted.
@@ -250,12 +269,21 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     assert.ok(said.includes('APPLE_API_ISSUER is missing'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('APPLE_API_ISSUER is missing')}`);
   }));
 
+  test('CSC_INSTALLER_LINK naming a missing file is an error', step(async () => {
+    const issues = [];
+    const env = { ...ownEnv(MAC_KEYS), CSC_INSTALLER_LINK: path.join(mkTmp('desktop-installer-'), 'installer.p12') };
+    await withPlatform('darwin', () => validateCerts.checkMac(issues, {}, { execFn: () => Promise.resolve(''), env }));
+
+    const found = issues.filter((issue) => issue.message.includes('CSC_INSTALLER_LINK points to a missing file'));
+    assert.deepStrictEqual(found.map((issue) => issue.severity), ['error'], JSON.stringify(issues));
+  }));
+
   test('APPLE_API_KEY naming a missing file is an error', step(() => {
     const tmpDir = mkTmp('desktop-key-');
 
     const issues = [];
     const env = ownEnv({ APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: 'x' });
-    validateCerts.checkNotarizationKey(issues, 'config/certs/AuthKey.p8', tmpDir, { env });
+    validateCerts.checkNotarizationKey(issues, path.join(tmpDir, 'config', 'certs', 'AuthKey.p8'), tmpDir, { env });
 
     assert.strictEqual(issues.length, 1);
     assert.strictEqual(issues[0].severity, 'error');
@@ -264,12 +292,12 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
 
   test('a real AuthKey file still gets the filename/key-id cross-check', step(() => {
     const tmpDir = mkTmp('desktop-key-');
-    fs.mkdirSync(path.join(tmpDir, 'config', 'certs'), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, 'config', 'certs', 'AuthKey_ABCDE12345.p8'), 'key');
+    const keyFile = path.join(tmpDir, 'AuthKey_ABCDE12345.p8');
+    fs.writeFileSync(keyFile, 'key');
 
     const issues = [];
     const env = ownEnv({ APPLE_API_KEY_ID: 'ZZZZZ99999', APPLE_API_ISSUER: 'x' });
-    validateCerts.checkNotarizationKey(issues, 'config/certs/AuthKey_ABCDE12345.p8', tmpDir, { env });
+    validateCerts.checkNotarizationKey(issues, keyFile, tmpDir, { env });
 
     assert.strictEqual(issues.length, 1);
     assert.ok(issues[0].message.includes('filename suggests key ID "ABCDE12345"'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('filename suggests key ID "ABCDE12345"')}`);

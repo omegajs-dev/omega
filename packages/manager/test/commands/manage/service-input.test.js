@@ -16,6 +16,7 @@ const { ENV_SCHEMA, envFileGroups, generatedEnvKeys, envSchemaEntry, isMachineLo
 const { FORMATS } = require('@omega.js/config');
 const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputSpec } = require('../../../src/config.js');
 const { requestServiceInput } = require('../../../src/lib/service-input.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -306,6 +307,26 @@ describe('service-input', () => {
     assert.deepStrictEqual(squarespace.missingEnv, ['CLOUDFLARE_TOKEN']);
   });
 
+  test('service-input: in a brand of a company the line on a missing key names the file it would be saved in', async (t) => {
+    const lines = captureConsole(t);
+    const { env, companyRoot } = companyMachine('{}', { base: ownEnv(['CLOUDFLARE_TOKEN', 'SENDGRID_API_KEY']) });
+    const brandRoot = makeBrandRoot("{ brand: { id: 'b' }, company: { id: 'fixture-co' } }\n");
+    const brandConfig = { ...REAL_BRAND, marketing: { campaigns: { providers: { sendgrid: {} } } } };
+    const said = async (service) => {
+      lines.length = 0;
+      const gate = await requestServiceInput({ brandRoot, companyRoot, brandConfig, options: { env } }, serviceInputSpec(service));
+      return [...lines, gate.reason].join('\n');
+    };
+
+    const shared = await said('edge');
+    assert.ok(shared.includes(path.join(companyRoot, '.env')), shared);
+
+    const own = await said('campaigns');
+    assert.match(own, /SENDGRID_API_KEY/);
+    assert.match(own, /brand \.env/);
+    assert.ok(!own.includes(companyRoot), own);
+  });
+
   test('service-input: a real service with its key present proceeds, nothing asked', async () => {
     const env = ownEnv({ RECAPTCHA_SECRET_KEY: 'already-set' });
     const gate = await requestServiceInput({ brandRoot: '/nope', brandConfig: REAL_BRAND, options: { env } }, serviceInputSpec('captcha'));
@@ -461,19 +482,6 @@ describe('service-input', () => {
     }
 
     assert.deepStrictEqual(early, [], 'these services read a generated key before the workspace could mint it');
-  });
-
-  test('sweep: the mint has exactly ONE home', () => {
-    // Both lanes (the workspace env-keys op, the setup contract) go through
-    // lib/env-secret.js's mintGeneratedKey. Prose ABOUT the mint is not a second
-    // mint, so each line is read up to its comment marker: the registry annotates
-    // its env-keys op with that wording.
-    const homes = sourceFiles(SRC_DIR)
-      .filter(([, text]) => text.split('\n')
-        .some((line) => line.split('//')[0].includes('minted into the brand .env')))
-      .map(([file]) => file);
-
-    assert.deepStrictEqual(homes, ['lib/env-secret.js'], 'the mint is mintGeneratedKey — never a second copy');
   });
 
   test('sweep: every pasted key says what it is and where to get it', () => {

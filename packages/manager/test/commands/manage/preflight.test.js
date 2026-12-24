@@ -312,6 +312,20 @@ describe('preflight', () => {
     assert.ok(log.includes(companyEnv), `the fix line names the file to create: ${log}`);
   });
 
+  test('preflight walkthrough: a company brand is sent to its OWN .env for a key of its own', (t) => {
+    const { root, companyEnv } = stageCompanyBrand();
+    const brandConfig = { ...REAL_PROJECT, marketing: { campaigns: { providers: { sendgrid: {} } } }, targets: { backend: { type: 'backend' } } };
+
+    const { gates, log } = preflight(t, ['campaigns'], brandConfig, { brandRoot: root, company: resolveCompany(root) });
+
+    assert.deepStrictEqual(gates.campaigns.missingEnv, ['SENDGRID_API_KEY']);
+    assert.match(log, /SENDGRID_API_KEY=<value>/);
+    for (const text of [log, gates.campaigns.reason]) {
+      assert.match(text, /brand \.env/);
+      assert.ok(!text.includes(companyEnv), `a company key would turn the mail on for every brand of it: ${text}`);
+    }
+  });
+
   test('preflight walkthrough: a standalone brand keeps the brand .env line', (t) => {
     const root = stageTokenStore(null);
 

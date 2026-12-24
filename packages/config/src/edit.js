@@ -18,8 +18,6 @@ const { keyPath, itemPath, parsePath, getAtPath } = require('./paths.js');
 
 const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const DEFAULT_INDENT_UNIT = '  ';
-// Where a guiding comment wraps — the whole line, indent and `// ` included.
-const COMMENT_WIDTH = 80;
 
 /**
  * The path the walk has covered before step `count`, spelled the way paths
@@ -205,13 +203,9 @@ function serializeKey(key) {
 
 /**
  * Serialize a value for insertion. `indent` is the indentation of the line
- * the value starts on; nested lines add `unit` per depth. `comments` +
- * `path` document the keys INSIDE the inserted value: every key whose full
- * dot-path is in the map gets its comment on the line(s) above it (a
- * materialized block arrives with the schema's guidance beside each key).
- * Array items carry no path, so nothing inside one is documented.
+ * the value starts on; nested lines add `unit` per depth.
  */
-function serializeValue(value, indent, unit, comments, path) {
+function serializeValue(value, indent, unit) {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }
@@ -234,11 +228,7 @@ function serializeValue(value, indent, unit, comments, path) {
     return '{}';
   }
   const inner = indent + unit;
-  const lines = entries.map(([key, entry]) => {
-    const childPath = path ? `${path}.${key}` : null;
-    const doc = childPath && comments ? commentBlock(comments[childPath], inner) : '';
-    return `${doc}${inner}${serializeKey(key)}: ${serializeValue(entry, inner, unit, comments, childPath)},`;
-  });
+  const lines = entries.map(([key, entry]) => `${inner}${serializeKey(key)}: ${serializeValue(entry, inner, unit)},`);
   return `{\n${lines.join('\n')}\n${indent}}`;
 }
 
@@ -291,45 +281,12 @@ function detectIndentUnit(source) {
 // ─── Single-edit application ─────────────────────────────────────────────────
 
 /**
- * Wrap a guiding comment into `// ` lines at the given indent (the
- * manage-run heal documents each block it materializes with the schema's own
- * description). Returns text ending in a newline, or '' when there is nothing
- * to say.
- */
-function commentBlock(text, indent) {
-  if (!text) {
-    return '';
-  }
-
-  const lines = [];
-  let line = '';
-
-  for (const word of String(text).split(/\s+/).filter(Boolean)) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && `${indent}// ${candidate}`.length > COMMENT_WIDTH) {
-      lines.push(`${indent}// ${line}`);
-      line = word;
-    } else {
-      line = candidate;
-    }
-  }
-  if (line) {
-    lines.push(`${indent}// ${line}`);
-  }
-
-  return lines.map((entry) => `${entry}\n`).join('');
-}
-
-/**
  * Insert a missing property (possibly a nested branch) into an object node.
- * The remaining steps must all be plain keys — a matcher below a missing key
+ * The remaining steps must all be plain keys: a matcher below a missing key
  * would mean creating an array element, which writeback never does.
- * `comments` (dot-path → text) documents the inserted property on its own
- * line(s) above it, and every key inside the inserted value — multi-line
- * objects only, since a `//` line cannot ride inside `{ a: 1 }`.
  * Returns the new source.
  */
-function insertProperty(source, node, path, steps, value, unit, comments) {
+function insertProperty(source, node, path, steps, value, unit) {
   if (steps.some((step) => step.type !== 'plain')) {
     throw new Error(`Cannot set '${path}': the branch is missing and a [0] position or [key=value] matcher cannot create array elements`);
   }
@@ -337,18 +294,13 @@ function insertProperty(source, node, path, steps, value, unit, comments) {
   const names = steps.map((step) => step.name);
   const key = serializeKey(names[0]);
   const nested = nestValue(names.slice(1), value);
-  // The full dot-path of the property being inserted: the edit's path minus
-  // the branch nestValue() just wrapped around the value.
-  const segments = path.split('.');
-  const propertyPath = segments.slice(0, segments.length - names.length + 1).join('.');
-  const comment = comments ? comments[propertyPath] : undefined;
 
   // Empty object with nothing but whitespace inside → rewrite as a block
   const innerText = source.slice(node.start + 1, node.closeStart);
   if (node.entries.length === 0 && /^\s*$/.test(innerText)) {
     const closeIndent = lineIndentAt(source, node.start);
     const childIndent = closeIndent + unit;
-    const block = `{\n${commentBlock(comment, childIndent)}${childIndent}${key}: ${serializeValue(nested, childIndent, unit, comments, propertyPath)},\n${closeIndent}}`;
+    const block = `{\n${childIndent}${key}: ${serializeValue(nested, childIndent, unit)},\n${closeIndent}}`;
     return source.slice(0, node.start) + block + source.slice(node.end);
   }
 
@@ -372,7 +324,7 @@ function insertProperty(source, node, path, steps, value, unit, comments) {
   const childIndent = node.entries.length > 0
     ? lineIndentAt(source, node.entries[0].keyStart)
     : lineIndentAt(source, node.closeStart) + unit;
-  const propertyLine = `${commentBlock(comment, childIndent)}${childIndent}${key}: ${serializeValue(nested, childIndent, unit, comments, propertyPath)},\n`;
+  const propertyLine = `${childIndent}${key}: ${serializeValue(nested, childIndent, unit)},\n`;
 
   let result = source.slice(0, braceLineStart) + propertyLine + source.slice(braceLineStart);
 
@@ -403,11 +355,10 @@ function matchesElement(source, item, step) {
 /**
  * Apply one dot-path edit to the source. Walks the span tree; replaces the
  * leaf's value span when the path exists, inserts the missing branch when it
- * doesn't (documented from `comments`, which an existing key never gets). Throws
- * when an intermediate value isn't a container, a [0] position is out of
- * range, or a [key=value] matcher finds no element.
+ * doesn't. Throws when an intermediate value isn't a container, a [0] position
+ * is out of range, or a [key=value] matcher finds no element.
  */
-function applySingleEdit(source, path, value, comments) {
+function applySingleEdit(source, path, value) {
   const steps = parsePath(path);
   const unit = detectIndentUnit(source);
   let node = parseRoot(source);
@@ -462,7 +413,7 @@ function applySingleEdit(source, path, value, comments) {
     const entry = [...node.entries].reverse().find((candidate) => candidate.key === step.name);
 
     if (!entry) {
-      return insertProperty(source, node, path, steps.slice(i), value, unit, comments);
+      return insertProperty(source, node, path, steps.slice(i), value, unit);
     }
 
     if (isLast) {
@@ -492,17 +443,14 @@ function pendingEdits(parsed, edits) {
  *
  * @param {string} source - omega.json5 text.
  * @param {Object<string, *>} edits - Dot-path → value (JSON-serializable).
- * @param {object} [options]
- * @param {Object<string, string>} [options.comments] - Dot-path → guiding comment,
- *   written only when the path is INSERTED: an existing path keeps its own.
  * @returns {string} The edited source.
  */
-function applyConfigEdits(source, edits, { comments = {} } = {}) {
+function applyConfigEdits(source, edits) {
   let current = source;
   let parsed = JSON5.parse(source);
 
   for (const [path, value] of pendingEdits(parsed, edits)) {
-    current = applySingleEdit(current, path, value, comments);
+    current = applySingleEdit(current, path, value);
     try {
       parsed = JSON5.parse(current);
     } catch (e) {
@@ -527,7 +475,7 @@ function applyConfigEdits(source, edits, { comments = {} } = {}) {
  *
  * @param {string} projectDir - Project root (brand root in a brand monorepo).
  * @param {Object<string, *>} edits - Dot-path → value.
- * @param {{ dryRun?: boolean, comments?: Object<string, string> }} [options]
+ * @param {{ dryRun?: boolean }} [options]
  * @returns {{ path: string, changed: boolean, applied: string[] }}
  */
 function writeConfigValues(projectDir, edits, options) {
@@ -543,16 +491,16 @@ function writeConfigValues(projectDir, edits, options) {
  * writeConfigValues on one named omega file (an overlay, a target's own file).
  * @param {string} configPath - The file to edit.
  * @param {Object<string, *>} edits - Dot-path → value.
- * @param {{ dryRun?: boolean, comments?: Object<string, string> }} [options]
+ * @param {{ dryRun?: boolean }} [options]
  * @returns {{ path: string, changed: boolean, applied: string[] }}
  */
-function writeConfigFileValues(configPath, edits, { dryRun = false, comments = {} } = {}) {
+function writeConfigFileValues(configPath, edits, { dryRun = false } = {}) {
   const source = fs.readFileSync(configPath, 'utf8');
   const applied = pendingEdits(JSON5.parse(source), edits).map(([path]) => path);
   // Every writeback also normalizes top-level key order (comments travel
   // with their keys) — lazy require: order.js depends on this module
   const { applyCanonicalOrder } = require('./order.js');
-  const next = applyCanonicalOrder(applyConfigEdits(source, edits, { comments }));
+  const next = applyCanonicalOrder(applyConfigEdits(source, edits));
 
   if (next !== source && !dryRun) {
     fs.writeFileSync(configPath, next);

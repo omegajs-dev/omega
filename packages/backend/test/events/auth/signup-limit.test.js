@@ -1,11 +1,10 @@
 /**
  * Test: the per-IP daily signup cap, targets.backend.auth.signup.maxPerIpPerDay.
- * Its default has one home, the config schema, which resolves it and never
- * writes it into a brand file.
+ * Its default has one home, the config schema.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { loadConfig, missingDefaults } = require('../../lib/_shared-config.js');
+const { loadConfig } = require('../../lib/_shared-config.js');
 const { writeJson } = require('../../../dist/vendor/devkit/write-json.js');
 const { resolveSignupLimit } = require('../../../dist/omega/events/auth/utils.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
@@ -18,23 +17,18 @@ const { failWrites } = require('../../lib/_firestore-faults.js');
 
 /**
  * A brand on disk with a backend target, its own file holding `targetsBackend`,
- * loaded through the real backend loader. Hands back the resolved config and
- * the heal list the manage walk would write into the brand's file.
+ * loaded through the real backend loader. Hands back the resolved config.
  */
 function loadBrand(targetsBackend) {
   const root = mkTmp('omega-signup-limit-');
-  const brandFile = {
+
+  writeJson(path.join(root, 'config', 'omega.json5'), {
     brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
     targets: { backend: { type: 'backend', ...targetsBackend } },
-  };
-
-  writeJson(path.join(root, 'config', 'omega.json5'), brandFile);
+  });
 
   try {
-    return {
-      config: loadConfig(root, 'backend').config,
-      heal: missingDefaults(brandFile, 'backend'),
-    };
+    return loadConfig(root, 'backend').config;
   } finally {
     jetpack.remove(root);
   }
@@ -65,17 +59,16 @@ async function ownBackend() {
 
 describe('resolveSignupLimit(): per-IP daily signup cap from config', () => {
   test('a-brand-that-sets-the-cap-gets-it', async () => {
-    const { config } = loadBrand({ auth: { signup: { maxPerIpPerDay: 5 } } });
+    const config = loadBrand({ auth: { signup: { maxPerIpPerDay: 5 } } });
 
     assert.strictEqual(resolveSignupLimit(config), 5, 'the brand\'s own cap is the limit');
   });
 
-  test('no-cap-set-is-the-schema-default-and-no-brand-file-gains-it', async () => {
-    const { config, heal } = loadBrand({});
+  test('no-cap-set-is-the-schema-default', async () => {
+    const config = loadBrand({});
 
     assert.strictEqual(config.auth?.signup?.maxPerIpPerDay, 2, 'the schema default resolves into the loaded config');
     assert.strictEqual(resolveSignupLimit(config), 2, 'the limit is the value the config carries');
-    assert.strictEqual(JSON.stringify(heal).includes('maxPerIpPerDay'), false, `the manage heal never writes the cap into a brand file: ${JSON.stringify(heal)}`);
   });
 
   test('configured-value-wins', async () => {

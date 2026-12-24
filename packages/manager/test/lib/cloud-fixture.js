@@ -62,7 +62,7 @@ const MUTATING_METHODS = new Set([
   'createServiceAccount', 'createServiceAccountKey', 'setServiceAccountIamPolicy', 'createHostingSite',
   'createCustomDomain', 'undeleteCustomDomain', 'createFirestoreDatabase',
   'enableFirestorePITR', 'createRealtimeDatabase', 'createDefaultStorageBucket',
-  'initializeIdentityPlatform', 'updateIdentityConfig',
+  'initializeIdentityPlatform', 'updateIdentityConfig', 'moveProject',
 ]);
 
 const API_METHODS = [
@@ -71,7 +71,7 @@ const API_METHODS = [
   'getGcpProject', 'listWebApps', 'getWebAppConfig', 'listBrands', 'listServiceAccounts',
   'listHostingSites', 'checkDomainStatus', 'getFirestoreDatabase', 'listRealtimeDatabases',
   'getIdentityConfig', 'getIdpConfig', 'getStorageBucket', 'isServiceEnabled', 'getServiceAccountIamPolicy',
-  'getAuthenticatedEmail', 'listBillingAccounts', 'listOrganizations',
+  'getAuthenticatedEmail', 'listBillingAccounts', 'listOrganizations', 'getProjectOrganization',
 ];
 
 /**
@@ -139,14 +139,21 @@ function fakeCf({ zone = ZONE, records = [], certPacks, totalTls } = {}) {
   return api;
 }
 
-function runService(config, { firebase, cloudflare, options = {}, serviceData = {}, brandRoot, targetDirs = [] } = {}) {
+/** The zone of a brand whose api domain is already served, so hosting has nothing to write. */
+const convergedCf = () => fakeCf({
+  records: [{ id: 'c1', type: 'CNAME', name: `api.${DOMAIN}`, content: `${PROJECT}.web.app`, proxied: true }],
+});
+
+function runService(config, { firebase, cloudflare, options = {}, serviceData = {}, brandRoot, companyRoot = null, companyConfig = null, targetDirs = [], operations = OPERATIONS.cloud } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot: brandRoot || tmpRoot(),
+    companyRoot,
+    companyConfig,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, targets: Object.keys(config.targets || {}), targetDirs },
     targetDirs,
-    operations: OPERATIONS.cloud,
+    operations,
     options,
     serviceData,
     firebaseApi: firebase,
@@ -225,5 +232,5 @@ function stagedRoot(source) {
 
 module.exports = {
   DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, ACT_AS_ROLE, ALL_SERVICES, EXPECTED_SDK,
-  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, runService, convergedResponses,
+  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
 };

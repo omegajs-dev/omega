@@ -22,27 +22,30 @@ const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { canPrompt } = require('../../lib/run-gates.js');
-const { writeEnvValue } = require('../../lib/env-secret.js');
+const { savedFor } = require('../../lib/answer-home.js');
+const { writeEnvValue, envHome } = require('../../lib/env-secret.js');
 const { createAppleClient } = require('./lib/apple-api.js');
 const { importP12Files } = require('./lib/keychain.js');
 const { downloadsDir } = require('./lib/manual-walkthrough.js');
 
 const APPSTORE_KEYS_URL = 'https://appstoreconnect.apple.com/access/api';
+const CERT_PASSWORD_ENV = 'CSC_KEY_PASSWORD';
 
 /**
- * Generate a random CSC_KEY_PASSWORD and persist it to the signing root's .env:
- * the company's when there is one, since shared .p12s need ONE shared password.
+ * Generate a random CSC_KEY_PASSWORD and persist it, for every brand of the company
+ * when there is one, since shared .p12s need ONE shared password.
  *
  * A .p12 MUST carry a real password, as modern macOS rejects an empty one ("MAC
  * verification failed"), and it has to stay stable for every later run and CI.
  *
- * @param {string} signingRoot - The signing tree's owning root (its .env is the target)
+ * @param {object} context - Service context ({ brandRoot, companyRoot })
  * @returns {string} - The generated password
  */
-function ensureCertPassword(signingRoot) {
+function ensureCertPassword(context) {
   const password = randomBytes(24).toString('base64url');
-  writeEnvValue(signingRoot, 'CSC_KEY_PASSWORD', password);
-  console.log(`      ${chalk.green('✓')} Generated CSC_KEY_PASSWORD and saved to the signing root's .env`);
+  const home = envHome(context, CERT_PASSWORD_ENV);
+  writeEnvValue(context, CERT_PASSWORD_ENV, password);
+  console.log(`      ${chalk.green('✓')} Generated ${CERT_PASSWORD_ENV} and saved to ${home.place}${savedFor(context, home)}`);
 
   return password;
 }
@@ -93,7 +96,7 @@ async function rescueAuthKey(tree, keyFile, { env }) {
  * signing tree. Returns { skip, reason } when anything is missing — except
  * a missing .p8 on an interactive run, which gets the download rescue.
  */
-async function resolveAppleSecrets(context, tree, signingRoot) {
+async function resolveAppleSecrets(context, tree) {
   const { dryRun = false, env = process.env } = context.options || {};
 
   // The shared setup contract: an interactive run walks the App Store
@@ -121,13 +124,13 @@ async function resolveAppleSecrets(context, tree, signingRoot) {
     };
   }
 
-  let certificatePassword = env.CSC_KEY_PASSWORD || '';
+  let certificatePassword = env[CERT_PASSWORD_ENV] || '';
   if (!certificatePassword) {
     if (dryRun) {
-      console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate CSC_KEY_PASSWORD and save it to the signing root's .env`);
+      console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate ${CERT_PASSWORD_ENV} and save it to ${envHome(context, CERT_PASSWORD_ENV).place}`);
     } else {
-      certificatePassword = ensureCertPassword(signingRoot);
-      env.CSC_KEY_PASSWORD = certificatePassword;
+      certificatePassword = ensureCertPassword(context);
+      env[CERT_PASSWORD_ENV] = certificatePassword;
     }
   }
 
@@ -152,13 +155,12 @@ module.exports.run = createServiceRunner({
     }
 
     const tree = signingTree({ brandRoot: context.brandRoot, companyRoot: context.companyRoot });
-    const signingRoot = context.companyRoot || context.brandRoot;
 
     // Tests inject a fake client + secrets via context
     let appleClient = context.appleClient;
     let appleSecrets = context.appleSecrets;
     if (!appleClient) {
-      const resolved = await resolveAppleSecrets(context, tree, signingRoot);
+      const resolved = await resolveAppleSecrets(context, tree);
       if (resolved.skip) {
         return resolved;
       }

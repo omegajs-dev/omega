@@ -22,7 +22,9 @@ const { resolveBrandRoot, loadBrand, discoverTargets } = require('../../../src/l
 const { runManage } = require('../../../src/manage.js');
 const { CONSENT_REQUIRED, GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { installedMachine } = require('../../lib/fake-claude.js');
+const { openTtyPrompt } = require('../../lib/interactive.js');
 const { liveSite } = require('../../lib/live-site.js');
 const { toolProbe } = require('../../lib/tool-probe.js');
 const { CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
@@ -601,6 +603,34 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     });
     await runManage(child, { service: 'workspace' });
     assert.match(companyLine(), new RegExp(`Company:\\s+fixture-co \\(${escapeRegex(parent)}\\)$`));
+  });
+
+  test('runManage: a company answered during a run counts from there on: each later step has its config, its keys and its folder', async (t) => {
+    const { env, companyRoot } = companyMachine("{ payment: { currency: 'EUR' } }", {
+      files: { 'company/.env': 'OMEGA_WEBHOOK_KEY="company-made-up"\n' },
+      base: ownEnv(Object.keys(generatedEnvKeys())),
+    });
+    const root = stageBrand();
+    const seen = [];
+    // The one other service of a boot walk that has anything to run
+    t.after(stubModule(require.resolve('../../../src/services/assets/index.js'), {
+      run: async (context) => {
+        seen.push([context.companyRoot, context.brandConfig.payment.currency, context.options.env.OMEGA_WEBHOOK_KEY]);
+        return { status: 'success' };
+      },
+    }));
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runManage(root, { lane: 'boot', env });
+    // Answered once: a second ask would hang the run
+    await tty.answer('Company brand id', 'fixture-co\r');
+    const report = await run;
+
+    assert.strictEqual(report.hasErrors, false);
+    assert.deepStrictEqual(seen, [[companyRoot, 'EUR', 'company-made-up']]);
+    // The rest of the workspace step had the company too, or it would have made the brand a key of its own
+    assert.strictEqual(parseEnv(fs.readFileSync(path.join(root, '.env'), 'utf8')).OMEGA_WEBHOOK_KEY, undefined);
   });
 
   test('runManage: disabled brand is skipped whole', async () => {

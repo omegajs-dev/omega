@@ -56,21 +56,17 @@ config:
             <i class="fa-solid fa-bullhorn me-2"></i>
             Campaign type
           </h6>
-          <div class="row mb-4">
-            <div class="col-6">
-              <input type="radio" class="btn-check" name="campaign.type" id="campaign-type-email" value="email" checked autocomplete="off">
-              <label class="btn btn-outline-adaptive w-100 d-flex align-items-center justify-content-center" for="campaign-type-email">
-                <i class="fa-solid fa-envelope fa-sm me-2"></i>
-                Email
-              </label>
-            </div>
-            <div class="col-6">
-              <input type="radio" class="btn-check" name="campaign.type" id="campaign-type-push" value="push" autocomplete="off">
-              <label class="btn btn-outline-adaptive w-100 d-flex align-items-center justify-content-center" for="campaign-type-push">
-                <i class="fa-solid fa-bell fa-sm me-2"></i>
-                Push notification
-              </label>
-            </div>
+          <div class="btn-group d-flex mb-4" role="group" aria-label="Campaign type" data-omega-segmented>
+            <input type="radio" class="btn-check" name="campaign.type" id="campaign-type-email" value="email" checked autocomplete="off">
+            <label class="btn btn-outline-adaptive w-100 d-flex align-items-center justify-content-center" for="campaign-type-email">
+              <i class="fa-solid fa-envelope fa-sm me-2"></i>
+              Email
+            </label>
+            <input type="radio" class="btn-check" name="campaign.type" id="campaign-type-push" value="push" autocomplete="off">
+            <label class="btn btn-outline-adaptive w-100 d-flex align-items-center justify-content-center" for="campaign-type-push">
+              <i class="fa-solid fa-bell fa-sm me-2"></i>
+              Push notification
+            </label>
           </div>
 
           <!-- Content: Edit / Preview tabs -->

@@ -27,6 +27,7 @@ with no TTY — reports warned with the rerun message.
 - `domain.providers.<registrar>`: the registrar, `namecheap` (reconciled via API) or
   `squarespace` (manual guidance). Presence picks one; no entry means nothing chosen and this
   service skips.
+  - A brand's own pick wins over its company's, the last one named wins inside one file, and `false` turns one off ([config.md](../shared/config.md#one-provider-per-role)).
 - `domain.email.providers.<provider>` and `domain.email.forwarding`: the MAILBOX provider,
   `cloudflare`, `squarespace` or `privateemail`. This service does not read them: the `edge`
   service does, in its setup (the provider ask) and its `dns-records` and `email-routing`
@@ -54,7 +55,9 @@ When no registrar is picked, the manage walk asks for one: a choice from the reg
 registrars lands as the presence pick (`domain.providers: { namecheap: {} }`) and the service
 goes on with it in the same run. Disable at that ask writes `domain.enabled: false`. A
 headless or dry run never asks: it prints the one line naming `domain.providers` and
-`config/omega.json5`, and the service skips as before.
+the file its answer goes in, and the service skips as before.
+
+- The pick is saved for every brand of the company, and a Disable in the brand alone ([company.md](company.md#where-an-answer-is-saved)).
 
 ## Credentials
 
@@ -62,6 +65,7 @@ headless or dry run never asks: it prints the one line naming `domain.providers`
   come off the zone.
 - `NAMECHEAP_USERNAME` + `NAMECHEAP_API_KEY` — only when the registrar is namecheap (their
   registry entries carry a `when` that drops them otherwise).
+- Pasted at the question, each is saved for every brand of the company ([company.md](company.md#where-an-answer-is-saved)).
 
 ## Gotchas
 

@@ -7,10 +7,10 @@
  * CONFIG names, never an inferred git remote: a fork or a cloned starter would
  * publish this brand's `.env` to a stranger's Actions.
  *
- * Every skip prints a line. A REQUIRED key with no value stops the whole publish,
- * dry run included: half a signing set is a green build nobody can install.
+ * Every skip prints a line. A REQUIRED key with no value, or a signing key's path with no
+ * file, stops the whole publish, dry run included: half a signing set installs nowhere.
  */
-const { composeTargetEnv, loadConfig, sourceRepo, repoMissing, missingEnvKeys } = require('@omega.js/config');
+const { composeTargetEnv, envSchemaEntry, loadConfig, sourceRepo, repoMissing, missingEnvKeys } = require('@omega.js/config');
 const { publishSecretKeys } = require('@omega.js/config/env-delivery');
 const { publishActionsSecrets } = require('./actions-secrets.js');
 const { isCI } = require('./ci.js');
@@ -142,7 +142,7 @@ function productionConfig({ targetDir, target, env }) {
  * @param {object} [options.env] - The environment `gh` and git run in and the files are resolved in (default: process.env).
  * @param {boolean} [options.dryRun] - Print the plan (key NAMES only) and send nothing.
  * @returns {{ skipped: string }|{ planned: string[] }|{ published: string[], failed: Array<object> }}
- * @throws {Error} When a required key has no value, or the origin is another repo.
+ * @throws {Error} A required key with no value, a signing key's path with no file or out of its level, or another repo's origin.
  */
 function publishTargetSecrets(options) {
   options = options || {};
@@ -167,14 +167,12 @@ function publishTargetSecrets(options) {
   // `resolveValue` is the COMPOSED half's seam and would only mangle them.
   const missing = missingRequiredSecrets({ targetDir, target, deriveValues, env });
   if (missing.length > 0) {
-    // ONE line shape per key, whatever answers it: `<KEY> (required by <path>):
-    // <the fix>`. A key a bind can DERIVE names the producer that delivers the
-    // file (`omega manage --service certificates`, then disperse) instead of
-    // asking for a path to paste; everything else names the .env to set.
-    const lines = missing.map(({ text, fix }) => {
-      const detail = fix || `set it in the ${target} target's .env or the brand's, then re-run.`;
+    // ONE line shape per key, whatever answers it: `<KEY> (required by <path>): <the fix>`.
+    // A key the signing tree values names the walk that makes its file; any other the .env to set.
+    const lines = missing.map(({ key, text, fix }) => {
+      const home = envSchemaEntry(key)?.answerLevel === 'company' ? 'the .env of the brand or its company' : `the ${target} target's .env or the brand's`;
 
-      return `  ${text}: ${detail}`;
+      return `  ${text}: ${fix || `set it in ${home}, then re-run.`}`;
     });
     throw new Error(
       `${missing.length} secret(s) this brand's config requires are empty in the .env cascade (company/brand/target). `

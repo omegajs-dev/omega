@@ -13,7 +13,7 @@ const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { appPayload, appEngine, skipEvery } = require('@omega.js/devkit/test/in-app');
 const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const {
-  NO_ELECTRON_REASON, resolveElectron, appEnv, driveApp, idleBudget, runtimeLogHint,
+  NO_ELECTRON_REASON, resolveElectron, testProfile, appEnv, driveApp, idleBudget, runtimeLogHint,
 } = require('./app-child.js');
 
 const HARNESS_DIR = path.join(__dirname, '..', 'harness');
@@ -46,6 +46,7 @@ async function driveCall({ skip, label, bin, entry, cwd, spec, specVar, env, cas
       cases,
       idleMs: idleBudget(cases),
       hint: runtimeLogHint(cwd),
+      profile: testProfile(cwd),
     });
   } finally {
     scratch.remove();

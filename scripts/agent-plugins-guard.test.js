@@ -84,7 +84,7 @@ describe('agent-plugins-guard', () => {
     const cases = [
       ['node_modules/@omega.js/web/core/_includes/core/head.html', /node_modules/],
       ['targets/web/dist/index.html', /dist/],
-      ['targets/backend/database.rules.json', /omega\.json5|setup/],
+      ['targets/backend/database.rules.json', /firestore\.rules/],
     ];
     for (const [rel, names] of cases) {
       const result = guard(path.join(dir, rel));

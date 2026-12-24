@@ -438,6 +438,18 @@ describe('translate', () => {
     assert.throws(() => resolveTranslationSettings({ translation: { languages: ['nope'] } }), { message: /nope/ });
   });
 
+  test('resolveTranslationSettings: `claude: false` with no other engine turns translation off', () => {
+    const { enabled, provider } = resolveTranslationSettings({ translation: { languages: ['es'], providers: { claude: false } } });
+
+    assert.deepStrictEqual({ enabled, provider }, { enabled: false, provider: null });
+  });
+
+  test('resolveTranslationSettings: `chatgpt: false` leaves translation on, with claude', () => {
+    const { enabled, provider } = resolveTranslationSettings({ translation: { languages: ['es'], providers: { chatgpt: false } } });
+
+    assert.deepStrictEqual({ enabled, provider }, { enabled: true, provider: 'claude' });
+  });
+
   test('claude provider fails loud when the Agent SDK is not installed', async (t) => {
     // web does not ship the SDK as a runtime dependency, so a target that
     // enabled translation without installing it must hit a named, actionable

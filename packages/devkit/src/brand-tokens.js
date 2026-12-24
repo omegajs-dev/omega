@@ -149,18 +149,20 @@ function shiftLightness(hsl, amount) {
  * @param {{ r: number, g: number, b: number }} rgb - accent channels
  * @param {{ h: number, s: number, l: number }} hsl - same accent in HSL
  * @param {number} subtleAlpha - alpha for the subtle wash (mode-specific)
- * @returns {object} { accent, accentHover, accentActive, accentSubtle, accentInk, accentRing }
+ * @returns {object} { accent, accentRgb, accentHover, accentActive, accentSubtle, accentInk, accentRing }
  */
 function composeRamp(rgb, hsl, subtleAlpha) {
   const luminance = relativeLuminance(rgb);
+  const channels = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
 
   return {
     accent: toHex(rgb),
+    accentRgb: channels,
     accentHover: shiftLightness(hsl, 0.07),
     accentActive: shiftLightness(hsl, 0.11),
-    accentSubtle: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${subtleAlpha})`,
+    accentSubtle: `rgba(${channels}, ${subtleAlpha})`,
     accentInk: luminance > INK_LUMINANCE_THRESHOLD ? INK_DARK : INK_LIGHT,
-    accentRing: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.35)`,
+    accentRing: `rgba(${channels}, 0.35)`,
   };
 }
 
@@ -170,7 +172,7 @@ function composeRamp(rgb, hsl, subtleAlpha) {
  * charcoal ground — the classy v2 per-mode accent).
  * @param {string} color - brand color (#rgb or #rrggbb)
  * @returns {object|null} ramps for the head emitter, or null when unusable:
- *   { accent, accentHover, accentActive, accentSubtle, accentInk, accentRing,
+ *   { accent, accentRgb, accentHover, accentActive, accentSubtle, accentInk, accentRing,
  *     dark: { …same shape… } }
  */
 function composeBrandTokens(color) {
@@ -198,9 +200,10 @@ function composeBrandTokens(color) {
  */
 const DEFAULT_BRAND_COLOR = '#2563EB';
 
-/** The six properties, in the order head.html emits them on web. */
+/** The ramp's properties, in the order head.html emits them on web. */
 const RAMP_PROPERTIES = [
   ['--omega-accent', 'accent'],
+  ['--omega-accent-rgb', 'accentRgb'],
   ['--omega-accent-hover', 'accentHover'],
   ['--omega-accent-active', 'accentActive'],
   ['--omega-accent-subtle', 'accentSubtle'],

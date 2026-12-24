@@ -8,7 +8,7 @@ const OPERATIONS = {
   workspace: [
     { name: 'structure', ensure: true },  // Root workspaces + a dir per enabled target
     { name: 'config', ensure: true },     // omega.json5 loads + validates (brand and per-target)
-    { name: 'defaults', ensure: true },   // Schema-defaulted blocks the brand file lacks are materialized
+    { name: 'defaults', ensure: true },   // Brand lines holding omega's default over a company answer are named; nothing is written
     { name: 'company', ensure: true },    // The ONE key joining this brand to its company, asked when the file carries none
     { name: 'gitignore', ensure: true },  // brand + company .gitignore marker sections (state and secrets never committed)
     { name: 'scripts', ensure: true },    // Root manage + deploy minted when missing; target scripts fill from framework projectScripts
@@ -53,7 +53,8 @@ const OPERATIONS = {
     { name: 'billing', ensure: true },          // Blaze plan (links cloud.billingAccount when configured)
     { name: 'services', ensure: true },         // Required Google Cloud APIs + compute deploy roles
     { name: 'project-settings', ensure: true }, // GCP display name + the 'Web App' web app
-    { name: 'oauth-consent', ensure: true },    // OAuth consent screen (support email)
+    { name: 'organization', ensure: true },     // The project sits in the organization cloud.organizationId names; one in none moves only on a yes
+    { name: 'oauth-consent', ensure: true },    // OAuth consent screen (support email); Google makes one only in a project of an organization
     { name: 'service-account', ensure: true },  // Admin SDK service account + key → .omega/secrets (the ONE home; omega build stages it)
     { name: 'hosting', ensure: true },          // Hosting site + api.{domain} custom domains (DNS via Cloudflare)
     { name: 'firestore', ensure: true },        // Firestore database + PITR

@@ -11,6 +11,7 @@ const {
   translateCached,
   hashKey,
   loadCache,
+  TRANSLATION_OFF,
 } = require('@omega.js/devkit/translate');
 
 // Locale field limits (shared with audit.js)
@@ -106,7 +107,7 @@ async function translateMessages(complete) {
 
   const settings = getSettings();
   if (!settings.enabled) {
-    logger.log('Translation disabled (set translation.languages in omega.json5)');
+    logger.log(TRANSLATION_OFF);
     return complete();
   }
 

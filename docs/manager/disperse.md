@@ -7,8 +7,8 @@ it moves nothing at all:
 - **config dispersal** dissolved into the hierarchy: targets read `config/omega.json5` directly,
   so there is no `.brands/` mirror and no per-repo config writes.
 - **`.env` composition** dissolved into the delivery step every verb runs
-  ([#678](https://github.com/omegajs-dev/omega/issues/678)): the brand-root `.env` is the ONE
-  file humans and the manager edit, and each verb composes its target's runtime env from the
+  ([#678](https://github.com/omegajs-dev/omega/issues/678)): humans and the manager edit the
+  brand's `.env` and its company's, and each verb composes its target's runtime env from the
   cascade by schema. No machine writes a target `.env`.
 - **signing artifacts**, its last operation, are READ IN PLACE. The signing tree
   (`.omega/certificates/apple/`, each file the brand's own, else its company's) is where the

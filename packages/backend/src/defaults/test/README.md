@@ -18,7 +18,7 @@ Each is optional, and a value follows its flag after `=`. A flag no target takes
 | `--extended` | Sets `TEST_EXTENDED_MODE=true` for the run, so suites call REAL external services ([below](#extended-mode-real-external-apis)) |
 | `--lane=stripe-live` | The framework's own payment suites alone, against REAL Stripe test-mode events. It needs an `sk_test_` key in `STRIPE_SECRET_KEY` and the Stripe CLI; with either missing it prints one line and runs nothing |
 | `--key=<key>`, `--webhook-key=<key>` | The admin key and the webhook key the suites send, in place of `OMEGA_ADMIN_KEY` and `OMEGA_WEBHOOK_KEY` from your `.env`. Each must match the one the backend holds: these flags never change that |
-| `--continue` | Goes on past a target check the run could not fix, instead of stopping there |
+| `--continue` | Goes on past a target check whose fix failed, instead of stopping there. A check that has no fix still stops the run |
 | `--target=<names>` | At the brand root only: the targets to run, a comma list of names |
 
 ## The unit suites (`test/unit/`)

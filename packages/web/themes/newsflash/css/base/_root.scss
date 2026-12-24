@@ -33,8 +33,10 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --omega-ink-muted: #{$nf-ink-soft};
   --omega-ink-faint: #{mix($nf-ink-soft, $nf-paper, 65%)};
   --omega-line: #{rgba($nf-ink, 0.16)}; // soft in-content dividers
-  --omega-line-strong: #{$nf-ink}; // FULL ink — hairline frames are the identity
-  --omega-accent: #{$nf-vermilion}; // placeholder — brand.color wins at build
+  --omega-line-strong: #{$nf-ink}; // FULL ink: hairline frames are the identity
+  --omega-raised-line: #{rgba($nf-ink, 0.2)}; // a slider's groove
+  --omega-accent: #{$nf-vermilion}; // placeholder: brand.color wins at build
+  --omega-accent-rgb: #{red($nf-vermilion)}, #{green($nf-vermilion)}, #{blue($nf-vermilion)};
   --omega-accent-hover: #{mix(black, $nf-vermilion, 10%)};
   --omega-accent-active: #{mix(black, $nf-vermilion, 16%)};
   --omega-accent-subtle: #{rgba($nf-vermilion, 0.12)};
@@ -67,7 +69,9 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --omega-ink-faint: #{mix($nf-ink-soft-dark, $nf-paper-dark, 65%)};
   --omega-line: #{rgba($nf-ink-dark, 0.18)};
   --omega-line-strong: #{$nf-ink-dark}; // cream frames on dark paper
+  --omega-raised-line: #{rgba($nf-ink-dark, 0.2)};
   --omega-accent: #{$nf-primary-dark-mode};
+  --omega-accent-rgb: #{red($nf-primary-dark-mode)}, #{green($nf-primary-dark-mode)}, #{blue($nf-primary-dark-mode)};
   --omega-accent-hover: #{mix(black, $nf-primary-dark-mode, 10%)};
   --omega-accent-active: #{mix(black, $nf-primary-dark-mode, 16%)};
   --omega-accent-subtle: #{rgba($nf-primary-dark-mode, 0.16)};
@@ -159,11 +163,6 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --bs-danger: var(--omega-danger);
   --bs-danger-rgb: var(--omega-danger-rgb);
 
-  // Accent + links track the ramp
-  --bs-primary: var(--omega-accent);
-  --bs-link-color: var(--omega-accent);
-  --bs-link-hover-color: var(--omega-accent-hover);
-
   // Type
   --bs-body-font-family: var(--omega-font-ui);
   --bs-font-monospace: var(--omega-font-mono);
@@ -185,8 +184,6 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --bs-secondary-color-rgb: #{red($nf-ink-soft)}, #{green($nf-ink-soft)}, #{blue($nf-ink-soft)};
   --bs-secondary-bg-rgb: #{red($nf-paper-2)}, #{green($nf-paper-2)}, #{blue($nf-paper-2)};
   --bs-tertiary-bg-rgb: #{red($nf-paper-2)}, #{green($nf-paper-2)}, #{blue($nf-paper-2)};
-  --bs-primary-rgb: #{red($nf-vermilion)}, #{green($nf-vermilion)}, #{blue($nf-vermilion)};
-  --bs-link-color-rgb: #{red($nf-vermilion)}, #{green($nf-vermilion)}, #{blue($nf-vermilion)};
 }
 
 @mixin nf-dark-rgb {
@@ -196,8 +193,6 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --bs-secondary-color-rgb: #{red($nf-ink-soft-dark)}, #{green($nf-ink-soft-dark)}, #{blue($nf-ink-soft-dark)};
   --bs-secondary-bg-rgb: #{red($nf-paper-2-dark)}, #{green($nf-paper-2-dark)}, #{blue($nf-paper-2-dark)};
   --bs-tertiary-bg-rgb: #{red($nf-paper-2-dark)}, #{green($nf-paper-2-dark)}, #{blue($nf-paper-2-dark)};
-  --bs-primary-rgb: #{red($nf-primary-dark-mode)}, #{green($nf-primary-dark-mode)}, #{blue($nf-primary-dark-mode)};
-  --bs-link-color-rgb: #{red($nf-primary-dark-mode)}, #{green($nf-primary-dark-mode)}, #{blue($nf-primary-dark-mode)};
 }
 
 :root {

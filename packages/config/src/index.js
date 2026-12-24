@@ -15,7 +15,7 @@ const { clientConfig, CLIENT_FACT_KEYS } = require('./client-config.js');
 const { deepMerge } = require('./merge.js');
 const { findSecretKeys, SECRET_KEY_PATTERN } = require('./secrets.js');
 const { chosenProvider } = require('./providers.js');
-const { validateConfig, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors } = require('./validate.js');
+const { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors } = require('./validate.js');
 const { resolvedBrandHost } = require('./brand-host.js');
 const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('./paths.js');
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
@@ -27,12 +27,12 @@ const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigK
 const { resolveCompany, resolveCompanyRoot, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
-const { schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath } = require('./defaults.js');
+const { schemaDefaults, planMerge, defaultsOver, setAtPath } = require('./defaults.js');
 const { applyCanonicalOrder, CANONICAL_TOP_LEVEL_ORDER } = require('./order.js');
 const { nodeVersions } = require('./node-versions.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
-const { LEVELS, levelFile, levelDir, levelTree } = require('./levels.js');
+const { LEVELS, levelFile, levelDir, levelTree, typedFile, shownValue } = require('./levels.js');
 const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
@@ -46,7 +46,7 @@ const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress } = require('./api-addr
 const { isDemoProject } = require('./demo.js');
 const { deriveBundleIdPrefix, composeBundleId } = require('./bundle-id.js');
 const { DEV_FACT_CHANNEL, devFactMissing } = require('./dev-facts.js');
-const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, FAMILY_UNAVAILABLE, isPortFree, lostPortError, NO_HOSTING_PORT, noHostingPortError, resolvePorts, writePortsFile, readPortsFile, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
+const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, FAMILY_UNAVAILABLE, isPortFree, isTcpPortFree, lostPortError, NO_HOSTING_PORT, noHostingPortError, takenPortError, resolvePorts, writePortsFile, readPortsFile, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
 const { TARGET_NAME_PATTERN, TARGET_TYPES, targetEntries, targetsOfType, hasTargetOfType, targetPath, targetNameFromDir, targetUrl, targetPortOffset, brandHost } = require('./targets.js');
 const { TARGET_TYPE_ROWS, targetType } = require('./target-types.js');
 
@@ -155,6 +155,11 @@ module.exports = {
   // One folder a brand and its company both hold: `find` a file in it, and the
   // `path` a new one is written to (the company's folder when there is one)
   levelTree,
+  // The file a path typed in a `.env` names, through that lookup, and the places
+  // asked, for the message of a path that names none
+  typedFile,
+  // That value as a message prints it: a secret pasted in a path's place is never shown
+  shownValue,
 
   // The ONE company resolver: `company: { id }` in, the company's public
   // facts plus its tree on this machine out; `file()` reads the company level alone
@@ -201,13 +206,12 @@ module.exports = {
   applyCanonicalOrder,
   CANONICAL_TOP_LEVEL_ORDER,
 
-  // Schema-derived defaults: the merge chain's lowest layer, and the
-  // heal list the manage walk materializes into a brand's omega.json5
+  // Schema-derived defaults: the merge chain's lowest layer, and the lines of a
+  // brand's omega.json5 that hold one over its company's answer
   schemaDefaults,
-  missingDefaults,
   planMerge,
+  defaultsOver,
   setAtPath,
-  defaultComments,
 
   // The ONE reader of the `node` section: every scaffold, the backend stage and
   // the root pins take their Node version from it
@@ -340,6 +344,9 @@ module.exports = {
   undeclaredLine,
   runSchema,
   formatErrors,
+  // The rule that declares a path as a file spells it: the manager reads whose
+  // answer a value is off it
+  schemaRule,
 
   // The one spelling of a config path, and its one parser
   keyPath,
@@ -373,9 +380,11 @@ module.exports = {
   CLASSIC_DEV_ORIGIN,
   FAMILY_UNAVAILABLE,
   isPortFree,
+  isTcpPortFree,
   lostPortError,
   NO_HOSTING_PORT,
   noHostingPortError,
+  takenPortError,
   resolvePorts,
   writePortsFile,
   readPortsFile,

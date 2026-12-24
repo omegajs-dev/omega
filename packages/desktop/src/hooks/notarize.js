@@ -10,6 +10,7 @@
 const path = require('path');
 const fs   = require('fs');
 const Logger = require('@omega.js/devkit/logger');
+const { shownValue } = require('@omega.js/config');
 const { stapleAndProve, toolRunner } = require('./lib/notarize-tools.js');
 
 const logger = new Logger('notarize');
@@ -26,15 +27,12 @@ module.exports = async function notarize(context, { env = process.env, run = too
   const appleApiIssuer = env.APPLE_API_ISSUER;
 
   if (!appleApiKey || !appleApiKeyId || !appleApiIssuer) {
-    throw new Error('[notarize] APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required to notarize a mac build. Run `omega deploy` (its precheck pushes them for CI) or set them in the target .env.');
+    throw new Error('[notarize] APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required to notarize a mac build. Run `omega deploy` (its precheck pushes them for CI) or set them in the .env of the brand or its company.');
   }
 
-  const apiKeyPath = path.isAbsolute(appleApiKey)
-    ? appleApiKey
-    : path.resolve(process.cwd(), appleApiKey);
-
-  if (!fs.existsSync(apiKeyPath)) {
-    throw new Error(`[notarize] APPLE_API_KEY file not found at ${apiKeyPath}`);
+  // The env load made the path of a file it found a full one, so nothing is looked for here
+  if (!fs.existsSync(appleApiKey)) {
+    throw new Error(`[notarize] APPLE_API_KEY file not found: ${shownValue(appleApiKey)}`);
   }
 
   const appName = context.packager.appInfo.productFilename;
@@ -55,7 +53,7 @@ module.exports = async function notarize(context, { env = process.env, run = too
   await notarize({
     tool:          'notarytool',
     appPath,
-    appleApiKey:   apiKeyPath,
+    appleApiKey,
     appleApiKeyId,
     appleApiIssuer,
   });

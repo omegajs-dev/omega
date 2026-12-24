@@ -5,14 +5,16 @@
  *   { name: 'RECAPTCHA_SECRET_KEY', owner: 'captcha', targets: ['backend'],
  *     group: 'captcha', secret: true, delivery: { backend: 'env' },
  *     requiredWhen: holds('captcha.providers.recaptcha.siteKey'),
- *     askedWhen: asks({ captcha: SERVICE_SWITCHES.captcha }),
- *     label, url, hint, description }
+ *     askedWhen: asks({ captcha: SERVICE_SWITCHES.captcha }), label, url, hint, description }
  *
- * Every field, the rules between them and every reader: docs/shared/config.md § The env schema.
+ * `answerLevel: 'company'` has one paste serve every brand of a company; without it the key is
+ * the brand's. Every field, rule and reader: docs/shared/config.md § The env schema.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
 const { SERVICE_SWITCHES, holds, onUnlessOff, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
 const { ENV_GROUPS, envFileGroups } = require('./env-groups.js');
+const { APPLE_SIGNING, APPLE_FILE_KEYS } = require('./env-schema-apple.js');
+const { STORE_KEYS } = require('./env-schema-stores.js');
 
 // The three ways a key reaches a target (docs/shared/config.md § The env schema).
 const DELIVERY_MODES = ['env', 'ci', 'bake'];
@@ -33,7 +35,6 @@ const GOOGLE_ASKS = asks({
 const CAMPAIGNS_ON = all(SERVICE_SWITCHES.campaigns, chosen('marketing.campaigns.providers', require('./email-providers.js').emailProviderForRole('campaigns').id));
 const NEWSLETTER_ON = all(SERVICE_SWITCHES.newsletter, chosen('marketing.newsletter.providers', require('./email-providers.js').emailProviderForRole('newsletter').id));
 const APPLE_ASK = asks({ certificates: all(SERVICE_SWITCHES.certificates, hasTarget('desktop', 'mobile')) });
-const APPLE_SIGNING = holds('certificates.providers.apple');
 const GA4_STREAM = holds('analytics.providers.google.id');
 
 const ENV_SCHEMA = [
@@ -113,6 +114,7 @@ const ENV_SCHEMA = [
   {
     name:        'CLOUDFLARE_TOKEN',
     owner:       'edge',
+    answerLevel: 'company',
     targets:     ['web', 'backend'],
     group:       'cloudflare',
     secret:      true,
@@ -127,6 +129,7 @@ const ENV_SCHEMA = [
   {
     name:        'NAMECHEAP_USERNAME',
     owner:       'domain',
+    answerLevel: 'company',
     targets:     [],
     group:       'namecheap',
     secret:      false,
@@ -140,6 +143,7 @@ const ENV_SCHEMA = [
   {
     name:        'NAMECHEAP_API_KEY',
     owner:       'domain',
+    answerLevel: 'company',
     targets:     [],
     group:       'namecheap',
     secret:      true,
@@ -153,6 +157,7 @@ const ENV_SCHEMA = [
   {
     name:        'GOOGLE_CLIENT_ID',
     owner:       'cloud',
+    answerLevel: 'company',
     targets:     [],
     group:       'google-oauth',
     secret:      false,
@@ -166,6 +171,7 @@ const ENV_SCHEMA = [
   {
     name:        'GOOGLE_CLIENT_SECRET',
     owner:       'cloud',
+    answerLevel: 'company',
     targets:     [],
     group:       'google-oauth',
     secret:      true,
@@ -231,6 +237,7 @@ const ENV_SCHEMA = [
   {
     name:        'SENTRY_AUTH_TOKEN',
     owner:       'monitoring',
+    answerLevel: 'company',
     targets:     [],
     group:       'monitoring',
     secret:      true,
@@ -329,6 +336,7 @@ const ENV_SCHEMA = [
   {
     name:        'SLAPFORM_SERVICE_ACCOUNT',
     owner:       'forms',
+    answerLevel: 'company',
     targets:     [],
     group:       'service-accounts',
     secret:      true,
@@ -342,6 +350,7 @@ const ENV_SCHEMA = [
   {
     name:        'CHATSY_SERVICE_ACCOUNT',
     owner:       'chat',
+    answerLevel: 'company',
     targets:     [],
     group:       'service-accounts',
     secret:      true,
@@ -355,6 +364,7 @@ const ENV_SCHEMA = [
   {
     name:        'REPLYIFY_SERVICE_ACCOUNT',
     owner:       'email',
+    answerLevel: 'company',
     targets:     [],
     group:       'service-accounts',
     secret:      true,
@@ -368,6 +378,7 @@ const ENV_SCHEMA = [
   {
     name:        'SERVER_SERVICE_ACCOUNT',
     owner:       'server',
+    answerLevel: 'company',
     targets:     [],
     group:       'service-accounts',
     secret:      true,
@@ -393,6 +404,7 @@ const ENV_SCHEMA = [
   {
     name:        'APPLE_API_ISSUER',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'apple',
     secret:      false,
@@ -408,6 +420,7 @@ const ENV_SCHEMA = [
   {
     name:        'APPLE_API_KEY_ID',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'apple',
     secret:      false,
@@ -423,6 +436,7 @@ const ENV_SCHEMA = [
   {
     name:        'APPLE_TEAM_ID',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'apple',
     secret:      false,
@@ -435,33 +449,13 @@ const ENV_SCHEMA = [
     hint:        'Membership details shows the 10-character Team ID',
     description: 'Apple Developer team id the desktop build signs under. Required once the brand declares Apple signing (certificates.providers.apple): an `omega deploy` that cannot push it ships an unsigned mac build.',
   },
-  {
-    name:        'CSC_LINK',
-    owner:       'certificates',
-    targets:     ['desktop'],
-    group:       'apple',
-    secret:      false,
-    required:    false,
-    requiredWhen: APPLE_SIGNING,
-    delivery:    { desktop: 'ci' },
-    description: 'Path to the macOS Developer ID signing certificate (.p12) electron-builder signs with; unset, the build derives it from the signing tree (<brand root>/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12, else the one in the company tree), then falls back to the Keychain. Required once the brand declares Apple signing (certificates.providers.apple): an `omega deploy` that cannot push it ships an unsigned mac build.',
-  },
-  {
-    name:        'APPLE_API_KEY',
-    owner:       'certificates',
-    targets:     ['desktop'],
-    group:       'apple',
-    secret:      false,
-    required:    false,
-    requiredWhen: APPLE_SIGNING,
-    delivery:    { desktop: 'ci' },
-    description: 'Path to the App Store Connect API key (.p8) notarization uses; unset, the build derives it from the signing tree (<brand root>/.omega/certificates/apple/AuthKey_<APPLE_API_KEY_ID>.p8, else the one in the company tree). Required once the brand declares Apple signing (certificates.providers.apple): an `omega deploy` that cannot push it ships an unsigned mac build.',
-  },
+  ...APPLE_FILE_KEYS,
 
   // ── desktop-publishing — the Windows + Linux halves of a desktop release ──
   {
     name:        'WIN_EV_TOKEN_PATH',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      false,
@@ -476,6 +470,7 @@ const ENV_SCHEMA = [
   {
     name:        'WIN_CSC_KEY_PASSWORD',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -506,6 +501,7 @@ const ENV_SCHEMA = [
   {
     name:        'AZURE_TENANT_ID',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -520,6 +516,7 @@ const ENV_SCHEMA = [
   {
     name:        'AZURE_CLIENT_ID',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -534,6 +531,7 @@ const ENV_SCHEMA = [
   {
     name:        'AZURE_CLIENT_SECRET',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -548,6 +546,7 @@ const ENV_SCHEMA = [
   {
     name:        'AZURE_TRUSTED_SIGNING_ENDPOINT',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -562,6 +561,7 @@ const ENV_SCHEMA = [
   {
     name:        'SSLCOM_USERNAME',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -576,6 +576,7 @@ const ENV_SCHEMA = [
   {
     name:        'SSLCOM_PASSWORD',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -590,6 +591,7 @@ const ENV_SCHEMA = [
   {
     name:        'SSLCOM_CREDENTIAL_ID',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -604,6 +606,7 @@ const ENV_SCHEMA = [
   {
     name:        'DIGICERT_API_KEY',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -618,6 +621,7 @@ const ENV_SCHEMA = [
   {
     name:        'DIGICERT_KEYPAIR_ALIAS',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -632,6 +636,7 @@ const ENV_SCHEMA = [
   {
     name:        'SNAPCRAFT_STORE_CREDENTIALS',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'desktop-publishing',
     secret:      true,
@@ -644,98 +649,8 @@ const ENV_SCHEMA = [
     description: 'Snap Store credentials blob (`snapcraft export-login -`): the snap login a Linux package or release refuses without, and the one the publishing walk registers the snap name (brand.id) with. Required when a desktop target ships the snap format, which is on by default: `false` at platforms.linux.formats.snap turns it off.',
   },
 
-  // ── extension-stores — one credential set per browser store ──────────────
-  {
-    name:        'CHROME_CLIENT_ID',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      false,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Chrome Web Store OAuth client ID',
-    url:         'https://console.cloud.google.com/apis/credentials',
-    hint:        'Enable the Chrome Web Store API in the project, then create a Desktop-app OAuth client; the refresh token is minted from this client',
-    description: 'OAuth client id of the Chrome Web Store API credential.',
-  },
-  {
-    name:        'CHROME_CLIENT_SECRET',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      true,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Chrome Web Store OAuth client secret',
-    url:         'https://console.cloud.google.com/apis/credentials',
-    hint:        'The secret half of the OAuth client above',
-    description: 'OAuth client secret of the Chrome Web Store API credential.',
-  },
-  {
-    name:        'CHROME_REFRESH_TOKEN',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      true,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Chrome Web Store refresh token',
-    url:         null,
-    hint:        'Minted once by granting the OAuth client above the chromewebstore scope (the Chrome Web Store API guide walks the consent exchange); no dashboard shows it',
-    description: 'Refresh token the Chrome Web Store API credential mints its access tokens from.',
-  },
-  {
-    name:        'FIREFOX_API_KEY',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      false,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Firefox Add-ons API key',
-    url:         'https://addons.mozilla.org/developers/addon/api/key/',
-    hint:        'The JWT issuer half of the AMO credential',
-    description: 'Firefox Add-ons API key (JWT issuer) from addons.mozilla.org.',
-  },
-  {
-    name:        'FIREFOX_API_SECRET',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      true,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Firefox Add-ons API secret',
-    url:         'https://addons.mozilla.org/developers/addon/api/key/',
-    hint:        'Shown once when the credential is generated, beside the issuer above',
-    description: 'Firefox Add-ons API secret the JWT is signed with.',
-  },
-  {
-    name:        'EDGE_CLIENT_ID',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      false,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Edge Add-ons API client ID',
-    url:         'https://partner.microsoft.com/dashboard/microsoftedge/publishapi',
-    hint:        'Publish API on the Edge program dashboard: it issues the client id and the key together',
-    description: 'Edge Add-ons API client id.',
-  },
-  {
-    name:        'EDGE_API_KEY',
-    owner:       'certificates',
-    targets:     ['extension'],
-    group:       'extension-stores',
-    secret:      true,
-    required:    false,
-    delivery:    { extension: 'ci' },
-    label:       'Edge Add-ons API key',
-    url:         'https://partner.microsoft.com/dashboard/microsoftedge/publishapi',
-    hint:        'Issued beside the client id above; it authenticates every publish request',
-    description: 'Edge Add-ons API key the publish request authenticates with.',
-  },
+  // ── extension-stores: one credential set per browser store, its own file ──
+  ...STORE_KEYS,
 
   // No test-lane credentials live here: web, desktop and extension each sign
   // in as a persona the backend emulator seeds, so a suite never asks a brand
@@ -829,6 +744,7 @@ const ENV_SCHEMA = [
   {
     name:        'CSC_KEY_PASSWORD',
     owner:       'certificates',
+    answerLevel: 'company',
     targets:     ['desktop'],
     group:       'machine',
     secret:      true,

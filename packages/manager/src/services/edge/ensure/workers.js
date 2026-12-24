@@ -2,7 +2,7 @@
  * Ensure Workers + routes match `edge.providers.cloudflare.workers`
  * [{ name, route, script, env, secrets }]. script resolves at the strongest
  * level holding `workers/<script>`: brand, company, then this service; secrets
- * names brand .env keys; route supports `{ domain }` templating. Every worker
+ * names keys of the `.env` chain; route supports `{ domain }` templating. Every worker
  * also gets a FUNCTIONS_REGION plain_text binding, config's Cloud Functions region.
  *
  * A missing script or secret throws before any request. Every upload tags the
@@ -15,6 +15,7 @@ const { FUNCTIONS_REGION, levelFile } = require('@omega.js/config');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { templateObject } = require('../../../config.js');
+const { envHome } = require('../../../lib/env-secret.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate, refuseTwice } = require('../lib/ruleset-helper.js');
@@ -54,12 +55,12 @@ function resolveScript(brandRoot, script, { companyRoot, env }) {
   return jetpack.read(found.path);
 }
 
-// Values come from the manage run's environment, the brand .env cascade
-function resolveSecrets(workerConfig, { env }) {
+// Values come from the manage run's environment, the `.env` chain
+function resolveSecrets(workerConfig, { env, ...folders }) {
   return Object.fromEntries((workerConfig.secrets || []).map((name) => {
     const value = env[name];
     if (!value) {
-      throw new Error(`Worker ${workerConfig.name}: secret ${name} is not set in the brand .env`);
+      throw new Error(`Worker ${workerConfig.name}: secret ${name} is not set in ${envHome(folders, name).place}`);
     }
     return [name, value];
   }));
@@ -97,7 +98,7 @@ module.exports = async function ensureWorkers(context) {
   const { env = process.env } = options;
   const resolved = new Map(workersConfig.map((workerConfig) => [workerConfig, {
     script: resolveScript(brandRoot, workerConfig.script, { companyRoot, env }),
-    secrets: resolveSecrets(workerConfig, { env }),
+    secrets: resolveSecrets(workerConfig, { brandRoot, companyRoot, env }),
   }]));
 
   // === READ ===

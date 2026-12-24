@@ -3,8 +3,7 @@
 // ============================================
 
 // The brand accent, generated from `brand.color` in config/omega.json5 by the
-// sass task. Deliberate divergence? Put a literal in its place below:
-//   $primary: #2563EB,      // in place of `brand.$primary`
+// sass task. An accent for this target alone is `targets.<name>.brand.color` there.
 @use 'brand';
 
 // Customize OMEGA Extension theme variables here

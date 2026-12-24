@@ -41,7 +41,7 @@ main {
 `$primary` is `brand.color`, not a literal: the sass task writes
 `dist/assets/scss/_brand.scss` from the resolved config before every compile, so
 recoloring the app is a config edit. Want an accent that DIVERGES from the
-brand? Put the literal back in its place: `$primary: #2563EB,`. No `brand.color`
+brand? Set `targets.<name>.brand.color`: a literal `$primary` colors little. No `brand.color`
 set at all, and the partial carries the framework default
 ([shared/theming.md](../shared/theming.md), [#912](https://github.com/omegajs-dev/omega/issues/912)).
 

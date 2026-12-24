@@ -1,6 +1,6 @@
 const BaseTest = require('./base-test');
 const chalk = require('chalk').default;
-const { hasOmegaConfig, loadConfig, writeConfigValues, findBrandRoot } = require('@omega.js/config');
+const { hasOmegaConfig, loadConfig, writeConfigValues, resolveConfigPath, findBrandRoot } = require('@omega.js/config');
 const { resolveServiceAccountPath } = require('@omega.js/devkit/service-account');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { loadJSON, hasContent } = require('./helpers');
@@ -138,7 +138,7 @@ class ProjectIdConsistencyTest extends BaseTest {
     // the comment-preserving editor, so the config owns it from here on. A
     // brand target has no file of its own → the value belongs in the BRAND file.
     if (sources.bemConfig.exists && !sources.bemConfig.projectId) {
-      const configHome = hasOmegaConfig(projectPath) ? projectPath : findBrandRoot(projectPath);
+      const configHome = resolveConfigPath(projectPath) ? projectPath : findBrandRoot(projectPath);
       writeConfigValues(configHome, { 'cloud.config.projectId': expectedProjectId });
       console.log(chalk.green(`Fixed: config/omega.json5 → cloud.config.projectId = ${expectedProjectId}`));
       this.restage();

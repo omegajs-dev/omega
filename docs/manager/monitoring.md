@@ -29,8 +29,10 @@ walk provisions.
 | `monitoring.providers.sentry.org` | The Sentry org — resolved and written back when absent. |
 | `targets.<name>.monitoring.providers.sentry.dsn` | Where each DSN lands. |
 
-**Credential**: `SENTRY_AUTH_TOKEN` in the brand `.env` — a PERSONAL auth token with
+**Credential**: `SENTRY_AUTH_TOKEN`, a PERSONAL auth token with
 `org:read`, `project:read`, `project:write`, `team:read`, `team:write`.
+
+- The token is saved for every brand of the company ([company.md](company.md#where-an-answer-is-saved)). The organization stays in the brand that gave it, because naming it at the company would pick Sentry for each one.
 
 ## Gotchas
 

@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const Logger = require('@omega.js/devkit/logger');
+const { shownValue } = require('@omega.js/config');
 const { submit, stapleAndProve, toolRunner } = require('./lib/notarize-tools.js');
 
 const logger = new Logger('notarize-artifacts');
@@ -33,16 +34,16 @@ module.exports = async function notarizeArtifacts(event, { env = process.env, ru
   const apiIssuer = env.APPLE_API_ISSUER;
 
   if (!apiKey || !apiKeyId || !apiIssuer) {
-    throw new Error('[notarize] APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required to notarize the DMG. Run `omega deploy` (its precheck pushes them for CI) or set them in the target .env.');
+    throw new Error('[notarize] APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required to notarize the DMG. Run `omega deploy` (its precheck pushes them for CI) or set them in the .env of the brand or its company.');
   }
 
-  const apiKeyPath = path.isAbsolute(apiKey) ? apiKey : path.resolve(process.cwd(), apiKey);
-  if (!fs.existsSync(apiKeyPath)) {
-    throw new Error(`[notarize] APPLE_API_KEY file not found at ${apiKeyPath}`);
+  // The env load made the path of a file it found a full one, so nothing is looked for here
+  if (!fs.existsSync(apiKey)) {
+    throw new Error(`[notarize] APPLE_API_KEY file not found: ${shownValue(apiKey)}`);
   }
 
   logger.log(`Notarizing ${path.basename(dmg)} via App Store Connect API key (${apiKeyId})...`);
-  await submit({ filePath: dmg, credentials: { apiKeyPath, apiKeyId, apiIssuer }, run });
+  await submit({ filePath: dmg, credentials: { apiKeyPath: apiKey, apiKeyId, apiIssuer }, run });
 
   await stapleAndProve({ filePath: dmg, kind: 'dmg', run });
   logger.log(`Stapled and verified: stapler validate + spctl --assess both accept ${path.basename(dmg)}.`);

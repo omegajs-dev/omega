@@ -25,6 +25,7 @@ const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
 const { safeInstall } = require('./safe-install');
 const { BRAND_RULES_FILE, ensureBrandRulesSource } = require('./compile-rules');
+const { REALTIME_RULES_FILE, ensureRealtimeRules } = require('./realtime-rules');
 const { loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
 
@@ -72,9 +73,9 @@ function resolveProjectId(projectDir, { env = process.env } = {}) {
  *
  * @param {string} projectDir - The target root.
  * @param {{ written: string[], changed: string[] }} result - Collector.
- * @param {{ env: object }} options - As ensureTarget takes it.
+ * @param {{ warn: function, env: object }} options - As ensureTarget takes them.
  */
-function scaffoldConfigs(projectDir, result, { env }) {
+function scaffoldConfigs(projectDir, result, { warn, env }) {
   // Custom mode has no Functions deploy and no emulator, so the Firebase-only
   // artifacts below are scaffolded away entirely. The list lives with
   // the mode table, next to the verbs the same mode refuses.
@@ -119,13 +120,13 @@ function scaffoldConfigs(projectDir, result, { env }) {
     result.written.push(BRAND_RULES_FILE);
   }
 
-  // database.rules.json — firebase.json references it and the emulator dies
-  // ENOENT without it. The template ships the v0.0.0-stamped
-  // marker block; the rules checks stamp the live version.
-  const databaseRulesPath = path.join(projectDir, 'database.rules.json');
-  if (!skipsFirebaseFile('database.rules.json') && !jetpack.exists(databaseRulesPath)) {
-    jetpack.copy(path.join(TEMPLATES_DIR, 'database.rules.json'), databaseRulesPath);
-    result.written.push('database.rules.json');
+  // database.rules.json: the brand's file, with omega's block in it brought to
+  // today's version. firebase.json names it, so the emulator dies without it and a
+  // deploy ships it as it stands.
+  if (!skipsFirebaseFile(REALTIME_RULES_FILE)) {
+    const { created, changed } = ensureRealtimeRules({ projectDir, warn });
+    if (created) result.written.push(REALTIME_RULES_FILE);
+    if (changed) result.changed.push(REALTIME_RULES_FILE);
   }
 }
 
@@ -223,7 +224,7 @@ async function ensureTarget(options) {
   // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
-  scaffoldConfigs(projectDir, result, { env });
+  scaffoldConfigs(projectDir, result, { warn, env });
   scaffoldPackageJson(projectDir, result, { env });
   ensureStandaloneNodePins(projectDir, { type: 'backend', changed: result.changed, env });
   copyDefaults(projectDir, result, { warn, env });

@@ -19,11 +19,14 @@
 // beats them, so the lift is pure transform+shadow. Outline and link buttons are flat and opt out below.
 .btn.btn:not([class*="btn-outline-"]):not(.btn-link) {
   @include nf-lift();
+}
 
-  // Focus shows an OUTLINE ring (outside the box, never conflicts with the
-  // offset shadow).
+// Focus shows an OUTLINE ring (outside the box, never conflicts with the offset shadow), on solid
+// and outline buttons alike, and on the label of a focused radio.
+.btn.btn:not(.btn-link) {
   &:focus { outline: 0; }
-  &:focus-visible {
+  &:focus-visible,
+  .btn-check:focus-visible + & {
     outline: 3px solid var(--nf-volt);
     outline-offset: 2px;
   }
@@ -96,10 +99,10 @@
   font-size: 0.82rem;
 }
 
-// Outline ("ghost") buttons: flat (transparent fill, ink frame, no shadow, no lift); hover fills with
-// ink + paper text. The DOUBLED attribute selector (0,2,0) is on purpose: page bundles re-emit
-// Bootstrap's .btn / .btn-outline-* rules after the main bundle, and the doubled selector wins in any
-// load order (the variant's compile-time ink color is invisible on dark paper otherwise).
+// Outline ("ghost") buttons: flat (transparent fill, ink frame, no shadow, no lift); hovered or selected,
+// one fills with ink + paper text. The DOUBLED attribute selector (0,2,0) is on purpose: page bundles
+// re-emit Bootstrap's .btn / .btn-outline-* rules after the main bundle, and the doubled selector wins in
+// any load order (the variant's compile-time ink color is invisible on dark paper otherwise).
 [class*="btn-outline-"][class*="btn-outline-"] {
   box-shadow: none;
   background: transparent;
@@ -112,9 +115,20 @@
   --bs-btn-active-color: var(--omega-ground);
   --bs-btn-active-border-color: var(--omega-line-strong);
 
-  &:hover {
+  &:hover,
+  &.active,
+  .btn-check:checked + & {
     color: var(--omega-ground);
     background: var(--omega-ink);
+  }
+}
+
+// A gliding group: the ink fill marks the selected button here, so the motion engine's thumb hides.
+.btn-group {
+  --omega-group-radius: 50rem;
+
+  > .omega-segmented__thumb {
+    display: none;
   }
 }
 
