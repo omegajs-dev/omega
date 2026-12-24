@@ -35,6 +35,9 @@ const PUBLICATION_ID = 'pub_acme';
 // One page of a publication's subscriptions
 const SUBSCRIPTIONS = /api\.beehiiv\.com\/v2\/publications\/[^/]+\/subscriptions\?/;
 
+// One page of the account's campaigns whose name holds a word
+const SINGLE_SEND_SEARCH = /api\.sendgrid\.com\/v3\/marketing\/singlesends\/search(?:\?|$)/;
+
 /** The brand config every case starts from: both roles on, each provider configured. */
 function brandConfig() {
   return {
@@ -83,8 +86,9 @@ const PARENT_SOURCES = /^https:\/\/api\.acme\.test\/newsletter-sources\?/;
 /**
  * A fake of the clouds a campaign reaches. `sendgridSegments` is the account's
  * segment list, `{ key: { id, query } }` (a null query is a segment with no
- * query_dsl); `beehiivSegments` is the publication's, `{ key: id }`. A null
- * list is a listing outage, a 503. `verifiedSenders` is the account's sender list,
+ * query_dsl), `singleSends` its campaigns, `{ name: id }`, and `beehiivSegments`
+ * the publication's, `{ key: id }`. A null list is a listing outage, a 503, and a
+ * deleted entry is listed no more. `verifiedSenders` is the account's sender list,
  * the row-built one unless given. `subscriptionPage(n)` answers the nth page of the
  * publication's subscriptions. Each listing of the parent's sources has a new url, so
  * a newsletter run twice has one to write from both times. `github` is a githubDouble()
@@ -92,6 +96,7 @@ const PARENT_SOURCES = /^https:\/\/api\.acme\.test\/newsletter-sources\?/;
  */
 function fakeProviderApi({
   sendgridSegments = {},
+  singleSends = {},
   beehiivSegments = {},
   verifiedSenders = rowSenders(),
   subscriptionPage = () => { throw new Error('fake provider API: this publication lists no subscriptions'); },
@@ -100,6 +105,11 @@ function fakeProviderApi({
   const calls = [];
   let nextId = 0;
 
+  // What each listing of the account still holds
+  let segments = sendgridSegments;
+  let campaigns = singleSends;
+  const without = (list, id) => Object.fromEntries(Object.entries(list).filter(([, entry]) => (entry.id ?? entry) !== id));
+
   const sendgridById = Object.fromEntries(Object.entries(sendgridSegments || {}).map(([name, segment]) => [segment.id, { name, ...segment }]));
 
   const listing = (list, url, answer) => (list
@@ -107,7 +117,7 @@ function fakeProviderApi({
     : new Response(`503 Service Unavailable: ${url}`, { status: 503 }));
 
   const routes = [
-    ['GET', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/, (url) => listing(sendgridSegments, url, (entries) => ({
+    ['GET', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/, (url) => listing(segments, url, (entries) => ({
       results: entries.map(([name, segment]) => ({ id: segment.id, name })),
     }))],
     ['GET', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0\/([^/?]+)$/, (url, match) => {
@@ -120,10 +130,21 @@ function fakeProviderApi({
       return { id: segment.id, name: segment.name, ...(segment.query ? { query_dsl: segment.query } : {}) };
     }],
     ['POST', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/, () => ({ id: `seg_temp_${++nextId}` })],
-    ['DELETE', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0\/[^/?]+$/, () => ({})],
+    ['DELETE', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0\/([^/?]+)$/, (url, match) => { segments = without(segments, match[1]); return {}; }],
     ['GET', /api\.sendgrid\.com\/v3\/verified_senders/, () => ({ results: structuredClone(verifiedSenders) })],
     ['POST', /api\.sendgrid\.com\/v3\/marketing\/singlesends$/, () => ({ id: `ss_${++nextId}` })],
     ['PUT', /api\.sendgrid\.com\/v3\/marketing\/singlesends\/[^/]+\/schedule$/, () => ({ send_at: 'now', status: 'scheduled' })],
+    // Any campaign with the word in its name, one to a page, so a caller that reads the first page alone misses the rest
+    ['POST', SINGLE_SEND_SEARCH, (url, match, { body }) => listing(campaigns, url, (entries) => {
+      const found = entries.filter(([name]) => name.includes(body.name));
+      const page = Number(new URL(url).searchParams.get('page_token'));
+
+      return {
+        result: found.slice(page, page + 1).map(([name, id]) => ({ id, name })),
+        _metadata: page + 1 < found.length ? { next: `https://api.sendgrid.com/v3/marketing/singlesends/search?page_token=${page + 1}` } : {},
+      };
+    })],
+    ['DELETE', /api\.sendgrid\.com\/v3\/marketing\/singlesends\/([^/?]+)$/, (url, match) => { campaigns = without(campaigns, match[1]); return {}; }],
     ['GET', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/segments/, (url) => listing(beehiivSegments, url, (entries) => ({
       data: entries.map(([name, id]) => ({ id, name })),
     }))],
@@ -150,7 +171,7 @@ function fakeProviderApi({
       const match = method === routeMethod && url.match(pattern);
 
       if (match) {
-        const answered = answer(url, match);
+        const answered = answer(url, match, call);
 
         if (answered instanceof Response) return answered;
 
@@ -167,6 +188,7 @@ function fakeProviderApi({
   return {
     fetch,
     calls,
+    aiCalls: [],
     segmentListings: () => [
       ...to('GET', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/),
       ...to('GET', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/segments/),
@@ -247,14 +269,23 @@ const NEWSLETTER_FIXTURE = require('../fixtures/email/clean.json');
  * Stand in for the paid AI on `ctx`: a fit score for the source, the newsletter's structure and a png for each image.
  * @param {object} ctx - The run's ctx
  * @param {{ structure?: object, color?: string }} [answers] - The structure, the clean fixture unless given, and what each image is filled with
+ * @param {string[]} [asked] - Takes the name of each call
  */
-function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff' } = {}) {
-  ctx.ai.request = async (request) => ({
-    content: (request.schema?.required || []).includes('scores')
-      ? { scores: [{ id: PARENT_SOURCE.id, fit: 9, reason: 'on brand' }] }
-      : structuredClone(structure),
-  });
-  ctx.ai.image = async () => ({ png: await sharp({ create: { width: 1, height: 1, channels: 3, background: color } }).png().toBuffer() });
+function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff' } = {}, asked = []) {
+  ctx.ai.request = async (request) => {
+    asked.push('ai.request');
+
+    return {
+      content: (request.schema?.required || []).includes('scores')
+        ? { scores: [{ id: PARENT_SOURCE.id, fit: 9, reason: 'on brand' }] }
+        : structuredClone(structure),
+    };
+  };
+  ctx.ai.image = async () => {
+    asked.push('ai.image');
+
+    return { png: await sharp({ create: { width: 1, height: 1, channels: 3, background: color } }).png().toBuffer() };
+  };
 }
 
 // The campaign a run of runNewsletter() is, which names the folder its files are uploaded to
@@ -289,13 +320,13 @@ async function runNewsletter(api, { on, env, sendAt, answers } = {}) {
 
 /**
  * Run `fn(pass, logs)`, where `pass()` is one run of the real frequent campaigns
- * cron on a campaignCtx of `options`, the AI alone stood in for.
+ * cron on a campaignCtx of `options`, the AI alone stood in for, its calls named in `api.aiCalls`.
  */
 function withCampaignCron(api, options, fn) {
   return withProviderApi(api, () => {
     const { ctx, logs } = campaignCtx(options);
 
-    standInAi(ctx);
+    standInAi(ctx, {}, api.aiCalls);
 
     return fn(() => campaignCron({ ctx, omega: ctx.omega }), logs);
   });
@@ -350,6 +381,7 @@ module.exports = {
   fakeProviderApi,
   PROVIDER_KEYS,
   withProviderApi,
+  SENDING,
   campaignCtx,
   NEWSLETTER_FIXTURE,
   NEWSLETTER_CAMPAIGN_ID,

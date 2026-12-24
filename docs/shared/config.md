@@ -53,7 +53,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   domain:         { enabled, providers: { namecheap: {} }, email: { providers: { cloudflare: {} }, forwarding: [] } },   // TWO roles (#425): the REGISTRAR is the one key under `providers` (namecheap is the one the service drives by API; every other registrar gets manual instructions), the mailbox provider the one key under `email.providers`. Presence picks; no entry = nothing chosen, and the service skips; `false` at a provider's key turns that one off, and at either email key means none
   certificates:   { enabled, providers: { apple: { bundleIdPrefix, capabilities: [], profiles: [], certificates: [] } } },   // Apple signing for desktop/mobile targets. bundleIdPrefix ('com.mycompany' + brand.id composes the bundle id) is the brand's own, else its company's; the credentials live in .env (APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_TEAM_ID)
   reviews:        { enabled, sites: [] },
-  marketing:      { campaigns: { enabled, providers: { sendgrid: { listId, groups: { orders, hello, account, marketing, security, newsletter, internal } } } }, newsletter: { enabled, providers: { beehiiv: { publicationId } }, content: […] }, prune: { enabled } },   // #425: each role names its vendor as a KEY under `providers`; `enabled` and the newsletter `content` PIPELINE blob stay role-level. `prune` is ON by default (Ian 2026-08-22, #478) and per-brand disableable: docs/backend/marketing-campaigns.md § Contact Pruning. `groups` holds the SendGrid unsubscribe (ASM) group ids — per ACCOUNT, so the campaigns service provisions them by name and writes the ids here (#649)
+  marketing:      { campaigns: { enabled, providers: { sendgrid: { listId, groups: { orders, hello, account, marketing, security, newsletter, internal } } } }, newsletter: { enabled, providers: { beehiiv: { publicationId } }, content: […] }, prune: { enabled } },   // #425: each role names its vendor as a KEY under `providers`; `enabled` and the newsletter `content` PIPELINE blob stay role-level. `newsletter.enabled` and `prune.enabled` are `true` in the schema (#478) and `false` in a running backend's own default file: docs/backend/marketing-campaigns.md § Contact Pruning. `groups` holds the SendGrid unsubscribe (ASM) group ids, one set per ACCOUNT, so the campaigns service provisions them by name and writes the ids here (#649)
   blog:           { /* AI blog-content settings (Ghostii pipeline) */ },
   devlog:         { enabled, providers: { ghostii: { orgs, lookbackDays, … } } },   // commit-digest devlog (#553): `enabled: true` PUBLISHES AI-written posts to the live site, so it is case 3: the literal true is the only ON, and absence is off
   seo:            { github: { content: [] } },   // the manager's parasite-SEO content repos; big blocks may live in the `config/seo.json5` sidecar, which the loader reads as this section (same merge, same checks). The site-wide SEARCH POSTURE is NOT here: it is `targets.web.meta.index`, the same name a page writes (#564)
@@ -931,8 +931,9 @@ own list derives from it, so a new key is **one entry**, never four edits.
   |---|---|
   | `holds(path)` | the config path holds a value |
   | `onUnlessOff(path)` | the switch is not `false`, at the path or any section above it: absent means on. Its home is `src/switches.js` (`@omega.js/config/switches`), which loads nothing else, so a web page can carry it: browser code imports it from `@omega.js/client/modules/switches.js`, and every other reader from `@omega.js/config/env-when`, which hands it on |
-  | `marketingOn(key)` | `onUnlessOff('marketing.<key>.enabled')`: the one read of a marketing switch (`campaigns`, `newsletter`, `prune`) for the env schema, the manager and the backend |
-  | `SERVICE_SWITCHES.<service>` | each manager service's own switch rule (`onUnlessOff`, or `marketingOn` for `campaigns` and `newsletter`), keyed by service: the one home of its path. The service's runner skips on it, and the manager's `REQUIRES` row reads its `.path` as the `disablePath` "Disable permanently" lands `false` at |
+  | `marketingOn(key)` | `onUnlessOff('marketing.<key>.enabled')`: the one read of a marketing switch (`campaigns`, `newsletter`, `prune`) |
+  | `emailRoleOn(role)` | an email role (`campaigns`, `newsletter`) is on: its switch is not off, and `marketing.<role>.providers` picks the service that does its job. The one rule the backend, `omega manage`'s newsletter service and the two key asks read |
+  | `SERVICE_SWITCHES.<service>` | each manager service's own switch rule (`onUnlessOff`, or `marketingOn` for `campaigns` and `newsletter`), keyed by service: the one home of its path. The manager's `REQUIRES` row reads its `.path` as the `disablePath` "Disable permanently" lands `false` at |
   | `chosen(path, name)` | the provider is the chosen one: a `providers` map picks by presence, a plain value by equality (`chosen('monitoring.providers', 'sentry')`) |
   | `hasTarget(...types)` | the brand declares a target of one of those types |
   | `ships(platform, format)` | a desktop target ships the format: on by default, so it holds until `platforms.<platform>` or `platforms.<platform>.formats.<format>` is `false`, judged per target view |
@@ -941,6 +942,10 @@ own list derives from it, so a new key is **one entry**, never four edits.
   | `all(...rules)`, `any(...rules)` | every rule, or one of them |
   | `asks({ service: rule })` | the shape of an `askedWhen`: any service asks; `.services` keeps each service's own rule |
 
+- A manager service's runner skips on its switch. `campaigns` alone reads it in its setup, which keeps [the steps account email needs](../manager/campaigns.md#with-marketing-email-off).
+- `emailRoleOn(role)` also carries `offLine(config)`, the words for a log while the role is off:
+  - the line that turned it off, the switch first: `marketing.newsletter.enabled: false`, else `marketing.newsletter.providers.beehiiv: false`. In a running backend an `enabled` the brand never wrote is [its own default](../backend/marketing-campaigns.md#contact-pruning), `false`, so the log names that line, for a brand that wrote only `beehiiv: false` too;
+  - `marketing.<role>.providers does not pick <id>` when no such line is there.
 - **`askedWhen` maps each asking service to its rule** (`asks({ edge: …, domain: … })` for the
   Cloudflare token), because one key can serve several services. Only the cloud service's
   ask of the Google client needs `realProject()`; analytics, search and advertising ask on
@@ -1328,11 +1333,17 @@ bare `.0` step is a key named `0`, never a position. A list with nothing declare
 
 - **A section holds an object** ([#1197](https://github.com/omegajs-dev/omega/issues/1197)): `node: 24` answers `config.node has wrong type: got number, expected object`. It covers every section the schema knows only by the keys below it.
   - `false` passes this check. On a section whose own `enabled` the schema declares, `false` is the short form of `enabled: false`: the part is off on every surface. A default-on switch is read by the one rule `onUnlessOff` ([The env schema](#the-env-schema-srcenv-schemajs--581)).
+  - **`marketing.campaigns` is the one exception.** The unsubscribe groups of every email, account and payment email included, are kept under it.
+    - So `false` or `null` fails the check at `marketing`, `marketing.campaigns`, its `providers`, `providers.sendgrid` and `providers.sendgrid.groups`. One line names the path and the right switch, `marketing.campaigns.enabled: false`.
+    - The check reads the config as each target gets it, so a line under `targets.<name>` fails too.
   - A section with a type rule of its own takes `false` only when it has that switch: `seo: false`, `blog: false` and `targets.web.imagemin: false` pass, and `marketing: false` or `client: false` fails as a wrong type. `true`, a number or text fails on all of them. `releases` alone is an object or a boolean.
   - `startup: false` has no switch of its own and still turns off opening at login ([desktop/config-schema.md](../desktop/config-schema.md#presence-driven-feature-flags-omegajsbackend-convention)).
   - `client.auth` has no `enabled` either, and `client.auth: false` is the short form of its policy `disabled`.
 - **A list of text refuses an item that is not text** ([#1416](https://github.com/omegajs-dev/omega/issues/1416)), one line per item at its position: `config.translation.include[0] has wrong type: got number, expected string`.
   - The rule's `itemType` names the type. It runs only when the value is a list, so a key that also takes one word or a switch (`platforms.mac.arch`, `translation.include`) still does.
+- **`loadConfig` answers what the check found and throws none of it**, so the caller stops:
+  - A website's build, translation and deploy, an extension's build and deploy, and a backend's deploy hand the list to one function, `assertValidConfig(errors)`. It throws `config/omega.json5 is invalid:` and the numbered list.
+  - A desktop build's `audit` step and a packaged app's boot stop in words of their own. A running backend only logs the list.
 
 The validator knows only the present shape: a retired name fails exactly like a typo, with
 no special message, and the brand-root `omega migrate` is the one code that knows what an
@@ -1707,10 +1718,12 @@ user's email instead of asking.
 
 - A role with one live provider (registrar, mailbox, email marketing, newsletter, monitoring, translation, devlog, blog) picks it by the KEY under its `providers`: `domain.providers: { squarespace: {} }`. `chosenProvider(providers)` is the one reader.
 - **The pick is the last one named that is not `false` or `null`.** The merge puts the names a more specific level writes last ([Merge rules](#merge-rules)), so a brand's pick wins over its company's, an environment file's over its own base, and a target's over the shared keys. It wins also when the company names that provider too, and it keeps the settings the company gave it.
-- **`false` turns a provider off**, at a registrar, a mailbox, the devlog writer, the blog writer and the translation engine alike. `null` clears the value below it, so it is no pick either.
+- **`false` turns a provider off**, at a registrar, a mailbox, the devlog writer, the blog writer, the translation engine and the newsletter alike. `null` clears the value below it, so it is no pick either.
+- **Beehiiv is the newsletter's provider until a brand turns it off**, since omega's own defaults name it. A brand that writes no `providers`, or `providers: {}`, keeps it.
+  - `false` or `null` at `marketing.newsletter.providers` or at its `beehiiv`, and `marketing.newsletter: null`, turn the newsletter off in the backend and in `omega manage`, as `marketing.newsletter.enabled: false` does.
 - **Two jobs have a default of omega's own**, which any other live name beats: `ghostii` writes the blog and `claude` translates when nobody names one. `false` at that name turns it off like any other.
 - With no pick left, none is chosen: `omega manage` asks for a registrar or a mailbox as if none was named, the blog job writes nothing, the devlog refuses, and translation is off.
-- Marketing email is switched off with `marketing.campaigns.enabled: false`, never at its provider's key: the unsubscribe groups of every email live there (`marketing.campaigns.providers.sendgrid.groups`).
+- Marketing email is switched off with `marketing.campaigns.enabled: false` alone. The unsubscribe groups of every email live under its provider's key, so [the check](#validation) refuses `false` or `null` there and above.
 
 ## The site global: the curated targets view (#85, #610)
 
@@ -2482,6 +2495,7 @@ const {
   undeclaredAuthoredPaths, // (fileConfig, { target }?) → the same, over one authored file: whole file, then each framework target entry (the migrate pass and the web converter)
   runSchema,           // low-level rule walker (EM's proven engine)
   formatErrors,        // errors → numbered block
+  assertValidConfig,   // (errors) → throws `config/omega.json5 is invalid:` and that block when the list holds an error: what a build or a deploy calls (Validation, above)
   resolvedBrandHost,   // (config) → the BRAND's own host (`brand.url`, top-level `url` only as fallback), lowercased | '' — authDomain validation AND every persona address (#708). Home: `src/brand-host.js`, browser-safe and stdlib-only, also the `@omega.js/config/brand-host` subpath; a browser surface reaches it through `@omega.js/client/modules/brand-host.js` (client's build vendors it), which web's dev palette imports
   findSecretKeys,      // (object) → paths of secret-shaped keys, a list position `[0]`
   keyPath, itemPath,   // (parent, key) / (parent, index) → the one spelling of a config path (`seo.github.content[0].org`)

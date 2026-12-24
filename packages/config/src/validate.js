@@ -5,14 +5,14 @@
  * target's refinements, the sections that must hold an object, the `targets`
  * sanity (each key a dir-safe NAME, each entry a known `type`), `repo` and
  * web-only `hosting`, the brand's own authDomain, the price and feature shapes,
- * each connection provider's `max`, and secret-shaped keys. The schema is
- * STRICT: a path no rule declares is an error, naming `omega migrate`, the one
- * code that knows an old name.
+ * each connection provider's `max`, a line that takes the unsubscribe groups away,
+ * and secret-shaped keys. The schema is STRICT: a path no rule declares is an
+ * error, naming `omega migrate`, the one code that knows an old name.
  */
 
 const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
 const { findSecretKeys } = require('./secrets.js');
-const { keyPath, itemPath, getAtPath } = require('./paths.js');
+const { keyPath, itemPath, getAtPath, offAt } = require('./paths.js');
 const { CLIENT_FACT_KEYS } = require('./client-config.js');
 const { RESOLVED_COMPANY_KEYS } = require('./company.js');
 const { isPlainObject } = require('./merge.js');
@@ -413,6 +413,27 @@ function validateConnectionLimits(config) {
 }
 
 /**
+ * The unsubscribe groups of every email, account and payment email included, live under the
+ * marketing section, so a `false` or `null` on the way to them would stop those emails too.
+ * The one section whose `false` is no short form of its `enabled: false`.
+ *
+ * @param {object} config - The resolved config object.
+ * @returns {string[]} Errors; empty when the config passes.
+ */
+function validateEmailGroups(config) {
+  const off = offAt(config, 'marketing.campaigns.providers.sendgrid.groups');
+
+  if (!off) {
+    return [];
+  }
+
+  return [
+    `config.${off.path} is ${off.value}, and the unsubscribe groups of every email are kept there, account and payment email included. `
+    + 'To turn marketing email off, write marketing.campaigns.enabled: false in its place, then run `npx omega manage`, which writes the groups back',
+  ];
+}
+
+/**
  * The LEAF paths of a config the schema does not declare. A rule declares its
  * own path; an `object`/`array` rule opens its whole subtree only when no rule
  * is declared beneath it (or it says `open: true`), so a section with typed
@@ -669,6 +690,9 @@ function validateConfig(config, options) {
   // ─── each connection provider's account limit ──────────────────────────
   validateConnectionLimits(config).forEach((error) => errors.push(error));
 
+  // ─── nothing takes the unsubscribe groups of every email away ──────────
+  validateEmailGroups(config).forEach((error) => errors.push(error));
+
   // ─── the schema is strict ──────────────────────────────────────────────
   // A key nothing declares is a key nothing reads: a typo or a legacy shape.
   // One line per path, so a brand sees every key it has to move or delete.
@@ -691,4 +715,13 @@ function formatErrors(errors) {
   return errors.map((e, i) => `  ${i + 1}. ${e}`).join('\n');
 }
 
-module.exports = { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors };
+/**
+ * Stop on a config the check refuses: the one text every build and deploy throws.
+ * @param {string[]} errors - What loadConfig() or validateConfig() found.
+ * @throws {Error} When the list holds an error.
+ */
+function assertValidConfig(errors) {
+  if (errors.length) throw new Error(`config/omega.json5 is invalid:\n${formatErrors(errors)}`);
+}
+
+module.exports = { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors, assertValidConfig };

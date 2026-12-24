@@ -1,19 +1,18 @@
 /**
  * Brand accent ramp: derives the accent token family from ONE brand color
- * (`brand.color`). Every output value is regenerated from parsed numbers, so
- * nothing from config reaches the emitted <style> block verbatim.
+ * (`brand.color`): the accent, a shade that can be seen on the page, and the
+ * accent fill, the brand's own color, for a shape that carries words. Every
+ * output value is regenerated from parsed numbers, so nothing from config
+ * reaches the emitted <style> block verbatim.
  *
- * One home for three surfaces, same hex in, same ramp out: @omega.js/web
- * inlines the ramp into <head> after its bundles, and @omega.js/desktop and
- * @omega.js/extension write `renderBrandScss()` below to a generated
- * `_brand.scss` their sass tasks compile.
+ * One home, same hex in, same ramp out: @omega.js/web inlines the ramp into
+ * <head> after its bundles, @omega.js/desktop and @omega.js/extension write
+ * `renderBrandScss()` below to a generated `_brand.scss` their sass tasks
+ * compile, and @omega.js/backend's newsletter reads the light half.
  */
 
 const INK_DARK = '#111213';
 const INK_LIGHT = '#ffffff';
-
-// WCAG contrast-vs-white beats contrast-vs-black below this luminance
-const INK_LUMINANCE_THRESHOLD = 0.1791;
 
 // Accents darker than this lightness brighten on hover instead of darkening
 const HOVER_LIGHTEN_THRESHOLD = 0.25;
@@ -23,6 +22,17 @@ const HOVER_LIGHTEN_THRESHOLD = 0.25;
 const DARK_KEEP_THRESHOLD = 0.66;
 const DARK_LIGHTNESS_FLOOR = 0.55;
 const DARK_LIGHTNESS_CEIL = 0.78;
+
+// WCAG 1.4.11: the contrast a shape needs against its background to be seen
+const VISIBLE_CONTRAST = 3;
+
+// How far the lightness of a shade that cannot be seen moves per try
+const LIGHTNESS_STEP = 0.005;
+
+// Per mode: the token sheet's page, card and well (`--omega-ground`, `-surface` and
+// `-surface-2`), which way a shade moves off them, and the alpha of the subtle wash
+const LIGHT_MODE = { grounds: ['#f5f5f4', '#ffffff', '#ececeb'].map(parseHex), direction: -1, subtleAlpha: 0.12 };
+const DARK_MODE = { grounds: ['#0d0d0e', '#151516', '#1d1d1f'].map(parseHex), direction: 1, subtleAlpha: 0.16 };
 
 /**
  * Parse a 3- or 6-digit hex color.
@@ -62,6 +72,37 @@ function relativeLuminance({ r, g, b }) {
     return c <= 0.03928 ? c / 12.92 : (((c + 0.055) / 1.055) ** 2.4);
   };
   return (0.2126 * linearize(r)) + (0.7152 * linearize(g)) + (0.0722 * linearize(b));
+}
+
+/**
+ * WCAG 2.x contrast ratio of two colors, in either order.
+ * @param {{ r: number, g: number, b: number }} one - channels 0-255
+ * @param {{ r: number, g: number, b: number }} other - channels 0-255
+ * @returns {number} 1 (the same color) to 21 (black and white)
+ */
+function contrast(one, other) {
+  const [dark, light] = [one, other].map(relativeLuminance).sort((a, b) => a - b);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/**
+ * Whether a color can be seen on every one of these backgrounds.
+ * @param {{ r: number, g: number, b: number }} rgb - the color drawn
+ * @param {Array<{ r: number, g: number, b: number }>} grounds - the backgrounds behind it
+ * @returns {boolean} true when it reaches VISIBLE_CONTRAST on all of them
+ */
+function isVisible(rgb, grounds) {
+  return grounds.every((ground) => contrast(rgb, ground) >= VISIBLE_CONTRAST);
+}
+
+/**
+ * The ink that reads better on a color.
+ * @param {{ r: number, g: number, b: number }} rgb - the fill behind the words
+ * @returns {string} INK_DARK or INK_LIGHT
+ */
+function pickInk(rgb) {
+  const [dark, light] = [INK_DARK, INK_LIGHT].map((ink) => contrast(parseHex(ink), rgb));
+  return dark > light ? INK_DARK : INK_LIGHT;
 }
 
 /**
@@ -132,37 +173,81 @@ function toHex({ r, g, b }) {
 }
 
 /**
- * Shift an accent's lightness for hover/active states — darker accents
- * brighten, everything else deepens, clamped to [0, 1].
- * @param {{ h: number, s: number, l: number }} hsl - base accent
- * @param {number} amount - lightness delta (positive magnitude)
+ * Shift a color's lightness for its hover and active states, clamped to [0, 1].
+ * @param {{ h: number, s: number, l: number }} hsl - base color
+ * @param {number} amount - lightness delta, signed
  * @returns {string} #rrggbb
  */
 function shiftLightness(hsl, amount) {
-  const direction = hsl.l < HOVER_LIGHTEN_THRESHOLD ? 1 : -1;
-  const l = Math.min(1, Math.max(0, hsl.l + (direction * amount)));
+  const l = Math.min(1, Math.max(0, hsl.l + amount));
   return toHex(hslToRgb({ ...hsl, l }));
 }
 
 /**
- * Compose one accent ramp from resolved channels.
- * @param {{ r: number, g: number, b: number }} rgb - accent channels
- * @param {{ h: number, s: number, l: number }} hsl - same accent in HSL
- * @param {number} subtleAlpha - alpha for the subtle wash (mode-specific)
- * @returns {object} { accent, accentRgb, accentHover, accentActive, accentSubtle, accentInk, accentRing }
+ * One color with its channels and its states.
+ * @param {{ r: number, g: number, b: number }} rgb - the color's channels
+ * @param {{ h: number, s: number, l: number }} hsl - same color in HSL
+ * @param {number} [direction] - 1 brightens the states, -1 deepens them; by default a
+ *   darker color brightens and everything else deepens
+ * @returns {object} { color, channels, hover, active }
  */
-function composeRamp(rgb, hsl, subtleAlpha) {
-  const luminance = relativeLuminance(rgb);
-  const channels = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
+function composeStates(rgb, hsl, direction = hsl.l < HOVER_LIGHTEN_THRESHOLD ? 1 : -1) {
+  return {
+    color: toHex(rgb),
+    channels: `${rgb.r}, ${rgb.g}, ${rgb.b}`,
+    hover: shiftLightness(hsl, direction * 0.07),
+    active: shiftLightness(hsl, direction * 0.11),
+  };
+}
+
+/**
+ * The shade that is drawn: the color itself when it shows on the page and on a card, else
+ * its lightness moved until the well shows it too, with states that go further the same way.
+ * @param {{ r: number, g: number, b: number }} rgb - the fill's channels
+ * @param {{ h: number, s: number, l: number }} hsl - same color in HSL
+ * @param {object} mode - LIGHT_MODE or DARK_MODE
+ * @returns {object} { color, channels, hover, active }
+ */
+function composeDrawn(rgb, hsl, { grounds, direction }) {
+  if (isVisible(rgb, grounds.slice(0, 2))) {
+    return composeStates(rgb, hsl);
+  }
+
+  // Always ends: black shows on every light ground, white on every dark one
+  let drawnHsl = hsl;
+  let drawnRgb = rgb;
+  for (let step = 1; !isVisible(drawnRgb, grounds); step += 1) {
+    drawnHsl = { ...hsl, l: hsl.l + (direction * LIGHTNESS_STEP * step) };
+    drawnRgb = hslToRgb(drawnHsl);
+  }
+
+  return composeStates(drawnRgb, drawnHsl, direction);
+}
+
+/**
+ * Compose one accent ramp from resolved channels.
+ * @param {{ r: number, g: number, b: number }} rgb - the fill's channels
+ * @param {{ h: number, s: number, l: number }} hsl - same color in HSL
+ * @param {object} mode - LIGHT_MODE or DARK_MODE
+ * @returns {object} { accent, accentRgb, accentHover, accentActive, accentSubtle, accentInk, accentRing,
+ *   accentFill, accentFillRgb, accentFillHover, accentFillActive }
+ */
+function composeRamp(rgb, hsl, mode) {
+  const fill = composeStates(rgb, hsl);
+  const drawn = composeDrawn(rgb, hsl, mode);
 
   return {
-    accent: toHex(rgb),
-    accentRgb: channels,
-    accentHover: shiftLightness(hsl, 0.07),
-    accentActive: shiftLightness(hsl, 0.11),
-    accentSubtle: `rgba(${channels}, ${subtleAlpha})`,
-    accentInk: luminance > INK_LUMINANCE_THRESHOLD ? INK_DARK : INK_LIGHT,
-    accentRing: `rgba(${channels}, 0.35)`,
+    accent: drawn.color,
+    accentRgb: drawn.channels,
+    accentHover: drawn.hover,
+    accentActive: drawn.active,
+    accentSubtle: `rgba(${fill.channels}, ${mode.subtleAlpha})`,
+    accentInk: pickInk(rgb),
+    accentRing: `rgba(${drawn.channels}, 0.35)`,
+    accentFill: fill.color,
+    accentFillRgb: fill.channels,
+    accentFillHover: fill.hover,
+    accentFillActive: fill.active,
   };
 }
 
@@ -173,7 +258,7 @@ function composeRamp(rgb, hsl, subtleAlpha) {
  * @param {string} color - brand color (#rgb or #rrggbb)
  * @returns {object|null} ramps for the head emitter, or null when unusable:
  *   { accent, accentRgb, accentHover, accentActive, accentSubtle, accentInk, accentRing,
- *     dark: { …same shape… } }
+ *     accentFill, accentFillRgb, accentFillHover, accentFillActive, dark: { …same shape… } }
  */
 function composeBrandTokens(color) {
   const rgb = parseHex(color);
@@ -188,8 +273,8 @@ function composeBrandTokens(color) {
   const darkRgb = hslToRgb(darkHsl);
 
   return {
-    ...composeRamp(rgb, hsl, 0.12),
-    dark: composeRamp(darkRgb, darkHsl, 0.16),
+    ...composeRamp(rgb, hsl, LIGHT_MODE),
+    dark: composeRamp(darkRgb, darkHsl, DARK_MODE),
   };
 }
 
@@ -200,7 +285,7 @@ function composeBrandTokens(color) {
  */
 const DEFAULT_BRAND_COLOR = '#2563EB';
 
-/** The ramp's properties, in the order head.html emits them on web. */
+/** The ramp's properties, the one list every surface prints them from, in this order. */
 const RAMP_PROPERTIES = [
   ['--omega-accent', 'accent'],
   ['--omega-accent-rgb', 'accentRgb'],
@@ -209,7 +294,20 @@ const RAMP_PROPERTIES = [
   ['--omega-accent-subtle', 'accentSubtle'],
   ['--omega-accent-ink', 'accentInk'],
   ['--omega-accent-ring', 'accentRing'],
+  ['--omega-accent-fill', 'accentFill'],
+  ['--omega-accent-fill-rgb', 'accentFillRgb'],
+  ['--omega-accent-fill-hover', 'accentFillHover'],
+  ['--omega-accent-fill-active', 'accentFillActive'],
 ];
+
+/**
+ * One ramp as css declarations: web's <head> and the generated partial both print these.
+ * @param {object} ramp - one ramp (the light half, or `.dark`)
+ * @returns {Array<[string, string]>} each property with its value, in RAMP_PROPERTIES' order
+ */
+function rampDeclarations(ramp) {
+  return RAMP_PROPERTIES.map(([property, key]) => [property, ramp[key]]);
+}
 
 /**
  * One `selector { … }` block of the ramp, indented for the mixin body.
@@ -220,7 +318,7 @@ const RAMP_PROPERTIES = [
  */
 function renderRampBlock(selector, ramp, depth) {
   const pad = '  '.repeat(depth);
-  const declarations = RAMP_PROPERTIES.map(([property, key]) => `${pad}  ${property}: ${ramp[key]};`);
+  const declarations = rampDeclarations(ramp).map(([property, value]) => `${pad}  ${property}: ${value};`);
 
   return [`${pad}${selector} {`, ...declarations, `${pad}}`].join('\n');
 }
@@ -240,16 +338,12 @@ function renderRampBlock(selector, ramp, depth) {
 function renderBrandScss(tokens) {
   const ramp = tokens || composeBrandTokens(DEFAULT_BRAND_COLOR);
 
-  return `// AUTO-GENERATED by the sass task from \`brand.color\` in omega.json5.
-// Every build rewrites it: edit the config, not this file.
-//
-// \`$primary\` is the compile-time accent (Bootstrap's color ramp compiles from
-// it) and \`ramp\` is the runtime --omega-accent family, the same light and dark
-// ramps @omega.js/web inlines into <head>. Include the mixin AFTER the
-// framework module so the ramp wins the cascade over the token sheet's
-// placeholders.
+  return `// AUTO-GENERATED by the sass task from \`brand.color\` in omega.json5: edit the config, not this
+// file. \`$primary\` is the brand's own color, which Bootstrap's color ramp compiles from, and
+// \`ramp\` the runtime --omega-accent family @omega.js/web inlines into <head>. Include the mixin
+// AFTER the framework module, so it beats the token sheet's placeholders.
 
-$primary: ${ramp.accent};
+$primary: ${ramp.accentFill};
 
 @mixin ramp {
 ${renderRampBlock(':root', ramp, 1)}
@@ -267,4 +361,4 @@ ${renderRampBlock(":root[data-bs-theme='light']", ramp, 1)}
 `;
 }
 
-module.exports = { composeBrandTokens, parseHex, relativeLuminance, renderBrandScss, DEFAULT_BRAND_COLOR };
+module.exports = { composeBrandTokens, contrast, parseHex, rampDeclarations, relativeLuminance, renderBrandScss, DEFAULT_BRAND_COLOR };

@@ -58,9 +58,21 @@ describe('brand scss: brand.color drives $primary and the runtime accent ramp', 
     // The channels an opacity of the accent is mixed from come with it, in both modes...
     assert.ok(css.lastIndexOf('--omega-accent-rgb: 255, 0, 102') > css.lastIndexOf('--omega-accent-rgb: 37, 99, 235'), 'the brand\'s light channels come after the token sheet\'s');
     assert.ok(css.lastIndexOf('--omega-accent-rgb: 255, 51, 133') > css.lastIndexOf('--omega-accent-rgb: 84, 132, 239'), 'and so do the dark ones');
+  }));
 
-    // ...and what Bootstrap bakes from its primary reads the token.
-    assert.match(css, /--bs-list-group-active-bg: ?var\(--omega-accent\)/, 'the active item of a list group follows the accent');
+  test('a brand.color too pale for a light page is drawn darker, and fills a shape as it is', step(async () => {
+    const dir = stageConsumer('#FFD600');
+
+    await runSassIn(dir);
+
+    const css = fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', 'main.bundle.css'), 'utf8');
+
+    // The value a bundle sets last is the one a light page paints
+    assert.strictEqual([...css.matchAll(/--omega-accent: ?([^;}]+)/g)].at(-1)[1], '#9e8500', 'the shade that is drawn');
+    assert.strictEqual([...css.matchAll(/--omega-accent-fill: ?([^;}]+)/g)].at(-1)?.[1], '#ffd600', 'the shade that fills');
+
+    // What Bootstrap bakes from its primary reads the token.
+    assert.match(css, /--bs-list-group-active-bg: ?var\(--omega-accent-fill\)/, 'the active item of a list group is filled');
   }));
 
   test('no brand.color compiles on the framework default', step(async () => {

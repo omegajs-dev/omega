@@ -34,6 +34,7 @@
 
 - **Email**: dispatches through each role via `mailer.sendCampaign()`: the `campaigns` role's provider (SendGrid, a Single Send) and the `newsletter` role's (Beehiiv, a post). `settings.providers` names the roles to send through (`['campaigns']`, `['newsletter']`, as the admin calendar's checkboxes send them); omitted, every role that is on sends. The provider behind each role is its row in `@omega.js/config`'s `EMAIL_PROVIDERS` ([email-system.md](email-system.md#email-providers-and-roles)). A word in `settings.providers` that is no role fails the campaign with a coded 400 naming the word (keyed by that word in the results), and nothing is sent on any role
 - **One publish point**: `sendCampaign()` is the one place a campaign is published, generator campaigns included (the newsletter generator builds the content and creates no post). Its newsletter leg makes one post whose title is the campaign's `subject` (else its `name`), whose tags are the settings' `contentTags`, and which is a draft whenever the run is a testing one (`ctx.isTesting()`), whatever `sendAt` says
+- **A testing run mails no real subscriber**, `--extended` included: a SendGrid campaign goes to omega's own test address alone ([Test mode](#test-mode))
 - **Push**: dispatches to FCM via `notification.send()` (shared library). The icon falls back to `brand.images.brandmark` and is omitted when unset; the click target falls back to `brand.url` and throws when unset — a push never wears a framework identity.
   - The emulator counts each token in `captured` and reaches no device ([test-framework.md](test-framework.md#push-notifications-are-captured-too)); `omega serve` and production send it.
   - A captured push campaign reads `sent`: `Marketing.campaignSucceeded(results)` is the one rule every sender asks, and it takes a role that succeeded, a token sent or a token captured.
@@ -105,10 +106,12 @@ All scheduling helpers live in `constants.js` (SSOT): `nextWeekday()`, `nextNthW
 - An existing campaign has only its `enforced` fields put back (its type, sender, providers, template, generator and segments), with `metadata.updated` stamped. Every other field is the brand's to change: content, subject, `sendAt`, recurrence timing.
 - A run with nothing to put back writes nothing, so running it twice equals running once.
 - `marketing.campaigns.enabled: false` turns the step off with the rest of the campaigns role: nothing is created or enforced.
-- The newsletter campaign follows `marketing.newsletter.enabled`. With it false:
+- The newsletter campaign follows the newsletter role in the config. The role is off with its switch off (`marketing.newsletter.enabled: false`) or its provider turned off (`marketing.newsletter.providers.beehiiv: false`). The rule is `emailRoleOn('newsletter')` ([config.md](../shared/config.md#one-provider-per-role)). While it is off:
   - `_recurring-newsletter` is neither created nor enforced, and an existing one is kept as the brand left it.
-  - The cron skips each due occurrence as it skips a missed one: `sendAt` advances to the next future occurrence, the status stays `pending`, and no history doc is written.
-  - A due one-off newsletter campaign has no next occurrence, so it is finalized as `failed` with an error naming the switch, like an unknown generator, and its generator never runs.
+  - The cron skips each due occurrence as it skips a missed one: `sendAt` advances to the next future occurrence, the status stays `pending`, and no history doc is written. Nothing is asked of the AI, of GitHub or of Beehiiv.
+    - The log names the line: `Newsletter is off (marketing.newsletter.providers.beehiiv: false) on <id>, occurrence skipped, <next>`.
+  - A due one-off newsletter campaign has no next occurrence, so it is finalized as `failed` with `The newsletter is off (<line>)`, and its generator never runs.
+- A brand with the newsletter on and no `BEEHIIV_API_KEY` still gets its issue: nothing is posted, and [the report](#asset-hosting-production-cron-flow) has it for an upload by hand.
 - The suites that seed a newsletter campaign take its settings from the same definitions, never a copy.
 
 | ID | Type | Description |
@@ -205,7 +208,13 @@ At **send time**, the marketing pipeline creates a temporary SendGrid segment th
 
 Same strategy for exclude segments — a separate temp segment is created and passed in `send_to.exclude_segment_ids`.
 
-**Test mode** skips the brand filter entirely. `test: true` overrides targeting to just `test_admin` with no brand_id condition, no lists, no excludes — so the admin email receives tests regardless of which brand last synced their `brand_id`.
+### Test mode
+
+- A campaign in test mode goes to omega's own test address alone, the `test_admin` segment. It has no brand filter, no lists and no excludes, so the address gets it whichever brand last synced its `brand_id`. Its name starts with `[TEST]`.
+- **It is on for a campaign that says `test: true`, and for every send through the `campaigns` role on a testing run**, `--extended` included, whatever audience the campaign asked for. The rule sits in `sendCampaign()`, so no test, job or admin page on a testing run reaches a brand's real subscribers.
+  - `omega dev` and `omega emulator` are testing runs too, so a campaign sent from a local admin calendar goes to the test address alone.
+- On a testing run a campaign for both roles is a test send whole. Its Beehiiv draft aims at `test_admin` too, and when the publication has no such segment the campaign fails on both roles.
+- A campaign for the `newsletter` role alone keeps its own segments there, and its post is a draft.
 
 ### Timing
 
@@ -234,7 +243,13 @@ Per-brand subusers provide full contact/segment/field isolation under one billin
 
 ## Contact Pruning
 
-**Pruning is ON by default** ([#478](https://github.com/omegajs-dev/omega/issues/478), superseding #422's opt-in): the config schema's default supplies `marketing.prune.enabled: true` through the resolved chain, so a brand with no `marketing` block, no `prune` key, or `prune: {}` prunes. The ONLY shape that stops it is an explicit `enabled: false`, which logs the skip and deletes nothing. The per-provider safety floors below bound the blast radius of the on-default.
+- **A running backend prunes only for a brand that writes `marketing.prune.enabled: true`**, in its own config or its company's.
+  - The config schema's default is `true` ([#478](https://github.com/omegajs-dev/omega/issues/478)), and `omega manage` reads that one. A running backend puts its own default file on top, `packages/backend/templates/config/omega.json5`, which holds `false`.
+  - `marketing.newsletter.enabled` is the same: `true` in the schema and in `omega manage`, `false` in the backend's file. So a running backend has its newsletter on only for a brand that writes `enabled: true`.
+  - A `null` is no off switch. At `marketing.prune`, or at either `enabled`, it clears the backend's `false` and turns the job on.
+  - While the prune is off, the run logs the skip and deletes nothing. While it is on, the per-provider safety floors below bound what it may delete.
+- **No testing run prunes**, `--extended` included: it logs `Marketing prune: skipped on a testing run (extended included)` and asks neither provider for anything.
+- A role that is off skips its prune stages, 1 and 2 for `campaigns` and 3 for `newsletter`. The log says why for each: `Marketing prune: the <role> role is off (<why>), skipping`. `<why>` is the config line that turned it off, or `no <key name>`.
 
 `cron/daily/marketing-prune.js` runs on the UTC 1st of each month. Pruning is strictly PER-PROVIDER: each provider's own engagement decides that provider's removals, so a reader who opens every newsletter but ignores offer mail is never deleted from the newsletter on a SendGrid-only signal ([#365](https://github.com/omegajs-dev/omega/issues/365)). Three stages:
 1. **Re-engagement**: send email to `engagement_inactive_5m` (excluding `engagement_inactive_6m`), its text in `data.content.message`, through the `campaigns` role alone (`providers: ['campaigns']`): that provider holds the engagement segments, which Beehiiv cannot create by API.
@@ -255,7 +270,7 @@ Both lanes DELETE the contact/subscription and never unsubscribe it (an unsubscr
 Pipeline:
 1. Resolve sources: `resolveSources({ sources, count: sourceCount || 6, categories })` — the unified blog/newsletter resolver (source-resolver.js). Each pick is a RANDOM source from the entry's `sources` array; failures follow the type hierarchy ($feed → other feeds → $parent; $parent → other parent items; nothing falls to $brand). Firestore-checked so used items never repeat, session-checked so one issue never gets duplicates. See [docs/backend/ghostii.md](ghostii.md#source-picking--fallback-hierarchy) for the full hierarchy.
 2. **structure.js** — Generic dispatcher. Resolves the active template, merges `BASE_SCHEMA` (universal fields: subject, preheader, signoff, citations) with the template's own `schema` fragment, calls the template's `buildPrompt({brand, newsletterConfig, sources})` to get the AI brief, runs the AI call, and normalizes the result via the template's optional `normalize()`. Default provider: `openai` (a brand picks another with `content.provider.structure`).
-3. **image-illustrator.js** (default): one flat-vector PNG per section in parallel (`Promise.all`), generated directly via `ctx.ai.image()` → `gpt-image-2`. Iterates `structure.sections`; templates whose content shape isn't section-based (e.g. field-report uses `dispatches`) populate `sections` in their `normalize()` step so this loop keeps working unchanged. The prompt enforces a clean flat 2D vector style (Stripe / Linear / undraw.co aesthetic) built from the brand palette (`content.theme.{primary,secondary,accent}Color`), on a white background, no text. **Legacy method:** set `marketing.newsletter.content.method.image = 'svg'` to use the older `svg-illustrator.js` (AI authors an `<svg>`, rasterized via `@resvg/resvg-js`). Both methods return the same `{ png: Buffer, fallback, meta }` contract.
+3. **image-illustrator.js** (default): one flat-vector PNG per section in parallel (`Promise.all`), generated directly via `ctx.ai.image()` → `gpt-image-2`. Iterates `structure.sections`; templates whose content shape isn't section-based (e.g. field-report uses `dispatches`) populate `sections` in their `normalize()` step so this loop keeps working unchanged. The prompt enforces a clean flat 2D vector style (Stripe / Linear / undraw.co aesthetic) built from [the newsletter's colors](#the-newsletters-colors), on a white background, no text. **Legacy method:** set `marketing.newsletter.content.method.image = 'svg'` to use the older `svg-illustrator.js` (AI authors an `<svg>`, rasterized via `@resvg/resvg-js`). Both methods return the same `{ png: Buffer, fallback, meta }` contract.
 4. **mjml-template.js** — Resolves the template by name from `templates/index.js`, calls `template.build({structure, imagePaths, theme, ...})` for the MJML, compiles to email-safe HTML via the `mjml` package. Brand-domain links get UTM-tagged via the existing `tagLinks()` utility.
 5. Mark used: `trackContentSource()` per source into the local `content-sources` collection — ONLY after generation succeeds. No PUT to the parent; the child tracks its own usage.
 
@@ -306,7 +321,9 @@ Existing classic-shape templates (`clean`, `editorial`) share their schema via `
 
 Set `TEST_EXTENDED_MODE=1` to switch to the full AI pipeline against real sources from the parent server. That mode requires `OPENAI_API_KEY`, `OMEGA_ADMIN_KEY` and a parent URL, plus `ANTHROPIC_API_KEY` when a step's provider is `anthropic`.
 
-Per-brand customization lives under `marketing.newsletter.content` — nested under `newsletter` because the newsletter role owns the content pipeline. The whole pipeline is gated by `marketing.newsletter.enabled`. Each role names its vendor as a KEY under `providers` ([#425](https://github.com/omegajs-dev/omega/issues/425)); provider-hung facts (the publication id) live inside it, while `enabled` and `content` stay role-level — `content` is generator config, not Beehiiv config:
+- Per-brand customization lives under `marketing.newsletter.content`, since the newsletter role owns the content pipeline.
+- The whole pipeline is gated by that role: its switch (`marketing.newsletter.enabled`) and its provider (`marketing.newsletter.providers.beehiiv`).
+- Each role names its vendor as a KEY under `providers` ([#425](https://github.com/omegajs-dev/omega/issues/425)). Provider-hung facts (the publication id) live inside it, while `enabled` and `content` stay role-level: `content` is generator config, not Beehiiv config.
 
 ```js
 marketing.newsletter = {
@@ -321,7 +338,7 @@ marketing.newsletter = {
     instructions: '...',           // free-form text for the AI
     tone: 'professional',          // 'casual' | 'actionable' | 'witty' | etc.
     template: 'field-report',      // clean | editorial | field-report
-    theme: { primaryColor, secondaryColor, accentColor, font },
+    theme: { primaryColor, secondaryColor, accentColor, font },  // each key optional: The newsletter's colors, below
     sponsorships: [ ... ],
   },
 }
@@ -332,6 +349,26 @@ marketing.newsletter = {
   - `model.filter`, `model.structure` and `model.svg` name the model. Unset, each step asks for the provider's own default ([ai-library.md](ai-library.md)), but for the SVG step on `openai`, which asks for `gpt-5.3-codex`.
   - `provider.svg` is read only when `method.image` is `'svg'`. The default PNG illustrator always uses `openai`.
   - The env vars `NEWSLETTER_PROVIDER_STRUCTURE` and `NEWSLETTER_PROVIDER_SVG` set the same keys for one run of the iteration test. No production run reads them.
+
+## The newsletter's colors
+
+- **A newsletter takes its color from `brand.color`**, in its pictures, links and buttons alike. A key written in `marketing.newsletter.content.theme` wins over it.
+
+| `theme` key | What it colors | When it is not written |
+|---|---|---|
+| `primaryColor` | the pictures and the button of `clean`; links, small labels, thin lines and the big first letter of `editorial` | `brand.color`. All but the pictures and that button take its darker shade when it is too pale to read |
+| `secondaryColor` | the text, the second color of the pictures, the head and the button of `editorial` | `#1E1E2A` |
+| `accentColor` | the page behind the cards, and the light color of the pictures | `#F6F7FB` |
+| `font` | the font of the letter | `Inter, system-ui, sans-serif` |
+
+- With no `brand.color` and no `primaryColor`, or a `brand.color` that is no hex color, the main color is omega's `#5B5BFF`.
+- The darker shade is the one a website draws with in light mode, 3 to 1 or better ([theming.md](../shared/theming.md#brandcolor--the-accent-ramps)).
+- The words on the button of `clean` are dark or white, whichever reads better on it.
+- A written color is used as it is, for links too, however pale. Write it as a hex color, since the button's words are picked from it.
+- An empty key counts as not written.
+- `field-report` has a paper, a text color and fonts of its own, and its button is an outline in the main color. `editorial` puts white words on its button.
+- `newsletterTheme({ brand, newsletterConfig })` in `lib/newsletter-theme.js` works all of this out. It is the one home of the colors and of omega's defaults, and both picture makers and the templates read it.
+- Receipts, account mail, campaign mail and the report mail have a look of their own, which `brand.color` does not change.
 
 ## Asset hosting (production cron flow)
 
@@ -393,17 +430,17 @@ Templates add their own fields on top (e.g. classic adds `intro` + `sections`; f
 
 **No AI-authored CTAs in generated content.** The schema intentionally does NOT include section-level CTAs / outbound links. The AI cannot author URLs reliably — it has no browse access to your site and no real source URLs to reference, so any URL it produces is invented. Newsletters are self-contained reads; outbound links come from sponsorship blocks rendered by the template shell (driven by `marketing.newsletter.content.sponsorships[]`), not from generated section bodies. The **one exception** is the linked-article CTA: when `article.enabled` is on, `section.cta = { label, url }` is injected onto the lead section by code *after* the article is published (a real, verified URL) — never authored by the AI. Both `sectionCard` (MJML) and the markdown renderer render `section.cta` when present.
 
-**Newsletter report email: sent after every generated send.** Once `sendCampaign()` has answered, the cron calls the generator's `sendReport()` with the send's newsletter result, which mails an internal report via `sender: 'internal'` (resolves to `alerts@{brandDomain}`) with:
-- The post's status (published with its id, or the failure reason; the subject line adapts)
-- A prominent "Preview Newsletter" button (GitHub Pages viewer)
-- Subject, preheader, tags
-- Direct links to the rendered HTML, per-section markdown, and summary
-- Linked articles (published ones only — unpublished articles are never referenced)
-- All sources used (linked when they have real URLs, feed hostname in parentheses)
-- The full GitHub folder
-
-This means the newsletter is never "stuck" — even with Beehiiv disabled or failing, you get an actionable email pointing to ready-to-paste assets. The report is best-effort; failure to send is logged but does not block the Firestore campaign-doc write.
-
+- **The newsletter's report is mailed after every generated send.** Once `sendCampaign()` has answered, the cron calls the generator's `sendReport()` with the send's newsletter result, which mails an internal report via `sender: 'internal'` (resolves to `alerts@{brandDomain}`). It holds:
+  - The post's status (published with its id, or the failure reason; the subject line adapts)
+  - A prominent "Preview Newsletter" button (GitHub Pages viewer)
+  - Subject, preheader, tags
+  - Direct links to the rendered HTML, per-section markdown, and summary
+  - Linked articles (published ones only, never an unpublished one)
+  - All sources used (linked when they have real URLs, feed hostname in parentheses)
+  - The full GitHub folder
+- So an issue is never stuck: with no Beehiiv key, or with Beehiiv failing, you get an email pointing to ready-to-paste assets.
+- A brand that [turned its newsletter off](#the-built-in-recurring-campaigns) gets no report, since no issue is written.
+- The report is best-effort: a failure to send it is logged and does not block the Firestore campaign-doc write.
 - **The upload needs `GH_TOKEN`** (org-scoped, write access to `newsletter-assets`). Without it, or when GitHub refuses, the generator logs `asset upload failed` and goes on: the newsletter still sends, its folder, HTML, markdown and recap addresses are `null`, and nothing is at its picture addresses.
 - A testing run asks for no token.
 
@@ -417,6 +454,7 @@ This means the newsletter is never "stuck" — even with Beehiiv disabled or fai
 | Module | Purpose |
 |---|---|
 | `lib/structure.js` | Generic AI dispatcher — merges template schema with BASE_SCHEMA, calls template.buildPrompt, normalizes |
+| `lib/newsletter-theme.js` | [The newsletter's colors](#the-newsletters-colors): `newsletterTheme()`, and omega's defaults |
 | `lib/svg-illustrator.js` | Per-section SVG → PNG (rasterized via `@resvg/resvg-js`) |
 | `lib/mjml-template.js` | Template dispatcher → MJML → email-safe HTML, UTM-tagged |
 | `lib/templates/index.js` | Template registry (`clean`, `editorial`, `field-report`) |
@@ -429,6 +467,8 @@ This means the newsletter is never "stuck" — even with Beehiiv disabled or fai
 | `test/fixtures/email/{name}.json` | Hand-crafted structure per template (loaded by iteration test in fixture mode) |
 
 ## Marketing Config
+
+The three `enabled` values below are the ones a running backend has when the brand writes none, from its own default file. `newsletter` and `prune` run there only with `enabled: true` ([Contact Pruning](#contact-pruning)).
 
 ```javascript
 marketing: {
@@ -445,11 +485,11 @@ marketing: {
         enabled: false,
         author: 'alex-raeburn',             // author slug for the linked article
       },
-      theme: { primaryColor, secondaryColor, accentColor, font },
+      theme: { primaryColor, secondaryColor, accentColor, font },  // each key optional: The newsletter's colors, above
       sponsorships: [ ... ],
     },
   },
-  prune: { enabled: false },              // ON by default (#478) — false is the ONLY shape that stops it (see Contact Pruning)
+  prune: { enabled: false },
 }
 ```
 
@@ -465,6 +505,7 @@ marketing: {
 | UTM tagging | `src/omega/libraries/email/utm.js` |
 | Newsletter generator | `src/omega/libraries/email/generators/newsletter.js` |
 | Newsletter copy (AI) | `src/omega/libraries/email/generators/lib/structure.js` |
+| Newsletter colors | `src/omega/libraries/email/generators/lib/newsletter-theme.js` |
 | Newsletter SVG (AI) | `src/omega/libraries/email/generators/lib/svg-illustrator.js` |
 | Newsletter MJML → HTML | `src/omega/libraries/email/generators/lib/mjml-template.js` |
 | Newsletter asset host (GitHub upload: PNGs + newsletter.html + newsletter.md + summary.md) | `src/omega/libraries/email/generators/lib/image-host.js` |

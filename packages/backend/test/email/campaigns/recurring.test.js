@@ -38,14 +38,17 @@ async function readAll(firestore) {
   return docs;
 }
 
-/** One cron run on the case's own instance, its campaigns switch `enabled` and its newsletter switch `newsletter`. */
-async function runCron({ enabled = true, newsletter = true } = {}) {
+/**
+ * One cron run on the case's own instance, its campaigns switch `enabled` and its newsletter section
+ * on with `newsletter` laid over it, where an undefined key is one the brand never wrote.
+ */
+async function runCron({ enabled = true, newsletter = {} } = {}) {
   const { ctx, config } = await emulator();
   const omega = stagedOmegaWith(config, (staged) => {
     staged.marketing = {
       ...staged.marketing,
       campaigns: { ...staged.marketing?.campaigns, enabled },
-      newsletter: { ...staged.marketing?.newsletter, enabled: newsletter },
+      newsletter: { ...staged.marketing?.newsletter, enabled: true, ...newsletter },
     };
   });
 
@@ -162,7 +165,7 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     const historyBefore = (await history()).size;
 
     await firestore.set('marketing-campaigns/_recurring-newsletter', { sendAt: now - 3600, status: 'pending' }, { merge: true });
-    await runCron({ newsletter: false });
+    await runCron({ newsletter: { enabled: false } });
 
     const doc = await firestore.get('marketing-campaigns/_recurring-newsletter');
     assert.ok(doc, 'the brand\'s newsletter doc is kept');
@@ -183,7 +186,7 @@ describe('The frequent cron ensures the recurring campaigns', () => {
       sendAt: now - 3600,
       settings: { name: '[TEST] One-off newsletter' },
     });
-    await runCron({ newsletter: false });
+    await runCron({ newsletter: { enabled: false } });
 
     const doc = await firestore.get('marketing-campaigns/_test-oneoff-newsletter-off');
     assert.equal(doc.status, 'failed');
@@ -191,21 +194,47 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.equal(doc.generatorAttempts, undefined, 'the generator never ran');
   }));
 
-  test('a-brand-with-the-newsletter-off-gets-the-four-sales-and-no-newsletter', step(async () => {
+  for (const [how, newsletter] of [
+    ['the-newsletter-off', { enabled: false }],
+    ['beehiiv-off', { providers: { beehiiv: false } }],
+  ]) {
+    test(`a-brand-with-${how}-gets-the-four-sales-and-no-newsletter`, step(async () => {
+      const { firestore } = await emulator();
+
+      for (const id of IDS) {
+        await firestore.delete(`marketing-campaigns/${id}`);
+      }
+
+      await runCron({ newsletter });
+      const docs = await readAll(firestore);
+
+      for (const id of IDS.filter((id) => id !== '_recurring-newsletter')) {
+        assert.ok(docs[id], `${id} is created`);
+      }
+
+      assert.equal(docs['_recurring-newsletter'], null, 'no newsletter campaign is created');
+    }));
+  }
+
+  for (const [how, providers] of [['no-providers', undefined], ['an-empty-providers', {}]]) {
+    test(`a-brand-with-${how}-keeps-its-newsletter`, step(async () => {
+      const { firestore } = await emulator();
+
+      await firestore.delete('marketing-campaigns/_recurring-newsletter');
+      await runCron({ newsletter: { providers } });
+
+      assert.ok(await firestore.get('marketing-campaigns/_recurring-newsletter'), 'the default provider keeps it on');
+    }));
+  }
+
+  test('an-existing-newsletter-campaign-is-left-alone-with-beehiiv-off', step(async () => {
     const { firestore } = await emulator();
+    const before = { ...(await firestore.get('marketing-campaigns/_recurring-newsletter')), generator: 'the-brand-edited-this' };
 
-    for (const id of IDS) {
-      await firestore.delete(`marketing-campaigns/${id}`);
-    }
+    await firestore.set('marketing-campaigns/_recurring-newsletter', before);
+    await runCron({ newsletter: { providers: { beehiiv: false } } });
 
-    await runCron({ newsletter: false });
-    const docs = await readAll(firestore);
-
-    for (const id of IDS.filter((id) => id !== '_recurring-newsletter')) {
-      assert.ok(docs[id], `${id} is created`);
-    }
-
-    assert.equal(docs['_recurring-newsletter'], null, 'no newsletter campaign is created');
+    assert.deepEqual(await firestore.get('marketing-campaigns/_recurring-newsletter'), before);
   }));
 });
 

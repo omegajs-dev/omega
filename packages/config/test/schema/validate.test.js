@@ -11,6 +11,7 @@ const {
   validateConfig,
   runSchema,
   formatErrors,
+  assertValidConfig,
   schemaDefaults,
   TARGETS,
   AMO_CATEGORIES,
@@ -28,8 +29,8 @@ const UNDECLARED = 'is not a key the schema declares. Remove it, or if it is a l
 
 // ─── a declared list: the strict check walks each item ───
 
-// A brand root carrying `source` as its config/omega.json5, loaded the real way
-function loadStaged(source) {
+// A brand root carrying `source` as its config/omega.json5, loaded the real way, as `target` when named
+function loadStaged(source, target) {
   const fs = require('node:fs');
   const path = require('node:path');
   const { loadConfig } = require('../../src/load.js');
@@ -37,7 +38,20 @@ function loadStaged(source) {
   const root = mkTmp('omega-config-brand-');
   fs.mkdirSync(path.join(root, 'config'));
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), source);
-  return loadConfig(root);
+  return loadConfig(root, target);
+}
+
+// The valid config with `value` at one dotted path
+const under = (key, value) => ({ ...VALID, ...key.split('.').reduceRight((inner, name) => ({ [name]: inner }), value) });
+
+// ─── the unsubscribe groups of every email live under marketing ───
+
+const GROUPS_PATH = 'marketing.campaigns.providers.sendgrid.groups';
+
+/** Assert one finding: it names the path as the brand wrote it, and the switch that turns marketing email off. */
+function assertGroupsRefusal(error, path, value) {
+  assert.ok(error.startsWith(`config.${path} is ${value}`), `the path and its value: ${error}`);
+  assert.ok(error.includes('marketing.campaigns.enabled: false'), `the right switch: ${error}`);
 }
 
 describe('validate', () => {
@@ -204,7 +218,6 @@ describe('validate', () => {
   });
 
   test('a section with an on/off switch takes `false` and no other bare value, and one with no switch refuses it', () => {
-    const under = (key, value) => ({ ...VALID, ...key.split('.').reduceRight((inner, name) => ({ [name]: inner }), value) });
     const errorsOf = (key, value) => validateConfig(under(key, value), { target: 'web' }).errors;
 
     for (const key of ['account', 'seo', 'blog', 'devlog', 'directory', 'reviews', 'edge.providers.cloudflare', 'imagemin']) {
@@ -270,6 +283,51 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.monitoring.providers.sentry.sampleRate') && e.includes('above the maximum')));
     assert.ok(errors.some((e) => e.includes('config.marketing.campaigns.enabled has wrong type')));
     assert.ok(errors.some((e) => e.includes('config.marketing.campaigns.providers.sendgrid.listId has wrong type')));
+  });
+
+  test('false or null over the unsubscribe groups is one error naming the path and the right switch', () => {
+    const steps = GROUPS_PATH.split('.').map((_, index, names) => names.slice(0, index + 1).join('.'));
+    // `marketing: false` is a wrong type besides, a case of its own below
+    const written = [...steps.slice(1).map((path) => [path, false]), ...steps.map((path) => [path, null])];
+
+    for (const [path, value] of written) {
+      const { errors } = validateConfig(under(path, value));
+
+      assert.strictEqual(errors.length, 1, `${path}: ${value} is one finding, got ${JSON.stringify(errors)}`);
+      assertGroupsRefusal(errors[0], path, value);
+    }
+  });
+
+  test('marketing: false keeps its wrong-type error and names the right switch beside it', () => {
+    const { errors } = validateConfig(under('marketing', false));
+
+    assert.strictEqual(errors.length, 2, JSON.stringify(errors));
+    assert.ok(errors.some((e) => e.startsWith('config.marketing has wrong type: got boolean')), JSON.stringify(errors));
+    assertGroupsRefusal(errors.find((e) => !e.includes('wrong type')), 'marketing', false);
+  });
+
+  test('marketing turned off at its switch passes, with the groups or without, and so does every other part of it off', () => {
+    const passing = [
+      { marketing: { campaigns: { enabled: false } } },
+      { marketing: { campaigns: { enabled: false, providers: { sendgrid: { groups: { orders: 16223 } } } } } },
+      {},
+      { marketing: { newsletter: false } },
+      { marketing: { prune: false } },
+      { marketing: { newsletter: { providers: { beehiiv: false } } } },
+    ];
+
+    for (const config of passing) assert.deepStrictEqual(validateConfig({ ...VALID, ...config }).errors, [], JSON.stringify(config));
+  });
+
+  test('a target\'s own line over the shared groups fails that target\'s load', () => {
+    const { errors } = loadStaged(`{
+      brand: { id: 'sandbox-brand', name: 'Sandbox Brand' },
+      marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 16223 } } } } },
+      targets: { backend: { type: 'backend', marketing: { campaigns: { providers: { sendgrid: false } } } } },
+    }`, 'backend');
+
+    assert.strictEqual(errors.length, 1, JSON.stringify(errors));
+    assertGroupsRefusal(errors[0], 'marketing.campaigns.providers.sendgrid', false);
   });
 
   test('devlog + seo are schema-known optional objects (manager-read sections)', () => {
@@ -771,6 +829,21 @@ describe('validate', () => {
   test('formatErrors renders a numbered block; empty list renders empty', () => {
     assert.strictEqual(formatErrors([]), '');
     assert.strictEqual(formatErrors(['a', 'b']), '  1. a\n  2. b');
+  });
+
+  test('assertValidConfig throws one text that names the file and each path; an empty list passes', () => {
+    const { errors } = validateConfig({ ...VALID, bogus: 1, brand: { ...VALID.brand, nope: true } });
+
+    assert.throws(() => assertValidConfig(errors), ({ message }) => {
+      const [head, ...lines] = message.split('\n');
+      assert.strictEqual(head, 'config/omega.json5 is invalid:');
+      assert.strictEqual(lines.length, 2, message);
+      for (const path of ['config.bogus', 'config.brand.nope']) {
+        assert.ok(lines.some((line) => /^ {2}[12]\. /.test(line) && line.includes(path)), `${path} has a line of its own: ${message}`);
+      }
+      return true;
+    });
+    assert.doesNotThrow(() => assertValidConfig([]));
   });
 
   // brand.color is documented (packages/web/README.md) and consumed by

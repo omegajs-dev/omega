@@ -7,7 +7,8 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { holds, onUnlessOff, marketingOn, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../../src/env-when.js');
+const { holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../../src/env-when.js');
+const { missingEnvKeys } = require('../../src/index.js');
 
 const DESKTOP = { targets: { desktop: { type: 'desktop' } } };
 
@@ -106,6 +107,41 @@ describe('env-when', () => {
     assert.strictEqual(rule({ marketing: { newsletter: false } }), false, 'marketing.newsletter: false reads off');
     assert.strictEqual(rule({ marketing: false }), false, 'marketing: false reads off');
     assert.strictEqual(rule({ marketing: { campaigns: { enabled: false } } }), true, 'another key off leaves this one on');
+  });
+
+  // Each email role's section as a brand may write it, and the line that turns the role off, none while it is on
+  const roleShapes = (role, id) => [
+    [{ providers: { [id]: {} } }, null],
+    [{ enabled: true, providers: { [id]: { ownId: 'one-of-the-brand' } } }, null],
+    [false, `marketing.${role}: false`],
+    [{ enabled: false, providers: { [id]: {} } }, `marketing.${role}.enabled: false`],
+    [{ providers: false }, `marketing.${role}.providers: false`],
+    [{ providers: null }, `marketing.${role}.providers: null`],
+    [{ providers: { [id]: false } }, `marketing.${role}.providers.${id}: false`],
+    [{ providers: { [id]: null } }, `marketing.${role}.providers.${id}: null`],
+    [{ providers: { another: {} } }, `marketing.${role}.providers does not pick ${id}`],
+  ];
+
+  for (const [role, id] of [['newsletter', 'beehiiv'], ['campaigns', 'sendgrid']]) {
+    test(`emailRoleOn('${role}'): on while its switch is on and ${id} is picked, and offLine says which line turns it off`, () => {
+      const rule = emailRoleOn(role);
+
+      for (const [section, line] of roleShapes(role, id)) {
+        const config = { marketing: { [role]: section } };
+
+        assert.strictEqual(rule(config), line === null, JSON.stringify(section));
+        if (line) assert.strictEqual(rule.offLine(config), line);
+      }
+    });
+  }
+
+  test('omega manage asks for the Beehiiv key exactly while the newsletter is on', () => {
+    for (const [section, line] of roleShapes('newsletter', 'beehiiv')) {
+      const config = { cloud: { config: { projectId: 'acme-live' } }, targets: { backend: { type: 'backend' } }, marketing: { newsletter: section } };
+      const asked = missingEnvKeys(config, {}, { verb: 'manage' }).some(({ key, service }) => key === 'BEEHIIV_API_KEY' && service === 'newsletter');
+
+      assert.strictEqual(asked, line === null, JSON.stringify(section));
+    }
   });
 
   test('chosen(path, name): holds only when the path names that provider', () => {

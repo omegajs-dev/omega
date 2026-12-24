@@ -1,7 +1,7 @@
 /**
  * email-providers.js: one row per email-marketing provider, the one home of
  * its facts. The backend and the manager's services reach a provider through
- * the role it serves, and the env schema's role rules read the row's id.
+ * the role it serves, and `emailRoleOn` (env-when.js) reads the row's id.
  *
  * role: `campaigns` or `newsletter`, the word results, settings and config keep.
  * envKey: the key that turns the role on.

@@ -36,7 +36,7 @@ body:has(#studio:not([hidden])) {
 .studio-brand {
   font-weight: 700;
   font-size: 1.1rem;
-  color: var(--bs-primary, #0d6efd);
+  color: var(--omega-accent);
   padding-bottom: 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -68,7 +68,7 @@ body:has(#studio:not([hidden])) {
 
   &.active {
     color: var(--omega-accent-ink);
-    background: var(--bs-primary, #0d6efd);
+    background: var(--omega-accent-fill);
   }
 }
 
@@ -115,7 +115,7 @@ body:has(#studio:not([hidden])) {
 
   input[type="range"] {
     padding: 0;
-    accent-color: var(--bs-primary, #0d6efd);
+    accent-color: var(--omega-accent);
   }
 }
 
@@ -134,7 +134,7 @@ body:has(#studio:not([hidden])) {
   transition: all 0.15s ease;
 
   &:hover { color: #f5f5f5; background: rgba(255, 255, 255, 0.1); }
-  &.active { background: var(--bs-primary, #0d6efd); color: var(--omega-accent-ink); border-color: var(--bs-primary, #0d6efd); }
+  &.active { background: var(--omega-accent-fill); color: var(--omega-accent-ink); border-color: var(--omega-accent-fill); }
 }
 
 .studio-play-btn {

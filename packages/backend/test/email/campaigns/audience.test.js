@@ -36,10 +36,10 @@ function campaign(extra) {
   };
 }
 
-/** Send once; answer the throw, or the per-role result. */
-async function attempt(api, settings, config = brandConfig()) {
+/** Send once, on a run whose sends go out unless `env` says another; answer the throw, or the per-role result. */
+async function attempt(api, settings, { config = brandConfig(), env } = {}) {
   return withProviderApi(api, async () => {
-    const { ctx } = campaignCtx({ config });
+    const { ctx } = campaignCtx({ config, env });
 
     try {
       return { result: await ctx.email.sendCampaign(settings) };
@@ -78,7 +78,7 @@ describe('A campaign audience that resolves to nothing fails before anything is 
     delete config.marketing.campaigns.providers.sendgrid.listId;
 
     const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS });
-    const outcome = await attempt(api, campaign({ providers: ['campaigns'] }), config);
+    const outcome = await attempt(api, campaign({ providers: ['campaigns'] }), { config });
 
     assert.deepStrictEqual(api.singleSends().map((call) => call.body.send_to), [], 'a send with no audience at all never reaches SendGrid');
     failures(outcome, ['campaigns']).forEach((failure) => assert.strictEqual(failure.code, 400, `no audience is a permanent fault, got ${JSON.stringify(failure)}`));
@@ -189,5 +189,67 @@ describe('A campaign audience that resolves to nothing fails before anything is 
 
     assert.deepStrictEqual(api.beehiivPosts().map((call) => call.body.recipients), [], 'no post goes out to a raw, unresolved key');
     expectFailureNames(outcome, ['newsletter'], 'engagement_inactive_5m');
+  });
+});
+
+describe('Who a campaign reaches on a testing run', () => {
+  const FREE = '"subscription_status" = \'active\'';
+  const TEST_ADMIN = '"email" = \'test.admin@acme.test\'';
+  const segments = { ...SENDGRID_SEGMENTS, test_admin: { id: 'sg_test_admin', query: `SELECT c.contact_id, c.updated_at FROM contact_data as c WHERE ${TEST_ADMIN}` } };
+
+  const ASKED = {
+    segment: { segments: ['subscription_free'] },
+    list: { lists: ['lst_other'] },
+    everyone: { all: true },
+  };
+
+  /** Send one campaign to `asked` through SendGrid, and answer its name and who it goes to, each segment by its query. */
+  async function reached(asked, env) {
+    const api = fakeProviderApi({ sendgridSegments: segments });
+    const outcome = await attempt(api, campaign({ name: 'Summer Sale', providers: ['campaigns'], ...asked }), { env });
+
+    assert.strictEqual(api.singleSends().length, 1, `one campaign is created, the send answered ${JSON.stringify(outcome)}`);
+    const { name, send_to: sendTo } = api.singleSends()[0].body;
+    const queries = Object.fromEntries(api.tempSegments().map(({ response, body }) => [response.id, body.query_dsl]));
+
+    return {
+      name,
+      audiences: [
+        ...(sendTo.segment_ids || []).map((id) => queries[id]),
+        ...(sendTo.list_ids || []),
+        ...(sendTo.all ? ['everyone'] : []),
+      ],
+    };
+  }
+
+  for (const [lane, env] of [['a plain', { TEST_EXTENDED_MODE: undefined }], ['an extended', { TEST_EXTENDED_MODE: '1' }]]) {
+    test(`${lane} testing run sends to the test address alone, whatever audience was asked for`, async () => {
+      for (const asked of Object.values(ASKED)) {
+        const { name, audiences } = await reached(asked, env);
+
+        assert.strictEqual(audiences.length, 1, `one audience for ${JSON.stringify(asked)}, got ${JSON.stringify(audiences)}`);
+        assert.ok(audiences[0].includes(TEST_ADMIN) && !audiences[0].includes(FREE), `the test address alone for ${JSON.stringify(asked)}, got ${audiences[0]}`);
+        assert.ok(name.startsWith('[TEST]'), `the campaign says it is a test, got ${name}`);
+      }
+    });
+  }
+
+  test('a run that is no testing one sends to the audience it was asked for', async () => {
+    const segment = (await reached(ASKED.segment)).audiences;
+
+    assert.strictEqual(segment.length, 1, JSON.stringify(segment));
+    assert.ok(segment[0].includes(FREE) && segment[0].includes('"brand_id" = \'acme\''), `the segment, scoped to the brand, got ${segment[0]}`);
+    assert.deepStrictEqual((await reached(ASKED.list)).audiences, ['lst_other']);
+    assert.deepStrictEqual((await reached(ASKED.everyone)).audiences, ['everyone']);
+  });
+
+  test('a newsletter on a testing run is a draft for its own segments', async () => {
+    const api = fakeProviderApi({ sendgridSegments: segments, beehiivSegments: BEEHIIV_SEGMENTS });
+
+    await attempt(api, campaign({ providers: ['newsletter'], ...ASKED.segment }), { env: { TEST_EXTENDED_MODE: '1' } });
+    const posts = api.beehiivPosts().map(({ body }) => body);
+
+    assert.deepStrictEqual(posts.map(({ status }) => status), ['draft']);
+    assert.ok(JSON.stringify(posts[0].recipients).includes(BEEHIIV_SEGMENTS.subscription_free), `the segment it was asked for, got ${JSON.stringify(posts[0].recipients)}`);
   });
 });

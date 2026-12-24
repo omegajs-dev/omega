@@ -140,7 +140,7 @@ function shell(envelope, slots, config) {
     <mj-attributes>
       <mj-all font-family="${theme.font}" />
       <mj-text font-size="16px" line-height="1.6" color="${theme.secondaryColor}" />
-      <mj-button background-color="${theme.primaryColor}" color="#ffffff" border-radius="6px" font-weight="600" inner-padding="14px 24px" padding="0" />
+      <mj-button background-color="${theme.fillColor}" color="${theme.fillInk}" border-radius="6px" font-weight="600" inner-padding="14px 24px" padding="0" />
       <mj-section padding="0" />
       ${cfg.extraAttributes || ''}
     </mj-attributes>

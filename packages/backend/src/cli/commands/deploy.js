@@ -14,7 +14,7 @@ const { isCI } = require('@omega.js/devkit/ci');
 const path = require('path');
 const { loadJSON } = require('./setup-tests/helpers');
 const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-type');
-const { loadConfig, loadEnv, targetNameFromDir, FUNCTIONS_REGION } = require('@omega.js/config');
+const { loadConfig, loadEnv, assertValidConfig, targetNameFromDir, FUNCTIONS_REGION } = require('@omega.js/config');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { dispatchTarget } = require('@omega.js/devkit/deploy');
 const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
@@ -47,16 +47,19 @@ class DeployCommand extends BaseCommand {
     // a deploy IS a production run, so the gate below, the dispatch address and
     // the license verdict all read the same layers, once, instead of each
     // asking again.
-    const { config } = loadConfig(self.firebaseProjectPath, 'backend', { environment: 'production', env: this.env });
+    const { config, errors } = loadConfig(self.firebaseProjectPath, 'backend', { environment: 'production', env: this.env });
 
     // Several brands run on a SHARED cloud project, and a deploy would publish
     // THIS brand's functions and rules over all of them (docs/manager/cloud.md).
-    // So the verb skips with exit 0, ahead of the scaffold and the precheck:
-    // nothing is written, pushed or dispatched.
+    // So the verb skips with exit 0, whatever else the config says: nothing is
+    // checked, written, pushed or dispatched.
     if (config.cloud?.shared === true) {
       this.log(chalk.gray('  Skipping the backend deploy: cloud.shared is true (config/omega.json5 → cloud), and a shared project is never deployed from a brand'));
       return;
     }
+
+    // Any finding stops the lane here: a deployed backend only logs it.
+    assertValidConfig(errors);
 
     // On every lane, `--direct` included: the scaffold also composes the
     // workflow a dispatch names.

@@ -16,6 +16,7 @@ const WebSocket = require('ws');
 
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { fieldsFor, segmentsFor } = require('../../../src/lib/backend-marketing.js');
+const { loadBrand } = require('../../../src/lib/brand.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const service = require('../../../src/services/newsletter/index.js');
 const { emailProviderForRole } = require('@omega.js/config');
@@ -26,6 +27,8 @@ applyEnv({ BEEHIIV_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
 const DOMAIN = 'fixture-brand.test';
 const BRAND_NAME = 'Fixture Brand';
 const PUB_ID = 'pub_fixture123';
+// Why the service skips on a config that names another provider, or none
+const NOT_PICKED = 'marketing.newsletter.providers does not pick beehiiv';
 const WEBHOOK_KEY = 'fixture-webhook-key';
 const WEBHOOK_URL = `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`;
 const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA: do not edit manually)';
@@ -168,13 +171,43 @@ describe('newsletter', () => {
   test('newsletter: a different newsletter provider skips the service', async () => {
     const result = await runService(brandConfig({ newsletter: { providers: { other: {} } } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /marketing\.newsletter\.providers\.other/);
+    assert.strictEqual(result.reason, NOT_PICKED);
   });
+
+  test('newsletter: beehiiv turned off skips the service, which asks for no key and names the line', async () => {
+    const tty = openTtyPrompt();
+    try {
+      // An ask would wait on keys never typed, so the run settling proves there was none
+      const result = await runService(brandConfig({ newsletter: { providers: { beehiiv: false } } }));
+
+      assert.strictEqual(result.status, 'skipped');
+      assert.strictEqual(result.reason, 'marketing.newsletter.providers.beehiiv: false');
+    } finally {
+      tty.close();
+    }
+  });
+
+  // The provider a brand leaves out is the one the defaults name, which only a load lays under it
+  for (const written of ['{ enabled: true }', '{ enabled: true, providers: {} }']) {
+    test(`newsletter: a brand that writes ${written} keeps its newsletter`, async () => {
+      const brandRoot = makeBrandRoot(`{
+        brand: { id: 'fixture-brand', name: '${BRAND_NAME}', url: 'https://${DOMAIN}' },
+        marketing: { newsletter: ${written} },
+        targets: { web: { type: 'web' } },
+      }`);
+      const api = fakeBeehiiv({ ...convergedResponses(), listPublications: [{ id: PUB_ID, name: BRAND_NAME }] });
+
+      const result = await runService(loadBrand(brandRoot).config, { beehiiv: api, brandRoot });
+
+      assert.strictEqual(result.status, 'success', result.error || result.reason);
+      assert.strictEqual(result.state.publicationId, PUB_ID);
+    });
+  }
 
   test('newsletter: an empty providers block means none chosen — the service skips', async () => {
     const result = await runService(brandConfig({ newsletter: { providers: {} } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /no marketing\.newsletter\.providers entry/);
+    assert.strictEqual(result.reason, NOT_PICKED);
   });
 
   test('newsletter: the service answers to the provider row of the newsletter role', async () => {
@@ -188,7 +221,7 @@ describe('newsletter', () => {
     // The campaigns role's provider chosen under newsletter is not this service's
     const misrouted = await runService(brandConfig({ newsletter: { providers: { [otherRole.id]: {} } } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(misrouted.status, 'skipped');
-    assert.ok(misrouted.reason.includes(`marketing.newsletter.providers.${otherRole.id}`));
+    assert.strictEqual(misrouted.reason, NOT_PICKED);
   });
 
   test('newsletter: skips without brand.url', async () => {

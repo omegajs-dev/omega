@@ -16,7 +16,7 @@ const prepare = require('../prepare.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { providerModule } = require('../providers/index.js');
 const { EMAIL_PROVIDERS, emailProviderForRole } = require('@omega.js/config/email-providers');
-const { marketingOn } = require('@omega.js/config/env-when');
+const { emailRoleOn } = require('@omega.js/config/env-when');
 const { mapStrings } = require('@omega.js/config/map-strings');
 const { envReader, instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
@@ -38,17 +38,37 @@ function Marketing(ctx) {
 }
 
 /**
- * A role is on unless its config switch is off, and only when the env key on
- * its provider's row is set.
+ * Why a role is off, in the words of a log: the config line that turned it off
+ * (config's emailRoleOn), else the missing env key on its provider's row.
  *
  * @param {object} config - omega.config
  * @param {string} role - The role word (`campaigns`, `newsletter`)
  * @param {object} [options]
  * @param {object} [options.env] - The env object the key is read from (default `process.env`)
+ * @returns {string|null} Null while the role is on
+ */
+function roleOff(config, role, { env } = {}) {
+  const configOn = emailRoleOn(role);
+
+  if (!configOn(config)) {
+    return configOn.offLine(config);
+  }
+
+  const { envKey } = emailProviderForRole(role);
+
+  return envReader({ env }).has(envKey) ? null : `no ${envKey}`;
+}
+
+/**
+ * Whether a role is on: nothing in roleOff() turns it off.
+ *
+ * @param {object} config - omega.config
+ * @param {string} role - The role word (`campaigns`, `newsletter`)
+ * @param {object} [options] - roleOff()'s
  * @returns {boolean}
  */
-function roleOn(config, role, { env } = {}) {
-  return marketingOn(role)(config) && envReader({ env }).has(emailProviderForRole(role).envKey);
+function roleOn(config, role, options) {
+  return roleOff(config, role, options) === null;
 }
 
 /**
@@ -139,6 +159,7 @@ Marketing.isMarketingRevoked = isMarketingRevoked;
 Marketing.findUserByEmail = findUserByEmail;
 Marketing.readUserByEmail = readUserByEmail;
 Marketing.providerFailure = providerFailure;
+Marketing.roleOff = roleOff;
 Marketing.roleOn = roleOn;
 Marketing.roleProvider = roleProvider;
 
@@ -433,10 +454,13 @@ Marketing.prototype.sendCampaign = async function (settings) {
   const sendAt = settings.sendAt && (dueAt === null ? 'now' : new Date(dueAt * 1000).toISOString());
   let resolved = { ...resolveTemplateVars(settings, templateContext), sendAt };
 
-  if (settings.test) {
-    ctx.log('Marketing.sendCampaign(): TEST MODE — targeting test_admin segment only');
+  // No testing run mails a real subscriber: a send through the campaigns role is
+  // always a test one, extended mode included (a newsletter post is a draft there)
+  if (settings.test || (ctx.isTesting() && roles.includes('campaigns'))) {
+    ctx.log('Marketing.sendCampaign(): TEST MODE, targeting test_admin segment only');
     resolved = {
       ...resolved,
+      test: true,
       name: `[TEST] ${resolved.name}`,
       segments: ['test_admin'],
       excludeSegments: [],

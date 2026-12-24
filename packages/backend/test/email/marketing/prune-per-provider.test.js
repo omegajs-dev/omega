@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv, ownEnv } = require('@omega.js/backend/test');
 const Context = require('../../../dist/omega/context.js');
 const { bootOmega } = require('../../lib/_boot-omega.js');
-const { onPruneDay, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { onPruneDay, fakeProviderApi, PROVIDER_KEYS, withProviderApi, SENDING, campaignCtx } = require('../../lib/_campaign-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { failLookups } = require('../../lib/_firestore-faults.js');
@@ -25,6 +25,7 @@ const { failLookups } = require('../../lib/_firestore-faults.js');
 applyEnv(PROVIDER_KEYS);
 
 const {
+  stageReengage,
   stagePrune,
   stageNewsletterPrune,
   isNewsletterInactive,
@@ -59,13 +60,14 @@ async function ownRun({ users = [], failing = [] } = {}) {
 }
 
 /**
- * The real ctx a prune runs on, its instance over `admin` with this marketing block.
- * `written(level)` is the lines of that level.
+ * The real ctx a prune runs on, its instance over `admin` with this marketing block, a testing
+ * run unless `env` names another. `written(level)` is the lines of that level, and `logs` the
+ * ones a normal run prints.
  */
-function pruneCtx(admin, marketing = NEWSLETTER_ENABLED) {
-  const { ctx, calls } = ownContext(ownOmega({ admin, config: { brand: BRAND, marketing } }));
+function pruneCtx(admin, marketing = NEWSLETTER_ENABLED, env = {}) {
+  const { ctx, calls, logs } = ownContext(ownOmega({ admin, config: { brand: BRAND, marketing }, env }));
 
-  return { ctx, written: (level) => calls.filter((call) => call.level === level).map(({ line }) => line) };
+  return { ctx, logs, written: (level) => calls.filter((call) => call.level === level).map(({ line }) => line) };
 }
 
 /** The whole cron entry on `ctx`, whose send (two clouds) keeps every campaign the re-engage stage hands it. */
@@ -176,7 +178,7 @@ function subscription({ email, received = NEWSLETTER_RECEIVED_FLOOR, openRate = 
   };
 }
 
-const NEWSLETTER_ENABLED = { campaigns: { enabled: true }, newsletter: { enabled: true } };
+const NEWSLETTER_ENABLED = { campaigns: { enabled: true, providers: { sendgrid: {} } }, newsletter: { enabled: true, providers: { beehiiv: {} } } };
 
 // Both providers live, and the prune switched on explicitly: the same shape every
 // loaded config has (`marketing.prune.enabled`, the schema's default true).
@@ -576,6 +578,38 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     assert.strictEqual(listed, false, 'A disabled newsletter never reaches the provider');
   });
 
+  test('with beehiiv off stage 3 lists nobody and names the line, and stage 2 still deletes', async () => {
+    const { admin } = await ownRun();
+    const { ctx, logs } = pruneCtx(admin, { ...NEWSLETTER_ENABLED, newsletter: { providers: { beehiiv: false } } });
+    const deleted = [];
+    let listed = false;
+
+    await withProviders({
+      sendgrid: sendgridSeam([contact('cold@gmail.com', 'sg_1')], deleted),
+      beehiiv: { listSubscriptions: async () => { listed = true; return { success: true, subscriptions: [] }; } },
+    }, async () => {
+      await stageNewsletterPrune(ctx.omega, ctx);
+      await stagePrune(ctx.omega, ctx);
+    });
+
+    assert.strictEqual(listed, false, 'Beehiiv is never reached');
+    assert.ok(logs.includes('Marketing prune: the newsletter role is off (marketing.newsletter.providers.beehiiv: false), skipping'), logs.join(' | '));
+    assert.deepStrictEqual(deleted, ['sg_1'], 'the other provider prunes as it did');
+  });
+
+  test('a role the config has on and no key turns off is skipped by the name of its key', async () => {
+    for (const [stage, role, key] of [[stageReengage, 'campaigns', 'SENDGRID_API_KEY'], [stagePrune, 'campaigns', 'SENDGRID_API_KEY'], [stageNewsletterPrune, 'newsletter', 'BEEHIIV_API_KEY']]) {
+      const { ctx, logs } = pruneCtx((await ownRun()).admin, NEWSLETTER_ENABLED, { [key]: undefined });
+      const sent = [];
+      ctx.email.sendCampaign = async (campaign) => { sent.push(campaign); return { success: true }; };
+
+      await stage(ctx.omega, ctx);
+
+      assert.deepStrictEqual(sent, [], `${stage.name} sends nothing`);
+      assert.ok(logs.includes(`Marketing prune: the ${role} role is off (no ${key}), skipping`), `${stage.name}: ${logs.join(' | ')}`);
+    }
+  });
+
   // This process holds both keys, so a role read off it would be on for every brand
   test('each stage reads its provider\'s role off the instance\'s own env', async () => {
     const run = async (stage, env) => {
@@ -652,7 +686,7 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
   // loadConfig(), so with no defaults in it, still runs the monthly prune.
   test('entry: a marketing block with no prune key still runs every lane', async () => {
     const { admin, logged } = await ownRun();
-    const { ctx } = pruneCtx(admin);
+    const { ctx } = pruneCtx(admin, NEWSLETTER_ENABLED, SENDING);
     const deleted = [];
     const removals = [];
     const sent = [];
@@ -679,7 +713,7 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
   test('entry: prune.enabled = false books zero deletions', async () => {
     const { admin, logged } = await ownRun();
-    const { ctx, written } = pruneCtx(admin, PRUNE_DISABLED);
+    const { ctx, written } = pruneCtx(admin, PRUNE_DISABLED, SENDING);
     const deleted = [];
     const removals = [];
     const sent = [];
@@ -704,7 +738,7 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
   test('entry: prune.enabled = true runs every lane', async () => {
     const { admin, logged } = await ownRun();
-    const { ctx } = pruneCtx(admin, PRUNE_ENABLED);
+    const { ctx } = pruneCtx(admin, PRUNE_ENABLED, SENDING);
     const deleted = [];
     const removals = [];
     const sent = [];
@@ -732,13 +766,27 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
       ], `Both lanes log their run doc, got ${JSON.stringify(writes.map((write) => write.path))}`);
   });
 
+  // A test that runs the daily jobs on the 1st would mail and delete a brand's real contacts
+  for (const [lane, env] of [['a plain', { TEST_EXTENDED_MODE: undefined }], ['an extended', { TEST_EXTENDED_MODE: '1' }]]) {
+    test(`entry: ${lane} testing run asks neither provider for anything`, async () => {
+      const { admin, logged } = await ownRun();
+      const { ctx } = pruneCtx(admin, PRUNE_ENABLED, env);
+      const api = fakeProviderApi();
+
+      await onPruneDay(() => withProviderApi(api, () => cron({ ctx, omega: ctx.omega })));
+
+      assert.deepStrictEqual(api.calls.map(({ method, url }) => `${method} ${url}`), []);
+      assert.deepStrictEqual(await logged(), [], 'nothing ran, so nothing is logged');
+    });
+  }
+
   // ─── 11. The prune day and the run key are UTC ───
   test('entry: the UTC 1st runs every lane under the UTC month\'s key, though the machine\'s zone is still on the 31st', async (t) => {
     // The zone belongs to the whole process, so the case sets it and puts it back
     t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-01T03:00:00.000Z') });
     const { admin, logged } = await ownRun();
-    const run = await pruneOneColdContact(pruneCtx(admin, PRUNE_ENABLED).ctx);
+    const run = await pruneOneColdContact(pruneCtx(admin, PRUNE_ENABLED, SENDING).ctx);
 
     assert.deepStrictEqual(run.deleted, ['sg_1'], `February 1st in UTC is the prune day, got ${JSON.stringify(run.deleted)}`);
     assert.deepStrictEqual((await logged()).map((write) => write.path), [
@@ -752,7 +800,7 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-31T12:00:00.000Z') });
     const { admin, logged } = await ownRun();
-    const run = await pruneOneColdContact(pruneCtx(admin, PRUNE_ENABLED).ctx);
+    const run = await pruneOneColdContact(pruneCtx(admin, PRUNE_ENABLED, SENDING).ctx);
 
     assert.deepStrictEqual(run, { deleted: [], removals: [], sent: [] }, 'January 31st in UTC is no prune day, whatever day it is at UTC+14');
     assert.deepStrictEqual(await logged(), [], 'nothing ran, so nothing is logged');

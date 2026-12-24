@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # omega:guard: PreToolUse (Write|Edit) hook, the upstream-first boundary
 # Inside a CONSUMER BRAND an edit to a framework-owned file is refused:
-#   1. generated or vendored (node_modules, dist, a generated header, the
-#      OMEGA-managed database.rules.json): no escape hatch.
+#   1. generated or vendored (node_modules, dist, a generated header, omega's
+#      block in database.rules.json): no escape hatch.
 #   2. a shadow copy of a file the installed framework ships through its OVERRIDE
 #      LAYER. Two exits: the in-file `omega:consumer-override:` marker, or
 #      OMEGA_CONSUMER_OVERRIDE=1.
@@ -18,7 +18,7 @@ file_path=$(jq -r '.tool_input.file_path // ""' <<<"$input" 2>/dev/null || true)
 [ -n "$file_path" ] || exit 0
 # Only a Write carries content — which is the only thing a brand-new shadow
 # path can be judged on, since there is no file to read the marker out of yet.
-content=$(jq -r '.tool_input.content // ""' <<<"$input" 2>/dev/null || true)
+content=$(jq -r 'select(.tool_name == "Write") | .tool_input.content // ""' <<<"$input" 2>/dev/null || true)
 
 skills_lib="$(dirname "${BASH_SOURCE[0]}")/../lib/omega-skills.sh"
 [ -r "$skills_lib" ] || exit 0
@@ -79,14 +79,44 @@ EOF
     ;;
 esac
 
-if [ "$(basename "$file_path")" = "database.rules.json" ]; then
-  refuse <<EOF
-omega:guard: $rel carries omega's block of Realtime Database rules.
+# omega's part of database.rules.json is the block between the two markers of the
+# backend's omegaAllRulesRegex. An edit is judged on the text the file will hold:
+# true when omega's block reads otherwise there than now. A jq error is no true, so
+# the edit passes.
+# shellcheck disable=SC2016
+RULES_BLOCK_CHANGES='
+  def swap($from; $to): split($from) | join($to);
+  def straight: swap("\u2018"; "\u0027") | swap("\u2019"; "\u0027") | swap("\u201c"; "\"") | swap("\u201d"; "\"");
+  def blocks: [match("// ========== OMEGA Rules \\(v.*?\\) ==========.*?// ========== End OMEGA Rules =========="; "gp").string];
+
+  # As the Edit tool reads a file: CRLF as LF, and a text not in it by its straight quotes.
+  # It refuses a text found twice with no replace_all by itself, so every match counts here.
+  def edited($old; $new):
+    if contains($old) then [., swap($old; $new)]
+    else straight | [., swap($old | straight; $new)] end;
+
+  ($disk | swap("\r\n"; "\n")) as $now
+  | .tool_name as $tool
+  | .tool_input
+  | if $tool == "Write" then [$now, .content]
+    elif .old_string == "" then [$now, .new_string]
+    else . as $edit | $now | edited($edit.old_string; $edit.new_string) end
+  | map(swap("\r\n"; "\n") | blocks)
+  | .[0] != .[1]
+'
+
+if [ "${file_path##*/}" = "database.rules.json" ]; then
+  disk=/dev/null
+  if [ -f "$file_path" ]; then disk="$file_path"; fi
+  if jq -e --rawfile disk "$disk" "$RULES_BLOCK_CHANGES" <<<"$input" >/dev/null 2>&1; then
+    refuse <<EOF
+omega:guard: the edit adds, changes or removes omega's block in $rel.
 The text between the two OMEGA markers is omega's, and every omega verb keeps
-it up to date. A rule of the brand's own goes outside the block, typed by a
-person: this hook cannot tell the two parts apart.
+it up to date. The brand's own rules go outside the block, under other names
+than the block's.
 The brand's Firestore rules live in firestore.rules, which is yours to edit.
 EOF
+  fi
 fi
 
 # The header a framework writer stamps on a generated artifact. Read off the
@@ -163,12 +193,13 @@ backend||templates/
 
 # Exempt by name: web's entry files, which the docs hand to the consumer
 # (docs/shared/theming.md, docs/web/index.md), and the backend seeds from
-# templates/, which a brand owns once the target checks have written them.
+# templates/, which a brand owns once they are written, all but omega's block in
+# database.rules.json (class 1).
 case "$framework/$rel_target" in
   web/src/assets/css/main.scss|web/src/assets/js/main.js|web/src/assets/js/first-paint.js)
     exit 0
     ;;
-  backend/firestore.rules|backend/storage.rules|backend/firebase.json|backend/firestore.indexes.json|backend/remoteconfig.template.json|backend/public/*|backend/config/*)
+  backend/firestore.rules|backend/database.rules.json|backend/storage.rules|backend/firebase.json|backend/firestore.indexes.json|backend/remoteconfig.template.json|backend/public/*|backend/config/*)
     exit 0
     ;;
 esac
@@ -206,12 +237,19 @@ EOF
 # file speaks (//, #, <!--, {#, /*).
 [ "${OMEGA_CONSUMER_OVERRIDE:-}" = "1" ] && exit 0
 
-if [ -f "$file_path" ] && head -n 5 "$file_path" 2>/dev/null | grep -qF 'omega:consumer-override:'; then
-  exit 0
-fi
-if [ -n "$content" ] && printf '%s\n' "$content" | head -n 5 | grep -qF 'omega:consumer-override:'; then
-  exit 0
-fi
+# Whether stdin holds the marker in its first five lines. A read loop, never a pipe:
+# under pipefail a reader that stops early fails its writer, and the marker is missed.
+marked() {
+  local line count=0
+  while [ "$count" -lt 5 ] && { IFS= read -r line || [ -n "$line" ]; }; do
+    case "$line" in *omega:consumer-override:*) return 0 ;; esac
+    count=$((count + 1))
+  done
+  return 1
+}
+
+if [ -f "$file_path" ] && marked 2>/dev/null <"$file_path"; then exit 0; fi
+if [ -n "$content" ] && marked <<<"$content"; then exit 0; fi
 
 refuse <<EOF
 omega:guard — $rel shadows @omega.js/$framework/$shadow (framework-owned).

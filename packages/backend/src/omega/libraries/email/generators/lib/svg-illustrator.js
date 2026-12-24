@@ -7,6 +7,7 @@
  */
 const { Resvg } = require('@resvg/resvg-js');
 const { emptyTokens, addTokens } = require('../../../ai/tokens.js');
+const { newsletterTheme } = require('./newsletter-theme.js');
 
 const DEFAULT_PROVIDER = 'openai';
 
@@ -23,7 +24,7 @@ const PNG_WIDTH = 800; // 2x display width of 400px container
  *
  * @param {object} args
  * @param {string} args.imagePrompt - Visual description from the structure
- * @param {object} args.brand - { name, color: { primary, secondary, ... } }
+ * @param {object} args.brand - { name, color }
  * @param {object} args.newsletterConfig - marketing.newsletter.content
  * @param {object} args.ai - AI instance
  * @param {object} args.ctx - @omega.js/backend ctx
@@ -34,8 +35,8 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
   const model = newsletterConfig?.model?.svg || SVG_MODELS[provider] || ai.defaultModel(provider);
   const startTime = Date.now();
 
-  const palette = resolvePalette(brand, newsletterConfig);
-  const systemPrompt = buildSvgSystemPrompt(palette);
+  const theme = newsletterTheme({ brand, newsletterConfig });
+  const systemPrompt = buildSvgSystemPrompt(theme);
   const userPrompt = imagePrompt || 'An abstract geometric illustration representing the topic.';
 
   let svg = '';
@@ -82,12 +83,12 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
       png = rasterize(svg);
     } catch (e) {
       ctx.error(`SVG rasterization failed, using fallback: ${e.message}`);
-      svg = buildPlaceholderSvg(palette);
+      svg = buildPlaceholderSvg(theme);
       png = rasterize(svg);
       fallback = true;
     }
   } else {
-    svg = buildPlaceholderSvg(palette);
+    svg = buildPlaceholderSvg(theme);
     png = rasterize(svg);
     fallback = true;
   }
@@ -107,23 +108,7 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
   };
 }
 
-/**
- * Resolve brand palette from config theme + brand defaults.
- * Returns { primary, secondary, accent, bg, fg }
- */
-function resolvePalette(brand, newsletterConfig) {
-  const theme = newsletterConfig?.theme || {};
-
-  return {
-    primary:   theme.primaryColor   || brand?.color?.primary   || '#5B5BFF',
-    secondary: theme.secondaryColor || brand?.color?.secondary || '#1E1E2A',
-    accent:    theme.accentColor    || brand?.color?.accent    || '#F6F7FB',
-    bg:        '#FFFFFF',
-    fg:        '#1E1E2A',
-  };
-}
-
-function buildSvgSystemPrompt(palette) {
+function buildSvgSystemPrompt(theme) {
   return [
     'You are an SVG illustrator. Produce a single self-contained SVG illustration.',
     '',
@@ -136,10 +121,10 @@ function buildSvgSystemPrompt(palette) {
     '- Output ONLY the SVG element. No markdown fences, no preamble, no explanation.',
     '',
     'PALETTE (use these colors exclusively):',
-    `- Primary:   ${palette.primary}`,
-    `- Secondary: ${palette.secondary}`,
-    `- Accent:    ${palette.accent}`,
-    `- Background: ${palette.bg}`,
+    `- Primary:   ${theme.fillColor}`,
+    `- Secondary: ${theme.secondaryColor}`,
+    `- Accent:    ${theme.accentColor}`,
+    '- Background: #FFFFFF',
     '',
     'STYLE: Flat, geometric, modern, minimal. Think Stripe, Linear, or Vercel marketing illustrations.',
     'COMPOSITION: Centered subject, balanced negative space, no busy clutter.',
@@ -164,13 +149,13 @@ function extractSvg(text) {
   return match[0];
 }
 
-function buildPlaceholderSvg(palette) {
+function buildPlaceholderSvg(theme) {
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400">',
-    `  <rect width="800" height="400" fill="${palette.accent}"/>`,
-    `  <circle cx="400" cy="200" r="120" fill="${palette.primary}" opacity="0.85"/>`,
-    `  <circle cx="320" cy="160" r="60"  fill="${palette.secondary}" opacity="0.7"/>`,
-    `  <rect   x="480" y="240" width="120" height="80" fill="${palette.primary}" opacity="0.4"/>`,
+    `  <rect width="800" height="400" fill="${theme.accentColor}"/>`,
+    `  <circle cx="400" cy="200" r="120" fill="${theme.fillColor}" opacity="0.85"/>`,
+    `  <circle cx="320" cy="160" r="60"  fill="${theme.secondaryColor}" opacity="0.7"/>`,
+    `  <rect   x="480" y="240" width="120" height="80" fill="${theme.fillColor}" opacity="0.4"/>`,
     '</svg>',
   ].join('\n');
 }

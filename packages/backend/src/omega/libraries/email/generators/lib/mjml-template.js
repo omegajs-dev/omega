@@ -12,21 +12,15 @@ const mjml = require('mjml');
 
 const { resolveNewsletterTemplate, resolveEmailTemplate } = require('./templates/index.js');
 const { formatAddress } = require('./templates/newsletter-shared.js');
+const { newsletterTheme, DEFAULT_THEME } = require('./newsletter-theme.js');
 const { tagLinks } = require('../../utm');
-
-const DEFAULT_THEME = {
-  primaryColor:   '#5B5BFF',
-  secondaryColor: '#1E1E2A',
-  accentColor:    '#F6F7FB',
-  font:           'Inter, system-ui, sans-serif',
-};
 
 const DEFAULT_TEMPLATE = 'clean';
 
 /**
  * Render the newsletter to email-safe HTML.
  * @param {object} args
- * @param {object} args.brand - { name, id, url }
+ * @param {object} args.brand - { name, id, url, color, address }
  * @param {object} args.newsletterConfig - marketing.newsletter.content (theme, template, ...)
  * @param {object} args.structure - Output from structure.js
  * @param {string[]} args.imagePaths - One entry per section (URL or local path)
@@ -36,7 +30,7 @@ const DEFAULT_TEMPLATE = 'clean';
  * @returns {Promise<{mjml: string, html: string, template: string, errors: object[]}>}
  */
 async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths, campaign, template, sponsorships }) {
-  const theme = { ...DEFAULT_THEME, ...(newsletterConfig?.theme || {}) };
+  const theme = newsletterTheme({ brand, newsletterConfig });
   const brandName = brand?.name || 'Newsletter';
   const brandUrl = brand?.url || '#';
   const brandId = brand?.id || '';

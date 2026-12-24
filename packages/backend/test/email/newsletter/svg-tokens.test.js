@@ -21,7 +21,7 @@ const { describe, test } = require('@omega.js/backend/test');
 const NO_SVG_PROMPT = '[[reply:a description, not markup]]';
 
 const NEWSLETTER_CONFIG = { provider: { svg: 'test' }, model: { svg: 'test' } };
-const BRAND = { name: 'OMEGA Playground', color: { primary: '#5B5BFF', secondary: '#1E1E2A' } };
+const BRAND = { name: 'OMEGA Playground', color: '#5B5BFF' };
 
 describe('Newsletter SVG illustrator (retry token accounting)', () => {
   test('svg-retry-attempts-accumulate-into-the-section-tokens', async () => {

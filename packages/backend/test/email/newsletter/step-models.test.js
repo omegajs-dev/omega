@@ -46,7 +46,7 @@ async function runStep(t, { step, provider, model }) {
   const requests = modelServer(t, [STEPS[step].reply]);
   const { ctx } = ownContext(ownOmega());
   const meta = await STEPS[step].run({
-    brand: { id: 'acme', name: 'Acme', color: { primary: '#5B5BFF', secondary: '#1E1E2A' } },
+    brand: { id: 'acme', name: 'Acme', color: '#5B5BFF' },
     newsletterConfig: { template: 'clean', provider: { [step]: provider }, ...(model ? { model: { [step]: model } } : {}) },
     ai: ctx.ai,
     ctx,

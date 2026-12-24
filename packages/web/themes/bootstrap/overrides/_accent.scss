@@ -21,6 +21,13 @@ html body :where(a:hover) {
   color: var(--omega-accent-hover);
 }
 
+// A filled shape keeps the brand's own color, opacity classes included. `html` beats a page
+// sheet's repeat, and weighs under a theme's own `.card.bg-primary`.
+html .bg-primary,
+html .text-bg-primary {
+  background-color: rgba(var(--omega-accent-fill-rgb), var(--bs-bg-opacity, 1)) !important;
+}
+
 // Bootstrap picks these words from $primary at build. Doubled to beat a page sheet's repeat.
 .text-bg-primary.text-bg-primary {
   color: var(--omega-accent-ink) !important;

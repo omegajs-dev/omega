@@ -313,11 +313,11 @@
   <link rel="shortcut icon" type="image/x-icon" href="{{ favicon-path | append: '/favicon.ico' | omega_cachebreak }}"/>
 {% endif %}
 {% comment %} The browser chrome paints the BRAND color: `brand.color` is the one
-  place a brand states its hex, and `site.brandTokens.accent` is that hex as the ramp
+  place a brand states its hex, and `site.brandTokens.accentFill` is that hex as the ramp
   regenerated it, the same value the `:root` accent block below emits, never the config
   string verbatim. No brand color, no meta: an empty one paints nothing anyway. {% endcomment %}
 {% iftruthy site.brandTokens %}
-  <meta name="theme-color" content="{{ site.brandTokens.accent }}"/>
+  <meta name="theme-color" content="{{ site.brandTokens.accentFill }}"/>
 {% endiftruthy %}
 
 <!-- Browser Support -->
@@ -368,16 +368,14 @@
 
 <!-- Brand accent tokens from brand.color (@omega.js/devkit/brand-tokens), AFTER the bundles
      so they beat the token sheet's placeholders: a light and a lifted dark ramp, stamped like
-     the token sheet. Values are regenerated from parsed channels, never config strings
-     verbatim. docs/shared/theming.md § brand.color. -->
+     the token sheet. The devkit names the properties and regenerates the values from parsed
+     channels, never config strings verbatim. docs/shared/theming.md § brand.color. -->
 {% iftruthy site.brandTokens %}
-{% capture brand-ramp-light %}--omega-accent:{{ site.brandTokens.accent }};--omega-accent-rgb:{{ site.brandTokens.accentRgb }};--omega-accent-hover:{{ site.brandTokens.accentHover }};--omega-accent-active:{{ site.brandTokens.accentActive }};--omega-accent-subtle:{{ site.brandTokens.accentSubtle }};--omega-accent-ink:{{ site.brandTokens.accentInk }};--omega-accent-ring:{{ site.brandTokens.accentRing }}{% endcapture %}
-{% capture brand-ramp-dark %}--omega-accent:{{ site.brandTokens.dark.accent }};--omega-accent-rgb:{{ site.brandTokens.dark.accentRgb }};--omega-accent-hover:{{ site.brandTokens.dark.accentHover }};--omega-accent-active:{{ site.brandTokens.dark.accentActive }};--omega-accent-subtle:{{ site.brandTokens.dark.accentSubtle }};--omega-accent-ink:{{ site.brandTokens.dark.accentInk }};--omega-accent-ring:{{ site.brandTokens.dark.accentRing }}{% endcapture %}
 <style>
-  :root { {{ brand-ramp-light }} }
-  @media (prefers-color-scheme: dark) { :root { {{ brand-ramp-dark }} } }
-  :root[data-bs-theme='dark'] { {{ brand-ramp-dark }} }
-  :root[data-bs-theme='light'] { {{ brand-ramp-light }} }
+  :root { {{ site.brandTokens.css.light }} }
+  @media (prefers-color-scheme: dark) { :root { {{ site.brandTokens.css.dark }} } }
+  :root[data-bs-theme='dark'] { {{ site.brandTokens.css.dark }} }
+  :root[data-bs-theme='light'] { {{ site.brandTokens.css.light }} }
 </style>
 {% endiftruthy %}
 

@@ -11,7 +11,7 @@
  *   config/omega.json5
  */
 const path = require('node:path');
-const { loadConfig, findBrandRoot, resolveCompanyRoot, toSiteGlobal, formatErrors } = require('@omega.js/config');
+const { loadConfig, findBrandRoot, resolveCompanyRoot, toSiteGlobal, assertValidConfig } = require('@omega.js/config');
 
 /**
  * The standard consumer directories, rooted at `cwd`.
@@ -43,10 +43,7 @@ function consumerPaths(cwd) {
  */
 function loadSiteData(root, { environment, env } = {}) {
   const { config, errors, name } = loadConfig(root, 'web', { environment, env });
-
-  if (errors && errors.length) {
-    throw new Error(`config/omega.json5 is invalid:\n${formatErrors(errors)}`);
-  }
+  assertValidConfig(errors);
 
   const site = toSiteGlobal(config);
 

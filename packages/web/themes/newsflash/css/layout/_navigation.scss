@@ -49,7 +49,7 @@
     }
 
     &.active {
-      background: var(--omega-accent);
+      background: var(--omega-accent-fill);
       color: var(--omega-accent-ink);
     }
   }
@@ -151,7 +151,7 @@
 
     &.active,
     &:active {
-      background: var(--omega-accent);
+      background: var(--omega-accent-fill);
       color: var(--omega-accent-ink) !important;
     }
   }

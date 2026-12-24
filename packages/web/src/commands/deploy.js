@@ -126,15 +126,12 @@ function deployPathPrefix(config, { env = process.env, cwd = process.cwd() } = {
  * @throws {Error} When the config carries validation findings.
  */
 function loadDeployConfig(dir, { env }) {
-  const { loadConfig, formatErrors } = require('@omega.js/config');
+  const { loadConfig, assertValidConfig } = require('@omega.js/config');
   // Both lanes deploy a PRODUCTION site, so both read the production config:
   // the address, the CNAME and the base path this derives have to be the ones
   // the artifact is built with, never this machine's ambient overlay's.
   const { config, errors } = loadConfig(dir, 'web', { environment: 'production', env });
-
-  if (errors && errors.length) {
-    throw new Error(`config/omega.json5 is invalid:\n${formatErrors(errors)}`);
-  }
+  assertValidConfig(errors);
 
   return config;
 }

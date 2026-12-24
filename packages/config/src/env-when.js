@@ -10,8 +10,9 @@
  * off for that ask).
  */
 
-const { getAtPath } = require('./paths.js');
+const { getAtPath, offAt } = require('./paths.js');
 const { chosenProvider } = require('./providers.js');
+const { emailProviderForRole } = require('./email-providers.js');
 const { hasTargetOfType } = require('./targets.js');
 const { isDemoProject } = require('./demo.js');
 const { deepMerge } = require('./merge.js');
@@ -183,6 +184,28 @@ function any(...rules) {
 }
 
 /**
+ * An email role is on while its switch is not off and `providers` picks the service that
+ * does its job. The one rule the backend, `omega manage` and the key asks read.
+ * @param {string} role - `campaigns` or `newsletter`.
+ * @returns {function} The rule, with `offLine(config)`: while the rule is off, the line that
+ *   turned it off, the switch first (`marketing.newsletter.providers.beehiiv: false`).
+ */
+function emailRoleOn(role) {
+  const { id } = emailProviderForRole(role);
+  const providers = `marketing.${role}.providers`;
+  const switchOn = marketingOn(role);
+
+  const offLine = (config) => {
+    // A `null` at the switch leaves it on, so its path is walked only while it is off
+    const off = offAt(config, switchOn(config) ? `${providers}.${id}` : switchOn.path);
+
+    return off ? `${off.path}: ${off.value}` : `${providers} does not pick ${id}`;
+  };
+
+  return Object.assign(all(switchOn, chosen(providers, id)), { offLine });
+}
+
+/**
  * A key's `askedWhen`: the rule per manager service that asks for it. The
  * whole holds when any service asks; `services` keeps each service's own.
  * @param {Object<string, function>} byService - Service name to its rule.
@@ -193,8 +216,9 @@ function asks(byService) {
 }
 
 // Each manager service's on/off switch, keyed by service: the one home of its
-// path. The service runner skips a service its rule reads off, and the
-// manager's REQUIRES row lands "Disable permanently" at the rule's `.path`.
+// path. The service runner skips a service its rule reads off (campaigns keeps
+// its account email steps), and the manager's REQUIRES row lands "Disable
+// permanently" at the rule's `.path`.
 const SERVICE_SWITCHES = {
   edge: onUnlessOff('edge.providers.cloudflare.enabled'),
   domain: onUnlessOff('domain.enabled'),
@@ -218,4 +242,4 @@ const SERVICE_SWITCHES = {
   account: onUnlessOff('account.enabled'),
 };
 
-module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, marketingOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };
+module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };

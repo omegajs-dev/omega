@@ -25,10 +25,10 @@ const GROUP_IDS = {
   internal: 810007,
 };
 
-/** One email on a brand whose SendGrid groups are `groups`; null is a brand that has none. */
-function build(settings, { groups = GROUP_IDS } = {}) {
+/** One email on a brand whose SendGrid groups are `groups`, null for none, and whose marketing email is `enabled`. */
+function build(settings, { groups = GROUP_IDS, enabled = true } = {}) {
   return buildEmail({ subject: 'Group resolution', data: { content: { message: 'Hi' } }, ...settings }, (config) => {
-    config.marketing = groups ? { campaigns: { providers: { sendgrid: { groups } } } } : {};
+    config.marketing = groups ? { campaigns: { enabled, providers: { sendgrid: { groups } } } } : {};
   });
 }
 
@@ -45,6 +45,12 @@ describe('Unsubscribe group ids resolve from config', () => {
 
   test("a sender's group id comes from this brand's config", async () => {
     const email = await build({ sender: 'orders' });
+
+    assert.strictEqual(email.asm.groupId, GROUP_IDS.orders);
+  });
+
+  test('a brand with its marketing email off still builds a receipt with its own group', async () => {
+    const email = await build({ sender: 'orders' }, { enabled: false });
 
     assert.strictEqual(email.asm.groupId, GROUP_IDS.orders);
   });

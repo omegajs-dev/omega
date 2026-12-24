@@ -209,7 +209,7 @@ async function resolveLinkBranding(context, api, sendgrid) {
   // IN THIS SAME WALK, so a wait would never end. The record still lands grey,
   // the state SendGrid validates against.
   if (branding === null) {
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has no link branding for that host yet. The campaigns service creates and validates it later in this run (when campaigns is enabled for this brand), then flips ${chalk.cyan(`CNAME ${host}`)} to proxied.`);
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has no link branding for that host yet. The campaigns service creates and validates it later in this run, then flips ${chalk.cyan(`CNAME ${host}`)} to proxied.`);
     return { valid: false, pending: false };
   }
 

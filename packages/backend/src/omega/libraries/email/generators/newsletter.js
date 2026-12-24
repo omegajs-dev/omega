@@ -51,7 +51,7 @@ async function generate(omega, ctx, settings, opts = {}) {
     return null;
   }
 
-  // The newsletter switch is the caller's gate (the campaign cron reads it through config's marketingOn)
+  // The newsletter switch is the caller's gate (the campaign cron reads it through config's emailRoleOn)
   const rawContent = omega.config?.marketing?.newsletter?.content;
 
   if (!rawContent) {

@@ -194,7 +194,7 @@ const SHARED_SCHEMA = [
     type:        'string',
     required:    false,
     match:       /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/,
-    description: "Brand accent color as a hex string, #RGB or #RRGGBB. @omega.js/web composes the --omega-accent ramps (light + dark) from it; unset leaves the theme's neutral placeholder standing.",
+    description: "Brand accent color as a hex string, #RGB or #RRGGBB. @omega.js/web composes the --omega-accent ramps (light + dark) from it; unset leaves the theme's neutral placeholder standing. @omega.js/backend colors the newsletter's pictures, links and buttons from it, unless `marketing.newsletter.content.theme` writes a color of its own.",
   },
   {
     path:        'brand.images',
@@ -866,7 +866,7 @@ const SHARED_SCHEMA = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: 'Role-level switch for email marketing (default true). false skips the campaigns service, the backend contact sync and the built-in recurring campaigns.',
+    description: 'Role-level switch for email marketing (default true). false turns off the backend contact sync and the campaigns, and `omega manage` keeps only what account and payment email needs: domain auth, link branding and the unsubscribe groups. It is the one off switch: `false` or `null` at a section above the groups fails the check, since every email needs its group.',
   },
   {
     path:        'marketing.campaigns.providers.sendgrid.listId',

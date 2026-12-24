@@ -7,17 +7,17 @@
 
 .btn-primary {
   --bs-btn-color: var(--omega-accent-ink);
-  --bs-btn-bg: var(--omega-accent);
-  --bs-btn-border-color: var(--omega-accent);
+  --bs-btn-bg: var(--omega-accent-fill);
+  --bs-btn-border-color: var(--omega-accent-fill);
   --bs-btn-hover-color: var(--omega-accent-ink);
-  --bs-btn-hover-bg: var(--omega-accent-hover);
-  --bs-btn-hover-border-color: var(--omega-accent-hover);
+  --bs-btn-hover-bg: var(--omega-accent-fill-hover);
+  --bs-btn-hover-border-color: var(--omega-accent-fill-hover);
   --bs-btn-active-color: var(--omega-accent-ink);
-  --bs-btn-active-bg: var(--omega-accent-active);
-  --bs-btn-active-border-color: var(--omega-accent-active);
+  --bs-btn-active-bg: var(--omega-accent-fill-active);
+  --bs-btn-active-border-color: var(--omega-accent-fill-active);
   --bs-btn-disabled-color: var(--omega-accent-ink);
-  --bs-btn-disabled-bg: var(--omega-accent);
-  --bs-btn-disabled-border-color: var(--omega-accent);
+  --bs-btn-disabled-bg: var(--omega-accent-fill);
+  --bs-btn-disabled-border-color: var(--omega-accent-fill);
   --bs-btn-focus-shadow-rgb: none;
 
   &:focus-visible {
@@ -25,14 +25,15 @@
   }
 }
 
+// Drawn at rest, filled under the mouse and while pressed
 .btn.btn-outline-primary {
   --bs-btn-color: var(--omega-accent);
   --bs-btn-border-color: var(--omega-accent);
   --bs-btn-hover-color: var(--omega-accent-ink);
-  --bs-btn-hover-bg: var(--omega-accent);
-  --bs-btn-hover-border-color: var(--omega-accent);
+  --bs-btn-hover-bg: var(--omega-accent-fill);
+  --bs-btn-hover-border-color: var(--omega-accent-fill);
   --bs-btn-active-color: var(--omega-accent-ink);
-  --bs-btn-active-bg: var(--omega-accent-active);
-  --bs-btn-active-border-color: var(--omega-accent-active);
+  --bs-btn-active-bg: var(--omega-accent-fill-active);
+  --bs-btn-active-border-color: var(--omega-accent-fill-active);
   --bs-btn-focus-shadow-rgb: var(--omega-accent-rgb);
 }

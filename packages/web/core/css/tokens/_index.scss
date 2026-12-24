@@ -90,6 +90,13 @@
   --omega-speed-first-paint: 300ms; // the first viewport's reveal, see motion/_index.scss
   --omega-ease: cubic-bezier(0.25, 0.5, 0.35, 1);
 
+  // The brand's own color, for a shape with words in --omega-accent-ink on it; whatever is
+  // drawn reads --omega-accent. One color until brand.color's ramp tells them apart.
+  --omega-accent-fill: var(--omega-accent);
+  --omega-accent-fill-rgb: var(--omega-accent-rgb);
+  --omega-accent-fill-hover: var(--omega-accent-hover);
+  --omega-accent-fill-active: var(--omega-accent-active);
+
   // Type stacks: system faces, so core loads no webfont. A theme vendors its faces
   // in its own sheet and re-points these tokens, a values-only change.
   --omega-font-ui: -apple-system, blinkmacsystemfont, 'Segoe UI', roboto, 'Helvetica Neue', arial, sans-serif;

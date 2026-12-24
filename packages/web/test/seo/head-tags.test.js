@@ -96,14 +96,15 @@ describe('head-foot-fixes', () => {
   test('theme-color paints brand.color, and no page value overrides the favicon path', async () => {
     const branded = {
       ...miniData,
-      brand: { ...miniData.brand, color: '#3366ff' },
+      // Too pale to draw a link in, and the chrome still takes it as it is
+      brand: { ...miniData.brand, color: '#FFD600' },
       // Two keys nothing reads, authored: neither may reach the page.
       favicon: { path: 'https://cdn.retired.test/favicon', 'theme-color': '#ff0000' },
     };
 
     const html = (await buildWith(branded, {}, 'head-foot-theme-color')).get('/');
 
-    assert.ok(html.includes('<meta name="theme-color" content="#3366ff"/>'), 'the chrome color is the brand color');
+    assert.ok(html.includes('<meta name="theme-color" content="#ffd600"/>'), 'the chrome color is the brand color');
     assert.ok(!html.includes('#ff0000'), 'the retired favicon.theme-color reaches nothing');
     assert.ok(!html.includes('cdn.retired.test'), 'and the retired favicon.path overrides no favicon link');
   });

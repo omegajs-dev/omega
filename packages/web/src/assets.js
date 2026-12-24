@@ -335,9 +335,7 @@ async function buildAssets(options) {
     }
   }
 
-  if (options.only === 'js') {
-    return manifest;
-  }
+  if (options.only === 'js') return manifest;
 
   // ---- CSS: the main bundle + page styles. `omega:` imports resolve through
   // the LAYER ROOTS (a bare `@use 'theme'` would resolve relative to the
@@ -369,6 +367,9 @@ async function buildAssets(options) {
     importers,
     loadPaths: [ownerRoot, path.join(ownerRoot, 'css'), ...options.layers, ...cssDirs],
     style: options.dev ? 'expanded' : 'compressed',
+    // No byte-order mark: inside a <style> it joins the first rule's selector, and that
+    // rule matches nothing. Every page and sheet is UTF-8, so nothing needs one.
+    charset: false,
     quietDeps: true,
     // Classy-era legacy patterns only: new core css (tokens/) compiles with
     // ZERO deprecations (pinned in test/styles/tokens.test.js); this list shrinks as

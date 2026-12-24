@@ -38,8 +38,10 @@ Dark (neutral charcoal, de-blued):
 
 Amendment (2026-07-31, [#152](https://github.com/omegajs-dev/omega/issues/152)): light `surface-2` re-valued `#f6f6f5` to `#ececeb` — the draft value was one point off the ground and invisible when painted on it; light elevation recesses, so the second tier goes darker. Reasoning and the twins that move with it: `docs/shared/theming.md` "The three surface tiers".
 
-Accent (single hue, from `brand.color`; light/dark variants; derived hover/subtle/ring via color-mix in the comps — production derives via composeBrandTokens):
-default (playground) `#2563eb` light / `#5484ef` dark (draft-1 "ocean" — Ian retired the draft-2 purple 2026-07-16) · `accent-ink` = white on light, near-black on dark.
+- Accent: a single hue, from `brand.color`, in a light and a dark variant. `composeBrandTokens` derives its hover, subtle and ring shades.
+  - The default (playground) is `#2563eb` light and `#5484ef` dark, the "ocean" of draft 1.
+  - `accent` is the shade that is drawn. `accent-fill` is the brand's own color, for a shape with words in `accent-ink` on it ([theming.md](../../shared/theming.md#brandcolor--the-accent-ramps)).
+  - `accent-ink` is dark or white, whichever reads better on the fill: white on the default light one, near-black on the default dark one.
 
 Status (semantic, reserved): `ok #12925c/#3ecf8e · warn #c47206/#f5a524 · danger #d92d20/#f0574d` (light/dark).
 

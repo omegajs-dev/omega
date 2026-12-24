@@ -47,7 +47,7 @@ const SITE_FACT_KEYS = [
   'time',         // Jekyll's build timestamp (the JSON-LD/og dateModified reads it)
   'characters',   // the literal-character set templates interpolate
   'pricing',      // the payment view-model composePricing built
-  'brandTokens',  // the --omega-accent-* ramp composeBrandTokens built
+  'brandTokens',  // the --omega-accent-* ramp headBrandTokens built
   'license',      // the deploy-time license stamp: gates the attribution
 ];
 

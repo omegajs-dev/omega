@@ -124,7 +124,7 @@
   padding: 0.625rem 1.25rem;
   border: 1px solid transparent;
   border-radius: var(--omega-radius-m);
-  background-color: var(--omega-accent);
+  background-color: var(--omega-accent-fill);
   color: var(--omega-accent-ink);
   font-size: 0.9375rem;
   font-weight: 600;
@@ -135,11 +135,11 @@
     color var(--omega-speed) var(--omega-ease);
 
   &:hover {
-    background-color: var(--omega-accent-hover);
+    background-color: var(--omega-accent-fill-hover);
   }
 
   &:active {
-    background-color: var(--omega-accent-active);
+    background-color: var(--omega-accent-fill-active);
   }
 
   &:focus-visible {

@@ -38,15 +38,16 @@ const backendPrecheck = require('../../../dist/cli/utils/deploy-precheck.js');
  *   `version` is that brand root's number, which every target follows.
  *   The target stays at 0.0.0, so a different number here is a DRIFTED brand.
  *   `shared: true` is a brand pointed at a cloud project several brands own
- *   (`cloud.shared`).
+ *   (`cloud.shared`). `refused: true` is a config the check finds two errors in.
  * @returns {{ root: string, dir: string }} The staged tree.
  */
-function targetDir({ brandRoot, version = '0.0.0', shared } = {}) {
+function targetDir({ brandRoot, version = '0.0.0', shared, refused } = {}) {
   const root = fs.realpathSync(mkTmp('omega-deploy-lane-'));
   const config = JSON.stringify({
     brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
     repo: { provider: 'github', owner: 'Fixture-Org' },
     ...(shared ? { cloud: { shared: true } } : {}),
+    ...(refused ? { theme: { appearance: 'neon' }, marketing: { campaigns: { providers: { sendgrid: false } } } } : {}),
     targets: { backend: { type: 'backend' } },
   });
 
@@ -292,6 +293,29 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     }
   });
 
+  test('a config the check refuses stops both lanes with the numbered list, before a secret is sent or anything is staged', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { dir } = targetDir({ refused: true });
+    const assertRefused = (error) => {
+      assert.ok(error, 'the verb throws');
+      const [head, ...list] = error.message.split('\n');
+
+      assert.strictEqual(head, 'config/omega.json5 is invalid:');
+      assert.deepStrictEqual(list.map((line) => line.trim().slice(0, 2)), ['1.', '2.'], error.message);
+      for (const key of ['config.theme.appearance', 'config.marketing.campaigns.providers.sendgrid']) {
+        assert.ok(list.some((line) => line.includes(key)), `${key} is on the list: ${error.message}`);
+      }
+    };
+
+    const dispatched = await runDispatchedDeploy(t, dir);
+
+    assertRefused(dispatched.error);
+    assert.strictEqual(dispatched.prechecked.length, 0, 'the step that sends the secrets is never entered');
+    assert.strictEqual(dispatched.handed.length, 0, 'no workflow is dispatched');
+
+    assertRefused(await runDeploy(t, dir, { direct: true }).then(() => null, (error) => error));
+    assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged');
+  });
+
   // A shared cloud project belongs to several brands at once, so no brand
   // deploys into it. An intentional SKIP, in the shape every other
   // intentional skip in this lane takes: one line, exit 0, nothing run.
@@ -324,5 +348,23 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(run.prechecked.length, 0, 'no secrets are published for a deploy that will not happen');
     assert.strictEqual(run.handed.length, 0, 'no workflow is dispatched');
     assert.ok(run.lines.join('\n').includes('Skipping the backend deploy'), `the skip line is what the lane printed (printed: ${run.lines.join('\n')})`);
+  });
+
+  // Nothing of such a brand is deployed, so what else its config says stops nothing
+  test('a shared project skips with exit 0 even when the check refuses its config', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { dir } = targetDir({ brandRoot: true, shared: true, refused: true });
+    const dispatched = await runDispatchedDeploy(t, dir);
+
+    assert.strictEqual(dispatched.error, null, dispatched.error && dispatched.error.message);
+    assert.ok(dispatched.lines.join('\n').includes('Skipping the backend deploy: cloud.shared is true'), `the skip line (printed: ${dispatched.lines.join('\n')})`);
+    assert.strictEqual(dispatched.prechecked.length, 0, 'no precheck');
+    assert.strictEqual(dispatched.handed.length, 0, 'no dispatch');
+
+    const direct = await runDeploy(t, dir, { direct: true });
+
+    assert.match(direct.output, /Skipping the backend deploy: cloud\.shared is true/);
+    assert.strictEqual(direct.exitCode, undefined, 'the verb answers no failure code');
+    assert.deepStrictEqual(direct.shell, [], 'no firebase, no gcloud');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged');
   });
 });

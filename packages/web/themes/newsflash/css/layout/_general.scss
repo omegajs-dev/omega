@@ -79,7 +79,7 @@ section.bg-gradient-rainbow {
 .card.bg-gradient,
 .card.bg-primary {
   background-image: none !important;
-  background-color: var(--omega-accent) !important;
+  background-color: var(--omega-accent-fill) !important;
   color: var(--omega-accent-ink) !important;
   @include nf-border();
   box-shadow: var(--nf-shadow-hard-hover) !important;

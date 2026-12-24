@@ -1,7 +1,7 @@
 /**
  * SendGrid service tests — all 8 operations against method-level recording
- * fakes (SendGrid + Cloudflare). Proves skip semantics, the converged
- * zero-mutation no-op, the one-pass domain-auth flow (create → DNS diff-sync
+ * fakes (SendGrid + Cloudflare). Proves skip semantics, the three steps account
+ * email needs with marketing off, the converged zero-mutation no-op, the one-pass domain-auth flow (create → DNS diff-sync
  * → validate once), the link-branding flow (create → write both link CNAMEs →
  * validate → flip the emailurl CNAME proxied), sender recreation + the de-ITW'd address requirement,
  * list resolution through config, then name, then create, unsubscribe groups
@@ -298,6 +298,18 @@ ${GROUP_KEYS.map((key) => `            ${key}: ${GROUP_IDS[key]},`).join('\n')}
 }
 `;
 
+/** A fixture config with its marketing email turned off. */
+const switchedOff = (source) => source.replace('enabled: true,', 'enabled: false,');
+
+// What the three steps of account email read of SendGrid when nothing is missing, sorted.
+const ACCOUNT_EMAIL_READS = ['getAuthenticatedDomains', 'getBrandedLinks', 'getUnsubscribeGroups'];
+
+/** The SendGrid calls a run made, each once, sorted. */
+const methodsOf = (api) => [...new Set(api.calls.map(({ method }) => method))].sort();
+
+// A run's options with the SendGrid key in its env, the brand's own.
+const KEYED = { env: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, SENDGRID_API_KEY: 'sg-fixture-key' }) };
+
 // Each run has an env of its own that holds the webhook key, unless `options` names one.
 function runService(config, { sendgrid, cloudflare = null, options = {}, brandRoot } = {}) {
   return service.run({
@@ -315,16 +327,51 @@ function runService(config, { sendgrid, cloudflare = null, options = {}, brandRo
 
 describe('campaigns', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('campaigns: marketing.campaigns.enabled = false skips the service', async () => {
-    const result = await runService(brandConfig({ campaigns: { enabled: false } }), { sendgrid: fakeSendgrid() });
-    assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /marketing\.campaigns\.enabled/);
+  test('campaigns: switched off with no key skips, asks for nothing and names both', async () => {
+    const tty = openTtyPrompt();
+    try {
+      // An ask would wait on keys never typed, so the run settling proves there was none
+      const result = await runService(brandConfig({ campaigns: { enabled: false } }));
+
+      assert.strictEqual(result.status, 'skipped');
+      assert.strictEqual(result.reason, 'marketing.campaigns.enabled = false, and no SENDGRID_API_KEY for account email');
+      assert.strictEqual(result.missingEnv, undefined, 'the key is no missing one of the run');
+    } finally {
+      tty.close();
+    }
   });
 
-  test('campaigns: marketing.campaigns = false skips the service', async () => {
-    const result = await runService({ ...brandConfig(), marketing: { campaigns: false } }, { sendgrid: fakeSendgrid() });
-    assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /marketing\.campaigns\.enabled/);
+  // ─── Switched off: account email's own setup ─────────────────────────────────
+  test('campaigns: switched off with a key makes the seven groups, writes their ids, and touches nothing of marketing', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getUnsubscribeGroups: [],
+      createUnsubscribeGroup: (name, description) => ({ id: GROUP_IDS[GROUP_KEYS.find((key) => GROUP_DEFINITIONS[key].name === name)], name, description }),
+    });
+    const brandRoot = makeBrandRoot(switchedOff(WRITEBACK_CONFIG));
+
+    const result = await runService(brandConfig({ campaigns: { enabled: false } }), { sendgrid: api, brandRoot, options: KEYED });
+
+    assert.strictEqual(result.status, 'success', result.error || result.reason);
+    assert.deepStrictEqual(methodsOf(api), [...ACCOUNT_EMAIL_READS, 'createUnsubscribeGroup'].sort(), 'no sender, list, field, segment or webhook is read or written');
+
+    const written = readConfigSource(brandRoot);
+    for (const key of GROUP_KEYS) {
+      assert.ok(written.includes(`${key}: ${GROUP_IDS[key]},`), `${key} id landed in omega.json5`);
+    }
+    assert.ok(written.includes('enabled: false,'), 'marketing stays off');
+  });
+
+  test('campaigns: switched off with everything in place reads the three account steps and changes nothing', async () => {
+    const api = fakeSendgrid(convergedResponses());
+    const brandRoot = makeBrandRoot(switchedOff(GROUPS_WRITEBACK_CONFIG));
+    const before = readConfigSource(brandRoot);
+
+    const result = await runService(brandConfig({ groups: GROUP_IDS, campaigns: { enabled: false } }), { sendgrid: api, brandRoot, options: KEYED });
+
+    assert.strictEqual(result.status, 'success', result.error || result.reason);
+    assert.deepStrictEqual(methodsOf(api), ACCOUNT_EMAIL_READS);
+    assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
   test('campaigns: a different campaigns provider skips the service', async () => {

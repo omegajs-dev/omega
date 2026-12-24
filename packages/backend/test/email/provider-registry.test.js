@@ -3,8 +3,8 @@
  * the file carries the operations the row lists, a provider's field view comes
  * from its row, and a role is reached, and gated, through its row.
  *
- * Plain-node: the real provider modules, catalog and Marketing library. The
- * role gate swaps the provider calls in place (the remove-log-privacy idiom);
+ * The real provider modules, catalog and Marketing library, and the emulator for
+ * the one user add() looks up. The role gate swaps the provider calls in place;
  * the role send runs against the fake provider API in _campaign-harness.js.
  */
 const path = require('node:path');
@@ -15,8 +15,9 @@ const { EMAIL_PROVIDERS } = require('../../dist/vendor/config/index.js');
 const { FIELDS, fieldsForProvider } = require('../../dist/omega/libraries/email/constants.js');
 const Marketing = require('../../dist/omega/libraries/email/marketing/index.js');
 const Context = require('../../dist/omega/context.js');
-const { bootOmega } = require('../lib/_boot-omega.js');
 const { fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega } = require('../lib/_own-omega.js');
 
 const PROVIDERS_DIR = path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'email', 'providers');
 const ROWS = Object.values(EMAIL_PROVIDERS);
@@ -26,31 +27,35 @@ const providerFile = (id) => require(path.join(PROVIDERS_DIR, `${id}.js`));
 
 applyEnv(PROVIDER_KEYS);
 
-/** Swap every row's removeContact for a recorder; answers who was asked. */
-async function removeWithRecorders(run) {
-  const asked = [];
-  const originals = ROWS.map((row) => [row.id, providerFile(row.id).removeContact]);
+// A marketing block with every row's provider picked, as each loaded config has it
+const PICKED = Object.fromEntries(ROWS.map((row) => [row.role, { providers: { [row.id]: {} } }]));
 
-  ROWS.forEach((row) => {
-    providerFile(row.id).removeContact = async () => { asked.push(row.id); return { success: true }; };
+/** Swap every row's contact calls for recorders; answers who was asked, and what the run answered. */
+async function withContactRecorders(run) {
+  const asked = [];
+  const contactCalls = (row) => ({
+    // The provider's own fields are read off its account
+    buildFields: async () => ({}),
+    addContact: async () => { asked.push(row.id); return { success: true }; },
+    removeContact: async () => { asked.push(row.id); return { success: true }; },
   });
+  const originals = ROWS.map((row) => [row.id, Object.fromEntries(Object.keys(contactCalls(row)).map((name) => [name, providerFile(row.id)[name]]))]);
+
+  ROWS.forEach((row) => Object.assign(providerFile(row.id), contactCalls(row)));
 
   try {
-    await run();
+    return { result: await run(), asked };
   } finally {
-    originals.forEach(([id, fn]) => { providerFile(id).removeContact = fn; });
+    originals.forEach(([id, calls]) => Object.assign(providerFile(id), calls));
   }
-
-  return asked;
 }
 
-/** A context on an instance of the case's own, on the extended lane: the one where a testing run reaches the providers. */
-function ctxOn(marketing) {
-  const omega = bootOmega(undefined, { env: ownEnv({ TEST_EXTENDED_MODE: '1' }) });
-
-  omega.config.marketing = marketing;
-
-  return new Context(omega);
+/**
+ * A context on an instance of the case's own, over its `admin` when the call reads a user, on
+ * the extended lane: the one where a testing run reaches the providers.
+ */
+function ctxOn(marketing, admin) {
+  return new Context(ownOmega({ admin, config: { marketing }, env: { TEST_EXTENDED_MODE: '1' } }));
 }
 
 describe('Email provider rows: files, operations, field views and the role gate', () => {
@@ -91,7 +96,7 @@ describe('Email provider rows: files, operations, field views and the role gate'
   test('a role whose row\'s env key is unset is off, and the other role stays on', () => {
     for (const row of ROWS) {
       const env = ownEnv({ [row.envKey]: undefined });
-      const on = ROWS.filter((other) => Marketing.roleOn({}, other.role, { env })).map((other) => other.id);
+      const on = ROWS.filter((other) => Marketing.roleOn({ marketing: PICKED }, other.role, { env })).map((other) => other.id);
 
       assert.deepStrictEqual(on, ROWS.filter((other) => other.id !== row.id).map((other) => other.id), `with ${row.envKey} unset every role but ${row.role} is on`);
     }
@@ -99,10 +104,27 @@ describe('Email provider rows: files, operations, field views and the role gate'
 
   test('a role that is off is never reached, and the other role still runs', async () => {
     for (const row of ROWS) {
-      const ctx = ctxOn({ [row.role]: { enabled: false } });
-      const asked = await removeWithRecorders(() => ctx.email.remove(EMAIL));
+      const ctx = ctxOn({ ...PICKED, [row.role]: { ...PICKED[row.role], enabled: false } });
+      const { asked } = await withContactRecorders(() => ctx.email.remove(EMAIL));
 
       assert.deepStrictEqual(asked, ROWS.filter((other) => other.id !== row.id).map((other) => other.id), `with the ${row.role} role off only the other rows are asked`);
+    }
+  });
+
+  test('with beehiiv off a contact is added, synced and removed at SendGrid alone', async () => {
+    const { admin } = await ownFirestore();
+    const ctx = ctxOn({ ...PICKED, newsletter: { providers: { beehiiv: false } } }, admin);
+
+    for (const [name, call] of Object.entries({
+      add: () => ctx.email.add({ email: EMAIL, firstName: 'Row', lastName: 'Reader' }),
+      sync: () => ctx.email.sync({ auth: { uid: 'uid-row-reader', email: EMAIL } }),
+      remove: () => ctx.email.remove(EMAIL),
+    })) {
+      const { result, asked } = await withContactRecorders(call);
+
+      assert.deepStrictEqual(asked, ['sendgrid'], name);
+      assert.strictEqual(result.campaigns?.success, true, `${name} answers ${JSON.stringify(result)}`);
+      assert.strictEqual('newsletter' in result, false, `${name} answers ${JSON.stringify(result)}`);
     }
   });
 

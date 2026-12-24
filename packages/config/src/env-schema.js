@@ -11,7 +11,7 @@
  * the brand's. Every field, rule and reader: docs/shared/config.md § The env schema.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
-const { SERVICE_SWITCHES, holds, onUnlessOff, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
+const { SERVICE_SWITCHES, holds, onUnlessOff, emailRoleOn, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
 const { ENV_GROUPS, envFileGroups } = require('./env-groups.js');
 const { APPLE_SIGNING, APPLE_FILE_KEYS } = require('./env-schema-apple.js');
 const { STORE_KEYS } = require('./env-schema-stores.js');
@@ -32,8 +32,6 @@ const GOOGLE_ASKS = asks({
   search: SERVICE_SWITCHES.search,
   advertising: holds('advertising.providers.adsense.client'),
 });
-const CAMPAIGNS_ON = all(SERVICE_SWITCHES.campaigns, chosen('marketing.campaigns.providers', require('./email-providers.js').emailProviderForRole('campaigns').id));
-const NEWSLETTER_ON = all(SERVICE_SWITCHES.newsletter, chosen('marketing.newsletter.providers', require('./email-providers.js').emailProviderForRole('newsletter').id));
 const APPLE_ASK = asks({ certificates: all(SERVICE_SWITCHES.certificates, hasTarget('desktop', 'mobile')) });
 const GA4_STREAM = holds('analytics.providers.google.id');
 
@@ -256,7 +254,7 @@ const ENV_SCHEMA = [
     group:       'email-marketing',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ campaigns: all(BACKEND, CAMPAIGNS_ON) }),
+    askedWhen:   asks({ campaigns: all(BACKEND, emailRoleOn('campaigns')) }),
     delivery:    { backend: 'env' },
     label:       'SendGrid API key',
     url:         'https://app.sendgrid.com/settings/api_keys',
@@ -269,7 +267,7 @@ const ENV_SCHEMA = [
     group:       'email-marketing',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ newsletter: all(BACKEND, NEWSLETTER_ON) }),
+    askedWhen:   asks({ newsletter: all(BACKEND, emailRoleOn('newsletter')) }),
     delivery:    { backend: 'env' },
     label:       'Beehiiv API key',
     url:         'https://app.beehiiv.com/settings/workspace/api',
