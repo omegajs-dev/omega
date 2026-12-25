@@ -2,8 +2,9 @@
  * The edge service's `web-analytics` operation: the whole walk over a
  * converged zone, with the account's Web Analytics sites answered by the
  * recording fake, proves the resolved `edge.providers.cloudflare.webAnalytics
- * .enabled` reaches the zone (create, update, no write) and that a token
- * without the Account Settings permissions warns without stopping the walk.
+ * .enabled` reaches the zone (create, update, no write), that a token which may
+ * not read the sites warns without stopping the walk, and that a refused write
+ * fails the operation.
  * A source guard holds the edge service to one account id resolver.
  */
 const assert = require('node:assert/strict');
@@ -12,7 +13,7 @@ const { join, relative } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const {
-  ZONE, RUM_SITES, brandConfig, fakeApi, runService, convergedResponses, rumSite, rumResponses,
+  ZONE, RUM_SITES, brandConfig, fakeApi, runService, convergedResponses, rumSite, rumResponses, forbidden,
 } = require('../../lib/edge-fixture.js');
 
 // Tests must never see a real token from the shell environment
@@ -33,9 +34,9 @@ function configWriting(webAnalytics) {
 
 const configWith = (enabled) => configWriting({ enabled });
 
-/** The whole edge walk over a converged zone, the case <t>'s console.log captured. */
-async function walk(t, config, rum) {
-  const api = fakeApi({ zones: [ZONE], responses: { ...convergedResponses(config), ...rumResponses(rum) } });
+/** The whole edge walk over a converged zone, the case <t>'s console.log captured, each write put to `refuse`. */
+async function walk(t, config, rum, refuse) {
+  const api = fakeApi({ zones: [ZONE], responses: { ...convergedResponses(config), ...rumResponses(rum) }, refuse });
   const captured = captureConsole(t);
   const result = await runService(config, api);
   return { api, result, lines: captured.map((line) => line.replace(ANSI, '')) };
@@ -158,6 +159,17 @@ describe('edge-web-analytics', () => {
     assert.strictEqual(result.status, 'error');
     assert.deepStrictEqual(result.failed.map((entry) => entry.operation), ['web-analytics']);
     assert.strictEqual(result.warned, undefined, 'a server error is never downgraded to a warning');
+  });
+
+  test('web-analytics: a token that may read the sites and not write one fails the operation with Cloudflare\'s reason, and the later step runs', async (t) => {
+    const { api, result } = await walk(t, configWith(true), { sites: [] }, forbidden);
+
+    assert.deepStrictEqual(writes(api), [`POST ${RUM_SITES}`], 'the create was attempted');
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(result.failed.map((entry) => entry.operation), ['web-analytics']);
+    assert.match(result.failed[0].reason, /Authentication error/);
+    assert.strictEqual(result.warned, undefined);
+    assert.ok(api.call('GET', '/zones/zone-1/workers/routes'), 'the workers step ran');
   });
 
   // ─── One account id resolver ─────────────────────────────────────────────────

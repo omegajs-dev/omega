@@ -1,15 +1,14 @@
 /**
- * Shared comp-plan reconciliation for the operator-product services
- * (forms, chat, email): the brand's owner account on the product is
- * set to the configured plan as an internal comp.
+ * The whole `user` step of the operator-product services (forms, chat, email): the
+ * account that owns the brand's document on the product has the configured plan, as an
+ * internal comp.
  *
- * Diff-synced on the subscription's leaf fields, and the patch masks only
- * those leaves — sibling subscription fields written by the product's own
- * backend (trial, cancellation flags, …) survive, exactly like the admin
- * SDK merge-write this replaces. A missing user document is created by the
- * same patch.
+ * Only the leaves of the subscription are compared and written, so the ones the product's
+ * own backend keeps (trial, cancellation flags) survive. A missing user document is made.
  */
 const chalk = require('chalk').default;
+
+const { ensureDoc } = require('./ensure-doc.js');
 
 const SUBSCRIPTION_FIELD_PATHS = [
   'subscription.product.id',
@@ -23,56 +22,47 @@ const SUBSCRIPTION_FIELD_PATHS = [
 ];
 
 /**
- * Ensure the owner account's subscription matches the comp plan.
+ * Set the plan of the account that owns a document.
  *
- * @param {Object} params
- * @param {Object} params.db - FirestoreREST client
- * @param {string} params.ownerUid - The owner account's UID
- * @param {{ id: string, name: string }} params.plan - The plan to grant
- * @param {boolean} params.dryRun - Report the patch instead of writing it
- * @returns {'synced'|'planned'|'updated'}
+ * @param {object} context - Handler context: `db`, the FirestoreREST client of the product
+ * @param {object} spec
+ * @param {string} spec.docPath - The owned document, whose `owner` is the account's uid
+ * @param {string} spec.label - That document in the step's words, e.g. `form abc123`
+ * @param {{ id: string, name: string }} spec.plan - The plan to grant
+ * @param {string} spec.planPath - Its config path, named when no plan is configured
+ * @returns {Promise<{ status: string, error: string }|undefined>} The step's failure, or nothing
  */
-async function ensureOwnerPlan({ db, ownerUid, plan, dryRun }) {
-  // Subscription shape matches the @omega.js/backend user schema
-  const desired = {
-    product: { id: plan.id, name: plan.name },
-    status: 'active',
-    payment: {
-      provider: 'internal',
-      frequency: 'annually',
-      price: 0,
-      resourceId: null,
-      orderId: null,
-    },
+async function ensureOwnerPlan(context, { docPath, plan, planPath, label }) {
+  const fail = (error) => {
+    console.log(`      ${chalk.red('✗')} ${error}`);
+    return { status: 'error', error };
   };
 
-  const user = await db.getDoc(`users/${ownerUid}`);
-  const sub = user?.subscription || {};
+  if (!plan?.id) return fail(`no ${planPath}.id configured`);
 
-  const drifted = sub.product?.id !== plan.id
-    || sub.product?.name !== plan.name
-    || sub.status !== 'active'
-    || sub.payment?.provider !== 'internal'
-    || sub.payment?.frequency !== 'annually'
-    || sub.payment?.price !== 0
-    || (sub.payment?.resourceId ?? null) !== null
-    || (sub.payment?.orderId ?? null) !== null;
+  const owned = await context.db.getDoc(docPath);
+  if (!owned) return fail(`${label} not found`);
+  if (!owned.owner) return fail(`${label} has no owner`);
 
-  if (!drifted) {
-    console.log(`      ${chalk.green('✓')} User ${chalk.dim(ownerUid)} already on ${chalk.cyan(plan.name)} plan ${chalk.dim('(internal)')}`);
-    return 'synced';
-  }
-
-  if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would set user ${chalk.cyan(ownerUid)} to ${chalk.cyan(plan.name)} plan ${chalk.dim('(internal)')}`);
-    return 'planned';
-  }
-
-  await db.patchDoc(`users/${ownerUid}`, { subscription: desired }, SUBSCRIPTION_FIELD_PATHS);
-
-  console.log(`      ${chalk.green('✓')} User ${chalk.dim(ownerUid)} set to ${chalk.cyan(plan.name)} plan ${chalk.dim('(internal)')}`);
-
-  return 'updated';
+  return ensureDoc(context, {
+    path: `users/${owned.owner}`,
+    label: `the plan of user ${owned.owner} (${plan.name}, internal)`,
+    // The shape of @omega.js/backend's user schema
+    desired: {
+      subscription: {
+        product: { id: plan.id, name: plan.name },
+        status: 'active',
+        payment: {
+          provider: 'internal',
+          frequency: 'annually',
+          price: 0,
+          resourceId: null,
+          orderId: null,
+        },
+      },
+    },
+    fields: SUBSCRIPTION_FIELD_PATHS,
+  });
 }
 
-module.exports = { ensureOwnerPlan, SUBSCRIPTION_FIELD_PATHS };
+module.exports = { ensureOwnerPlan };

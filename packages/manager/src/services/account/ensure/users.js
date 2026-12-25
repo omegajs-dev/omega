@@ -1,161 +1,205 @@
 /**
  * Ensure the configured admin accounts exist in Firebase Auth with the resolved
  * passwords (lib/resolve-password.js) and carry roles.admin + the highest plan.
- * Then the audit: ANY other user holding roles.admin fails the service.
+ * Then the audit, whatever was refused before it: ANY other user holding
+ * roles.admin fails the service and stops the run.
  *
  * An entry with `account: true` is created or converged; one with `marketing`
  * alone only syncs the contact, and skips quietly when no auth user exists.
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
+
+const NO_KEY = 'there is no Firebase key in the config yet (cloud.config.apiKey, which the cloud service saves)';
+const SIGNUP_ONCE = 'omega calls sign-up only for an account it just made, so no later run repeats it';
 
 module.exports = async function ensureUsers(context) {
-  const { authAdmin, firestore, accountBackend, admins, domain, apiKey, resolvePassword, brandConfig, options } = context;
-  const dryRun = options?.dryRun || false;
-
-  const counts = { ok: 0, created: 0, updated: 0, adminUpdated: 0, planned: 0, marketingSynced: 0 };
-  let warnings = 0;
+  const { authAdmin, admins } = context;
+  const unchecked = [];
 
   for (const [index, entry] of admins.entries()) {
     const { email } = entry;
     const label = `[${index + 1}/${admins.length}]`;
 
-    if (!entry.account) {
-      if (!entry.marketing) {
-        console.log(`    ${label} ${chalk.dim(`⊘ ${email}: nothing to manage (account: false, marketing: false)`)}`);
-        continue;
-      }
-
-      // Marketing-only — sync if the auth user exists, skip if not
-      const user = await authAdmin.getUserByEmail(email);
-      if (!user) {
-        console.log(`    ${label} ${chalk.dim(`⊘ ${email}: no account (marketing-only, skipped)`)}`);
-        continue;
-      }
-
-      console.log(`    ${label} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: marketing-only`);
-      warnings += await syncMarketing(accountBackend, apiKey, user.uid, dryRun, counts);
+    if (entry.account) {
+      const reason = await ensureAccount(context, entry, label);
+      if (reason) unchecked.push(reason);
       continue;
     }
 
-    // password null only in a dry run whose seed doesn't exist yet; the
-    // via-marker calls out the non-default channels (env pin, owner hook)
-    const { password, source } = await resolvePassword(email);
-    const via = source && source !== 'seed' ? ` ${chalk.dim(`· via ${source}`)}` : '';
+    if (!entry.marketing) {
+      console.log(`    ${label} ${chalk.dim(`⊘ ${email}: nothing to manage (account: false, marketing: false)`)}`);
+      continue;
+    }
+
+    // Marketing-only: sync if the auth user exists, skip if not
     const user = await authAdmin.getUserByEmail(email);
-
     if (!user) {
-      if (dryRun) {
-        console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} Would create ${chalk.cyan(email)} + admin role + signup call${via}`);
-        counts.planned++;
-        continue;
-      }
-
-      const created = await authAdmin.createUser({ email, password });
-      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(created.uid)}: account created${via}`);
-      console.log(`      ${chalk.red('✗')} Google provider not linked`);
-      counts.created++;
-
-      const adminResult = await ensureAdmin(firestore, created.uid, brandConfig, dryRun);
-      if (adminResult === 'updated') counts.adminUpdated++;
-
-      // Complete the signup flow (welcome email, marketing lists, contact inference)
-      if (!apiKey) {
-        console.log(`      ${chalk.yellow('⚠')} Skipping signup call: no Firebase API key in firebase state`);
-        warnings++;
-      } else {
-        try {
-          await accountBackend.signup(created.uid);
-          console.log(`      ${chalk.green('✓')} Signup completed`);
-        } catch (error) {
-          console.log(`      ${chalk.yellow('⚠')} Signup call failed: ${chalk.dim(error.message)}`);
-          warnings++;
-        }
-      }
+      console.log(`    ${label} ${chalk.dim(`⊘ ${email}: no account (marketing-only, skipped)`)}`);
       continue;
     }
 
-    // Existing account — converge the password
-    if (!password) {
-      // Dry run before the seed exists: it will be generated on the first real run
-      console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: would set password (seed pending)`);
-      counts.planned++;
-    } else if (await accountBackend.verifyPassword(email, password)) {
-      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: password OK${via}`);
-      counts.ok++;
-    } else if (dryRun) {
-      console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: would update password${via}`);
-      counts.planned++;
-    } else {
-      await authAdmin.updateUser(user.uid, { password });
-      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: password updated${via}`);
-      counts.updated++;
-    }
-
-    logGoogleProvider(user);
-
-    const adminResult = await ensureAdmin(firestore, user.uid, brandConfig, dryRun);
-    if (adminResult === 'planned') counts.planned++;
-    if (adminResult === 'updated') counts.adminUpdated++;
-
-    if (entry.marketing) {
-      warnings += await syncMarketing(accountBackend, apiKey, user.uid, dryRun, counts);
-    }
+    console.log(`    ${label} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: marketing-only`);
+    await syncMarketing(context, email, user.uid);
   }
 
   // Audit: only account entries may hold roles.admin
   const allowedEmails = new Set(admins.filter((e) => e.account).map((e) => e.email));
-  const unauthorized = await auditAdmins(firestore, authAdmin, allowedEmails);
-
-  const output = { users: counts };
+  const unauthorized = await auditAdmins(context, allowedEmails);
 
   if (unauthorized.length > 0) {
-    return { output, status: 'error', error: `Unauthorized admin accounts found: ${unauthorized.join(', ')}` };
+    return { status: 'error', error: `Unauthorized admin accounts found: ${unauthorized.join(', ')}` };
   }
-  if (warnings > 0) {
-    return { output, status: 'warned', reason: `${warnings} account(s) had a signup or marketing warning` };
+  if (unchecked.length > 0) {
+    return { status: 'warned', reason: unchecked.join('; ') };
   }
-  return { output };
 };
 
 /**
- * roles.admin + the highest-tier plan (last entry in payment.products) on
- * the Firestore user doc. Leaf-path merge write, so sibling fields survive.
- * Brands with no products manage only the role (omega-manager issued an
- * empty merge write every run in that case).
+ * Create one account, or converge the password, the role and the contact of the one there.
  *
- * @returns {'ok'|'planned'|'updated'}
+ * @param {Object} context - Handler context
+ * @param {Object} entry - Its row in account.admins
+ * @param {string} label - `[n/total]`, for its line
+ * @returns {Promise<string|undefined>} Why its password could not be checked, when Google refused to
  */
-async function ensureAdmin(firestore, uid, brandConfig, dryRun) {
-  const doc = await firestore.getDoc(`users/${uid}`) || {};
+async function ensureAccount(context, entry, label) {
+  const { authAdmin, firestore, resolvePassword } = context;
+  const { email } = entry;
+
+  // password null only in a dry run whose seed doesn't exist yet; the
+  // via-marker calls out the non-default channels (env pin, owner hook)
+  const { password, source } = await resolvePassword(email);
+  const via = source && source !== 'seed' ? ` ${chalk.dim(`· via ${source}`)}` : '';
+  const user = await authAdmin.getUserByEmail(email);
+
+  if (!user) {
+    console.log(`    ${label} ${chalk.cyan(email)}: no account yet${via}`);
+    await createAccount(context, { email, password });
+    return;
+  }
+
+  const { words, toSet, refusal } = await checkPassword(context, email, password);
+  console.log(`    ${label} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: ${words}${via}`);
+  if (toSet) {
+    await change(context, {
+      what: `set the password of ${email}`,
+      write: () => authAdmin.updateUser(user.uid, { password }),
+    });
+  }
+
+  logGoogleProvider(user);
+  await ensureAdmin(context, { email, uid: user.uid, doc: await firestore.getDoc(`users/${user.uid}`) });
+
+  if (entry.marketing) {
+    await syncMarketing(context, email, user.uid);
+  }
+
+  return refusal;
+}
+
+/**
+ * Look at the password in place. A write signs the admin out everywhere, so only Google's own
+ * word that it is wrong asks for one: with no key, or a check Google refuses, nobody knows.
+ *
+ * @param {Object} context - Handler context
+ * @param {string} email - The account's address
+ * @param {string|null} password - Null on a dry run whose seed does not exist yet: a real run makes a new one, so it differs
+ * @returns {Promise<{ words: string, toSet?: boolean, refusal?: string }>} `refusal`: why Google did not check it
+ * @throws {Error} When Google does not answer
+ */
+async function checkPassword({ accountBackend, apiKey }, email, password) {
+  if (!apiKey) {
+    return { words: `password not checked, ${NO_KEY}` };
+  }
+
+  try {
+    return password && await accountBackend.verifyPassword(email, password)
+      ? { words: `${chalk.green('✓')} password OK` }
+      : { words: 'password to set', toSet: true };
+  } catch (error) {
+    if (!error.refused) throw error;
+    return {
+      words: `${chalk.yellow('⚠')} password not checked${chalk.dim(`, Google says: ${error.message}`)}`,
+      refusal: `the password of ${email} was not checked, Google says: ${error.message}`,
+    };
+  }
+}
+
+/**
+ * Make a new account: the auth user, then its admin role and plan, then the sign-up call
+ * (welcome email, marketing lists, contact inference), each only when the one before was made.
+ */
+async function createAccount(context, { email, password }) {
+  const { authAdmin, accountBackend, apiKey, options } = context;
+
+  const made = await change(context, {
+    what: `create the account ${email}`,
+    write: () => authAdmin.createUser({ email, password }),
+  });
+  if (!made && !options?.dryRun) {
+    return;
+  }
+
+  const uid = made?.answer.uid ?? null;
+  if (uid) {
+    console.log(`      ${chalk.red('✗')} Google provider not linked`);
+  }
+
+  // Its document holds neither yet, and a read that failed here would lose the sign-up for good
+  const isAdmin = await ensureAdmin(context, { email, uid, doc: null });
+  if (!isAdmin && !options?.dryRun) {
+    console.log(`      ${chalk.dim(`⊘ Sign-up of ${email} not called without its admin role: ${SIGNUP_ONCE}`)}`);
+    return;
+  }
+
+  await change(context, {
+    what: `call sign-up for ${email}`,
+    write: () => {
+      if (!apiKey) throw new Error(NO_KEY);
+      return accountBackend.signup(uid);
+    },
+    known: () => (apiKey ? undefined : NO_KEY),
+    help: SIGNUP_ONCE,
+  });
+}
+
+/**
+ * roles.admin + the highest-tier plan (last entry in payment.products) on the
+ * Firestore user doc. Leaf-path merge write, so sibling fields survive.
+ * Brands with no products manage only the role.
+ *
+ * @param {Object} context - Handler context
+ * @param {string} account.email - The account's address, for the line
+ * @param {string|null} account.uid - Its id, null on a dry run that would make it
+ * @param {Object|null} account.doc - Its user doc as read, null for none
+ * @returns {Promise<boolean>} Whether the document carries both now
+ */
+async function ensureAdmin(context, { email, uid, doc }) {
+  const { firestore, brandConfig } = context;
 
   const products = brandConfig.payment?.products || [];
   const maxProduct = products[products.length - 1];
 
-  const hasAdmin = doc.roles?.admin === true;
-  const hasPlan = !maxProduct || doc.subscription?.product?.id === maxProduct.id;
+  const hasAdmin = doc?.roles?.admin === true;
+  const hasPlan = !maxProduct || doc?.subscription?.product?.id === maxProduct.id;
 
   if (hasAdmin && hasPlan) {
     console.log(`      ${chalk.green('✓')} Admin role set${maxProduct ? `, plan: ${chalk.cyan(maxProduct.id)}` : ''}`);
-    return 'ok';
+    return true;
   }
 
-  if (dryRun) {
-    const changes = [
-      ...(!hasAdmin ? ['admin role'] : []),
-      ...(!hasPlan ? [`plan ${maxProduct.id}`] : []),
-    ];
-    console.log(`      ${chalk.cyan('[DRY RUN]')} Would set ${changes.join(' + ')}`);
-    return 'planned';
-  }
-
+  const gives = [];
   const data = {};
   const fieldPaths = [];
 
   if (!hasAdmin) {
+    gives.push('the admin role');
     data.roles = { admin: true };
     fieldPaths.push('roles.admin');
   }
   if (!hasPlan) {
+    gives.push(`the plan ${maxProduct.id}`);
     data.subscription = {
       product: { id: maxProduct.id, name: maxProduct.name },
       status: 'active',
@@ -163,15 +207,11 @@ async function ensureAdmin(firestore, uid, brandConfig, dryRun) {
     fieldPaths.push('subscription.product.id', 'subscription.product.name', 'subscription.status');
   }
 
-  await firestore.patchDoc(`users/${uid}`, data, fieldPaths);
-
-  if (!hasAdmin) {
-    console.log(`      ${chalk.green('✓')} Admin role set`);
-  }
-  if (!hasPlan) {
-    console.log(`      ${chalk.green('✓')} Plan set to ${chalk.cyan(maxProduct.id)}`);
-  }
-  return 'updated';
+  const given = await change(context, {
+    what: `give ${email} ${gives.join(' and ')}`,
+    write: () => firestore.patchDoc(`users/${uid}`, data, fieldPaths),
+  });
+  return Boolean(given);
 }
 
 /**
@@ -179,7 +219,7 @@ async function ensureAdmin(firestore, uid, brandConfig, dryRun) {
  *
  * @returns {Promise<string[]>} Unauthorized admin descriptions (empty = clean)
  */
-async function auditAdmins(firestore, authAdmin, allowedEmails) {
+async function auditAdmins({ firestore, authAdmin }, allowedEmails) {
   const docs = await firestore.runQuery({
     from: [{ collectionId: 'users' }],
     where: {
@@ -211,7 +251,7 @@ async function auditAdmins(firestore, authAdmin, allowedEmails) {
 }
 
 /**
- * Whether the user has Google sign-in linked (informational — linking is a
+ * Whether the user has Google sign-in linked (informational: linking is a
  * manual browser step).
  */
 function logGoogleProvider(user) {
@@ -226,28 +266,17 @@ function logGoogleProvider(user) {
 
 /**
  * Push the user's contact to the marketing providers via the backend.
- *
- * @returns {Promise<number>} Warning count contribution (0 or 1)
  */
-async function syncMarketing(accountBackend, apiKey, uid, dryRun, counts) {
+async function syncMarketing(context, email, uid) {
+  const { accountBackend, apiKey } = context;
+
   if (!apiKey) {
-    console.log(`      ${chalk.dim('⊘ Marketing sync skipped (no Firebase API key in firebase state)')}`);
-    return 0;
+    console.log(`      ${chalk.dim('⊘ Marketing sync skipped (no Firebase API key in the config)')}`);
+    return;
   }
 
-  if (dryRun) {
-    console.log(`      ${chalk.cyan('[DRY RUN]')} Would sync marketing contact`);
-    counts.planned++;
-    return 0;
-  }
-
-  try {
-    await accountBackend.syncMarketingContact(uid);
-    console.log(`      ${chalk.green('✓')} Marketing contact synced`);
-    counts.marketingSynced++;
-    return 0;
-  } catch (error) {
-    console.log(`      ${chalk.yellow('⚠')} Marketing sync failed: ${chalk.dim(error.message)}`);
-    return 1;
-  }
+  await change(context, {
+    what: `sync the marketing contact of ${email}`,
+    write: () => accountBackend.syncMarketingContact(uid),
+  });
 }

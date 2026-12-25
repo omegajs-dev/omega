@@ -21,6 +21,7 @@ const { stopError } = require('@omega.js/devkit/stop-signals');
 
 const { runCommand } = require('../../../lib/run-command.js');
 const { npmInstall } = require('../../../lib/npm-install.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { targetEnv } = require('../../../lib/target-env.js');
 const { fingerprintTarget } = require('../lib/fingerprint.js');
 const { readCache, writeCache, CACHE_VERSION } = require('../lib/cache.js');
@@ -99,7 +100,7 @@ module.exports = async ({ brandRoot, companyRoot, targets, options }) => {
     console.log(`      ${chalk.dim('⊘ install: all dependencies resolve')}`);
     installSteps.push({ phase: 'install', success: true, skipped: true });
   } else if (options.dryRun) {
-    console.log(`      ${chalk.yellow('⊘')} install: would run npm install ${chalk.dim(`(missing: ${missing.join(', ')})`)} ${chalk.dim('[DRY RUN]')}`);
+    dryRunPlan(`run npm install (missing: ${missing.join(', ')})`);
     installSteps.push({ phase: 'install', success: true, skipped: true, dryRun: true });
   } else {
     console.log(`      ${chalk.dim('→')} npm install ${chalk.dim(`(missing: ${missing.join(', ')})`)}`);
@@ -151,7 +152,7 @@ module.exports = async ({ brandRoot, companyRoot, targets, options }) => {
       nextTargets[entry.name] = cached;
       steps.push({ phase: 'build', success: true, skipped: true, reason: 'converged' });
     } else if (options.dryRun) {
-      console.log(`      ${chalk.yellow('⊘')} ${entry.name}: would run npm run build ${chalk.dim('[DRY RUN]')}`);
+      dryRunPlan(`run npm run build in ${entry.name}`);
       steps.push({ phase: 'build', success: true, skipped: true, dryRun: true });
     } else {
       // Non-interactive runs (pipeline, CI, `omega dev`'s boot manage cycle)

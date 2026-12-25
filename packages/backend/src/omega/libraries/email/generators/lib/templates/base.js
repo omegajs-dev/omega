@@ -10,11 +10,11 @@
  */
 const { escape, safeUrl } = require('./shared-campaign.js');
 
-const DEFAULT_STYLES = `
+const defaultStyles = (theme) => `
   body { background-color: #F7FAFC; }
   h1, h2, h3 { color: #1A202C; margin: 0 0 12px; font-weight: 500; }
   h2 { font-size: 32px; line-height: 1.2; }
-  a { color: #0d6efd; }
+  a { color: ${theme.primaryColor}; }
   p { margin: 0 0 12px; color: #4A5568; }
 `;
 
@@ -29,15 +29,15 @@ const HIDDEN_ASM = `<div style="display:none;max-height:0;overflow:hidden;mso-hi
  * The required skeleton — every template wraps its content in this.
  *
  * @param {object} options
- * @param {string} [options.subject] - Email subject (for <mj-title>)
- * @param {string} [options.preview] - Preheader text
+ * @param {object} options.theme - emailTheme()'s: the look of each <mj-button> and the color of the links
+ * @param {string} [options.subject] - Email subject (for <mj-title>); `options.preview` is the preheader text
  * @param {string} [options.styles] - Additional CSS (appended to defaults)
  * @param {string} [options.width] - Body width (default '600px')
  * @param {string[]} [options.categories] - Email categories for hidden tagging
  * @param {string} content - MJML body content
  * @returns {string} Complete MJML document
  */
-function skeleton({ subject, preview, styles, width, categories }, content) {
+function skeleton({ theme, subject, preview, styles, width, categories }, content) {
   const categoryTags = (categories || [])
     .map(c => `category=${escape(c)}`)
     .join('\n                  ,\n                  ');
@@ -53,9 +53,10 @@ function skeleton({ subject, preview, styles, width, categories }, content) {
     <mj-attributes>
       <mj-all font-family="Helvetica, Arial, sans-serif" />
       <mj-text font-size="16px" line-height="1.5" color="#1A202C" />
+      <mj-button background-color="${theme.fillColor}" color="${theme.fillInk}" border-radius="4px" font-size="16px" font-weight="normal" inner-padding="10px 20px" padding="24px 0 0 0" />
       <mj-section padding="0" />
     </mj-attributes>
-    <mj-style>${DEFAULT_STYLES}${styles || ''}</mj-style>
+    <mj-style>${defaultStyles(theme)}${styles || ''}</mj-style>
   </mj-head>
   <mj-body background-color="#F7FAFC" width="${width || '600px'}">
 ${content}
@@ -135,14 +136,14 @@ function signoff(data, theme) {
 }
 
 /**
- * CTA button (dark style).
+ * CTA button, in the look skeleton() gives every button.
  */
 function button(btn) {
   if (!btn?.url || !btn?.text) {
     return '';
   }
 
-  return `<mj-button href="${safeUrl(btn.url)}" background-color="#1A202C" color="#ffffff" border-radius="4px" font-size="16px" font-weight="normal" inner-padding="10px 20px" padding="24px 0 0 0">${escape(btn.text)}</mj-button>`;
+  return `<mj-button href="${safeUrl(btn.url)}">${escape(btn.text)}</mj-button>`;
 }
 
 /**

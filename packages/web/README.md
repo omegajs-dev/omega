@@ -48,11 +48,11 @@ npx omega deploy    # THE publish verb (D13): sync (push triggers nothing) → d
                     #   build.yml so CI builds + publishes; --dry-run prints the exact
                     #   POST, --local builds only (docs/shared/deploys.md in the Omega repo)
 npx omega update    # dependency freshness (npu semantics): installed/wanted/latest +
-                    #   patch/minor/major per dep; releases < 7 days old QUARANTINED;
-                    #   installs the non-breaking non-quarantined set via npu (--dry-run
-                    #   only reports)
-                    #   (--major explicit; --min-age N / --force-fresh tune the hold;
-                    #   file: specs skipped — docs/shared/updates.md in the Omega repo)
+                    #   patch/minor/major per dep; a release your own npm would refuse
+                    #   as too new QUARANTINED; installs the non-breaking
+                    #   non-quarantined set via npu (--dry-run only reports)
+                    #   (--major explicit; --force-fresh passes your npm's wait for one
+                    #   run; file: specs skipped: docs/shared/updates.md in the Omega repo)
 npx omega customize <url>  # materialize a default page into src/pages/ (spec §8):
                     #   composition-wrapped pages prefill the theme's section
                     #   one-liners (no copy inlined — sections keep flowing),
@@ -109,7 +109,7 @@ in ~20 s total.
 | [collections.js](src/collections.js) | posts / alternatives / team / updates collections + taxonomy aggregation (deterministic date-desc, slug tie-break order), and the same registration for the brand's own collections |
 | [dynamic-pages.js](src/dynamic-pages.js) | Dynamic pages, the jekyll-uj-powertools dynamic-pages successor: `targets.web.collections` declares a brand's own collection (`docs: { field: 'doc.category', size, title, description, permalink }`), its documents live in `_docs/` and publish at `/docs/<slug>`, and the engine generates the paginated listing (`/docs`, `/docs/2…`) plus one page per category of `field` (`/docs/categories/<slug>`) as virtual templates on the default-page lane — a consumer page at any of those permalinks takes that URL over. The documents are consumer FILES, so they are served at data time instead: each one gets the same `collection` block its generated siblings carry, plus its own `meta.title` (`<Document> - <Collection> - <Brand>`) and `meta.description` derived from the document's own frontmatter, and `blueprint/collection/document` is the layout that renders it (masthead h1 + prose, the listing/category siblings' shape) |
 | [social-pages.js](src/social-pages.js) | Social shortlinks (#429), legacy UJM's per-social redirect pages: every entry of the `socials` config block generates a redirect page at `/<platform>` on the `modules/utilities/redirect` layout, as a virtual template on the default-page lane — so a consumer page at `/<platform>` takes that URL over, and the layout's own noindex + sitemap exclusion apply. The string form is a handle whose profile URL (template-kit's platform patterns, the same ones `omega_social` and JSON-LD `sameAs` read) IS the destination; the object form `{ handle, redirect }` sends the shortlink somewhere else while the handle keeps naming the profile. Nowhere to point (blank handle, or an unknown platform with no `redirect`) generates nothing; a malformed entry is a hard error |
-| [markdown-images.js](src/markdown-images.js) | Markdown `![alt](src)` renders through template-kit's `buildImageHtml` (the `omega_image` builder — one image-markup SSOT): responsive `<picture>` + lazy placeholder for local raster images, the plain lazy `<img>` lane for external or non-raster sources. `@post/<file>` resolves to `/assets/images/blog/post-<post.id>/<file>`; used off a post it FAILS the build naming the file. Note: feeds embed the rendered (lazy) markup, so feed readers see the placeholder — legacy parity |
+| [markdown-images.js](src/markdown-images.js) | Markdown `![alt](src)` renders through template-kit's `buildImageHtml` (the `omega_image` builder — one image-markup SSOT): responsive `<picture>` + lazy placeholder for a picture the build makes [sizes](../../docs/web/template-kit.md#pictures-and-videos) of, the plain lazy `<img>` for any other. `registerMarkdown()` sets up both of a site's markdown renderers with it. `@post/<file>` resolves to `/assets/images/blog/post-<post.id>/<file>`; used off a post it FAILS the build naming the file. Note: feeds embed the rendered (lazy) markup, so feed readers see the placeholder — legacy parity |
 | [limit-collections.js](src/limit-collections.js) | Dev-mode collection sampling (`targets.web.dev.limitCollections`, the jekyll-uj-powertools limit-collections successor): first-N in collection order, or a random sample with `randomize: true`; the sampled-out documents are skipped before render, so they cost no pages, collection entries or taxonomy terms. Development builds only, loud on every build; the config is validated in production too, where nothing is ever sampled |
 | [layouts.js](src/layouts.js) | Layered layout delivery, zero copying: virtual templates (build) / symlink farm (dev, watchable) |
 | [layers.js](src/layers.js) | `collectLayered()` — first-layer-wins file resolution (themes, page modules, default pages) — over `collectProviders()`, which keeps every layer that provides a path (what the override map reports as shadowed) |
@@ -123,12 +123,13 @@ in ~20 s total.
 | [entry-outputs.js](src/entry-outputs.js) | `readEntryOutputs()`: esbuild's metafile into the manifest's js block, each entry's URL and `js.imports` (every chunk an entry's STATIC import chain reaches; a dynamic `import()` ends the walk) |
 | [page-assets.js](src/page-assets.js) | What one page loads, registered by the engine as computed data: `pageAssets` (by URL), `layoutAssets` (by layout chain), `modulePreloads` (entry URL → the chunks to preload beside it, each shared chunk once) |
 | [live-manifest.js](src/live-manifest.js) | `refreshLiveManifest()`: `omega dev` folds a rebuild's content lists (the font preloads, `js.imports`) into the live manifest the engine renders from |
-| [path-prefix.js](src/path-prefix.js) | Base-path support (#355): `resolvePathPrefix()` normalizes the publisher's `OMEGA_PATH_PREFIX`, and the emit lanes mount root-relative URLs under it — `prefixHtml()` (the engine's `omega-path-prefix` transform: href/src/srcset/action plus the `<html data-omega-path-prefix>` stamp the browser half reads) and `prefixCss()` (the theme sheets' `url()` targets). Unset = no pass runs |
+| [path-prefix.js](src/path-prefix.js) | Base-path support (#355): `resolvePathPrefix()` normalizes the publisher's `OMEGA_PATH_PREFIX`, and the emit lanes mount root-relative URLs under it — `prefixHtml()` (the engine's `omega-path-prefix` transform: href/src/srcset/action/poster and the late addresses in `data-lazy`, plus the `<html data-omega-path-prefix>` stamp the browser half reads) and `prefixCss()` (the theme sheets' `url()` targets). Unset = no pass runs |
 | [service-worker.js](src/service-worker.js) | `buildServiceWorker()` — esbuild iife bundle of the consumer's `src/service-worker.js` (or the packaged `sw/entry.js`) to dist root `/service-worker.js`; `writeBuildMeta()` — the build manifest at `/build.js` (JSONP config transport for the worker) + `/build.json` (page-side; the client version check reads `timestamp`, the `/status` page shows the rest: theme, package versions, repo, commit) |
 | [build.js](src/build.js) | `buildSite()` — assets → service worker/meta → static → imagemin → Eleventy → PurgeCSS orchestration with per-phase timings (what `omega build` runs) |
-| [imagemin.js](src/imagemin.js) | Responsive image matrix (the UJM imagemin successor): 320/640/1024 + original × source-format + webp @ q80 over `dist/assets/images` (favicon dir exempt), content-addressed cache at the brand `.omega`, `devImageFallback()` dev-server middleware |
+| [imagemin.js](src/imagemin.js) | Responsive image matrix: 320/640/1024 + original × source-format + webp @ q80 over `dist/assets/images` ([which pictures](../../docs/web/template-kit.md#pictures-and-videos)). A picture ships under the name the brand gave it, capitals in the ending included. Cache at the brand `.omega`, `devImageFallback()` dev-server middleware |
 | [inline-icons.js](src/inline-icons.js) | Build-time icon inlining ([#619](https://github.com/omegajs-dev/omega/issues/619)): the engine's `omega-inline-icons` transform fills every empty `<i>` whose classes name an icon — Font Awesome or the `omega-flag-*` namespace — with that icon's SVG, in markup byte-identical to what the runtime watcher (`runtime/icons.js`) would produce, so static chrome costs zero fetches and no icon renders two ways. A name the set has no file for is left empty and marked `data-omega-icon-missing` |
 | [minify-html.js](src/minify-html.js) | Production HTML minification (UJM minifyHtml successor) — Rust minifier with the legacy extraction dance (JSON-LD minified as JSON, inline scripts esbuild-minified, IE conditionals preserved); engine mounts it as a transform for `environment: 'production'`, .html outputs only |
+| [page-tags.js](src/page-tags.js) | Reads a built page's tags, and holds the one list of the attributes with an address in them, for the link check ([link-resolver.js](src/link-resolver.js)), the audit checks ([dist-audit.js](src/dist-audit.js)) and the base path |
 | [purge.js](src/purge.js) | Cloudflare cache purge (UJM cloudflare-purge successor, de-ITW'd — direct API, brand's own `CLOUDFLARE_TOKEN`): zone from config `cloudflare.zone` or brand-url apex lookup; `omega purge` command, auto after `omega deploy --direct`, CI workflow step when the secret exists |
 | [paths.js](src/paths.js) | Packaged content locations (themes/core/defaults/scaffold/runtime/translations) + `resolveClientEntry()` |
 | [cli.js](src/cli.js) + [commands/](src/commands) | The `omega` CLI: devkit's shared router (bin/omega → cli.js → commands/<name>.js), with dotenv from the consumer root |
@@ -221,7 +222,7 @@ in ~20 s total.
   `post.image: false` + no author, exercising the designed no-media panel
   (serif category monogram) and the brand-byline author fallback; both
   contracts apply to real posts too (`post.image: false` → no-media panel,
-  a path → that image, absent → the legacy id-path convention).
+  a path → that image, absent → [the file in its own folder](../../docs/web/template-kit.md#pictures-and-videos)).
 - `sw/`: the service worker. `omega.js` is the worker's one instance
   (`import omega from '@omega.js/web/service-worker'; await omega.initialize();`):
   FCM background messaging, notification clicks, the `update-cache` command,
@@ -294,8 +295,8 @@ the production build's `dist/CNAME` step reads one as such, so setting that
 value keeps the project shape instead of flipping the site to the domain root.
 
 Three lanes carry it ([path-prefix.js](src/path-prefix.js)): the rendered HTML
-(`href`/`src`/`srcset`/`action`, which covers asset URLs, favicons, config-sourced
-brand images and every internal link), the emitted CSS (`url()` targets — the
+(`href`/`src`/`srcset`/`action`/`poster` and the late addresses in `data-lazy`: asset URLs,
+pictures, favicons, config-sourced brand images and every internal link), the emitted CSS (`url()` targets — the
 theme sheets' `@font-face` sources), and the runtime, which reads the value off
 `<html data-omega-path-prefix>` through `core/js/libs/path-prefix.js` rather
 than baking it into a bundle. Page IDENTITY stays site-relative:
@@ -435,8 +436,8 @@ example, and the four questions to read a page against them:
   is optional: the redirect layout hops at import time and exports nothing, so
   no stub may name a `default` esbuild can prove undefined, #742).
 - **Scaffolding (`ensureTarget()`, every verb)** — devkit's defaults engine over
-  `scaffold/`: marker-section merges live-sync .gitignore and .gitattributes
-  (Custom sections preserved verbatim, a pre-marker file converging once), config/omega.json5 seeds then
+  `scaffold/`: a marker-section merge live-syncs .gitignore
+  (its Custom section preserved verbatim, a pre-marker file converging once), config/omega.json5 seeds then
   JSON5-defaults-merges (consumer values win), the Ruby-free CI workflow
   re-templates every run, `src/**` is consumer-owned after seeding. A project
   used alone also gets `.nvmrc` and `devEngines.runtime` in `package.json`,
@@ -446,6 +447,7 @@ example, and the four questions to read a page against them:
   concurrency group — because GitHub runs workflows from the repo root only.
   NO pages are copied — the default set stays virtual. package.json scripts
   sync to the omega commands.
+  - A website used alone gets a `.gitattributes` too, which marks its content. In a brand that file is the brand root's ([what needs no test](../../docs/shared/testing.md#what-needs-no-test-in-a-brand)).
 - **Migration (the web leg of the brand root's `omega migrate`)** converts a UJM consumer in
   place: legacy configs → omega.json5 keys the strict schema declares (shared sections
   with unified spellings: `analytics.providers.<p>.id`, `cloud.{provider,config}`,
@@ -611,9 +613,9 @@ source format AND webp, quality 80, metadata stripped, upscaling allowed so
 every variant name always exists (`hero.jpg` → `hero-320px.jpg`,
 `hero-320px.webp`, … `hero.webp` — `@srcset` markup never 404s). The original
 NAME survives (re-encoded, so URL contracts hold), svg/gif/webp pass through
-verbatim, the `favicon/` dir is exempt (its file names are the contract), and
+verbatim, the `favicon/` and `core/` dirs are exempt, and
 an undecodable file warns and ships verbatim — never a failed build.
-`targets.web.imagemin: false`, or `enabled: false` in it, opts a brand out.
+`targets.web.imagemin: false`, or `enabled: false` in it, opts a brand out: no size is made, and no page names one.
 
 Outputs are reproducible binaries and NEVER commit: the content-addressed
 cache lives at the brand's `.omega/cache/imagemin` (source or settings

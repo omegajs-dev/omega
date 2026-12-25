@@ -52,7 +52,7 @@ async function manageWorkspace(t, root, env) {
 describe('config-defaults', () => {
   test('a brand of a company keeps its file byte for byte, and what it does not say comes from the company', async (t) => {
     const { env } = companyMachine(`{
-  marketing: { newsletter: { enabled: false } },
+  marketing: { newsletter: { enabled: true } },
   payment: { currency: 'EUR' },
   translation: { default: 'de' },
 }`, { base: BASE });
@@ -63,7 +63,7 @@ describe('config-defaults', () => {
 
     assert.strictEqual(readConfigSource(root), before);
     const { config } = loadConfig(root, undefined, { env });
-    assert.deepStrictEqual([config.marketing.newsletter.enabled, config.payment.currency, config.translation.default], [false, 'EUR', 'de']);
+    assert.deepStrictEqual([config.marketing.newsletter.enabled, config.payment.currency, config.translation.default], [true, 'EUR', 'de']);
   });
 
   test('a brand with no company keeps its file too, resolves every default, and has no line named', async (t) => {
@@ -114,7 +114,7 @@ describe('config-defaults', () => {
 
     // The schema answer reaches every manager read site through DEFAULTS…
     assert.strictEqual(DEFAULTS.search.providers.searchConsole.enabled, schemaDefaults().search.providers.searchConsole.enabled);
-    assert.strictEqual(DEFAULTS.marketing.prune.enabled, true);
+    assert.deepStrictEqual([DEFAULTS.marketing.campaigns.enabled, DEFAULTS.marketing.newsletter.enabled, DEFAULTS.marketing.prune.enabled], [true, false, false]);
     assert.strictEqual(DEFAULTS.inbound.chat.providers.chatsy.enabled, true);
     const schema = schemaDefaults();
     for (const name of ['enabled', 'server.enabled', 'assets.enabled', 'payment.enabled', 'seo.enabled', 'certificates.enabled', 'account.enabled']) {

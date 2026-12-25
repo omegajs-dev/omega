@@ -2,22 +2,25 @@
  * Forms service tests: both operations against real Firestore and Auth emulators,
  * each case in a project of its own. Holds the skips, the no-op on a converged
  * brand, the form's managed fields, the form-not-found error, the owner's plan
- * with the product's own fields kept, the minted form, and a dry run that writes
- * nothing. The emulator cases fail without the firebase CLI or a JVM; the prompts
- * run over test streams, since they wait for a person at a keyboard.
+ * with the product's own fields kept, the minted form, what a refused write does,
+ * and a dry run that writes nothing. The emulator cases fail without the firebase
+ * CLI or a JVM; the prompts run over test streams, since they wait for a person.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs, shownPieces } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs, shownPieces, captureConsole } = require('@omega.js/devkit/test');
 const jetpack = require('fs-jetpack');
+const JSON5 = require('json5');
 
 const opener = require('@omega.js/devkit/open');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/forms/index.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
-const { startProjects } = require('../lib/emulator-projects.js');
+const { startProjects, DENIED } = require('../lib/emulator-projects.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
+const { reversedKeys } = require('../lib/reversed-keys.js');
 
 const BRAND_NAME = 'Fixture Brand';
 const FORM_ID = 'form_fixture1';
@@ -100,6 +103,9 @@ function rootWith(slapform) {
 }
 `);
 }
+
+/** The form id a brand root's config holds. */
+const formIdOf = (brandRoot) => JSON5.parse(readConfigSource(brandRoot)).forms.providers.slapform.formId;
 
 describe('forms', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
@@ -234,11 +240,34 @@ describe('forms', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(project.reads(), [FORM_PATH, FORM_PATH, USER_PATH]);
-      assert.strictEqual(result.state.formId, FORM_ID);
-      assert.strictEqual(result.state.ownerUid, OWNER_UID);
-      assert.strictEqual(result.output.form.synced, true);
-      assert.strictEqual(result.output.user.synced, true);
+      assert.strictEqual(result.changes, undefined);
     });
+
+    test('forms: a form and an owner that hold the wanted values in another key order are no drift', async () => {
+      const project = await projectWith({ form: reversedKeys(CONVERGED_FORM), user: reversedKeys({ subscription: subscription() }) });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+    });
+
+    // ─── What Slapform's database refuses ────────────────────────────────────────
+    for (const [step, refused] of [['form', FORM_PATH], ['user', USER_PATH]]) {
+      test(`${step}: its refused write fails the step with the reason and leaves the document, and the other step's is made`, async (t) => {
+        captureConsole(t, ['log', 'warn', 'error']);
+        const documents = { [FORM_PATH]: { ...CONVERGED_FORM, name: 'Old Name' }, [USER_PATH]: { subscription: subscription('mini', 'Mini') } };
+        const project = await projectWith({ form: documents[FORM_PATH], user: documents[USER_PATH] });
+        project.refuse = ({ write, path: asked }) => write && asked === refused && DENIED;
+
+        const result = await runService(brandConfig(), { project });
+
+        assertRefusedAlone(result, step, /Missing or insufficient permissions/);
+        assert.deepStrictEqual(await project.read(refused), documents[refused]);
+        assert.deepStrictEqual(project.writes(), [FORM_PATH, USER_PATH]);
+        assert.deepStrictEqual(ended(result).toSorted(), ['failed', 'made']);
+      });
+    }
 
     // One line in the company's `.env` names one path for every brand of it
     test('forms: a relative key path is the company\'s file when the brand has none, and the brand\'s own when it has one', async () => {
@@ -285,7 +314,7 @@ describe('forms', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(await project.read(FORM_PATH), { name: FORM_NAME, owner: OWNER_UID, settings: { enabled: true, theme: 'dark' }, fields: ['email'] });
       assert.deepStrictEqual(project.writes(), [FORM_PATH]);
-      assert.strictEqual(result.output.form.updated, true);
+      assert.deepStrictEqual(ended(result), ['made']);
     });
 
     test('forms: a disabled form is re-enabled', async () => {
@@ -319,8 +348,7 @@ describe('forms', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(await project.read(USER_PATH), { subscription: subscription() });
       assert.deepStrictEqual(project.writes(), [USER_PATH]);
-      assert.strictEqual(result.output.user.updated, true);
-      assert.strictEqual(result.state.ownerUid, OWNER_UID);
+      assert.deepStrictEqual(ended(result, 'user'), ['made']);
     });
 
     test('forms: a user on a lower plan is moved to the configured plan, the product\'s own fields kept', async () => {
@@ -340,7 +368,6 @@ describe('forms', () => {
 
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual((await project.read(USER_PATH)).subscription.product, { id: 'sumo', name: 'Sumo' });
-      assert.strictEqual(result.output.user.plan, 'sumo');
     });
 
     test('forms: a form without an owner field errors the user operation', async () => {
@@ -350,11 +377,12 @@ describe('forms', () => {
 
       assert.strictEqual(result.status, 'error');
       assert.deepStrictEqual(project.writes(), []);
-      assert.strictEqual(result.output.form.synced, true); // the form op itself passed
+      assert.deepStrictEqual(operationsOf(result.failed), ['user']); // the form op itself passed
     });
 
     // ─── Dry run ─────────────────────────────────────────────────────────────────
-    test('forms: dry run on a fully drifted brand performs zero mutations', async () => {
+    test('forms: dry run on a fully drifted brand performs zero mutations, and each change is one "would" line and one planned entry', async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
       const form = { name: 'Old Name', owner: OWNER_UID, settings: { enabled: false } };
       const project = await projectWith({ form, user: null });
 
@@ -364,10 +392,8 @@ describe('forms', () => {
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(await project.read(FORM_PATH), form);
       assert.strictEqual(await project.read(USER_PATH), null);
-      assert.strictEqual(result.output.form.planned, 'update');
-      assert.strictEqual(result.output.user.planned, 'grandmaster');
-      // no durable state lands in a dry run
-      assert.strictEqual(result.state, null);
+      assert.deepStrictEqual([ended(result, 'form'), ended(result, 'user')], [['planned'], ['planned']]);
+      assert.deepStrictEqual(unsaid(result, lines), []);
     });
 
     // ─── 2b create-on-missing (operator SA mints the brand's own form) ───────────
@@ -391,8 +417,9 @@ describe('forms', () => {
 
       // The form: shape-templated from the donor, owned by the new user, its embedded
       // id re-pointed at itself, its name and switch converged in the same run
-      const { formId } = result.state;
+      const formId = formIdOf(brandRoot);
       assert.match(formId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
+      assert.deepStrictEqual([...new Set(ended(result, 'setup'))], ['made']);
       assert.deepStrictEqual(await project.read(`forms/${formId}`), { id: formId, name: FORM_NAME, owner: uid, settings: { enabled: true }, fields: ['email', 'message'] });
       assert.deepStrictEqual(await project.read('forms/tmplForm1'), TEMPLATE_FORM, 'the donor is left alone');
 
@@ -402,17 +429,62 @@ describe('forms', () => {
       assert.ok(written.includes('// formId lands here'));
     });
 
-    test('forms 2b: dry run plans the mint: zero writes, no user creation, no writeback', async () => {
+    test('forms 2b: dry run plans the mint: zero writes, no user creation, no writeback', async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
       const project = await projectWithDonor();
       const brandRoot = rootWith('{ enabled: true, templateFormId: "tmplForm1" }');
 
       const result = await runService(createConfig(), { project, brandRoot, options: { dryRun: true } });
 
       assert.strictEqual(result.status, 'skipped');
-      assert.match(result.reason, /creation planned/);
+      assert.deepStrictEqual([...new Set(ended(result, 'setup'))], ['planned']);
+      assert.deepStrictEqual(unsaid(result, lines), []);
       assert.deepStrictEqual(project.writes(), []);
       assert.strictEqual(await project.signIn(CONTACT, PASSWORD), null);
       assert.ok(!readConfigSource(brandRoot).includes('formId:'), 'no writeback on dry run');
+    });
+
+    // What Slapform may refuse on the way to the form, and the form documents it was asked to write by then
+    for (const [what, refuses, asked] of [
+      ['the account that would own it', ({ call }) => call === 'accounts', 0],
+      ['that account\'s document', ({ write, path: docPath }) => write && docPath.startsWith('users/'), 0],
+      ['the form itself', ({ write, path: docPath }) => write && docPath.startsWith('forms/'), 1],
+    ]) {
+      test(`forms 2b: ${what} refused fails the service under \`setup\`: no form is saved, no step runs, and the run may go on`, async (t) => {
+        captureConsole(t, ['log', 'warn', 'error']);
+        const project = await projectWithDonor();
+        project.refuse = (call) => refuses(call) && DENIED;
+        const brandRoot = rootWith('{ enabled: true, templateFormId: "tmplForm1" }');
+        const source = readConfigSource(brandRoot);
+
+        const result = await runService(createConfig(), { project, brandRoot });
+
+        assertRefusedAlone(result, 'setup', /Missing or insufficient permissions/);
+        assert.strictEqual(project.writes().filter((docPath) => docPath.startsWith('forms/')).length, asked);
+        assert.strictEqual(readConfigSource(brandRoot), source);
+        assert.deepStrictEqual([...new Set(operationsOf(result.changes))], ['setup'], 'no step ran');
+      });
+    }
+
+    test('forms 2b: an account whose document was refused gets it on the next run, and then owns the form', async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const project = await projectWithDonor();
+      const brandRoot = rootWith('{ enabled: true, templateFormId: "tmplForm1" }');
+      project.refuse = ({ write, path: docPath }) => write && docPath.startsWith('users/') && DENIED;
+      assertRefusedAlone(await runService(createConfig(), { project, brandRoot }), 'setup', /Missing or insufficient permissions/);
+      const uid = await project.signIn(CONTACT, PASSWORD);
+      assert.ok(uid, 'the account alone was made');
+
+      project.refuse = () => null;
+      const result = await runService(createConfig(), { project, brandRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(await project.signIn(CONTACT, PASSWORD), uid);
+      assert.strictEqual(project.writes().filter((call) => call === 'accounts').length, 1, 'no second account is asked for');
+      const user = await project.read(`users/${uid}`);
+      assert.strictEqual(user.auth.email, CONTACT);
+      assert.match(user.api.privateKey, /^[A-Za-z0-9]{43}$/, 'a whole account document, with its own api key');
+      assert.strictEqual((await project.read(`forms/${formIdOf(brandRoot)}`)).owner, uid);
     });
 
     test('forms 2b: an existing product user is reused: no account created, its document and password kept', async () => {
@@ -424,7 +496,8 @@ describe('forms', () => {
       const result = await runService(createConfig(), { project, brandRoot });
 
       assert.strictEqual(result.status, 'success');
-      const formPath = `forms/${result.state.formId}`;
+      assert.deepStrictEqual(ended(result, 'setup'), ['made'], 'the form alone');
+      const formPath = `forms/${formIdOf(brandRoot)}`;
       assert.strictEqual((await project.read(formPath)).owner, 'uid_existing9');
       assert.deepStrictEqual([...new Set(project.writes())], [formPath], 'only the form doc written');
       assert.strictEqual(await project.signIn(CONTACT, 'its-own-password'), 'uid_existing9');
@@ -461,9 +534,9 @@ describe('forms', () => {
         const run = runService(config, { project, brandRoot });
         await tty.answer('Set up now?', '\r'); // Yes
         await tty.answer('Slapform form ID:', `${FORM_ID}\r`);
-        const result = await run;
+        assert.strictEqual((await run).status, 'success');
 
-        assert.strictEqual(result.state.formId, FORM_ID);
+        assert.deepStrictEqual(project.reads(), [FORM_PATH, FORM_PATH, USER_PATH], 'the landed id drove the run');
         assert.deepStrictEqual(opened, ['https://slapform.com']);
         const written = readConfigSource(brandRoot);
         assert.ok(written.includes(`formId: "${FORM_ID}"`));

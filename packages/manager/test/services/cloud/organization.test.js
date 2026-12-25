@@ -16,7 +16,7 @@ const { companyMachine } = require('../../lib/company-machine.js');
 const { readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const {
-  DOMAIN, PROJECT, EXPECTED_SDK, stagedRoot, fakeFirebase, convergedCf, runService, convergedResponses,
+  DOMAIN, PROJECT, EXPECTED_SDK, stagedRoot, fakeFirebase, convergedCf, runService, convergedResponses, denied,
 } = require('../../lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
@@ -66,7 +66,7 @@ function stageBrand({ company = ACME, brand, shared = false } = {}) {
 /** Google, for a project of the organization `answer` gives: an id, null for none, or a function that throws. */
 const google = (answer, more = {}) => fakeFirebase({ getProjectOrganization: answer, listOrganizations: ORGANIZATIONS, ...more });
 
-const step = (run, firebaseApi) => ensureOrganization({ ...run, firebaseApi, projectId: PROJECT });
+const step = (run, firebaseApi) => ensureOrganization({ ...run, firebaseApi, projectId: PROJECT, changes: [] });
 
 /** The whole cloud service over a project converged in every other way. */
 const walk = ({ brandConfig, ...run }, firebase) => runService(brandConfig, { ...run, firebase, cloudflare: convergedCf() });
@@ -267,29 +267,38 @@ describe('cloud-organization', () => {
     assert.strictEqual(firebase.callsTo('listBrands').length, 1, 'the consent screen step ran');
   });
 
-  test('a move Google refuses, or has not finished, is one line that says which, and the later steps run', async (t) => {
+  /** The whole walk of a run whose person says "Move it", Google answering the move with `ending`. */
+  async function moved(t, ending) {
+    const tty = openTerminal(t);
+    const firebase = google(null, { ...convergedResponses(), moveProject: ending });
+
+    const running = walk(stageBrand().next(), firebase);
+    await tty.answer('Not now', MOVE_IT);
+
+    return { firebase, result: await running };
+  }
+
+  test('a move Google refuses fails the step with its reason and what the account needs, and the later steps run', async (t) => {
     const printed = printedBy(t);
-    const endings = [
-      [
-        () => { throw new Error('The caller does not have permission'); },
-        /Google refused the move: The caller does not have permission\. The account needs Project IAM Admin on the project and Project Creator on the organization\./,
-      ],
-      [{ pending: true, operationName: 'operations/pm.1' }, /still|not finished/i],
-    ];
 
-    for (const [ending, said] of endings) {
-      const from = printed().length;
-      const tty = openTerminal(t);
-      const firebase = google(null, { ...convergedResponses(), moveProject: ending });
+    const { firebase, result } = await moved(t, denied);
 
-      const running = walk(stageBrand().next(), firebase);
-      await tty.answer('Not now', MOVE_IT);
-      const result = await running;
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(result.failed.map(({ operation }) => operation), ['organization']);
+    assert.match(result.failed[0].reason, /The caller does not have permission/);
+    assert.strictEqual(result.goOn, true, 'a refused move never costs the run');
+    assert.match(printed(), /Project IAM Admin on the project and Project Creator on the organization/);
+    assert.strictEqual(firebase.callsTo('listBrands').length, 1, 'the consent screen step ran');
+  });
 
-      assert.match(printed().slice(from), said);
-      assert.strictEqual(result.status, 'warned', String(said));
-      assert.deepStrictEqual(result.warned.map(({ operation }) => operation), ['organization'], String(said));
-      assert.strictEqual(firebase.callsTo('listBrands').length, 1, 'the consent screen step ran');
-    }
+  test('a move Google has not finished is a warning that says so, and the later steps run', async (t) => {
+    const printed = printedBy(t);
+
+    const { firebase, result } = await moved(t, { pending: true, operationName: 'operations/pm.1' });
+
+    assert.match(printed(), /still|not finished/i);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.warned.map(({ operation }) => operation), ['organization']);
+    assert.strictEqual(firebase.callsTo('listBrands').length, 1, 'the consent screen step ran');
   });
 });

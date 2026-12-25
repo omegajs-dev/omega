@@ -8,7 +8,7 @@
  * One home, same hex in, same ramp out: @omega.js/web inlines the ramp into
  * <head> after its bundles, @omega.js/desktop and @omega.js/extension write
  * `renderBrandScss()` below to a generated `_brand.scss` their sass tasks
- * compile, and @omega.js/backend's newsletter reads the light half.
+ * compile, and @omega.js/backend's emails read the light half.
  */
 
 const INK_DARK = '#111213';
@@ -203,25 +203,30 @@ function composeStates(rgb, hsl, direction = hsl.l < HOVER_LIGHTEN_THRESHOLD ? 1
 /**
  * The shade that is drawn: the color itself when it shows on the page and on a card, else
  * its lightness moved until the well shows it too, with states that go further the same way.
+ * A state of the color itself that all three do not show takes that further one in its place.
  * @param {{ r: number, g: number, b: number }} rgb - the fill's channels
  * @param {{ h: number, s: number, l: number }} hsl - same color in HSL
  * @param {object} mode - LIGHT_MODE or DARK_MODE
  * @returns {object} { color, channels, hover, active }
  */
 function composeDrawn(rgb, hsl, { grounds, direction }) {
-  if (isVisible(rgb, grounds.slice(0, 2))) {
-    return composeStates(rgb, hsl);
-  }
-
   // Always ends: black shows on every light ground, white on every dark one
-  let drawnHsl = hsl;
-  let drawnRgb = rgb;
-  for (let step = 1; !isVisible(drawnRgb, grounds); step += 1) {
-    drawnHsl = { ...hsl, l: hsl.l + (direction * LIGHTNESS_STEP * step) };
-    drawnRgb = hslToRgb(drawnHsl);
+  let movedHsl = hsl;
+  let movedRgb = rgb;
+  for (let step = 1; !isVisible(movedRgb, grounds); step += 1) {
+    movedHsl = { ...hsl, l: hsl.l + (direction * LIGHTNESS_STEP * step) };
+    movedRgb = hslToRgb(movedHsl);
+  }
+  const moved = composeStates(movedRgb, movedHsl, direction);
+
+  if (!isVisible(rgb, grounds.slice(0, 2))) {
+    return moved;
   }
 
-  return composeStates(drawnRgb, drawnHsl, direction);
+  const own = composeStates(rgb, hsl);
+  const seen = (state) => (isVisible(parseHex(own[state]), grounds) ? own[state] : moved[state]);
+
+  return { ...own, hover: seen('hover'), active: seen('active') };
 }
 
 /**

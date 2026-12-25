@@ -196,6 +196,7 @@ describe('The frequent cron ensures the recurring campaigns', () => {
 
   for (const [how, newsletter] of [
     ['the-newsletter-off', { enabled: false }],
+    ['no-line-about-the-newsletter', { enabled: undefined }],
     ['beehiiv-off', { providers: { beehiiv: false } }],
   ]) {
     test(`a-brand-with-${how}-gets-the-four-sales-and-no-newsletter`, step(async () => {

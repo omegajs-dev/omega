@@ -11,7 +11,11 @@
  * shared by the verify output in ensure/segments.js.
  */
 const chalk = require('chalk').default;
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { BACKEND_FIELDS_MAP } = require('../../../lib/backend-marketing.js');
+
+// The code of a segment only a person can build, told from a step the browser could not take
+const MANUAL_CONDITION = 'MANUAL_CONDITION';
 
 // Operator → human-readable phrasing for the dashboard instructions
 const OP_DISPLAY = {
@@ -58,7 +62,8 @@ function beehiivOperator(op) {
  * @param {AutomationClient} client - Connected automation client
  * @param {Object} segment - @omega.js/backend segment ({ name, display, conditions, logic })
  * @throws {Error} on any step it can't complete. A not_within condition is one: it
- *   needs a manual "Signup date" attribute, and the error carries the steps.
+ *   needs a manual "Signup date" attribute, and the error, with the code
+ *   MANUAL_CONDITION, carries the steps.
  */
 async function automateCreateSegment(client, segment) {
   const log = (msg) => console.log(`        ${chalk.dim(msg)}`);
@@ -136,15 +141,16 @@ async function automateCreateSegment(client, segment) {
     log(`Adding condition ${i + 1}: ${formatCondition(condition)}`);
 
     // Beehiiv's condition builder has no relative "NOT within" operator on
-    // custom date fields — it needs the built-in "Signup date" attribute,
+    // custom date fields: it needs the built-in "Signup date" attribute,
     // which the automation can't reach reliably. Throw with the manual steps.
     if (condition.op === 'not_within') {
       const days = parseInt(condition.value, 10);
-      throw new Error(
+      throw errorWithCode(
         `"${segment.display}" needs a manual condition in Beehiiv:\n`
         + `      1. Subscriber data → Attribute → Signup date\n`
         + `      2. Operator: is on or before\n`
         + `      3. Value: a relative date → ${days} days ago`,
+        MANUAL_CONDITION,
       );
     }
 
@@ -563,4 +569,4 @@ async function automateCreateSegment(client, segment) {
   await client.wait({ delay: 3000 });
 }
 
-module.exports = { OP_DISPLAY, formatCondition, automateCreateSegment };
+module.exports = { OP_DISPLAY, formatCondition, automateCreateSegment, MANUAL_CONDITION };

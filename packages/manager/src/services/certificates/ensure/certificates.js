@@ -12,8 +12,9 @@
 const { join } = require('node:path');
 const chalk = require('chalk').default;
 const { certificateExpiry, EXPIRY_WARN_DAYS } = require('@omega.js/devkit/certs');
-const { catchAgreements } = require('../lib/apple-api.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
+const { change } = require('../../../lib/change.js');
+const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { runManualCertWalkthrough } = require('../lib/manual-walkthrough.js');
 
 const {
@@ -126,27 +127,24 @@ module.exports = catchAgreements(async (context) => {
   const certConfigs = appleConfig.certificates || [];
   const certificatePassword = appleSecrets.certificatePassword || '';
 
-  // List once; tolerate API failure when manual certs can still be checked
-  // locally (accounts without admin API access hit this).
-  let existingCerts;
+  // List once. An account without admin API access may not read the list, and a type whose
+  // certificate is made by hand is judged from its file. Any other type cannot be judged
+  // without it: nothing is made or written, and the step ends on Apple's reason.
+  let existingCerts = [];
+  let unlisted = null;
   try {
     existingCerts = await listCertificates(appleClient);
     console.log(`      ${chalk.green('✓')} Found ${existingCerts.length} existing certificates`);
   } catch (error) {
-    if (certConfigs.some((c) => c.manual)) {
-      console.log(`      ${chalk.yellow('⚠')} Could not list certificates via API: ${chalk.gray(error.message)}`);
-      existingCerts = [];
-    } else {
-      throw error;
-    }
+    const byHand = certConfigs.filter((c) => c.manual);
+    if (byHand.length === 0) throw error;
+
+    console.log(`      ${chalk.yellow('⚠')} Could not list certificates via API: ${chalk.gray(error.message)}`);
+    if (byHand.length < certConfigs.length) unlisted = error;
   }
 
   const certificateMap = {};
-  const planned = [];
   const failures = [];
-  let downloaded = 0;
-  let created = 0;
-  let synced = 0;
   let manualMissing = 0;
   let expiringSoon = 0;
 
@@ -156,7 +154,7 @@ module.exports = catchAgreements(async (context) => {
       return;
     }
 
-    const failure = reportExport(type, exportToP12(type, tree, certificatePassword, { env }), tree);
+    const failure = unlisted ? null : reportExport(type, exportToP12(type, tree, certificatePassword, { env }), tree);
     if (failure) {
       failures.push(failure);
     }
@@ -176,6 +174,7 @@ module.exports = catchAgreements(async (context) => {
 
   for (const certConfig of certConfigs) {
     const { type, manual } = certConfig;
+    if (unlisted && !manual) continue;
 
     console.log(`      ${chalk.dim('•')} ${chalk.cyan(type)}`);
 
@@ -187,16 +186,13 @@ module.exports = catchAgreements(async (context) => {
 
       if (!local) {
         if (dryRun) {
-          console.log(`        ${chalk.cyan('[DRY RUN]')} Would download .cer + export .p12`);
-          planned.push(`download ${type}`);
+          dryRunPlan(`download the .cer of ${type} + export its .p12`);
           continue;
         }
         await downloadCertificate(appleClient, validCert.id, tree.path(`certificates/${type}.cer`));
-        downloaded++;
       } else {
         const reused = local.level === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
         console.log(`        ${chalk.green('✓')} Valid cert exists${reused}`);
-        synced++;
       }
 
       finish(type);
@@ -210,7 +206,7 @@ module.exports = catchAgreements(async (context) => {
       // certs (portal-only, no API path), but the CSR, the download, and the
       // install are ours to automate. Non-interactive runs keep the
       // print-and-warn + converge-on-rerun contract below.
-      if (!validation.valid && canPrompt(context.options)) {
+      if (!validation.valid && !unlisted && canPrompt(context.options)) {
         const { installed } = await runManualCertWalkthrough({
           type,
           certPath: tree.path(`certificates/${type}.cer`),
@@ -232,7 +228,6 @@ module.exports = catchAgreements(async (context) => {
           certificateType: type,
           expirationDate: validation.expiresAt.toISOString(),
         };
-        synced++;
         finish(type);
       } else {
         console.log(`        ${chalk.red('✗')} ${validation.reason}: Apple requires Account Holder login to issue this type`);
@@ -243,21 +238,20 @@ module.exports = catchAgreements(async (context) => {
       continue;
     }
 
-    if (dryRun) {
-      console.log(`        ${chalk.cyan('[DRY RUN]')} Would create via CSR + download + export .p12`);
-      planned.push(`create ${type}`);
-      continue;
-    }
-
     // Nothing valid on the account for this type: minting is the only path
-    const csrContent = getCSRContent(type, tree, appleSecrets.teamId, { env });
-    const newCert = await createCertificate(appleClient, type, csrContent);
-    console.log(`        ${chalk.green('✓')} Created ${chalk.dim(`(expires ${newCert.attributes.expirationDate})`)}`);
-    await downloadCertificate(appleClient, newCert.id, tree.path(`certificates/${type}.cer`));
-    certificateMap[type] = trimCert(newCert);
-    created++;
+    const made = await change(context, {
+      what: `create the ${type} certificate`,
+      write: () => createCertificate(appleClient, type, getCSRContent(type, tree, appleSecrets.teamId, { env })),
+      known: needsAgreements,
+    });
+    if (!made) continue;
+
+    await downloadCertificate(appleClient, made.answer.id, tree.path(`certificates/${type}.cer`));
+    certificateMap[type] = trimCert(made.answer);
     finish(type);
   }
+
+  if (unlisted) throw unlisted;
 
   // Import each config-listed type's one .p12 into the login keychain (macOS only):
   // the file a build signs with, never both levels' of one type
@@ -270,10 +264,7 @@ module.exports = catchAgreements(async (context) => {
     });
   }
 
-  const summary = dryRun
-    ? { planned }
-    : { synced, downloaded, created };
-  const counts = {
+  const missing = {
     ...(manualMissing > 0 ? { manualMissing } : {}),
     ...(expiringSoon > 0 ? { expiringSoon } : {}),
   };
@@ -282,7 +273,7 @@ module.exports = catchAgreements(async (context) => {
     console.log(`      ${chalk.red('✗')} ${failures.length} certificate(s) cannot produce signing material`);
     return {
       state: { certificateMap },
-      output: { certificates: { ...summary, ...counts, failed: failures.length } },
+      output: { certificates: { ...missing, failed: failures.length } },
       status: 'error',
       error: failures.join(' '),
     };
@@ -296,11 +287,11 @@ module.exports = catchAgreements(async (context) => {
     console.log(`      ${chalk.yellow('⚠')} ${reasons.join('; ')}`);
     return {
       state: { certificateMap },
-      output: { certificates: { ...summary, ...counts } },
+      output: { certificates: missing },
       status: 'warned',
       reason: reasons.join('; '),
     };
   }
 
-  return { state: { certificateMap }, output: { certificates: summary } };
+  return { state: { certificateMap } };
 });

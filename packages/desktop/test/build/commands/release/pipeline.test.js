@@ -21,7 +21,7 @@ function stageStrategyConfig({ strategy, cloudProvider }) {
   if (cloudProvider) signing.cloud = { provider: cloudProvider };
   fs.writeFileSync(
     path.join(tmp, 'config', 'omega.json5'),
-    JSON.stringify({ targets: { desktop: { type: 'desktop', platforms: { windows: { signing } } } } }),
+    JSON.stringify({ brand: { id: 'acme', name: 'Acme' }, targets: { desktop: { type: 'desktop', platforms: { windows: { signing } } } } }),
   );
   return tmp;
 }
@@ -63,7 +63,7 @@ const holding = (description) => ({ stdout: JSON.stringify({ full_name: RELEASES
 /** Provision that brand's releases repo over a `gh` that answers `read` for it, and takes each write. */
 function provisionOver(read, options) {
   return provision({
-    brand: { id: 'acme' },
+    brand: { id: 'acme', name: 'Acme' },
     repo: { provider: 'github', owner: 'Acme-Org' },
     targets: { desktop: { type: 'desktop' } },
   }, { [`api repos/${RELEASES} -X`]: { stdout: '{}' }, [`api repos/${RELEASES}`]: read }, options);
@@ -74,7 +74,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
 
   test('deploy-precheck: provisions <owner>/<brand.id>-releases PUBLIC through the devkit ensureRepo', { skip: NO_RECORDED_TOOLS }, step(async () => {
     const { ran, said } = await provision({
-      brand: { id: 'acme' },
+      brand: { id: 'acme', name: 'Acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { desktop: { type: 'desktop' } },
     }, { 'api repos/Acme-Org/acme-releases': { status: 1, stderr: 'gh: Not Found (HTTP 404)' } });
@@ -114,7 +114,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
   }
 
   test('deploy-precheck: a config that names no owner warns and creates nothing', step(async () => {
-    const { ran, said } = await provision({ brand: { id: 'acme' }, targets: { desktop: { type: 'desktop' } } });
+    const { ran, said } = await provision({ brand: { id: 'acme', name: 'Acme' }, targets: { desktop: { type: 'desktop' } } });
 
     assert.deepStrictEqual(ran, []);
     assert.ok(said.includes('repo.owner'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('repo.owner')}`);
@@ -123,7 +123,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
 
   test('deploy-precheck: `releases: false` never asks GitHub for a releases repo', { skip: NO_RECORDED_TOOLS }, step(async () => {
     const { ran } = await provision({
-      brand: { id: 'acme' },
+      brand: { id: 'acme', name: 'Acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { desktop: { type: 'desktop', releases: false } },
     });
@@ -134,7 +134,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
   test('finalize-release: --publish flips the release in the config\'s releases repo', step(async () => {
     const finalizeRelease = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'finalize-release.js'));
     const targetDir = stageBrand({
-      brand: { id: 'acme' },
+      brand: { id: 'acme', name: 'Acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { desktop: { type: 'desktop', releases: {} } },
     });
@@ -240,7 +240,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     assert.match(threw.message, /does not exist/);
   }));
 
-  test('sign-windows: cloud strategy with unknown provider throws a clear error', step(async () => {
+  test('sign-windows: cloud strategy with an unknown provider is refused by the config check, listing the known ones', step(async () => {
     const signWindows = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'sign-windows.js'));
     // Stage a consumer dir with strategy='cloud' + a bogus provider in config.
     const tmp = stageStrategyConfig({ strategy: 'cloud', cloudProvider: 'imaginary-provider-xyz' });
@@ -251,16 +251,11 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     process.chdir(tmp);
 
     try {
-      let threw;
-      try {
-        await signWindows({ in: tmp, out: path.join(tmp, 'signed') });
-      } catch (e) {
-        threw = e;
-      }
-      assert.notStrictEqual(threw, undefined);
-      assert.ok(threw.message.includes('imaginary-provider-xyz'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('imaginary-provider-xyz')}`);
-      const supported = `Supported: ${WINDOWS_CLOUD_PROVIDERS.join(', ')}.`;
-      assert.ok(threw.message.includes(supported), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(supported)}`);
+      await assert.rejects(signWindows({ in: tmp, out: path.join(tmp, 'signed') }), (error) => {
+        assert.match(error.message, /^config\/omega\.json5 is invalid:\n {2}1\. config\.platforms\.windows\.signing\.cloud\.provider "imaginary-provider-xyz" is not allowed/);
+        assert.ok(error.message.includes(`[${WINDOWS_CLOUD_PROVIDERS.join(', ')}]`), error.message);
+        return true;
+      });
     } finally {
       process.chdir(origCwd);
     }
@@ -315,7 +310,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     }
   }));
 
-  test('sign-windows: unknown strategy throws', step(async () => {
+  test('sign-windows: an unknown strategy is refused by the config check, listing the known ones', step(async () => {
     const signWindows = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'sign-windows.js'));
     const tmp = stageStrategyConfig({ strategy: 'banana' });
     fs.writeFileSync(path.join(tmp, 'fake.exe'), 'fake');
@@ -325,16 +320,11 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     process.chdir(tmp);
 
     try {
-      let threw;
-      try {
-        await signWindows({ in: tmp });
-      } catch (e) {
-        threw = e;
-      }
-      assert.notStrictEqual(threw, undefined);
-      assert.match(threw.message, /Unknown Windows signing strategy/);
-      const supported = `Supported: ${WINDOWS_SIGNING_STRATEGIES.join(', ')}.`;
-      assert.ok(threw.message.includes(supported), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(supported)}`);
+      await assert.rejects(signWindows({ in: tmp }), (error) => {
+        assert.match(error.message, /^config\/omega\.json5 is invalid:\n {2}1\. config\.platforms\.windows\.signing\.strategy "banana" is not allowed/);
+        assert.ok(error.message.includes(`[${WINDOWS_SIGNING_STRATEGIES.join(', ')}]`), error.message);
+        return true;
+      });
     } finally {
       process.chdir(origCwd);
     }

@@ -8,7 +8,7 @@
  * See docs/manager/newsletter.md.
  */
 const { emailProviderForRole } = require('@omega.js/config');
-const { SERVICE_SWITCHES, emailRoleOn } = require('@omega.js/config/env-when');
+const { emailRoleOn } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -17,9 +17,9 @@ const { BeehiivAPI } = require('./lib/beehiiv-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: SERVICE_SWITCHES.newsletter,
+  // The switch and the service that does the job, by the backend's own rule, so both name one
+  // reason: the runner's `enabled` reads a switch alone
   setup: async (context) => {
-    // The vendor is a KEY under marketing.newsletter.providers, read by the backend's own rule
     const newsletterOn = emailRoleOn('newsletter');
     if (!newsletterOn(context.brandConfig)) {
       return { skip: true, reason: newsletterOn.offLine(context.brandConfig) };

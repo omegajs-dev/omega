@@ -28,6 +28,30 @@ const DRAWN = {
   '#F97316': '#e05f06',
 };
 
+// Whole ramps of a blue that is seen in all its shades and of a yellow that is moved on a light page
+const WHOLE = {
+  '#2563EB': {
+    accent: '#2563eb', accentRgb: '37, 99, 235', accentHover: '#1451d8', accentActive: '#124ac6',
+    accentSubtle: 'rgba(37, 99, 235, 0.12)', accentInk: '#ffffff', accentRing: 'rgba(37, 99, 235, 0.35)',
+    accentFill: '#2563eb', accentFillRgb: '37, 99, 235', accentFillHover: '#1451d8', accentFillActive: '#124ac6',
+    dark: {
+      accent: '#5484ef', accentRgb: '84, 132, 239', accentHover: '#336dec', accentActive: '#2060eb',
+      accentSubtle: 'rgba(84, 132, 239, 0.16)', accentInk: '#111213', accentRing: 'rgba(84, 132, 239, 0.35)',
+      accentFill: '#5484ef', accentFillRgb: '84, 132, 239', accentFillHover: '#336dec', accentFillActive: '#2060eb',
+    },
+  },
+  '#FFD600': {
+    accent: '#9e8500', accentRgb: '158, 133, 0', accentHover: '#7a6700', accentActive: '#665600',
+    accentSubtle: 'rgba(255, 214, 0, 0.12)', accentInk: '#111213', accentRing: 'rgba(158, 133, 0, 0.35)',
+    accentFill: '#ffd600', accentFillRgb: '255, 214, 0', accentFillHover: '#dbb800', accentFillActive: '#c7a700',
+    dark: {
+      accent: '#ffde33', accentRgb: '255, 222, 51', accentHover: '#ffd80f', accentActive: '#fad200',
+      accentSubtle: 'rgba(255, 222, 51, 0.16)', accentInk: '#111213', accentRing: 'rgba(255, 222, 51, 0.35)',
+      accentFill: '#ffde33', accentFillRgb: '255, 222, 51', accentFillHover: '#ffd80f', accentFillActive: '#fad200',
+    },
+  },
+};
+
 /** The contrast of two hex colors. */
 const contrastOf = (one, other) => contrast(parseHex(one), parseHex(other));
 
@@ -38,6 +62,17 @@ function assertDrawn({ accent, accentHover }, grounds) {
 
     assert.ok(rest >= SEEN, `${accent} on ${ground} is ${rest.toFixed(2)} to 1`);
     assert.ok(hover > rest, `under the pointer, ${accentHover} on ${ground} is ${hover.toFixed(2)} to 1, after ${rest.toFixed(2)}`);
+  }
+}
+
+/** Under the pointer and pressed, a ramp's accent takes a shade that is not the one at rest, and is seen on each ground. */
+function assertShades({ accent, accentHover, accentActive }, grounds) {
+  for (const [when, shade] of [['under the pointer', accentHover], ['pressed', accentActive]]) {
+    assert.notStrictEqual(shade, accent, `${accent} changes ${when}`);
+    for (const ground of grounds) {
+      const ratio = contrastOf(shade, ground);
+      assert.ok(ratio >= SEEN, `${when}, ${accent} is ${shade}, on ${ground} ${ratio.toFixed(2)} to 1`);
+    }
   }
 }
 
@@ -154,6 +189,40 @@ describe('brand-tokens', () => {
         );
       }
     }
+  });
+
+  // ─── The shades under the pointer and pressed ────────────────────────────────
+  for (const [color, mode] of [['#1e40af', 'dark'], ['#3232be', 'dark'], ['#7d7d00', 'light']]) {
+    test(`composeBrandTokens: ${color} takes a shade of its own under the pointer and pressed, each seen on the page, a card and the well (${mode})`, () => {
+      const { dark, ...light } = composeBrandTokens(color);
+
+      assertShades({ light, dark }[mode], GROUNDS[mode]);
+    });
+  }
+
+  test('composeBrandTokens: where the pressed shade alone cannot be seen, it alone moves', () => {
+    const { dark } = composeBrandTokens('#0055cc');
+
+    assertShades(dark, GROUNDS.dark);
+    assert.strictEqual(dark.accentHover, '#0066f5', 'the shade under the pointer is seen, and stays');
+  });
+
+  test('composeBrandTokens: a color whose shades are all seen keeps every value, in both modes', () => {
+    for (const [color, ramp] of Object.entries(WHOLE)) assert.deepStrictEqual(composeBrandTokens(color), ramp, color);
+  });
+
+  test('composeBrandTokens: a color whose shades move keeps its color at rest, its ring, its tint and its fill', () => {
+    const { dark, ...light } = composeBrandTokens('#1e40af');
+    const kept = ({ accentHover, accentActive, ...rest }) => rest;
+
+    assert.deepStrictEqual(kept(light), {
+      accent: '#1e40af', accentRgb: '30, 64, 175', accentSubtle: 'rgba(30, 64, 175, 0.12)', accentInk: '#ffffff', accentRing: 'rgba(30, 64, 175, 0.35)',
+      accentFill: '#1e40af', accentFillRgb: '30, 64, 175', accentFillHover: '#193591', accentFillActive: '#162e7f',
+    }, 'light');
+    assert.deepStrictEqual(kept(dark), {
+      accent: '#3b61dd', accentRgb: '59, 97, 221', accentSubtle: 'rgba(59, 97, 221, 0.16)', accentInk: '#ffffff', accentRing: 'rgba(59, 97, 221, 0.35)',
+      accentFill: '#3b61dd', accentFillRgb: '59, 97, 221', accentFillHover: '#244cd1', accentFillActive: '#2146c0',
+    }, 'dark');
   });
 
   // ─── The generated partial ───────────────────────────────────────────────────

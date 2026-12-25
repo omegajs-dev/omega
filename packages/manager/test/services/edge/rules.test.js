@@ -2,15 +2,19 @@
  * The edge service's five rule steps (cache, redirect, configuration,
  * response headers, security) and its email routing, driven directly against
  * the recording fake. Inside the brand's own zone config is the whole list: a
- * rule config names is updated in place under its id, and any other rule goes,
- * hand-made or nameless, as does every forwarding rule config does not ask for.
+ * rule config names is updated in place under its id and in config's order, and
+ * any other rule goes, hand-made or nameless, as does every forwarding rule
+ * config does not ask for.
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { makeBrandRoot } = require('../../lib/config-fixture.js');
-const { DOMAIN, brandConfig, fakeApi, handlerContext, removedNames } = require('../../lib/edge-fixture.js');
+const {
+  DOMAIN, ZONE, ACCOUNT_ID, ROUTING, brandConfig, fakeApi, mailRouting, handlerContext, runOnly, forbidden, missingRuleset, unconfirmedInbox, removedNames,
+} = require('../../lib/edge-fixture.js');
+const { assertRefusedAlone, ended, operationsOf } = require('../../lib/changes.js');
 const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 // Tests must never see a real token from the shell environment
@@ -68,8 +72,6 @@ const STEPS = [
     step: 'rules-security',
     phase: 'http_request_firewall_custom',
     action: 'skip',
-    // The security step reads the managed phase beside its own
-    reads: { [`GET ${entrypoint('http_request_firewall_managed')}`]: { id: 'rs-managed', rules: [] } },
     configure: (cloudflare, rules) => { cloudflare.rules.security = rules; },
     rule: {
       name: 'Fixture: Skip health checks', action: 'skip', expression: '(http.request.uri.path eq "/health")',
@@ -91,26 +93,23 @@ const nameless = (row) => ({
   id: 'anon-1', expression: '(http.request.uri.path eq "/old")', action: row.action, action_parameters: {}, enabled: true,
 });
 
-// Cloudflare's answer for a phase that never held a ruleset
-function missingRuleset() {
-  throw new Error('Cloudflare API Error: could not find entrypoint ruleset (10003)');
-}
-
 /**
  * The row's step over a zone whose ruleset holds `live` (`null`: the phase
  * has no ruleset), config's list being the row's one rule unless `configure`
- * sets it otherwise. Answers the api and `run`, which starts the step once.
+ * sets it otherwise. Answers the api, `run`, which starts the step once, and
+ * `serve`, which runs it through the service.
  */
-function stepWorld(row, live, { configure = (cloudflare) => row.configure(cloudflare, [structuredClone(row.rule)]), options = {} } = {}) {
+function stepWorld(row, live, { configure = (cloudflare) => row.configure(cloudflare, [structuredClone(row.rule)]), options = {}, refuse } = {}) {
   const config = brandConfig();
   configure(config.edge.providers.cloudflare);
   const rulesetId = `rs-${row.step}`;
   const api = fakeApi({
+    zones: [ZONE],
+    refuse,
     responses: {
       [`GET ${entrypoint(row.phase)}`]: live === null
         ? missingRuleset
         : { id: rulesetId, kind: 'zone', phase: row.phase, name: row.step, rules: structuredClone(live) },
-      ...row.reads,
       [`PUT /zones/zone-1/rulesets/${rulesetId}`]: {},
       [`PUT ${entrypoint(row.phase)}`]: {},
       'POST /zones/zone-1/rulesets': {},
@@ -118,7 +117,11 @@ function stepWorld(row, live, { configure = (cloudflare) => row.configure(cloudf
   });
   const ensure = require(`../../../src/services/edge/ensure/${row.step}.js`);
 
-  return { api, run: () => ensure(handlerContext(config, api, { brandId: 'fixture-brand', options })) };
+  return {
+    api,
+    run: () => ensure(handlerContext(config, api, { brandId: 'fixture-brand', options })),
+    serve: () => runOnly(row.step, config, api, options),
+  };
 }
 
 /** One run of the row's step (`stepWorld`), answering every write and the rules the last one sent. */
@@ -148,8 +151,6 @@ async function converged(row) {
 
 // ─── Email routing ───────────────────────────────────────────────────────────
 
-const ROUTING = '/zones/zone-1/email/routing';
-
 /** A forwarding rule as Cloudflare lists it. */
 const forwardRule = (tag, name, from, to) => ({
   tag, name, enabled: true,
@@ -168,29 +169,40 @@ const OFFICE_CATCH_ALL = {
 
 /**
  * The email-routing step over a zone holding `rules` and `catchAll`, config
- * forwarding `support` alone unless `forwarding` says otherwise. Answers the
- * api and `run`, which starts the step once.
+ * forwarding `support` alone unless `forwarding` says otherwise, each write put
+ * to `refuse`. `routing` says how the zone's mail routing stands, on by default.
+ * Answers the api, `run`, which starts the step once, and `serve`, which runs it
+ * through the service.
  */
-function routingWorld({ rules, catchAll = { enabled: false }, forwarding = [{ from: 'support', to: 'help@corp.test' }], options = {} }) {
+function routingWorld({
+  rules, catchAll = { enabled: false }, forwarding = [{ from: 'support', to: 'help@corp.test' }], routing = { enabled: true }, options = {}, refuse,
+}) {
   const config = brandConfig();
   config.domain.email.providers = { cloudflare: {} };
   config.domain.email.forwarding = forwarding;
 
   const responses = {
-    [`GET ${ROUTING}`]: { enabled: true },
+    ...mailRouting(routing),
     [`GET ${ROUTING}/rules`]: structuredClone(rules),
     [`GET ${ROUTING}/rules/catch_all`]: structuredClone(catchAll),
     [`POST ${ROUTING}/rules`]: {},
     [`PUT ${ROUTING}/rules/catch_all`]: {},
+    // The mail Cloudflare sends an inbox nobody confirmed
+    'GET /zones/zone-1': { ...ZONE, account: { id: ACCOUNT_ID } },
+    [`POST /accounts/${ACCOUNT_ID}/email/routing/addresses`]: {},
   };
   for (const rule of rules) {
     responses[`PUT ${ROUTING}/rules/${rule.tag}`] = {};
     responses[`DELETE ${ROUTING}/rules/${rule.tag}`] = {};
   }
-  const api = fakeApi({ responses });
+  const api = fakeApi({ zones: [ZONE], responses, refuse });
   const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
 
-  return { api, run: () => ensureEmailRouting(handlerContext(config, api, { brandId: 'fixture-brand', options })) };
+  return {
+    api,
+    run: () => ensureEmailRouting(handlerContext(config, api, { brandId: 'fixture-brand', options })),
+    serve: () => runOnly('email-routing', config, api, options),
+  };
 }
 
 /** One run of the email-routing step (`routingWorld`), answering the api and the rules the zone holds once every write has landed. */
@@ -289,6 +301,32 @@ describe('edge-rules', () => {
         message: `config names the rule "${row.rule.name}" twice: a rule is matched by its name, so each name appears once in the list`,
       });
       assert.deepStrictEqual(api.mutations(), []);
+    });
+
+    test(`${row.step}: a zone that holds config's rules in another order gets one write that puts them in config's, each under its id, then stays put`, async () => {
+      const both = { configure: (cloudflare) => row.configure(cloudflare, [structuredClone(row.rule), { ...structuredClone(row.rule), name: 'Fixture: Second' }]) };
+      const inOrder = asRead((await runStep(row, [], both)).written);
+      assert.deepStrictEqual(inOrder.map((rule) => rule.description), [row.rule.name, 'Fixture: Second']);
+
+      const first = await runStep(row, inOrder.toReversed(), both);
+
+      assert.strictEqual(first.writes.length, 1);
+      assert.deepStrictEqual(
+        first.written.map(({ id, description }) => [id, description]),
+        inOrder.map(({ id, description }) => [id, description]),
+      );
+
+      const second = await runStep(row, asRead(first.written), both);
+      assert.deepStrictEqual(second.writes, []);
+    });
+
+    test(`${row.step}: a write Cloudflare refuses fails the step, and the service, with Cloudflare's reason`, async () => {
+      const { api, serve } = stepWorld(row, [], { refuse: forbidden });
+
+      const result = await serve();
+
+      assert.strictEqual(api.mutations().length, 1, 'the write was sent');
+      assertRefusedAlone(result, row.step, /Authentication error/);
     });
   }
 
@@ -428,9 +466,8 @@ describe('edge-rules', () => {
       },
     });
 
-    const result = await ensureCacheRules(handlerContext(config, api));
+    await ensureCacheRules(handlerContext(config, api));
 
-    assert.strictEqual(result.output.cacheRules.updated, true);
     assert.strictEqual(api.mutations().length, 1);
     const put = api.call('PUT', '/zones/zone-1/rulesets/rs-cache');
     assert.strictEqual(put.body.rules.length, config.edge.providers.cloudflare.cacheRules.length);
@@ -465,9 +502,8 @@ describe('edge-rules', () => {
       },
     });
 
-    const result = await ensureCacheRules(handlerContext(config, api));
+    await ensureCacheRules(handlerContext(config, api));
 
-    assert.strictEqual(result, undefined);
     assert.deepStrictEqual(api.mutations(), []);
   });
 
@@ -497,9 +533,8 @@ describe('edge-rules', () => {
       },
     });
 
-    const result = await ensureRedirect(handlerContext(config, api));
+    await ensureRedirect(handlerContext(config, api));
 
-    assert.strictEqual(result.output.redirect.updated, true);
     const put = api.call('PUT', '/zones/zone-1/rulesets/rs-redirect');
     assert.strictEqual(put.body.rules.length, 2, 'the converged rule survives beside the new one');
 
@@ -535,13 +570,41 @@ describe('edge-rules', () => {
     drifted.responses[`GET ${entrypoint('http_request_dynamic_redirect')}`]
       .rules[1].action_parameters.from_value.status_code = 302;
 
-    const result = await ensureRedirect(handlerContext(config, drifted, { options: { dryRun: true } }));
+    const context = handlerContext(config, drifted, { options: { dryRun: true } });
+    await ensureRedirect(context);
 
-    assert.strictEqual(result.output.redirect.planned, 'update');
+    assert.deepStrictEqual(context.changes.map(({ status }) => status), ['planned']);
     assert.deepStrictEqual(drifted.mutations(), [], 'a dry run writes nothing');
   });
 
   // ─── Email routing ───────────────────────────────────────────────────────────
+  for (const status of ['unconfigured', 'misconfigured', 'ready']) {
+    test(`email-routing: a zone whose mail routing is off (${status}) has it turned on, then gets its rule, and a dry run plans both`, async () => {
+      const world = { rules: [], routing: { enabled: false, status } };
+      const { api, serve } = routingWorld(world);
+
+      const result = await serve();
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(api.mutations().map(({ method, endpoint }) => `${method} ${endpoint}`), [`POST ${ROUTING}/enable`, `POST ${ROUTING}/rules`]);
+
+      const dry = routingWorld({ ...world, options: { dryRun: true } });
+      assert.deepStrictEqual(ended(await dry.serve()), ['planned', 'planned']);
+      assert.deepStrictEqual(dry.api.mutations(), []);
+    });
+  }
+
+  test('email-routing: mail routing that is still off after it was turned on is a warning and no failure, and the rule is written all the same', async () => {
+    const { api, serve } = routingWorld({ rules: [], routing: { stuck: true } });
+
+    const result = await serve();
+
+    assert.deepStrictEqual(api.mutations().map(({ method, endpoint }) => `${method} ${endpoint}`), [`POST ${ROUTING}/enable`, `POST ${ROUTING}/rules`]);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['email-routing']);
+  });
+
   test('email-routing: a rule for an address config does not list is deleted, whatever its name', async () => {
     const sales = forwardRule('t-sales', 'Sales desk', 'sales', 'sales@corp.test');
     const billing = forwardRule('t-billing', `Forward billing@${DOMAIN}`, 'billing', 'billing@corp.test');
@@ -557,6 +620,42 @@ describe('edge-rules', () => {
     const { zone } = await runRouting({ rules: [moved] });
 
     assert.deepStrictEqual(destinations(zone, 'support'), ['help@corp.test']);
+  });
+
+  test('email-routing: the old rule of an address stays until the new one is made, so the address is never without one', async () => {
+    const rules = [forwardRule('t-moved', 'Support desk', 'support', 'old-desk@corp.test')];
+
+    const { api } = await runRouting({ rules });
+    const writes = api.mutations();
+    assert.ok(writes.length > 0);
+    writes.forEach((write, index) => {
+      const zone = replayRouting(rules, writes.slice(0, index + 1));
+      assert.ok(destinations(zone, 'support').length > 0, `nothing forwards support after ${write.method} ${write.endpoint}`);
+    });
+
+    const refused = await runRouting({ rules, refuse: ({ body }) => { if (body?.actions?.[0].value?.includes('help@corp.test')) forbidden(); } });
+    assert.ok(!refused.api.mutations().some(({ method }) => method === 'DELETE'), 'the new one was refused, so the old one stays');
+  });
+
+  for (const [label, refuse] of [['waits for its inbox', unconfirmedInbox], ['is refused', forbidden]]) {
+    test(`email-routing: the catch-all stays on while the rule that takes its place ${label}`, async () => {
+      const { api } = await runRouting({
+        rules: [], catchAll: OFFICE_CATCH_ALL,
+        refuse: ({ method, endpoint }) => { if (method === 'POST' && endpoint === `${ROUTING}/rules`) refuse(); },
+      });
+
+      assert.ok(api.call('POST', `${ROUTING}/rules`), 'the rule was tried');
+      assert.deepStrictEqual(catchAllWrites(api), []);
+    });
+  }
+
+  test('email-routing: a zone with more rules than Cloudflare lists in a page has each one seen, so nothing is written', async () => {
+    const forwarding = Array.from({ length: 55 }, (_, index) => ({ from: `desk-${index}`, to: `desk-${index}@corp.test` }));
+    const rules = forwarding.map(({ from, to }, index) => forwardRule(`t-${index}`, `Forward ${from}@${DOMAIN}`, from, to));
+
+    const { api } = await runRouting({ rules, forwarding });
+
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('email-routing: a configured forward that is turned off ends up on', async () => {

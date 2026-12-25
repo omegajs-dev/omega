@@ -1,55 +1,86 @@
-// `omega deploy` runs the consumer's `hooks/deploy/pre.js` after the local scaffold
-// and BEFORE the `--direct` branch and the network precheck, through the package
-// task's own hook loader. A dry run skips it (a hook may act on the world), and a
-// target whose VERSION drifted from the brand root's is refused before the hook.
+// The order of `omega deploy` ahead of its lanes. A config the check refuses stops it first.
+// Then the local scaffold, and the consumer's `hooks/deploy/pre.js` BEFORE the `--direct`
+// branch and the network precheck, through the package task's own hook loader. A dry run
+// skips the hook (it may act on the world), and a target whose VERSION drifted from the
+// brand root's is refused before it.
 // The desktop sibling is `packages/desktop/test/build/commands/deploy/hook.test.js`.
 
 const path = require('path');
 const fs = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, stubModule } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, stubModule, writeTree } = require('@omega.js/extension/test');
+const attachLogFile = require('../../../../dist/vendor/devkit/attach-log-file.js');
+const { peerDependencies } = require('../../../../package.json');
 
 const COMMANDS = path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands');
 const DEPLOY = path.join(COMMANDS, 'deploy.js');
 
+// A consumer's pre-deploy hook that records its call, and whether it was handed what it is promised.
+const HOOK = `export default async (ctx) => { global.__omegaDeployHookRan.push('deploy/pre:' + (ctx.projectRoot === process.cwd() && typeof ctx.build === 'object' && ctx.mode === 'production' ? 'ctx ok' : 'ctx wrong')); };`;
+
+// What the config check says of a target entry whose one fault is a key nobody declares.
+const BAD = { notAKey: true };
+const REFUSED = /^config\/omega\.json5 is invalid:\n {2}1\. config\.notAKey is not a key the schema declares/;
+
 /**
- * Run the deploy verb against a consumer dir whose `hooks/deploy/pre.js`
- * records its call, with the precheck stubbed to stop the run right there.
+ * A brand at 0.0.3 with one extension target, its peers declared so a real scaffold installs nothing.
  *
- * @param {object} options - The verb's options.
- * @returns {Promise<string[]>} The steps that ran, in order.
+ * @param {object} [world]
+ * @param {object} [world.entry] - More keys of the target's config entry.
+ * @param {object} [world.production] - Keys of that entry in the production overlay.
+ * @param {string} [world.version] - The target's own version.
+ * @returns {{ brand: string, target: string }} The brand root and the target's folder.
  */
-async function runDeploy(options) {
+function stageBrand({ entry = {}, production, version = '0.0.3' } = {}) {
+  const brand = writeTree({
+    'config/omega.json5': JSON.stringify({
+      brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
+      targets: { extension: { type: 'extension', ...entry } },
+    }),
+    ...(production ? { 'config/omega.production.json5': JSON.stringify({ targets: { extension: production } }) } : {}),
+    'package.json': '{"name":"fixture-brand","version":"0.0.3"}',
+    'targets/extension/package.json': JSON.stringify({ name: 'fixture-extension', version, dependencies: { '@omega.js/extension': '*', ...peerDependencies } }),
+    'targets/extension/hooks/deploy/pre.js': HOOK,
+  }, 'extension-deploy-hook-');
+
+  return { brand, target: path.join(brand, 'targets', 'extension') };
+}
+
+/**
+ * Run the deploy verb in a target, the precheck stubbed to stop the run right there.
+ *
+ * @param {string} target - The target's folder.
+ * @param {object} [options] - The verb's options.
+ * @param {{ scaffold?: boolean }} [run] - `scaffold: true` leaves the real scaffold in its place.
+ * @returns {Promise<string[]>} The steps that ran, in order, the message the verb failed with last.
+ */
+async function runDeploy(target, options = {}, { scaffold = false } = {}) {
   const ran = [];
-  const tmp = mkTmp('extension-deploy-hook-');
-
-  fs.mkdirSync(path.join(tmp, 'hooks', 'deploy'), { recursive: true });
-  fs.writeFileSync(path.join(tmp, 'package.json'), '{"name":"extension-deploy-hook-test"}');
-  fs.writeFileSync(
-    path.join(tmp, 'hooks', 'deploy', 'pre.js'),
-    `export default async (ctx) => { global.__omegaDeployHookRan.push('deploy/pre:' + (ctx.projectRoot === process.cwd() && typeof ctx.build === 'object' && ctx.mode === 'production' ? 'ctx ok' : 'ctx wrong')); };`,
-  );
-
   const restores = [
-    stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => ran.push('ensure-target') }),
     stubModule(path.join(COMMANDS, 'lib', 'deploy-precheck.js'), { deployPrecheck: async () => { ran.push('precheck'); throw new Error('STOP AT PRECHECK'); } }),
   ];
+  if (!scaffold) restores.push(stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => ran.push('ensure-target') }));
+
   const resolved = require.resolve(DEPLOY);
   const cached = require.cache[resolved];
-  // The hook lookup reads the process' one cwd and takes no root in its place: borrow it, hand it back.
+  // The verb reads the process' one cwd and takes no root in its place: borrow it, hand it back.
   const origCwd = process.cwd();
 
   delete require.cache[resolved];
+  const restoreTee = attachLogFile.mark();
   global.__omegaDeployHookRan = ran;
 
   try {
     // Required BEFORE the chdir: the verb loads its build module at load time from
-    // the real target; only the hook lookup reads cwd, at call time.
+    // the real target, and reads the cwd at call time.
     const deploy = require(resolved);
-    process.chdir(tmp);
-    await deploy(options).catch((e) => ran.push(e.message));
+    process.chdir(target);
+    // `exec` is what the `--direct` lane hands its build to
+    await deploy({ exec: (command) => ran.push(command), ...options }).catch((e) => ran.push(e.message));
     return ran;
   } finally {
+    // The verb tees this process' writers: hand them back.
+    restoreTee();
     process.chdir(origCwd);
     delete global.__omegaDeployHookRan;
     for (const restore of restores) restore();
@@ -58,68 +89,63 @@ async function runDeploy(options) {
   }
 }
 
-/**
- * The same seam, run inside a DRIFTED brand: the root says 0.0.3 and this
- * target still says 0.0.2.
- *
- * @returns {Promise<string[]>} The steps that ran, in order.
- */
-async function runDriftedDeploy() {
-  const ran = [];
-  const brand = mkTmp('extension-deploy-drift-');
-  const target = path.join(brand, 'targets', 'extension');
-
-  fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(brand, 'config', 'omega.json5'), '{ brand: { id: \'fixture\' }, targets: { extension: { type: \'extension\' } } }');
-  fs.writeFileSync(path.join(brand, 'package.json'), '{"name":"fixture-brand","version":"0.0.3"}');
-  fs.mkdirSync(target, { recursive: true });
-  fs.writeFileSync(path.join(target, 'package.json'), '{"name":"fixture-extension","version":"0.0.2"}');
-
-  const restores = [
-    stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => ran.push('ensure-target') }),
-    stubModule(path.join(COMMANDS, 'lib', 'deploy-precheck.js'), { deployPrecheck: async () => { ran.push('precheck'); throw new Error('STOP AT PRECHECK'); } }),
-  ];
-  const resolved = require.resolve(DEPLOY);
-  const cached = require.cache[resolved];
-  // The version check reads the process' one cwd and takes no root in its place: borrow it, hand it back.
-  const origCwd = process.cwd();
-
-  delete require.cache[resolved];
-
-  try {
-    const deploy = require(resolved);
-    process.chdir(target);
-    await deploy({}).catch((e) => ran.push(e.message));
-    return ran;
-  } finally {
-    process.chdir(origCwd);
-    for (const restore of restores) restore();
-    if (cached) require.cache[resolved] = cached;
-    else delete require.cache[resolved];
-  }
+/** The text of every file under `root` but the verb's own log, by its path. */
+function filesOf(root) {
+  return Object.fromEntries(fs.readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && path.basename(entry.parentPath) !== 'logs')
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .map((file) => [path.relative(root, file), fs.readFileSync(file, 'utf8')]));
 }
 
 describe('deploy: the consumer\'s hooks/deploy/pre.js runs before the precheck', () => {
   const step = steps();
 
   test('the hook runs after the scaffold and before the network precheck, with { build, projectRoot, mode: production }', step(async () => {
-    const ran = await runDeploy({});
+    const ran = await runDeploy(stageBrand().target);
     assert.deepStrictEqual(ran, ['ensure-target', 'deploy/pre:ctx ok', 'precheck', 'STOP AT PRECHECK']);
   }));
 
   test('a dry run skips the hook: a hook may act on the world, and a dry run sends nothing', step(async () => {
-    const ran = await runDeploy({ dryRun: true });
+    const ran = await runDeploy(stageBrand().target, { dryRun: true });
     assert.deepStrictEqual(ran, ['ensure-target', 'precheck', 'STOP AT PRECHECK']);
   }));
 
   test('a target whose version drifted from the brand root is refused before the hook and the precheck', step(async () => {
-    const ran = await runDriftedDeploy();
+    const ran = await runDeploy(stageBrand({ version: '0.0.2' }).target);
 
     assert.strictEqual(ran.length, 2);
     assert.strictEqual(ran[0], 'ensure-target');
     assert.ok(ran[1].includes('targets/extension is 0.0.2 but the brand is 0.0.3'), `expected ${JSON.stringify(ran[1])} to include ${JSON.stringify('targets/extension is 0.0.2 but the brand is 0.0.3')}`);
     assert.ok(ran[1].includes('omega bump'), `expected ${JSON.stringify(ran[1])} to include ${JSON.stringify('omega bump')}`);
-    // The precheck never ran: a drifted target must not push its secrets.
-    assert.ok(!ran.includes('precheck'), `expected ${JSON.stringify(ran)} not to include ${JSON.stringify('precheck')}`);
   }));
+});
+
+// The real scaffold rewrites package.json and pins the Firefox id into the brand's config
+describe('deploy: a config the check refuses stops it before the scaffold', () => {
+  const lanes = { bare: {}, '--dry-run': { dryRun: true }, '--direct': { direct: true }, '--no-secrets': { secrets: false } };
+
+  for (const [lane, options] of Object.entries(lanes)) {
+    test(`${lane}: the refusal is all that happens, and every file of the brand is as it was`, async () => {
+      const { brand, target } = stageBrand({ entry: BAD });
+      const before = filesOf(brand);
+
+      const [refusal, ...others] = await runDeploy(target, options, { scaffold: true });
+
+      assert.match(refusal, REFUSED);
+      assert.deepStrictEqual(others, []);
+      assert.deepStrictEqual(filesOf(brand), before);
+    });
+  }
+
+  test('a bad line in the production overlay alone stops it the same way', async () => {
+    const { brand, target } = stageBrand({ production: BAD });
+    const before = filesOf(brand);
+
+    // The word the CLI names a deploy's run with
+    const [refusal, ...others] = await runDeploy(target, { env: ownEnv({ OMEGA_ENVIRONMENT: 'production' }) }, { scaffold: true });
+
+    assert.match(refusal, REFUSED);
+    assert.deepStrictEqual(others, []);
+    assert.deepStrictEqual(filesOf(brand), before);
+  });
 });

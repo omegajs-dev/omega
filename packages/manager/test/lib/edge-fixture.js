@@ -4,9 +4,9 @@
  * direct-handler context that bypasses the service's setup, and the whole
  * service walk with every read a converged zone answers.
  */
-const { stripVTControlCharacters } = require('node:util');
 const { DEFAULTS, OPERATIONS, templateObject } = require('../../src/config.js');
 const service = require('../../src/services/edge/index.js');
+const { wordsAfter } = require('./changes.js');
 const { makeBrandRoot } = require('./config-fixture.js');
 
 const DOMAIN = 'fixture-brand.test';
@@ -14,6 +14,8 @@ const ZONE = { id: 'zone-1', name: DOMAIN, status: 'active' };
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ACCOUNT_ID = 'acct-1';
 const RUM_SITES = `/accounts/${ACCOUNT_ID}/rum/site_info`;
+const API_BASE = 'https://api.cloudflare.com/client/v4';
+const ROUTING = '/zones/zone-1/email/routing';
 const REMOVING = '− Removing: ';
 
 // The zone ensure lands the resolved zone id in omega.json5, so a fixture
@@ -47,30 +49,57 @@ class Page {
   }
 }
 
+// The lists Cloudflare hands out in pages: the size of one, and the largest a call gets
+const PAGE_SIZES = [
+  { list: /^\/zones$/, size: 20, most: 50 },
+  { list: /\/dns_records$/, size: 100, most: 5000000 },
+  { list: /\/email\/routing\/rules$/, size: 20, most: 50 },
+];
+
+/** An endpoint without the page of a list it asks for, when its query asks for nothing else. */
+const listPath = (endpoint) => endpoint.replace(/\?(&?(page|per_page)=\d+)+$/, '');
+
+/** The page of `items` that `endpoint` asks for. */
+function pageOf(items, endpoint) {
+  const asked = new URLSearchParams(endpoint.split('?')[1]);
+  const { size: standard, most } = PAGE_SIZES.find(({ list }) => list.test(listPath(endpoint))) ?? { size: items.length || 1, most: Infinity };
+  const size = Math.min(Number(asked.get('per_page') ?? standard), most);
+  const page = Number(asked.get('page') ?? 1);
+  const result = items.slice((page - 1) * size, page * size);
+
+  return new Page(result, { page, per_page: size, count: result.length, total_count: items.length, total_pages: Math.ceil(items.length / size) });
+}
+
 /**
- * Recording fake CloudflareAPI. `responses` maps "METHOD endpoint" to a
- * result (or a function: throw inside it to simulate API errors). Missing
- * keys throw, so any unexpected call fails loudly. A FormData body is kept
- * on the call as `form`, so a test can read its parts.
+ * Recording fake CloudflareAPI. `responses` maps "METHOD endpoint" to a result
+ * (or a function of the call: throw inside it to simulate API errors). Missing
+ * keys throw, so any unexpected call fails loudly, but a list is keyed by its path
+ * and answers each page of it, as Cloudflare does. A FormData body is kept
+ * on the call as `form`, so a test can read its parts. `refuse` is asked
+ * about each write before its answer, and refuses it by throwing.
  */
-function fakeApi({ zones = [], responses = {} } = {}) {
+function fakeApi({ zones = [], responses = {}, refuse = () => {} } = {}) {
   const api = { calls: [], responses };
 
   api.makeRequest = async (endpoint, options = {}) => {
     const method = options.method || 'GET';
     const isFormData = options.body instanceof FormData;
-    api.calls.push({
+    const call = {
       method,
       endpoint,
       body: options.body ? (isFormData ? '[form-data]' : JSON.parse(options.body)) : undefined,
       ...(isFormData && { form: options.body }),
-    });
+    };
+    api.calls.push(call);
+    if (MUTATING.has(method)) refuse(call);
 
-    const responder = api.responses[`${method} ${endpoint}`];
+    const key = `${method} ${endpoint}`;
+    const responder = api.responses[method === 'GET' && !(key in api.responses) ? `GET ${listPath(endpoint)}` : key];
     if (responder === undefined) {
       throw new Error(`fakeApi: no response for "${method} ${endpoint}"`);
     }
-    const answer = typeof responder === 'function' ? responder() : responder;
+    const given = typeof responder === 'function' ? responder(call) : responder;
+    const answer = method === 'GET' && Array.isArray(given) ? pageOf(given, endpoint) : given;
     if (answer instanceof Page) {
       return { success: true, result: answer.result, result_info: answer.resultInfo };
     }
@@ -81,8 +110,104 @@ function fakeApi({ zones = [], responses = {} } = {}) {
   api.getAllZones = async () => zones;
 
   api.mutations = () => api.calls.filter((c) => MUTATING.has(c.method));
-  api.call = (method, endpoint) => api.calls.find((c) => c.method === method && c.endpoint === endpoint);
+  api.call = (method, endpoint) => api.calls.find((c) => c.method === method && [c.endpoint, listPath(c.endpoint)].includes(endpoint));
   return api;
+}
+
+/** A record as Cloudflare keeps it: its whole name, a host with no dot at its end, an IPv6 address in its short form. */
+function asKept({ name, content, ...record }) {
+  const whole = name === '@' ? DOMAIN : name.endsWith(DOMAIN) ? name : `${name}.${DOMAIN}`;
+  if (record.type === 'AAAA') return { ...record, name: whole, content: new URL(`http://[${content}]`).hostname.slice(1, -1) };
+  return { ...record, name: whole, content: record.type === 'TXT' ? content : content.replace(/\.$/, '') };
+}
+
+// What a record cannot stand beside at its name: an alias stands alone among the three
+const RIVALS = { A: ['CNAME'], AAAA: ['CNAME'], CNAME: ['A', 'AAAA', 'CNAME'] };
+
+/**
+ * A zone that keeps its DNS records over a run: a POST adds one, a PATCH or a PUT
+ * corrects one in place, a DELETE removes it, and a batch does all of it or none.
+ * An alias beside an address is refused, as Cloudflare does.
+ * @param {object[]} records - What it holds at the start
+ * @returns {{ responses: object, states: object[][] }} `fakeApi`'s answers, and what the
+ *   zone held at the start and after each write that went through
+ */
+function dnsZone(records) {
+  const list = '/zones/zone-1/dns_records';
+  const states = [structuredClone(records)];
+  const responses = { [`GET ${list}`]: () => structuredClone(states.at(-1)) };
+  let made = 0;
+
+  const remove = (held, { id }) => held.filter((record) => record.id !== id);
+  const correct = (held, { id, ...body }) => held.map((record) => (record.id === id ? asKept({ ...record, ...body }) : record));
+  const add = (held, body) => {
+    made += 1;
+    const record = asKept({ ...body, id: `new-${made}` });
+    if (held.some(({ type, name }) => name === record.name && RIVALS[record.type]?.includes(type))) {
+      throw apiError([{ code: 81053, message: 'An A, AAAA, or CNAME record with that host already exists.' }], 400);
+    }
+    return [...held, record];
+  };
+
+  /** What the zone holds from here on, each record under the calls of its own id. */
+  const land = (held) => {
+    states.push(held);
+    for (const { id } of held) {
+      const onIt = `${list}/${id}`;
+      responses[`PATCH ${onIt}`] = ({ body }) => land(correct(states.at(-1), { ...body, id })).find((record) => record.id === id);
+      responses[`PUT ${onIt}`] = responses[`PATCH ${onIt}`];
+      responses[`DELETE ${onIt}`] = () => {
+        land(remove(states.at(-1), { id }));
+        return { id };
+      };
+    }
+    return held;
+  };
+  land(states.pop());
+
+  responses[`POST ${list}`] = ({ body }) => land(add(states.at(-1), body)).at(-1);
+  // Cloudflare's own order: deletes, patches, puts, posts
+  responses[`POST ${list}/batch`] = ({ body: { deletes = [], patches = [], puts = [], posts = [] } }) => {
+    const before = states.at(-1);
+    const corrected = [...patches, ...puts].reduce(correct, deletes.reduce(remove, before));
+    const held = land(posts.reduce(add, corrected));
+    const among = (changed, from) => from.filter(({ id }) => changed.some((one) => one.id === id));
+    return { deletes: among(deletes, before), patches: among(patches, held), puts: among(puts, held), posts: held.slice(corrected.length) };
+  };
+
+  return { responses, states };
+}
+
+/**
+ * A zone's mail routing, as `fakeApi`'s answers: by default as Cloudflare answers for
+ * a zone that never had it. Turning it on works, unless it is `stuck`.
+ */
+function mailRouting({ enabled = false, status = enabled ? 'ready' : 'unconfigured', stuck = false } = {}) {
+  let state = { enabled, status };
+
+  return {
+    [`GET ${ROUTING}`]: () => ({ ...state }),
+    [`POST ${ROUTING}/enable`]: () => {
+      if (!stuck) state = { enabled: true, status: 'ready' };
+      return { ...state };
+    },
+  };
+}
+
+/**
+ * The recording fake as the `fetch` the real Cloudflare client calls: an answer in
+ * Cloudflare's envelope, and a refusal as its errors under its HTTP status.
+ */
+function cloudflareFetch(api) {
+  return async (url, options) => {
+    try {
+      return Response.json(await api.makeRequest(String(url).replace(API_BASE, ''), options));
+    } catch (error) {
+      // The fake's own "no response" is a hole in the case, never an answer
+      if (!error.errors) throw error;
+      return Response.json({ success: false, errors: error.errors, messages: [], result: null }, { status: error.status });
+    }
+  };
 }
 
 // Direct-handler context (bypasses setup, for focused per-operation tests)
@@ -97,23 +222,28 @@ function handlerContext(config, api, extra = {}) {
     zoneId: 'zone-1',
     serviceData: {},
     options: {},
+    // The runner's list for the one step
+    changes: [],
     ...extra,
   };
 }
 
 /** The whole edge service, setup included, over every operation in order. */
-function runService(config, api, options = {}, brandRoot = tmpRoot()) {
+function runService(config, api, options = {}, brandRoot = tmpRoot(), operations = OPERATIONS.edge) {
   return service.run({
     brandId: config.brand?.id || 'fixture-brand',
     brandRoot,
     brandConfig: config,
     brand: { id: config.brand?.id, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
-    operations: OPERATIONS.edge,
+    operations,
     options,
     cloudflareApi: api,
   });
 }
+
+/** The service with one step alone, or a list of them, so its answer is what a run reads of that step. */
+const runOnly = (steps, config, api, options = {}) => runService(config, api, options, undefined, OPERATIONS.edge.filter(({ name }) => [steps].flat().includes(name)));
 
 /**
  * A Web Analytics site in the shape Cloudflare's list returns: the zone it
@@ -132,11 +262,22 @@ function rumSite({ siteTag, zoneTag = ZONE.id, zoneName = DOMAIN, enabled }) {
 }
 
 // A Cloudflare failure as the real client throws it: the errors array in the
-// message, the HTTP status on `status`
+// message and on `errors`, the HTTP status on `status`
 function apiError(errors, status) {
   const error = new Error(`Cloudflare API Error: ${JSON.stringify(errors)}`);
   error.status = status;
+  error.errors = errors;
   return error;
+}
+
+// A phase that never held a ruleset
+function missingRuleset() {
+  throw apiError([{ code: 10003, message: 'could not find entrypoint ruleset in the phase' }], 404);
+}
+
+// An inbox whose owner has not opened Cloudflare's confirmation mail
+function unconfirmedInbox() {
+  throw apiError([{ code: 2054, message: 'destination address not verified' }], 400);
 }
 
 // A token missing a permission: Cloudflare answers 403 with code 10000
@@ -154,11 +295,7 @@ function serverError() {
 }
 
 /** The names on each `− Removing:` line among printed `lines`, one array per line. */
-function removedNames(lines) {
-  return lines.map(stripVTControlCharacters)
-    .filter((line) => line.includes(REMOVING))
-    .map((line) => line.slice(line.indexOf(REMOVING) + REMOVING.length).split(', '));
-}
+const removedNames = (lines) => wordsAfter(REMOVING, lines).map((names) => names.split(', '));
 
 /**
  * The three account-level Web Analytics endpoints: the list, the create, and
@@ -273,7 +410,6 @@ function convergedResponses(config) {
         expression: sec.expression, enabled: sec.enabled, logging: { enabled: sec.logging },
       }],
     },
-    'GET /zones/zone-1/rulesets/phases/http_request_firewall_managed/entrypoint': { id: 'rs-man', rules: [] },
     'GET /zones/zone-1/speed_api/pages': [{ url: `https://${DOMAIN}` }],
     [`GET /zones/zone-1/speed_api/schedule/${encodeURIComponent(`https://${DOMAIN}`)}`]: {
       frequency: 'WEEKLY', region: 'us-central1',
@@ -284,6 +420,6 @@ function convergedResponses(config) {
 }
 
 module.exports = {
-  DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, tmpRoot, brandConfig, fakeApi, handlerContext, runService,
-  convergedResponses, rumSite, rumResponses, forbidden, removedNames,
+  DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, ROUTING, tmpRoot, brandConfig, pageOf, fakeApi, dnsZone, mailRouting, cloudflareFetch, handlerContext, runService, runOnly,
+  convergedResponses, rumSite, rumResponses, apiError, forbidden, serverError, missingRuleset, unconfirmedInbox, removedNames,
 };

@@ -2,25 +2,26 @@
  * Compare where the project sits with the organization the config names, on every run.
  *
  * A project in none moves only on a person's yes, since Google's support alone can undo
- * it, and one in another organization never does. No later step needs the move, so a
- * refusal of Google ends this one as warned (docs/manager/cloud.md).
+ * it, and one in another organization never does. No later step needs to know, so a read
+ * Google refuses ends this one as warned (docs/manager/cloud.md).
  */
 const chalk = require('chalk').default;
 const { select } = require('@omega.js/devkit/prompt');
+const { change, firstLine } = require('../../../lib/change.js');
 const { landValue } = require('../../../lib/config-flow.js');
 const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../../../lib/run-gates.js');
 
 const CONFIG_PATH = 'cloud.organizationId';
 
 /**
- * Google's own reason for a refusal, as part of a sentence: the client's error adds the
- * acting account and its remedies on the lines below it.
+ * Google's own reason for a refused read, as part of a sentence: the client's error adds
+ * the acting account and its remedies on the lines below it.
  *
  * @param {Error} error
  * @returns {string}
  */
 function googleReason(error) {
-  return error.message.split('\n')[0].replace(/^Google API Error: /, '').replace(/\.$/, '');
+  return firstLine(error).replace(/^Google API Error: /, '').replace(/\.$/, '');
 }
 
 /**
@@ -43,18 +44,20 @@ function warn(line, facts = {}) {
  * @param {string} named - The organization as a line names it
  * @returns {Promise<object>} The handler return
  */
-async function move({ firebaseApi: api, projectId }, organizationId, named) {
-  try {
-    const moved = await api.moveProject(projectId, organizationId);
-    if (moved?.pending) {
-      return warn(`Google is still moving ${projectId} into ${named}: the next run reads where it sits`, { id: null, moving: organizationId });
-    }
-  } catch (error) {
-    return warn(`Google refused the move: ${googleReason(error)}. The account needs Project IAM Admin on the project and Project Creator on the organization.`, { id: null });
-  }
+async function move(context, organizationId, named) {
+  const { firebaseApi: api, projectId } = context;
 
-  console.log(`      ${chalk.green('✓')} Moved ${projectId} into ${named}`);
-  return { output: { organization: { id: organizationId, moved: true } } };
+  const moved = await change(context, {
+    what: `move ${projectId} into ${named}`,
+    write: () => api.moveProject(projectId, organizationId),
+    help: 'The account needs Project IAM Admin on the project and Project Creator on the organization.',
+  });
+  if (!moved) return { output: { organization: { id: null } } };
+
+  if (moved.answer?.pending) {
+    return warn(`Google is still moving ${projectId} into ${named}: the next run reads where it sits`, { id: null, moving: organizationId });
+  }
+  return { output: { organization: { id: organizationId } } };
 }
 
 module.exports = async function ensureOrganization(context) {
@@ -71,14 +74,14 @@ module.exports = async function ensureOrganization(context) {
 
   // === READ ===
   let current;
+  let visible;
   try {
     current = await api.getProjectOrganization(projectId);
+    // The account may not see every organization, so one it cannot is named by its id alone
+    visible = await api.listOrganizations();
   } catch (error) {
     return warn(`Could not read which organization ${projectId} sits in: ${googleReason(error)}`);
   }
-
-  // The account may not see every organization, so one it cannot is named by its id alone
-  const visible = await api.listOrganizations();
   const nameOf = (id) => {
     const found = visible.find((organization) => organization.name === `organizations/${id}`);
     return found ? `${found.displayName} (${id})` : id;

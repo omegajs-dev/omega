@@ -7,12 +7,14 @@
  * ID, so without the segment sibling brands overwrite each other's.
  *
  * Reads the bundle ID + certificateMap the previous handlers stashed in
- * state. Device lists are fetched lazily — only when a development
- * profile actually needs creating (omega-manager fetched them every run).
+ * state. Device lists are fetched lazily, only when a development
+ * profile actually needs creating.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
-const { catchAgreements } = require('../lib/apple-api.js');
+const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
+const { change } = require('../../../lib/change.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 const {
   listProfiles,
@@ -28,20 +30,17 @@ module.exports = catchAgreements(async (context) => {
   const { appleClient, tree, brandConfig, brandId, serviceData } = context;
   const dryRun = context.options?.dryRun || false;
 
+  // The step that makes a bundle ID or a certificate says itself why there is none
   const bundleId = serviceData?.bundleId;
   if (!bundleId?.id) {
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('[DRY RUN]')} Bundle ID not created yet; profiles follow once it exists`);
-      return { output: { profiles: { planned: 'after bundle ID exists' } } };
-    }
-    console.log(`      ${chalk.yellow('⚠')} No bundle ID resolved, skipping`);
-    return {};
+    console.log(`      ${chalk.dim('⊘ No bundle ID yet: a profile follows once it exists')}`);
+    return;
   }
 
   const certificateMap = serviceData?.certificateMap || {};
   if (Object.keys(certificateMap).length === 0) {
-    console.log(`      ${chalk.yellow('⚠')} No certificates available, skipping`);
-    return {};
+    console.log(`      ${chalk.dim('⊘ No certificates yet: a profile follows once one exists')}`);
+    return;
   }
 
   const profileCertTypes = brandConfig.certificates.providers?.apple?.profiles || [];
@@ -51,10 +50,6 @@ module.exports = catchAgreements(async (context) => {
   console.log(`      ${chalk.green('✓')} Found ${existingProfiles.length} existing profiles`);
 
   const profileMap = {};
-  const planned = [];
-  let downloaded = 0;
-  let created = 0;
-  let synced = 0;
   let deviceIds = null;
 
   for (const platform of bundleId.platforms) {
@@ -87,15 +82,12 @@ module.exports = catchAgreements(async (context) => {
 
         if (!tree.find(profileFile)) {
           if (dryRun) {
-            console.log(`        ${chalk.cyan('[DRY RUN]')} Would download`);
-            planned.push(`download ${profileName}`);
+            dryRunPlan(`download the profile ${profileName}`);
           } else {
             await downloadProfile(appleClient, validProfile.id, tree.path(profileFile));
-            downloaded++;
           }
         } else {
           console.log(`        ${chalk.green('✓')} Valid profile exists ${chalk.dim(`(expires ${validProfile.attributes.expirationDate})`)}`);
-          synced++;
         }
         continue;
       }
@@ -107,35 +99,26 @@ module.exports = catchAgreements(async (context) => {
         continue;
       }
 
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('[DRY RUN]')} Would create + download`);
-        planned.push(`create ${profileName}`);
-        continue;
-      }
-
       // Development profiles bind devices; distribution profiles don't
       const requiresDevices = profileType === 'IOS_APP_DEVELOPMENT' || profileType === 'MAC_APP_DEVELOPMENT';
-      if (requiresDevices && deviceIds === null) {
+      if (requiresDevices && deviceIds === null && !dryRun) {
         const devices = await listDevices(appleClient);
         deviceIds = devices.map((d) => d.id);
         console.log(`      ${chalk.green('✓')} Found ${devices.length} registered devices`);
       }
 
-      const newProfile = await createProfile(
-        appleClient,
-        profileName,
-        profileType,
-        bundleId.id,
-        [cert.id],
-        requiresDevices ? deviceIds : [],
-      );
-      console.log(`        ${chalk.green('✓')} Created ${chalk.dim(`(expires ${newProfile.attributes.expirationDate})`)}`);
+      const made = await change(context, {
+        what: `create the profile ${profileName}`,
+        write: () => createProfile(appleClient, profileName, profileType, bundleId.id, [cert.id], requiresDevices ? deviceIds : []),
+        known: needsAgreements,
+      });
+      if (!made) continue;
+
+      const newProfile = made.answer;
       await downloadProfile(appleClient, newProfile.id, tree.path(profileFile));
       profileMap[profileKey] = { id: newProfile.id, expirationDate: newProfile.attributes.expirationDate };
-      created++;
     }
   }
 
-  const summary = dryRun ? { planned } : { synced, downloaded, created };
-  return { state: { profiles: profileMap }, output: { profiles: summary } };
+  return { state: { profiles: profileMap } };
 });

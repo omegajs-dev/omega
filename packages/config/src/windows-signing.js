@@ -2,8 +2,8 @@
  * @omega.js/config windows-signing: the ONE declaration of how a desktop brand
  * signs for Windows. `platforms.windows.signing.strategy` picks the strategy and,
  * under `cloud`, `platforms.windows.signing.cloud.provider` picks whose service
- * signs. The config schema's enums, the env schema's credential gates, the
- * desktop signer and its precheck all read these sets.
+ * signs. The config schema's enums and the env schema's credential gates read
+ * these sets, and the config check refuses any other word.
  *
  * A leaf on purpose: schema.js reads it, so it requires nothing from this package.
  */

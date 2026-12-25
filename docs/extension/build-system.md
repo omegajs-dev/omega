@@ -119,6 +119,9 @@ alias: {
 
 [src/gulp/tasks/sass.js](../../packages/extension/src/gulp/tasks/sass.js) compiles per-component SCSS bundles. Load-path resolution lets consumer SCSS `@use 'omega-extension'`, `@use 'theme'`, and `@use 'components/popup'` resolve through a search chain. Full details in [css.md](css.md).
 
+- **Sass writes the final sheet itself**, `compressed` in a production build and `expanded` else, as on desktop. No minifier runs after it: one that misreads a selector leaves a rule the browser drops without a word.
+- **A compiled sheet carries no byte-order mark and no `@charset`**, because `scripting.insertCSS` would lose the first rule to the mark.
+
 ## HTML templating
 
 Views in `src/views/<component>/index.html` go through two passes of `{{ }}` token replacement. See [templating.md](templating.md).

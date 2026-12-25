@@ -76,6 +76,15 @@ class FirestoreREST {
     return this.tokenProvider.getAccessToken();
   }
 
+  /**
+   * One call on a document or a collection.
+   *
+   * @param {string} method - HTTP method
+   * @param {string} docPath - e.g. 'users/uid123'
+   * @param {Object} [options.query] - Query params, `options.body` the JSON body
+   * @returns {Promise<Object|null>} Google's answer, null for a read of what is not there
+   * @throws {Error} Any other refusal, a write Google answers with 404 included
+   */
   async request(method, docPath, { query, body } = {}) {
     const token = await this.getAccessToken();
     const url = new URL(`${FIRESTORE_API_BASE}/projects/${this.projectId}/databases/(default)/documents/${docPath}`);
@@ -96,7 +105,7 @@ class FirestoreREST {
       signal: AbortSignal.timeout(30000),
     });
 
-    if (response.status === 404) {
+    if (response.status === 404 && method === 'GET') {
       return null;
     }
 
@@ -111,8 +120,8 @@ class FirestoreREST {
 
   /**
    * POST to a colon method on the documents root (documents:runQuery,
-   * documents:runAggregationQuery) — those can't go through request()'s
-   * docPath URL builder.
+   * documents:runAggregationQuery, documents:commit): those can't go through
+   * request()'s docPath URL builder. A refusal's error carries Google's `status`.
    */
   async rootRequest(method, body) {
     const token = await this.getAccessToken();
@@ -131,10 +140,37 @@ class FirestoreREST {
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(`Firestore API error: ${data.error?.message || JSON.stringify(data)}`);
+      const error = new Error(`Firestore API error: ${data.error?.message || JSON.stringify(data)}`);
+      error.status = data.error?.status;
+      throw error;
     }
 
     return data;
+  }
+
+  /**
+   * Write a document only while it is as it was read. The time goes in the body of a commit:
+   * the Firestore emulator reads none off the address of a single write.
+   *
+   * @param {Object} write - One write of a commit, `{ update, updateMask }` or `{ delete }`
+   * @param {string} updateTime - The document's, as it was read
+   * @throws {Error} When it was written or deleted since, or for any other refusal
+   */
+  async writeAsRead(write, updateTime) {
+    try {
+      await this.rootRequest('commit', { writes: [{ ...write, currentDocument: { updateTime } }] });
+    } catch (error) {
+      // Google says so in versions and paths
+      if (['FAILED_PRECONDITION', 'NOT_FOUND'].includes(error.status)) {
+        throw new Error('it changed since it was read');
+      }
+      throw error;
+    }
+  }
+
+  /** The full name of a document, as a commit takes it. */
+  documentName(docPath) {
+    return `projects/${this.projectId}/databases/(default)/documents/${docPath}`;
   }
 
   /**
@@ -218,11 +254,14 @@ class FirestoreREST {
 
   /**
    * Delete a document. Deleting a missing document is a no-op (Firestore
-   * returns success either way).
+   * returns success either way), but for one with an `updateTime`.
    *
    * @param {string} docPath - e.g. 'users/uid123'
+   * @param {Object} [options]
+   * @param {string} [options.updateTime] - The document's, as it was read: refused when it changed since
    */
-  async deleteDoc(docPath) {
+  async deleteDoc(docPath, { updateTime } = {}) {
+    if (updateTime) return this.writeAsRead({ delete: this.documentName(docPath) }, updateTime);
     return this.request('DELETE', docPath);
   }
 
@@ -235,12 +274,17 @@ class FirestoreREST {
    * @param {string} docPath - e.g. 'users/uid123'
    * @param {Object} data - Plain nested object with the desired values
    * @param {string[]} fieldPaths - Dotted leaf paths to write (the updateMask)
+   * @param {Object} [options]
+   * @param {string} [options.updateTime] - The document's, as it was read: refused when it changed since
    */
-  async patchDoc(docPath, data, fieldPaths) {
-    return this.request('PATCH', docPath, {
-      query: { 'updateMask.fieldPaths': fieldPaths.map(quoteFieldPath) },
-      body: { fields: encodeFields(data) },
-    });
+  async patchDoc(docPath, data, fieldPaths, { updateTime } = {}) {
+    const fields = encodeFields(data);
+    const mask = fieldPaths.map(quoteFieldPath);
+
+    if (updateTime) {
+      return this.writeAsRead({ update: { name: this.documentName(docPath), fields }, updateMask: { fieldPaths: mask } }, updateTime);
+    }
+    return this.request('PATCH', docPath, { query: { 'updateMask.fieldPaths': mask }, body: { fields } });
   }
 
   /**

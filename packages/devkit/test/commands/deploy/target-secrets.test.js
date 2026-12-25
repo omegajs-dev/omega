@@ -182,7 +182,7 @@ describe('target-secrets', () => {
   test('publish: the collected keys go to the declared repo, values on stdin', () => {
     const { brand, targetDir } = tmpBrand({
       target: 'web',
-      brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\nGOOGLE_ANALYTICS_SECRET_WEB=mp-secret\n',
+      brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\nCLOUDFLARE_TOKEN=cf-token\n',
       owner: 'acme',
     });
     const gh = [];
@@ -196,15 +196,31 @@ describe('target-secrets', () => {
       execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
     });
 
-    assert.deepStrictEqual(result.published, ['GOOGLE_ANALYTICS_SECRET', 'OMEGA_LICENSE_KEY']);
+    assert.deepStrictEqual(result.published, ['CLOUDFLARE_TOKEN', 'OMEGA_LICENSE_KEY']);
     assert.deepStrictEqual(gh.map((call) => call.args.join(' ')), [
       '--version', 'api user',
-      'secret set GOOGLE_ANALYTICS_SECRET --repo acme/my-brand-omega',
+      'secret set CLOUDFLARE_TOKEN --repo acme/my-brand-omega',
       'secret set OMEGA_LICENSE_KEY --repo acme/my-brand-omega',
     ]);
     // Values travel on stdin, never in argv.
-    assert.deepStrictEqual(gh.slice(2).map((call) => call.input), ['mp-secret', 'omg_live_fixture']);
+    assert.deepStrictEqual(gh.slice(2).map((call) => call.input), ['cf-token', 'omg_live_fixture']);
     assert.ok(gh.every((call) => !call.args.join(' ').includes('omg_live_fixture')));
+  });
+
+  test('publish: a website with a stream id is not refused for its Analytics secret, and a filled one is never sent', () => {
+    for (const line of ['', 'GOOGLE_ANALYTICS_SECRET_WEB="mp-secret"\n']) {
+      const brand = writeTree({
+        'config/omega.json5': "{ brand: { id: 'my-brand', name: 'My Brand' }, repo: { owner: 'acme' }, analytics: { providers: { google: { id: 'G-ACME123' } } }, targets: { web: { type: 'web' } } }",
+        '.env': `OMEGA_LICENSE_KEY="omg_live_fixture"\n${line}`,
+        'package.json': JSON.stringify({ name: 'my-brand', private: true, workspaces: ['targets/*'] }),
+        'targets/web/package.json': JSON.stringify({ name: 'my-brand-web', private: true }),
+      }, 'devkit-target-secrets-analytics-');
+      withOrigin(brand, 'git@github.com:acme/my-brand-omega.git');
+
+      const { published } = publishTargetSecrets({ targetDir: path.join(brand, 'targets', 'web'), target: 'web', logger: quiet, env: ownEnv(CI_FLAGS), execFn: () => '' });
+
+      assert.deepStrictEqual(published, ['OMEGA_LICENSE_KEY'], line || 'no secret in the .env');
+    }
   });
 
   // desktop's signing secrets are named by PATH in the cascade
@@ -213,14 +229,14 @@ describe('target-secrets', () => {
   test('publish: a resolveValue seam transforms each value, and a falsy return drops the key', () => {
     const { brand, targetDir } = tmpBrand({
       target: 'web',
-      brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\nGOOGLE_ANALYTICS_SECRET_WEB=mp-secret\n',
+      brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\nCLOUDFLARE_TOKEN=cf-token\n',
       owner: 'acme',
     });
     const gh = [];
 
     withOrigin(brand, 'git@github.com:acme/my-brand-omega.git');
-    // The seam sees the composed value and its DELIVERED key.
-    assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'web', resolveValue: (value, key) => `${key}:${value}` }), { GOOGLE_ANALYTICS_SECRET: 'GOOGLE_ANALYTICS_SECRET:mp-secret', OMEGA_LICENSE_KEY: 'OMEGA_LICENSE_KEY:omg_live_fixture' });
+    // The seam sees the composed value and its key.
+    assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'web', resolveValue: (value, key) => `${key}:${value}` }), { CLOUDFLARE_TOKEN: 'CLOUDFLARE_TOKEN:cf-token', OMEGA_LICENSE_KEY: 'OMEGA_LICENSE_KEY:omg_live_fixture' });
 
     const result = publishTargetSecrets({
       targetDir,
@@ -333,7 +349,7 @@ describe('target-secrets', () => {
   test('publish: extraSecrets ride the publish, over the composed values and past the resolveValue seam', () => {
     const { brand, targetDir } = tmpBrand({
       target: 'web',
-      brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\nGOOGLE_ANALYTICS_SECRET_WEB=mp-secret\n',
+      brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\nCLOUDFLARE_TOKEN=cf-token\n',
       owner: 'acme',
     });
     const gh = [];
@@ -349,21 +365,21 @@ describe('target-secrets', () => {
         OMEGA_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}',
         // A composed key an extra OVERRIDES, and one an empty extra never claims
         OMEGA_LICENSE_KEY: 'omg_live_from_the_caller',
-        GOOGLE_ANALYTICS_SECRET: '',
+        CLOUDFLARE_TOKEN: '',
       },
       // The value seam is the COMPOSED half's: an extra is published verbatim
       resolveValue: (value) => `resolved:${value}`,
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
 
-    assert.deepStrictEqual(result.published, ['GOOGLE_ANALYTICS_SECRET', 'OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
+    assert.deepStrictEqual(result.published, ['CLOUDFLARE_TOKEN', 'OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
     assert.deepStrictEqual(gh.slice(2).map((call) => call.args.join(' ')), [
-      'secret set GOOGLE_ANALYTICS_SECRET --repo acme/my-brand-omega',
+      'secret set CLOUDFLARE_TOKEN --repo acme/my-brand-omega',
       'secret set OMEGA_LICENSE_KEY --repo acme/my-brand-omega',
       'secret set OMEGA_SERVICE_ACCOUNT_JSON --repo acme/my-brand-omega',
     ]);
     assert.deepStrictEqual(gh.slice(2).map((call) => call.input), [
-      'resolved:mp-secret',
+      'resolved:cf-token',
       'omg_live_from_the_caller',
       '{"type":"service_account"}',
     ]);

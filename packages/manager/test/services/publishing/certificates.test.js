@@ -10,7 +10,7 @@
  * reconciliation, and the dry-run zero-write guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { execSync } = require('node:child_process');
 const { generateKeyPairSync, verify } = require('node:crypto');
 const { join } = require('node:path');
@@ -22,9 +22,11 @@ const { API_BASE } = require('../../../src/services/certificates/lib/apple-api.j
 const { PORTAL_CREATE_URL } = require('../../../src/services/certificates/lib/manual-walkthrough.js');
 const opener = require('@omega.js/devkit/open');
 const { mintCert } = require('@omega.js/devkit/test/mint-cert');
+const { unsaid } = require('../../lib/changes.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { APPLE_CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
+const { snapshot } = require('../../lib/tree-snapshot.js');
 const service = require('../../../src/services/certificates/index.js');
 
 // Tests must never see real credentials from the shell environment
@@ -216,6 +218,9 @@ function stageHome() {
 
 const ONLY = (name) => OPERATIONS.certificates.filter((o) => o.name === name);
 
+/** Each change of a run at Apple: its step, and how it ended. */
+const changesOf = (result) => result.changes.map(({ operation, status }) => [operation, status]);
+
 // ─── CSC_KEY_PASSWORD generation ─────────────────────────────────────────────
 
 function stageP8(root) {
@@ -357,11 +362,9 @@ describe('certificates', () => {
 
     const result = await runService(brandConfig(), { root, client, keychain: keychain.fn });
 
+    // A download would be a call the stand-in has no answer for
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(client.mutations(), []);
-    assert.deepStrictEqual(result.output.certificates, { synced: 6, downloaded: 0, created: 0 });
-    assert.deepStrictEqual(result.output.bundleIds, { synced: true });
-    assert.deepStrictEqual(result.output.profiles, { synced: 1, downloaded: 0, created: 0 });
 
     // Durable state: trimmed cert records + the resolved bundle ID + profiles
     assert.deepStrictEqual(Object.keys(result.state.certificateMap).sort(), [...ALL_TYPES].sort());
@@ -400,7 +403,7 @@ describe('certificates', () => {
     const result = await runService(brandConfig(), { root, client, keychain: keychain.fn, operations: ONLY('certificates') });
 
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(result.output.certificates, { synced: 5, downloaded: 0, created: 1 });
+    assert.deepStrictEqual(changesOf(result), [['certificates', 'made']]);
 
     // The POST carried the preserved CSR verbatim (key/cert pairing survives)
     const post = client.mutations()[0];
@@ -440,7 +443,7 @@ describe('certificates', () => {
     const csrOnDisk = jetpack.read(join(dir, 'csr', 'DEVELOPMENT', 'request.csr'));
     assert.ok(jetpack.exists(join(dir, 'csr', 'DEVELOPMENT', 'private.key')));
     assert.strictEqual(client.mutations()[0].body.data.attributes.csrContent, cleanCSR(csrOnDisk));
-    assert.strictEqual(result.output.certificates.created, 1);
+    assert.deepStrictEqual(changesOf(result), [['certificates', 'made']]);
   });
 
   // ─── The brand's files over its company's ────────────────────────────────────
@@ -491,13 +494,15 @@ describe('certificates', () => {
     const companyRoot = mkTmp('omega-certs-company-');
     jetpack.write(join(appleDirOf(companyRoot), 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision'), 'held');
 
+    const client = fakeApple({ profiles: [profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`)] });
+
     const result = await runService(brandConfig(), {
-      root: stageBrand(), companyRoot, operations: ONLY('profiles'),
-      client: fakeApple({ profiles: [profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`)] }),
+      root: stageBrand(), companyRoot, operations: ONLY('profiles'), client,
       serviceData: { bundleId: BUNDLE_STATE, certificateMap: CERT_STATE },
     });
 
-    assert.deepStrictEqual(result.output.profiles, { synced: 1, downloaded: 0, created: 0 });
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(client.calls, [{ method: 'GET', path: 'profiles' }], 'the list alone was asked for');
   });
 
   test('certificates: a brand with no files of its own signs from the company tree', async () => {
@@ -564,6 +569,26 @@ describe('certificates', () => {
   // Apple only issues so many certificates: a valid cert on the account is REUSED
   // with the local key, and a type that cannot produce its .p12 is an ERROR with
   // the fix in it, never a warning that counts as synced.
+  test('certificates: no answer from Apple on which certificates there are makes none and writes over no file', async () => {
+    const root = stageBrand();
+    for (const type of ALL_TYPES) stageLocalCert(root, type);
+    const before = snapshot(appleDirOf(root));
+    // A create would go through, and its file would replace the one there
+    const client = fakeApple({
+      certificates: () => { throw new Error('Apple API request failed (GET https://api.appstoreconnect.apple.com/v1/certificates): [INTERNAL_ERROR] An unexpected error occurred.'); },
+      'POST certificates': { data: certRecord('DEVELOPMENT', 'cert-new') },
+      'GET certificates/cert-new': { data: { attributes: { certificateContent: FIXTURE_CERT_SOON_DER.toString('base64') } } },
+    });
+
+    const result = await runService(brandConfig(), { root, client, operations: ONLY('certificates') });
+
+    assert.deepStrictEqual(client.mutations(), []);
+    assert.deepStrictEqual(snapshot(appleDirOf(root)), before);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.failed[0].reason, /An unexpected error occurred/);
+    assert.ok(!result.goOn, 'a read that fails stops the run');
+  });
+
   test('certificates: a valid cert and its key at the company are reused, with no create call', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
@@ -581,7 +606,6 @@ describe('certificates', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(client.mutations(), [], 'a valid cert is never minted over');
-    assert.deepStrictEqual(result.output.certificates, { synced: 1, downloaded: 0, created: 0 });
     // The .p12 was exported from the COMPANY key, into the COMPANY tree
     const p12 = jetpack.read(join(companyDir, 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12'), 'buffer');
     assert.strictEqual(p12[0], 0x30);
@@ -606,7 +630,6 @@ describe('certificates', () => {
       assert.match(result.error, new RegExp(escapeRegex(join(appleDirOf(level), 'csr', 'DEVELOPER_ID_APPLICATION_G2', 'private.key'))));
     }
     assert.match(result.error, /revoke the certificate/);
-    assert.strictEqual(result.output.certificates.failed, 1);
     assert.strictEqual(jetpack.exists(join(appleDirOf(companyRoot), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), false);
   });
 
@@ -645,7 +668,6 @@ describe('certificates', () => {
     });
 
     assert.strictEqual(soon.status, 'warned');
-    assert.strictEqual(soon.output.certificates.expiringSoon, 1);
     assert.match(soon.warned[0].reason, /expire within 30 days/);
     // It still SIGNS: a cert with days left is delivered, it is only a warning
     assert.ok(jetpack.exists(join(appleDirOf(soonRoot), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')));
@@ -661,7 +683,6 @@ describe('certificates', () => {
 
     assert.strictEqual(expired.status, 'error');
     assert.match(expired.error, /EXPIRED/);
-    assert.strictEqual(expired.output.certificates.failed, 1);
   });
 
   // ─── Manual certificates ─────────────────────────────────────────────────────
@@ -679,9 +700,7 @@ describe('certificates', () => {
 
     assert.strictEqual(result.status, 'warned');
     assert.deepStrictEqual(client.mutations(), []);
-    assert.strictEqual(result.output.certificates.manualMissing, 2);
-    assert.strictEqual(result.output.certificates.synced, 4);
-    assert.strictEqual(result.state.certificateMap.DEVELOPER_ID_APPLICATION_G2, undefined);
+    assert.deepStrictEqual(Object.keys(result.state.certificateMap).sort(), [...AUTOMATED_TYPES].sort(), 'the two manual types are missing');
   });
 
   test('certificates: a valid local manual cert passes openssl validation and syncs', async () => {
@@ -702,7 +721,7 @@ describe('certificates', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(client.mutations(), []);
-    assert.strictEqual(result.output.certificates.synced, 6);
+    assert.deepStrictEqual(Object.keys(result.state.certificateMap).sort(), [...ALL_TYPES].sort());
     assert.strictEqual(result.state.certificateMap.DEVELOPER_ID_APPLICATION_G2.id, 'manual');
     assert.match(result.state.certificateMap.DEVELOPER_ID_APPLICATION_G2.expirationDate, /^\d{4}-/);
   });
@@ -735,8 +754,6 @@ describe('certificates', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'success');
-      assert.strictEqual(result.output.certificates.synced, 1);
-      assert.strictEqual(result.output.certificates.manualMissing, undefined);
       assert.strictEqual(result.state.certificateMap.DEVELOPER_ID_INSTALLER_G2.id, 'manual');
       assert.deepStrictEqual(opened, [PORTAL_CREATE_URL]);
       // The picker-friendly CSR copy was staged into Downloads
@@ -778,7 +795,6 @@ describe('certificates', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'warned');
-      assert.strictEqual(result.output.certificates.manualMissing, 1);
       assert.ok(!jetpack.exists(certPath));
     } finally {
       tty.close();
@@ -805,7 +821,7 @@ describe('certificates', () => {
       { key: 'APPLE_ID_AUTH_APP_CONSENT', options: [{ key: 'PRIMARY_APP_CONSENT', enabled: true }] },
     ]);
     assert.strictEqual(capPost.body.data.relationships.bundleId.data.id, 'bundle-new');
-    assert.deepStrictEqual(result.output.bundleIds, { created: true });
+    assert.deepStrictEqual(changesOf(result), [['bundle-ids', 'made'], ['bundle-ids', 'made']]);
     assert.deepStrictEqual(result.state.bundleId, { identifier: BUNDLE_IDENTIFIER, id: 'bundle-new', platforms: ['MACOS'] });
   });
 
@@ -827,7 +843,6 @@ describe('certificates', () => {
 
       assert.strictEqual(result.status, 'success');
       // The pass continued on the prefix just entered
-      assert.deepStrictEqual(result.output.bundleIds, { created: true });
       assert.strictEqual(client.mutations()[0].body.data.attributes.identifier, BUNDLE_IDENTIFIER);
       // ...and it landed in config, comments intact, so nothing asks again
       const written = readConfigSource(root);
@@ -846,7 +861,6 @@ describe('certificates', () => {
     const result = await runService(brandConfig({ apple: { bundleIdPrefix: null } }), { root, client, operations: ONLY('bundle-ids') });
 
     assert.strictEqual(result.status, 'warned');
-    assert.deepStrictEqual(result.output.bundleIds, { skipped: 'no bundleIdPrefix' });
     assert.deepStrictEqual(client.mutations(), []);
     // Nothing was written for a value nobody was asked for
     assert.doesNotMatch(readConfigSource(root), /bundleIdPrefix/);
@@ -863,7 +877,30 @@ describe('certificates', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(client.mutations().length, 1);
-    assert.deepStrictEqual(result.output.bundleIds, { capabilitiesAdded: 1 });
+    assert.deepStrictEqual(changesOf(result), [['bundle-ids', 'made']]);
+  });
+
+  test('certificates: a capability Apple refuses fails the step and is named, on a bundle ID there or just made', async () => {
+    const refused = {
+      'POST bundleIdCapabilities': () => {
+        throw new Error('Apple API request failed (POST https://api.appstoreconnect.apple.com/v1/bundleIdCapabilities): [ENTITY_ERROR.ATTRIBUTE.INVALID] An attribute value is invalid.');
+      },
+    };
+    const accounts = [
+      { bundleIds: [bundleRecord()], 'bundleIds/bundle-1/bundleIdCapabilities': [], ...refused },
+      { bundleIds: [], 'POST bundleIds': { data: bundleRecord('bundle-new') }, ...refused },
+    ];
+
+    for (const account of accounts) {
+      const result = await runService(brandConfig(), { root: stageBrand(), client: fakeApple(account), operations: ONLY('bundle-ids') });
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(result.failed.map(({ operation }) => operation), ['bundle-ids']);
+      assert.match(result.failed[0].reason, /An attribute value is invalid/);
+      const [failure, ...others] = result.changes.filter(({ status }) => status === 'failed');
+      assert.deepStrictEqual(others, []);
+      assert.match(failure.what, /APPLE_ID_AUTH/);
+    }
   });
 
   test('certificates: mobile + desktop targets derive both platforms', async () => {
@@ -899,7 +936,7 @@ describe('certificates', () => {
     assert.strictEqual(result.status, 'success');
     // Developer ID is DIRECT distribution: signed, notarized, no profile,
     // so the App Store profile is the ONLY one created.
-    assert.deepStrictEqual(result.output.profiles, { synced: 0, downloaded: 0, created: 1 });
+    assert.deepStrictEqual(changesOf(result), [['profiles', 'made']]);
 
     const [storePost, ...rest] = client.mutations();
     assert.deepStrictEqual(rest, [], 'nothing is requested for DEVELOPER_ID_APPLICATION_G2');
@@ -916,9 +953,10 @@ describe('certificates', () => {
   });
 
   test('certificates: a cert known only from its local file cannot back a new profile', async () => {
+    const client = fakeApple({ profiles: [] });
     const result = await runService(brandConfig(), {
       root: stageBrand(),
-      client: fakeApple({ profiles: [] }),
+      client,
       operations: ONLY('profiles'),
       serviceData: {
         bundleId: BUNDLE_STATE,
@@ -927,11 +965,12 @@ describe('certificates', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(result.output.profiles, { synced: 0, downloaded: 0, created: 0 });
+    assert.deepStrictEqual(client.mutations(), []);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
-  test('certificates: dry run on an empty account plans everything and writes nothing', async () => {
+  test('certificates: dry run on an empty account plans everything and writes nothing', async (t) => {
+    const lines = captureConsole(t);
     const root = stageBrand();
     const client = fakeApple({ certificates: [], bundleIds: [] });
     const keychain = fakeKeychain();
@@ -942,10 +981,16 @@ describe('certificates', () => {
     assert.strictEqual(result.status, 'warned');
     assert.deepStrictEqual(client.mutations(), []);
     assert.strictEqual(keychain.calls.length, 0);
-    assert.deepStrictEqual(result.output.certificates.planned, AUTOMATED_TYPES.map((t) => `create ${t}`));
-    assert.strictEqual(result.output.certificates.manualMissing, 2);
-    assert.deepStrictEqual(result.output.bundleIds, { planned: [`create ${BUNDLE_IDENTIFIER}`] });
-    assert.deepStrictEqual(result.output.profiles, { planned: 'after bundle ID exists' });
+    // One planned change per certificate Apple can issue, then the bundle ID and each capability it would get
+    const planned = [
+      ...AUTOMATED_TYPES.map((type) => ['certificates', type]),
+      ['bundle-ids', BUNDLE_IDENTIFIER],
+      ...DEFAULTS.certificates.providers.apple.capabilities.map((capability) => ['bundle-ids', capability]),
+    ];
+    assert.deepStrictEqual(changesOf(result), planned.map(([operation]) => [operation, 'planned']));
+    planned.forEach(([, name], index) => assert.ok(result.changes[index].what.includes(name), name));
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    assert.strictEqual(result.state?.bundleId, undefined, 'no later step is handed a bundle ID Apple does not hold');
 
     // ZERO files written — not even directories
     assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
@@ -982,7 +1027,8 @@ describe('certificates', () => {
   });
 
   // ─── Apple agreements ladder ────────────────────────────────────────────────
-  test('certificates: Apple\'s agreements-expired 403 downgrades to WARNED with guidance (live message shape, no code)', async () => {
+  test('certificates: Apple\'s agreements-expired 403 is a warning that waits, with guidance (live message shape, no code)', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     // Apple's real message carries only title+detail, with no
     // FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED code to match on.
     const client = fakeApple({
@@ -999,8 +1045,10 @@ describe('certificates', () => {
     });
 
     assert.strictEqual(result.status, 'warned', 'human-gated prerequisite = warn ladder, not service error');
-    assert.match(JSON.stringify(result.output), /developer\.apple\.com\/account/, 'guidance rides the output');
-    assert.match(JSON.stringify(result.output), /"agreements":"pending"/);
+    assert.strictEqual(result.failed, undefined);
+    assert.match(result.warned[0].reason, /agreement/i);
+    assert.ok(result.changes.some(({ status }) => status === 'waiting'));
+    assert.match(lines.join('\n'), /developer\.apple\.com\/account/, 'the page to sign them on is printed');
   });
 
   test('certificates: the code-carrying agreements variant warns too, and other Apple errors still fail', async () => {

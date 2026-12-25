@@ -1,0 +1,41 @@
+# ========== Default Values ==========
+# Content: no test is written for these files, and a commit of them alone needs
+# no test run. Add your own under Custom; `-linguist-documentation` there makes a
+# file code again. See @omega.js/manager/docs/shared/testing.md.
+**/_posts/** linguist-documentation
+**/_team/** linguist-documentation
+**/_updates/** linguist-documentation
+**/_alternatives/** linguist-documentation
+
+# Pictures
+*.png linguist-documentation
+*.jpg linguist-documentation
+*.jpeg linguist-documentation
+*.gif linguist-documentation
+*.webp linguist-documentation
+*.avif linguist-documentation
+*.svg linguist-documentation
+*.ico linguist-documentation
+*.icns linguist-documentation
+*.psd linguist-documentation
+
+# Video and sound
+*.mp4 linguist-documentation
+*.webm linguist-documentation
+*.mov linguist-documentation
+*.mp3 linguist-documentation
+*.wav linguist-documentation
+*.ogg linguist-documentation
+*.m4a linguist-documentation
+
+# Fonts
+*.woff linguist-documentation
+*.woff2 linguist-documentation
+*.ttf linguist-documentation
+*.otf linguist-documentation
+
+# Saved translations: machine-written build input, committed, collapsed in a pull
+# request. See @omega.js/manager/docs/shared/translation.md.
+**/translations/** linguist-documentation linguist-generated=true
+
+# ========== Custom Values ==========

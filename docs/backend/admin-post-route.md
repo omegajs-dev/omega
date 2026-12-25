@@ -25,6 +25,8 @@ What follows from it:
   - A slash at the end is ignored, an encoded name is read as a person sees it (`caf%C3%A9` is `café`), and what stands before the last part does not matter (`/es/blog/seo-tips`).
   - Every miss is the same 404, `Post not found in targets/<target>/src/_posts`, a website with no posts folder included.
   - A list GitHub cut short, with no match in it, is a 500 and never a 404. So is a list GitHub refuses: `Error listing posts: <reason>`.
+  - `headerImageURL` in its answer is the full address of the post's main picture, by [the website's own rule](../web/template-kit.md#pictures-and-videos): `post.image`, else the file in the post's folder, else that name as a `.jpg`. A post with `post.image: false` answers `null`.
+    - Only a post that names no picture costs a request more to GitHub, for the files in its folder.
 - `PUT /admin/post` finds its post through that same read, so an edit changes that one post or answers the 404. It sends the read the address as it came, and its answer carries that same address in `url`.
 - `POST /admin/post` drops a leading `blog/` or `/blog/` from `url` only, then slugifies the rest: `blog/my-post` is `my-post`, and `seo-blog/tips` is `seo-blog-tips`.
 - The D13 publish dispatch names the target's own workflow. A brand monorepo composes one workflow per target ([#265](https://github.com/omegajs-dev/omega/issues/265)), so the post's target decides: `web-build.yml`, `community-build.yml`, and so on.
@@ -40,7 +42,7 @@ The repo is still never part of the request: it is the brand's SOURCE monorepo, 
 5. **Resizes** each image in place if its long edge exceeds `IMAGE_MAX_DIMENSION` (see below)
 6. Commits all images to `targets/<target>/src/assets/images/blog/post-{id}/` on GitHub (single commit via Git Trees API)
 7. **Rewrites the body** to replace external URLs with `@post/{filename}` format
-8. The `@post/` prefix is resolved at Jekyll build time by `jekyll-uj-powertools` to the full path
+8. The website's build resolves the `@post/` prefix to the post's own picture folder (`packages/web/src/markdown-images.js`)
 
 **Download failures:** the header image is fatal (the whole request 400s); body images are skipped with a warning (the body keeps the original external URL — the post still publishes). Failure reasons go through `formatImageDownloadError` — `Could not download image (<url>): <reason>` with HTML stripped from the reason (CDN 404 pages return raw HTML bodies) and long reasons truncated, so callers (e.g. sponsorship failure emails) surface something readable. Unsupported formats (anything that isn't jpg/png/webp) are rejected, naming the offending URL. Tests: `test/routes/admin/posts/download-error.test.js` + `test/routes/admin/posts/convert-image.test.js`.
 
@@ -71,7 +73,7 @@ If these need to become configurable later, promote to `config/omega.json5` rath
 
 - The layout prints the title itself, so a `# <title>` heading line equal to it (case ignored) is stripped from the body, on create and edit alike. Every other heading stays, and an edit sent with no `title` strips nothing
 - Image filenames are derived from `hyphenate(alt_text)` + downloaded extension
-- Only `.jpg` is accepted; other formats reject with a 400
+- `.jpg`, `.png` and `.webp` are taken, the last two as a `.jpg`. Any other format counts as a failed download: a 400 for the header image, a skipped picture in the body
 - Header image (`headerImageURL`) is uploaded but NOT rewritten in the body (it's in frontmatter)
 - Failed image downloads are skipped — the original external URL stays in the body
 - All images + the post markdown are committed in a single commit via the Git Trees API

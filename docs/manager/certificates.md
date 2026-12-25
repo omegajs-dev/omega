@@ -56,10 +56,12 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
     portal and re-run so a new one is issued from a CSR this machine holds.
   - **export failure**: openssl refused, for a key of another request say. Neither path makes a
     create call, and a refused export leaves no `.p12`.
-- **`bundle-ids`** — the brand's bundle ID exists with the required capabilities. It is
-  `composeBundleId(certificates.providers.apple.bundleIdPrefix, brand.id)` — a reverse-DNS
+  - **With no list from Apple nothing is made.** A key without admin access may not read the account's certificates: a manual type is judged from its local file, and any other fails the step on Apple's reason.
+- **`bundle-ids`**: the brand's bundle ID exists with the required capabilities. It is
+  `composeBundleId(certificates.providers.apple.bundleIdPrefix, brand.id)`, a reverse-DNS
   prefix plus the brand id with hyphens as dots. Platforms derive from the enabled targets
   (desktop → MACOS, mobile → IOS).
+  - Each missing capability is a change of its own, so one Apple refuses fails the step and is named.
 - **`profiles`** — provisioning profiles for the brand's bundle ID × every applicable cert
   type and platform, downloaded per brand. Device lists are fetched lazily, only when a
   development profile actually needs creating. **Developer ID types ask for NONE**
@@ -96,6 +98,7 @@ password), only when no level holds one. `APPLE_KEYCHAIN_PASSWORD` is optional a
   them, so the interactive walkthrough stages the CSR itself, opens the portal create page, and
   watches Downloads for the issued `.cer`, taking one by its type and expiry alone; a headless
   run keeps printed guidance and converges on rerun.
+- **Apple's agreements are a wait, never a failure.** Until someone accepts them at Apple, the steps warn and name them, and the run goes on.
 - **The per-brand profile segment matters.** A new profile lands in the company's shared tree,
   but a profile binds one bundle ID: without `profiles/{BRAND_ID}/`, the company's brands
   would overwrite each other's profiles.

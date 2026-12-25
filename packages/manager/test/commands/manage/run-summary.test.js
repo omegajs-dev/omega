@@ -1,10 +1,11 @@
 // Tests for src/lib/run-summary.js — focused on the needs-interactive
 // aggregate (any handler output sub-object may carry
-// `needsInteractive: '<what an interactive run would do>'`) and the blessed
-// retry command. Full breakdown rendering is exercised by the manage/company
-// integration tests.
+// `needsInteractive: '<what an interactive run would do>'`), the blessed
+// retry command and the count of changes. Full breakdown rendering is exercised
+// by the manage/company integration tests.
 
 const assert = require('node:assert/strict');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { RunSummary } = require('../../../src/lib/run-summary.js');
 
@@ -134,6 +135,41 @@ describe('run-summary', () => {
     assert.ok(text.includes('x'));
     assert.ok(text.includes('kaput'));
     assert.ok(text.includes('zzop'));
+  });
+
+  test('run-summary: a service with a failed step and one that waits has both named with their reasons', (t) => {
+    const summary = new RunSummary();
+    summary.add('brand-a', 'Brand A', 'edge', {
+      status: 'error',
+      failed: [{ operation: 'zone-settings', reason: 'Authentication error' }],
+      warned: [{ operation: 'email-routing', reason: 'the inbox is not confirmed yet' }],
+    });
+
+    const text = captureSummary(t, summary);
+
+    for (const said of ['zone-settings', 'Authentication error', 'email-routing', 'the inbox is not confirmed yet']) assert.ok(text.includes(said), text);
+  });
+
+  /** <count> changes of one step that ended as <status>. */
+  const changes = (count, status) => Array.from({ length: count }, (_, index) => ({ operation: 'dns-records', what: `create record ${index}`, status }));
+
+  /** The summary's line of changes for a run whose services made `lists`, or none. */
+  function changesLine(t, lists) {
+    const summary = new RunSummary();
+    lists.forEach((list, index) => summary.add('brand-a', 'Brand A', `service-${index}`, { status: 'success', changes: list }));
+    return stripVTControlCharacters(captureSummary(t, summary)).match(/Changes: .*/)?.[0].trimEnd();
+  }
+
+  test('run-summary: the changes of every service are added up by how they ended, and an ending with none is left out', (t) => {
+    const first = [...changes(9, 'made'), ...changes(1, 'failed')];
+    const second = [...changes(3, 'made'), ...changes(1, 'waiting'), ...changes(1, 'failed')];
+
+    assert.strictEqual(changesLine(t, [first, second]), 'Changes: 12 made, 1 waiting, 2 failed');
+    assert.strictEqual(changesLine(t, [changes(12, 'planned')]), 'Changes: 12 planned');
+  });
+
+  test('run-summary: a run that changed nothing has no line of changes', (t) => {
+    assert.strictEqual(changesLine(t, [[], undefined]), undefined);
   });
 
   test('run-summary: an error with no failed[] still renders the generic service line', (t) => {

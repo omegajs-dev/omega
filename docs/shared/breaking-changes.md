@@ -17,6 +17,96 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-24: omega sets no wait for a new release ([#979](https://github.com/omegajs-dev/omega/issues/979))
+
+- `omega update` holds a release only where your own npm would refuse it ([updates.md](updates.md#your-npm-decides-the-wait)). It held each one for 7 days, omega's own packages and `workkit-core` aside.
+- By hand, for anyone who wants a wait: write `min-release-age=7` in your own `~/.npmrc`, with npm 11.10 or later. A package that should skip it goes on `min-release-age-exclude`, which npm reads from 11.17 on.
+- npu adds 7 days of its own, so with npu on the machine a young release is still held, omega's own now too unless that list names it.
+- `--min-age` is gone, and does nothing when typed. By hand: write `min-release-age` in your npm settings. `--force-fresh` still passes the wait for one run.
+
+## 2026-12-24: content needs no test, and a website's deploy names a dead link ([#1522](https://github.com/omegajs-dev/omega/issues/1522))
+
+- omega writes a `.gitattributes` at the brand root. It marks the files that are content, such as posts and pictures: nobody writes a test for one, and a commit of them alone needs no test run ([testing.md](testing.md#what-needs-no-test-in-a-brand)).
+- By hand: run `npm start` or `npx omega manage`, and commit the new file. That one commit still needs its test run. Until then `npx omega status` lists `.gitattributes` as missing and names `npx omega onboard`.
+- The commit check reads the marks from workkit 0.126.0 on. By hand: update an older one.
+- A website target in a brand gets no `.gitattributes` any more. An old copy stays as it is and does no harm. By hand, whenever it suits: move your own lines to the root file and delete the copy.
+- A website used alone keeps the file at its own root. Where the old one had no markers, its line `translations/** linguist-generated=true` ends up under Custom. By hand: delete it, or leave it.
+- A website's deploy warns of a link to a page that is not there, right before it publishes ([the link check](../web/test-framework.md#the-internal-link-check)). The site goes out all the same. `omega test` alone named one. By hand: fix the link, or excuse it in `config/link-exceptions.json5`.
+
+## 2026-12-24: the newsletter and the monthly prune are off until a brand turns them on ([#1544](https://github.com/omegajs-dev/omega/issues/1544))
+
+- `marketing.newsletter.enabled` and `marketing.prune.enabled` are off by default, and only `true` turns one on ([marketing-campaigns.md](../backend/marketing-campaigns.md#contact-pruning)). `omega manage` took both as on, a running backend as off, and a `null` turned them on.
+- By hand, to have either job: write `enabled: true` under the shared `marketing`, in the brand or its company.
+- By hand, for a brand that writes them under `targets.backend` alone: move the lines up to the shared `marketing`, the only ones `omega manage` reads.
+- A running backend lays no sample config of omega's under the brand's any more, so a brand that names none of its own has:
+  - no error reports sent to a sample Sentry address. By hand, for reports of your own: write `monitoring.providers.sentry.dsn`;
+  - no Trustpilot review asked for after good feedback. By hand, to go on asking: write `reviews: { sites: ['trustpilot.com'] }`;
+  - no sample plans, features or brand pictures. By hand, for code of your own that reads one: write it in the brand's config;
+  - no `https://example.com` for its address. By hand: write `brand.url`;
+  - no `support@example.com` for its contact. Its emails are refused, and its built-in sales end as `failed` and stay so. By hand: write `brand.contact.email`.
+
+## 2026-12-24: a campaign whose email services are off says why ([#1545](https://github.com/omegajs-dev/omega/issues/1545))
+
+- A recurring campaign whose services are all off, or have no key, skips its date and leaves no `failed` record in the history. It left one with an empty result.
+- A one-time campaign still ends as `failed`, and now names the config line or the missing key ([marketing-campaigns.md](../backend/marketing-campaigns.md#a-campaign-whose-roles-are-off)). By hand: nothing.
+
+## 2026-12-24: every email takes its color from `brand.color` ([#1546](https://github.com/omegajs-dev/omega/issues/1546))
+
+- The buttons and links of receipts, account mails and campaigns take `brand.color`, as the newsletter's do ([email-system.md](../backend/email-system.md#the-colors-of-an-email)). They were near black and blue. By hand: nothing.
+- With no `brand.color`, or one that is no hex color, they turn to omega's `#5B5BFF`. By hand, to have your own: write `brand.color`.
+- By hand, for a color in mail alone: write `targets.backend.brand.color`.
+
+## 2026-12-24: a key goes only to a target that reads it ([#1547](https://github.com/omegajs-dev/omega/issues/1547))
+
+- No backend is sent the `CLOUDFLARE_TOKEN`, omega no longer knows `HCAPTCHA_SECRET`, and no website's deploy sends or asks for `GOOGLE_ANALYTICS_SECRET_WEB` ([config.md](config.md#the-env-schema-srcenv-schemajs--581)).
+- By hand, once, after your next backend deploy: make a new Cloudflare token, put it in the `.env` of the brand or its company, run `npx omega manage`, which sends it to the brand's source repo on GitHub, and then delete the old one at Cloudflare. The older versions of the backend that Google keeps still hold the old one.
+  - Delete a `CLOUDFLARE_TOKEN` line in `targets/backend/.env` too: a target's own `.env` ships as it stands.
+- By hand, for a brand with `HCAPTCHA_SECRET` in a `.env`: delete the line, which `npx omega migrate` names. omega no longer knows the name, so a filled one goes to every target.
+- By hand, for backend code of your own that reads one of the two: give the key a name of its own, in `targets/backend/.env`.
+
+## 2026-12-24: `omega manage` fails when a service refused a change ([#1548](https://github.com/omegajs-dev/omega/issues/1548), [#1554](https://github.com/omegajs-dev/omega/issues/1554))
+
+- `omega manage` exits 1 when a service outside your repo refused a change, and goes on with the rest of the run, so one run shows all that was refused ([how a step changes a service](../manager/index.md#how-a-step-changes-an-outside-service)).
+  - Some refusals stood under a green line, or were a warning that left the run green. So a run that ended green before may end red now, for a fault that was hidden.
+  - It holds for every service: Google Cloud, Cloudflare, Apple, SendGrid, Beehiiv, the payment providers, Google Analytics, Search Console, GitHub, Sentry and the others.
+- By hand: fix what the run names. Each line gives the service's own reason.
+- What only waits for a person, such as a project without the paid plan or an inbox that has not confirmed, is a warning, and the run exits 0.
+- `omega dev --full` stops its boot after a refused change. By hand: fix it, or boot with `npm start`, which does the local work alone.
+- `omega manage --migration=<name> --execute` saves the copy of each document before it writes it. A document that changed since it was read is not written. By hand: run it again with the `--ids` it names.
+
+## 2026-12-24: a missing picture fails `omega test`, and a website's deploy names it ([#1549](https://github.com/omegajs-dev/omega/issues/1549))
+
+- The link check reads pictures too, the late ones included ([what it reads](../web/test-framework.md#the-internal-link-check)). `omega test` fails on one that is not there, and a deploy warns of it and publishes. The check saw no picture that loads late, as a post's does.
+- By hand, for the main picture of a post, one of three: put the file in the post's folder, name the file that is there (`post.image: "/assets/images/blog/post-12/cover.png"`), or say it has none (`post.image: false`).
+- By hand, for a picture in the text of a page: put the file there, or correct its name.
+- A post that names no picture gets the `.jpeg` or `.png` that is in its folder, where omega always asked for a `.jpg` ([template-kit.md](../web/template-kit.md#pictures-and-videos)). A post whose picture is a `.png` needs nothing.
+- A picture `IMG_2.JPG` ships under that name, where the build wrote `IMG_2.jpg`. By hand, for a page that names it with small letters: write the address with the file's own capitals, or rename the file. `omega test` names each one, now on a Mac too.
+- `max_width` on `{% omega_video %}` does nothing, since a video has one address. By hand: delete it.
+
+## 2026-12-24: a newsletter campaign for a group is email only ([#1550](https://github.com/omegajs-dev/omega/issues/1550))
+
+- A campaign sent through Beehiiv that names a group, to reach it or to leave it out, has no copy on the web ([marketing-campaigns.md](../backend/marketing-campaigns.md#campaign-types)). omega named the group in a field Beehiiv's page does not list, so such a campaign may have gone to every free reader.
+- By hand: nothing. To have one on the web too, publish it at Beehiiv.
+
+## 2026-12-24: every deploy refuses a bad config before anything else ([#1551](https://github.com/omegajs-dev/omega/issues/1551))
+
+- A website, an extension, a desktop app and `omega release` refuse it before they write, send or push anything, as a backend does ([deploys.md](deploys.md#the-verb--omega-deploy-on-every-target)). Some sent the secrets first, or stopped only on GitHub.
+- One refused target stops the whole deploy at a brand root, so no backend goes live ahead of it. By hand: fix each line it names, or deploy the others with `--target=`.
+- A desktop command that only reads the config, such as `omega cdp quit`, refuses a bad one too. By hand: the same.
+- A desktop config that writes a value the build makes itself, such as `environment` or `dev.ports`, used to build. It is refused now. By hand: delete the line.
+
+## 2026-12-24: the mark on a checked box takes the color of the words on a button ([#1552](https://github.com/omegajs-dev/omega/issues/1552))
+
+- The check mark, the dot of a radio button, the dash of a half-checked box and the knob of a switch are dark or white, whichever reads better on the brand's color ([theming.md](theming.md#brandcolor--the-accent-ramps)). They were always white. Nothing to do.
+- A theme or a brand that passes `$form-check-input-checked-color`, `$form-check-input-indeterminate-color` or `$form-switch-checked-color` no longer colors the mark with it.
+  - By hand: give `.form-check-input::before` a `background-color`, and a switch a `$form-switch-checked-bg-image` of its own.
+- A brand that draws its own check with `background-image` on `.form-check-input:checked` now gets the ink mark on top of it. By hand: set `--bs-form-check-bg-image` to your picture, which then gives the mark its shape.
+- In an extension, a close button in a light block on a dark page is no longer inverted. Nothing to do.
+
+## 2026-12-24: the brand's color can be seen under the mouse and pressed ([#1553](https://github.com/omegajs-dev/omega/issues/1553))
+
+- Some deep colors get lighter under the mouse, or when pressed, in dark mode, where they got darker. A few get darker in light mode ([theming.md](theming.md#brandcolor--the-accent-ramps)). The color at rest stays. Nothing to do.
+
 ## 2026-12-24: marketing email has one off switch, and a backend deploy stops on a refused config ([#1524](https://github.com/omegajs-dev/omega/issues/1524))
 
 - `false` or `null` at `marketing`, `marketing.campaigns`, its `providers`, `providers.sendgrid` or `providers.sendgrid.groups` fails the config check ([config.md](config.md#validation)). The unsubscribe groups of every email are kept there, so with such a line account and payment emails failed too.
@@ -220,11 +310,9 @@ input, not its implementation. The legacy repos stay read-only reference
 - Every backend verb reads past a comment in `firebase.json`. A target's own `test/unit/registration.test.js` and `test/unit/rules-posture.test.js` still fail on one: omega copies the two once and never rewrites them.
 - By hand, for a brand with comments in it, in both files: add `const JSON5 = require('@omega.js/backend').require('json5');` at the top, and read `firebase.json` with `JSON5.parse` in place of `JSON.parse`.
 
-## 2026-12-22: `omega update` holds a 0.x minor, and a lock omega writes waits 7 days ([#977](https://github.com/omegajs-dev/omega/issues/977), [#979](https://github.com/omegajs-dev/omega/issues/979))
+## 2026-12-22: `omega update` holds a 0.x minor ([#977](https://github.com/omegajs-dev/omega/issues/977))
 
 - In 0.x the second number is the breaking one, so 0.16 to 0.18 is held as a major is. Omega's own packages are the exception. By hand: read the release notes, then run `npx omega update --major`.
-- `omega i local`, `omega i live` and the deploy of a linked brand take no release younger than 7 days, omega's own packages and `workkit-core` aside. By hand: use npm 11.17 or later, since an older one fails there in the week of an omega release.
-- By hand, for a linked brand that took a young release with `--force-fresh`: its deploy fails until that release has aged, so run `npx omega i live` first.
 
 ## 2026-12-20: one Node version for a whole brand, set in config ([#1197](https://github.com/omegajs-dev/omega/issues/1197), [#1141](https://github.com/omegajs-dev/omega/issues/1141))
 
@@ -262,11 +350,11 @@ input, not its implementation. The legacy repos stay read-only reference
 - By hand: in each script that passes `--force` to either one, pass `--yes`.
 - A flag that takes no value now refuses any but `=true`, such as `--dry-run=false` or `--extended=1`. By hand: type the flag alone, or `--no-<flag>` to turn it off.
 
-## 2026-12-19: the image and video tags take `max_width` only ([#1424](https://github.com/omegajs-dev/omega/issues/1424))
+## 2026-12-19: the image tag takes `max_width` only ([#1424](https://github.com/omegajs-dev/omega/issues/1424))
 
-- `{% omega_image %}` and `{% omega_video %}` read their width limit as `max_width`. A tag still saying `max-width=` renders with no limit, so a wide screen loads the larger file, and nothing says so.
+- `{% omega_image %}` reads its width limit as `max_width`. A tag still saying `max-width=` renders with no limit, so a wide screen loads the larger file, and nothing says so. On `{% omega_video %}` neither does anything.
 - `npx omega migrate` renames an old `uj_image` or `uj_video` tag and leaves its options as written.
-- By hand: rename `max-width=` to `max_width=` in every `omega_image` and `omega_video` tag. Find them with `grep -rnE "max-width *=" src/`.
+- By hand: rename `max-width=` to `max_width=` in every `omega_image` tag, and delete it from every `omega_video` tag. Find them with `grep -rnE "max-width *=" src/`.
 
 ## 2026-12-19: a brand's route tool takes its inputs from its route's schema ([#1419](https://github.com/omegajs-dev/omega/issues/1419))
 
@@ -908,7 +996,7 @@ Every framework-written file holding framework lines and your lines speaks the o
 | The brand root and company tree `.gitignore` | Unmarked; the manage walk only appended the entries it found missing, so a line the framework retired never left | The marked file: the framework's list under `Default Values`, rewritten every manage; your ignores under `Custom Values`. The next manage converges an unmarked file: the framework's lines and their old headers go to Default, every other line lands under Custom, nothing duplicated | None. Afterwards, put an ignore of your own under `Custom Values`: a line typed into the Default section is rewritten away |
 | A target's `.gitignore` Custom section | Shipped with boilerplate under the marker (`# Add your custom ignore patterns below this line`, `# ...`, desktop's `# Add your own ignores below. ...`) | Only the marker line in a fresh file. An existing Custom section stays verbatim, boilerplate included | Delete the boilerplate lines by hand ([2026-12-17](#2026-12-17-omega-stops-cleaning-up-text-an-older-omega-wrote-1366)) |
 | The brand root and company tree `.env` | The canonical groups and `# KEY=` placeholders with no markers; a key the framework retired was never removed | The marked file: the groups and placeholders under `Default Values`, rewritten every manage with every set value kept on its key's line; your keys and notes under `Custom Values`, verbatim. The next manage converges an unmarked file: a key the framework does not know and every comment of yours land under Custom in order, except a comment directly above a framework key, which goes with the Default rewrite | Before the next manage, move any hand comment above a framework key under `Custom Values`. Fix any line manage reports "left as-is" (a line dotenv reads another way, such as `KEY: value`) |
-| A web target's `.gitattributes` | Unmarked, written once and never healed | Marker-merged like `.gitignore`: the translation-cache line under Default, your lines under Custom; the next verb converges the old file | None |
+| A web target's `.gitattributes` | Unmarked, written once and never healed | In a brand the file is the brand root's. A website used alone has the marked file at its own root, your lines under Custom; the next verb converges the old one | [The 2026-12-24 section](#2026-12-24-content-needs-no-test-and-a-websites-deploy-names-a-dead-link-1522) |
 
 ## 2026-09-27: one dev verb on every framework, one test entry on the backend ([#983](https://github.com/omegajs-dev/omega/issues/983))
 
@@ -1335,7 +1423,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 | CLI | `bm` / `bem` / `backend-manager` / `mgr` bins | `omega` / `omg` / `mgr` (one dispatcher; a backend's `functions/` dir resolves to the backend CLI) | Replace the bin name in npm scripts and workflows |
 | `test/*` routes | Every route under `routes/test/` served at its production URL | The whole `test/` route folder 404s outside dev/testing, with zero carve-outs; contract in `docs/backend/routes.md` ([#238](https://github.com/omegajs-dev/omega/issues/238)) | Use `/omega/health` for liveness (a real route, public, no input echoed) — not `/omega/test/health`. A brand whose own `routes/test/*` route must serve in production moves it out of the `test/` folder; debug routes belong in `test/` and are gated by default |
 | Test discovery | The BEM runner discovered plain `.js` files under `test/` | the kit's runner (`workkit test`) matches `*.test.js` only (its suite walk, `findSuites` on the test door; devkit's `discovery.js` that held the rule first is gone): a `test/<name>.js` file is invisible, and the run reports zero tests with no error ([#481](https://github.com/omegajs-dev/omega/issues/481)) | Rename every ported test file to `<name>.test.js`; a suite left on the old spelling goes silently dark |
-| Marketing prune cron | Ran daily unless `marketing.prune.enabled: false`, so a brand with NO `marketing.prune` block was pruning | Runs only for a brand that writes `marketing.prune.enabled: true`: the config schema's default is `true` ([#478](https://github.com/omegajs-dev/omega/issues/478)), but a running backend's own default file holds `false` ([marketing-campaigns.md](../backend/marketing-campaigns.md#contact-pruning)). The per-provider safety floors bound what a run may delete | A brand that wants the prune writes `marketing.prune.enabled: true`; everyone else does nothing |
+| Marketing prune cron | Ran daily unless `marketing.prune.enabled: false`, so a brand with NO `marketing.prune` block was pruning | Runs only for a brand that writes `marketing.prune.enabled: true`, itself or in its company's config ([marketing-campaigns.md](../backend/marketing-campaigns.md#contact-pruning)). The per-provider safety floors bound what a run may delete | A brand that wants the prune writes `marketing.prune.enabled: true`; everyone else does nothing |
 | Firestore rules file | `firestore.rules` carried a framework-managed `// ========== OMEGA Rules (vX.Y.Z) ==========` block that `omega setup` regenerated wholesale on every run | `firestore.rules` is the brand's SOURCE: pure rules, no managed block. The framework half ships inside `@omega.js/backend` and compiles in; `firebase.json` points the emulator and `firebase deploy` at the generated `dist/firestore.rules` ([#255](https://github.com/omegajs-dev/omega/issues/255)) | `npx omega migrate:rules` (the frozen aid) converts the file ONCE (custom region preserved) and retargets `firebase.json`. It is a RUN-ALONE verb, never a side effect of another one ([#522](https://github.com/omegajs-dev/omega/issues/522)): while `firebase.json` still names your own rules file, `omega test` and `omega dev` stop with exit 1 and change nothing, because adopting the compiled artifact changes what the LIVE project enforces; under `dist/firestore.rules` no check converts the source ([the 2026-12-19 section](#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)). But per-field protection a legacy BEM brand added by HAND-EDITING the managed block is not carried over, because the block is gone: re-declare those keys in your own `match /users/{uid}` block, which merges into the framework's (row below). Keys are TOP-LEVEL: protecting `xp.total` means listing `'xp'` |
 | Firestore rules hooks (0.36.0 only) | The compiled model shipped with two brand HOOKS the framework called: `protectedFields()` (a list folded into the user write rule) and `canWriteUser()` (a condition ANDed into it), linted and re-seeded by the compiler | Merge-by-match: a brand match block whose path names a framework block's is MERGED into it, ANDing the brand's condition onto every op both declare. No hooks, no lint, no injection. Rules schema v2.0.0 → v3.0.0 ([#353](https://github.com/omegajs-dev/omega/issues/353)) | `npx omega migrate:rules` (the frozen aid) migrates ONCE: a hook still carrying its shipped default body is deleted, a CUSTOMIZED one is kept as an ordinary function and reported. Nothing calls it any more, so move what it enforced into `match /users/{uid} { allow create, update: if …; }` in your own file and delete it. `protectedFields()` becomes `allow create, update: if !isWritingAny(['xp', …]);` in that block. No check converts a hook ([the 2026-12-19 section](#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)) |
 | Firestore rules helpers | `belongsTo(identity)`, `emailVerified()`, `isWritingProtectedUserField()`, `authUid()`, `authEmail()`, `existingData()`, `incomingData()`; `existingData()` was `resource.data`, so every field helper ERRORED on a create (which denied the write) | One naming convention, `is*` for predicates and `get*` for values: `isUser(identity)`, `isEmailVerified()`, `isWritingFrameworkField()`, `getAuthUid()`, `getAuthEmail()`, `getExistingData()`, `getIncomingData()`, plus new `isWritingAny(fields)` and `isOwner()`. `getRoles()` keeps its name and stays the one helper that bills a document read. `getExistingData()` reads an absent document as `{}`, so the field helpers mean the same thing on create and update ([#353](https://github.com/omegajs-dev/omega/issues/353)) | The `npx omega migrate:rules` migration (the frozen aid) renames every one of those calls inside your rules file; no check renames them ([the 2026-12-19 section](#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)). Three behaviour changes to know: a signed-in client may now CREATE its own `users/{uid}` document as long as it carries no framework-owned key (before, every client create was denied by the error); `isUser()`'s EMAIL arm now requires a verified token, so an unverified signup claiming an address no longer matches a document keyed by it (the uid arm is unchanged); and `plan` and every other `User` property name are on the framework's protected key list, since a stored one throws when its `User` is built; `npx omega manage --migration=users --execute` deletes a legacy top-level `plan` |
@@ -1357,7 +1445,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 | Windows runner logon account | `WIN_RUNNER_LOGON_ACCOUNT` + `WIN_RUNNER_LOGON_PASSWORD`, plus a DPAPI-encrypted `runner-logon.json` and an `omega runner set-credentials` subcommand, named the account the runner's Windows service ran as | GONE ([#337](https://github.com/omegajs-dev/omega/issues/337)). The signing runner is a Startup-folder `.cmd` in the logged-in user's own session: there is no service and no scheduled task, so there is no second account to name. Nothing read either key | `npx omega migrate` names both lines for deletion in every `.env` layer a brand owns. **On the signing box, by hand**: delete `WIN_RUNNER_LOGON_ACCOUNT` and `WIN_RUNNER_LOGON_PASSWORD` from its `.env` (and from GitHub Actions secrets if they were ever pushed), and delete `%APPDATA%\@omega.js/desktop\runner-logon.json`. Nothing replaces them |
 | Windows EV cert reference | `WIN_EV_TOKEN_PATH`, with `WIN_CSC_LINK` silently accepted as a fallback alias by the signer and by `validate-certs` | `WIN_EV_TOKEN_PATH` only: the env-schema name, and the ONE name ([#337](https://github.com/omegajs-dev/omega/issues/337)). Nothing reads `WIN_CSC_LINK`, so a job that only gets it fails loudly naming `WIN_EV_TOKEN_PATH` | **By hand**: write the value as `WIN_EV_TOKEN_PATH` in the brand's `.env` or its company's, and delete `WIN_CSC_LINK` from the signing box's own ([runner.md](../desktop/runner.md#how-the-two-signing-keys-get-to-the-box)). The value (a SHA1 thumbprint or a `.pfx` path) is unchanged. electron-builder's own `WIN_CSC_LINK` is a different variable and is untouched |
 | Windows signing runner install | `em runner`: home `%LOCALAPPDATA%\em-runner` (`C:\actions-runners` before v1.2.36), Startup shortcuts and GitHub-side runners named `em-runner-<host>-<org>` | `omega runner`: home `%LOCALAPPDATA%\omega-runner`, shortcuts and runners named `omega-runner-<host>-<org>` ([#337](https://github.com/omegajs-dev/omega/issues/337)). It knows only its own install: nothing names or removes the `em runner` one | **On the signing box**: take the old install down by hand ([the 2026-12-19 section](#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)), then `npx omega runner install` with `GH_TOKEN` set (`admin:org`) |
-| Config validation | EM's local validation util | The shared `@omega.js/config` schema, at boot and in the audit task | Nothing to move — but expect boot to report schema findings a legacy config silently carried, and fix them |
+| Config validation | EM's local validation util | The shared `@omega.js/config` schema, at boot and in every command that reads the config | Nothing to move, but expect both to report schema findings a legacy config silently carried, and fix them |
 | Preload global | `contextBridge.exposeInMainWorld('em', …)` → `window.em` | `window.desktop` | Rename every `window.em.*` call in renderer code |
 | Theme controls | `data-em-theme-set="system\|light\|dark"` | `data-omega-theme-set="system\|light\|dark"` | Rename the attribute in every view |
 | Client bridge | `web-manager-bridge.js`; `manager.webManager` in renderer entries | The renderer instance extends `@omega.js/client` (`omega.auth`, `omega.firestore`); main reads the account as `omega.auth` | Rewrite every `webManager.` call to `omega.` on the instance; the desktop shapes are in [one runtime shape](#2026-09-25-one-runtime-shape-on-every-package-945) |
@@ -1708,7 +1796,7 @@ retry; its stale `usage/{uid}.oauth2` session clears with the daily clean.
 |---|---|---|---|
 | User record | `users/{uid}.oauth2.{provider}` | `users/{uid}.connections.{provider}`, each record carrying `type: 'oauth2'` | **The migration moves them**: `npx omega manage --migration=users` audits, `--execute` writes. Idempotent — a document already moved is a no-op, and a document carrying both keeps `connections` and drops the leftover |
 | Route | `GET \| POST \| DELETE /omega/user/oauth2` | `/omega/user/connections`; the actions (`authorize`, `status`, `tokenize`, `refresh`) and the delete keep their names, but `authorize` and `tokenize` no longer accept an admin `uid` — a passed one answers 400 naming the argument, since both need the connecting user's own browser. `status`, `refresh` and the delete still take one as an admin (each acts at the provider on that user's behalf), and a trusted read of a stored token is `GET /omega/admin/firestore?path=users/<uid>` with the admin key ([#782](https://github.com/omegajs-dev/omega/issues/782)) | Repoint any caller of your own that names the path. The framework's own callers (the account page, the callback page) move with the framework. A server-side caller that passed a `uid` to `authorize` or `tokenize` moves that call to the user's OWN browser session — no admin key can stand in for it — and reads the resulting token through the admin firestore route |
-| Config section | `oauth2: { <provider>: {…} }` | `connections: { <provider>: {…} }` — the per-provider block is byte-identical, with ONE change of meaning ([#793](https://github.com/omegajs-dev/omega/issues/793)): a PACKAGED provider (google, discord, spotify, twitch, kick) is `enabled: false` in the framework defaults, so an entry that relied on "absent means enabled" is now off | Rename the key in `config/omega.json5`, and add `enabled: true` to each packaged provider's block that does not already carry it — a brand's OWN provider is unchanged (present unless `enabled: false`). A config still carrying `oauth2` is a retired-key error naming the move ([config.md](config.md#retired-keys-fail-loudly)) |
+| Config section | `oauth2: { <provider>: {…} }` | `connections: { <provider>: {…} }`: the per-provider block is byte-identical, with ONE change of meaning ([#793](https://github.com/omegajs-dev/omega/issues/793)): a PACKAGED provider (google, discord, spotify, twitch, kick) is `enabled: false` in the framework defaults, so an entry that relied on "absent means enabled" is now off | Rename the key in `config/omega.json5`, and add `enabled: true` to each packaged provider's block that does not already carry it — a brand's OWN provider is unchanged (present unless `enabled: false`). A config still carrying `oauth2` is a retired-key error naming the move ([config.md](config.md#migration--legacy-configs--omegajson5)) |
 | Credentials | `OAUTH2_<PROVIDER>_CLIENT_ID` / `OAUTH2_<PROVIDER>_CLIENT_SECRET` | `CONNECTIONS_<PROVIDER>_CLIENT_ID` / `CONNECTIONS_<PROVIDER>_CLIENT_SECRET` | **`npx omega migrate --execute` renames the pair** for every provider in every `.env` layer the brand owns (the brand root's and its overlays, the company tree's, each target's), the value untouched ([config.md](config.md#retired-env-keys-the-migrate-table-omegajsmanager-srcmigrateretired-envjs)); rename the CI secrets any workflow injects them from by hand. The env schema does not know the old name, so a provider whose pair keeps it reads an empty client id and its authorize leg 500s |
 | Provider console redirect URI | `<websiteUrl>/oauth2` | `<websiteUrl>/connections/callback` | **Register the new URI at every provider** whose block the brand declares (Google Cloud console, Discord developer portal, Spotify dashboard, …). Add it BESIDE the old one, deploy, then remove the old one — a redirect URI is matched exactly, so a deploy ahead of the console edit breaks every link attempt |
 | Brand provider module | `targets/backend/src/oauth2/<name>.js` | `targets/backend/src/connections/<name>.js` | Move the directory. The lane resolves `${omega.cwd}/connections/` first and the package's own second, exactly as before |
@@ -1784,7 +1872,7 @@ kept a private list so its own `config:` guard would pass them. Ian, 2026-09-09:
 everything the build processes needs a schema definition, favicons stay auto-generated
 with no consumer config, and any new web-only shape lives under `targets.web`, never at
 the root. So the list is gone, `CONFIG_SECTIONS` is exactly the schema's list, and each of
-the four is a registered retired path ([config.md](config.md#retired-keys-fail-loudly)):
+the four is a registered retired path ([config.md](config.md#migration--legacy-configs--omegajson5)):
 a brand still carrying one fails validation naming what answers it now. `omega migrate`
 drops the three and moves the currency, with a note each.
 

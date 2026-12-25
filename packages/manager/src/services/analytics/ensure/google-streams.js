@@ -4,18 +4,18 @@
  * target, the Measurement Protocol secret in the brand .env.
  *
  * GA's "User Data Collection Acknowledgement" gates secret creation and has no
- * API: a terminal run opens the settings page and polls until it lands, any
+ * API: a terminal run opens the settings page and waits until it lands, any
  * other warns with the URL. It is per property, so the first stream's prompt
  * clears the gate for the rest (docs/manager/analytics.md).
  */
 const chalk = require('chalk').default;
 const { targetEntries, targetUrl, apiAddress, defaultAddressReason } = require('@omega.js/config');
 const { pressEnterToOpen } = require('@omega.js/devkit/prompt');
-const { pollWithSpinner } = require('@omega.js/devkit/flows');
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { writeEnvValue } = require('../../../lib/env-secret.js');
 const { streamSecretEnvName } = require('../../../lib/analytics-secret.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { writeWhenReady } = require('../../../lib/write-when-ready.js');
 
 // target TYPE → stream URI subdomain (null = the target's own url; the
 // backend's is its apiAddress) + display name. Subdomains for app targets are
@@ -32,16 +32,16 @@ const STREAM_TARGETS = {
 const SECRET_NAME = 'Secret';
 const MAX_SECRET_ATTEMPTS = 20;
 
-// Secrets get embedded in .env files and URLs downstream — dashes and
-// underscores have burned enough tooling that omega-manager regenerated
-// until the value was clean; the port keeps that rule
+// A secret lands in .env files and URLs, where a dash or an underscore breaks tooling
 function isCleanSecret(secret) {
   return !secret.includes('-') && !secret.includes('_');
 }
 
+// GA's answer while its data terms are not accepted for the property
+const isUnacknowledged = (error) => error.message.includes('User Data Collection Acknowledgement');
+
 module.exports = async function ensureGoogleStreams(context) {
-  const { analyticsApi: api, propertyId, accountId, domain, brandConfig, options = {} } = context;
-  const { env = process.env } = options;
+  const { analyticsApi: api, propertyId, brandConfig, options = {} } = context;
 
   // Config drift check: a propertyId pointing at a deleted/inaccessible
   // property should say so instead of erroring cryptically per stream
@@ -54,13 +54,7 @@ module.exports = async function ensureGoogleStreams(context) {
   const existing = await api.listDataStreams(propertyId);
   console.log(`      ${chalk.dim('→')} Property ${chalk.cyan(propertyId)}: ${existing.length} existing stream(s)`);
 
-  const enhancedMeasurement = brandConfig.analytics?.providers?.google?.enhancedMeasurement || {};
-
   const streams = {};
-  // What warned, by name: joined into the operation's reason
-  const warnings = [];
-  const planned = [];
-  const configEdits = {};
 
   // Every declared target, by NAME with its TYPE: the type picks the
   // stream's display name and its virtual subdomain, while a web target
@@ -68,161 +62,37 @@ module.exports = async function ensureGoogleStreams(context) {
   // the community stream instead of a second root-domain one.
   for (const entry of targetEntries(brandConfig)) {
     const target = entry.name;
-    const url = targetUrl(brandConfig, entry.name);
 
-    // The analytics setup required brand.url, so only a default Pages host
-    // leaves a target with no url
-    if (!url) {
-      console.log(chalk.dim(`      ⊘ ${target}: ${defaultAddressReason(brandConfig.brand.url)}`));
-      continue;
-    }
-
-    const spec = STREAM_TARGETS[entry.type] || { displayName: entry.name, subdomain: entry.name };
-    const uri = entry.type === 'backend'
-      ? apiAddress(brandConfig.brand.url, brandConfig.cloud?.config?.projectId)
-      : (spec.subdomain ? `https://${spec.subdomain}.${domain}` : url);
-    const displayName = `${brandConfig.brand.name} - ${spec.displayName}`;
-
-    let stream = existing.find((s) => s.type === 'WEB_DATA_STREAM' && s.webStreamData?.defaultUri === uri);
-
-    if (!stream) {
-      if (options.dryRun) {
-        dryRunPlan(`create ${target} stream (${uri})`);
-        planned.push({ target, action: 'create', uri });
-        continue;
-      }
-      console.log(`      ${chalk.dim('→')} Creating ${chalk.cyan(target)} stream (${uri})...`);
-      stream = await api.createWebDataStream(propertyId, { defaultUri: uri, displayName });
-      console.log(`      ${chalk.green('✓')} ${chalk.cyan(target)}: created`);
-    } else {
-      console.log(`      ${chalk.green('✓')} ${chalk.cyan(target)}: found by URI`);
-    }
+    const stream = await ensureStream(context, entry, existing);
+    if (!stream) continue;
 
     const streamId = stream.name.split('/').pop();
-
-    // Rename on drift only
-    if (stream.displayName !== displayName) {
-      if (options.dryRun) {
-        planned.push({ target, action: 'rename', to: displayName });
-      } else {
-        await api.updateDataStream(propertyId, streamId, { displayName });
-        console.log(`        ${chalk.green('✓')} Renamed to "${chalk.cyan(displayName)}"`);
-      }
-    }
-
-    // Enhanced measurement — diff the configured keys against the live
-    // settings; omega-manager PATCHed unconditionally on every run
-    if (Object.keys(enhancedMeasurement).length > 0) {
-      const current = await api.getEnhancedMeasurementSettings(propertyId, streamId);
-      const drifted = Object.keys(enhancedMeasurement)
-        .filter((key) => current?.[key] !== enhancedMeasurement[key]);
-      if (drifted.length > 0) {
-        if (options.dryRun) {
-          planned.push({ target, action: 'enhanced-measurement', drifted });
-        } else {
-          await api.updateEnhancedMeasurementSettings(propertyId, streamId, enhancedMeasurement);
-          console.log(`        ${chalk.green('✓')} Enhanced measurement updated (${drifted.join(', ')})`);
-        }
-      }
-    }
-
-    // Measurement Protocol secret — the brand .env holds the last resolved
-    // value, so a failed listing below degrades to it instead of to nothing
-    // The brand .env key is the env schema's, keyed by TYPE
-    const secretEnvName = streamSecretEnvName(entry.type);
-    let apiSecret = env[secretEnvName] || null;
-    try {
-      const secrets = await api.listMeasurementProtocolSecrets(propertyId, streamId);
-      const found = secrets.find((s) => s.displayName === SECRET_NAME);
-
-      if (found && isCleanSecret(found.secretValue)) {
-        apiSecret = found.secretValue;
-      } else if (options.dryRun) {
-        planned.push({ target, action: found ? 'replace-unclean-secret' : 'create-secret' });
-      } else {
-        if (found) {
-          await api.deleteMeasurementProtocolSecret(propertyId, streamId, found.name.split('/').pop());
-          console.log(`        ${chalk.dim('↻')} Deleted unclean secret`);
-        }
-        apiSecret = await createCleanSecret(api, propertyId, streamId);
-        if (apiSecret) {
-          console.log(`        ${chalk.green('✓')} API secret created`);
-        } else {
-          console.log(`        ${chalk.yellow('⚠')} Could not generate a clean secret in ${MAX_SECRET_ATTEMPTS} attempts`);
-          warnings.push('could not generate a clean API secret');
-        }
-      }
-    } catch (error) {
-      if (error.message.includes('User Data Collection Acknowledgement')) {
-        // No API for the acknowledgement — point at the stream settings page
-        // (the account-scoped deep link needs accountId; fall back to the app)
-        const settingsUrl = accountId
-          ? `https://analytics.google.com/analytics/web/#/a${accountId}p${propertyId}/admin/streams/table/${streamId}`
-          : 'https://analytics.google.com/analytics/web/';
-        console.log(`        ${chalk.yellow('⚠')} Data collection acknowledgement required before secrets can be created`);
-
-        if (canPrompt(options)) {
-          await pressEnterToOpen(settingsUrl, 'the data-collection acknowledgement page', { env });
-          const poll = await pollWithSpinner({
-            check: async () => {
-              try {
-                const secret = await createCleanSecret(api, propertyId, streamId);
-                return { done: true, result: secret };
-              } catch (retryError) {
-                if (retryError.message.includes('User Data Collection Acknowledgement')) {
-                  return { done: false };
-                }
-                return { done: true, error: retryError.message };
-              }
-            },
-            intervalMs: 5000,
-            message: 'Waiting for the acknowledgement',
-            env,
-          });
-
-          if (poll.success && poll.result) {
-            apiSecret = poll.result;
-            console.log(`        ${chalk.green('✓')} API secret created`);
-          } else {
-            console.log(`        ${chalk.dim('→')} Still gated${poll.error ? chalk.dim(` (${poll.error})`) : ''}; rerun converges once acknowledged`);
-            warnings.push('API secret still gated: acknowledge it in the GA console');
-          }
-        } else {
-          console.log(`        ${chalk.dim('→')} Acknowledge at: ${chalk.cyan(settingsUrl)}, then rerun`);
-          warnings.push('API secret still gated: acknowledge it in the GA console');
-        }
-      } else {
-        console.log(`        ${chalk.yellow('⚠')} API secret${chalk.dim(`: ${error.message}`)}`);
-        warnings.push('could not read or create the API secret');
-      }
-    }
-
     const measurementId = stream.webStreamData?.measurementId || null;
-
     streams[target] = { streamId, measurementId };
 
-    // The resolved measurement id always wins — a hand-set stale value is
+    // The resolved measurement id always wins: a hand-set stale value is
     // drift and gets patched (the monitoring service's DSN rule)
     if (measurementId && brandConfig.targets?.[target]?.analytics?.providers?.google?.id !== measurementId) {
-      configEdits[`targets.${target}.analytics.providers.google.id`] = measurementId;
+      writeBrandConfig(context, { [`targets.${target}.analytics.providers.google.id`]: measurementId });
     }
 
-    // The secret's home is the brand .env — written only on drift, so a
-    // converged rerun leaves the file alone
+    await ensureEnhancedMeasurement(context, target, streamId);
+    const apiSecret = await ensureSecret(context, target, streamId);
+
+    // The secret's home is the brand .env, written only on drift, so a
+    // converged rerun leaves the file alone. Its key is the env schema's, by TYPE
+    const { env = process.env } = options;
+    const secretEnvName = streamSecretEnvName(entry.type);
     if (apiSecret && !options.dryRun && env[secretEnvName] !== apiSecret) {
       const place = writeEnvValue(context, secretEnvName, apiSecret);
       env[secretEnvName] = apiSecret;
-      console.log(`        ${chalk.green('✓')} ${place} ← ${chalk.cyan(secretEnvName)}`);
+      console.log(`      ${chalk.green('✓')} ${place} ← ${chalk.cyan(secretEnvName)}`);
     }
   }
 
-  // Only touch omega.json5 when something actually drifted — a converged
-  // brand never opens the file
-  if (Object.keys(configEdits).length > 0) {
-    writeBrandConfig(context, configEdits);
-  }
+  const output = { streams: { resolved: streams } };
 
-  // A Firebase web app measures through its OWN measurementId — if this GA
+  // A Firebase web app measures through its OWN measurementId: if this GA
   // property has no stream carrying it, Firebase is linked to a different
   // property (expected for shared projects, a real misconfig otherwise)
   const firebaseMeasurementId = brandConfig.cloud?.config?.measurementId;
@@ -232,21 +102,136 @@ module.exports = async function ensureGoogleStreams(context) {
     if (!covered) {
       console.log(`      ${chalk.yellow('⚠')} Firebase SDK measures via ${chalk.cyan(firebaseMeasurementId)}, but property ${chalk.cyan(propertyId)} has no stream with that ID`);
       console.log(`      ${chalk.dim('→')} Firebase is likely linked to a different GA property: unlink in Firebase Console and rerun`);
-      warnings.push('the Firebase measurement ID has no stream on this property');
+      return { status: 'warned', reason: 'the Firebase measurement ID has no stream on this property', output };
     }
   }
 
-  const result = { output: { streams: { resolved: streams } } };
-  if (planned.length > 0) {
-    result.output.streams.planned = planned;
-  }
-  if (warnings.length > 0) {
-    result.status = 'warned';
-    result.reason = warnings.join('; ');
-  }
-  return result;
+  return { output };
 };
 
+/**
+ * One target's stream, made when no stream carries its URI, and named for the brand.
+ *
+ * @param {object} context - Handler context
+ * @param {{ name: string, type: string }} entry - The target
+ * @param {object[]} existing - The property's streams
+ * @returns {Promise<object|null>} The stream, or null: the target has no url, or it was planned or refused
+ */
+async function ensureStream(context, entry, existing) {
+  const { analyticsApi: api, propertyId, domain, brandConfig } = context;
+  const { name: target, type } = entry;
+  const url = targetUrl(brandConfig, target);
+
+  // The analytics setup required brand.url, so only a default Pages host
+  // leaves a target with no url
+  if (!url) {
+    console.log(chalk.dim(`      ⊘ ${target}: ${defaultAddressReason(brandConfig.brand.url)}`));
+    return null;
+  }
+
+  const spec = STREAM_TARGETS[type] || { displayName: target, subdomain: target };
+  const uri = type === 'backend'
+    ? apiAddress(brandConfig.brand.url, brandConfig.cloud?.config?.projectId)
+    : (spec.subdomain ? `https://${spec.subdomain}.${domain}` : url);
+  const displayName = `${brandConfig.brand.name} - ${spec.displayName}`;
+
+  const stream = existing.find((s) => s.type === 'WEB_DATA_STREAM' && s.webStreamData?.defaultUri === uri);
+
+  if (!stream) {
+    const made = await change(context, {
+      what: `create the ${target} stream (${uri})`,
+      write: () => api.createWebDataStream(propertyId, { defaultUri: uri, displayName }),
+    });
+    return made && made.answer;
+  }
+
+  console.log(`      ${chalk.green('✓')} ${chalk.cyan(target)}: found by URI`);
+  if (stream.displayName !== displayName) {
+    await change(context, {
+      what: `rename the ${target} stream to "${displayName}"`,
+      write: () => api.updateDataStream(propertyId, stream.name.split('/').pop(), { displayName }),
+    });
+  }
+  return stream;
+}
+
+/** Bring the enhanced measurement of a stream in line with the keys the config names. */
+async function ensureEnhancedMeasurement(context, target, streamId) {
+  const { analyticsApi: api, propertyId, brandConfig } = context;
+  const wanted = brandConfig.analytics?.providers?.google?.enhancedMeasurement || {};
+  if (Object.keys(wanted).length === 0) return;
+
+  const current = await api.getEnhancedMeasurementSettings(propertyId, streamId);
+  const drifted = Object.keys(wanted).filter((key) => current?.[key] !== wanted[key]);
+  if (drifted.length === 0) return;
+
+  await change(context, {
+    what: `set the enhanced measurement of the ${target} stream (${drifted.join(', ')})`,
+    write: () => api.updateEnhancedMeasurementSettings(propertyId, streamId, wanted),
+  });
+}
+
+/**
+ * The Measurement Protocol secret of a stream, made when it has none that is clean.
+ *
+ * @param {object} context - Handler context
+ * @param {string} target - The target's name, for the line
+ * @param {string} streamId
+ * @returns {Promise<string|null>} Its value, or null: planned, refused, or waiting for GA's data terms
+ */
+async function ensureSecret(context, target, streamId) {
+  const { analyticsApi: api, propertyId, accountId, options = {} } = context;
+
+  const secrets = await listSecrets(api, propertyId, streamId);
+  const found = secrets.find((s) => s.displayName === SECRET_NAME);
+  if (found && isCleanSecret(found.secretValue)) return found.secretValue;
+
+  // No API for the acknowledgement: point at the stream settings page (the
+  // account-scoped deep link needs accountId; fall back to the app)
+  const settingsUrl = accountId
+    ? `https://analytics.google.com/analytics/web/#/a${accountId}p${propertyId}/admin/streams/table/${streamId}`
+    : 'https://analytics.google.com/analytics/web/';
+
+  let unclean = found;
+  const made = await change(context, {
+    what: found
+      ? `make the API secret of the ${target} stream again (it holds a dash or an underscore)`
+      : `create the API secret of the ${target} stream`,
+    write: () => writeWhenReady(async () => {
+      if (unclean) {
+        await api.deleteMeasurementProtocolSecret(propertyId, streamId, unclean.name.split('/').pop());
+        unclean = null;
+      }
+      return createCleanSecret(api, propertyId, streamId);
+    }, {
+      options,
+      waits: isUnacknowledged,
+      message: 'Waiting for the acknowledgement',
+      beforeWait: async () => {
+        console.log(`      ${chalk.yellow('⚠')} Data collection acknowledgement required before secrets can be created`);
+        await pressEnterToOpen(settingsUrl, 'the data-collection acknowledgement page', { env: options.env });
+      },
+    }),
+    known: (error) => (isUnacknowledged(error)
+      ? 'Google\'s data terms are not accepted yet: acknowledge the data collection in the GA console, then rerun'
+      : undefined),
+    help: `The stream's settings and its secrets: ${chalk.cyan(settingsUrl)}`,
+  });
+
+  return made && made.answer;
+}
+
+/** A stream's secrets. With the terms not accepted there is none to read, and making one is what waits for them. */
+async function listSecrets(api, propertyId, streamId) {
+  try {
+    return await api.listMeasurementProtocolSecrets(propertyId, streamId);
+  } catch (error) {
+    if (isUnacknowledged(error)) return [];
+    throw error;
+  }
+}
+
+/** Make secrets until one is clean, each other one deleted again. */
 async function createCleanSecret(api, propertyId, streamId) {
   for (let attempt = 1; attempt <= MAX_SECRET_ATTEMPTS; attempt++) {
     const created = await api.createMeasurementProtocolSecret(propertyId, streamId, SECRET_NAME);
@@ -255,5 +240,5 @@ async function createCleanSecret(api, propertyId, streamId) {
     }
     await api.deleteMeasurementProtocolSecret(propertyId, streamId, created.name.split('/').pop());
   }
-  return null;
+  throw new Error(`GA gave ${MAX_SECRET_ATTEMPTS} secrets with a dash or an underscore in a row`);
 }

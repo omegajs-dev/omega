@@ -18,6 +18,7 @@ const { getAtPath, levelFile } = require('@omega.js/config');
 const { TEMPLATE_CONFIG } = require('../lib/assets-config.js');
 const { templateExportFiles } = require('../lib/derived.js');
 const { convertSvgToBlack } = require('../lib/svg-to-black.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { isStale } = require('../../../lib/stale.js');
 
 const { createCanvas, loadImage } = canvasModule;
@@ -282,7 +283,7 @@ module.exports = async function writeTemplates(context) {
   }
 
   if (dryRun && planned.length > 0) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would process: ${planned.join(', ')}`);
+    dryRunPlan(`process ${planned.join(', ')}`);
   }
 
   if (missing.length === Object.keys(TEMPLATE_CONFIG).length) {

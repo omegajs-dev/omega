@@ -10,8 +10,18 @@
  */
 
 // Libraries
+const { postPicture, pictureAt } = require('@omega.js/devkit/post-picture');
 const { resolveVariable, parseArguments, parseOptions, isQuoted, stripQuotes } = require('../variable-resolver.js');
-const { buildImageHtml } = require('./media.js');
+const { buildImageHtml, codeSpaces } = require('./media.js');
+
+// The picture found for each document. Its record is new in each build, so every
+// page of a build shares one look at the disk and the next build looks again.
+const pictures = new WeakMap();
+
+function pictureOf(doc, find) {
+  if (!pictures.has(doc)) pictures.set(doc, find());
+  return pictures.get(doc);
+}
 
 // {% omega_member member_id, "property" %} — look up a team member doc
 const omegaMember = {
@@ -41,11 +51,11 @@ const omegaMember = {
       case 'path':
         return member.url;
       case 'image':
-        return memberImagePath(member);
+        return codeSpaces(memberImagePath(ctx.site, member));
       case 'image-tag': {
         const options = parseOptions(args.slice(2), null);
         if (!options.alt && memberData.name) options.alt = memberData.name;
-        return buildImageHtml(memberImagePath(member), options);
+        return buildImageHtml(memberImagePath(ctx.site, member), options, ctx.site.hasSizes);
       }
       default:
         return memberData[property] || member.data[property] || '';
@@ -53,14 +63,14 @@ const omegaMember = {
   },
 };
 
-function memberImagePath(member) {
+function memberImagePath(site, member) {
   // Explicit member.image wins (external URL or any asset path — sample
   // members and CDN-hosted portraits); the team-assets convention stands
   const memberData = (member.data && member.data.member) || {};
   if (memberData.image) return memberData.image;
 
   const cleanId = String(member.id).replace('/team/', '');
-  return `/assets/images/team/${cleanId}/profile.jpg`;
+  return pictureOf(member, () => pictureAt(`/assets/images/team/${cleanId}/profile`, site.fileExists));
 }
 
 function resolveMemberId(ctx, memberInput) {
@@ -115,9 +125,9 @@ const omegaPost = {
       case 'id':
         return post.id;
       case 'image':
-        return postImagePath(post);
+        return codeSpaces(postImagePath(ctx.site, post));
       case 'image-tag': {
-        const src = postImagePath(post);
+        const src = postImagePath(ctx.site, post);
         if (!src) return ''; // image: false — deliberately no media
 
         const options = parseOptions(args.slice(2), ctx.lookup);
@@ -125,7 +135,7 @@ const omegaPost = {
           const defaultAlt = (post.data.post && post.data.post.title) || post.data.title;
           if (defaultAlt) options.alt = defaultAlt;
         }
-        return buildImageHtml(src, options);
+        return buildImageHtml(src, options, ctx.site.hasSizes);
       }
       default:
         return (post.data.post && post.data.post[property]) || post.data[property] || '';
@@ -140,18 +150,13 @@ function formatPostDate(date) {
   return parsed.toISOString().slice(0, 10);
 }
 
-function postImagePath(post) {
+function postImagePath(site, post) {
   // Media contract (same as memberImagePath + the classy includes): an explicit
   // post.image wins (external URL or any asset path), `image: false` means DELIBERATELY no
   // media (image-tag renders nothing), and the blog-assets convention stands otherwise.
-  const postData = (post.data && post.data.post) || {};
-  if (postData.image) return postData.image;
-  if (postData.image === false) return '';
-
-  const customId = postData.id || String(post.id).replace(/^\/(\w+)\//, '');
-  const cleanId = String(post.id).replace(/^\/(\w+)\//, '');
-  const slug = cleanId.replace(/^\d{4}-\d{2}-\d{2}-/, '');
-  return `/assets/images/blog/post-${customId}/${slug}.jpg`;
+  const { image, id } = (post.data && post.data.post) || {};
+  const slug = String(post.id).replace(/^\/(\w+)\//, '');
+  return pictureOf(post, () => postPicture({ image, id, slug }, site.fileExists));
 }
 
 function resolvePostId(ctx, postInput) {

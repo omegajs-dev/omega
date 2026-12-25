@@ -215,7 +215,8 @@ async function runSelection(context, spec) {
   if (createNew.handler) {
     console.log(`    ${chalk.dim('→')} Creating new ${createNew.label || label}...`);
     const value = await createNew.handler(context);
-    console.log(`    ${chalk.green('✓')} Created`);
+    // Null: nothing was made, and the refused change said so itself
+    if (value !== null) console.log(`    ${chalk.green('✓')} Created`);
     return value;
   }
 
@@ -269,9 +270,9 @@ async function runEntry(context, spec) {
  * Resolve a config value and land it in omega.json5. Returns what is there, or null without
  * asking when it or an ancestor is `false` or the run cannot prompt, or when the user skips.
  * @param {object} context - Service context (brandConfig, brandRoot, options with the run's `env`)
- * @param {object} spec - `path` (the dot path the value lands at), `label`, `instructions`
- * @param {string} [spec.disablePath] - Where Disable/opt-out writes `false` (default `path`)
+ * @param {object} spec - `path` (the dot path the value lands at), `disablePath` (where Disable writes `false`, default `path`), `label`, `instructions`
  * @param {boolean} [spec.gate] - false skips the Yes/Skip/Disable gate (a chained ask)
+ * @param {Function} [spec.holdSave] - (save) => takes over the save of the answer, for one that counts only once another thing is made
  * @param {Function} [spec.choices] - Selection mode, with `getName`, `getValue`, `defaultValue`, `createNew`, `optOut`
  * @param {object|object[]} [spec.entry] - Paste-back mode (an array asks each, `getValue` joins)
  * @param {Function} [spec.present] - value → whether it answers, `false` included (an empty pick or list is none)
@@ -318,18 +319,25 @@ async function resolveConfigValue(context, spec) {
     ? await runSelection(context, spec)
     : await runEntry(context, spec);
 
-  if (value === OPT_OUT) {
-    landValue(context, disablePath, false);
-    console.log(`    ${chalk.yellow('!')} ${label}: opted out (${disablePath}: false; delete the line to be asked again)`);
-    return null;
-  }
-
   if (value === undefined || value === null || value === '') {
     return null;
   }
 
-  landValue(context, path, value);
-  return value;
+  const optsOut = value === OPT_OUT;
+  const save = () => {
+    landValue(context, optsOut ? disablePath : path, optsOut ? false : value);
+    if (optsOut) {
+      console.log(`    ${chalk.yellow('!')} ${label}: opted out (${disablePath}: false; delete the line to be asked again)`);
+    }
+  };
+
+  if (spec.holdSave) {
+    spec.holdSave(save);
+  } else {
+    save();
+  }
+
+  return optsOut ? null : value;
 }
 
 module.exports = {

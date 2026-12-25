@@ -101,8 +101,9 @@ const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).to
 
 /**
  * Run the command on the brand with npm set to a registry on this machine that holds
- * the manager as `held`. The report is devkit's own, read over HTTP; only the install
- * is recorded, since a real one takes minutes and the network.
+ * the manager as `held`. The report is devkit's own, read over HTTP; the install is
+ * recorded, since a real one takes minutes and the network, and npm is said to hold no
+ * release, so the machine's own settings are never asked for.
  *
  * @returns {Promise<{ commands: string[], asked: string[] }>} What npm would have run, and the registry's requests
  */
@@ -112,7 +113,9 @@ async function runRegistryUpdate(t, brand, options = {}, held = { latest: '0.5.0
 
   const real = devkitUpdate.runUpdate;
   const commands = [];
-  const stub = mock.method(devkitUpdate, 'runUpdate', (given) => real({ ...given, hasNpu: false, execFn: (command) => commands.push(command) }));
+  const stub = mock.method(devkitUpdate, 'runUpdate', (given) => real({
+    ...given, hasNpu: false, hold: { before: null, exempt: [] }, execFn: (command) => commands.push(command),
+  }));
 
   try {
     await runUpdateCommand(brand, { ...options, env: registry.env });
@@ -199,14 +202,14 @@ describe('update-command', () => {
     assert.strictEqual(code, undefined, 'all targets green → no error exit code');
   });
 
-  test('flags forward verbatim (--dry-run, --major, --min-age); --target= is consumed here', async () => {
+  test('flags forward verbatim (--dry-run, --major, --force-fresh); --target= is consumed here', async () => {
     const { brand } = stageBrand();
-    await runUpdateCommand(brand, { 'dry-run': true, dryRun: true, major: true, 'min-age': 14, minAge: 14 });
+    await runUpdateCommand(brand, { 'dry-run': true, dryRun: true, major: true, 'force-fresh': true, forceFresh: true });
 
     const calls = readCalls(brand);
     assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      assert.deepStrictEqual(call.argv, ['update', '--dry-run', '--major', '--min-age=14'], 'the camelCase twin never forwards twice');
+      assert.deepStrictEqual(call.argv, ['update', '--dry-run', '--major', '--force-fresh'], 'the camelCase twin never forwards twice');
     }
 
     fs.rmSync(path.join(brand, 'calls.log'));

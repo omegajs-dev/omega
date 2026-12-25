@@ -69,6 +69,17 @@ function configHome(context, path, value) {
 }
 
 /**
+ * Throw the editor's reason when a value could not be saved at this path. It writes nothing.
+ *
+ * @param {Object} context - Handler context ({ brandRoot, companyRoot }).
+ * @param {string} path - Dot path (see @omega.js/config edit paths)
+ * @param {*} value - A value of the kind that will be saved
+ */
+function requireWritable(context, path, value) {
+  writeConfigValues(configHome(context, path, value).root, { [path]: value }, { dryRun: true });
+}
+
+/**
  * Write resolved values, each into the omega.json5 it belongs in. Already-equal values
  * are skipped by the editor, so calling this on every run is idempotent and
  * reruns leave the file byte-identical. Dry-run reports what would land and
@@ -105,4 +116,4 @@ function writeBrandConfig(context, edits) {
   return written;
 }
 
-module.exports = { writeBrandConfig, configHome, writtenConfig };
+module.exports = { writeBrandConfig, requireWritable, configHome, writtenConfig };

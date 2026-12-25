@@ -34,6 +34,7 @@ A `web` target is required: the chat widget lives on the brand's website.
 
 1. **Operator SA**: `CHATSY_SERVICE_ACCOUNT` in the brand's or its company's `.env`, a path read as in [server.md](server.md#config-and-credentials).
    - Full create + manage: a missing `agentId` with a `templateAgentId` MINTS the brand's own agent (product user + doc templated from the donor), writes the id back, and converges name/knowledge/plan in the same run.
+   - A dry run plans the account and the agent. A refused one saves no id, and the next run makes what is missing, as in [forms.md](forms.md#the-three-auth-tiers-ian-2026-07-13).
 2. **User API key** — `CHATSY_API_KEY` is recognized; product-API management lands when those
    routes are verified.
 3. **Dashboard** — an interactive run opens chatsy.ai and takes the pasted agent id, with a

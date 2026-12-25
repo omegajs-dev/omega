@@ -9,7 +9,7 @@
 const chalk = require('chalk').default;
 const { targetEntries } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
 
@@ -78,58 +78,45 @@ module.exports = async function ensureProjects(context) {
 
   const existing = await api.getProjects(org.slug);
 
-  const projects = {};
-  const planned = [];
-  let created = 0;
-  let synced = 0;
-  let teamEnsured = false;
+  const projectMap = {};
+  const missing = [];
 
-  for (const entry of targets) {
-    const slug = `${brandId}-${entry.name}`;
-    console.log(`      ${chalk.dim('•')} ${chalk.cyan(slug)} ${chalk.dim(`(${TARGET_PLATFORMS[entry.type]})`)}`);
-
+  for (const { name, type } of targets) {
+    const slug = `${brandId}-${name}`;
     const match = existing.find((project) => project.slug === slug);
     if (match) {
-      console.log(`        ${chalk.green('✓')} Exists`);
-      projects[entry.name] = { id: match.id, slug: match.slug };
-      synced++;
-      continue;
+      console.log(`      ${chalk.green('✓')} ${chalk.cyan(slug)} exists`);
+      projectMap[name] = { id: match.id, slug: match.slug };
+    } else {
+      missing.push({ name, slug, platform: TARGET_PLATFORMS[type] });
     }
-
-    if (options.dryRun) {
-      dryRunPlan(`create project ${slug}`);
-      planned.push(slug);
-      continue;
-    }
-
-    // The brand's team carries its projects — ensured once, on first need
-    if (!teamEnsured) {
-      const teams = await api.getTeams(org.slug);
-      if (!teams.find((team) => team.slug === brandId)) {
-        await api.createTeam(org.slug, brandId);
-        console.log(`        ${chalk.green('✓')} Created team ${chalk.cyan(brandId)}`);
-      }
-      teamEnsured = true;
-    }
-
-    const project = await api.createProject(org.slug, brandId, {
-      name: slug,
-      slug,
-      platform: TARGET_PLATFORMS[entry.type],
-    });
-    console.log(`        ${chalk.green('✓')} Created`);
-    projects[entry.name] = { id: project.id, slug: project.slug };
-    created++;
   }
 
-  const summary = planned.length > 0
-    ? { synced, planned }
-    : { synced, created };
+  // The brand's team carries its projects, so none is asked for without it
+  if (missing.length > 0 && (await ensureTeam(context, org.slug) || options.dryRun)) {
+    for (const { name, slug, platform } of missing) {
+      const made = await change(context, {
+        what: `create the Sentry project ${slug} (${platform})`,
+        write: () => api.createProject(org.slug, brandId, { name: slug, slug, platform }),
+      });
+      if (made) projectMap[name] = { id: made.answer.id, slug: made.answer.slug };
+    }
+  }
 
-  // State key is projectMap (certificateMap-style) — the output summary key
-  // `projects` would clobber it in the merged serviceData the dsn op reads.
-  return {
-    state: { org: org.slug, projectMap: projects },
-    output: { projects: summary },
-  };
+  return { state: { org: org.slug, projectMap } };
 };
+
+/** Whether the brand's team is in the organization, made when it is not. */
+async function ensureTeam(context, orgSlug) {
+  const { sentryApi: api, brandConfig } = context;
+  const brandId = brandConfig.brand.id;
+
+  const teams = await api.getTeams(orgSlug);
+  if (teams.some((team) => team.slug === brandId)) return true;
+
+  const made = await change(context, {
+    what: `create the Sentry team ${brandId}`,
+    write: () => api.createTeam(orgSlug, brandId),
+  });
+  return Boolean(made);
+}

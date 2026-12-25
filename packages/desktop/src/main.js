@@ -184,10 +184,10 @@ class Omega {
 
     require('./utils/signing-status.js')(this.logger);
 
-    // Schema validation. Hard-fail boot if required fields are missing: same rules as
-    // gulp/audit (single source of truth in @omega.js/config: shared schema + the desktop
-    // target refinements). We do this before any lib initializes so a misconfigured app
-    // fails loud + early instead of partway through boot with a confusing stack trace.
+    // Schema validation. Hard-fail boot if required fields are missing: the rules of
+    // `build.getConfig()` (@omega.js/config: shared schema + the desktop target
+    // refinements), before any lib initializes, so a misconfigured app fails here and
+    // not partway through boot with a confusing stack trace.
     {
       const { validateConfig, formatErrors } = require('@omega.js/config');
       // A packaged app's config is baked, build facts included: validate it as decorated

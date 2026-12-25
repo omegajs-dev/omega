@@ -38,10 +38,12 @@ export default async ({ ctx, omega, user, data }) => {
   reviews.enabled = reviewsOn(omega.config);
   reviews.sites = reviews.sites || [];
 
-  // If reviews are enabled and there are review sites, build the full review URL
-  if (decision.promptReview && reviews.enabled && reviews.sites.length > 0) {
+  // If reviews are enabled and there are review sites, build the full review URL. A review
+  // site files a brand under its web address, so a brand with none asks for no review.
+  const brandUrl = omega.config.brand.url;
+  if (decision.promptReview && reviews.enabled && reviews.sites.length > 0 && brandUrl) {
     const site = powertools.random(reviews.sites);
-    const brandDomain = new URL(omega.config.brand.url).hostname;
+    const brandDomain = new URL(brandUrl).hostname;
 
     decision.reviewURL = `https://www.${site}/review/${brandDomain}`;
   } else {

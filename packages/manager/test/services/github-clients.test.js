@@ -56,6 +56,15 @@ describe('github-clients', { skip: NO_RECORDED_TOOLS }, () => {
     assert.throws(() => api.getRepo(`${OWNER}/${FAILING}`), { message: /Server Error/ });
   });
 
+  test('seo client: a repo GitHub finds no star on has none, and a star it cannot tell of is raised', () => {
+    const starred = (name) => `api user/starred/${OWNER}/${name}`;
+    const api = createSeoApi({ env: recordTools({ gh: { [starred('missing')]: NOT_FOUND, [starred(FAILING)]: SERVER_ERROR } }).env });
+
+    assert.strictEqual(api.isStarred(`${OWNER}/tool`), true);
+    assert.strictEqual(api.isStarred(`${OWNER}/missing`), false);
+    assert.throws(() => api.isStarred(`${OWNER}/${FAILING}`), { message: /Server Error/ });
+  });
+
   test('seo client: a body that is not JSON raises the JSON error', () => {
     const { env } = recordTools({ gh: { [`api repos/${OWNER}/tool`]: { stdout: '<html>Bad gateway</html>\n' } } });
 

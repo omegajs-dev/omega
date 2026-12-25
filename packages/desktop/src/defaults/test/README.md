@@ -45,6 +45,8 @@ A flow that launches the app twice from Node uses `secondLaunch({ afterLine, env
 
 Every feature ships with tests at every layer it has a surface in: logic (`build`/`main`), UI (`renderer`), end-to-end (`boot`). Skip a layer only when the feature genuinely has no surface there; "the logic test covers it" does not excuse the UI test.
 
+- **Content gets no test, written or run**: posts, team members, pictures, saved translations, every path the brand root's `.gitattributes` marks `linguist-documentation`. What omega makes from them, such as the blog, category and tag pages, gets none here either: omega tests it. Test what omega cannot know, such as a toy of your own theme.
+
 A normal run never calls a real external service (Firebase, analytics, update feeds): the case gives its answer, or skips. `--extended` calls the real one (Allowed stand-ins, under [See also](#see-also)). Gate the cases that call the real one on `process.env.TEST_EXTENDED_MODE` (`if (process.env.TEST_EXTENDED_MODE !== 'true') return t.skip('extended mode off');`) and run them with `npx omega test --extended` (or `TEST_EXTENDED_MODE=true`). `TEST_EXTENDED_MODE` is the shared, unprefixed name across every OMEGA framework (@omega.js/backend, @omega.js/extension, @omega.js/web, @omega.js/desktop).
 ## Quick example
 

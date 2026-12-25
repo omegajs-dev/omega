@@ -15,13 +15,13 @@ const { FUNCTIONS_REGION, levelFile } = require('@omega.js/config');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { templateObject } = require('../../../config.js');
+const { change } = require('../../../lib/change.js');
 const { envHome } = require('../../../lib/env-secret.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
-const { getZoneId, zoneGate, refuseTwice } = require('../lib/ruleset-helper.js');
+const { getZoneId, hasZone, refuseTwice } = require('../lib/ruleset-helper.js');
 const { isForbidden } = require('../lib/cloudflare-api.js');
 const { printRemoved } = require('../../../lib/removed.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 const SCRIPTS_READ_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Scripts Read" permission (account level), so the workers step cannot read the account\'s workers: add it to the token';
 const ROUTES_READ_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Routes Read" permission (zone level), so the workers step cannot read the zone\'s routes: add it to the token';
@@ -85,10 +85,10 @@ function buildScriptFormData(scriptContent, env, secrets, tags) {
 }
 
 module.exports = async function ensureWorkers(context) {
+  if (!hasZone(context)) return;
+
   const { cloudflareApi: api, brandRoot, companyRoot, brandConfig, domain, options = {} } = context;
   const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'workers');
-  if (gated) return gated;
 
   const workersConfig = brandConfig?.edge?.providers?.cloudflare?.workers ?? [];
 
@@ -114,153 +114,102 @@ module.exports = async function ensureWorkers(context) {
     accountId,
   });
 
-  // === DIFF ===
-  const workersToCreate = [];
-  const workersToUpdate = [];
-  const routesToCreate = [];
-  const routesToUpdate = [];
-
+  // === COMPARE ===
   const tag = brandTag(brandConfig.brand.id);
 
-  for (const workerConfig of workersConfig) {
-    const route = templateObject(workerConfig.route, { domain });
-    const { script, secrets } = resolved.get(workerConfig);
+  const wanted = workersConfig.map((workerConfig) => {
+    const pattern = templateObject(workerConfig.route, { domain });
     const existingWorker = existingWorkers.find((w) => w.id === workerConfig.name);
-    const tags = [...new Set([...(existingWorker?.tags || []), tag])];
-    const worker = { name: workerConfig.name, script, env: { FUNCTIONS_REGION, ...workerConfig.env }, secrets, tags };
-
-    if (existingWorker) {
-      workersToUpdate.push(worker);
-    } else {
-      console.log(`      ${chalk.dim('·')} create worker ${chalk.cyan(workerConfig.name)}`);
-      workersToCreate.push(worker);
-    }
-
-    const existingRoute = existingRoutes.find((r) => r.pattern === route);
-    if (existingRoute) {
-      if (existingRoute.script !== workerConfig.name) {
-        console.log(`      ${chalk.dim('·')} update route ${chalk.cyan(route)} -> ${chalk.cyan(workerConfig.name)}`);
-        routesToUpdate.push({ id: existingRoute.id, pattern: route, script: workerConfig.name });
-      }
-    } else {
-      console.log(`      ${chalk.dim('·')} create route ${chalk.cyan(route)} -> ${chalk.cyan(workerConfig.name)}`);
-      routesToCreate.push({ pattern: route, script: workerConfig.name });
-    }
-  }
+    return {
+      name: workerConfig.name,
+      pattern,
+      isNew: !existingWorker,
+      env: { FUNCTIONS_REGION, ...workerConfig.env },
+      tags: [...new Set([...(existingWorker?.tags || []), tag])],
+      route: existingRoutes.find((r) => r.pattern === pattern),
+      ...resolved.get(workerConfig),
+    };
+  });
 
   // Stale: every route config does not name, and a worker config does not
   // name that only this brand tagged
-  const configRoutePatterns = new Set(workersConfig.map((w) => templateObject(w.route, { domain })));
-  const configWorkerNames = new Set(workersConfig.map((w) => w.name));
-
-  const routesToDelete = existingRoutes.filter((r) => !configRoutePatterns.has(r.pattern));
-  const workersToDelete = existingWorkers.filter((w) => !configWorkerNames.has(w.id) && ownedBy(w, tag));
+  const routesToDelete = existingRoutes.filter((r) => !wanted.some(({ pattern }) => pattern === r.pattern));
+  const workersToDelete = existingWorkers.filter((w) => !wanted.some(({ name }) => name === w.id) && ownedBy(w, tag));
 
   printRemoved([
     ...routesToDelete.map((r) => `route ${r.pattern}`),
     ...workersToDelete.map((w) => `worker ${w.id}`),
   ]);
 
-  if (workersToCreate.length === 0 && workersToUpdate.length === 0
-    && routesToCreate.length === 0 && routesToUpdate.length === 0
-    && routesToDelete.length === 0 && workersToDelete.length === 0) {
+  if (wanted.length === 0 && routesToDelete.length === 0 && workersToDelete.length === 0) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
     return;
   }
 
-  if (options.dryRun) {
-    dryRunPlan('write the worker + routes');
-    return {
-      status: 'success',
-      output: {
-        workers: {
-          planned: {
-            createWorkers: workersToCreate.length,
-            updateWorkers: workersToUpdate.length,
-            createRoutes: routesToCreate.length,
-            updateRoutes: routesToUpdate.length,
-            deleteRoutes: routesToDelete.length,
-            deleteWorkers: workersToDelete.length,
-          },
-        },
-      },
-    };
-  }
-
-  // === WRITE ===
-  const output = {
-    workersCreated: [], workersUpdated: [], routesCreated: [], routesUpdated: [],
-    routesDeleted: [], workersDeleted: [], errors: [],
-  };
-
-  for (const worker of [...workersToCreate, ...workersToUpdate]) {
-    const isCreate = workersToCreate.includes(worker);
-    try {
-      await api.makeRequest(`/accounts/${accountId}/workers/scripts/${worker.name}`, {
+  // === CHANGE === a dry run plans what builds on a change as if the change was made
+  const live = new Map(existingRoutes.map((r) => [r.id, r]));
+  const unrouted = new Set();
+  for (const { name, pattern, isNew, script, env: bindings, secrets, tags, route } of wanted) {
+    const uploaded = await change(context, {
+      what: `${isNew ? 'create' : 'update'} worker ${name}`,
+      write: () => api.makeRequest(`/accounts/${accountId}/workers/scripts/${name}`, {
         method: 'PUT',
-        body: buildScriptFormData(worker.script, worker.env, worker.secrets, worker.tags),
-      });
-      (isCreate ? output.workersCreated : output.workersUpdated).push(worker.name);
-      console.log(`      ${chalk.green('✓')} ${isCreate ? 'Created' : 'Updated'} worker: ${chalk.cyan(worker.name)}`);
-    } catch (error) {
-      console.error(`      ${chalk.red('✗')} Failed to ${isCreate ? 'create' : 'update'} worker ${chalk.cyan(worker.name)}${chalk.dim(`: ${error.message}`)}`);
-      output.errors.push({ worker: worker.name, error: error.message });
+        body: buildScriptFormData(script, bindings, secrets, tags),
+      }),
+    });
+
+    if (route?.script === name) continue;
+
+    // No route can point at a worker the account does not hold
+    if (isNew && !uploaded && !options.dryRun) {
+      console.log(`      ${chalk.dim(`⊘ Route ${pattern} waits for worker ${name}`)}`);
+      unrouted.add(name);
+      continue;
     }
+
+    const routed = await change(context, {
+      what: `${route ? 'update' : 'create'} route ${pattern} -> ${name}`,
+      write: () => (route
+        ? api.makeRequest(`/zones/${zoneId}/workers/routes/${route.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ pattern, script: name }),
+        })
+        : api.makeRequest(`/zones/${zoneId}/workers/routes`, {
+          method: 'POST',
+          body: JSON.stringify({ pattern, script: name }),
+        })),
+    });
+    if (!routed && !options.dryRun) unrouted.add(name);
+    else if (route) live.delete(route.id);
   }
 
-  for (const route of routesToCreate) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/workers/routes`, {
-        method: 'POST',
-        body: JSON.stringify({ pattern: route.pattern, script: route.script }),
-      });
-      output.routesCreated.push(route.pattern);
-      console.log(`      ${chalk.green('✓')} Created route: ${chalk.cyan(route.pattern)} -> ${chalk.cyan(route.script)}`);
-    } catch (error) {
-      console.error(`      ${chalk.red('✗')} Failed to create route ${chalk.cyan(route.pattern)}${chalk.dim(`: ${error.message}`)}`);
-      output.errors.push({ route: route.pattern, error: error.message });
-    }
-  }
+  // An old pattern goes only when the new one was made: the one of its own worker, and any
+  // new one when its worker is leaving config, since that worker may have a new name
+  const holds = (route) => unrouted.has(route.script)
+    || (unrouted.size > 0 && !wanted.some(({ name }) => name === route.script));
 
-  for (const route of routesToUpdate) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/workers/routes/${route.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ pattern: route.pattern, script: route.script }),
-      });
-      output.routesUpdated.push(route.pattern);
-      console.log(`      ${chalk.green('✓')} Updated route: ${chalk.cyan(route.pattern)} -> ${chalk.cyan(route.script)}`);
-    } catch (error) {
-      console.error(`      ${chalk.red('✗')} Failed to update route ${chalk.cyan(route.pattern)}${chalk.dim(`: ${error.message}`)}`);
-      output.errors.push({ route: route.pattern, error: error.message });
-    }
-  }
-
-  // Delete stale routes (before workers — routes reference worker scripts)
   for (const route of routesToDelete) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/workers/routes/${route.id}`, { method: 'DELETE' });
-      output.routesDeleted.push(route.pattern);
-    } catch (error) {
-      console.error(`      ${chalk.red('✗')} Failed to remove route ${chalk.cyan(route.pattern)}${chalk.dim(`: ${error.message}`)}`);
-      output.errors.push({ route: route.pattern, error: error.message });
+    if (holds(route)) {
+      console.log(`      ${chalk.dim(`⊘ Route ${route.pattern} stays until its new route is made`)}`);
+      continue;
     }
+    const removed = await change(context, {
+      what: `remove route ${route.pattern}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/workers/routes/${route.id}`, { method: 'DELETE' }),
+    });
+    if (removed || options.dryRun) live.delete(route.id);
   }
 
-  // Delete stale workers
+  // A worker goes only when no route of the zone names it: such a route would answer with nothing
   for (const worker of workersToDelete) {
-    try {
-      await api.makeRequest(`/accounts/${accountId}/workers/scripts/${worker.id}`, { method: 'DELETE' });
-      output.workersDeleted.push(worker.id);
-    } catch (error) {
-      console.error(`      ${chalk.red('✗')} Failed to remove worker ${chalk.cyan(worker.id)}${chalk.dim(`: ${error.message}`)}`);
-      output.errors.push({ worker: worker.id, error: error.message });
+    const route = [...live.values()].find((r) => r.script === worker.id);
+    if (route) {
+      console.log(`      ${chalk.dim(`⊘ Worker ${worker.id} stays while route ${route.pattern} names it`)}`);
+      continue;
     }
+    await change(context, {
+      what: `remove worker ${worker.id}`,
+      write: () => api.makeRequest(`/accounts/${accountId}/workers/scripts/${worker.id}`, { method: 'DELETE' }),
+    });
   }
-
-  return {
-    status: output.errors.length > 0 ? 'warned' : 'success',
-    ...(output.errors.length > 0 ? { reason: `${output.errors.length} worker(s) failed: ${output.errors.map((e) => e.worker || e.route).join(', ')}` } : {}),
-    output: { workers: output },
-  };
 };

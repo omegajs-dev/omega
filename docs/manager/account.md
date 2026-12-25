@@ -9,14 +9,15 @@ because the signup and marketing calls it makes hit the live brand backend.
 
 One operation, `users`. Per configured entry:
 
-- `account: true` → create the auth user when missing (then `POST /user/signup` to complete
-  the flow), else converge the password; set `roles.admin` and the highest plan on the user
-  doc; sync to marketing when flagged.
-- `marketing: true` only → push the contact to the marketing providers when the auth user
-  exists, and skip quietly when it does not.
+- **`account: true`, no account yet**: the auth user is made, then `roles.admin` and the highest plan are set on its user doc, then `POST /user/signup` completes the flow. Each comes only when the one before was made.
+  - When the role was refused, sign-up is not called, and no later run calls it: omega calls sign-up only for an account it just made.
+- **`account: true`, an account there**: the password is converged, `roles.admin` and the highest plan are set on the user doc, and the contact is synced to marketing when flagged.
+  - The password is written only when Google says the one in place is wrong, since a write signs the admin out everywhere. With no Firebase key in the config it is not checked. A check Google refuses warns, and no answer ends the step.
+- **`marketing: true` only**: the contact is pushed to the marketing providers when the auth user
+  exists, and skipped quietly when it does not.
 
-Then the AUDIT: any other user holding `roles.admin` FAILS the service. An unauthorized admin
-is not a warning.
+Then the AUDIT, whatever was refused before it: any other user holding `roles.admin` FAILS the
+service. An unauthorized admin is not a warning.
 
 ## Config
 

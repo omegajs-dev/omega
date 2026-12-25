@@ -18,6 +18,7 @@ const { isPlainObject } = require('@omega.js/config/merge');
 
 const { needsInteractiveSkip } = require('./run-gates.js');
 const { CONSENT_REQUIRED } = require('./google-auth.js');
+const { tellFailure } = require('./change.js');
 
 /**
  * Class a caught error: a consent gate is a pending HUMAN step, not a
@@ -90,8 +91,9 @@ function getOperationHandler(serviceDir, operationName, type) {
  *   zone id), never a file. A fact that must OUTLIVE the run goes to
  *   config/omega.json5 (lib/config-write.js), a secret one to `.env`
  *   (lib/env-secret.js).
- * - `output`: counts and flags, for .omega/runs/{ts}.json.
- * - `status`, `error`, `reason`: metadata about the run.
+ * - `output`: facts and flags, for .omega/runs/{ts}.json.
+ * - `status`, `error`, `reason`: metadata about the run. A change is none of it: the
+ *   runner reads each one off `context.changes` (lib/change.js).
  */
 const ALLOWED_KEYS = new Set(['state', 'output', 'status', 'error', 'reason']);
 
@@ -112,7 +114,7 @@ function splitReturn(result, operationName = 'unknown') {
     throw new Error(
       `Handler "${operationName}" returned invalid top-level key(s): ${invalidKeys.join(', ')}. `
       + `Allowed keys: state, output, status, error, reason. `
-      + `Wrap durable IDs in { state: {...} } and transient flags/counts in { output: {...} }.`,
+      + `Wrap durable IDs in { state: {...} } and transient facts in { output: {...} }.`,
     );
   }
 
@@ -153,8 +155,7 @@ async function runEnsure(serviceDir, operation, context, accumulators) {
       return { status: 'warned', reason: pending.reason };
     }
 
-    console.error(`      ${chalk.red('❌')} Ensure failed${chalk.dim(`: ${error.message}`)}`);
-    return { status: 'error', error: error.message };
+    return { status: 'error', error: tellFailure(error, `run ${operation.name}`) };
   }
 }
 
@@ -185,8 +186,7 @@ async function runRead(serviceDir, operation, context, serviceData) {
       return { data: null, status: 'warned', output: pending.output, reason: pending.reason };
     }
 
-    console.error(`      ${chalk.red('❌')} Read failed${chalk.dim(`: ${error.message}`)}`);
-    return { data: null, status: 'error' };
+    return { data: null, status: 'error', error: tellFailure(error, `run ${operation.name}`) };
   }
 }
 
@@ -216,8 +216,7 @@ async function runTransform(serviceDir, operation, context, serviceData, readDat
       return { data: null, status: 'warned', output: pending.output, reason: pending.reason };
     }
 
-    console.error(`      ${chalk.red('❌')} Transform failed${chalk.dim(`: ${error.message}`)}`);
-    return { data: null, status: 'error' };
+    return { data: null, status: 'error', error: tellFailure(error, `run ${operation.name}`) };
   }
 }
 
@@ -239,7 +238,10 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
       data,
     });
 
-    console.log(`      ${chalk.green('✓')} Write`);
+    // A refused change said so itself, and no green line stands over it
+    if (!context.changes.some(({ status }) => status === 'failed' || status === 'waiting')) {
+      console.log(`      ${chalk.green('✓')} Write`);
+    }
 
     const { state, output } = splitReturn(result, operation.name);
     if (state) Object.assign(accumulators.state, state);
@@ -256,22 +258,86 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
       return { status: 'warned', reason: pending.reason };
     }
 
-    console.error(`      ${chalk.red('❌')} Write failed${chalk.dim(`: ${error.message}`)}`);
-    return { status: 'error', error: error.message };
+    return { status: 'error', error: tellFailure(error, `run ${operation.name}`) };
   }
 }
 
 /**
+ * Run one step: its ensure handler, or its read, transform and write ones in that order.
+ *
+ * @param {string} serviceDir - The service's directory
+ * @param {object} operation - The step's row in OPERATIONS
+ * @param {object} context - Handler context, the step's own `changes` list included
+ * @param {{ state: object, output: object }} accumulators - What the service's steps carry
+ * @returns {Promise<{ status: string, error?: string, reason?: string }>} What the step answered
+ */
+async function runOperation(serviceDir, operation, context, accumulators) {
+  if (operation.ensure) {
+    return runEnsure(serviceDir, operation, context, accumulators);
+  }
+
+  // Nothing follows a phase that failed, waits for a person, or found nothing to do
+  const ended = (phase) => {
+    Object.assign(accumulators.output, phase.output);
+    return phase;
+  };
+
+  let data = null;
+  if (operation.read) {
+    const serviceData = { ...accumulators.state, ...accumulators.output };
+
+    const read = await runRead(serviceDir, operation, context, serviceData);
+    if (read.status !== 'continue' || !read.data) return ended(read);
+
+    // The hook takes what was read, e.g. to save it to disk
+    if (context.onRead) await context.onRead(operation.name, read.data);
+    if (!operation.write) return read;
+
+    const transformed = await runTransform(serviceDir, operation, context, serviceData, read.data);
+    if (transformed.status !== 'continue') return ended(transformed);
+    data = transformed.data;
+  }
+
+  return operation.write
+    ? runWrite(serviceDir, operation, context, accumulators, data)
+    : { status: 'continue' };
+}
+
+/**
+ * A step's result: what it answered, and its list of changes, which outranks the answer.
+ * A refused change fails the step, and one that waits for a person makes it a warning.
+ * A step that warned itself and has a refused change is both.
+ *
+ * @param {{ status: string, error?: string, reason?: string }} answer - What the step answered
+ * @param {Array<{ what: string, status: string, reason?: string }>} changes - The step's list
+ * @returns {{ failure: { reason: string|null }|null, warning: { reason: string|null }|null }}
+ */
+function resultOf(answer, changes) {
+  // Several changes can fail, or wait, for one reason: it is given once
+  const byReason = (status) => Object.entries(Object.groupBy(changes.filter((entry) => entry.status === status), ({ reason }) => reason));
+  const join = (reasons) => ({ reason: reasons.filter(Boolean).join('; ') || null });
+
+  const refused = byReason('failed').map(([reason, entries]) => `could not ${entries.map(({ what }) => what).join(', ')}: ${reason}`);
+  const failure = answer.status === 'error' || refused.length > 0 ? join([...refused, answer.error]) : null;
+
+  // Beside a failure the summary reads what only waits off the list itself (lib/run-summary.js)
+  const waiting = byReason('waiting').map(([reason]) => reason);
+  const warning = answer.status === 'warned' || (!failure && waiting.length > 0) ? join([...waiting, answer.reason]) : null;
+
+  return { failure, warning };
+}
+
+/**
  * Create a service runner function.
- * @param {Object} options - Configuration options
- * @param {string} options.serviceDir - The service's dir (handlers load from its ensure/read/transform/write
- *   subdirs); services pass __dirname, context.serviceDir is the fallback for tests/embedding.
+ * @param {string} options.serviceDir - The dir its handlers' subdirs sit in: a service passes __dirname, an embedder may set context.serviceDir.
  * @param {Function} [options.enabled] - The service's on/off switch, a config rule (its `SERVICE_SWITCHES` entry,
  *   carrying `.path`), read against context.brandConfig before setup: off skips. Omit it for no switch.
  * @param {Function} [options.setup] - (context) => { skip?, reason?, ...merged into context }, run before operations.
+ *   Its changes land on the same list, as `setup`. After a refused one no operation runs.
  * @param {boolean} [options.logOperations=true] - Whether to log each operation
- * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error
- * @returns {Function} - Service runner function
+ * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error (a refused change is none)
+ * @returns {Function} - (context) => { status, error, state, output, warned?, failed?, goOn?, changes? }:
+ *   `goOn` is true when every failure is a refused change, and `changes` names each one's `operation`
  */
 function createServiceRunner(options = {}) {
   const {
@@ -293,13 +359,63 @@ function createServiceRunner(options = {}) {
       return skipped({ reason: `${enabled.path} = false` });
     }
 
+    // What warned/failed, by NAME: the run summary's breakdown reads
+    // these instead of collapsing every operation into "some operations had
+    // issues". `reason` is the operation's own one-liner (never secret
+    // values); null when it gave none, and the summary prints the name alone.
+    const warned = [];
+    const failed = [];
+    const changes = [];
+    let goOn = true;
+
+    // One step's answer and its own list of changes, the setup's under the name `setup`
+    const take = (operation, answer, list) => {
+      changes.push(...list.map((entry) => ({ operation, ...entry })));
+
+      const { failure, warning } = resultOf(answer, list);
+      if (warning) warned.push({ operation, ...warning });
+      if (failure) failed.push({ operation, ...failure });
+      if (answer.status === 'error') goOn = false;
+    };
+
+    // The service's result, from what its steps came to
+    const conclude = ({ state = {}, output = {} } = {}) => {
+      const [first] = failed;
+      const unfailed = warned.length > 0 ? 'warned' : 'success';
+
+      return {
+        status: first ? 'error' : unfailed,
+        error: first ? first.reason || `${first.operation} failed` : null,
+        state: Object.keys(state).length > 0 ? state : null,
+        output: Object.keys(output).length > 0 ? output : null,
+        ...(warned.length > 0 ? { warned } : {}),
+        ...(first ? { failed } : {}),
+        ...(first && goOn ? { goOn } : {}),
+        ...(changes.length > 0 ? { changes } : {}),
+      };
+    };
+
     // Run setup if provided
     let setupResult = {};
     if (setup) {
-      setupResult = await setup(context);
+      const setupChanges = [];
+      let answer = { status: 'continue' };
+      try {
+        setupResult = await setup({ ...context, changes: setupChanges });
+      } catch (error) {
+        // What it made before it threw stays on the record; with nothing made the run judges the error
+        if (setupChanges.length === 0 || error?.stopped || error?.code === CONSENT_REQUIRED) throw error;
+        answer = { status: 'error', error: tellFailure(error, 'run setup') };
+      }
+      take('setup', answer, setupChanges);
+
+      // The steps stand on what the setup makes, so none runs after a refused one
+      if (failed.length > 0) return conclude();
 
       if (setupResult?.skip) {
-        return skipped(setupResult);
+        return warned.length > 0
+          ? conclude()
+          : { ...skipped(setupResult), ...(changes.length > 0 ? { changes } : {}) };
       }
     }
 
@@ -325,17 +441,6 @@ function createServiceRunner(options = {}) {
       },
       output: {},
     };
-    let overallStatus = 'success';
-    let firstError = null;
-
-    // What warned/failed, by NAME: the run summary's breakdown reads
-    // these instead of collapsing every operation into "some operations had
-    // issues". `reason` is the operation's own one-liner (never secret
-    // values); null when it gave none, and the summary prints the name alone.
-    const warned = [];
-    const failed = [];
-    const recordWarned = (operation, reason) => warned.push({ operation, reason: reason || null });
-    const recordFailed = (operation, reason) => failed.push({ operation, reason: reason || null });
 
     // Process operations in order
     for (const operation of operations) {
@@ -343,121 +448,15 @@ function createServiceRunner(options = {}) {
         console.log(`    ${chalk.dim('→')} ${operation.name}`);
       }
 
-      // Handle ensure operations
-      if (operation.ensure) {
-        const result = await runEnsure(serviceDir, operation, enrichedContext, accumulators);
+      const stepChanges = [];
+      const answer = await runOperation(serviceDir, operation, { ...enrichedContext, changes: stepChanges }, accumulators);
+      take(operation.name, answer, stepChanges);
 
-        if (result.status === 'error') {
-          overallStatus = 'error';
-          firstError = firstError || result.error || `${operation.name} failed`;
-          recordFailed(operation.name, result.error);
-          if (stopOnError) break;
-        } else if (result.status === 'warned') {
-          recordWarned(operation.name, result.reason);
-          if (overallStatus !== 'error') overallStatus = 'warned';
-        }
-
-        continue;
-      }
-
-      // Handle read/write operations
-      if (operation.read || operation.write) {
-        let readData = null;
-        const mergedView = { ...accumulators.state, ...accumulators.output };
-
-        // Read phase
-        if (operation.read) {
-          const readResult = await runRead(serviceDir, operation, enrichedContext, mergedView);
-          readData = readResult.data;
-
-          if (readResult.status === 'error') {
-            overallStatus = 'error';
-            firstError = firstError || `${operation.name} read failed`;
-            recordFailed(operation.name, 'read failed');
-            if (stopOnError) break;
-          }
-
-          // A pending gate: carry its marker and move on; there is
-          // nothing to transform or write on top of an operation that never
-          // read
-          if (readResult.status === 'warned') {
-            Object.assign(accumulators.output, readResult.output);
-            recordWarned(operation.name, readResult.reason);
-            if (overallStatus !== 'error') overallStatus = 'warned';
-            continue;
-          }
-
-          // Call onRead hook if provided (e.g., to save read data to disk)
-          if (readData && enrichedContext.onRead) {
-            await enrichedContext.onRead(operation.name, readData);
-          }
-        }
-
-        // Write phase (with optional transform)
-        if (operation.write && readData) {
-          // Transform phase
-          const transformResult = await runTransform(
-            serviceDir, operation, enrichedContext, mergedView, readData,
-          );
-
-          if (transformResult.status === 'error') {
-            overallStatus = 'error';
-            firstError = firstError || `${operation.name} transform failed`;
-            recordFailed(operation.name, 'transform failed');
-            if (stopOnError) break;
-          }
-
-          if (transformResult.status === 'warned') {
-            Object.assign(accumulators.output, transformResult.output);
-            recordWarned(operation.name, transformResult.reason);
-            if (overallStatus !== 'error') overallStatus = 'warned';
-            continue;
-          }
-
-          if (transformResult.status === 'skip') {
-            continue;
-          }
-
-          const writeResult = await runWrite(
-            serviceDir, operation, enrichedContext, accumulators, transformResult.data,
-          );
-
-          if (writeResult.status === 'error') {
-            overallStatus = 'error';
-            firstError = firstError || writeResult.error || `${operation.name} write failed`;
-            recordFailed(operation.name, writeResult.error || 'write failed');
-            if (stopOnError) break;
-          } else if (writeResult.status === 'warned') {
-            recordWarned(operation.name, writeResult.reason);
-            if (overallStatus !== 'error') overallStatus = 'warned';
-          }
-        } else if (operation.write && !operation.read) {
-          // Write-only operation (no read phase)
-          const writeResult = await runWrite(
-            serviceDir, operation, enrichedContext, accumulators, null,
-          );
-
-          if (writeResult.status === 'error') {
-            overallStatus = 'error';
-            firstError = firstError || writeResult.error || `${operation.name} write failed`;
-            recordFailed(operation.name, writeResult.error || 'write failed');
-            if (stopOnError) break;
-          } else if (writeResult.status === 'warned') {
-            recordWarned(operation.name, writeResult.reason);
-            if (overallStatus !== 'error') overallStatus = 'warned';
-          }
-        }
-      }
+      // A refused change holds back neither the next step nor the next service; any other failure does
+      if (answer.status === 'error' && stopOnError) break;
     }
 
-    return {
-      status: overallStatus,
-      error: firstError,
-      state: Object.keys(accumulators.state).length > 0 ? accumulators.state : null,
-      output: Object.keys(accumulators.output).length > 0 ? accumulators.output : null,
-      ...(warned.length > 0 ? { warned } : {}),
-      ...(failed.length > 0 ? { failed } : {}),
-    };
+    return conclude(accumulators);
   };
 }
 

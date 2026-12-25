@@ -1,6 +1,6 @@
 /**
- * The one on/off rule of a config switch. It loads no other module, so a web
- * page can bundle it alone: env-when.js pulls in the whole schema.
+ * The two on/off rules of a config switch, on by default and off by default. They load
+ * no other module, so a web page can bundle them alone: env-when.js pulls in the whole schema.
  */
 
 /**
@@ -15,6 +15,22 @@ function rule(test, { text, note = null, path = null, switches = [] }) {
 }
 
 /**
+ * What a config says at a switch: its own value there, or the `false` of a section above it.
+ * @param {object} config - A config, or any part of one.
+ * @param {string} path - Dotted path of the switch.
+ * @returns {*} The value, undefined where the config says nothing.
+ */
+function switchAt(config, path) {
+  let node = config;
+  for (const part of path.split('.')) {
+    if (node === false) return false;
+    if (node == null || typeof node !== 'object') return undefined;
+    node = Object.hasOwn(node, part) ? node[part] : undefined;
+  }
+  return node;
+}
+
+/**
  * A feature is on unless the config turns it off: absent means on, and a
  * `false` at the path or at any section above it means off (the tri-state
  * opt-out "Disable permanently" writes).
@@ -22,18 +38,17 @@ function rule(test, { text, note = null, path = null, switches = [] }) {
  * @returns {function} The rule.
  */
 function onUnlessOff(path) {
-  const parts = path.split('.');
-  const test = (config) => {
-    let node = config;
-    for (const part of parts) {
-      if (node === false) return false;
-      if (node == null || typeof node !== 'object') return true;
-      node = Object.hasOwn(node, part) ? node[part] : undefined;
-    }
-    return node !== false;
-  };
-
-  return rule(test, { text: `${path} is not false`, path, switches: [path] });
+  return rule((config) => switchAt(config, path) !== false, { text: `${path} is not false`, path, switches: [path] });
 }
 
-module.exports = { rule, onUnlessOff };
+/**
+ * A feature is off until the config turns it on: only a `true` at the path means on, so
+ * absent, `null`, `false` and any other value are off, at the path or at a section above it.
+ * @param {string} path - Dotted path of the switch.
+ * @returns {function} The rule.
+ */
+function onlyWhenOn(path) {
+  return rule((config) => switchAt(config, path) === true, { text: `${path} is true`, path, switches: [path] });
+}
+
+module.exports = { rule, onUnlessOff, onlyWhenOn };

@@ -37,10 +37,17 @@ CREDENTIAL, which the setup contract asks for in `setup` — gated on
 crypto on is never asked for a key it has no use for. `--provider=coinbase` therefore asks for
 the key and then skips, saying so.
 
-Every webhook operation matches by exact URL, deletes every OTHER endpoint on the brand's API
-host (stale twins — endpoints on other hosts are never touched), re-enables an endpoint the
-provider auto-disabled, and diffs the event set.
+### The order of the changes
 
+- **A product comes first, then its prices.** A refused product gets none, and the other products go on. Chargebee's item family comes before every item.
+- **A price at another amount goes off sale and the new one is made, in one change.** When the new one is refused, the line says that the product may not be on sale until a run makes it.
+- **PayPal's legacy plans go last.** They stay on while anything before them in the step was refused, so a brand always has a plan to sell.
+
+### Webhooks
+
+- **Every webhook step leaves one working webhook on the brand's API address**, on all three providers. It is matched by its exact URL and made when missing. One the provider turned off is turned on again, and its events are corrected where the provider shows them.
+  - Every other webhook at that address goes: a second one with the same URL, or one with an old key. One on another host or path is never touched.
+  - An old webhook goes only once the new one works, so a brand is never left with none.
 - **`stripe-webhook` creates its endpoint in `STRIPE_API_VERSION`** (`@omega.js/config`), the one Stripe API version every omega client speaks ([docs/backend/payment-system.md](../backend/payment-system.md#stripe-is-spoken-to-in-one-stated-api-version)).
 - Stripe never changes an existing endpoint's version, so an endpoint at the brand's URL with another major (the word after the dot) or none is REPLACED: the new one is created first, then the old one deleted.
 - Both may deliver one event meanwhile, and the backend keeps one document per event id. A second run changes nothing; one in the same major is kept.
@@ -52,7 +59,8 @@ provider auto-disabled, and diffs the event set.
   non-archived entry.
 - `payment.products[]` — the SSOT. Free tiers have no prices; an archived product keeps its
   provider objects but stops being reconciled.
-- `payment.products[id=…].{stripe,paypal}.productId` — written back on create/match.
+- `payment.products[id=…].{stripe,paypal}.productId`: written back on create/match, at once, into the product's row of the brand's own `config/omega.json5`.
+  - So a brand that sells its company's products needs those rows in its own file. Without them the step fails before it makes anything, and prints the rows to add. The list there replaces the company's, so it names every product the brand sells.
 - `payment.providers.stripe.{publishableKey,updateAccountInfo,radar,radarConfirmed,disputesConfirmed}`,
   `payment.providers.paypal.clientId`, `payment.providers.chargebee.site` — the public halves
   live in config; each provider can be disabled with `payment.providers.<name>: false`.
@@ -74,9 +82,8 @@ narrows a run to one provider's operations.
 
 - **A shared Firebase project has no `api.{domain}` backend** to receive events, so every
   webhook operation is skipped there.
-- **Stripe account updates are not supported on every account type** (org sub-accounts): a
-  failed update warns rather than errors, and `payment.providers.stripe.updateAccountInfo:
-  false` turns the whole profile sync off.
+- **Stripe can refuse a key the change of the account's own profile.** The change then waits for the owner: the step warns and names the Dashboard page, and `payment.providers.stripe.updateAccountInfo: false`, which turns the profile sync off.
+  - No answer from Stripe, a fault there or "too many requests" is a failure.
 - **Radar rules and Enhanced Dispute Protection have no API.** They print the desired rules
   plus a Dashboard deep-link and stay warned until confirmed; the confirmation is one of the
   few reconcile flags config keeps ([#434](https://github.com/omegajs-dev/omega/issues/434)).

@@ -11,8 +11,9 @@
  */
 const chalk = require('chalk').default;
 
+const { change } = require('../../../lib/change.js');
 const { confirmSetup, landValue, readTriState } = require('../../../lib/config-flow.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
 const { acquirePixelToken } = require('./pixel-token.js');
 const { resolvePixelAccount } = require('./pixel-account.js');
 
@@ -50,8 +51,8 @@ function hasPixelWork(brandConfig, spec, options = {}) {
  *   accountLabel, accountGuidance, discoverAccounts, instructions }
  * @returns {Promise<Object|null>} A handler return when the pass ENDS here (the
  *   provider is disabled, no token to create with, no account to create on, or
- *   a dry-run plan), or null when the id is in hand and the token check should
- *   run.
+ *   the create planned or refused), or null when the id is in hand and the token
+ *   check should run.
  */
 async function provisionPixel(context, spec) {
   const { brandConfig, options = {} } = context;
@@ -110,22 +111,21 @@ async function provisionPixel(context, spec) {
     return null;
   }
 
-  if (options.dryRun) {
-    return dryRunPlan(
-      `create ${spec.label} "${name}" on ${spec.accountLabel} ${accountId}`,
-      { output: { [spec.key]: { planned: 'create', name } } },
-    );
-  }
+  const made = await change(context, {
+    what: `create the ${spec.label} "${name}" on the ${spec.accountLabel} ${accountId}`,
+    write: async () => {
+      const created = await api.createPixel(accountId, name);
+      if (!created?.id) {
+        // The create answered 200 without an id: the response shape moved and
+        // landing `undefined` would poison the config, so it fails here
+        throw new Error(`${spec.label} create returned no id (${JSON.stringify(created)})`);
+      }
+      return created.id;
+    },
+  });
+  if (!made) return {};
 
-  const created = await api.createPixel(accountId, name);
-  if (!created?.id) {
-    // The create answered 200 without an id: the response shape moved and
-    // landing `undefined` would poison the config — fail at the break
-    throw new Error(`${spec.label} create returned no id (${JSON.stringify(created)})`);
-  }
-
-  console.log(`      ${chalk.green('✓')} Created ${spec.label} ${chalk.cyan(`"${name}"`)} ${chalk.dim(`(${created.id})`)}`);
-  landValue(context, configPath, created.id);
+  landValue(context, configPath, made.answer);
   return null;
 }
 

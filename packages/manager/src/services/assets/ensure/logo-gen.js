@@ -13,6 +13,7 @@ const { levelFile } = require('@omega.js/config');
 const { PROCESSING_RULES } = require('../lib/assets-config.js');
 const { loadFont } = require('../lib/font-loader.js');
 const { generateWordmark, generateCombomark } = require('../lib/svg-logo-generator.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 module.exports = async function ensureLogoGen(context) {
   const { brandConfig, brandRoot, companyRoot, brandmarkPath, options } = context;
@@ -36,8 +37,10 @@ module.exports = async function ensureLogoGen(context) {
   }
 
   if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would generate ${missing.map(([name]) => chalk.cyan(`${name}.svg`)).join(' + ')}`);
-    return { output: { logos: { planned: missing.map(([name]) => name) } } };
+    return dryRunPlan(
+      `generate ${missing.map(([name]) => `${name}.svg`).join(' + ')}`,
+      { output: { logos: { planned: missing.map(([name]) => name) } } },
+    );
   }
 
   const loaded = loadFont(fontName, brandRoot, { companyRoot, env: options?.env });

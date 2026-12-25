@@ -11,7 +11,8 @@
 const chalk = require('chalk').default;
 const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
-const { paidProducts, productDisplayName } = require('../lib/payment-utils.js');
+const { change } = require('../../../lib/change.js');
+const { ensureProducts, notOnSale, paidProducts, productDisplayName } = require('../lib/payment-utils.js');
 
 // Map config interval names to Chargebee period units
 // (Chargebee does not support daily billing cycles)
@@ -28,12 +29,25 @@ const TYPE_MAP = {
 };
 
 /**
- * Whether an API error means "resource doesn't exist"
+ * Whether Chargebee has no such resource: the status the client opens its message with, since
+ * the words of another refusal may hold a 404 too (a price, an id)
  */
 function isNotFound(error) {
-  return error.message.includes('404')
-    || error.message.includes('not_found')
-    || error.message.includes('resource_not_found');
+  return /^[^(]*\(404 /.test(error.message);
+}
+
+/**
+ * Read one resource by its id, null when Chargebee has none
+ */
+async function readOrNull(read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (!isNotFound(error)) {
+      throw error;
+    }
+    return null;
+  }
 }
 
 /**
@@ -95,54 +109,68 @@ function parseMetadata(metadata) {
 
 /**
  * Ensure the Item Family for this brand exists (family ID = brandId)
+ *
+ * @returns {Promise<boolean>} Whether its items can follow: it is there, or a dry run would make it
  */
-async function ensureItemFamily(api, familyId, brandConfig, dryRun) {
-  let family;
-  try {
-    family = await api.getItemFamily(familyId);
-  } catch (error) {
-    if (!isNotFound(error)) {
-      throw error;
-    }
+async function ensureItemFamily(context, familyId) {
+  const { brandConfig, chargebeeApi: api, options } = context;
+  const { name, description } = brandConfig.brand;
 
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('+')} Would create Item Family: ${chalk.dim(familyId)} "${brandConfig.brand.name}" ${chalk.yellow('[DRY RUN]')}`);
-      return;
-    }
-
-    family = await api.createItemFamily({
-      id: familyId,
-      name: brandConfig.brand.name,
-      description: brandConfig.brand.description || '',
+  const family = await readOrNull(() => api.getItemFamily(familyId));
+  if (!family) {
+    const made = await change(context, {
+      what: `create the item family ${familyId} "${name}"`,
+      write: () => api.createItemFamily({ id: familyId, name, description: description || '' }),
     });
-    console.log(`      ${chalk.green('✓')} Created Item Family: ${chalk.cyan(family.id)}`);
-    return;
+    return Boolean(made || options?.dryRun);
   }
 
   console.log(`      ${chalk.green('✓')} Item Family: ${chalk.dim(family.id)}`);
 
-  if (family.name !== brandConfig.brand.name) {
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('~')} Would update family name: "${family.name}" → "${brandConfig.brand.name}" ${chalk.yellow('[DRY RUN]')}`);
-    } else {
-      await api.updateItemFamily(familyId, { name: brandConfig.brand.name });
-      console.log(`      ${chalk.green('✓')} Updated family name: ${brandConfig.brand.name}`);
-    }
+  if (family.name !== name) {
+    await change(context, {
+      what: `rename the item family "${family.name}" to "${name}"`,
+      write: () => api.updateItemFamily(familyId, { name }),
+    });
   }
+  return true;
+}
+
+/**
+ * Diff a Chargebee item price against desired and return the update payload. A new
+ * amount goes alone; the minor fields follow on a price at the right amount.
+ */
+function getPriceUpdates(price, { cents, trialDays, name }) {
+  if (price.price !== cents) {
+    return { price: cents };
+  }
+
+  const updates = {};
+  if (trialDays > 0 && price.trial_period !== trialDays) {
+    updates.trial_period = trialDays;
+    updates.trial_period_unit = 'day';
+  }
+  if ((price.external_name || '') !== name) {
+    updates.external_name = name;
+  }
+
+  return Object.keys(updates).length > 0 ? updates : null;
 }
 
 /**
  * Ensure item prices on a Chargebee item match config amounts.
  * Deterministic price IDs: {brandId}-{productId}-{interval}
  */
-async function ensureItemPrices(api, itemId, product, brandConfig, brandId, dryRun) {
-  const existingPrices = await api.listItemPricesForItem(itemId);
+async function ensureItemPrices(context, product, itemId) {
+  const { brandConfig, brandId, chargebeeApi: api } = context;
+  // A dry run that would make the item has no price to read
+  const existingPrices = itemId ? await api.listItemPricesForItem(itemId) : [];
   const trialDays = product.trial?.days || 0;
 
   for (const interval of Object.keys(product.prices)) {
-    const expectedAmount = product.prices[interval];
+    const amount = product.prices[interval];
 
-    if (!expectedAmount) {
+    if (!amount) {
       continue;
     }
 
@@ -159,83 +187,50 @@ async function ensureItemPrices(api, itemId, product, brandConfig, brandId, dryR
       throw new Error(`Chargebee does not support "${interval}" billing cycle. Use weekly, monthly, or annually instead.`);
     }
 
-    const expectedCents = Math.round(expectedAmount * 100);
+    const cents = Math.round(amount * 100);
     const priceId = `${brandId}-${product.id}-${interval}`;
-    const priceName = `${productDisplayName(brandConfig, product)} (${upperFirst(interval)})`;
+    const name = `${productDisplayName(brandConfig, product)} (${upperFirst(interval)})`;
 
     const existing = existingPrices.find((p) => p.id === priceId);
-
-    if (existing) {
-      if (existing.price === expectedCents) {
-        const statusIcon = existing.status === 'active' ? chalk.green('✓') : chalk.yellow('⚠');
-        console.log(`        ${statusIcon} ${interval}: $${expectedAmount} ${chalk.dim(priceId)}`);
-
-        // Minor fields (trial, external_name) may still need updating
-        const priceUpdates = {};
-
-        if (trialDays > 0 && existing.trial_period !== trialDays) {
-          priceUpdates.trial_period = trialDays;
-          priceUpdates.trial_period_unit = 'day';
-        }
-
-        if ((existing.external_name || '') !== priceName) {
-          priceUpdates.external_name = priceName;
-        }
-
-        if (Object.keys(priceUpdates).length > 0) {
-          const fields = Object.keys(priceUpdates).join(', ');
-          if (dryRun) {
-            console.log(`          ${chalk.cyan('~')} Would update: ${fields} ${chalk.yellow('[DRY RUN]')}`);
-          } else {
-            await api.updateItemPrice(priceId, priceUpdates);
-            console.log(`          ${chalk.green('✓')} Updated: ${fields}`);
-          }
-        }
-
-        continue;
-      }
-
-      // Price amount changed — update in place
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('~')} ${interval}: would update $${existing.price / 100} → $${expectedAmount} ${chalk.dim(priceId)} ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        await api.updateItemPrice(priceId, { price: expectedCents });
-        console.log(`        ${chalk.green('✓')} ${interval}: updated $${existing.price / 100} → $${expectedAmount} ${chalk.dim(priceId)}`);
-      }
+    if (!existing) {
+      await change(context, {
+        what: `create the price ${priceId} of $${amount}${trialDays > 0 ? ` with ${trialDays} trial days` : ''}`,
+        help: notOnSale(`"${name}"`),
+        write: () => api.createItemPrice({
+          id: priceId,
+          itemId,
+          name,
+          externalName: name,
+          pricingModel: 'flat_fee',
+          price: cents,
+          currencyCode: 'USD',
+          periodUnit: mapping.period_unit,
+          period: mapping.period,
+          ...(trialDays > 0 ? { trialPeriod: trialDays, trialPeriodUnit: 'day' } : {}),
+        }),
+      });
       continue;
     }
 
-    // Item price doesn't exist — create it
-    if (dryRun) {
-      const trialLabel = trialDays > 0 ? ` (${trialDays}d trial)` : '';
-      console.log(`        ${chalk.cyan('+')} ${interval}: would create $${expectedAmount}${trialLabel} "${priceName}" ${chalk.yellow('[DRY RUN]')}`);
-      continue;
+    if (existing.price === cents) {
+      const statusIcon = existing.status === 'active' ? chalk.green('✓') : chalk.yellow('⚠');
+      console.log(`        ${statusIcon} ${interval}: $${amount} ${chalk.dim(priceId)}`);
     }
 
-    const createParams = {
-      id: priceId,
-      itemId,
-      name: priceName,
-      externalName: priceName,
-      pricingModel: 'flat_fee',
-      price: expectedCents,
-      currencyCode: 'USD',
-      periodUnit: mapping.period_unit,
-      period: mapping.period,
-    };
-
-    if (trialDays > 0) {
-      createParams.trialPeriod = trialDays;
-      createParams.trialPeriodUnit = 'day';
+    const updates = getPriceUpdates(existing, { cents, trialDays, name });
+    if (updates) {
+      await change(context, {
+        what: updates.price
+          ? `change the price ${priceId} from $${existing.price / 100} to $${amount}`
+          : `correct ${Object.keys(updates).join(', ')} of the price ${priceId}`,
+        write: () => api.updateItemPrice(priceId, updates),
+      });
     }
-
-    const newPrice = await api.createItemPrice(createParams);
-    console.log(`        ${chalk.green('✓')} ${interval}: created $${expectedAmount} ${chalk.cyan(newPrice.id)}`);
   }
 }
 
 /**
- * Report legacy Chargebee plans (the pre-Items model) read-only — the
+ * Report legacy Chargebee plans (the pre-Items model) read-only: the
  * backend needs to know they still resolve; nothing modifies them.
  */
 async function logLegacyPlans(api, products) {
@@ -271,88 +266,33 @@ async function logLegacyPlans(api, products) {
 }
 
 module.exports = async function ensureChargebeeProducts(context) {
-  const { brandConfig, brandId, chargebeeApi: api, options } = context;
-  const dryRun = options?.dryRun || false;
+  const { brandConfig, brandId, chargebeeApi: api } = context;
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ Chargebee not configured')}`);
-    return {};
+    return;
   }
 
-  if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} No changes will be made`);
+  // Every item sits in the brand's family, so with no family there is nothing more to make
+  if (!await ensureItemFamily(context, brandId)) {
+    return;
   }
 
-  const products = paidProducts(brandConfig);
+  const itemIdOf = (product) => `${brandId}-${product.id}`;
+  await ensureProducts(context, {
+    find: async (product) => {
+      const item = await readOrNull(() => api.getItem(itemIdOf(product)));
+      return item && { id: itemIdOf(product), updates: getItemUpdates(item, buildItemDetails(brandConfig, brandId, product)) };
+    },
+    make: (product) => api.createItem({
+      ...buildItemDetails(brandConfig, brandId, product),
+      id: itemIdOf(product),
+      type: TYPE_MAP[product.type],
+      itemFamilyId: brandId,
+    }),
+    correct: (id, updates) => api.updateItem(id, updates),
+    prices: (product, id) => ensureItemPrices(context, product, id),
+  });
 
-  // --- Step 1: Ensure the brand's Item Family exists ---
-  const familyId = brandId;
-  await ensureItemFamily(api, familyId, brandConfig, dryRun);
-
-  // --- Step 2: Ensure Items + Item Prices ---
-  for (const product of products) {
-    console.log(`      ${chalk.bold(product.name)} (${product.id}):`);
-
-    const desired = buildItemDetails(brandConfig, brandId, product);
-    const itemId = `${brandId}-${product.id}`;
-    const itemType = TYPE_MAP[product.type];
-
-    let chargebeeItem;
-    try {
-      chargebeeItem = await api.getItem(itemId);
-    } catch (error) {
-      if (!isNotFound(error)) {
-        throw error;
-      }
-
-      // Item doesn't exist — create it
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('+')} Would create item: ${chalk.dim(desired.name)} (${itemType}) ${chalk.yellow('[DRY RUN]')}`);
-        for (const [interval, amount] of Object.entries(product.prices)) {
-          if (!amount) {
-            continue;
-          }
-          const trialDays = product.trial?.days || 0;
-          const trialLabel = trialDays > 0 ? ` (${trialDays}d trial)` : '';
-          console.log(`          ${chalk.cyan('+')} ${interval}: $${amount}${trialLabel} ${chalk.dim(`${itemId}-${interval}`)} ${chalk.yellow('[DRY RUN]')}`);
-        }
-        continue;
-      }
-
-      chargebeeItem = await api.createItem({
-        id: itemId,
-        name: desired.name,
-        externalName: desired.externalName,
-        type: itemType,
-        itemFamilyId: familyId,
-        description: desired.description,
-        redirectUrl: desired.redirectUrl,
-        metadata: desired.metadata,
-      });
-      console.log(`        ${chalk.green('✓')} Created item: ${chalk.cyan(chargebeeItem.id)}`);
-
-      await ensureItemPrices(api, itemId, product, brandConfig, brandId, dryRun);
-      continue;
-    }
-
-    console.log(`        ${chalk.green('✓')} Item exists: ${chalk.dim(chargebeeItem.id)}`);
-
-    const updates = getItemUpdates(chargebeeItem, desired);
-    if (updates) {
-      const fields = Object.keys(updates).join(', ');
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('~')} Would update: ${chalk.dim(fields)} ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        await api.updateItem(itemId, updates);
-        console.log(`        ${chalk.green('✓')} Updated: ${chalk.dim(fields)}`);
-      }
-    }
-
-    await ensureItemPrices(api, itemId, product, brandConfig, brandId, dryRun);
-  }
-
-  // --- Step 3: Report legacy plans ---
-  await logLegacyPlans(api, products);
-
-  return { output: { chargebeeSync: { productsProcessed: products.length } } };
+  await logLegacyPlans(api, paidProducts(brandConfig));
 };

@@ -12,7 +12,10 @@
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
+const { isRefused } = require('../../../lib/refused.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
+const { alreadyThere } = require('../lib/refusals.js');
 
 module.exports = async function ensureHosting(context) {
   const { firebaseApi: api, cloudflareApi, brandConfig, projectId, domain, apexDomain, isSubdomainProject, options = {} } = context;
@@ -39,36 +42,32 @@ module.exports = async function ensureHosting(context) {
 
   // === Hosting site ===
   const sites = await api.listHostingSites(projectId);
-  let site = sites.find((s) => s.name?.includes(projectId));
+  let siteStands = sites.some((s) => s.name?.includes(projectId));
 
-  if (site) {
+  if (siteStands) {
     console.log(`      ${chalk.green('✓')} Site exists: ${chalk.cyan(projectId)}`);
-  } else if (options.dryRun) {
-    return dryRunPlan(`create hosting site ${projectId}`, { output: { hosting: { planned: 'create-site' } } });
   } else {
-    console.log('      Creating hosting site...');
-    try {
-      site = await api.createHostingSite(projectId, projectId);
-      console.log(`      ${chalk.green('✓')} Created site: ${chalk.cyan(projectId)}`);
-    } catch (error) {
-      if (!error.message?.includes('already exists')) {
-        console.log(`      ${chalk.yellow('⚠')} Could not create site${chalk.dim(`: ${error.message}`)}`);
-        return { status: 'warned', reason: 'could not create the hosting site', output: { hosting: { error: error.message } } };
-      }
-      console.log(`      ${chalk.green('✓')} Site exists: ${chalk.cyan(projectId)}`);
-    }
+    const made = await change(context, {
+      what: `create hosting site ${projectId}`,
+      write: () => api.createHostingSite(projectId, projectId),
+      known: alreadyThere,
+    });
+    if (!made && !options.dryRun) return;
+    siteStands = Boolean(made);
   }
 
   // === Custom domains (one pass each) ===
   const results = [];
   for (const apiDomain of apiDomains) {
-    results.push(await ensureApiDomain(context, zone, apiDomain));
+    results.push(await ensureApiDomain(context, zone, apiDomain, { siteStands }));
   }
 
-  const pending = results.filter((r) => r.status !== 'verified');
+  // A dry run made none, so there is no site to name
+  if (!siteStands) return;
+
+  const pending = results.filter((r) => r.status === 'pending');
   return {
-    status: pending.length > 0 ? 'warned' : 'success',
-    ...(pending.length > 0 ? { reason: `${pending.length} API domain(s) not verified yet` } : {}),
+    ...(pending.length > 0 ? { status: 'warned', reason: `${pending.length} API domain(s) not verified yet` } : {}),
     state: { hosting: { siteId: projectId, domains: results } },
   };
 };
@@ -105,10 +104,10 @@ function universalSslCovers(fullDomain, zoneName) {
  * SSL answers statically; deeper names (api.playground.zone) ask the zone
  * what coverage it ACTUALLY has — plans differ per brand: Total TLS mints a
  * certificate for every proxied hostname, and Advanced certificate packs can
- * carry deeper wildcards. Lookup failures fall back to not-covered — a
- * DNS-only record works on every plan, a wrongly-proxied one never does.
+ * carry deeper wildcards. A lookup the zone refuses is an answer, not covered.
  *
- * @returns {{ covered: boolean, via: string|null }}
+ * @returns {Promise<{ covered: boolean, via: string|null }>}
+ * @throws {Error} Any other failed lookup: taken for not covered, it would take a record off the proxy
  */
 async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
   if (universalSslCovers(fullDomain, zone.name)) {
@@ -120,8 +119,9 @@ async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
     if (data.result?.enabled) {
       return { covered: true, via: 'Total TLS' };
     }
-  } catch {
-    // No ACM entitlement — the endpoint rejects on free zones
+  } catch (error) {
+    // A free zone has no ACM entitlement, and is refused
+    if (!isRefused(error.status)) throw error;
   }
 
   try {
@@ -132,17 +132,18 @@ async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
     if (pack) {
       return { covered: true, via: `the ${pack.type} certificate pack` };
     }
-  } catch {
-    // Coverage unknown — treat as uncovered
+  } catch (error) {
+    if (!isRefused(error.status)) throw error;
   }
 
   return { covered: false, via: null };
 }
 
 /**
- * One reconciliation pass over a single API domain.
+ * One reconciliation pass over a single API domain. With no site yet, on a dry run, the
+ * domain is not there either and is not asked about.
  */
-async function ensureApiDomain(context, zone, apiDomain) {
+async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
   const { firebaseApi: api, cloudflareApi, projectId, apexDomain, options = {} } = context;
   const { fullDomain, recordName } = apiDomain;
 
@@ -152,7 +153,9 @@ async function ensureApiDomain(context, zone, apiDomain) {
     ? await zoneTlsCoverage(cloudflareApi, zone, fullDomain)
     : { covered: true, via: null };
 
-  let status = await api.checkDomainStatus(projectId, projectId, fullDomain);
+  let status = siteStands
+    ? await api.checkDomainStatus(projectId, projectId, fullDomain)
+    : { verified: false, exists: false };
 
   // Fully verified — just make sure the CNAME has the right proxy state
   if (status.verified) {
@@ -168,28 +171,24 @@ async function ensureApiDomain(context, zone, apiDomain) {
 
   // Soft-deleted → undelete; missing → create. Both then converge as pending.
   if (!status.exists) {
-    if (options.dryRun) {
-      return dryRunPlan(`${status.deleted ? 'restore' : 'add'} domain ${fullDomain}`, { domain: fullDomain, status: 'planned' });
+    const { deleted } = status;
+    const made = await change(context, {
+      what: `${deleted ? 'restore' : 'add'} domain ${fullDomain}`,
+      write: () => (deleted
+        ? api.undeleteCustomDomain(projectId, projectId, fullDomain)
+        : api.createCustomDomain(projectId, projectId, fullDomain)),
+      known: alreadyThere,
+    });
+    if (!made) {
+      // The records Firebase asks for are its answer to the claim, so a dry run plans the alias alone
+      if (options.dryRun) await ensureCname(context, zone, recordName, { proxied: false, tlsCovered: tls.covered });
+      return { domain: fullDomain, status: 'missing' };
     }
 
-    try {
-      if (status.deleted) {
-        console.log(`      Restoring deleted domain: ${chalk.cyan(fullDomain)}...`);
-        const claim = await api.undeleteCustomDomain(projectId, projectId, fullDomain);
-        console.log(`      ${chalk.green('✓')} Restored domain${claim?.pending ? chalk.dim(' (claim pending DNS verification)') : ''}`);
-      } else {
-        console.log(`      Adding domain: ${chalk.cyan(fullDomain)}...`);
-        // A claim still running is pending DNS verification, a normal state
-        const claim = await api.createCustomDomain(projectId, projectId, fullDomain);
-        console.log(`      ${chalk.green('✓')} Added domain to Firebase${claim?.pending ? chalk.dim(' (claim pending DNS verification)') : ''}`);
-      }
-    } catch (error) {
-      if (!error.message?.includes('already exists')) {
-        console.log(`      ${chalk.yellow('⚠')} Could not add domain${chalk.dim(`: ${error.message}`)}`);
-        return { domain: fullDomain, status: 'error', error: error.message };
-      }
+    // A claim still running is pending DNS verification, a normal state
+    if (made.answer?.pending) {
+      console.log(`      ${chalk.dim('→ The claim is pending DNS verification')}`);
     }
-
     status = await api.checkDomainStatus(projectId, projectId, fullDomain);
   } else {
     console.log(`      ${chalk.yellow('⏳')} Domain pending: ${chalk.cyan(fullDomain)} ${chalk.dim(`(${status.ownershipState || 'ownership pending'}, ${status.hostState || 'host pending'})`)}`);
@@ -197,12 +196,12 @@ async function ensureApiDomain(context, zone, apiDomain) {
 
   // Write the DNS records Firebase requires (TXT ownership + ACME challenge;
   // A/AAAA skipped — the CNAME to {projectId}.web.app replaces them)
-  await ensureFirebaseDnsRecords(context, zone, status.requiredDnsUpdates, recordName);
+  await ensureFirebaseDnsRecords(context, zone, status.requiredDnsUpdates);
   await ensureCname(context, zone, recordName, { proxied: false, tlsCovered: tls.covered });
 
   // Interactive runs wait for Firebase to verify (DNS propagation)
-  if (canPrompt(options)) {
-    const verified = await waitForVerification(context, zone, fullDomain, recordName, status);
+  if (canPrompt(options) && !recordRefused(context)) {
+    const verified = await waitForVerification(context, zone, fullDomain, status);
     if (verified) {
       console.log(`      ${chalk.green('✓')} Domain verified: ${chalk.cyan(fullDomain)}`);
       await ensureCname(context, zone, recordName, { proxied: tls.covered, tlsCovered: tls.covered });
@@ -214,6 +213,10 @@ async function ensureApiDomain(context, zone, apiDomain) {
   return { domain: fullDomain, status: 'pending' };
 }
 
+// Whether Cloudflare refused a record of this step: a domain without it never verifies, so
+// nobody waits for one
+const recordRefused = (context) => context.changes.some(({ status }) => status === 'failed');
+
 /**
  * Poll Firebase until the domain verifies. Firebase can demand NEW DNS
  * records mid-verification (the ACME challenge appears once ownership
@@ -221,14 +224,16 @@ async function ensureApiDomain(context, zone, apiDomain) {
  *
  * @returns {boolean} - Whether the domain reached verified
  */
-async function waitForVerification(context, zone, fullDomain, recordName, initialStatus) {
+async function waitForVerification(context, zone, fullDomain, initialStatus) {
   const { firebaseApi: api, projectId, options = {} } = context;
   let lastStates = '';
   let lastDnsUpdateCount = (initialStatus.requiredDnsUpdates || []).length;
 
   const result = await pollWithSpinner({
     check: async () => {
-      const status = await api.checkDomainStatus(projectId, projectId, fullDomain);
+      // A look that failed says nothing of the domain: ask again
+      const status = await api.checkDomainStatus(projectId, projectId, fullDomain).catch(() => null);
+      if (!status) return { done: false };
 
       if (status.verified) {
         return { done: true };
@@ -237,7 +242,8 @@ async function waitForVerification(context, zone, fullDomain, recordName, initia
       const dnsUpdates = status.requiredDnsUpdates || [];
       if (dnsUpdates.length > 0 && dnsUpdates.length !== lastDnsUpdateCount) {
         console.log(`        ${chalk.dim('→')} Firebase requires new DNS records, writing...`);
-        await ensureFirebaseDnsRecords(context, zone, dnsUpdates, recordName);
+        await ensureFirebaseDnsRecords(context, zone, dnsUpdates);
+        if (recordRefused(context)) return { done: true, error: 'a record the domain needs was refused' };
         lastDnsUpdateCount = dnsUpdates.length;
       }
 
@@ -255,6 +261,9 @@ async function waitForVerification(context, zone, fullDomain, recordName, initia
     env: options.env,
   });
 
+  if (result.error) {
+    console.log(`      ${chalk.yellow('⚠')} Stopped waiting for ${fullDomain}${chalk.dim(`: ${result.error}`)}`);
+  }
   return result.success;
 }
 
@@ -269,8 +278,8 @@ async function findDnsRecord(cloudflareApi, zoneId, name, type) {
  * Write Firebase's requiredDnsUpdates into the zone (skipping A/AAAA).
  * Without a Cloudflare client the records are printed for manual setup.
  */
-async function ensureFirebaseDnsRecords(context, zone, requiredDnsUpdates, recordName) {
-  const { cloudflareApi, apexDomain, options = {} } = context;
+async function ensureFirebaseDnsRecords(context, zone, requiredDnsUpdates) {
+  const { cloudflareApi, apexDomain } = context;
   const updates = Array.isArray(requiredDnsUpdates) ? requiredDnsUpdates : [];
 
   for (const update of updates) {
@@ -289,37 +298,26 @@ async function ensureFirebaseDnsRecords(context, zone, requiredDnsUpdates, recor
         continue;
       }
 
-      if (options.dryRun) {
-        dryRunPlan(`ensure ${type} ${domainName}`, undefined, { indent: '        ' });
-        continue;
-      }
-
       const comment = type === 'TXT' && domainName.includes('_acme-challenge')
         ? 'Firebase SSL certificate verification'
         : 'Firebase Hosting';
+      const name = domainName === apexDomain ? apexDomain : domainName.replace(`.${apexDomain}`, '');
 
-      try {
-        const existing = await findDnsRecord(cloudflareApi, zone.id, domainName, type);
+      const existing = await findDnsRecord(cloudflareApi, zone.id, domainName, type);
+      if (existing?.content === rdata) continue;
 
-        if (existing) {
-          if (existing.content !== rdata) {
-            await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records/${existing.id}`, {
-              method: 'PATCH',
-              body: JSON.stringify({ content: rdata, comment, ttl: 60 }),
-            });
-            console.log(`        ${chalk.green('✓')} Updated ${chalk.cyan(type)}: ${chalk.cyan(domainName)}`);
-          }
-        } else {
-          const name = domainName === apexDomain ? apexDomain : domainName.replace(`.${apexDomain}`, '');
-          await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
+      await change(context, {
+        what: `${existing ? 'update' : 'create'} ${type} ${domainName}`,
+        write: () => (existing
+          ? cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records/${existing.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ content: rdata, comment, ttl: 60 }),
+          })
+          : cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
             method: 'POST',
             body: JSON.stringify({ type, name, content: rdata, comment, ttl: 60 }),
-          });
-          console.log(`        ${chalk.green('✓')} Created ${chalk.cyan(type)}: ${chalk.cyan(domainName)}`);
-        }
-      } catch (error) {
-        console.log(`        ${chalk.yellow('⚠')} ${chalk.cyan(type)} record error for ${chalk.cyan(domainName)}${chalk.dim(`: ${error.message}`)}`);
-      }
+          })),
+      });
     }
   }
 }
@@ -329,7 +327,7 @@ async function ensureFirebaseDnsRecords(context, zone, requiredDnsUpdates, recor
  * (unproxied while verification is pending, proxied once verified).
  */
 async function ensureCname(context, zone, recordName, { proxied, tlsCovered = true }) {
-  const { cloudflareApi, projectId, apexDomain, options = {} } = context;
+  const { cloudflareApi, projectId, apexDomain } = context;
   const cnameTarget = `${projectId}.web.app`;
   const fullRecordName = `${recordName}.${apexDomain}`;
 
@@ -338,42 +336,32 @@ async function ensureCname(context, zone, recordName, { proxied, tlsCovered = tr
     return;
   }
 
-  try {
-    const existing = await findDnsRecord(cloudflareApi, zone.id, fullRecordName, 'CNAME');
+  const existing = await findDnsRecord(cloudflareApi, zone.id, fullRecordName, 'CNAME');
 
-    // Never un-proxy a working record (verify-cycle flapping) — EXCEPT when
-    // the zone's TLS coverage can't reach the name, where proxied can never
-    // complete a handshake and the record must come back down to DNS-only.
-    const needsUpdate = existing
-      && (existing.content !== cnameTarget
-        || (proxied === true && existing.proxied === false)
-        || (proxied === false && existing.proxied === true && !tlsCovered));
+  // Never un-proxy a working record (verify-cycle flapping), EXCEPT when
+  // the zone's TLS coverage can't reach the name, where proxied can never
+  // complete a handshake and the record must come back down to DNS-only.
+  const needsUpdate = existing
+    && (existing.content !== cnameTarget
+      || (proxied === true && existing.proxied === false)
+      || (proxied === false && existing.proxied === true && !tlsCovered));
 
-    if (existing && !needsUpdate) {
-      return;
-    }
+  if (existing && !needsUpdate) {
+    return;
+  }
 
-    if (options.dryRun) {
-      dryRunPlan(`${existing ? 'update' : 'create'} CNAME ${fullRecordName} → ${cnameTarget}`, undefined, { indent: '        ' });
-      return;
-    }
-
-    if (existing) {
-      await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records/${existing.id}`, {
+  await change(context, {
+    what: `${existing ? 'update' : 'create'} CNAME ${fullRecordName} → ${cnameTarget} (proxied: ${proxied})`,
+    write: () => (existing
+      ? cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records/${existing.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ content: cnameTarget, comment: 'Firebase Hosting', ttl: 60, proxied }),
-      });
-      console.log(`        ${chalk.green('✓')} Updated CNAME: ${chalk.cyan(recordName)} → ${chalk.cyan(cnameTarget)} ${chalk.dim(`(proxied: ${proxied})`)}`);
-    } else {
-      await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
+      })
+      : cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
         method: 'POST',
         body: JSON.stringify({ type: 'CNAME', name: recordName, content: cnameTarget, comment: 'Firebase Hosting', ttl: 60, proxied }),
-      });
-      console.log(`        ${chalk.green('✓')} Created CNAME: ${chalk.cyan(recordName)} → ${chalk.cyan(cnameTarget)} ${chalk.dim(`(proxied: ${proxied})`)}`);
-    }
-  } catch (error) {
-    console.log(`        ${chalk.yellow('⚠')} CNAME error for ${chalk.cyan(recordName)}${chalk.dim(`: ${error.message}`)}`);
-  }
+      })),
+  });
 }
 
 module.exports.universalSslCovers = universalSslCovers;

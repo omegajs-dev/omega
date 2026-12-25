@@ -1,16 +1,12 @@
 /**
- * Ensure a Chargebee webhook endpoint exists for this brand's backend.
- *
- * Matches by exact URL (which carries &brand={brandId} — Chargebee sites
- * can serve multiple brands), deletes every OTHER endpoint on the brand's API
- * host (stale twins — one endpoint per host, and endpoints on other hosts are
- * never touched), re-enables disabled endpoints, creates when missing.
- * Chargebee's API doesn't return enabled_events, so event drift can't be
- * diffed — events are set on create only (delete + recreate to change them).
+ * Ensure a Chargebee webhook endpoint exists for this brand's backend, through the shared
+ * loop (ensureWebhook). Its URL carries &brand={brandId}, since one Chargebee site can
+ * serve several brands. The API does not return enabled_events, so this step passes no
+ * `setEvents`: events are set on create alone, and changing them means delete + recreate.
  * Skipped for shared Firebase projects. Requires OMEGA_WEBHOOK_KEY.
  */
 const chalk = require('chalk').default;
-const { resolveWebhookUrl, deleteStaleWebhooks, redactWebhookUrl } = require('../lib/payment-utils.js');
+const { resolveWebhookUrl, ensureWebhook } = require('../lib/payment-utils.js');
 
 // Events the backend handles for Chargebee subscription/payment processing
 const ENABLED_EVENTS = [
@@ -37,60 +33,29 @@ const ENABLED_EVENTS = [
 ];
 
 module.exports = async function ensureChargebeeWebhook(context) {
-  const { brandConfig, brandId, chargebeeApi: api, options } = context;
-  const { dryRun = false } = options || {};
+  const { brandConfig, brandId, chargebeeApi: api } = context;
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ Chargebee not configured')}`);
-    return {};
+    return;
   }
 
-  const resolved = resolveWebhookUrl(context, 'chargebee', brandId);
-  if (resolved.skip) {
-    return {};
+  const { skip, url } = resolveWebhookUrl(context, 'chargebee', brandId);
+  if (skip) {
+    return;
   }
-  const desiredUrl = resolved.url;
 
   const webhooks = await api.listWebhooks();
+  const existing = webhooks.find((wh) => wh.url === url);
 
-  // Exactly ONE endpoint on the brand's API host: the desired URL. Legacy twins
-  // there receive every event and answer 400 forever.
-  await deleteStaleWebhooks({ webhooks, desiredUrl, remove: (id) => api.deleteWebhook(id), dryRun });
+  const id = await ensureWebhook(context, {
+    url,
+    webhooks,
+    current: existing && { id: existing.id, off: existing.disabled === true },
+    create: () => api.createWebhook({ url, name: `${brandConfig.brand.name} Backend`, eventTypes: ENABLED_EVENTS }),
+    remove: (webhookId) => api.deleteWebhook(webhookId),
+    enable: (webhookId) => api.updateWebhook(webhookId, { status: 'active' }),
+  });
 
-  const existing = webhooks.find((wh) => wh.url === desiredUrl);
-
-  if (existing) {
-    if (existing.disabled === true) {
-      if (dryRun) {
-        console.log(`      ${chalk.cyan('~')} Would re-enable disabled webhook ${chalk.yellow('[DRY RUN]')}`);
-        return { output: { chargebeeWebhook: { id: existing.id, planned: 'enable' } } };
-      }
-
-      console.log(`      ${chalk.yellow('⚠')} Webhook is disabled, re-enabling...`);
-      await api.updateWebhook(existing.id, { status: 'active' });
-      console.log(`      ${chalk.green('✓')} Webhook re-enabled ${chalk.dim(`(${existing.id})`)}`);
-    } else {
-      console.log(`      ${chalk.green('✓')} Webhook active ${chalk.dim(`(${existing.id})`)}`);
-    }
-
-    console.log(`      ${chalk.dim(redactWebhookUrl(desiredUrl))}`);
-
-    // Chargebee doesn't return enabled_events, so event drift can't be
-    // checked here — events are set on create only.
-    return { output: { chargebeeWebhook: { id: existing.id } } };
-  }
-
-  if (dryRun) {
-    console.log(`      ${chalk.cyan('+')} Would create webhook ${chalk.yellow('[DRY RUN]')}`);
-    console.log(`      ${chalk.dim(redactWebhookUrl(desiredUrl))}`);
-    console.log(`      ${chalk.dim(`Events: ${ENABLED_EVENTS.length} event types`)}`);
-    return { output: { chargebeeWebhook: { planned: 'create' } } };
-  }
-
-  const webhookName = `${brandConfig.brand.name} Backend`;
-  const webhook = await api.createWebhook({ url: desiredUrl, name: webhookName, eventTypes: ENABLED_EVENTS });
-  console.log(`      ${chalk.green('✓')} Webhook created: ${chalk.dim(webhook.id)}`);
-  console.log(`      ${chalk.dim(redactWebhookUrl(desiredUrl))}`);
-
-  return { output: { chargebeeWebhook: { id: webhook.id, created: true } } };
+  return { output: { chargebeeWebhook: { id } } };
 };

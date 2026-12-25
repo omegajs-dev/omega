@@ -416,7 +416,7 @@ async function resolveSegmentIds() {
  *   preheader, content (HTML body), contentTags (Beehiiv `content_tags`),
  *   status ('draft' or 'confirmed', the default, which sends), sendAt (an ISO
  *   datetime to schedule, 'now', or none for immediate), and segments /
- *   excludeSegments (Beehiiv segment IDs)
+ *   excludeSegments (Beehiiv segment IDs): a post naming either is email only
  * @returns {{ success: boolean, id?: string, scheduled?: boolean, error?: string }}
  */
 async function createPost(options) {
@@ -454,26 +454,34 @@ async function createPost(options) {
     const emailSettings = {};
 
     if (subject) {
-      emailSettings.subject_line = subject;
+      emailSettings.email_subject_line = subject;
     }
     if (preheader) {
-      emailSettings.preview_text = preheader;
+      emailSettings.email_preview_text = preheader;
     }
 
     if (Object.keys(emailSettings).length) {
       body.email_settings = emailSettings;
     }
 
-    // Audience targeting (segments)
-    if ((segments && segments.length) || (excludeSegments && excludeSegments.length)) {
-      body.recipients = {};
+    // Audience targeting (segments). With no `web` part the post is email only: a group is
+    // never a public page. No `recipients` at all is the free tier, on the web and by email.
+    const recipients = {};
 
-      if (segments && segments.length) {
-        body.recipients.segment_ids = segments;
+    if (segments && segments.length) {
+      recipients.include_segment_ids = segments;
+    }
+    if (excludeSegments && excludeSegments.length) {
+      recipients.exclude_segment_ids = excludeSegments;
+
+      // Beehiiv takes a tier or the groups to reach, never both, so it is named only without them
+      if (!recipients.include_segment_ids) {
+        recipients.tier_ids = ['free'];
       }
-      if (excludeSegments && excludeSegments.length) {
-        body.recipients.exclude_segment_ids = excludeSegments;
-      }
+    }
+
+    if (Object.keys(recipients).length) {
+      body.recipients = { email: recipients };
     }
 
     console.log('Beehiiv createPost body:', JSON.stringify(body, null, 2));

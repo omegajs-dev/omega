@@ -27,13 +27,13 @@ const NEWSLETTER_DELETE_CHUNK = 50;
  * @returns {boolean}
  */
 function skipsRole(omega, ctx, role) {
-  const why = Marketing.roleOff(omega.config, role, { env: instanceEnv(omega) });
+  const off = Marketing.rolesOff(omega.config, [role], { env: instanceEnv(omega) });
 
-  if (why) {
-    ctx.log(`Marketing prune: the ${role} role is off (${why}), skipping`);
+  if (off) {
+    ctx.log(`Marketing prune: ${off}, skipping`);
   }
 
-  return why !== null;
+  return off !== null;
 }
 
 /**

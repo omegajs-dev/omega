@@ -54,7 +54,7 @@ const BACKEND_COMPOSED_FLOOR = [
   'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
   'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY',
   'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN',
-  'CLOUDFLARE_TOKEN', 'RECAPTCHA_SECRET_KEY',
+  'RECAPTCHA_SECRET_KEY',
   'SENDGRID_API_KEY', 'BEEHIIV_API_KEY', 'NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY',
   'UNSUBSCRIBE_HMAC_KEY',
 ];
@@ -94,7 +94,6 @@ const REQUIRED_WHEN = {
   DIGICERT_API_KEY: [desktopCloud('digicert'), desktopCloud('azure')],
   DIGICERT_KEYPAIR_ALIAS: [desktopCloud('digicert'), desktopCloud('azure')],
   SNAPCRAFT_STORE_CREDENTIALS: [DESKTOP, { ...DESKTOP, platforms: { linux: { formats: { snap: false } } } }],
-  GOOGLE_ANALYTICS_SECRET_WEB: [GA_ID, { analytics: { providers: { google: {} } } }],
   GOOGLE_ANALYTICS_SECRET_BACKEND: [GA_ID, { analytics: { providers: { google: {} } } }],
   GOOGLE_ANALYTICS_SECRET_DESKTOP: [GA_ID, { analytics: { providers: { google: {} } } }],
   GOOGLE_ANALYTICS_SECRET_EXTENSION: [GA_ID, { analytics: { providers: { google: {} } } }],
@@ -425,16 +424,13 @@ describe('env-schema', () => {
     // Mobile is PARKED (no packages/mobile, no delivery lane to declare), so it
     // is the one target name excluded here.
     const liveTargets = TARGETS.filter((target) => target !== 'mobile');
+    const unsent = ENV_SCHEMA.filter((entry) => fileGroups.has(entry.group))
+      .flatMap((entry) => liveTargets
+        .filter((target) => entry.targets.includes(target) && !entry.delivery?.[target])
+        .map((target) => `${entry.name || entry.match}: ${target}`));
 
-    for (const entry of ENV_SCHEMA) {
-      if (!fileGroups.has(entry.group)) continue;
-
-      for (const target of liveTargets) {
-        if (!entry.targets.includes(target)) continue;
-        const where = entry.name || String(entry.match);
-        assert.ok(entry.delivery && entry.delivery[target], `${where}: names ${target} but never says how it gets there`);
-      }
-    }
+    // `omega manage` keeps the website's Analytics secret in the brand's .env, and nothing reads it from there
+    assert.deepStrictEqual(unsent, ['GOOGLE_ANALYTICS_SECRET_WEB: web'], 'each of these names a target and never says how it gets there');
 
     // The backend is the one target that ships an .env with its artifact, so `env` is how a
     // brand key reaches it. Its `ci` deliveries are the two keys the RUNNER needs and the
@@ -464,7 +460,7 @@ describe('env-schema', () => {
     assert.ok(added.every((name) => envKeysByGroup()['desktop-publishing'].includes(name)));
   });
 
-  test('requiredWhen: exactly the 24 keys a config can make required, each on its own setting', () => {
+  test('requiredWhen: exactly the 23 keys a config can make required, each on its own setting', () => {
     const ruled = ENV_SCHEMA.filter((entry) => entry.requiredWhen);
 
     assert.deepStrictEqual(ruled.map((entry) => entry.name).sort(), Object.keys(REQUIRED_WHEN).sort());

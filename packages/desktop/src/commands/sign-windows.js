@@ -12,7 +12,6 @@ const jetpack = require('fs-jetpack');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { shownFile } = require('@omega.js/devkit/typed-path');
 const { execute } = require('node-powertools');
-const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('@omega.js/config');
 
 const build = require('../build.js');
 const logger = build.logger('sign-windows');
@@ -148,18 +147,13 @@ async function runSignCommand(options) {
     return;
   }
 
-  if (strategy === 'cloud') {
-    const provider = config.platforms?.windows?.signing?.cloud?.provider;
-    if (!provider) {
-      throw new Error('strategy=cloud but no provider set (config platforms.windows.signing.cloud.provider).');
-    }
-    if (!WINDOWS_CLOUD_PROVIDERS.includes(provider)) {
-      throw new Error(`Unknown cloud signing provider "${provider}" (config platforms.windows.signing.cloud.provider). Supported: ${WINDOWS_CLOUD_PROVIDERS.join(', ')}.`);
-    }
-    throw new Error(`Cloud signing through "${provider}" is not built: no cloud provider signer ships yet. Sign with strategy self-hosted or local (config platforms.windows.signing.strategy).`);
+  // Only `cloud` is left: build.getConfig() refused a strategy or a provider outside the sets
+  const provider = config.platforms?.windows?.signing?.cloud?.provider;
+  if (!provider) {
+    throw new Error('strategy=cloud but no provider set (config platforms.windows.signing.cloud.provider).');
   }
 
-  throw new Error(`Unknown Windows signing strategy: ${strategy}. Supported: ${WINDOWS_SIGNING_STRATEGIES.join(', ')}.`);
+  throw new Error(`Cloud signing through "${provider}" is not built: no cloud provider signer ships yet. Sign with strategy self-hosted or local (config platforms.windows.signing.strategy).`);
 }
 
 // The runner log this run may tee to, or null: off Windows (no box home, so no

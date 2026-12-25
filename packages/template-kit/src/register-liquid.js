@@ -4,8 +4,10 @@
  * retired Jekyll-era filter name. A direct consumer imports the plain functions instead.
  *
  * The options: `site` (the site.* object), `getCollection(name)` (docs shaped
- * { id, url, data }), `fileExists(path)` (backs iffile), `markdown(content)` (backs
- * omega_markdownify and omega_content_format), `logos: { dir }` (the omega_logo SVG root).
+ * { id, url, data }), `fileExists(path)` (backs iffile and a post's picture),
+ * `hasSizes(address)` (does the site's build make sizes of this picture; unanswered, as the
+ * build does by default), `markdown(content)` (backs omega_markdownify and
+ * omega_content_format), `logos: { dir }` (the omega_logo SVG root).
  * Usage: docs/web/template-kit.md § Adapter contract.
  */
 
@@ -56,6 +58,8 @@ function buildTagCtx(context, options) {
       getCollection: options.getCollection || (() => []),
       getCollectionNames: options.getCollectionNames || (() => []),
       fileExists: options.fileExists || (() => false),
+      // Unanswered, buildImageHtml asks its default
+      hasSizes: options.hasSizes,
     },
     options,
   };

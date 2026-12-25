@@ -17,13 +17,11 @@ import dispatchDeploy from './dispatch-deploy.js';
 import { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeImage } from './images.js';
 import { commitAll } from './commit-all.js';
 import { cmsWriteContext } from '../../../helpers/web-target.js';
+import { postPictureFolder } from '@omega.js/devkit/post-picture';
 
 const { get, set } = lodash;
 
 const POST_TEMPLATE = jetpack.read(`${import.meta.dirname}/templates/post.html`);
-// SITE-relative, like every path here: the web target's folder is prefixed at
-// composition time
-const IMAGE_PATH_SRC = `src/assets/images/blog/post-{id}/`;
 const IMAGE_REGEX = /(?:!\[(.*?)\]\((.*?)\))/img;
 
 // Non-JPG raster sources are converted to JPEG at ingest rather than rejected
@@ -126,7 +124,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 // Helper: Download all images and return file data (no GitHub uploads)
 async function downloadImages(ctx, data, target) {
   const files = [];
-  const assetsPath = `${target.path}/${powertools.template(IMAGE_PATH_SRC, data)}`;
+  const assetsPath = `${target.path}/src${postPictureFolder(data.id)}`;
 
   const matches = data.body.matchAll(IMAGE_REGEX);
   const images = Array.from(matches).map(match => ({

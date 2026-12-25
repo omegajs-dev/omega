@@ -1,5 +1,5 @@
 /**
- * Marketing prune test: the default-on gate on the cron entry, then the
+ * Marketing prune test: the off-by-default gate on the cron entry, then the
  * per-provider lanes: each provider's OWN engagement decides that provider's
  * removals (stage 2 is SendGrid-only, stage 3 is Beehiiv on its own stats).
  *
@@ -180,12 +180,8 @@ function subscription({ email, received = NEWSLETTER_RECEIVED_FLOOR, openRate = 
 
 const NEWSLETTER_ENABLED = { campaigns: { enabled: true, providers: { sendgrid: {} } }, newsletter: { enabled: true, providers: { beehiiv: {} } } };
 
-// Both providers live, and the prune switched on explicitly: the same shape every
-// loaded config has (`marketing.prune.enabled`, the schema's default true).
+// Both providers live, and the prune switched on: the ONE value that starts the monthly run.
 const PRUNE_ENABLED = { ...NEWSLETTER_ENABLED, prune: { enabled: true } };
-
-// The per-brand off switch: the ONE value that stops the monthly run.
-const PRUNE_DISABLED = { ...NEWSLETTER_ENABLED, prune: { enabled: false } };
 
 // Paid-ness is whatever the User calls active: the subscription_paid
 // segment's two conditions (plan not basic AND status active), not a local rule.
@@ -580,7 +576,7 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
   test('with beehiiv off stage 3 lists nobody and names the line, and stage 2 still deletes', async () => {
     const { admin } = await ownRun();
-    const { ctx, logs } = pruneCtx(admin, { ...NEWSLETTER_ENABLED, newsletter: { providers: { beehiiv: false } } });
+    const { ctx, logs } = pruneCtx(admin, { ...NEWSLETTER_ENABLED, newsletter: { enabled: true, providers: { beehiiv: false } } });
     const deleted = [];
     let listed = false;
 
@@ -680,61 +676,24 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     assert.strictEqual(result.subscriptions, undefined, 'A capped walk reports no list at all, so nobody can prune from it');
   });
 
-  // ─── 10. The cron entry reads a DEFAULT-ON switch ───
-  // `marketing.prune.enabled` carries the schema default `true`, so the entry
-  // runs unless it reads an explicit false: a config put together without
-  // loadConfig(), so with no defaults in it, still runs the monthly prune.
-  test('entry: a marketing block with no prune key still runs every lane', async () => {
-    const { admin, logged } = await ownRun();
-    const { ctx } = pruneCtx(admin, NEWSLETTER_ENABLED, SENDING);
-    const deleted = [];
-    const removals = [];
-    const sent = [];
+  // ─── 10. The cron entry reads a switch that is off until a brand turns it on ───
+  // The deletions cannot be undone, so only a written `true` runs them
+  for (const [what, prune] of [
+    ['no prune key', undefined],
+    ['prune.enabled = false', { enabled: false }],
+    ['a null at prune.enabled', { enabled: null }],
+    ['a null for the whole prune section', null],
+  ]) {
+    test(`entry: ${what} mails nobody, deletes nobody and logs why`, async () => {
+      const { admin, logged } = await ownRun();
+      const { ctx, logs } = pruneCtx(admin, { ...NEWSLETTER_ENABLED, prune }, SENDING);
+      const run = await onPruneDay(() => pruneOneColdContact(ctx));
 
-    await onPruneDay(() => withProviders({
-      sendgrid: sendgridSeam([contact('cold@gmail.com', 'sg_1')], deleted),
-      beehiiv: {
-        listSubscriptions: async () => ({
-          success: true,
-          subscriptions: [subscription({ email: 'cold@gmail.com' })],
-        }),
-        removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
-      },
-    }, () => runEntry(ctx, sent)));
-
-    assert.deepStrictEqual(deleted, ['sg_1'], `An unmentioned prune is ON, so the SendGrid lane deletes, got ${JSON.stringify(deleted)}`);
-    assert.deepStrictEqual(removals, ['cold@gmail.com'], `An unmentioned prune is ON, so the Beehiiv lane deletes, got ${JSON.stringify(removals)}`);
-    assert.strictEqual(sent.length, 1, `The re-engagement campaign sends, got ${sent.length}`);
-
-    const writes = await logged();
-
-    assert.strictEqual(writes.length, 2, `Both lanes log their run doc, got ${JSON.stringify(writes.map((write) => write.path))}`);
-  });
-
-  test('entry: prune.enabled = false books zero deletions', async () => {
-    const { admin, logged } = await ownRun();
-    const { ctx, written } = pruneCtx(admin, PRUNE_DISABLED, SENDING);
-    const deleted = [];
-    const removals = [];
-    const sent = [];
-
-    await onPruneDay(() => withProviders({
-      sendgrid: sendgridSeam([contact('cold@gmail.com', 'sg_1')], deleted),
-      beehiiv: {
-        listSubscriptions: async () => ({
-          success: true,
-          subscriptions: [subscription({ email: 'cold@gmail.com' })],
-        }),
-        removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
-      },
-    }, () => runEntry(ctx, sent)));
-
-    assert.deepStrictEqual(deleted, [], `A brand that opted out deletes no SendGrid contact, got ${JSON.stringify(deleted)}`);
-    assert.deepStrictEqual(removals, [], `A brand that opted out deletes no Beehiiv subscriber, got ${JSON.stringify(removals)}`);
-    assert.deepStrictEqual(sent, [], `A brand that opted out sends no re-engagement campaign, got ${JSON.stringify(sent)}`);
-    assert.deepStrictEqual(await logged(), [], 'Nothing ran, so nothing is logged');
-    assert.ok(written('log').some((line) => line.includes('Marketing prune: disabled')), `The skip is logged, got ${JSON.stringify(written('log'))}`);
-  });
+      assert.deepStrictEqual(run, { deleted: [], removals: [], sent: [] });
+      assert.deepStrictEqual(await logged(), [], 'nothing ran, so nothing is stored');
+      assert.ok(logs.includes('Marketing prune: disabled (marketing.prune.enabled is not true)'), logs.join(' | '));
+    });
+  }
 
   test('entry: prune.enabled = true runs every lane', async () => {
     const { admin, logged } = await ownRun();

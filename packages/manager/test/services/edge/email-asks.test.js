@@ -17,7 +17,7 @@ const ensureEmailRouting = require('../../../src/services/edge/ensure/email-rout
 const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const {
-  DOMAIN, ZONE, brandConfig, fakeApi, handlerContext, runService, convergedResponses,
+  DOMAIN, ZONE, brandConfig, fakeApi, mailRouting, handlerContext, runService, convergedResponses,
 } = require('../../lib/edge-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
@@ -91,11 +91,11 @@ function promptSequence(t) {
   };
 }
 
-/** The reads (and the one rule write) a fresh Email Routing setup makes. */
+/** The reads (and the writes) a fresh Email Routing setup makes, on a zone that never had it. */
 function routingApi() {
   return fakeApi({
     responses: {
-      'GET /zones/zone-1/email/routing': { enabled: true },
+      ...mailRouting(),
       'GET /zones/zone-1/email/routing/rules': [],
       'POST /zones/zone-1/email/routing/rules': {},
       'GET /zones/zone-1/email/routing/rules/catch_all': { enabled: false },
@@ -175,11 +175,11 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: picking a different provider deletes the old MX on that walk, and the next walk creates the picked one\'s', { timeout: 20000 }, async (t) => {
+  test('edge setup: picking a different provider makes its MX records on that walk, and deletes the old one', { timeout: 20000 }, async (t) => {
     const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
     const config = brandConfig();
     const api = walkApi(config, [PRIVATEEMAIL_MX]);
-    let terminal = promptSequence(t);
+    const terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, brandRoot);
@@ -187,24 +187,11 @@ describe('edge-email-asks', () => {
       await terminal.answerNext('squa\r'); // squarespace, not the privateemail MX at the apex
       await run;
 
+      assert.deepStrictEqual(createdMx(api), ['mxa.mailgun.org', 'mxb.mailgun.org']);
       assert.deepStrictEqual(deletedRecordIds(api), ['mx-private']);
-      assert.deepStrictEqual(createdMx(api), [], 'the old MX blocks creation until its delete has cleared it');
     } finally {
       terminal.close();
     }
-
-    // The next walk loads the landed pick, over a zone the delete cleared
-    const again = brandConfig();
-    again.domain.email.providers = { squarespace: {} };
-    const nextApi = walkApi(again, []);
-    terminal = promptSequence(t);
-    try {
-      await terminal.noPromptDuring(runService(again, nextApi, {}, brandRoot));
-    } finally {
-      terminal.close();
-    }
-
-    assert.deepStrictEqual(createdMx(nextApi), ['mxa.mailgun.org', 'mxb.mailgun.org']);
   });
 
   test('edge setup: with no MX at the apex, the picked provider\'s MX records land on that walk', async (t) => {
@@ -385,9 +372,11 @@ describe('edge-email-asks', () => {
       },
     });
 
-    const result = await ensureDns(handlerContext(config, api));
+    const context = handlerContext(config, api);
+    const result = await ensureDns(context);
 
-    assert.strictEqual(result.status, 'success');
+    assert.notStrictEqual(result?.status, 'warned');
+    assert.deepStrictEqual(context.changes.filter((change) => change.status !== 'made'), []);
     assert.deepStrictEqual(api.calls.filter((c) => c.method === 'POST' && c.body.type === 'MX'), []);
   });
 });

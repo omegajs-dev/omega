@@ -9,8 +9,8 @@
  * Drift is written key by key, so per-key comments survive.
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 // The canonical cloud.config keys frameworks read from omega.json5
 const SDK_KEYS = ['apiKey', 'authDomain', 'databaseURL', 'projectId', 'storageBucket', 'messagingSenderId', 'appId', 'measurementId'];
@@ -23,13 +23,13 @@ module.exports = async function ensureSdkConfig(context) {
   let appId = apps[0]?.appId;
 
   if (!appId) {
-    if (options.dryRun) {
-      return dryRunPlan('create a web app and fetch its SDK config', { output: { sdkConfig: { planned: 'create-web-app' } } });
-    }
+    const made = await change(context, {
+      what: 'create a web app for its SDK config',
+      write: () => api.createWebApp(projectId, 'Web App'),
+    });
+    if (!made) return;
 
-    console.log('      Creating web app...');
-    appId = await api.createWebApp(projectId, 'Web App');
-
+    appId = made.answer;
     if (!appId) {
       console.log(`      ${chalk.yellow('⚠')} Could not get or create a web app`);
       return { status: 'warned', reason: 'could not get or create a web app', output: { sdkConfig: { error: 'no web app' } } };

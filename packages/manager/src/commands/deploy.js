@@ -1,10 +1,11 @@
 /**
  * `omega deploy` at a brand root: the publish, fanned out over the targets.
  *
- * The order is the contract: the brand inputs reach the targets, every target
- * scaffolds its workflow, ONE snapshot carries them all, the backend deploys
- * alone, then the rest together. A failing backend stops the run unless
- * --continue-on-error; a failing sibling stops nobody, and the run exits 1.
+ * The order is the contract: every chosen target's config passes the check, the
+ * brand inputs reach the targets, every target scaffolds its workflow, ONE
+ * snapshot carries them all, the backend deploys alone, then the rest together.
+ * A failing backend stops the run unless --continue-on-error; a failing sibling
+ * stops nobody, and the run exits 1.
  *
  * The flags and each target's lane: docs/shared/deploys.md § The brand-root
  * fan-out.
@@ -15,6 +16,7 @@ const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveDeployLane, dispatchRepo, resolveToken, deliverLane } = require('@omega.js/devkit/deploy');
 const { shortSha } = require('@omega.js/devkit/github-api');
 const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
+const { loadConfig, assertValidConfig } = require('@omega.js/config');
 
 const { runManage } = require('../manage.js');
 const { resolveBrandRoot, discoverTargets, loadBrand } = require('../lib/brand.js');
@@ -22,6 +24,34 @@ const { resolveTargetRun, resolveTargetScaffold } = require('../lib/framework-bi
 const { runCommand } = require('../lib/run-command.js');
 const { targetEnv } = require('../lib/target-env.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('../lib/target-selection.js');
+
+/**
+ * The first chosen target whose production config does not load, or is refused by the
+ * check its own deploy starts with. Left out: a custom target, which has no config of
+ * omega's, and a backend on a shared cloud project, whose deploy steps aside.
+ *
+ * @param {object[]} selected - The chosen discoverTargets entries, in run order.
+ * @param {object} options - Options.
+ * @param {object} options.env - The run's environment.
+ * @returns {{ name: string, message: string }|null} The target and why, or null when every config passes.
+ */
+function refusedTarget(selected, { env }) {
+  for (const entry of selected) {
+    if (entry.custom) continue;
+
+    try {
+      // Only a read, so no line in the machine registry either
+      const { config, errors } = loadConfig(entry.path, entry.target, { environment: 'production', record: false, env });
+      if (entry.target === 'backend' && config.cloud?.shared === true) continue;
+
+      assertValidConfig(errors);
+    } catch (error) {
+      return { name: entry.name, message: error.message };
+    }
+  }
+
+  return null;
+}
 
 /**
  * The run's ONE delivery: devkit's `deliverLane`, once for the whole fan-out.
@@ -91,6 +121,16 @@ module.exports = async (options = {}) => {
   const dryRun = !!options.dryRun;
 
   console.log(chalk.bold(`\nOMEGA brand deploy: ${path.basename(brandRoot)} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
+
+  // ─── Every chosen target's config, before anything is written ──────────────
+  // The backend deploys first and alone, so it would be live before the website
+  // or an app refused its own config.
+  const refused = refusedTarget(selected, { env });
+  if (refused) {
+    console.error(chalk.red(`\n✗ ${refused.name}: ${refused.message}`));
+    console.error(chalk.red('Nothing was pushed and nothing deployed.'));
+    return 1;
+  }
 
   // ─── Delivery lane, once, before the fan-out ───────────────────────────────
   // A publish must not ship stale brand inputs. The lane is asked for BY NAME,

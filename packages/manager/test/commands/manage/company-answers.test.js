@@ -84,7 +84,7 @@ const freePlan = () => fakeFirebase({
   linkBillingAccount: {},
 });
 
-const billing = (run, firebaseApi) => ensureBilling({ ...run, firebaseApi, projectId: `${run.brandId}-prod` });
+const billing = (run, firebaseApi) => ensureBilling({ ...run, firebaseApi, changes: [], projectId: `${run.brandId}-prod` });
 
 /** At the billing question, pick the one account there is. */
 async function pickAccount(tty) {

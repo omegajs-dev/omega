@@ -6,37 +6,38 @@
  * three providers, product resolution self-heal (Stripe by metadata,
  * PayPal by exact name, Chargebee by deterministic ID), price/plan drift
  * reconciliation, webhook create/diff/re-enable with exact payloads, the
- * no-API manual-guidance ops (radar/disputes warned until confirmed), and
- * the dry-run zero-mutation guarantee on a fully drifted account.
+ * no-API manual-guidance ops (radar/disputes warned until confirmed), the
+ * dry-run guarantee on a fully drifted account, and what a refused change
+ * holds back.
  */
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, applyEnv, changedEnvNames, captureConsole } = require('@omega.js/devkit/test');
 const { parseEnv, stripVTControlCharacters } = require('node:util');
+const JSON5 = require('json5');
+const { errors: { StripeAPIError, StripeConnectionError, StripeInvalidRequestError, StripePermissionError, StripeRateLimitError } } = require('stripe');
 
 const { generatedEnvKeys, STRIPE_API_VERSION } = require('@omega.js/config');
-const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
-const service = require('../../src/services/payment/index.js');
+const { DEFAULTS } = require('../../src/config.js');
+const { hidingKey } = require('../../src/lib/webhook-key.js');
 const { StripeAPI } = require('../../src/services/payment/lib/stripe-api.js');
 const workspaceEnvKeys = require('../../src/services/workspace/ensure/env-keys.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../lib/changes.js');
+const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
+const {
+  BRAND_ID, DOMAIN, BRAND_NAME, BRAND_URL, BRAND_DESC, CONTACT_EMAIL, BRANDMARK, WEBHOOK_KEY,
+  STRIPE_WEBHOOK_URL, PAYPAL_WEBHOOK_URL, CHARGEBEE_WEBHOOK_URL, STRIPE_EVENTS, PAYPAL_EVENTS,
+  makeProducts, CONVERGED_IDS, brandConfig, fakeStripe, fakePaypal, fakeChargebee,
+  STRIPE_ACCOUNT, stripeConverged, paypalPlan, paypalConverged, chargebeeConverged,
+  refuse, paypalError, chargebeeError, DENIED, writebackSource, runService,
+} = require('../lib/payment-fixture.js');
 const { DOWN_ARROW, waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
 applyEnv({ STRIPE_SECRET_KEY: undefined, PAYPAL_CLIENT_SECRET: undefined, CHARGEBEE_API_KEY: undefined, COINBASE_COMMERCE_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
 
-const BRAND_ID = 'fixture-brand';
-const DOMAIN = 'fixture-brand.test';
-const BRAND_NAME = 'Fixture Brand';
-const BRAND_URL = `https://${DOMAIN}`;
-const BRAND_DESC = 'A fixture brand';
-const CONTACT_EMAIL = `support@${DOMAIN}`;
 // A brand with no domain of its own: brand.url is its GitHub Pages address
 const PAGES_URL = 'https://dreamr-design.github.io/dreamr-web';
-const BRANDMARK = `${BRAND_URL}/brandmark.png`;
-const WEBHOOK_KEY = 'fixture-webhook-key';
-const STRIPE_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?provider=stripe&key=${WEBHOOK_KEY}`;
-const PAYPAL_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?provider=paypal&key=${WEBHOOK_KEY}`;
-const CHARGEBEE_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?provider=chargebee&brand=${BRAND_ID}&key=${WEBHOOK_KEY}`;
 
 // Legacy twins on the brand's OWN host (omega-manager wrote `?processor=`) and
 // a stranger on another host: only the twins are stale
@@ -48,29 +49,7 @@ const FOREIGN_WEBHOOK_URL = 'https://api.someone-else.test/omega/payments/webhoo
 /** A webhook URL as a printed line shows it: the key's value hidden. */
 const redacted = (url) => url.replace(`key=${WEBHOOK_KEY}`, 'key=***');
 
-/** Each printed line that reports a stale webhook deleted, from the words on. */
-const deletedLines = (lines) => lines.map(stripVTControlCharacters)
-  .filter((line) => line.includes('Deleted stale webhook'))
-  .map((line) => line.slice(line.indexOf('Deleted stale webhook')));
-
-// Mirrors of the handlers' event lists (pins the desired sets)
-const STRIPE_EVENTS = [
-  'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
-  'customer.subscription.paused', 'customer.subscription.resumed', 'customer.subscription.trial_will_end',
-  'invoice.created', 'invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed',
-  'invoice.payment_action_required',
-  'checkout.session.completed', 'charge.succeeded', 'charge.failed', 'charge.refunded',
-  'payment_intent.succeeded', 'payment_intent.payment_failed',
-];
-const PAYPAL_EVENTS = [
-  'BILLING.SUBSCRIPTION.CREATED', 'BILLING.SUBSCRIPTION.ACTIVATED', 'BILLING.SUBSCRIPTION.UPDATED',
-  'BILLING.SUBSCRIPTION.CANCELLED', 'BILLING.SUBSCRIPTION.SUSPENDED', 'BILLING.SUBSCRIPTION.EXPIRED',
-  'BILLING.SUBSCRIPTION.PAYMENT.FAILED', 'BILLING.SUBSCRIPTION.RE-ACTIVATED',
-  'CHECKOUT.ORDER.COMPLETED', 'CHECKOUT.ORDER.APPROVED',
-  'PAYMENT.SALE.COMPLETED', 'PAYMENT.SALE.DENIED', 'PAYMENT.SALE.REFUNDED',
-  'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.REFUNDED',
-  'INVOICING.INVOICE.CREATED', 'INVOICING.INVOICE.PAID', 'INVOICING.INVOICE.CANCELLED',
-];
+// Chargebee's own event list: a listed webhook never shows it, so no converged account holds it
 const CHARGEBEE_EVENTS = [
   'subscription_created', 'subscription_started', 'subscription_activated', 'subscription_changed',
   'subscription_cancelled', 'subscription_paused', 'subscription_resumed', 'subscription_renewed',
@@ -78,121 +57,6 @@ const CHARGEBEE_EVENTS = [
   'payment_succeeded', 'payment_failed', 'payment_refunded',
   'invoice_generated', 'invoice_updated',
 ];
-
-// ─── Fixtures ────────────────────────────────────────────────────────────────
-
-/**
- * Product set: a free tier (no prices — never reconciled), a subscription
- * with a trial, a one-time product, and an archived leftover (never
- * reconciled). Per-provider IDs are injected per test via `ids`.
- */
-function makeProducts({ ids = {} } = {}) {
-  return [
-    { id: 'free', name: 'Free', type: 'subscription' },
-    {
-      id: 'plus',
-      name: 'Plus',
-      type: 'subscription',
-      trial: { days: 14 },
-      prices: { monthly: 10, annually: 100 },
-      ...(ids.plus || {}),
-    },
-    {
-      id: 'credits',
-      name: 'Credits',
-      type: 'one-time',
-      prices: { once: 5 },
-      ...(ids.credits || {}),
-    },
-    { id: 'old', name: 'Old', type: 'subscription', archived: true, prices: { monthly: 3 } },
-  ];
-}
-
-function brandConfig({ url = BRAND_URL, products = makeProducts(), payment = {}, brandmark = BRANDMARK, firebase = {} } = {}) {
-  const paymentDefaults = structuredClone(DEFAULTS.payment);
-  return {
-    brand: {
-      id: BRAND_ID,
-      name: BRAND_NAME,
-      url,
-      description: BRAND_DESC,
-      contact: { email: CONTACT_EMAIL },
-      images: brandmark ? { brandmark } : {},
-    },
-    cloud: { shared: false, ...firebase },
-    payment: {
-      ...paymentDefaults,
-      ...payment,
-      providers: { ...paymentDefaults.providers, ...(payment.providers || {}) },
-      products,
-    },
-    targets: { web: { type: 'web' }, backend: { type: 'backend' } },
-  };
-}
-
-/** Method-level recording fake — a call with no configured response throws LOUDLY. */
-function makeFake(name, readMethods, mutatingMethods, responses, { syncMethods = [], props = {} } = {}) {
-  const api = { calls: [], ...props };
-
-  for (const method of [...readMethods, ...mutatingMethods]) {
-    const respond = (...args) => {
-      api.calls.push({ method, args });
-      if (!(method in responses)) {
-        throw new Error(`${name}: unexpected call ${method}(${JSON.stringify(args)})`);
-      }
-      const responder = responses[method];
-      const result = typeof responder === 'function' ? responder(...args) : structuredClone(responder);
-      return result;
-    };
-    // getAccountInfo is synchronous on the real PayPalAPI
-    api[method] = syncMethods.includes(method) ? respond : async (...args) => respond(...args);
-  }
-
-  api.mutations = () => api.calls.filter((c) => mutatingMethods.includes(c.method));
-  api.callsTo = (method) => api.calls.filter((c) => c.method === method);
-  return api;
-}
-
-const STRIPE_READS = ['getAccount', 'getProduct', 'listAllProducts', 'listPricesForProduct', 'listWebhookEndpoints'];
-const STRIPE_MUTATIONS = ['updateAccount', 'createProduct', 'updateProduct', 'createRecurringPrice', 'createOneTimePrice', 'archivePrice', 'createWebhookEndpoint', 'updateWebhookEndpoint', 'deleteWebhookEndpoint'];
-const fakeStripe = (responses = {}) => makeFake('fakeStripe', STRIPE_READS, STRIPE_MUTATIONS, responses);
-
-const PAYPAL_READS = ['getAccessToken', 'getAccountInfo', 'listProducts', 'getProduct', 'listPlansForProduct', 'listWebhooks'];
-const PAYPAL_MUTATIONS = ['createProduct', 'updateProduct', 'createPlan', 'deactivatePlan', 'createWebhook', 'updateWebhook', 'deleteWebhook'];
-const fakePaypal = (responses = {}) => makeFake('fakePaypal', PAYPAL_READS, PAYPAL_MUTATIONS, responses, { syncMethods: ['getAccountInfo'] });
-
-const CHARGEBEE_READS = ['makeRequest', 'getItemFamily', 'getItem', 'listItemPricesForItem', 'getPlan', 'listWebhooks'];
-const CHARGEBEE_MUTATIONS = ['createItemFamily', 'updateItemFamily', 'createItem', 'updateItem', 'createItemPrice', 'updateItemPrice', 'createWebhook', 'updateWebhook', 'deleteWebhook'];
-const fakeChargebee = (responses = {}) => makeFake('fakeChargebee', CHARGEBEE_READS, CHARGEBEE_MUTATIONS, responses, { props: { site: 'fixture-site' } });
-
-// ─── Converged responders ────────────────────────────────────────────────────
-
-const STRIPE_ACCOUNT = {
-  id: 'acct_1',
-  business_profile: { name: BRAND_NAME, url: BRAND_URL, support_email: CONTACT_EMAIL, support_url: BRAND_URL },
-};
-
-function stripeConverged() {
-  return {
-    getAccount: STRIPE_ACCOUNT,
-    getProduct: (id) => ({
-      id,
-      active: true,
-      name: id === 'prod_plus' ? `${BRAND_NAME} - Plus` : `${BRAND_NAME} - Credits`,
-      description: BRAND_DESC,
-      url: BRAND_URL,
-      images: [BRANDMARK],
-      metadata: { brandId: BRAND_ID, productId: id === 'prod_plus' ? 'plus' : 'credits' },
-    }),
-    listPricesForProduct: (id) => (id === 'prod_plus'
-      ? [
-        { id: 'price_m', active: true, recurring: { interval: 'month' }, unit_amount: 1000 },
-        { id: 'price_y', active: true, recurring: { interval: 'year' }, unit_amount: 10000 },
-      ]
-      : [{ id: 'price_o', active: true, unit_amount: 500 }]),
-    listWebhookEndpoints: { data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }] },
-  };
-}
 
 /**
  * A converged Stripe account whose webhook endpoints change as a run creates and deletes
@@ -216,119 +80,150 @@ function stripeWithEndpoints(endpoints) {
   return fakeStripe(responses);
 }
 
-function paypalPlan(id, intervalUnit, value, trialDays) {
-  const cycles = [];
-  if (trialDays > 0) {
-    cycles.push({ tenure_type: 'TRIAL', total_cycles: trialDays });
-  }
-  cycles.push({
-    tenure_type: 'REGULAR',
-    frequency: { interval_unit: intervalUnit },
-    pricing_scheme: { fixed_price: { value } },
-  });
-  return { id, name: `plan ${id}`, status: 'ACTIVE', billing_cycles: cycles };
-}
+// ─── What a provider refuses ─────────────────────────────────────────────────
 
-function paypalConverged() {
-  return {
-    getAccessToken: 'token',
-    getAccountInfo: { appId: 'APP-1', environment: 'live', clientId: 'client-id-fixture' },
-    getProduct: (id) => ({
-      id,
-      name: id === 'PROD-PLUS' ? `${BRAND_NAME} - Plus` : `${BRAND_NAME} - Credits`,
-      description: BRAND_DESC,
-      image_url: BRANDMARK,
-      home_url: BRAND_URL,
-    }),
-    // Plus configures trial days, so each interval carries TWIN plans: the
-    // trial twin and the skip-trial twin
-    listPlansForProduct: (id) => (id === 'PROD-PLUS'
-      ? [
-        paypalPlan('P-M', 'MONTH', '10.00', 14),
-        paypalPlan('P-M-NT', 'MONTH', '10.00', 0),
-        paypalPlan('P-Y', 'YEAR', '100.00', 14),
-        paypalPlan('P-Y-NT', 'YEAR', '100.00', 0),
-      ]
-      : []),
-    listWebhooks: { webhooks: [{ id: 'WH-1', url: PAYPAL_WEBHOOK_URL, event_types: PAYPAL_EVENTS.map((name) => ({ name })) }] },
-  };
-}
+const missingItem = refuse(chargebeeError(404, 'GET /items', { message: 'item not found', api_error_code: 'resource_not_found' }));
 
-function chargebeeConverged() {
-  return {
-    makeRequest: { list: [] }, // account probe
-    getItemFamily: { id: BRAND_ID, name: BRAND_NAME },
-    getItem: (id) => ({
-      id,
-      name: id === `${BRAND_ID}-plus` ? `${BRAND_NAME} - Plus` : `${BRAND_NAME} - Credits`,
-      external_name: id === `${BRAND_ID}-plus` ? 'Plus' : 'Credits',
-      description: BRAND_DESC,
-      redirect_url: BRAND_URL,
-      metadata: { brandId: BRAND_ID, productId: id === `${BRAND_ID}-plus` ? 'plus' : 'credits' },
-    }),
-    listItemPricesForItem: (id) => (id === `${BRAND_ID}-plus`
-      ? [
-        { id: `${BRAND_ID}-plus-monthly`, price: 1000, status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Monthly)` },
-        { id: `${BRAND_ID}-plus-annually`, price: 10000, status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Annually)` },
-      ]
-      : []),
-    listWebhooks: [{ id: 'cbwh_1', url: CHARGEBEE_WEBHOOK_URL, disabled: false }],
-  };
-}
-
-// Config where every provider already knows its product IDs
-const CONVERGED_IDS = {
-  plus: { stripe: { productId: 'prod_plus' }, paypal: { productId: 'PROD-PLUS' } },
-  credits: { stripe: { productId: 'prod_credits' }, paypal: { productId: 'PROD-CREDITS' } },
+/** Each step that writes for a provider, with what of the converged account drifted and the write that is refused. */
+const REFUSED_STEPS = {
+  'paypal-webhook': {
+    paypal: { listWebhooks: { webhooks: [{ id: 'WH-1', url: PAYPAL_WEBHOOK_URL, event_types: [{ name: 'BILLING.SUBSCRIPTION.CREATED' }] }] }, updateWebhook: DENIED.paypal },
+  },
+  'paypal-products': {
+    paypal: { getProduct: (id) => ({ ...paypalConverged().getProduct(id), description: 'An old one', home_url: 'https://old.test' }), updateProduct: DENIED.paypal },
+  },
+  'stripe-webhook': {
+    stripe: {
+      listWebhookEndpoints: { data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'disabled', enabled_events: STRIPE_EVENTS }] },
+      updateWebhookEndpoint: DENIED.stripe,
+    },
+  },
+  'stripe-products': {
+    stripe: { getProduct: (id) => ({ ...stripeConverged().getProduct(id), url: 'https://old.test' }), updateProduct: DENIED.stripe },
+  },
+  'chargebee-webhook': {
+    chargebee: { listWebhooks: [{ id: 'cbwh_1', url: CHARGEBEE_WEBHOOK_URL, disabled: true }], updateWebhook: DENIED.chargebee },
+  },
+  'chargebee-products': {
+    chargebee: { listItemPricesForItem: (id) => chargebeeConverged().listItemPricesForItem(id).map((price) => ({ ...price, price: 900 })), updateItemPrice: DENIED.chargebee },
+  },
 };
 
-const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
+// What each of those steps reads, so a run shows which of them it reached
+const STEP_READS = { paypal: ['listWebhooks', 'getProduct'], stripe: ['listWebhookEndpoints', 'getProduct'], chargebee: ['listWebhooks', 'getItem'] };
 
-/** Writeback target mirroring the config's products — matcher paths self-locate by id. */
-function writebackSource(config) {
-  const rows = (config.payment?.products || []).map((p) => `      { id: '${p.id}' }, // ${p.name || p.id}`).join('\n');
-  return `// Payment fixture — comments must survive product-id writeback\n{\n  payment: {\n    products: [\n${rows}\n    ],\n  },\n}\n`;
-}
+/** Three products no provider has yet, one price each. */
+const THREE_PRODUCTS = ['Starter', 'Plus', 'Pro'].map((name) => ({ id: name.toLowerCase(), name, type: 'subscription', prices: { monthly: 10 } }));
 
 /**
- * The two Dashboard-only confirmations live in config now, so a
- * fixture brand that has already stamped them says so there.
- * true = both, 'radar' / 'disputes' = just that one.
+ * Each provider over those three, refusing Plus: the products it was asked a price for,
+ * those it is due one for, and the ids config holds after (Chargebee's are never stored).
  */
-function withConfirmed(config, confirmed) {
-  if (!confirmed) {
-    return config;
-  }
+const PLUS_REFUSED = {
+  stripe: {
+    api: () => fakeStripe({
+      ...stripeConverged(),
+      listAllProducts: [],
+      createProduct: ({ productId }) => {
+        if (productId === 'plus') throw new StripeInvalidRequestError({ statusCode: 400, code: 'url_invalid', param: 'images[0]', message: 'Not a valid URL' });
+        return { id: `prod_${productId}` };
+      },
+      listPricesForProduct: [],
+      createRecurringPrice: { id: 'price_new' },
+    }),
+    priced: (api) => api.callsTo('createRecurringPrice').map(({ args }) => args[0]),
+    due: ['prod_starter', 'prod_pro'],
+    saved: ['prod_starter', undefined, 'prod_pro'],
+    reason: /Not a valid URL/,
+  },
+  paypal: {
+    api: () => fakePaypal({
+      ...paypalConverged(),
+      listProducts: [],
+      createProduct: ({ name }) => {
+        if (name === `${BRAND_NAME} - Plus`) throw paypalError(400, 'POST /v1/catalogs/products', { name: 'INVALID_REQUEST', message: 'Request is not well-formed, syntactically incorrect, or violates schema.' });
+        return { id: `PROD-${name.split(' - ')[1]}` };
+      },
+      listPlansForProduct: [],
+      createPlan: { id: 'P-NEW' },
+    }),
+    priced: (api) => api.callsTo('createPlan').map(({ args }) => args[0].productId),
+    due: ['PROD-Starter', 'PROD-Pro'],
+    saved: ['PROD-Starter', undefined, 'PROD-Pro'],
+    reason: /violates schema/,
+  },
+  chargebee: {
+    api: () => fakeChargebee({
+      ...chargebeeConverged(),
+      getItem: missingItem,
+      createItem: ({ id }) => {
+        if (id === `${BRAND_ID}-plus`) throw chargebeeError(400, 'POST /items', { message: 'description : is too long', api_error_code: 'param_wrong_value' });
+        return { id };
+      },
+      listItemPricesForItem: [],
+      createItemPrice: ({ id }) => ({ id }),
+    }),
+    priced: (api) => api.callsTo('createItemPrice').map(({ args }) => args[0].itemId),
+    due: [`${BRAND_ID}-starter`, `${BRAND_ID}-pro`],
+    saved: [undefined, undefined, undefined],
+    reason: /param_wrong_value/,
+  },
+};
 
-  const stripe = {
-    ...config.payment?.providers?.stripe,
-    ...(confirmed === true || confirmed === 'radar' ? { radarConfirmed: true } : {}),
-    ...(confirmed === true || confirmed === 'disputes' ? { disputesConfirmed: true } : {}),
-  };
+/**
+ * Each provider's webhooks: the brand's address, one as its list shows it (working, or off or with
+ * an event missing), the account over a list of them, its three writes, and its refusal of an address.
+ */
+const WEBHOOKS = {
+  stripe: {
+    url: STRIPE_WEBHOOK_URL,
+    hook: (id, url, works = true) => ({ id, url, api_version: STRIPE_API_VERSION, status: works ? 'enabled' : 'disabled', enabled_events: STRIPE_EVENTS }),
+    over: (hooks, answers) => fakeStripe({ ...stripeConverged(), listWebhookEndpoints: { data: hooks }, ...answers }),
+    writes: { create: 'createWebhookEndpoint', mend: 'updateWebhookEndpoint', remove: 'deleteWebhookEndpoint' },
+    badAddress: (url) => new StripeInvalidRequestError({ statusCode: 400, code: 'url_invalid', param: 'url', message: `Invalid URL: ${url}` }),
+  },
+  paypal: {
+    url: PAYPAL_WEBHOOK_URL,
+    hook: (id, url, works = true) => ({ id, url, event_types: PAYPAL_EVENTS.slice(works ? 0 : 1).map((name) => ({ name })) }),
+    over: (hooks, answers) => fakePaypal({ ...paypalConverged(), listWebhooks: { webhooks: hooks }, ...answers }),
+    writes: { create: 'createWebhook', mend: 'updateWebhook', remove: 'deleteWebhook' },
+    badAddress: (url) => paypalError(400, 'POST /v1/notifications/webhooks', {
+      name: 'VALIDATION_ERROR', message: 'Invalid data provided', details: [{ field: 'url', value: url, issue: 'Not a valid webhook URL' }],
+    }),
+  },
+  chargebee: {
+    url: CHARGEBEE_WEBHOOK_URL,
+    hook: (id, url, works = true) => ({ id, url, disabled: !works }),
+    over: (hooks, answers) => fakeChargebee({ ...chargebeeConverged(), listWebhooks: hooks, ...answers }),
+    writes: { create: 'createWebhook', mend: 'updateWebhook', remove: 'deleteWebhook' },
+    badAddress: (url) => chargebeeError(400, 'POST /webhook_endpoints', { message: `url : ${url} is not a valid url`, api_error_code: 'param_wrong_value' }),
+  },
+};
 
-  return {
-    ...config,
-    payment: { ...config.payment, providers: { ...config.payment?.providers, stripe } },
-  };
-}
+/**
+ * One provider's run over `hooks`, its webhook writes answered but for those `refused`. `wrote` is
+ * what it was asked to write, in order: `create`, `mend`, or `remove` with the id.
+ */
+async function runWebhooks(provider, hooks, refused = {}) {
+  const { url, hook, over, writes } = WEBHOOKS[provider];
+  const kinds = Object.entries(writes);
+  const api = over(hooks, Object.fromEntries(kinds.map(([kind, method]) => [method, refused[kind] || hook('made', url)])));
 
-// Each run has an env of its own that holds the webhook key, unless `options` names one.
-function runService(rawConfig, { stripe = null, paypal = null, chargebee = null, options = {}, confirmed = false, brandRoot } = {}) {
-  const config = withConfirmed(rawConfig, confirmed);
+  const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { [provider]: api, options: { provider }, confirmed: true });
 
-  return service.run({
-    brandId: BRAND_ID,
-    brandRoot: brandRoot || makeBrandRoot(writebackSource(config)), // product ops write into config/omega.json5 here
-    brandConfig: config,
-    brand: { id: BRAND_ID, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
-    targets: [],
-    operations: OPERATIONS.payment,
-    options: { env: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }), ...options },
-    stripeApi: stripe,
-    paypalApi: paypal,
-    chargebeeApi: chargebee,
+  const wrote = api.mutations().map(({ method, args }) => {
+    const [kind] = kinds.find(([, name]) => name === method);
+    return kind === 'remove' ? `remove ${args[0]}` : kind;
   });
+  return { result, wrote };
 }
+
+/** A converged Stripe account but for its profile's name, whose correction ends in `error`. */
+const stripeRefusingProfile = (error) => fakeStripe({
+  ...stripeConverged(),
+  getAccount: { ...STRIPE_ACCOUNT, business_profile: { ...STRIPE_ACCOUNT.business_profile, name: 'Old Name' } },
+  updateAccount: refuse(error),
+});
 
 // PayPal mints no sandbox buyer through any API, so the walk reminds instead of precreating: sandbox runs close paypal-products with
 // the buyer note, live runs and unconfigured PayPal stay silent.
@@ -664,7 +559,7 @@ describe('payment', () => {
     ]);
     const written = readConfigSource(brandRoot);
     assert.ok(written.includes(`{ id: 'plus', stripe: { productId: "prod_new" } }, // Plus`));
-    assert.ok(written.includes('// Payment fixture — comments must survive product-id writeback'));
+    assert.ok(written.includes('// Payment fixture: comments must survive product-id writeback'));
   });
 
   test('stripe-products: an unconfigured id self-heals by metadata match — no create', async () => {
@@ -812,13 +707,13 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
     const lines = captureConsole(t);
-    await runService(config, { stripe, confirmed: true });
+    const result = await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('deleteWebhookEndpoint').map((c) => c.args), [['we_legacy']]);
     assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint'), []);
     assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint'), []);
 
-    assert.deepStrictEqual(deletedLines(lines), [`Deleted stale webhook (we_legacy) ${redacted(STRIPE_LEGACY_WEBHOOK_URL)}`]);
+    assert.deepStrictEqual(ended(result, 'stripe-webhook'), ['made']);
     assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
@@ -849,11 +744,11 @@ describe('payment', () => {
     ]) {
       lines.splice(0);
 
-      await runService(config, { [provider]: api, options: { provider, dryRun: true }, confirmed: true });
+      const result = await runService(config, { [provider]: api, options: { provider, dryRun: true }, confirmed: true });
 
       assert.deepStrictEqual(api.callsTo(remove), [], `${provider} deletes nothing`);
-      assert.deepStrictEqual(deletedLines(lines), [], `${provider} reports no delete as made`);
-      assert.strictEqual(lines.filter((line) => line.includes('Would delete stale webhook')).length, 1, `${provider} prints the delete it would make`);
+      assert.deepStrictEqual(ended(result, `${provider}-webhook`), ['planned'], `${provider} plans the one delete`);
+      assert.deepStrictEqual(unsaid(result, lines), [], `${provider} prints the delete it would make`);
     }
   });
 
@@ -1304,12 +1199,13 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
     const lines = captureConsole(t);
 
-    await runService(config, { paypal, options: { provider: 'paypal' } });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('deleteWebhook').map((c) => c.args), [['WH-LEGACY']]);
     assert.deepStrictEqual(paypal.callsTo('updateWebhook'), []);
     assert.deepStrictEqual(paypal.callsTo('createWebhook'), []);
-    assert.deepStrictEqual(deletedLines(lines), [`Deleted stale webhook (WH-LEGACY) ${redacted(PAYPAL_LEGACY_WEBHOOK_URL)}`]);
+    assert.deepStrictEqual(ended(result, 'paypal-webhook'), ['made']);
+    assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
   // ─── Chargebee ───────────────────────────────────────────────────────────────
@@ -1438,16 +1334,285 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
     const lines = captureConsole(t);
 
-    await runService(config, { chargebee, options: { provider: 'chargebee' } });
+    const result = await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('deleteWebhook').map((c) => c.args), [['cbwh_legacy']]);
     assert.deepStrictEqual(chargebee.callsTo('updateWebhook'), []);
     assert.deepStrictEqual(chargebee.callsTo('createWebhook'), []);
-    assert.deepStrictEqual(deletedLines(lines), [`Deleted stale webhook (cbwh_legacy) ${redacted(CHARGEBEE_LEGACY_WEBHOOK_URL)}`]);
+    assert.deepStrictEqual(ended(result, 'chargebee-webhook'), ['made']);
+    assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
+  // ─── What a provider refuses ─────────────────────────────────────────────────
+  for (const [step, drift] of Object.entries(REFUSED_STEPS)) {
+    test(`${step}: a refused write fails the step with the provider's reason, and every other step still runs`, async () => {
+      const apis = {
+        stripe: fakeStripe({ ...stripeConverged(), ...drift.stripe }),
+        paypal: fakePaypal({ ...paypalConverged(), ...drift.paypal }),
+        chargebee: fakeChargebee({ ...chargebeeConverged(), ...drift.chargebee }),
+      };
+
+      const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { ...apis, confirmed: true });
+
+      assertRefusedAlone(result, step, /permission/);
+      for (const [provider, reads] of Object.entries(STEP_READS)) {
+        for (const read of reads) assert.ok(apis[provider].callsTo(read).length > 0, `${provider} ${read}`);
+      }
+    });
+  }
+
+  for (const [provider, { api: build, priced, due, saved, reason }] of Object.entries(PLUS_REFUSED)) {
+    test(`${provider}-products: one refused product of three gets no price, and the ones before and after it are made with theirs and their ids kept`, async () => {
+      const api = build();
+      const config = brandConfig({ products: THREE_PRODUCTS });
+      const brandRoot = makeBrandRoot(writebackSource(config));
+
+      const result = await runService(config, { [provider]: api, options: { provider }, confirmed: true, brandRoot });
+
+      assert.deepStrictEqual(priced(api), due);
+      assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).payment.products.map((product) => product[provider]?.productId), saved);
+      assertRefusedAlone(result, `${provider}-products`, reason);
+    });
+  }
+
+  test('stripe-products: an old price that cannot go off sale gets no new one beside it, and the other interval and product are done', async () => {
+    const stripe = fakeStripe({
+      ...stripeConverged(),
+      listPricesForProduct: (id) => (id === 'prod_plus' ? [{ id: 'price_m_old', active: true, recurring: { interval: 'month' }, unit_amount: 900 }] : []),
+      archivePrice: refuse(new StripeInvalidRequestError({ statusCode: 400, message: 'This price cannot be archived because it is the default price of its product.' })),
+      createRecurringPrice: { id: 'price_y_new' },
+      createOneTimePrice: { id: 'price_o_new' },
+    });
+
+    const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
+
+    assert.deepStrictEqual(stripe.callsTo('archivePrice').map((c) => c.args), [['price_m_old']]);
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 100, 'annually']]);
+    assert.deepStrictEqual(stripe.callsTo('createOneTimePrice').map((c) => c.args[0]), ['prod_credits']);
+    assertRefusedAlone(result, 'stripe-products', /default price of its product/);
+    assert.deepStrictEqual(ended(result, 'stripe-products').filter((status) => status === 'failed'), ['failed'], 'the two calls are one change');
+  });
+
+  test('paypal-products: an old plan that cannot be turned off gets no new one beside it, and the other interval is done', async () => {
+    const products = [{ id: 'plus', name: 'Plus', type: 'subscription', prices: { monthly: 10, annually: 100 }, paypal: { productId: 'PROD-PLUS' } }];
+    const paypal = fakePaypal({
+      ...paypalConverged(),
+      listPlansForProduct: [paypalPlan('P-M-OLD', 'MONTH', '9.00', 0)],
+      deactivatePlan: refuse(paypalError(422, 'POST /v1/billing/plans/P-M-OLD/deactivate', {
+        name: 'UNPROCESSABLE_ENTITY', details: [{ issue: 'PLAN_STATUS_INVALID', description: 'Invalid plan status for deactivate action; plan status should be active.' }],
+      })),
+      createPlan: { id: 'P-Y-NEW' },
+    });
+
+    const result = await runService(brandConfig({ products }), { paypal, options: { provider: 'paypal' } });
+
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args[0].interval), ['annually']);
+    assertRefusedAlone(result, 'paypal-products', /PLAN_STATUS_INVALID/);
+  });
+
+  test('paypal-products: a new plan refused for one product leaves the plans of another one\'s old product on', async () => {
+    const products = [
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 }, paypal: { productId: 'PROD-PLUS', legacyProductIds: ['PROD-OLD'] } },
+      { id: 'team', name: 'Team', type: 'subscription', prices: { monthly: 20 }, paypal: { productId: 'PROD-TEAM' } },
+    ];
+    const converged = paypalConverged();
+    const paypal = fakePaypal({
+      ...converged,
+      getProduct: (id) => ({ ...converged.getProduct(id), ...(id === 'PROD-TEAM' ? { name: `${BRAND_NAME} - Team` } : {}) }),
+      listPlansForProduct: (id) => (id === 'PROD-OLD' ? [paypalPlan('P-LEGACY', 'MONTH', '5.00', 0)] : converged.listPlansForProduct(id)),
+      createPlan: DENIED.paypal,
+      deactivatePlan: null,
+    });
+
+    const result = await runService(brandConfig({ products }), { paypal, options: { provider: 'paypal' } });
+
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args[0].productId), ['PROD-TEAM']);
+    assert.deepStrictEqual(paypal.callsTo('deactivatePlan'), []);
+    assertRefusedAlone(result, 'paypal-products', /permission/);
+  });
+
+  test('chargebee-products: with its family refused, no item and no price is asked for', async () => {
+    const chargebee = fakeChargebee({
+      ...chargebeeConverged(),
+      getItemFamily: refuse(chargebeeError(404, 'GET /item_families', { message: 'item_family not found', api_error_code: 'resource_not_found' })),
+      createItemFamily: DENIED.chargebee,
+      getItem: missingItem,
+      createItem: ({ id }) => ({ id }),
+      listItemPricesForItem: [],
+      createItemPrice: ({ id }) => ({ id }),
+    });
+
+    const result = await runService(brandConfig(), { chargebee, options: { provider: 'chargebee' } });
+
+    assert.deepStrictEqual(chargebee.mutations().map(({ method }) => method), ['createItemFamily']);
+    assertRefusedAlone(result, 'chargebee-products', /permission/);
+  });
+
+  test('stripe-webhook: a new endpoint Stripe refuses leaves the one in the old API version in place', async () => {
+    const stripe = fakeStripe({
+      ...stripeConverged(),
+      listWebhookEndpoints: { data: [{ id: 'we_old', url: STRIPE_WEBHOOK_URL, api_version: null, status: 'enabled', enabled_events: STRIPE_EVENTS }] },
+      createWebhookEndpoint: refuse(new StripeInvalidRequestError({ statusCode: 400, message: 'You have reached the maximum of 16 webhook endpoints.' })),
+      deleteWebhookEndpoint: { id: 'we_old', deleted: true },
+    });
+
+    const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
+
+    assert.strictEqual(stripe.callsTo('createWebhookEndpoint').length, 1);
+    assert.deepStrictEqual(stripe.callsTo('deleteWebhookEndpoint'), []);
+    assertRefusedAlone(result, 'stripe-webhook', /maximum of 16 webhook endpoints/);
+  });
+
+  for (const [provider, { url, hook, badAddress }] of Object.entries(WEBHOOKS)) {
+    const step = `${provider}-webhook`;
+    const old = hook('old', url.replace(WEBHOOK_KEY, 'an-older-key'));
+
+    test(`${step}: a refusal that repeats the webhook's address is told without its key`, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+      const { result } = await runWebhooks(provider, [], { create: refuse(badAddress(url)) });
+
+      assert.deepStrictEqual(operationsOf(result.failed), [step]);
+      assert.ok(result.failed[0].reason.includes(redacted(url)), result.failed[0].reason);
+      // The summary and the run file hold the result, and nothing beside it
+      const told = [...lines, JSON.stringify(result)].join('\n');
+      assert.ok(!told.includes(WEBHOOK_KEY), told);
+    });
+
+    test(`${step}: the one with an old key stays when the new one is refused`, async () => {
+      const { result, wrote } = await runWebhooks(provider, [old], { create: DENIED[provider] });
+
+      assert.deepStrictEqual(wrote, ['create']);
+      assertRefusedAlone(result, step, /permission/);
+    });
+
+    test(`${step}: the one with an old key goes after the new one is made, and neither key is told`, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+      const { result, wrote } = await runWebhooks(provider, [old]);
+
+      assert.deepStrictEqual(wrote, ['create', 'remove old']);
+      assert.strictEqual(result.status, 'success');
+      const told = [...lines, JSON.stringify(result)].join('\n');
+      assert.deepStrictEqual([WEBHOOK_KEY, 'an-older-key'].filter((key) => told.includes(key)), []);
+    });
+
+    test(`${step}: a second one at the very same address goes, and one stays`, async () => {
+      const { result, wrote } = await runWebhooks(provider, [hook('one', url), hook('two', url)]);
+
+      assert.strictEqual(wrote.length, 1, wrote.join(', '));
+      assert.match(wrote[0], /^remove (one|two)$/);
+      assert.strictEqual(result.status, 'success');
+    });
+
+    test(`${step}: a second one at the very same address stays while the kept one cannot be made to work`, async () => {
+      const { result, wrote } = await runWebhooks(provider, [hook('one', url, false), hook('two', url, false)], { mend: DENIED[provider] });
+
+      assert.deepStrictEqual(wrote, ['mend']);
+      assertRefusedAlone(result, step, /permission/);
+    });
+  }
+
+  test('hidingKey: the key of an address is hidden in whatever way a provider writes it back, and the rest of its words stay', async () => {
+    // A key typed by hand can hold what a provider escapes; omega puts it in the address as it is
+    const key = 'abc+def/ghi=';
+    const url = `https://api.${DOMAIN}/omega/payments/webhook?provider=stripe&key=${key}`;
+
+    for (const written of [url, encodeURIComponent(url), JSON.stringify({ url }).replaceAll('/', '\\/'), key, encodeURIComponent(key)]) {
+      await assert.rejects(hidingKey(url, async () => { throw new Error(`The value is not allowed: ${written}`); }), ({ message }) => {
+        assert.match(message, /^The value is not allowed: /);
+        assert.doesNotMatch(message, /abc|def|ghi/, written);
+        return true;
+      });
+    }
+    assert.deepStrictEqual(await hidingKey(url, async () => ({ id: 'we_1' })), { id: 'we_1' });
+  });
+
+  for (const provider of ['stripe', 'paypal']) {
+    test(`${provider}-products: a product with no row in the brand's own file is named before anything is made, since its id could not be saved`, async () => {
+      const api = PLUS_REFUSED[provider].api();
+      const own = THREE_PRODUCTS.filter(({ id }) => id !== 'plus');
+      const brandRoot = makeBrandRoot(writebackSource(brandConfig({ products: own })));
+
+      const result = await runService(brandConfig({ products: THREE_PRODUCTS }), { [provider]: api, options: { provider }, confirmed: true, brandRoot });
+
+      assert.deepStrictEqual(api.mutations(), []);
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(operationsOf(result.failed), [`${provider}-products`]);
+      assert.match(result.failed[0].reason, /\bplus\b/);
+    });
+  }
+
+  test('payment: a product whose ids are in the config already needs no row in the brand\'s own file', async () => {
+    const [stripe, paypal] = [fakeStripe(stripeConverged()), fakePaypal(paypalConverged())];
+    const brandRoot = makeBrandRoot(`{ brand: { id: '${BRAND_ID}' } }\n`);
+
+    const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, paypal, confirmed: true, brandRoot });
+
+    assert.strictEqual(result.status, 'success');
+  });
+
+  test('stripe-products: with the old price off sale and the new one refused, a line says the product may not be on sale until a run makes it', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const stripe = fakeStripe({
+      ...stripeConverged(),
+      listPricesForProduct: (id) => stripeConverged().listPricesForProduct(id).map((price) => (price.id === 'price_m' ? { ...price, unit_amount: 900 } : price)),
+      archivePrice: { id: 'price_m', active: false },
+      createRecurringPrice: DENIED.stripe,
+    });
+
+    const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
+
+    assert.deepStrictEqual(stripe.mutations().map(({ method }) => method), ['archivePrice', 'createRecurringPrice']);
+    assertRefusedAlone(result, 'stripe-products', /permission/);
+    assert.match(stripVTControlCharacters(lines.join('\n')), /may not be on sale until/);
+  });
+
+  test('paypal-products: with the old plan off and the new one refused, a line says the product may not be on sale until a run makes it', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const products = [{ id: 'plus', name: 'Plus', type: 'subscription', prices: { monthly: 10 }, paypal: { productId: 'PROD-PLUS' } }];
+    const paypal = fakePaypal({
+      ...paypalConverged(), listPlansForProduct: [paypalPlan('P-M-OLD', 'MONTH', '9.00', 0)], deactivatePlan: null, createPlan: DENIED.paypal,
+    });
+
+    const result = await runService(brandConfig({ products }), { paypal, options: { provider: 'paypal' } });
+
+    assert.deepStrictEqual(paypal.mutations().map(({ method }) => method), ['deactivatePlan', 'createPlan']);
+    assertRefusedAlone(result, 'paypal-products', /permission/);
+    assert.match(stripVTControlCharacters(lines.join('\n')), /may not be on sale until/);
+  });
+
+  test('stripe-account: a profile Stripe will not let the key change waits for the owner, with Stripe\'s words, the Dashboard and the switch', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const stripe = stripeRefusingProfile(new StripePermissionError({ statusCode: 403, message: 'You cannot perform this action on your own account.' }));
+
+    const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
+
+    assert.strictEqual(result.status, 'warned', 'so the command ends with 0');
+    assert.deepStrictEqual(operationsOf(result.warned), ['stripe-account']);
+    assert.match(result.warned[0].reason, /You cannot perform this action on your own account/);
+    const told = stripVTControlCharacters(lines.join('\n'));
+    assert.match(told, /Dashboard/);
+    assert.match(told, /updateAccountInfo/);
+  });
+
+  for (const [what, error, reason] of [
+    ['no answer from Stripe', new StripeConnectionError({ message: 'An error occurred with our connection to Stripe. Request was retried 2 times.' }), /connection to Stripe/],
+    ['a fault at Stripe', new StripeAPIError({ statusCode: 500, message: 'An unknown error occurred.' }), /unknown error/],
+    ['too many requests', new StripeRateLimitError({ statusCode: 429, message: 'Request rate limit exceeded.' }), /rate limit/],
+  ]) {
+    test(`stripe-account: ${what} is a failure, and the later steps run`, async () => {
+      const stripe = stripeRefusingProfile(error);
+
+      const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
+
+      assertRefusedAlone(result, 'stripe-account', reason);
+      assert.ok(stripe.callsTo('getProduct').length > 0, 'the last Stripe step ran');
+    });
+  }
+
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('payment: dry-run on a fully drifted account — zero mutations on all three providers', async () => {
+  test('payment: a dry run on a fully drifted account makes zero mutations on all three providers, and each change is one "would" line and one planned entry', async (t) => {
     // Everything is missing or wrong everywhere: account drifted, no products,
     // no webhooks, no item family. A dry run may only read.
     const stripe = fakeStripe({
@@ -1474,6 +1639,7 @@ describe('payment', () => {
     // No per-provider product IDs configured — full-create territory
     const config = brandConfig();
     const brandRoot = makeBrandRoot(writebackSource(config));
+    const lines = captureConsole(t);
 
     const result = await runService(config, { stripe, paypal, chargebee, options: { dryRun: true }, brandRoot });
 
@@ -1481,6 +1647,12 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.mutations(), []);
     assert.deepStrictEqual(paypal.mutations(), []);
     assert.deepStrictEqual(chargebee.mutations(), []);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.deepStrictEqual([...new Set(operationsOf(result.changes))], [
+      'paypal-webhook', 'paypal-products', 'stripe-account', 'stripe-webhook', 'stripe-products', 'chargebee-webhook', 'chargebee-products',
+    ]);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    assert.ok(![...lines, JSON.stringify(result)].join('\n').includes(WEBHOOK_KEY), 'an address is planned without its key');
     // Dry-run lands no product ID in omega.json5 either
     assert.ok(!readConfigSource(brandRoot).includes('productId'));
   });

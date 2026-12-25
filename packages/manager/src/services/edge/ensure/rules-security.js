@@ -1,128 +1,39 @@
 /**
- * Ensure custom firewall rules match `edge.providers.cloudflare.rules.security`.
- *
- * 1. Reads the http_request_firewall_custom entrypoint ruleset (and managed for cache only).
- * 2. Diffs each configured rule by description (name): creates/updates `skip`-style rules,
- *    removes every rule config does not name (an empty list removes them all).
- * 3. PUTs the merged ruleset, or PUT to the phase entrypoint if it doesn't exist yet.
+ * Ensure custom firewall rules match `edge.providers.cloudflare.rules.security`, `skip` rules
+ * mostly, through the one logic of the rule steps (lib/ruleset-helper.js).
  */
 const { isDeepStrictEqual } = require('node:util');
-const chalk = require('chalk').default;
-const { cacheRead } = require('../lib/read-cache.js');
-const { fetchRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
-
-const PHASE = 'http_request_firewall_custom';
-const MANAGED_PHASE = 'http_request_firewall_managed';
+const { ensureRules, baseRule, baseDiffers } = require('../lib/ruleset-helper.js');
 
 module.exports = async function ensureRulesSecurity(context) {
-  const { cloudflareApi: api, brandRoot, brandConfig, options = {} } = context;
-  const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'rulesSecurity');
-  if (gated) return gated;
-
-  // === READ ===
-  const { ruleset: customRuleset } = await fetchRuleset(api, zoneId, PHASE);
-  const { ruleset: managedRuleset } = await fetchRuleset(api, zoneId, MANAGED_PHASE);
-  console.log(`      ${chalk.green('✓')} Read`);
-  cacheRead(brandRoot, 'rules-security', {
-    customRules: { count: customRuleset?.rules?.length || 0, ruleset: customRuleset },
-    managedRules: { count: managedRuleset?.rules?.length || 0, ruleset: managedRuleset },
+  return ensureRules(context, {
+    key: 'rules-security',
+    phase: 'http_request_firewall_custom',
+    label: 'security rules',
+    name: 'Security Rules',
+    description: 'Security rules managed by Omega Manager',
+    rules: context.brandConfig?.edge?.providers?.cloudflare?.rules?.security ?? [],
+    expected: (configRule, currentRule) => {
+      const phases = configRule.skipPhases || currentRule?.action_parameters?.phases;
+      const ruleset = configRule.skipRuleset || currentRule?.action_parameters?.ruleset;
+      return {
+        ...baseRule(configRule, currentRule),
+        action: configRule.action || 'skip',
+        action_parameters: {
+          products: configRule.skipProducts || currentRule?.action_parameters?.products || [],
+          ...(phases ? { phases } : {}),
+          ...(ruleset ? { ruleset } : {}),
+        },
+        logging: {
+          enabled: configRule.logging !== undefined ? configRule.logging : (currentRule?.logging?.enabled ?? false),
+        },
+      };
+    },
+    differs: (current, expected) => baseDiffers(current, expected)
+      || current.action !== expected.action
+      || !isDeepStrictEqual(current.action_parameters?.products || [], expected.action_parameters.products)
+      || !isDeepStrictEqual(current.action_parameters?.phases || [], expected.action_parameters.phases || [])
+      || current.action_parameters?.ruleset !== expected.action_parameters.ruleset
+      || (current.logging?.enabled ?? false) !== expected.logging.enabled,
   });
-
-  // === DIFF ===
-  const securityRulesConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.security ?? [];
-  const modifiedRules = customRuleset?.rules ? [...customRuleset.rules] : [];
-  let hasChanges = false;
-
-  for (const configRule of securityRulesConfig) {
-    const ruleName = configRule.name;
-    const ruleIndex = modifiedRules.findIndex((rule) => rule.description === ruleName);
-    const currentRule = ruleIndex >= 0 ? modifiedRules[ruleIndex] : null;
-
-    const actionParameters = {
-      products: configRule.skipProducts || currentRule?.action_parameters?.products || [],
-    };
-    if (configRule.skipPhases) {
-      actionParameters.phases = configRule.skipPhases;
-    } else if (currentRule?.action_parameters?.phases) {
-      actionParameters.phases = currentRule.action_parameters.phases;
-    }
-    if (configRule.skipRuleset) {
-      actionParameters.ruleset = configRule.skipRuleset;
-    } else if (currentRule?.action_parameters?.ruleset) {
-      actionParameters.ruleset = currentRule.action_parameters.ruleset;
-    }
-
-    const expectedRule = {
-      ...currentRule,
-      action: configRule.action || 'skip',
-      action_parameters: actionParameters,
-      expression: configRule.expression || currentRule?.expression,
-      description: ruleName,
-      enabled: configRule.enabled !== undefined ? configRule.enabled : (currentRule?.enabled ?? true),
-      logging: {
-        enabled: configRule.logging !== undefined ? configRule.logging : (currentRule?.logging?.enabled ?? false),
-      },
-    };
-
-    if (!currentRule) {
-      console.log(`      ${chalk.dim('·')} create ${chalk.cyan(`"${ruleName}"`)}`);
-      modifiedRules.push(expectedRule);
-      hasChanges = true;
-      continue;
-    }
-
-    const needsUpdate =
-      currentRule.action !== expectedRule.action
-      || !isDeepStrictEqual(currentRule.action_parameters?.products || [], expectedRule.action_parameters.products)
-      || !isDeepStrictEqual(currentRule.action_parameters?.phases || [], expectedRule.action_parameters.phases || [])
-      || currentRule.action_parameters?.ruleset !== expectedRule.action_parameters.ruleset
-      || currentRule.expression !== expectedRule.expression
-      || currentRule.enabled !== expectedRule.enabled
-      || (currentRule.logging?.enabled ?? false) !== expectedRule.logging.enabled;
-
-    if (needsUpdate) {
-      console.log(`      ${chalk.dim('·')} update ${chalk.cyan(`"${ruleName}"`)}`);
-      modifiedRules[ruleIndex] = expectedRule;
-      hasChanges = true;
-    }
-  }
-
-  const pruned = pruneRules(modifiedRules, securityRulesConfig.map((r) => r.name));
-  hasChanges = hasChanges || pruned.removedAny;
-
-  if (!hasChanges) {
-    console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-    return;
-  }
-
-  if (options.dryRun) {
-    return dryRunPlan('update security rules', { status: 'success', output: { security: { planned: pruned.rules.length } } });
-  }
-
-  // === WRITE ===
-  const output = { updated: false };
-  try {
-    const description = customRuleset?.description || '';
-    if (customRuleset?.id) {
-      await api.makeRequest(`/zones/${zoneId}/rulesets/${customRuleset.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ rules: pruned.rules, description }),
-      });
-      console.log(`      ${chalk.green('✓')} Security rules updated`);
-    } else {
-      await api.makeRequest(`/zones/${zoneId}/rulesets/phases/${PHASE}/entrypoint`, {
-        method: 'PUT',
-        body: JSON.stringify({ rules: pruned.rules, description }),
-      });
-      console.log(`      ${chalk.green('✓')} Security rules created`);
-    }
-    output.updated = true;
-  } catch (error) {
-    output.error = error.message;
-    console.error(`      ${chalk.red('✗')} Security rules failed${chalk.dim(`: ${error.message}`)}`);
-  }
-
-  return { output: { security: output } };
 };

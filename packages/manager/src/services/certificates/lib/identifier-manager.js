@@ -21,9 +21,11 @@ async function listBundleIdCapabilities(client, bundleIdId) {
 }
 
 /**
- * Create a bundle ID and enable the requested capabilities.
+ * Create a bundle ID.
+ *
+ * @returns {Promise<object>} Apple's record of it
  */
-async function createBundleId(client, identifier, name, platform = 'IOS', capabilities = []) {
+async function createBundleId(client, identifier, name, platform = 'IOS') {
   const data = await client.request(`${API_BASE}/bundleIds`, {
     method: 'POST',
     body: JSON.stringify({
@@ -33,62 +35,42 @@ async function createBundleId(client, identifier, name, platform = 'IOS', capabi
       },
     }),
   });
-  const bundleId = data.data;
-
-  if (capabilities.length > 0) {
-    await enableCapabilities(client, bundleId.id, capabilities);
-  }
-
-  return bundleId;
+  return data.data;
 }
 
 /**
- * Enable each capability on a bundle ID, tolerating per-capability
- * failures (some capabilities reject benignly depending on account
- * entitlements — the caller logs each result).
+ * Enable one capability on a bundle ID.
  *
  * APPLE_ID_AUTH (Sign in with Apple) requires a `settings` block marking
- * the app as the primary consent app — Apple rejects it otherwise.
+ * the app as the primary consent app: Apple rejects it otherwise.
  *
- * @returns {Array<{ capability, success, error? }>}
+ * @param {object} client - The App Store Connect client
+ * @param {string} id - Apple's own id of the bundle ID
+ * @param {string} capability - Apple's capability type
  */
-async function enableCapabilities(client, bundleIdId, capabilities) {
-  if (!capabilities?.length) {
-    return [];
+async function enableCapability(client, id, capability) {
+  const attributes = { capabilityType: capability };
+  if (capability === 'APPLE_ID_AUTH') {
+    attributes.settings = [
+      {
+        key: 'APPLE_ID_AUTH_APP_CONSENT',
+        options: [{ key: 'PRIMARY_APP_CONSENT', enabled: true }],
+      },
+    ];
   }
 
-  const results = [];
-  for (const capabilityType of capabilities) {
-    const body = {
+  return client.request(`${API_BASE}/bundleIdCapabilities`, {
+    method: 'POST',
+    body: JSON.stringify({
       data: {
         type: 'bundleIdCapabilities',
-        attributes: { capabilityType },
+        attributes,
         relationships: {
-          bundleId: { data: { type: 'bundleIds', id: bundleIdId } },
+          bundleId: { data: { type: 'bundleIds', id } },
         },
       },
-    };
-
-    if (capabilityType === 'APPLE_ID_AUTH') {
-      body.data.attributes.settings = [
-        {
-          key: 'APPLE_ID_AUTH_APP_CONSENT',
-          options: [{ key: 'PRIMARY_APP_CONSENT', enabled: true }],
-        },
-      ];
-    }
-
-    try {
-      await client.request(`${API_BASE}/bundleIdCapabilities`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-      results.push({ capability: capabilityType, success: true });
-    } catch (error) {
-      results.push({ capability: capabilityType, success: false, error: error.message });
-    }
-  }
-  return results;
+    }),
+  });
 }
 
 /**
@@ -102,6 +84,6 @@ module.exports = {
   listBundleIds,
   listBundleIdCapabilities,
   createBundleId,
-  enableCapabilities,
+  enableCapability,
   findBundleId,
 };

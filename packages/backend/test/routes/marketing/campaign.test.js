@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError, applyEnv } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const { validate } = require('../../../dist/omega/helpers/schema.js');
-const { fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { brandConfig, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
@@ -235,6 +235,30 @@ describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
       assert.strictEqual(answered.code, 200, `the route answers its send; it answered ${JSON.stringify(answered)}`);
       assert.strictEqual(api.singleSends().length, 1, 'the route\'s own send goes out');
     });
+  });
+
+  test('an immediate campaign to a service that is off is answered and stored failed, each naming the line', async () => {
+    const own = await ownFirestore();
+    const api = fakeProviderApi();
+    const config = brandConfig();
+    const results = { campaigns: { success: false, error: 'the campaigns role is off (marketing.campaigns.enabled: false)' } };
+
+    config.marketing.campaigns.enabled = false;
+
+    const answered = await withProviderApi(api, () => requestCampaign(campaignCtx({ admin: own.admin, config }).ctx.omega, {
+      name: '[TEST] Sent now to a service that is off',
+      subject: 'Sent now',
+      template: 'card',
+      data: { content: { title: 'Hi', message: 'Hello' } },
+      providers: ['campaigns'],
+      sendAt: 'now',
+    }));
+    const [campaign] = await campaignsOf(own);
+
+    assert.strictEqual(answered.code, 200, `the route answers its send; it answered ${JSON.stringify(answered)}`);
+    assert.deepStrictEqual({ status: answered.body.status, results: answered.body.providers }, { status: 'failed', results });
+    assert.deepStrictEqual({ status: campaign.status, results: campaign.results }, { status: 'failed', results });
+    assert.deepStrictEqual(api.calls, [], 'no service is asked');
   });
 
   test('an immediate push campaign on a brand with no url is stored failed and answered 400', async () => {

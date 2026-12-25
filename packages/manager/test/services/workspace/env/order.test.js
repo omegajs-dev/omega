@@ -13,10 +13,10 @@ const dotenv = require('dotenv');
 const { envKeysForTarget } = require('@omega.js/config');
 const { DEFAULT_MARKER, CUSTOM_MARKER } = require('@omega.js/devkit/merge-line-files');
 
-const { renderEnvTemplate, convergeEnv } = require('../../../src/lib/env-order.js');
-const { writeEnvValue } = require('../../../src/lib/env-secret.js');
-const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
-const { buildCompanyScaffoldPlan } = require('../../../src/lib/company-scaffold.js');
+const { renderEnvTemplate, convergeEnv } = require('../../../../src/lib/env-order.js');
+const { writeEnvValue } = require('../../../../src/lib/env-secret.js');
+const { buildScaffoldPlan } = require('../../../../src/lib/scaffold.js');
+const { buildCompanyScaffoldPlan } = require('../../../../src/lib/company-scaffold.js');
 
 /** The values the loader sees: dotenv's parse, empty values dropped. */
 function effective(content) {
@@ -69,7 +69,7 @@ const UNMARKED = [
 
 // ─── The workspace env-order op ──────────────────────────────────────────────
 
-const envOrderOp = require('../../../src/services/workspace/ensure/env-order.js');
+const envOrderOp = require('../../../../src/services/workspace/ensure/env-order.js');
 
 describe('env-order', () => {
   // ─── The template ────────────────────────────────────────────────────────────

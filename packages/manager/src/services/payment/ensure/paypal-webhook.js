@@ -1,14 +1,11 @@
 /**
- * Ensure a PayPal webhook endpoint exists for this brand's backend.
- *
- * Matches by exact URL, deletes every OTHER endpoint on the brand's API host
- * (stale twins — one endpoint per host, and endpoints on other hosts are never
- * touched), diffs event_types, PATCHes when drifted, creates when missing.
- * Skipped for shared Firebase projects (no api.{domain} backend to receive
- * events). Requires OMEGA_WEBHOOK_KEY.
+ * Ensure a PayPal webhook endpoint exists for this brand's backend, through the shared
+ * loop (ensureWebhook), its event_types corrected when they drift. PayPal has no off
+ * state for a webhook, so this step passes no `enable`. Skipped for shared Firebase
+ * projects (no api.{domain} backend to receive events). Requires OMEGA_WEBHOOK_KEY.
  */
 const chalk = require('chalk').default;
-const { resolveWebhookUrl, deleteStaleWebhooks, diffEventSets, redactWebhookUrl } = require('../lib/payment-utils.js');
+const { resolveWebhookUrl, ensureWebhook, diffEventSets } = require('../lib/payment-utils.js');
 
 // Events the backend handles for PayPal subscription/payment processing
 const ENABLED_EVENTS = [
@@ -41,71 +38,35 @@ const ENABLED_EVENTS = [
 ];
 
 module.exports = async function ensurePayPalWebhook(context) {
-  const { paypalApi: api, options } = context;
-  const { dryRun = false } = options || {};
+  const { paypalApi: api } = context;
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ PayPal not configured')}`);
-    return {};
+    return;
   }
 
-  const resolved = resolveWebhookUrl(context, 'paypal');
-  if (resolved.skip) {
-    return {};
+  const { skip, url } = resolveWebhookUrl(context, 'paypal');
+  if (skip) {
+    return;
   }
-  const desiredUrl = resolved.url;
 
   const { webhooks = [] } = await api.listWebhooks();
+  const existing = webhooks.find((wh) => wh.url === url);
 
-  // Exactly ONE endpoint on the brand's API host: the desired URL. Legacy twins
-  // there receive every event and answer 400 forever.
-  await deleteStaleWebhooks({ webhooks, desiredUrl, remove: (id) => api.deleteWebhook(id), dryRun });
+  const id = await ensureWebhook(context, {
+    url,
+    webhooks,
+    current: existing && {
+      id: existing.id,
+      drift: diffEventSets((existing.event_types || []).map((e) => e.name || e), ENABLED_EVENTS),
+    },
+    create: () => api.createWebhook(url, ENABLED_EVENTS),
+    remove: (webhookId) => api.deleteWebhook(webhookId),
+    // PayPal's webhook update is JSON Patch
+    setEvents: (webhookId) => api.updateWebhook(webhookId, [
+      { op: 'replace', path: '/event_types', value: ENABLED_EVENTS.map((name) => ({ name })) },
+    ]),
+  });
 
-  const existing = webhooks.find((wh) => wh.url === desiredUrl);
-
-  if (existing) {
-    const currentEvents = (existing.event_types || []).map((e) => e.name || e);
-    const diff = diffEventSets(currentEvents, ENABLED_EVENTS);
-
-    if (!diff) {
-      console.log(`      ${chalk.green('✓')} Webhook up to date ${chalk.dim(`(${existing.id})`)}`);
-      return { output: { paypalWebhook: { id: existing.id, updated: false } } };
-    }
-
-    if (diff.missing.length > 0) {
-      console.log(`      Adding events: ${chalk.cyan(diff.missing.join(', '))}`);
-    }
-    if (diff.extra.length > 0) {
-      console.log(`      Removing events: ${chalk.dim(diff.extra.join(', '))}`);
-    }
-
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('~')} Would update webhook events ${chalk.yellow('[DRY RUN]')}`);
-      return { output: { paypalWebhook: { id: existing.id, planned: 'update' } } };
-    }
-
-    // PayPal webhook update uses JSON Patch to replace event_types
-    await api.updateWebhook(existing.id, [
-      {
-        op: 'replace',
-        path: '/event_types',
-        value: ENABLED_EVENTS.map((name) => ({ name })),
-      },
-    ]);
-    console.log(`      ${chalk.green('✓')} Webhook events updated ${chalk.dim(`(${existing.id})`)}`);
-
-    return { output: { paypalWebhook: { id: existing.id, updated: true } } };
-  }
-
-  if (dryRun) {
-    console.log(`      ${chalk.cyan('+')} Would create webhook ${chalk.yellow('[DRY RUN]')}`);
-    console.log(`      ${chalk.dim(redactWebhookUrl(desiredUrl))}`);
-    return { output: { paypalWebhook: { planned: 'create' } } };
-  }
-
-  const webhook = await api.createWebhook(desiredUrl, ENABLED_EVENTS);
-  console.log(`      ${chalk.green('✓')} Webhook created: ${chalk.dim(webhook.id)}`);
-  console.log(`      ${chalk.dim(redactWebhookUrl(desiredUrl))}`);
-
-  return { output: { paypalWebhook: { id: webhook.id, created: true } } };
+  return { output: { paypalWebhook: { id } } };
 };

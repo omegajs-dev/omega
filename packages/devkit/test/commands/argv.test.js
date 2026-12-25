@@ -20,7 +20,7 @@ describe('argv', () => {
   test('the camel twin of a kebab flag is the key the client\'s camelCase rule answers', () => {
     // The parse keeps a stdlib copy of the rule (the dispatcher loads no client
     // module), so this pin fails the moment the two copies disagree.
-    for (const name of ['min-age', 'signed-dir', 'min-best-practices', 'foo-2x', 'fill']) {
+    for (const name of ['max-lcp', 'signed-dir', 'min-best-practices', 'foo-2x', 'fill']) {
       assert.strictEqual(parseArgv([`--${name}=1`], {})[camelCase(name)], '1', name);
     }
   });
@@ -163,9 +163,9 @@ describe('argv', () => {
   });
 
   test('a numeric value stays a STRING (the builtin never coerces; every consumer Number()s it)', () => {
-    const argv = parseArgv(['--min-age', '0'], {});
-    assert.strictEqual(argv['min-age'], '0');
-    assert.strictEqual(argv.minAge, '0');
+    const argv = parseArgv(['--max-lcp', '0'], {});
+    assert.strictEqual(argv['max-lcp'], '0');
+    assert.strictEqual(argv.maxLcp, '0');
   });
 
   test('the value rule is per OCCURRENCE, so one line carries both shapes', () => {

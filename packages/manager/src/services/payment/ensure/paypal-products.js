@@ -3,9 +3,9 @@
  * products.
  *
  * A product resolves by its config productId, else by exact name in the catalog,
- * else it is created, and its id is written back into omega.json5. A legacy
- * product (product.paypal.legacyProductIds) gets its active plans deactivated, so
- * no new subscription lands on it.
+ * else it is created, and its id is written back into omega.json5. The active plans
+ * of a legacy product (product.paypal.legacyProductIds) are turned off last, so no
+ * new subscription lands on it.
  *
  * In sandbox mode the ensured products are the payments-QA fixtures, so the
  * step closes with the sandbox-buyer reminder (see below).
@@ -13,8 +13,8 @@
 const chalk = require('chalk').default;
 const { paypalIntervalFor } = require('@omega.js/config');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
-const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
-const { writeBrandConfig } = require('../../../lib/config-write.js');
+const { change } = require('../../../lib/change.js');
+const { ensureProducts, notOnSale, paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
 
 // PayPal Developer Dashboard → Sandbox → Accounts (the only surface that mints
 // a sandbox buyer) and the drive runbook that documents the hoops
@@ -34,86 +34,83 @@ function buildProductDetails(brandConfig, product) {
 }
 
 /**
- * Diff a PayPal catalog product against desired and return JSON Patch ops.
- * Images are only managed when brand.images.brandmark is configured.
+ * Diff a PayPal catalog product against desired and return the fields to
+ * replace, by PayPal's own names. Images are only managed when
+ * brand.images.brandmark is configured.
  */
 function getProductUpdates(paypalProduct, desired) {
-  const patches = [];
+  const updates = {};
 
   if (paypalProduct.name !== desired.name) {
-    patches.push({ op: 'replace', path: '/name', value: desired.name });
+    updates.name = desired.name;
   }
   if ((paypalProduct.description || '') !== desired.description) {
-    patches.push({ op: 'replace', path: '/description', value: desired.description });
+    updates.description = desired.description;
   }
   if (desired.imageUrl && paypalProduct.image_url !== desired.imageUrl) {
-    patches.push({ op: 'replace', path: '/image_url', value: desired.imageUrl });
+    updates.image_url = desired.imageUrl;
   }
   if (paypalProduct.home_url !== desired.homeUrl) {
-    patches.push({ op: 'replace', path: '/home_url', value: desired.homeUrl });
+    updates.home_url = desired.homeUrl;
   }
 
-  return patches.length > 0 ? patches : null;
+  return Object.keys(updates).length > 0 ? updates : null;
 }
 
 /**
- * Check if a plan's billing cycles match the expected config.
- * Matches on: interval unit, amount, and trial days.
+ * The cycle a plan bills on, past any trial
+ */
+function regularCycle(plan) {
+  return plan.billing_cycles?.find((c) => c.tenure_type === 'REGULAR');
+}
+
+/**
+ * Check if a plan bills the expected amount with the expected trial.
  *
  * `expectedTrialDays` carries the twin dimension: a positive value matches the
  * trial twin (a TRIAL cycle of exactly that many days ahead of the REGULAR
  * one), 0 matches the skip-trial twin (a REGULAR cycle and nothing else), so
  * neither twin ever matches the other's row.
  */
-function isPlanMatch(plan, intervalUnit, expectedAmount, expectedTrialDays) {
-  if (plan.status !== 'ACTIVE') {
-    return false;
-  }
-
-  const regularCycle = plan.billing_cycles?.find((c) => c.tenure_type === 'REGULAR');
-  if (!regularCycle) {
-    return false;
-  }
-
-  if (regularCycle.frequency?.interval_unit !== intervalUnit) {
-    return false;
-  }
-
-  const planAmount = parseFloat(regularCycle.pricing_scheme?.fixed_price?.value || '0');
+function isPlanMatch(plan, expectedAmount, expectedTrialDays) {
+  const planAmount = parseFloat(regularCycle(plan).pricing_scheme?.fixed_price?.value || '0');
   if (planAmount !== expectedAmount) {
     return false;
   }
 
-  const trialCycle = plan.billing_cycles?.find((c) => c.tenure_type === 'TRIAL');
-  if (expectedTrialDays > 0) {
-    if (!trialCycle || trialCycle.total_cycles !== expectedTrialDays) {
-      return false;
-    }
-  } else if (trialCycle) {
-    return false;
-  }
-
-  return true;
+  const trialCycle = plan.billing_cycles.find((c) => c.tenure_type === 'TRIAL');
+  return expectedTrialDays > 0
+    ? trialCycle?.total_cycles === expectedTrialDays
+    : !trialCycle;
 }
 
 /**
  * Ensure billing plans on a PayPal product match config: missing ones created,
- * duplicates and stale ones deactivated.
+ * duplicates and stale ones turned off. A stale plan goes first and the ones that take
+ * its place after it, inside one change: refused, no new one is made.
  *
  * A product with trial days carries TWIN plans per paid interval, one with the
  * TRIAL cycle and one without: PayPal puts a trial on the PLAN, never on the
  * subscribe call, so a buyer not owed one needs a plan with no free cycle. The
  * backend picks the twin by the interval + amount + trial rule matched here.
  */
-async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
-  const plans = await api.listPlansForProduct(paypalProductId);
+async function ensurePlans(context, product, paypalId) {
+  const { brandConfig, paypalApi: api } = context;
+
+  if (product.type !== 'subscription') {
+    console.log(`        ${chalk.dim('⊘ One-time: no plans needed (Orders API)')}`);
+    return;
+  }
+
+  // A dry run that would make the product has no plan to read
+  const activePlans = (paypalId ? await api.listPlansForProduct(paypalId) : []).filter((plan) => plan.status === 'ACTIVE');
+  const displayName = productDisplayName(brandConfig, product);
   const trialDays = product.trial?.days || 0;
 
   // The twins to ensure, in dashboard order: with a trial cycle, then without
   const twins = trialDays > 0 ? [trialDays, 0] : [0];
 
-  // Only a twinned product has plans to tell apart — a single-plan product's
-  // names and log lines stay exactly as they were
+  // Only a twinned product has plans to tell apart
   const isSkipTrialTwin = (twinTrialDays) => trialDays > 0 && twinTrialDays === 0;
   const twinLabel = (twinTrialDays) => {
     if (trialDays === 0) {
@@ -123,9 +120,9 @@ async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
   };
 
   for (const interval of Object.keys(product.prices)) {
-    const expectedAmount = product.prices[interval];
+    const amount = product.prices[interval];
 
-    if (!expectedAmount) {
+    if (!amount) {
       continue;
     }
 
@@ -135,20 +132,14 @@ async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
     // per twin, its extra matches are duplicates, and what no twin claims is
     // stale (splitting per twin instead would read one twin as the other's
     // stale plan and deactivate it every run)
-    const intervalPlans = plans.filter((plan) => {
-      if (plan.status !== 'ACTIVE') {
-        return false;
-      }
-      const regularCycle = plan.billing_cycles?.find((c) => c.tenure_type === 'REGULAR');
-      return regularCycle?.frequency?.interval_unit === intervalUnit;
-    });
+    const intervalPlans = activePlans.filter((plan) => regularCycle(plan)?.frequency?.interval_unit === intervalUnit);
 
     const claimed = new Set();
     const duplicates = [];
     const missing = [];
 
     for (const twinTrialDays of twins) {
-      const matches = intervalPlans.filter((plan) => isPlanMatch(plan, intervalUnit, expectedAmount, twinTrialDays));
+      const matches = intervalPlans.filter((plan) => isPlanMatch(plan, amount, twinTrialDays));
 
       for (const plan of matches) {
         claimed.add(plan);
@@ -159,65 +150,68 @@ async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
         continue;
       }
 
-      console.log(`        ${chalk.green('✓')} ${interval}${twinLabel(twinTrialDays)}: $${expectedAmount} ${chalk.dim(matches[0].id)}`);
+      console.log(`        ${chalk.green('✓')} ${interval}${twinLabel(twinTrialDays)}: $${amount} ${chalk.dim(matches[0].id)}`);
       duplicates.push(...matches.slice(1));
     }
 
     const stale = intervalPlans.filter((plan) => !claimed.has(plan));
+    const wanted = missing.map((twinTrialDays) => ({
+      productId: paypalId,
+      name: `${displayName} (${upperFirst(interval)}${isSkipTrialTwin(twinTrialDays) ? ', no trial' : ''})`,
+      interval,
+      amount,
+      trialDays: twinTrialDays,
+    }));
+    const replaces = stale.length > 0 && wanted.length > 0;
 
-    for (const dup of duplicates) {
-      if (dryRun) {
-        console.log(`        ${chalk.yellow('↓')} ${interval}: would deactivate duplicate ${chalk.dim(dup.id)} ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        await api.deactivatePlan(dup.id);
-        console.log(`        ${chalk.yellow('↓')} ${interval}: deactivated duplicate ${chalk.dim(dup.id)}`);
-      }
+    for (const plan of replaces ? duplicates : [...duplicates, ...stale]) {
+      await change(context, {
+        what: `turn off the plan ${plan.id} (${interval}) of "${displayName}"`,
+        write: () => api.deactivatePlan(plan.id),
+      });
     }
 
-    for (const old of stale) {
-      if (dryRun) {
-        console.log(`        ${chalk.yellow('↓')} ${interval}: would deactivate ${chalk.dim(old.id)} ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        await api.deactivatePlan(old.id);
-        console.log(`        ${chalk.yellow('↓')} ${interval}: deactivated ${chalk.dim(old.id)}`);
-      }
+    if (replaces) {
+      await change(context, {
+        what: `replace the plan ${stale.map(({ id }) => id).join(' and ')} by $${amount} (${interval}) of "${displayName}"`,
+        help: notOnSale(`"${displayName}" (${interval})`),
+        write: async () => {
+          for (const plan of stale) {
+            await api.deactivatePlan(plan.id);
+          }
+          for (const plan of wanted) {
+            await api.createPlan(plan);
+          }
+        },
+      });
+      continue;
     }
 
-    // Create the twins nothing matched
-    for (const twinTrialDays of missing) {
-      const intervalName = upperFirst(interval);
-      const planName = `${productDisplayName(brandConfig, product)} (${intervalName}${isSkipTrialTwin(twinTrialDays) ? ', no trial' : ''})`;
-
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('+')} ${interval}: would create $${expectedAmount} plan "${planName}" ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        const newPlan = await api.createPlan({
-          productId: paypalProductId,
-          name: planName,
-          interval,
-          amount: expectedAmount,
-          trialDays: twinTrialDays,
-        });
-        console.log(`        ${chalk.green('✓')} ${interval}${twinLabel(twinTrialDays)}: created $${expectedAmount} ${chalk.cyan(newPlan.id)}`);
-      }
+    for (const plan of wanted) {
+      await change(context, {
+        what: `create the $${amount} plan "${plan.name}"`,
+        help: notOnSale(`"${plan.name}"`),
+        write: () => api.createPlan(plan),
+      });
     }
   }
 }
 
 /**
- * Deactivate active plans on legacy PayPal products
- * (product.paypal.legacyProductIds). Existing subscribers keep their plans;
- * no new subscriptions can be created on them.
+ * Turn off the active plans of legacy PayPal products (product.paypal.legacyProductIds):
+ * no new subscription can land on them, and existing subscribers keep theirs. They stay on
+ * while anything before them in this step was refused, so a brand always has a plan to sell.
  */
-async function deactivateLegacyPlans(api, products, dryRun) {
-  const legacyIds = new Set();
-  for (const product of products) {
-    for (const id of product.paypal?.legacyProductIds || []) {
-      legacyIds.add(id);
-    }
-  }
+async function deactivateLegacyPlans(context) {
+  const { brandConfig, paypalApi: api, changes } = context;
+  const legacyIds = new Set(paidProducts(brandConfig).flatMap((product) => product.paypal?.legacyProductIds || []));
 
   if (legacyIds.size === 0) {
+    return;
+  }
+
+  if (changes.some(({ status }) => status === 'failed')) {
+    console.log(`      ${chalk.dim('⊘ The plans of the legacy products stay on until every product and plan above is in place')}`);
     return;
   }
 
@@ -233,12 +227,10 @@ async function deactivateLegacyPlans(api, products, dryRun) {
     }
 
     for (const plan of activePlans) {
-      if (dryRun) {
-        console.log(`        ${chalk.yellow('↓')} ${chalk.dim(legacyProductId)}: would deactivate ${plan.name} ${chalk.dim(plan.id)} ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        await api.deactivatePlan(plan.id);
-        console.log(`        ${chalk.yellow('↓')} ${chalk.dim(legacyProductId)}: deactivated ${plan.name} ${chalk.dim(plan.id)}`);
-      }
+      await change(context, {
+        what: `turn off the plan "${plan.name}" (${plan.id}) of the legacy product ${legacyProductId}`,
+        write: () => api.deactivatePlan(plan.id),
+      });
     }
   }
 }
@@ -259,94 +251,53 @@ function remindSandboxBuyer(api) {
 }
 
 module.exports = async function ensurePayPalProducts(context) {
-  const { brandConfig, paypalApi: api, options } = context;
-  const dryRun = options?.dryRun || false;
+  const { brandConfig, paypalApi: api } = context;
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ PayPal not configured')}`);
-    return {};
+    return;
   }
 
-  if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} No changes will be made`);
-  }
-
-  const products = paidProducts(brandConfig);
-  const configEdits = {};
   let catalog = null; // Lazy-listed only when a product has no configured ID
 
-  for (const product of products) {
-    console.log(`      ${chalk.bold(product.name)} (${product.id}):`);
-
-    const desired = buildProductDetails(brandConfig, product);
-
-    // --- Resolve the PayPal catalog product: config → name match → create ---
-    let paypalId = product.paypal?.productId || null;
-    let paypalProduct = null;
-
-    if (!paypalId) {
-      // Self-heal: the catalog list is summarized, so a name match still
-      // needs a full fetch before diffing
-      catalog = catalog || await api.listProducts();
-      const match = catalog.find((p) => p.name === desired.name);
-      if (match) {
-        paypalId = match.id;
-        console.log(`        ${chalk.green('✓')} Matched existing product by name: ${chalk.dim(match.id)}`);
-      }
+  /** The PayPal product's id: config's, else the catalog's by exact name. */
+  async function resolveId(product) {
+    if (product.paypal?.productId) {
+      return product.paypal.productId;
     }
 
-    if (paypalId) {
-      paypalProduct = await api.getProduct(paypalId);
-      console.log(`        ${chalk.green('✓')} Product exists: ${chalk.dim(paypalProduct.id)}`);
-
-      const patches = getProductUpdates(paypalProduct, desired);
-      if (patches) {
-        const fields = patches.map((p) => p.path.slice(1)).join(', ');
-        if (dryRun) {
-          console.log(`        ${chalk.cyan('~')} Would update: ${chalk.dim(fields)} ${chalk.yellow('[DRY RUN]')}`);
-        } else {
-          await api.updateProduct(paypalProduct.id, patches);
-          console.log(`        ${chalk.green('✓')} Updated: ${chalk.dim(fields)}`);
-        }
-      }
-    } else {
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('+')} Would create product: ${chalk.dim(desired.name)} ${chalk.yellow('[DRY RUN]')}`);
-        // Can't manage plans without a real product ID
-        continue;
-      }
-
-      paypalProduct = await api.createProduct({
-        name: desired.name,
-        description: desired.description,
-        type: product.type === 'subscription' ? 'SERVICE' : 'DIGITAL',
-        imageUrl: desired.imageUrl,
-        homeUrl: desired.homeUrl,
-      });
-      console.log(`        ${chalk.green('✓')} Created product: ${chalk.cyan(paypalProduct.id)}`);
+    catalog = catalog || await api.listProducts();
+    const match = catalog.find((p) => p.name === productDisplayName(brandConfig, product));
+    if (match) {
+      console.log(`        ${chalk.green('✓')} Matched existing product by name: ${chalk.dim(match.id)}`);
     }
-
-    if (paypalProduct.id !== product.paypal?.productId) {
-      configEdits[`payment.products[id=${product.id}].paypal.productId`] = paypalProduct.id;
-    }
-
-    // --- Ensure billing plans match config (subscriptions only) ---
-    if (product.type === 'subscription') {
-      await ensurePlans(api, paypalProduct.id, product, brandConfig, dryRun);
-    } else {
-      console.log(`        ${chalk.dim('⊘ One-time: no plans needed (Orders API)')}`);
-    }
+    return match?.id;
   }
 
-  if (Object.keys(configEdits).length > 0) {
-    writeBrandConfig(context, configEdits);
-  }
+  await ensureProducts(context, {
+    provider: 'paypal',
+    find: async (product) => {
+      const id = await resolveId(product);
+      if (!id) {
+        return null;
+      }
 
-  // --- Deactivate plans on legacy products ---
-  await deactivateLegacyPlans(api, products, dryRun);
+      // The catalog list is summarized, so a match is read whole before it is compared
+      const live = await api.getProduct(id);
+      return { id: live.id, updates: getProductUpdates(live, buildProductDetails(brandConfig, product)) };
+    },
+    make: (product) => api.createProduct({
+      ...buildProductDetails(brandConfig, product),
+      type: product.type === 'subscription' ? 'SERVICE' : 'DIGITAL',
+    }),
+    // PayPal's product update is JSON Patch
+    correct: (id, updates) => api.updateProduct(id, Object.entries(updates)
+      .map(([field, value]) => ({ op: 'replace', path: `/${field}`, value }))),
+    prices: (product, id) => ensurePlans(context, product, id),
+  });
 
-  // --- The fixtures exist; a sandbox drive still needs a buyer ---
+  await deactivateLegacyPlans(context);
+
+  // The fixtures exist; a sandbox drive still needs a buyer
   remindSandboxBuyer(api);
-
-  return { output: { paypalSync: { productsProcessed: products.length } } };
 };

@@ -56,8 +56,8 @@ describe('config validation: @omega.js/config integration', () => {
     assert.strictEqual(errors.some((e) => e.includes('looks like a secret')), true);
   }));
 
-  // The boot (main.js) and the audit validate a BAKED config, which carries
-  // the build facts; only `decorated: true` declares them.
+  // The boot (main.js) validates a BAKED config, which carries the build
+  // facts; only `decorated: true` declares them.
   test('a baked config passes as decorated, and its build facts fail an authored load', step(() => {
     const baked = { ...VALID, runtime: 'electron', environment: 'production', version: '1.0.0', buildTime: 1, target: 'desktop' };
     assert.deepStrictEqual(validateConfig(baked, { target: 'desktop', decorated: true }).errors, []);

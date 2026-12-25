@@ -15,9 +15,9 @@ const SCAFFOLD_MAIN = path.join(SRC, 'defaults', 'src', 'assets', 'scss', 'main.
 /** A consumer whose main.scss is the one the scaffold ships. */
 function stageConsumer(color) {
   const tmp = mkTmp('desktop-brand-scss-');
-  const brand = color ? `{ id: "fixture", color: "${color}" }` : '{ id: "fixture" }';
+  const accent = color ? `, color: "${color}"` : '';
 
-  jetpack.write(path.join(tmp, 'config', 'omega.json5'), `{ brand: ${brand}, targets: { desktop: {} } }`);
+  jetpack.write(path.join(tmp, 'config', 'omega.json5'), `{ brand: { id: "fixture", name: "Fixture"${accent} }, targets: { desktop: { type: "desktop" } } }`);
   jetpack.copy(SCAFFOLD_MAIN, path.join(tmp, 'src', 'assets', 'scss', 'main.scss'));
 
   return tmp;

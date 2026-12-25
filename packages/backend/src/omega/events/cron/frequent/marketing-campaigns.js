@@ -15,7 +15,8 @@ import pushid from 'pushid';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
 import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
-import { marketingOn, emailRoleOn } from '@omega.js/config/env-when';
+import { instanceEnv } from '../../../libraries/env.js';
+import { marketingOn } from '@omega.js/config/env-when';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
@@ -91,25 +92,31 @@ export default async ({ ctx, omega }) => {
 
     ctx.log(`Processing campaign ${campaignId} (${type}): ${settings.name}`);
 
-    // --- Generator campaigns: generate content + send in one shot ---
-    if (generator) {
-      // The brand turned its newsletter off: a recurring one skips its occurrence
-      // (the doc kept), a one-off has no next occurrence and fails
-      const newsletterOn = emailRoleOn('newsletter');
-      if (generator === 'newsletter' && !newsletterOn(omega.config)) {
-        const line = newsletterOn.offLine(omega.config);
+    // --- Every role this campaign goes through is off: nothing to send ---
+    // The config alone decides for a newsletter: with no key it is still written, for an
+    // upload by hand. A push, an unknown type and an unknown generator end on their own below.
+    const isNewsletter = generator === 'newsletter';
+    const isEmail = generator ? isNewsletter : type === 'email';
+    const off = isEmail && Marketing.rolesOff(omega.config, isNewsletter ? ['newsletter'] : settings.providers, {
+      env: instanceEnv(omega),
+      keys: !isNewsletter,
+    });
 
-        if (!recurrence) {
-          await failCampaign(ref, ctx, `The newsletter is off (${line})`);
-          return;
-        }
-
-        const words = await advanceOccurrence(ref, data, now);
-
-        ctx.log(`Newsletter is off (${line}) on ${campaignId}, occurrence skipped, ${words}`);
+    if (off) {
+      // A recurring one skips its occurrence, the doc kept; a one-off has no next one
+      if (!recurrence) {
+        await failCampaign(ref, ctx, off);
         return;
       }
 
+      const words = await advanceOccurrence(ref, data, now);
+
+      ctx.log(`Campaign ${campaignId}: ${off}, occurrence skipped, ${words}`);
+      return;
+    }
+
+    // --- Generator campaigns: generate content + send in one shot ---
+    if (generator) {
       const generators = loadGenerators();
 
       if (!generators[generator]) {
@@ -415,7 +422,7 @@ function findConfigFault(campaignResults) {
 
 /**
  * Finalize a campaign that can never succeed (a config fault, an unknown type
- * or generator, a spent attempts cap, a one-off newsletter while it is off) so
+ * or generator, a spent attempts cap, a one-off while its roles are off) so
  * it is never picked up again. A recurring campaign at a config fault fails
  * outright too: its next occurrence would just meet the same hole.
  */

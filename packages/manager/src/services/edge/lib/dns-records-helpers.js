@@ -7,35 +7,56 @@
  * linkBrandingValid }) is what the ensure handler read live off SendGrid and
  * folded in, so the builder stays pure. The config keys: docs/manager/edge.md.
  */
+const { isIPv6 } = require('node:net');
 const chalk = require('chalk').default;
 const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/providers.js');
+
+// =============================================================================
+// RECORD IDENTITY
+// =============================================================================
+
+// Cloudflare keeps a name without its last dot, and an IPv6 address in its short form
+const bare = (text = '') => text.toLowerCase().replace(/\.$/, '');
+const shortForm = (content) => (isIPv6(content || '') ? new URL(`http://[${content}]`).hostname.slice(1, -1) : bare(content));
+
+// The place a record stands at: a name can hold several A, AAAA or MX, each with its own value
+const placeOf = ({ type, name }) => `${type}:${bare(name)}`;
+
+const sameRecord = (a, b) => placeOf(a) === placeOf(b) && shortForm(a.content) === shortForm(b.content);
+
+const isAmong = (records, record) => records.some((r) => sameRecord(r, record));
+const isPlaced = (records, record) => records.some((r) => placeOf(r) === placeOf(record));
 
 // =============================================================================
 // BUILD REQUIRED STATIC RECORDS
 // =============================================================================
 
+// The types Cloudflare can put its proxy in front of. A name holds an alias or addresses,
+// never both, so one the brand writes there stands against omega's of the other kind
+const PROXIABLE_TYPES = ['A', 'AAAA', 'CNAME'];
+const excludes = (type, other) => type === other
+  || (type === 'CNAME' ? PROXIABLE_TYPES.includes(other) : other === 'CNAME' && PROXIABLE_TYPES.includes(type));
+
+/** The records the brand writes itself, in dns.records. */
+function buildCustomRecords(domain, dnsConfig) {
+  if (!Array.isArray(dnsConfig?.records)) return [];
+
+  return dnsConfig.records.map((record) => ({
+    type: record.type,
+    name: record.name === '@' ? domain : (record.name.includes('.') ? record.name : `${record.name}.${domain}`),
+    content: record.content,
+    proxied: record.proxied !== undefined ? record.proxied : PROXIABLE_TYPES.includes(record.type),
+    comment: record.comment || '',
+    ...(record.priority !== undefined && { priority: record.priority }),
+  }));
+}
+
 function buildRequiredRecords(domain, dnsConfig, isSubdomainProject = false, emailProvider = null) {
-  const customRecords = [];
+  const customRecords = buildCustomRecords(domain, dnsConfig);
   const defaultRecords = [];
 
-  // -------------------------------------------------------------------------
-  // CUSTOM RECORDS - Add any custom records from dns.records array
-  // -------------------------------------------------------------------------
-  if (dnsConfig?.records && Array.isArray(dnsConfig.records)) {
-    for (const record of dnsConfig.records) {
-      customRecords.push({
-        type: record.type,
-        name: record.name === '@' ? domain : (record.name.includes('.') ? record.name : `${record.name}.${domain}`),
-        content: record.content,
-        proxied: record.proxied !== undefined ? record.proxied : true,
-        comment: record.comment || '',
-        ...(record.priority !== undefined && { priority: record.priority }),
-      });
-    }
-  }
-
   const hasCustomOverride = (type, name) =>
-    customRecords.some((r) => r.type === type && r.name.toLowerCase() === name.toLowerCase());
+    customRecords.some((r) => excludes(r.type, type) && bare(r.name) === bare(name));
 
   // TXT records coexist at one name (SPF + a verification token at the apex is
   // the normal case) — custom TXT records are ADDITIVE, never suppressing a
@@ -342,6 +363,30 @@ function txtKind(content = '') {
 // DIFF RECORDS - main entry point used by ensure handler
 // =============================================================================
 
+// Several of these can share a name, so a wrong one goes and the right one is made
+const ADDRESS_TYPES = ['A', 'AAAA'];
+
+// The types that can stand several times at one name, each a value `content` carries whole
+const VALUE_TYPES = [...ADDRESS_TYPES, 'MX', 'NS', 'PTR'];
+
+/**
+ * Whether the zone holds a required record.
+ *
+ * @param {object} required - The record omega wants
+ * @param {object[]} staying - The zone's records without those that are about to go
+ * @returns {boolean}
+ */
+function isThere(required, staying) {
+  if (VALUE_TYPES.includes(required.type)) return isAmong(staying, required);
+  if (required.type === 'TXT') {
+    return staying.some((r) => placeOf(r) === placeOf(required) && txtKind(r.content) === txtKind(required.content));
+  }
+
+  // A name has one alias, and a wrong one is corrected in place. Any other type (a CAA, an
+  // SRV) has its value in parts, which one line of config cannot be compared with
+  return isPlaced(staying, required);
+}
+
 function diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgrid = null, linkBrandingValid = false }) {
   let dnsConfig = brandConfig?.edge?.providers?.cloudflare?.dns;
 
@@ -368,21 +413,57 @@ function diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgri
 
   const emailProvider = resolveEmailProvider(brandConfig);
   const requiredRecords = buildRequiredRecords(domain, dnsConfig, isSubdomainProject, emailProvider);
+
+  // What goes comes first: a record that is about to go does not count as there, so the
+  // right one is made in the same run. A record omega requires never goes.
+  const surplus = relevantRecords.filter((r) => !isAmong(requiredRecords, r));
+  const going = isSubdomainProject ? [] : findObsoleteMxRecords(surplus, domain, emailProvider);
+
+  for (const existing of surplus) {
+    if (!ADDRESS_TYPES.includes(existing.type) || !isPlaced(requiredRecords, existing)) continue;
+    console.log(`      ${chalk.dim('·')} Replace: ${chalk.cyan(`${existing.type} ${existing.name}`)} (${chalk.dim(existing.content)} not in config)`);
+    going.push(existing);
+  }
+
+  const staying = relevantRecords.filter((r) => !going.includes(r));
+
+  // A mail server that config does not name and that is not the picked provider's stays. omega
+  // adds none of its own beside it, while one the brand writes in dns.records is made
+  const customRecords = buildCustomRecords(domain, dnsConfig);
+  const foreign = surplus.filter((r) => r.type === 'MX' && staying.includes(r) && isPlaced(requiredRecords, r)
+    && !isOfProvider(r, emailProvider));
+
+  // What cannot stand beside a record the brand writes goes with the write that makes the
+  // brand's. A record of omega's own takes nothing away, and where config asks for both kinds
+  // at one name nothing goes, so Cloudflare's refusal says it
+  const swaps = new Map();
+  const blockersOf = (required) => {
+    const blockers = relevantRecords.filter((r) => r.type !== required.type && excludes(required.type, r.type) && bare(r.name) === bare(required.name));
+    return isAmong(customRecords, required) && !blockers.some((r) => isPlaced(requiredRecords, r)) ? blockers : [];
+  };
+
   const toCreate = [];
+  const skipped = [];
   const configOverrides = [];
-  const uniqueRecordTypes = ['CNAME'];
 
   for (const required of requiredRecords) {
-    const existing = relevantRecords.find((r) =>
-      r.name.toLowerCase() === required.name.toLowerCase() && r.type === required.type
-      && (required.type !== 'TXT' || txtKind(r.content) === txtKind(required.content)),
-    );
-
-    if (!existing) {
+    const there = isThere(required, staying);
+    if (!there && required.type === 'MX' && isPlaced(foreign, required) && !isAmong(customRecords, required)) {
+      skipped.push(required);
+    } else if (!there) {
       console.log(`      ${chalk.yellow('⚠')} Missing: ${chalk.cyan(`${required.type} ${required.name}`)}`);
-      toCreate.push(required);
-    } else if (uniqueRecordTypes.includes(required.type)) {
-      const contentDiff = existing.content !== required.content;
+      const deletes = blockersOf(required);
+      const name = bare(required.name);
+      if (deletes.length === 0) {
+        toCreate.push(required);
+      } else if (swaps.has(name)) {
+        swaps.get(name).posts.push(required);
+      } else {
+        swaps.set(name, { deletes, posts: [required] });
+      }
+    } else if (required.type === 'CNAME') {
+      const existing = staying.find((r) => placeOf(r) === placeOf(required));
+      const contentDiff = !sameRecord(existing, required);
       const proxiedDiff = required.proxied !== undefined && existing.proxied !== required.proxied;
       if (contentDiff || proxiedDiff) {
         const reasons = [];
@@ -399,32 +480,22 @@ function diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgri
     }
   }
 
-  const toDelete = isSubdomainProject ? [] : findObsoleteMxRecords(relevantRecords, domain, emailProvider);
+  // The old provider's servers go only with the new ones there: without either, all mail
+  // would go to the one omega does not know
+  const heldBack = going.filter((r) => isPlaced(skipped, r));
+  const toDelete = going.filter((r) => !heldBack.includes(r));
 
-  const replaceableTypes = ['A', 'AAAA', 'CNAME'];
-  for (const existing of relevantRecords) {
-    if (!replaceableTypes.includes(existing.type)) continue;
-    const requiredForThisName = requiredRecords.filter((r) =>
-      r.type === existing.type && r.name.toLowerCase() === existing.name.toLowerCase(),
-    );
-    if (requiredForThisName.length > 0) {
-      const isInRequired = requiredForThisName.some((r) => r.content === existing.content);
-      if (!isInRequired) {
-        console.log(`      ${chalk.dim('·')} Replace: ${chalk.cyan(`${existing.type} ${existing.name}`)} (${chalk.dim(existing.content)} not in config)`);
-        toDelete.push(existing);
-      }
-    }
+  const toSwap = [...swaps.values()];
+  const swappedOut = toSwap.flatMap(({ deletes }) => deletes);
+  for (const existing of swappedOut) {
+    console.log(`      ${chalk.dim('·')} Replace: ${chalk.cyan(`${existing.type} ${existing.name}`)} (${chalk.dim(existing.content)} cannot stand beside config's record)`);
   }
 
   const toUpdate = [...configOverrides];
   const overrideIds = new Set(configOverrides.map((r) => r.id));
 
-  const requiredByKey = new Map(
-    requiredRecords.map((r) => [`${r.type}:${r.name.toLowerCase()}`, r]),
-  );
-
-  for (const existing of relevantRecords) {
-    if (toDelete.some((d) => d.id === existing.id) || overrideIds.has(existing.id)) continue;
+  for (const existing of staying) {
+    if (overrideIds.has(existing.id) || swappedOut.includes(existing)) continue;
 
     const newComment = determineComment(existing, domain);
     let newContent = fixQuotes(existing);
@@ -434,8 +505,10 @@ function diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgri
       newContent = reorderDMARC(existing, newContent, brandConfig);
     }
 
-    const required = requiredByKey.get(`${existing.type}:${existing.name.toLowerCase()}`);
-    const expectedProxied = required?.proxied;
+    // An alias's proxy is settled above, and Cloudflare proxies no other type
+    const expectedProxied = ADDRESS_TYPES.includes(existing.type)
+      ? requiredRecords.find((r) => sameRecord(r, existing))?.proxied
+      : undefined;
     const proxiedChanged = expectedProxied !== undefined && existing.proxied !== expectedProxied;
 
     const commentChanged = newComment !== existing.comment;
@@ -460,11 +533,41 @@ function diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgri
     validateDynamicRecords(relevantRecords, domain);
   }
 
-  if (toCreate.length === 0 && toUpdate.length === 0 && toDelete.length === 0) {
+  if ([toCreate, toUpdate, toDelete, toSwap, foreign].every((list) => list.length === 0)) {
     return null;
   }
 
-  return { toCreate, toUpdate, toDelete };
+  return {
+    toCreate,
+    toUpdate,
+    toDelete,
+    ...(toSwap.length > 0 ? { toSwap } : {}),
+    ...(foreign.length > 0 ? { foreign, heldBack } : {}),
+  };
+}
+
+// Whether a mail server is one of a provider's
+function isOfProvider(record, provider) {
+  const ownDomain = DOMAIN_PROVIDERS.mailbox[provider]?.mxDomain;
+  return Boolean(ownDomain) && record.content.toLowerCase().includes(ownDomain);
+}
+
+/**
+ * The mail servers of the domain that are not the picked provider's: those the zone holds,
+ * and those the brand writes in dns.records, whether the zone holds them yet or not.
+ *
+ * @param {object[]} records - The zone's records
+ * @param {object} brand - `brandConfig` and the brand's `domain`
+ * @returns {object[]} Each server once, none while no provider is picked
+ */
+function otherMailServers(records, { brandConfig, domain }) {
+  const provider = resolveEmailProvider(brandConfig);
+  if (!provider) return [];
+
+  const servers = [...records, ...buildCustomRecords(domain, brandConfig?.edge?.providers?.cloudflare?.dns)]
+    .filter((r) => r.type === 'MX' && bare(r.name) === bare(domain) && !isOfProvider(r, provider));
+
+  return servers.filter((r, index) => servers.findIndex((other) => sameRecord(other, r)) === index);
 }
 
 module.exports = {
@@ -475,5 +578,7 @@ module.exports = {
   fixQuotes,
   enforceSPF,
   reorderDMARC,
+  placeOf,
+  otherMailServers,
   diffRecords,
 };

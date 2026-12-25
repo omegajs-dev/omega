@@ -15,6 +15,7 @@ const { loadHook } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 const { writeEnvValue } = require('../../../lib/env-secret.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { derivePassword } = require('./password.js');
 
 const HOOK_POINT = 'account/password';
@@ -73,7 +74,7 @@ function createPasswordResolver({ brandRoot, domain, brand, dryRun, env = proces
       seed = env.ACCOUNT_PASSWORD_SEED || null;
 
       if (!seed && dryRun) {
-        console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate ACCOUNT_PASSWORD_SEED and save it to the brand .env`);
+        dryRunPlan('generate ACCOUNT_PASSWORD_SEED and save it to the brand .env');
       } else if (!seed) {
         seed = randomBytes(24).toString('base64url');
         const place = writeEnvValue({ brandRoot }, 'ACCOUNT_PASSWORD_SEED', seed);

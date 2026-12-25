@@ -34,6 +34,19 @@ describe('purge', () => {
     assert.deepStrictEqual(calls[0].options.body, { purge_everything: true });
   });
 
+  // A deploy hands over its config and its env alone, so the key's name is read here
+  test('purge: with no token handed in, the one the deploy\'s env holds as CLOUDFLARE_TOKEN clears the cache', async () => {
+    const { calls, fetcher } = recorder([{ success: true }]);
+    const result = await purgeZoneCache({
+      config: { edge: { providers: { cloudflare: { zone: 'zone-123' } } } },
+      env: { CLOUDFLARE_TOKEN: 'tok-env' },
+      fetcher,
+    });
+
+    assert.strictEqual(result.status, 'purged', result.reason);
+    assert.deepStrictEqual(calls.map(({ options }) => options.headers.Authorization), ['Bearer tok-env']);
+  });
+
   test('purge: no configured zone → looked up by the brand apex, then purged', async () => {
     const { calls, fetcher } = recorder([
       { result: [{ id: 'zone-abc', name: 'omegajs.dev' }] },

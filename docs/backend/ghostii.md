@@ -159,6 +159,7 @@ blog: {
 
 - **The writer is a key under `providers`**, `ghostii` when none is named ([config.md](../shared/config.md#one-provider-per-role)).
 - `providers: { ghostii: false }` means no writer: the job asks for no article and logs `Blog auto-publisher skipped: no writer is named in blog.providers`.
+- With `blog.enabled: true` and no `blog.content` the job writes nothing and logs `Blog auto-publisher skipped: no blog.content in config`, as the newsletter logs `no marketing.newsletter.content config block`.
 
 ### Per-entry overrides
 

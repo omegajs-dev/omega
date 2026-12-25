@@ -9,7 +9,7 @@ const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, changedEnvNames, cap
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseEnv } = require('node:util');
+const { parseEnv, stripVTControlCharacters } = require('node:util');
 
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { generatedEnvKeys, recordBrand } = require('@omega.js/config');
@@ -22,7 +22,12 @@ const { resolveBrandRoot, loadBrand, discoverTargets } = require('../../../src/l
 const { runManage } = require('../../../src/manage.js');
 const { CONSENT_REQUIRED, GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
+const manageCommand = require('../../../src/commands/manage.js');
+const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { companyMachine } = require('../../lib/company-machine.js');
+const {
+  ZONE, RUM_SITES, fakeApi, cloudflareFetch, convergedResponses, forbidden, serverError,
+} = require('../../lib/edge-fixture.js');
 const { installedMachine } = require('../../lib/fake-claude.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { liveSite } = require('../../lib/live-site.js');
@@ -107,6 +112,54 @@ function stageLegacyBrand() {
 
 // The fixture brand's live addresses, all up: the walk ends in testing's live checks
 const LIVE = { 'https://fixture-brand.test': 200, 'https://api.fixture-brand.test/omega/health': { status: 200, body: {} } };
+
+// ─── A run over a Cloudflare zone ────────────────────────────────────────────
+
+/**
+ * The fixture brand with a Cloudflare token, over a zone that is config's in every
+ * way but its cache rules, which are all missing. Cloudflare's address and the
+ * brand's own are answered on this machine, through the real clients.
+ */
+async function stageZone(t, { responses = {}, refuse } = {}) {
+  const root = stageBrand();
+  const api = fakeApi({
+    refuse,
+    responses: {
+      ...convergedResponses(loadBrand(root).config),
+      'GET /zones': [ZONE],
+      [`GET /zones?name=${ZONE.name}`]: [ZONE],
+      'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': { id: 'rs-cache', rules: [] },
+      'PUT /zones/zone-1/rulesets/rs-cache': {},
+      ...responses,
+    },
+  });
+  const [cloudflare, site] = [cloudflareFetch(api), await liveSite(t, LIVE)];
+  t.mock.method(global, 'fetch', (url, init) => (new URL(url).host === 'api.cloudflare.com' ? cloudflare(url, init) : site(url, init)));
+
+  return { root, api, env: ownEnv({ CLOUDFLARE_TOKEN: 'cf-made-up' }) };
+}
+
+/** `omega manage` from inside the brand, as the CLI runs it: what it answers is the exit code. */
+async function manageFrom(root, options) {
+  // The command finds its brand from the process's folder and tees the process's output, and neither has a seam
+  const cwd = process.cwd();
+  const restoreTee = attachLogFile.mark();
+  try {
+    process.chdir(root);
+    return await manageCommand(options);
+  } finally {
+    restoreTee();
+    process.chdir(cwd);
+  }
+}
+
+/** The services of the brand's one run file. */
+function runServices(root) {
+  const runs = path.join(root, '.omega', 'runs');
+  const [file, ...others] = fs.readdirSync(runs);
+  assert.deepStrictEqual(others, []);
+  return JSON.parse(fs.readFileSync(path.join(runs, file), 'utf8')).services;
+}
 
 // ─── Lanes ────────────────────────────────────────────────────────────
 
@@ -358,9 +411,9 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     // No SendGrid API key in the environment → clean skip
     assert.strictEqual(report.results.campaigns.status, 'skipped');
     assert.match(report.results.campaigns.reason, /SENDGRID_API_KEY/);
-    // No Beehiiv API key in the environment → clean skip
+    // Nobody turned the newsletter on → clean skip, no Beehiiv key named
     assert.strictEqual(report.results.newsletter.status, 'skipped');
-    assert.match(report.results.newsletter.reason, /BEEHIIV_API_KEY/);
+    assert.strictEqual(report.results.newsletter.reason, 'marketing.newsletter.enabled is not true');
     // Fixture has no priced products → clean skip before any provider check
     assert.strictEqual(report.results.payment.status, 'skipped');
     assert.match(report.results.payment.reason, /no paid products/);
@@ -471,6 +524,62 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     assert.match(report.results.repo.output.auth.needsInteractive, /Google consent required/);
     assert.strictEqual(report.results.testing.status, 'success', 'the walk ran on to the last service');
     assert.strictEqual(report.hasErrors, false, 'so the dev boot reading this report still starts the stack');
+  });
+
+  // ─── Changes at an outside service ───────────────────────────────────────────
+  test('omega manage: a write a service refuses fails its step and the command, and every later step and service still runs', async (t) => {
+    const { root, api, env } = await stageZone(t, { refuse: forbidden });
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+    const code = await manageFrom(root, { env });
+
+    assert.strictEqual(code, 1);
+    const services = runServices(root);
+    const statusOf = (name) => services.find(({ service }) => service === name).status;
+    assert.strictEqual(statusOf('edge'), 'error');
+    assert.ok(api.call('GET', '/zones/zone-1/workers/routes'), 'the last step of the service ran');
+    assert.strictEqual(services.at(-1).service, SERVICE_ORDER.at(-1));
+    assert.strictEqual(statusOf('update'), 'success');
+
+    // All that follows the last service's one step is the summary
+    const printed = stripVTControlCharacters(lines.join('\n'));
+    const summary = printed.slice(printed.lastIndexOf('→ target-checks'));
+    assert.match(summary, /cache-rules/);
+    assert.match(summary, /Authentication error/);
+    assert.match(summary, /Changes: 1 failed/);
+  });
+
+  for (const [label, options, status, writes] of [['made', {}, 'made', 1], ['would make', { dryRun: true }, 'planned', 0]]) {
+    test(`runManage: the summary counts the changes a run ${label}, and the run file lists each with its step`, async (t) => {
+      const { root, api, env } = await stageZone(t);
+      const lines = captureConsole(t);
+
+      const report = await runManage(root, { service: 'edge', env, ...options });
+
+      assert.strictEqual(report.hasErrors, false);
+      assert.strictEqual(api.mutations().length, writes);
+      const [edge] = runServices(root);
+      assert.deepStrictEqual(edge.changes.map((change) => [change.operation, change.status]), [['cache-rules', status]]);
+      assert.ok(edge.changes[0].what, 'and what it was');
+      assert.match(stripVTControlCharacters(lines.join('\n')), new RegExp(`Changes: 1 ${status}`));
+    });
+  }
+
+  test('runManage: a read that fails stops its service and the run there, and --continue-on-error goes past it', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const { root, api, env } = await stageZone(t, { responses: { [`GET ${RUM_SITES}/list`]: serverError } });
+
+    const stopped = await runManage(root, { env });
+
+    assert.strictEqual(stopped.results.edge.status, 'error');
+    assert.strictEqual(api.call('GET', '/zones/zone-1/workers/routes'), undefined, 'the step after it never ran');
+    assert.strictEqual(stopped.results.update, undefined, 'nor did a later service');
+
+    const past = await runManage(root, { env, continueOnError: true });
+
+    assert.strictEqual(past.hasErrors, true);
+    assert.strictEqual(past.results.edge.status, 'error');
+    assert.strictEqual(past.results.testing.status, 'success');
   });
 
   test('config: the boot lane is the local slice — file work only, and every entry is a real service', () => {

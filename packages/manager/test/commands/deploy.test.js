@@ -282,15 +282,21 @@ async function runDeployCommand(cwd, options = {}) {
   }
 }
 
-/** Run the command as runDeployCommand does, keeping every console.log line the case <t> printed, colors stripped. */
+/** Run the command as runDeployCommand does, keeping every line the case <t> printed, warnings and errors included, colors stripped. */
 async function runCapturingLog(t, cwd, options = {}) {
-  const captured = captureConsole(t);
+  const captured = captureConsole(t, ['log', 'warn', 'error']);
   const code = await runDeployCommand(cwd, options);
   const lines = captured.map(stripVTControlCharacters);
   // The summary is what follows its heading: earlier `⊘ <name>:` lines are the run's own notes.
   const heading = lines.findLastIndex((line) => line.trim() === 'Deploy summary');
   const summary = heading === -1 ? '' : lines.slice(heading + 1).join('\n');
   return { code, lines, printed: lines.join('\n'), summary };
+}
+
+/** Give one target's entry in a staged brand's config a key nobody declares. */
+function badEntry(brand, name) {
+  const configPath = path.join(brand, 'config', 'omega.json5');
+  fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace(`${name}: { type: '${name}' }`, `${name}: { type: '${name}', notAKey: true }`));
 }
 
 /** Add a custom target to a staged brand: its config entry and a package.json carrying `scripts`. */
@@ -765,6 +771,62 @@ describe('deploy-command', () => {
 
     assert.deepStrictEqual(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name), ['web']);
     assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['web']);
+  });
+
+  // ─── A target whose config is refused ─────────────────────────────────
+  // The backend deploys first and alone, so a target left to refuse by itself would do it with the backend already live
+  const BAD_LINES = {
+    'its entry in the brand\'s config': (brand) => badEntry(brand, 'desktop'),
+    'the brand\'s production overlay alone': (brand) => jetpack.write(path.join(brand, 'config', 'omega.production.json5'), '{ targets: { desktop: { notAKey: true } } }\n'),
+    'the target\'s own config file': (brand) => jetpack.write(path.join(brand, 'targets', 'desktop', 'config', 'omega.json5'), '{ notAKey: true }\n'),
+  };
+  for (const [place, write] of Object.entries(BAD_LINES)) {
+    test(`a bad line in ${place} stops the whole run first: nothing written, pushed or deployed, no backend live`, async (t) => {
+      const { brand } = stageBrand(['desktop']);
+      write(brand);
+
+      const { code, printed } = await runCapturingLog(t, brand);
+
+      assert.strictEqual(code, 1);
+      assert.match(printed, /✗ desktop: config\/omega\.json5 is invalid:\s+1\. config\.notAKey is not a key the schema declares/);
+      assert.match(printed, /Nothing was pushed and nothing deployed\./);
+      assert.deepStrictEqual(readSequence(brand), [], 'not even the delivery lane ran');
+    });
+  }
+
+  test('a target\'s own config file that does not load stops the run the same way, by the target\'s name', async (t) => {
+    const { brand } = stageBrand(['desktop']);
+    jetpack.write(path.join(brand, 'targets', 'desktop', 'config', 'omega.json5'), '{ broken\n');
+
+    const { code, printed } = await runCapturingLog(t, brand);
+
+    assert.strictEqual(code, 1);
+    assert.match(printed, /✗ desktop: Failed to parse /);
+    assert.deepStrictEqual(readSequence(brand), []);
+  });
+
+  test('--target=web deploys the website of a brand whose desktop target has a bad line', async () => {
+    const { brand } = stageBrand(['desktop']);
+    badEntry(brand, 'desktop');
+
+    const code = await runDeployCommand(brand, { target: 'web' });
+
+    assert.strictEqual(code, undefined);
+    assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['web']);
+  });
+
+  test('a bad line under the backend of a shared cloud project stops nobody: that backend steps aside, and the others deploy', async () => {
+    const { brand } = stageBrand(['desktop']);
+    badEntry(brand, 'backend');
+    const configPath = path.join(brand, 'config', 'omega.json5');
+    fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('targets: {', 'cloud: { shared: true },\n  targets: {'));
+    // What the backend verb does there: one line, exit 0
+    fs.writeFileSync(path.join(brand, 'SKIP-backend'), '');
+
+    const code = await runDeployCommand(brand);
+
+    assert.strictEqual(code, undefined);
+    assert.deepStrictEqual(readCalls(brand).map((call) => call.name).sort(), ['backend', 'desktop', 'web']);
   });
 
   // ─── Units ───────────────────────────────────────────────────────────────────

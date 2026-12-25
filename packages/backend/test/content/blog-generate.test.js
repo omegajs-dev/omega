@@ -1,6 +1,6 @@
 /**
- * Blog article generation. By default it checks the blog auto-publisher config
- * reads and a source resolves (no AI, no publishing). With `--extended`
+ * Blog article generation, for a brand that writes a `blog.content`. By default it checks the
+ * blog auto-publisher config reads (no AI, no publishing). With `--extended`
  * (`npm test -- --extended test/content/blog-generate.test.js` in packages/backend)
  * it runs the daily cron's pipeline: resolve a source, have Ghostii write the
  * article, which no testing run publishes. That costs AI tokens and needs
@@ -25,12 +25,13 @@ test('Generate a blog article (config check by default, full AI pipeline with TE
   // The pick the auto-publisher makes
   const providerName = chosenProvider(blogConfig?.providers, 'ghostii');
 
+  // Omega fills in no `blog`, so there is only a brand's own to read
+  if (!blogConfig?.content) {
+    return t.skip('the brand writes no blog.content');
+  }
+
   // --- Default mode: config validation ---
   if (!env.TEST_EXTENDED_MODE) {
-    assert.ok(blogConfig, 'blog config exists');
-    assert.ok(blogConfig.providers?.ghostii, 'blog.providers.ghostii is set');
-    assert.strictEqual(typeof blogConfig.enabled, 'boolean', 'blog.enabled is a boolean');
-
     const contentArray = powertools.arrayify(blogConfig.content);
     assert.ok(contentArray.length > 0, 'blog.content has at least one entry');
 
@@ -64,7 +65,7 @@ test('Generate a blog article (config check by default, full AI pipeline with TE
   }
 
   // --- Extended mode: full AI pipeline ---
-  if (!blogConfig?.enabled) {
+  if (!blogConfig.enabled) {
     return t.skip('blog.enabled is false in config');
   }
 

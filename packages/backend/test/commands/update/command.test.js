@@ -1,7 +1,7 @@
 /**
- * `mgr update` wiring pin — the verb is the SHARED devkit implementation
- * (npu-outdated semantics, 7-day release-age quarantine); @omega.js/backend
- * only wires it into the colon-style CLI. Pins: the built command class
+ * `mgr update` wiring pin: the verb is the SHARED devkit implementation
+ * (npu-outdated semantics, young releases held by npm's own settings);
+ * @omega.js/backend only wires it into the colon-style CLI. Pins: the built command class
  * loads from dist (so the vendored devkit module resolves), the dispatcher
  * routes update and its flag spellings, and the offline core behaves (install
  * selection over the rows a registry would answer, no network).
@@ -55,10 +55,8 @@ describe('Update command — devkit-shared verb wired into the @omega.js/backend
     }
   });
 
-  test('core-semantics-hold-offline (quarantine + major hold)', async () => {
+  test('core-semantics-hold-offline (young release + major hold)', async () => {
     const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
-
-    assert.strictEqual(devkitUpdate.DEFAULT_MIN_AGE_DAYS, 7, 'quarantine default is 7 days');
 
     const rows = [{
       name: 'fresh', group: 'prod', spec: '^1.0.0', current: '1.0.0', installed: '1.0.0',
@@ -70,8 +68,8 @@ describe('Update command — devkit-shared verb wired into the @omega.js/backend
       time: { '2.0.0': day(90) }, error: null,
     }];
 
-    const selection = devkitUpdate.selectUpdates(rows, { minAge: 7 });
-    assert.strictEqual(selection.updates.length, 0, 'fresh release quarantined, major held');
+    const selection = devkitUpdate.selectUpdates(rows, { hold: { before: new Date(day(7)), exempt: [] } });
+    assert.strictEqual(selection.updates.length, 0, 'fresh release held by the date, major held');
     assert.strictEqual(selection.quarantined[0].name, 'fresh');
     assert.strictEqual(selection.majorsHeld[0].name, 'breaking');
   });

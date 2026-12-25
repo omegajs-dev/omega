@@ -9,6 +9,7 @@ const {
   describe, test, mkTmp, writeTree, run: runChild, start, alive, pidIn, describeRun, captureConsole, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { recordTools, NO_RECORDED_TOOLS, NPM_STAND_IN } = require('@omega.js/devkit/test/recorded-tools');
 const fs = require('fs');
 const path = require('path');
 
@@ -273,8 +274,8 @@ async function startUpdateAt(t, names, args, bin) {
 }
 
 /** That run to its end: its `status`, its whole `output`, and what it `reported` and `asked`. */
-async function updateAt(t, names, args) {
-  const { update, reported, asked } = await startUpdateAt(t, names, args);
+async function updateAt(t, names, args, bin) {
+  const { update, reported, asked } = await startUpdateAt(t, names, args, bin);
   const { status } = await update.done;
   return { status, output: update.output(), reported: reported(), asked };
 }
@@ -1102,6 +1103,19 @@ describe('omega-bin', () => {
     }
   });
 
+  test('run(): `update` at the monorepo root asks npm what it holds once for all its packages, and under --force-fresh never', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    for (const [args, questions, held] of [[['--dry-run'], 1, 3], [['--dry-run', '--force-fresh'], 0, 0]]) {
+      // Each newer version is 30 days old, so this npm takes none of them
+      const { env: { PATH }, ran } = recordTools({ npm: { 'config get': { stdout: `npm-version=11.17.0\nbefore=${day(60)}\n` } } });
+      const { status, reported, output } = await updateAt(t, ['config', 'extension', 'root'], args, PATH.split(path.delimiter)[0]);
+
+      assert.strictEqual(status, 0, output);
+      assert.strictEqual(reported.length, 3, output);
+      assert.strictEqual(ran().length, questions, ran().join('\n'));
+      assert.strictEqual([...output.matchAll(/-dep\s+prod\b.*QUARANTINED/g)].length, held, output);
+    }
+  });
+
   test('run(): an unknown `update --target=` refuses naming every package, before the registry is asked anything', async (t) => {
     const { status, asked, output } = await updateAt(t, ['config'], ['--target=nope', '--dry-run']);
 
@@ -1119,11 +1133,11 @@ describe('omega-bin', () => {
   });
 
   test('run(): a stop during one package\'s install ends the run on the signal\'s code, and the next package never starts', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, async (t) => {
-    // No real install stays open until the stop lands, so `npm` is one that does: the first
-    // call names its pid and never ends, and any later one ends at once.
+    // No real install stays open until the stop lands, so this one does: the first names its
+    // pid and never ends, and any later one ends at once.
     const bin = writeTree({
-      npm: [
-        '#!/usr/bin/env node',
+      npm: NPM_STAND_IN,
+      'install.js': [
         "const fs = require('node:fs');",
         "const file = require('node:path').join(__dirname, 'npm.pid');",
         'if (fs.existsSync(file)) process.exit(0);',

@@ -23,6 +23,7 @@ The cross-framework event contract — the catalog, the placement rule, consent 
 - `analytics.providers.google.propertyId` / `.accountId` — the GA4 property. Missing, with
   credentials available, an interactive run offers the account + property selection/creation
   flow and lands both ids; without a propertyId the two google operations are filtered out.
+  - A picked account is saved only once its new property is made: when Google refuses that property, the next run asks for the account again.
 - `targets.<name>.analytics.providers.google.id`, where each stream's measurement ID lands
   ([#417](https://github.com/omegajs-dev/omega/issues/417)): the per-surface override every
   framework reads through the merge chain, the same shape monitoring uses for DSNs.
@@ -39,8 +40,10 @@ the sign-in every Google service shares, the brand's own file or its company's, 
 (`gates: false`): a pixel-only brand is never asked for a Google credential, and a Google-only
 brand is never gated on a pixel token. Each stream's Measurement Protocol secret goes to the
 brand `.env` as `GOOGLE_ANALYTICS_SECRET_{TARGET}`
-([#434](https://github.com/omegajs-dev/omega/issues/434)); the delivery step composes it
-into each target's runtime env as `GOOGLE_ANALYTICS_SECRET`, so the pair travels together.
+([#434](https://github.com/omegajs-dev/omega/issues/434)). The delivery step composes it into the
+runtime env of the backend, the desktop app and the extension as `GOOGLE_ANALYTICS_SECRET`.
+
+- The website's secret stays in the brand's `.env`: a web page reports through its own Google tag, so no deploy sends it or asks for it.
 
 ## Near-zero input
 
@@ -59,8 +62,9 @@ TikTok is the instance where the credential is MINTED rather than pasted ([#448]
 
 - **GA's "User Data Collection Acknowledgement" gates secret creation** and has no API. An
   interactive run opens the settings page and retry-polls until the acknowledgement lands, so
-  ONE run finishes the job. It is per-property, so the first stream's prompt clears the gate for
-  every stream after it.
+  ONE run finishes the job, and any other run warns. It is per-property, so the first stream's
+  prompt clears the gate for every stream after it.
+  - Any other refusal of a secret is a failure. When Google does not show a stream's secrets, `google-streams` stops there, so none is made beside one it could not see.
 - **GA holds a just-deleted link for a moment.** When the service unlinks a wrong property and
   immediately creates the right link, the create can fail as "still propagating"; since
   [#662](https://github.com/omegajs-dev/omega/issues/662) an interactive run polls the create

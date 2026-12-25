@@ -21,6 +21,10 @@ const AUTH_HOST = 'identitytoolkit.googleapis.com';
 // The calls that change nothing; any other counts as a write
 const LOOKS = new Set(['GET', 'runQuery', 'runAggregationQuery', 'accounts:lookup', 'accounts:signInWithPassword', 'accounts:signInWithCustomToken']);
 
+// Google's own words for a call it does not allow, and for one it cannot take now
+const DENIED = { code: 403, message: 'Missing or insufficient permissions.', status: 'PERMISSION_DENIED' };
+const UNAVAILABLE = { code: 503, message: 'The service is currently unavailable.', status: 'UNAVAILABLE' };
+
 /**
  * Start the emulators and take Google's addresses to them until `stop()`.
  *
@@ -56,8 +60,10 @@ async function startProjects(name) {
         keyFile,
         // Google reads a project off its web key; here the key is the project's id
         apiKey: id,
-        // Set to a message, Firestore refuses every write with it: an outage no emulator has on demand
-        refuseWrites: null,
+        // Asked about each call before it goes out, `{ call, path, write, body }`, and awaited, so a case can
+        // change what is stored just ahead of it. What it answers, such as DENIED, is Google's refusal in
+        // the call's place, for what no emulator refuses on demand; one that throws is no answer at all
+        refuse: () => null,
 
         /** Every call production made, in order: `{ call, path, query }`. */
         calls,
@@ -75,6 +81,8 @@ async function startProjects(name) {
         }),
         /** A document as it stands, null when there is none. */
         read: (docPath) => read(documentsUrl, docPath),
+        /** Take a document away. */
+        remove: (docPath) => ask(`${documentsUrl}/${docPath}`, { method: 'DELETE' }),
         /** When the server last changed a document. */
         updateTime: async (docPath) => (await ask(`${documentsUrl}/${docPath}`)).updateTime,
 
@@ -102,6 +110,14 @@ async function startProjects(name) {
     },
   };
 
+  /** Record one call of production's, and answer it with the case's refusal, null when it goes out. */
+  const refusalOf = async (id, call, path, { body }, query = {}) => {
+    const { calls, refuse } = projects.get(id);
+    calls.push({ call, path, query });
+    const error = await refuse({ call, path, write: !LOOKS.has(call), body: body && JSON.parse(body) });
+    return error ? Response.json({ error }, { status: error.code }) : null;
+  };
+
   // The clients take no `fetch`, so only the process can hold this one
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input);
@@ -110,18 +126,20 @@ async function startProjects(name) {
     if (url.href === GOOGLE_TOKEN_URL) return Response.json({ access_token: 'owner', expires_in: 3600 });
 
     if (url.host === FIRESTORE_HOST) {
-      const [, id, path] = url.pathname.match(/^\/v1\/projects\/([^/]+)\/databases\/\(default\)\/documents[/:](.*)$/);
-      const { calls, refuseWrites } = projects.get(id);
-      const call = init.method === 'POST' ? path : init.method;
-      calls.push({ call, path, query: Object.fromEntries(url.searchParams) });
-      if (refuseWrites && !LOOKS.has(call)) return Response.json({ error: { message: refuseWrites } }, { status: 503 });
-      return route(url, init);
+      const [, id, asked] = url.pathname.match(/^\/v1\/projects\/([^/]+)\/databases\/\(default\)\/documents[/:](.*)$/);
+      // A commit holds one write, so a case sees it as the PATCH or DELETE of that document
+      const write = asked === 'commit' ? JSON.parse(init.body).writes[0] : null;
+      const single = write?.delete ? 'DELETE' : 'PATCH';
+      const path = write ? (write.delete || write.update.name).split('/documents/')[1] : asked;
+      const call = write ? single : init.method === 'POST' ? asked : init.method;
+      return await refusalOf(id, call, path, init, Object.fromEntries(url.searchParams)) || route(url, init);
     }
 
     if (url.host === AUTH_HOST) {
       const key = url.searchParams.get('key');
       const [, ofPath, call] = url.pathname.match(/^\/v1\/(?:projects\/([^/]+)\/)?(.*)$/);
-      projects.get(ofPath || key).calls.push({ call, path: call, query: {} });
+      const refusal = await refusalOf(ofPath || key, call, call, init);
+      if (refusal) return refusal;
       // The emulator reads no project off a web key, so the call names it the way an owner's does
       if (!ofPath) return route(url, { ...init, headers: OWNER, body: JSON.stringify({ ...JSON.parse(init.body), targetProjectId: key }) });
       return route(url, init);
@@ -136,4 +154,4 @@ async function startProjects(name) {
   return google;
 }
 
-module.exports = { startProjects };
+module.exports = { startProjects, DENIED, UNAVAILABLE };

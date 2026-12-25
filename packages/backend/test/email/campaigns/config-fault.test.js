@@ -15,9 +15,11 @@ const { PROCESSING_LEASE_SECONDS, GENERATOR_MAX_ATTEMPTS } = require('../../../d
 const newsletter = require('../../../dist/omega/libraries/email/generators/newsletter.js');
 const Marketing = require('../../../dist/omega/libraries/email/marketing/index.js');
 const { getNextFutureOccurrence } = require('../../../dist/omega/libraries/email/constants.js');
+const { recurringCampaigns } = require('../../../dist/omega/libraries/email/recurring-campaigns.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
+const { PROVIDER_KEYS } = require('../../lib/_campaign-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { stamp } = require('../../lib/_webhook-harness.js');
@@ -30,9 +32,15 @@ const BRAND_WITHOUT_URL = { id: 'acme', name: 'Acme' };
 
 const COLLECTION = 'marketing-campaigns';
 
+// Both email services on, so a due campaign reaches the send
+const MARKETING = { campaigns: { enabled: true, providers: { sendgrid: {} } }, newsletter: { enabled: true, providers: { beehiiv: {} } } };
+
+// The campaigns the cron makes for such a brand, which no case here counts
+const BUILT_IN = recurringCampaigns().map(({ id }) => id);
+
 /**
  * Run one cron pass over the seeded campaigns (keyed by id) and return the
- * resulting docs as a Map of id to doc.
+ * resulting docs as a Map of id to doc, the built-in ones left out.
  *
  * `sendCampaign` defaults to a throw so an accidental email dispatch on the
  * push cases is loud rather than silently passing; the email cases pass their
@@ -43,8 +51,7 @@ const COLLECTION = 'marketing-campaigns';
 async function runCron(seed, { sendCampaign, generate } = {}) {
   const { admin, all } = await ownFirestore({ docs: Object.fromEntries(Object.entries(seed).map(([id, doc]) => [`${COLLECTION}/${id}`, doc])) });
 
-  // The campaigns switch off keeps the recurring campaigns out of the store these cases count
-  const omega = ownOmega({ admin, config: { brand: BRAND_WITHOUT_URL, marketing: { campaigns: { enabled: false }, newsletter: { providers: { beehiiv: {} } } } } });
+  const omega = ownOmega({ admin, config: { brand: BRAND_WITHOUT_URL, marketing: MARKETING }, env: PROVIDER_KEYS });
   const { ctx, calls } = ownContext(omega);
 
   // The send's one door to the providers, which are clouds
@@ -65,7 +72,8 @@ async function runCron(seed, { sendCampaign, generate } = {}) {
 
   const store = new Map([...await all()]
     .filter(([docPath]) => docPath.startsWith(`${COLLECTION}/`))
-    .map(([docPath, doc]) => [docPath.slice(COLLECTION.length + 1), doc]));
+    .map(([docPath, doc]) => [docPath.slice(COLLECTION.length + 1), doc])
+    .filter(([id]) => !BUILT_IN.includes(id)));
 
   return { store, errors: calls.filter(({ level }) => level === 'error').map(({ line }) => line) };
 }

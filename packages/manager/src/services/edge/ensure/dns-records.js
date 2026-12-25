@@ -9,80 +9,95 @@
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
+const { change, firstLine } = require('../../../lib/change.js');
+const { listAll } = require('../lib/cloudflare-api.js');
 const { cacheRead } = require('../lib/read-cache.js');
-const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
-const { diffRecords } = require('../lib/dns-records-helpers.js');
+const { getZoneId, hasZone } = require('../lib/ruleset-helper.js');
+const { diffRecords, otherMailServers, placeOf } = require('../lib/dns-records-helpers.js');
+const { resolveEmailProvider } = require('../../domain/lib/providers.js');
 const { SendGridAPI } = require('../../campaigns/lib/sendgrid-api.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
 
 const LINK_BRANDING_PENDING_REASON = 'SendGrid has not validated the branded link: the emailurl CNAME stays unproxied';
 
+// A record as a change names it: several MX share one name, so theirs gives the server too
+const valued = ({ type, name, content }) => `${type} ${name} (${content})`;
+const named = (record) => (record.type === 'MX' ? valued(record) : `${record.type} ${record.name}`);
+
+// What Cloudflare is sent for a record it does not hold yet
+const newRecord = (record) => ({
+  type: record.type,
+  name: record.name,
+  content: record.content,
+  ttl: record.ttl || 1,
+  proxied: record.proxied ?? false,
+  priority: record.priority,
+  comment: record.comment,
+});
+
 module.exports = async function ensureDnsRecords(context) {
+  if (!hasZone(context)) return;
+
   const { cloudflareApi: api, brandRoot, brandConfig, domain, isSubdomainProject, options = {} } = context;
   const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'dnsRecords');
-  if (gated) return gated;
 
-  // === READ ===
-  const data = await api.makeRequest(`/zones/${zoneId}/dns_records`);
-  const records = data.result;
+  // === READ === the whole zone, in pages as large as they come
+  const records = await listAll(api, `/zones/${zoneId}/dns_records?per_page=5000`);
   console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${records.length} items)`)}`);
   cacheRead(brandRoot, 'dns-records', { count: records.length, records });
 
-  // === DIFF ===
+  // === COMPARE ===
   // Tests inject a fake client via context.sendgridApi
   const { env = process.env } = options;
   const sendgridApi = context.sendgridApi || (env.SENDGRID_API_KEY ? new SendGridAPI({ env }) : null);
-  const sendgrid = await resolveDomainAuth(context, sendgridApi);
-  const { valid: linkBrandingValid, pending: linkBrandingPending } = await resolveLinkBranding(context, sendgridApi, sendgrid);
+  // What the step ends on as a warning: the run summary prints these as its reason
+  const warnings = [];
+  const sendgrid = await resolveDomainAuth(context, sendgridApi, warnings);
+  const linkBrandingValid = await resolveLinkBranding(context, sendgridApi, { sendgrid, records, warnings });
   const diff = diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgrid, linkBrandingValid });
-  if (!diff) {
+  const { toCreate = [], toUpdate = [], toDelete = [], toSwap = [], foreign = [], heldBack = [] } = diff || {};
+  if (toCreate.length + toUpdate.length + toDelete.length + toSwap.length === 0) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-    if (linkBrandingPending) {
-      return { status: 'warned', reason: LINK_BRANDING_PENDING_REASON };
-    }
-    return;
   }
 
-  if (options.dryRun) {
-    // The SendGrid host is READ, never written, so a dry run reads it too and
-    // names what it found: the plan covers the same records a real run does.
-    const sendgridPlan = sendgrid ? ` (SendGrid domain auth read live: u${sendgrid.id}.${sendgrid.whitelabel}.sendgrid.net)` : '';
-    dryRunPlan(`create ${diff.toCreate.length}, update ${diff.toUpdate.length}, delete ${diff.toDelete.length}${sendgridPlan}`);
-    return {
-      status: 'success',
-      output: { dns: { planned: { create: diff.toCreate.length, update: diff.toUpdate.length, delete: diff.toDelete.length } } },
-    };
+  if (foreign.length > 0) {
+    const old = heldBack.length > 0 ? `, and so does the old ${heldBack.map(named).join(', ')}` : '';
+    const keep = resolveEmailProvider(brandConfig)
+      ? 'set domain.email.providers to false'
+      : 'write it in edge.providers.cloudflare.dns.records';
+    warnings.push(`${foreign.map(named).join(', ')} is not in config and not of the picked mail service: it stays${old}, and omega adds none of its own beside it. To keep it, ${keep}; else delete it`);
+    console.log(`      ${chalk.yellow('⚠')} ${warnings.at(-1)}`);
   }
 
-  // === WRITE ===
-  const output = { created: [], updated: [], deleted: [], errors: [] };
-
-  for (const record of diff.toCreate) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/dns_records`, {
+  // === CHANGE === the creates come before the deletes, so a name is never without its record
+  const unmade = new Set();
+  for (const record of toCreate) {
+    const made = await change(context, {
+      what: `create ${named(record)}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/dns_records`, {
         method: 'POST',
-        body: JSON.stringify({
-          type: record.type,
-          name: record.name,
-          content: record.content,
-          ttl: record.ttl || 1,
-          proxied: record.proxied ?? false,
-          priority: record.priority,
-          comment: record.comment,
-        }),
-      });
-      output.created.push({ name: record.name, type: record.type });
-      console.log(`      ${chalk.green('✓')} Created ${chalk.cyan(`${record.type} ${record.name}`)}`);
-    } catch (error) {
-      output.errors.push({ name: record.name, type: record.type, error: error.message });
-      console.error(`      ${chalk.red('✗')} Failed to create ${chalk.cyan(`${record.type} ${record.name}`)}${chalk.dim(`: ${error.message}`)}`);
-    }
+        body: JSON.stringify(newRecord(record)),
+      }),
+    });
+    if (!made && !options.dryRun) unmade.add(placeOf(record));
   }
 
-  for (const record of diff.toUpdate) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/dns_records/${record.id}`, {
+  // Cloudflare refuses an alias beside an address, so the old goes with the new in one call: it
+  // deletes first, then adds, and applies nothing when one of them is refused
+  for (const { deletes, posts } of toSwap) {
+    await change(context, {
+      what: `replace ${deletes.map(valued).join(', ')} with ${posts.map(valued).join(', ')}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/dns_records/batch`, {
+        method: 'POST',
+        body: JSON.stringify({ deletes: deletes.map(({ id }) => ({ id })), posts: posts.map(newRecord) }),
+      }),
+    });
+  }
+
+  for (const record of toUpdate) {
+    await change(context, {
+      what: `update ${named(record)}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/dns_records/${record.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           type: record.type,
@@ -93,47 +108,29 @@ module.exports = async function ensureDnsRecords(context) {
           comment: record.comment,
           priority: record.priority,
         }),
-      });
-      output.updated.push({ name: record.name, type: record.type });
-      console.log(`      ${chalk.green('✓')} Updated ${chalk.cyan(`${record.type} ${record.name}`)}`);
-    } catch (error) {
-      output.errors.push({ name: record.name, type: record.type, error: error.message });
-      console.error(`      ${chalk.red('✗')} Failed to update ${chalk.cyan(`${record.type} ${record.name}`)}${chalk.dim(`: ${error.message}`)}`);
+      }),
+    });
+  }
+
+  const gone = new Set();
+  for (const record of toDelete) {
+    if (unmade.has(placeOf(record))) {
+      console.log(`      ${chalk.dim(`⊘ ${valued(record)} stays until its new record is made`)}`);
+      continue;
     }
+    const deleted = await change(context, {
+      what: `delete ${valued(record)}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/dns_records/${record.id}`, { method: 'DELETE' }),
+    });
+    if (deleted || options.dryRun) gone.add(record);
   }
 
-  for (const record of diff.toDelete) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/dns_records/${record.id}`, { method: 'DELETE' });
-      output.deleted.push({ name: record.name, type: record.type, content: record.content });
-      console.log(`      ${chalk.green('✓')} Deleted ${chalk.cyan(`${record.type} ${record.name}`)} (${chalk.dim(record.content)})`);
-    } catch (error) {
-      output.errors.push({ name: record.name, type: record.type, error: error.message });
-      console.error(`      ${chalk.red('✗')} Failed to delete ${chalk.cyan(`${record.type} ${record.name}`)}${chalk.dim(`: ${error.message}`)}`);
-    }
-  }
-
-  const parts = [];
-  if (output.created.length > 0) parts.push(`${chalk.bold(output.created.length)} created`);
-  if (output.updated.length > 0) parts.push(`${chalk.bold(output.updated.length)} updated`);
-  if (output.deleted.length > 0) parts.push(`${chalk.bold(output.deleted.length)} deleted`);
-  if (output.errors.length > 0) parts.push(`${chalk.bold(output.errors.length)} errors`);
-  if (parts.length > 0) {
-    console.log(`      Summary: ${parts.join(', ')}`);
-  }
-
-  const reasons = [];
-  if (output.errors.length > 0) {
-    reasons.push(`${output.errors.length} record(s) failed: ${output.errors.map((e) => e.name).join(', ')}`);
-  }
-  if (linkBrandingPending) {
-    reasons.push(LINK_BRANDING_PENDING_REASON);
-  }
+  // The email-routing step reads it: Cloudflare turns no routing on beside another mail server
+  const foreignMx = otherMailServers(records.filter((r) => !gone.has(r)), { brandConfig, domain }).map(named);
 
   return {
-    status: reasons.length > 0 ? 'warned' : 'success',
-    ...(reasons.length > 0 ? { reason: reasons.join('; ') } : {}),
-    output: { dns: output },
+    ...(warnings.length > 0 ? { status: 'warned', reason: warnings.join('; ') } : {}),
+    ...(foreignMx.length > 0 ? { state: { foreignMx } } : {}),
   };
 };
 
@@ -145,9 +142,10 @@ module.exports = async function ensureDnsRecords(context) {
  *
  * @param {object} context - The service context
  * @param {object|null} api - The SendGrid client (null without an API key)
+ * @param {string[]} warnings - The step's own: a read that failed joins them
  * @returns {Promise<{ id: string, whitelabel: string }|null>}
  */
-async function resolveDomainAuth({ domain, isSubdomainProject }, api) {
+async function resolveDomainAuth({ domain, isSubdomainProject }, api, warnings) {
   if (isSubdomainProject) return null;
 
   if (!api) {
@@ -159,7 +157,8 @@ async function resolveDomainAuth({ domain, isSubdomainProject }, api) {
   try {
     domains = await api.getAuthenticatedDomains();
   } catch (error) {
-    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped: could not read the domain authentication${chalk.dim(`: ${error.message}`)}`);
+    warnings.push(`SendGrid records skipped: could not read the domain authentication: ${firstLine(error)}`);
+    console.log(`      ${chalk.yellow('⚠')} ${warnings.at(-1)}`);
     return null;
   }
 
@@ -176,64 +175,78 @@ async function resolveDomainAuth({ domain, isSubdomainProject }, api) {
     return null;
   }
 
+  console.log(`      ${chalk.green('✓')} SendGrid domain auth read live: ${chalk.dim(host)}`);
   return { id: parsed[1], whitelabel: parsed[2] };
 }
 
 /**
  * Has SendGrid VALIDATED the branded link host for this brand's domain?
  *
- * An unreachable SendGrid answers NO: an unproxied record is safe, while proxying
- * BEFORE validation locks the branding out of ever validating. NO ENTRY is never
- * waited on: the campaigns service creates it later in this same walk.
- *
+ * An unreachable SendGrid keeps what stands: a proxied record was validated once, and
+ * proxying BEFORE validation locks the branding out of ever validating. NO ENTRY is
+ * never waited on: the campaigns service creates it later in this same walk.
  * @param {object} context - The service context
  * @param {object|null} api - The SendGrid client (null without an API key)
- * @param {object|null} sendgrid - The live domain-auth values, null with no records to gate
- * @returns {Promise<{ valid: boolean, pending: boolean }>} - `pending`: a live branding not valid yet
+ * @param {{ sendgrid: object|null, records: object[], warnings: string[] }} step - The live domain-auth
+ *   values (null with no records to gate), the zone as it stands, and what the step ends on as a warning
+ * @returns {Promise<boolean>} Whether the record belongs on the proxy
  */
-async function resolveLinkBranding(context, api, sendgrid) {
+async function resolveLinkBranding(context, api, { sendgrid, records, warnings }) {
   const { domain, options = {} } = context;
 
   // No SendGrid records to gate: the domain-auth read found none (and already
   // said why), or a subdomain project, whose record set stops at the GitHub
   // Pages pair (the apex belongs to the parent).
   if (!sendgrid) {
-    return { valid: false, pending: false };
+    return false;
   }
 
   const host = `emailurl.${domain}`;
 
-  const branding = await readBrandedLink(api, host, true);
+  let read = await readBrandedLink(api, host);
 
   // Nothing to WAIT for HERE: the campaigns service creates the branding LATER
   // IN THIS SAME WALK, so a wait would never end. The record still lands grey,
   // the state SendGrid validates against.
-  if (branding === null) {
+  if (read.link === null) {
     console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has no link branding for that host yet. The campaigns service creates and validates it later in this run, then flips ${chalk.cyan(`CNAME ${host}`)} to proxied.`);
-    return { valid: false, pending: false };
+    return false;
   }
 
-  let valid = branding?.valid === true;
+  if (read.failed) {
+    console.log(`      ${chalk.yellow('⚠')} Could not read SendGrid link branding${chalk.dim(`: ${read.failed}`)}`);
+  }
 
   // Wait it out: SendGrid validates minutes after the CNAME lands, and the
   // proxy flip belongs to THIS walk. Ticks stay quiet: the first read
   // already reported an unreachable API.
-  if (!valid && canPrompt(options)) {
-    const result = await pollWithSpinner({
-      check: async () => ((await readBrandedLink(api, host))?.valid === true ? { done: true } : { done: false }),
+  if (read.link?.valid !== true && canPrompt(options)) {
+    await pollWithSpinner({
+      check: async () => {
+        read = await readBrandedLink(api, host);
+        return { done: read.link?.valid === true };
+      },
       intervalMs: 10000,
       message: `Waiting for SendGrid to validate ${host}`,
       indent: '      ',
       env: options.env,
     });
-    valid = result.success;
   }
 
-  if (!valid) {
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has not validated the branded link. Rerun ${chalk.cyan('omega manage')} once it has, and the record flips to proxied so emailed links land on HTTPS.`);
+  if (read.link?.valid === true) return true;
+
+  // The last read's own word: one that failed says nothing about the branding
+  if (read.failed) {
+    const proxied = records.some((record) => record.type === 'CNAME' && record.name === host && record.proxied);
+    const state = proxied ? 'stays proxied' : 'is unproxied until it can be read';
+    warnings.push(`could not read the link branding at SendGrid: ${read.failed}. The emailurl CNAME ${state}`);
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} ${state}. Rerun ${chalk.cyan('omega manage')} once SendGrid answers.`);
+    return proxied;
   }
 
-  return { valid, pending: !valid };
+  warnings.push(LINK_BRANDING_PENDING_REASON);
+  console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has not validated the branded link. Rerun ${chalk.cyan('omega manage')} once it has, and the record flips to proxied so emailed links land on HTTPS.`);
+  return false;
 }
 
 /**
@@ -243,18 +256,14 @@ async function resolveLinkBranding(context, api, sendgrid) {
  *
  * @param {object} api - The SendGrid client
  * @param {string} host - The branded link host (`emailurl.<domain>`)
- * @param {boolean} [logError] - Report an unreachable API (the first read only)
- * @returns {Promise<object|null|undefined>} The branding entry; `null` when the
- *   account has none for this host; `undefined` when the read itself failed.
+ * @returns {Promise<{ link?: object|null, failed?: string }>} `link`, null when the
+ *   account has none for this host, or `failed`, SendGrid's own reason for a read that did
  */
-async function readBrandedLink(api, host, logError = false) {
+async function readBrandedLink(api, host) {
   try {
     const links = await api.getBrandedLinks();
-    return (links || []).find((link) => `${link.subdomain}.${link.domain}`.toLowerCase() === host.toLowerCase()) || null;
+    return { link: (links || []).find((link) => `${link.subdomain}.${link.domain}`.toLowerCase() === host.toLowerCase()) || null };
   } catch (error) {
-    if (logError) {
-      console.log(`      ${chalk.yellow('⚠')} Could not read SendGrid link branding${chalk.dim(`: ${error.message}`)}`);
-    }
-    return undefined;
+    return { failed: firstLine(error) };
   }
 }

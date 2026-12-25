@@ -12,18 +12,44 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | Operation | What it does |
 |---|---|
 | `zone` | The zone exists; created when missing. A pending zone reports its nameservers, and an interactive run on a manual registrar opens the registrar's nameserver page and polls until the zone activates. The resolved id lands in `edge.providers.cloudflare.zone` ([#434](https://github.com/omegajs-dev/omega/issues/434)) — the id `omega purge` targets from a build, where no Cloudflare token is in play — and rides the run as state for every later operation. |
-| `dns-records` | The required platform record set (GitHub Pages, `www`, the email provider's MX/SPF, DMARC; BIMI and the SendGrid CNAMEs only when configured) plus `dns.records` custom entries, diff-synced: create, update, delete. An apex MX record pointing at another registry mailbox provider is deleted only while a provider is picked; with none picked, existing MX records stay. |
-| `email-routing` | Cloudflare Email Routing, only when `domain.email.providers` names cloudflare; rules come from `domain.email.forwarding` (`[{ from: 'support' \| '*', to: 'inbox@…' }]`). What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
-| `zone-settings` | A flat map matching Cloudflare's own setting IDs, diffed in one bulk read and patched per changed setting (Cloudflare has no bulk PATCH). Addon settings (`speed_brain`, `fonts`) need their own GET each. Read-only and absent settings are skipped, and one setting's failure never blocks the rest. |
+| `dns-records` | The required platform record set (GitHub Pages, `www`, the email provider's MX/SPF, DMARC; BIMI and the SendGrid CNAMEs only when configured) plus `dns.records` custom entries, diff-synced: create, update, delete. What wins at a name, and which mail servers stay: [DNS records](#dns-records-what-wins-what-stays). |
+| `email-routing` | Cloudflare Email Routing, only when `domain.email.providers` names cloudflare; rules come from `domain.email.forwarding` (`[{ from: 'support' \| '*', to: 'inbox@…' }]`). When it stays off, and when a rule waits: [Email routing](#email-routing). |
+| `zone-settings` | A flat map matching Cloudflare's own setting IDs, diffed in one bulk read, each setting that differs a change of its own (Cloudflare has no bulk PATCH). Addon settings (`speed_brain`, `fonts`) need their own GET each. Read-only and absent settings are skipped. |
 | `cache-rules` | The `http_request_cache_settings` entrypoint ruleset, rules matched by description. The framework ships the whole default set (below), so a brand that declares nothing still gets both cache lifetimes. |
 | `rules-managed-transforms` | Cloudflare's managed request/response headers, enabled or disabled per config name, PATCHed in one call. |
 | `rules-redirect` | The `http_request_dynamic_redirect` ruleset — the ONE home for a brand's templated redirects ([#466](https://github.com/omegajs-dev/omega/issues/466), below). |
 | `rules-configuration` | The `http_config_settings` ruleset. |
-| `rules-response-headers` | The `http_response_headers_transform` ruleset (always PUT — at the ruleset's id when it exists, at the phase entrypoint when it does not). |
+| `rules-response-headers` | The `http_response_headers_transform` ruleset. |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
-| `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). A 403 (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on; any other error, on the list or a write, fails the walk. |
+| `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). A 403 on that list (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on. |
 | `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names keys of the brand's or its company's `.env`, sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key the env schema does not know is a custom one, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
+
+### When Cloudflare refuses
+
+- **Each write is one change** ([the road every service takes](index.md#how-a-step-changes-an-outside-service)): a refused one fails its step, and the step's other changes and the rest of the run go on.
+- **What replaces something is made first.** The old record, rule, route or worker stays while its replacement was refused, and a dim `⊘` line says so.
+- **With no zone the later steps do nothing.** When the zone is only planned or was refused, the `zone` step says so, and each later step prints one dim line.
+
+### DNS records: what wins, what stays
+
+- **A record the brand writes in `dns.records` wins over omega's own at its name**, and an alias (`CNAME`) wins over addresses too.
+  - Where the zone holds records of the other kind at that name, one change replaces them. If Cloudflare refuses it, the old ones stay. omega's own records never replace what stands there.
+  - A `TXT` entry never pushes out one of omega's, since many can share a name.
+- **A picked mailbox provider's MX records replace another registry provider's at the apex, in the same run.** With none picked, every existing MX record stays.
+- **A mail server that config does not name, and that is not the picked provider's, stays.** omega then adds none of its own beside it, the old provider's stay too, and the step warns and names it.
+  - To keep it, set `domain.email.providers` to `false`, or, with no provider picked, write it in `dns.records`. Else delete it.
+  - One the brand writes in `dns.records` is made as written.
+- **What counts as there already:** a `CAA` or an `SRV` counts by its type and name, and its value is not compared. A last dot, or the long form of an IPv6 address, makes no other record.
+- **A wrong alias is corrected in place**, never deleted.
+
+### Email routing
+
+- **It is turned on whenever Cloudflare says it is off**, but never beside a mail server that is not Cloudflare's, one in `dns.records` included: Cloudflare refuses that.
+  - The step then warns and names the server. To keep it, set `domain.email.providers` to `false`; else delete it, in the zone and in `dns.records`.
+  - Still off after it was turned on is a warning too: Cloudflare may need its DNS records first, so rerun.
+- **A rule to an inbox that has not confirmed waits.** Cloudflare sends that inbox an email, which is a change of its own. A run in a terminal opens the dashboard page and writes the rule again until Cloudflare takes it or a person skips; any other run warns.
+- What it removes, and what waits for a new rule: [What the edge steps delete](#what-the-edge-steps-delete).
 
 ### What the edge steps delete
 
@@ -33,24 +59,26 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 - **What is shared beyond the zone is removed only when it carries this brand's mark.**
   - **Workers** live on the whole Cloudflare account. Each upload tags the worker `omega:<brand.id>`, keeping the tags it has, and a worker config does not name is deleted only when that is the one `omega:` tag it carries. A worker with no tag, another brand's tag, or two brands' tags stays.
   - SendGrid's temporary segments and other Google accounts' verification records are the other two shared things ([campaigns.md](campaigns.md), [search.md](search.md)).
-- **Worker routes:** a route config does not name is deleted, whatever worker it points at, or none. A route is deleted before the worker it points at.
+- **Worker routes:** a route config does not name is deleted, whatever worker it points at, or none.
+  - A new worker's route waits when the worker was refused. An old route stays until its new one is made, and a worker goes only when no route of the zone names it.
   - A workers list naming one worker twice, or one route pattern twice once `{ domain }` is filled in, fails the step before any request: `config names the worker "<name>" twice: ...` or `config names the route "<pattern>" twice: ...`.
 - **Cache, redirect, configuration, security and response header rules** are matched by their name (Cloudflare's `description`) and carry no mark.
   - A rule config names is updated in place, keeping its `id`; one config does not name is dropped, hand-made or nameless.
   - A name is kept once: under each name config gives, the first rule the zone lists stays and every later one (a twin) is dropped, named on the removed line as `"<name>" (<id>)`.
   - A config list naming one rule twice fails the step before anything is written, in a dry run too: `config names the rule "<name>" twice: a rule is matched by its name, so each name appears once in the list`. Every list's refusal reads this way, through one helper, `refuseTwice` (`services/edge/lib/ruleset-helper.js`).
   - A rule an earlier run wrote with an `omega: ` reference (`ref`) keeps it, untouched.
-  - Response header rules: the list written is config's, in config's order, compared whole, so a hand-made rule beside matching ones causes one write that drops it.
+  - All five steps write config's list whole, in config's order, with one write. So a hand-made rule beside matching ones, or another order, causes that one write.
 - **Email forwarding:** a rule stays only when it forwards an address config lists (`<from>@<domain>`) to the inbox config gives, and is on.
   - Every other rule is deleted, whatever its name or action, on or off. A configured address with no such rule gets one, named `Forward <address>`.
+  - An old rule stays until the new rule of its address is made. One for an address config names no more stays while config's catch-all is not made.
   - An address is kept once: the first such rule the zone lists stays, and a later one (a twin) is deleted, named on the removed line as `<address> → <inbox> (<tag>)`.
   - A forwarding list naming one `from` twice, `*` included and to one inbox or two, fails the step before anything is written, in a dry run too: `config names the forwarding rule "<from>" twice: ...`.
-  - A catch-all that is on and that config does not ask for is turned off, whatever its name or action.
+  - A catch-all that is on and that config does not ask for is turned off, whatever its name or action, once each new rule is made.
 - **An empty list is a list.** A step whose config list is empty or unset removes everything of its kind.
   - `[]` under `cacheRules` or a `rules` key, an unset `rules.configuration`, an unset or empty `workers`: every rule of that phase, or every route on the zone and every worker only this brand tagged, goes. A missing ruleset with an empty list is not created.
   - `domain.email.forwarding: false` is none: every forwarding rule goes and the catch-all is turned off. An empty forwarding list is a question not yet answered: it is asked for ([the email asks](#config)), and a run that cannot ask removes nothing.
   - So the `workers` step reads the account's workers and the zone's routes on every apex brand's walk.
-- **What goes is said:** each step prints one dim `− Removing: <names>` line naming everything it removes, before it writes and in a dry run too, and nothing when nothing goes. A dry run's planned counts hold what would go.
+- **What goes is said:** each step prints one dim `− Removing: <names>` line naming everything it removes, before it writes and in a dry run too, and nothing when nothing goes. The rules of one phase go with the one write of its list; every other removal is a change with a line of its own.
 - **The token reads both worker lists.** A 403 on the account's worker list or the zone's route list fails the `workers` step with one line naming the missing permission ("Workers Scripts Read", account level, or "Workers Routes Read", zone level), and the walk reports it failed.
 - A worker omega uploaded before the tag existed has none. One still in config gets it on the next run; one taken out of config before that run stays on the account: delete it by hand in the Cloudflare dashboard.
 
@@ -93,12 +121,9 @@ Both skip before the token ask.
 **The email asks.** The service's setup asks for the mailbox provider when none is picked
 (`domain.email.providers`, a choice from the registry's mailbox providers, landed as the
 presence pick), after the token gate and the `brand.url` check and before any operation, so
-`dns-records` reads the pick on the same walk. Its MX records land on that walk when no MX
-sits at the apex, and on the next walk when another provider's MX had to be deleted first
-(an existing record of the same name and type blocks creation while its delete clears it).
-While no provider is picked (unset, `{}`, or `false`), `dns-records` leaves every existing MX
-record alone; only a
-pick marks another registry provider's apex MX records as obsolete. When the picked provider
+`dns-records` reads the pick on the same walk, and its MX records land on that walk
+([DNS records](#dns-records-what-wins-what-stays)). No provider is picked while the key is
+unset, `{}` or `false`. When the picked provider
 routes mail (cloudflare) and `domain.email.forwarding` is empty, `email-routing` asks for the
 first rule: the address to forward (`support`, or `*` for all) and the inbox it goes to,
 landed as one `{ from, to }` entry. Disable at either ask writes `false` at that key and stops
@@ -239,9 +264,9 @@ nothing is missing, the name is simply outside the certificate.
 - **The fix for a subdomain project is the paid Cloudflare add-on** — Advanced Certificate
   Manager / Total TLS on the zone. The gate already recognizes it: the hosting ensure asks the
   zone for its ACTUAL coverage (`/acm/total_tls`, then active certificate packs) and proxies
-  the name the moment a certificate covers it, printing which coverage let it through. A
-  lookup failure falls back to not-covered — a DNS-only record works on every plan, a wrongly
-  proxied one never does.
+  the name the moment a certificate covers it, printing which coverage let it through.
+  - A lookup Cloudflare refuses (a 403, say) counts as not covered: a DNS-only record works on every plan, a wrongly proxied one never does.
+  - A 429, a 5xx or no answer says nothing about the zone, so the hosting step stops and the record stays as it is.
 - **The log line names it either way**: verified-but-uncovered prints "Universal SSL stops at
   `*.<zone>`; no Total TLS or deeper cert pack on this zone — CNAME stays DNS-only, Firebase
   serves the certificate".
@@ -257,9 +282,10 @@ from the brand `.env`) instead of carrying a config copy that nothing ever wrote
 
 Every no-answer skips the whole SendGrid set and prints the reason: no `SENDGRID_API_KEY`, no
 authenticated domain for this brand's domain (the campaigns service creates it), an unreachable
-SendGrid, or a `mail_cname` that is not the `u<id>.<whitelabel>.sendgrid.net` shape — that last
-one names the host it got. A dry run does the same read and names the host in its plan; a
-subdomain project never asks, because the apex record set belongs to the parent brand.
+SendGrid (the step then ends as **warned**, with SendGrid's own reason), or a `mail_cname` that is not the `u<id>.<whitelabel>.sendgrid.net` shape — that last
+one names the host it got. A read that answers prints `✓ SendGrid domain auth read live: <host>`,
+in a dry run too; a subdomain project never asks, because the apex record set belongs to the
+parent brand.
 
 ## Gotcha: the branded-link CNAME is grey until SendGrid validates it
 
@@ -276,9 +302,10 @@ answer instead of leaving the flip to a later run: `pollWithSpinner` re-asks Sen
 10s (ENTER checks now, `s` skips) and the same pass proxies the CNAME. A skipped wait, or a
 run with no TTY, keeps the record grey and returns **warned** with the reason, "SendGrid has
 not validated the branded link: the emailurl CNAME stays unproxied", so the run summary
-names what is still owed. An unreachable SendGrid or a subdomain project answer NO the same
-way: the unproxied record is the safe half of the pair (with no key or no authenticated
-domain, the SendGrid records are skipped outright).
+names what is still owed. With no key or no authenticated domain, and on a subdomain project,
+the SendGrid records are skipped outright.
+
+- **A read SendGrid does not answer keeps what stands.** A proxied record stays proxied, since it was validated once, and a new one lands grey. The step ends as **warned** with SendGrid's own reason.
 
 - **A host with NO link-branding entry is the one NO that never waits.** The `campaigns` service creates and validates the branding LATER IN THE SAME WALK ([#693](https://github.com/omegajs-dev/omega/issues/693)), so waiting on it here would never end.
   - That holds with marketing email off too: account email needs the branding, so the service [still makes it](campaigns.md#with-marketing-email-off).
@@ -291,7 +318,8 @@ domain, the SendGrid records are skipped outright).
 - **The Speed API rejects a zone that is not active yet** (`speed.errors.zone_not_active`) —
   the operation skips until activation instead of failing.
 - **A never-used ruleset phase** answers "could not find entrypoint ruleset"; that is detected,
-  and the first write POSTs a new ruleset rather than PUTting a missing one.
+  and the first write of any of the five rule steps POSTs a new ruleset. A ruleset the zone
+  holds takes a PUT.
 - **Rules are matched by their `name`** (Cloudflare's `description`): rename a rule in config
   and the old one is removed and a new one created.
   - A name is kept once: a second rule under it in the zone is removed, and a config list giving it twice fails the step.

@@ -17,9 +17,11 @@ publication webhook pointed at the parent backend's forwarder.
   mismatch is a delete + recreate.
 - **`segments`** — Beehiiv has NO segment-create API. The read side lists what exists;
   interactive runs offer to drive the dashboard UI through the OMEGA Companion extension
-  (trusted-event browser automation) or to open the dashboard for manual creation, then
-  RE-verify against the API so "created" means Beehiiv says so. Non-interactive and dry runs
-  never mutate: missing segments warn with human-readable conditions.
+  (trusted-event browser automation) or to open the dashboard for manual creation. Non-interactive
+  and dry runs never mutate: missing segments warn with human-readable conditions.
+  - A segment counts as made only when Beehiiv lists it. One the extension could not make fails the step, and the others are still tried.
+  - An extension that is not connected, or a segment with a "NOT within last" condition, warns and names what to do by hand.
+  - A segment that asks for a field Beehiiv refused waits, and a line names the field.
 - **`webhook`**: the publication webhook carrying `subscription.unsubscribed`, `subscription.deleted` and `subscription.paused` to the parent backend's forwarder.
   - It is matched by its managed description first (stable across parent moves), then by its exact URL.
   - Last, it is the first webhook whose URL path ends in the forwarder route (`/omega/marketing/webhook/forward`, `FORWARD_PATH` in `lib/company-webhook.js`) with `provider=beehiiv`, on any host: one made under older wording is still found after the parent moved or the key changed.
@@ -32,8 +34,8 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 
 | Key | Meaning |
 |---|---|
-| `marketing.newsletter.enabled: false` (or `marketing.newsletter: false`) | Skip. |
-| `marketing.newsletter.providers.beehiiv` | The vendor is a KEY under `providers`, and omega's defaults name this one, so a brand that writes no `providers` has it too. |
+| `marketing.newsletter.enabled` | Off until the brand or its company writes `true`. Till then the service skips, saying `marketing.newsletter.enabled is not true`, and asks for no key. It reads the shared line, never one under `targets.backend`. |
+| `marketing.newsletter.providers.beehiiv` | The vendor is a KEY under `providers`. A brand that writes no `providers` has this one, the newsletter role's own. |
 | `marketing.newsletter.providers.beehiiv: false` | Skip, with that line as the reason, and no key asked. So does `null` there, and `false` or `null` at `providers`. The rule is config's `emailRoleOn('newsletter')`, the one the backend reads ([config.md](../shared/config.md#one-provider-per-role)). |
 | `marketing.newsletter.providers.beehiiv.publicationId` | The publication; written back when resolved. |
 | `company.id` | Whose backend the webhook points at: the RESOLVED `company.url`, which is this brand's own url when it names no company ([#677](https://github.com/omegajs-dev/omega/issues/677)). |

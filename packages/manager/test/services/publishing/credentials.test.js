@@ -19,6 +19,7 @@ const opener = require('@omega.js/devkit/open');
 const { missingEnvKeys } = require('@omega.js/config');
 const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputs, serviceInputSpec } = require('../../../src/config.js');
 const { run } = require('../../../src/services/publishing/index.js');
+const { ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { companyMachine } = require('../../lib/company-machine.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
@@ -78,10 +79,11 @@ function context(brandRoot, brandConfig, options = {}) {
  * null is logged out; `missing` throws the ENOENT of a tool not installed.
  * Every call's words land on `exec.calls`, and a register adds its name.
  * @param {{ names: string[] }|null} account - The logged-in account.
- * @param {{ missing?: boolean }} [options] - missing: snapcraft is not installed.
+ * @param {{ missing?: boolean, reserved?: string }} [options] - missing: snapcraft is not installed;
+ *   reserved: a name the store gives to nobody who asks for it here.
  * @returns {function} An execFn `(file, args, options) => stdout`.
  */
-function snapcraftWorld(account, { missing = false } = {}) {
+function snapcraftWorld(account, { missing = false, reserved } = {}) {
   const exec = (file, args) => {
     if (file !== 'snapcraft') throw new Error(`fake snapcraft: only snapcraft runs here, got ${file}`);
     const words = args.map(String);
@@ -107,6 +109,7 @@ function snapcraftWorld(account, { missing = false } = {}) {
       if (!words.includes('--yes')) return fail('fake snapcraft: a register without --yes waits on a confirmation nobody can answer');
       const name = words.slice(1).find((word) => !word.startsWith('-'));
       if (account.names.includes(name)) return fail(`You already own the name '${name}'.`);
+      if (name === reserved) return fail(`The name '${name}' is reserved.`);
       account.names.push(name);
       return `Registered '${name}'\n`;
     }
@@ -132,10 +135,10 @@ const snapBrand = (linux = {}) => ({ brand: { id: SNAP_ID }, targets: { desktop:
  * One interactive publishing run of a snap brand whose login key is present.
  * The Enter-gated page arrives through the `options.prompt` seam, and is recorded unopened.
  * @param {function} world - From snapcraftWorld().
- * @param {{ brandConfig?: object }} [options]
- * @returns {Promise<{ result: object, printed: string, opened: string[] }>}
+ * @param {{ brandConfig?: object, dryRun?: boolean }} [options]
+ * @returns {Promise<{ result: object, lines: string[], printed: string, opened: string[] }>}
  */
-async function runSnapBrand(t, world, { brandConfig = snapBrand() } = {}) {
+async function runSnapBrand(t, world, { brandConfig = snapBrand(), dryRun = false } = {}) {
   const brandRoot = makeBrandRoot(`{\n  brand: { id: '${SNAP_ID}' },\n}\n`);
   const tty = openTtyPrompt();
   const browser = stubBrowser();
@@ -146,8 +149,8 @@ async function runSnapBrand(t, world, { brandConfig = snapBrand() } = {}) {
 
   try {
     const env = ownEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() });
-    const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt, env }), brandId: SNAP_ID });
-    return { result, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
+    const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt, env, dryRun }), brandId: SNAP_ID });
+    return { result, lines, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
   } finally {
     tty.close();
     browser.restore();
@@ -574,7 +577,29 @@ describe('publishing', () => {
       assert.strictEqual(second.result.status, 'success', `holding ${JSON.stringify(held)}`);
       assert.strictEqual(registers(world).length, 1, `holding ${JSON.stringify(held)}`);
       assert.ok(registers(world)[0].includes(SNAP_ID));
+      assert.deepStrictEqual([ended(first.result), ended(second.result)], [['made'], []], `holding ${JSON.stringify(held)}`);
     }
+  });
+
+  test('snap-name: a name the store refuses fails the step with its reason, and the run may go on', async (t) => {
+    const world = snapcraftWorld({ names: ['other-app'] }, { reserved: SNAP_ID });
+
+    const { result } = await runSnapBrand(t, world);
+
+    assertRefusedAlone(result, 'snap-name', /is reserved/);
+    assert.strictEqual(registers(world).length, 1);
+  });
+
+  test('publishing: a dry run registers no snap name, and plans the one it would', async (t) => {
+    const world = snapcraftWorld({ names: ['other-app'] });
+
+    const { result, lines } = await runSnapBrand(t, world, { dryRun: true });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(registers(world), []);
+    assert.deepStrictEqual(ended(result), ['planned']);
+    assert.ok(wordsOf(result, 'planned')[0].includes(SNAP_ID));
+    assert.deepStrictEqual(unsaid(result, lines), []);
   });
 
   test('publishing: snapcraft missing or logged out opens the login page behind Enter, prints the manual step and fails', async (t) => {

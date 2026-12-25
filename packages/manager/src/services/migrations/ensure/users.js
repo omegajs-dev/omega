@@ -85,21 +85,17 @@ module.exports = async function ensureUsers(context) {
   /**
    * Resolve a UID to the user's affiliate.code via DB lookup (cached).
    * Returns the affiliate code string, or null if user not found / has no code.
+   * A read that failed throws: the link must not go for want of an answer.
    */
   async function resolveAffiliateCode(db, uid) {
     if (affiliateCache.has(uid)) {
       return affiliateCache.get(uid);
     }
 
-    try {
-      const referrer = await db.getDoc(`users/${uid}`);
-      const code = referrer?.affiliate?.code || null;
-      affiliateCache.set(uid, code);
-      return code;
-    } catch {
-      affiliateCache.set(uid, null);
-      return null;
-    }
+    const referrer = await db.getDoc(`users/${uid}`);
+    const code = referrer?.affiliate?.code || null;
+    affiliateCache.set(uid, code);
+    return code;
   }
 
   return runMigration(context, {

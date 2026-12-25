@@ -1,18 +1,18 @@
 /**
- * Shared helpers for Cloudflare ruleset operations (cache, redirect,
- * configuration, response-headers, security). Each phase is reachable via:
- *   GET    /zones/{id}/rulesets/phases/{phase}/entrypoint   (fetch)
- *   POST   /zones/{id}/rulesets                              (create when missing)
- *   PUT    /zones/{id}/rulesets/{rulesetId}                  (update existing)
- * A never-used phase answers "could not find entrypoint ruleset", detected
- * here so the first write POSTs a new ruleset.
+ * ensureRules(), the one logic of the five Cloudflare rule steps (cache, redirect,
+ * configuration, response headers, security), and what every step of a zone shares.
+ *
+ *   GET    /zones/{id}/rulesets/phases/{phase}/entrypoint   (read)
+ *   POST   /zones/{id}/rulesets                             (a phase never used)
+ *   PUT    /zones/{id}/rulesets/{rulesetId}                 (one that holds rules)
  *
  * Config is the phase's whole list: a rule is matched by its name (Cloudflare's
  * `description`), and one config does not name is dropped, hand-made or nameless.
  */
 const chalk = require('chalk').default;
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
 const { printRemoved } = require('../../../lib/removed.js');
+const { cacheRead } = require('./read-cache.js');
 
 /**
  * Refuse a config list that gives one value twice: the zone keeps one item per
@@ -38,22 +38,20 @@ function refuseTwice(values, kind, key) {
  * every other rule and print the one line naming them. A later rule under a
  * configured name (a twin) is named with its id, apart from the one that stays.
  *
- * @param {object[]} rules - The phase's rules, config's already merged in
+ * @param {object[]} rules - The phase's rules, as the zone lists them
  * @param {string[]} configNames - The rule names config gives
- * @returns {{ rules: object[], removedAny: boolean }} The rules to write back, and whether any went
+ * @returns {Map<string, object>} The rule that stays under each name
  * @throws {Error} When config names one rule twice, before anything is written
  */
 function pruneRules(rules, configNames) {
   refuseTwice(configNames, 'rule', 'name');
   const names = new Set(configNames);
 
-  const kept = [];
+  const kept = new Map();
   const removed = [];
-  const keptNames = new Set();
   for (const rule of rules) {
-    if (names.has(rule.description) && !keptNames.has(rule.description)) {
-      keptNames.add(rule.description);
-      kept.push(rule);
+    if (names.has(rule.description) && !kept.has(rule.description)) {
+      kept.set(rule.description, rule);
     } else {
       removed.push(rule);
     }
@@ -63,99 +61,132 @@ function pruneRules(rules, configNames) {
     if (names.has(rule.description)) return `"${rule.description}" (${rule.id})`;
     return rule.description ? `"${rule.description}"` : rule.id;
   }));
-  return { rules: kept, removedAny: removed.length > 0 };
+  return kept;
 }
 
 /**
- * Fetch the entrypoint ruleset for a phase. Returns { ruleset, needsCreate }.
+ * The entrypoint ruleset of a phase, or null for a phase the zone never used, which
+ * Cloudflare answers with an error.
  */
 async function fetchRuleset(api, zoneId, phase) {
   try {
     const data = await api.makeRequest(`/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`);
-    return { ruleset: data.result, needsCreate: false };
+    return data.result;
   } catch (error) {
     if (error.message.includes('10003') || error.message.includes('could not find entrypoint ruleset')) {
-      return { ruleset: null, needsCreate: true };
+      return null;
     }
     throw error;
   }
 }
 
 /**
- * Apply rules to the zone — POST if the ruleset doesn't exist yet, PUT otherwise.
- * Logs success/failure with `label` (e.g. "Cache rules").
+ * What every rule holds, whatever its phase: the zone's own fields (its id, a `ref`)
+ * under config's name, expression and switch.
  *
- * Returns { updated, planned?, error? } suitable for the output field.
+ * @param {object} configRule - The rule as config writes it
+ * @param {object} [currentRule] - The zone's rule of that name
+ * @returns {object}
  */
-async function applyRuleset(api, zoneId, { ruleset, needsCreate, rules, phase, name, description, label, dryRun = false }) {
-  const output = { updated: false };
+function baseRule(configRule, currentRule) {
+  return {
+    ...currentRule,
+    description: configRule.name,
+    expression: configRule.expression || currentRule?.expression,
+    enabled: configRule.enabled !== undefined ? configRule.enabled : (currentRule?.enabled ?? true),
+  };
+}
 
-  if (dryRun) {
-    dryRunPlan(`${needsCreate ? 'create' : 'update'} ${label} (${rules.length} rules)`);
-    output.planned = needsCreate ? 'create' : 'update';
-    return output;
+/** Whether two rules differ in what baseRule sets. */
+function baseDiffers(current, expected) {
+  return current.expression !== expected.expression || current.enabled !== expected.enabled;
+}
+
+/**
+ * Make one phase of the zone hold config's rules, in config's order, with one write.
+ *
+ * @param {object} context - Handler context
+ * @param {string} spec.key - The step's name, which names its cached read
+ * @param {string} spec.phase - Cloudflare's phase
+ * @param {string} spec.label - What a line calls the rules, e.g. 'cache rules'
+ * @param {string} spec.name - The ruleset's name, and `spec.description` its description, when it is made
+ * @param {object[]} spec.rules - Config's rules
+ * @param {Function} spec.expected - (configRule, currentRule) => the rule the zone should hold
+ * @param {Function} spec.differs - (current, expected) => whether the zone's rule has to change
+ */
+async function ensureRules(context, { key, phase, label, name, description, rules, expected, differs }) {
+  if (!hasZone(context)) return;
+
+  const { cloudflareApi: api, brandRoot } = context;
+  const zoneId = getZoneId(context);
+
+  // === READ ===
+  const ruleset = await fetchRuleset(api, zoneId, phase);
+  const current = ruleset?.rules || [];
+  console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${current.length} items)`)}`);
+  cacheRead(brandRoot, key, { count: current.length, ruleset });
+
+  // === COMPARE === a rule that matches stays the zone's own object, so one look tells a
+  // list that is new, shorter or in another order from the one the zone holds
+  const kept = pruneRules(current, rules.map((rule) => rule.name));
+  const list = rules.map((configRule) => {
+    const currentRule = kept.get(configRule.name);
+    const rule = expected(configRule, currentRule);
+    if (currentRule && !differs(currentRule, rule)) return currentRule;
+
+    console.log(`      ${chalk.dim('·')} ${currentRule ? 'update' : 'create'} ${chalk.cyan(`"${configRule.name}"`)}`);
+    return rule;
+  });
+
+  if (list.length === current.length && list.every((rule, index) => rule === current[index])) {
+    console.log(`      ${chalk.dim('⊘ No changes needed')}`);
+    return;
+  }
+  if (list.length === current.length && list.every((rule) => current.includes(rule))) {
+    console.log(`      ${chalk.dim('·')} put the rules in config's order`);
   }
 
-  try {
-    if (needsCreate) {
-      await api.makeRequest(`/zones/${zoneId}/rulesets`, {
-        method: 'POST',
-        body: JSON.stringify({ name, description, kind: 'zone', phase, rules }),
-      });
-      output.updated = true;
-      console.log(`      ${chalk.green('✓')} ${label} created`);
-    } else {
-      await api.makeRequest(`/zones/${zoneId}/rulesets/${ruleset.id}`, {
+  // === CHANGE ===
+  await change(context, {
+    what: `${ruleset ? 'update' : 'create'} the ${label} (${list.length} in config)`,
+    write: () => (ruleset
+      ? api.makeRequest(`/zones/${zoneId}/rulesets/${ruleset.id}`, {
         method: 'PUT',
         body: JSON.stringify({
-          rules,
+          rules: list,
           description: ruleset.description || description,
           kind: ruleset.kind,
           name: ruleset.name,
           phase: ruleset.phase,
         }),
-      });
-      output.updated = true;
-      console.log(`      ${chalk.green('✓')} ${label} updated`);
-    }
-  } catch (error) {
-    output.error = error.message;
-    console.error(`      ${chalk.red('✗')} ${label} failed${chalk.dim(`: ${error.message}`)}`);
-  }
-
-  return output;
+      })
+      : api.makeRequest(`/zones/${zoneId}/rulesets`, {
+        method: 'POST',
+        body: JSON.stringify({ name, description, kind: 'zone', phase, rules: list }),
+      })),
+  });
 }
 
 /**
  * Resolve the zone id for a handler: the zone operation's freshly-returned
- * state (serviceData) wins over the setup-time lookup — so a zone created
- * THIS run is visible to every later operation (omega-manager only saw it on
- * the next run).
+ * state (serviceData) wins over the setup-time lookup, so a zone created
+ * THIS run is visible to every later operation.
  */
 function getZoneId(context) {
   return context.serviceData?.zoneId ?? context.zoneId ?? null;
 }
 
 /**
- * Gate for zone-scoped operations: no zoneId means the zone doesn't exist
- * yet — reachable only in a dry-run (live runs create the zone first, its
- * id flowing through serviceData, subdomain parents included), where the
- * op plans instead of calling the API with
- * zones/null. Returns the handler's early return, or null to proceed.
+ * Whether there is a zone for a step to work on. With none the `zone` step planned it, or
+ * could not make it, and said so itself, so a later step prints one dim line and is done.
  */
-function zoneGate(context, key) {
-  if (getZoneId(context)) {
-    return null;
-  }
-  if (context.options?.dryRun) {
-    return dryRunPlan(
-      `reconcile ${key} once zone ${context.zoneDomain} exists`,
-      { status: 'success', output: { [key]: { planned: 'after-zone' } } },
-    );
-  }
-  return { status: 'warned', reason: 'no Cloudflare zone available', output: { [key]: { note: 'no zone available' } } };
+function hasZone(context) {
+  if (getZoneId(context)) return true;
+
+  console.log(`      ${chalk.dim(`⊘ No Cloudflare zone for ${context.zoneDomain} yet: nothing to do here before it exists`)}`);
+  return false;
 }
 
 module.exports = {
-  fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules, refuseTwice,
+  ensureRules, baseRule, baseDiffers, getZoneId, hasZone, refuseTwice,
 };

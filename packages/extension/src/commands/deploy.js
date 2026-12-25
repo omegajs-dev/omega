@@ -38,6 +38,11 @@ module.exports = async function (options) {
   // of scrollback. Tees STACK, so a brand fan-out's log gets the same lines.
   attachLogFile(path.join(projectDir, 'logs', 'deploy.log'), { env });
 
+  // The production config is read here first, on every lane, a dry run
+  // included: a config the check refuses stops here, before the scaffold writes,
+  // the hook runs or a secret is sent.
+  const config = build.getConfig({ env });
+
   // The local scaffold: idempotent, offline, and quiet on a converged target.
   await ensureTarget({ projectDir, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
 
@@ -75,7 +80,7 @@ module.exports = async function (options) {
   // target's scaffold actually composed at the brand root.
   const { owner, repo, workflow } = dispatchTarget({
     projectRoot: process.cwd(),
-    config: build.getConfig({ env }),
+    config,
     workflow: 'publish.yml',
   });
 

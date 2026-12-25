@@ -3,8 +3,8 @@
  * sitemaps against recording fakes for both APIs. Proves skip semantics,
  * the converged zero-mutation no-op, the one-pass verify flow (TXT via
  * Cloudflare, verify once, pending → warned + rerun converges), another
- * account's verification record left standing, the no-API ga-link warn, missing-only sitemap submission
- * (omega-manager resubmitted every run), and the dry-run guarantee.
+ * account's verification record left standing, the no-API ga-link warn, missing-only sitemap
+ * submission, what a refused write does, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -14,7 +14,10 @@ const jetpack = require('fs-jetpack');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { GOOGLE_SCOPES } = require('../../src/lib/google-auth.js');
 const service = require('../../src/services/search/index.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../lib/changes.js');
+const { denied, googleError } = require('../lib/cloud-fixture.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
+const { forbidden, pageOf } = require('../lib/edge-fixture.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 
 // Tests must never see real credentials from the shell environment
@@ -47,10 +50,25 @@ const FIXTURE_CONFIG = `{
 }
 `;
 
-const GSC_READS = ['listSites', 'listSitemaps'];
-// getVerificationToken/verifySite change verification state — strict no-op
-// tests count them as mutations
-const GSC_MUTATIONS = ['addSite', 'submitSitemap', 'getVerificationToken', 'verifySite'];
+// The token is a read: Google answers the same one until it is used
+const GSC_READS = ['listSites', 'listSitemaps', 'getVerificationToken'];
+const GSC_MUTATIONS = ['addSite', 'submitSitemap', 'verifySite'];
+
+// Google's bad request while the TXT record has not spread, and its bad request for a domain this account proved before
+function notSpreadYet() {
+  throw googleError('The necessary verification token could not be found on your site.', 400);
+}
+function verifiedBefore() {
+  throw googleError('Site has already been verified by this user.', 400);
+}
+
+/** Leave Google's sign-in under a root, the brand's or its company's, as a person's consent does. */
+const signIn = (root, token) => jetpack.write(path.join(root, '.omega', 'auth', 'google-tokens.json'), {
+  access_token: token, refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES,
+});
+
+// A run on the service's own client, which reads that sign-in and opens no browser
+const SIGNED_IN = { GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' };
 
 /** Recording fake GoogleSearchConsoleAPI (method-level, like the others). */
 function fakeGsc(responses = {}) {
@@ -72,8 +90,8 @@ function fakeGsc(responses = {}) {
   return api;
 }
 
-/** Recording fake CloudflareAPI — zone lookup + raw dns_records requests. */
-function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, txtRecords = [] } = {}) {
+/** Recording fake CloudflareAPI: zone lookup + raw dns_records requests, the list in pages. `refuse` is asked about each write, and refuses it by throwing. */
+function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, txtRecords = [], refuse = () => {} } = {}) {
   const api = { calls: [] };
 
   api.getZoneByName = async (name) => {
@@ -85,8 +103,10 @@ function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, txtRecords = [] } = {})
     const method = options.method || 'GET';
     api.calls.push({ method: 'makeRequest', httpMethod: method, endpoint, body: options.body ? JSON.parse(options.body) : null });
     if (method === 'GET') {
-      return { result: txtRecords };
+      const { result, resultInfo } = pageOf(txtRecords, endpoint);
+      return { result, result_info: resultInfo };
     }
+    refuse();
     return { result: {} };
   };
 
@@ -108,6 +128,16 @@ function runService(config, { gsc, cloudflare = null, options = {}, brandRoot, c
     cloudflareApi: cloudflare,
   });
 }
+
+/** What Search Console answers a brand that has no property yet, until every write went through. */
+const NO_PROPERTY = { listSites: [], getVerificationToken: { token: TOKEN }, verifySite: {}, addSite: {}, listSitemaps: [{ path: SITEMAP_URL }] };
+
+/** What may be refused on the way to the property, who says why, and the calls that build on it, which are never sent. */
+const REFUSALS = {
+  'the TXT record': { refuse: forbidden, reason: /Authentication error/, unsent: ['verifySite', 'addSite', 'listSitemaps'] },
+  'the proof of the domain': { answers: { verifySite: denied }, reason: /The caller does not have permission/, unsent: ['addSite', 'listSitemaps'] },
+  'the property itself': { answers: { addSite: denied }, reason: /The caller does not have permission/, unsent: ['listSitemaps'] },
+};
 
 describe('search', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -150,11 +180,8 @@ describe('search', () => {
     }));
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const companyRoot = mkTmp('omega-search-company-');
-    const env = ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' });
+    const env = ownEnv(SIGNED_IN);
 
-    const signIn = (root, token) => jetpack.write(path.join(root, '.omega', 'auth', 'google-tokens.json'), {
-      access_token: token, refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES,
-    });
     const askedWith = async () => {
       mock.resetCalls();
       await runService(brandConfig({ gaLinked: true }), { brandRoot, companyRoot, options: { env } });
@@ -179,9 +206,50 @@ describe('search', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(gsc.mutations().length, 0);
+    assert.strictEqual(result.changes, undefined);
     assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
-    assert.strictEqual(result.state.permissionLevel, 'siteOwner');
-    assert.strictEqual(result.output.sitemaps.existing, 1);
+  });
+
+  // ─── What Google and Cloudflare refuse ───────────────────────────────────────
+  for (const [what, { answers, refuse, reason, unsent }] of Object.entries(REFUSALS)) {
+    test(`property: ${what} refused fails the step with its reason, and nothing that builds on it is sent`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const gsc = fakeGsc({ ...NO_PROPERTY, ...answers });
+
+      const result = await runService(brandConfig({ gaLinked: true }), { gsc, cloudflare: fakeCf({ refuse }) });
+
+      assertRefusedAlone(result, 'property', reason);
+      assert.deepStrictEqual(gsc.calls.filter(({ method }) => unsent.includes(method)), []);
+    });
+  }
+
+  test('sitemaps: a refused sitemap fails the step with Google\'s reason, and the others are submitted', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const config = brandConfig({ gaLinked: true });
+    config.search.providers.searchConsole.sitemapPaths = ['/sitemap.xml', '/news.xml'];
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [],
+      submitSitemap: (siteUrl, sitemapUrl) => (sitemapUrl === SITEMAP_URL ? denied() : { submitted: true }),
+    });
+
+    const result = await runService(config, { gsc });
+
+    assertRefusedAlone(result, 'sitemaps', /The caller does not have permission/);
+    assert.deepStrictEqual(ended(result, 'sitemaps'), ['failed', 'made']);
+  });
+
+  test('sitemaps: a write Google refuses with an empty answer fails the step, and names the HTTP status', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    t.mock.method(global, 'fetch', async (url, { method } = {}) => (method === 'PUT'
+      ? new Response(null, { status: 503, headers: { 'content-length': '0' } })
+      : Response.json({ siteEntry: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }], sitemap: [] })));
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    signIn(brandRoot, 'brand-token');
+
+    const result = await runService(brandConfig({ gaLinked: true }), { brandRoot, options: { env: ownEnv(SIGNED_IN) } });
+
+    assertRefusedAlone(result, 'sitemaps', /503/);
   });
 
   // ─── Property creation / verification ────────────────────────────────────────
@@ -212,7 +280,6 @@ describe('search', () => {
     assert.deepStrictEqual(gsc.callsTo('verifySite')[0].args, [DOMAIN, 'DNS_TXT', 'INET_DOMAIN']);
     assert.deepStrictEqual(gsc.callsTo('addSite')[0].args, [PROPERTY_URL]);
     assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
-    assert.strictEqual(result.state.verificationMethod, 'DNS_TXT');
   });
 
   // Another google-site-verification record proves the domain to another
@@ -242,19 +309,40 @@ describe('search', () => {
     assert.deepStrictEqual(posts.map((c) => c.body.content), [`"${TOKEN}"`]);
   });
 
+  test('search: its token is found among more TXT records than one page of them holds, so no second one is written', async () => {
+    const notes = Array.from({ length: 120 }, (_, index) => ({ id: `note-${index}`, type: 'TXT', name: `note-${index}.${DOMAIN}`, content: `"note ${index}"` }));
+    const cf = fakeCf({ txtRecords: [...notes, { id: 'r1', type: 'TXT', name: DOMAIN, content: `"${TOKEN}"` }] });
+
+    const result = await runService(brandConfig({ gaLinked: true }), { gsc: fakeGsc(NO_PROPERTY), cloudflare: cf });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(cf.mutations(), []);
+  });
+
+  test('search: a property Search Console says is there already counts as made, and its sitemaps go on', async () => {
+    const gsc = fakeGsc({ ...NO_PROPERTY, addSite: () => { throw googleError('Requested entity already exists', 'ALREADY_EXISTS'); } });
+
+    const result = await runService(brandConfig({ gaLinked: true }), { gsc, cloudflare: fakeCf() });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual([...new Set(ended(result, 'property'))], ['made']);
+    assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
+    assert.strictEqual(gsc.callsTo('listSitemaps').length, 1);
+  });
+
   test('search: verification still propagating warns and defers the add', async () => {
     const gsc = fakeGsc({
       listSites: [],
       getVerificationToken: { token: TOKEN },
-      verifySite: () => {
-        throw new Error('HTTP 400: The necessary verification token could not be found on your site.');
-      },
+      verifySite: notSpreadYet,
     });
     const cf = fakeCf();
 
     const result = await runService(brandConfig(), { gsc, cloudflare: cf });
 
     assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.ok(operationsOf(result.warned).includes('property'));
     assert.strictEqual(gsc.callsTo('addSite').length, 0);
     // TXT was written — the rerun only needs to verify + add
     assert.strictEqual(cf.mutations().filter((c) => c.httpMethod === 'POST').length, 1);
@@ -266,9 +354,7 @@ describe('search', () => {
     const gsc = fakeGsc({
       listSites: [],
       getVerificationToken: { token: TOKEN },
-      verifySite: () => {
-        throw new Error('HTTP 400: Site has already been verified by this user.');
-      },
+      verifySite: verifiedBefore,
       addSite: {},
       listSitemaps: [{ path: SITEMAP_URL }],
     });
@@ -282,7 +368,8 @@ describe('search', () => {
     assert.strictEqual(gsc.callsTo('addSite').length, 1);
   });
 
-  test('search: no Cloudflare token → manual TXT record + warned', async () => {
+  test('search: no Cloudflare token → warned, with the TXT record to add by hand', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const gsc = fakeGsc({
       listSites: [],
       getVerificationToken: { token: TOKEN },
@@ -291,7 +378,9 @@ describe('search', () => {
     const result = await runService(brandConfig(), { gsc, cloudflare: null });
 
     assert.strictEqual(result.status, 'warned');
-    assert.deepStrictEqual(result.output.property.manualRecord, { name: DOMAIN, type: 'TXT', content: TOKEN });
+    assert.strictEqual(result.failed, undefined);
+    assert.ok(operationsOf(result.warned).includes('property'));
+    assert.ok(lines.join('\n').includes(TOKEN), 'the value to paste is on the screen');
     assert.strictEqual(gsc.callsTo('addSite').length, 0);
   });
 
@@ -384,7 +473,7 @@ describe('search', () => {
     const submits = gsc.callsTo('submitSitemap');
     assert.strictEqual(submits.length, 1);
     assert.deepStrictEqual(submits[0].args, [PROPERTY_URL, SITEMAP_URL]);
-    assert.strictEqual(result.output.sitemaps.submitted, 1);
+    assert.deepStrictEqual(ended(result), ['made']);
   });
 
   test('search: submitSitemap = false skips submission without reading', async () => {
@@ -418,8 +507,9 @@ describe('search', () => {
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('search: dry-run on a fully drifted brand performs zero mutations', async () => {
-    const gsc = fakeGsc({ listSites: [] });
+  test('search: a dry run on a brand with no property writes nothing, and each change is one "would" line and one planned entry', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const gsc = fakeGsc({ listSites: [], getVerificationToken: { token: TOKEN } });
     const cf = fakeCf();
 
     const result = await runService(brandConfig(), {
@@ -428,9 +518,34 @@ describe('search', () => {
       options: { dryRun: true },
     });
 
-    assert.strictEqual(gsc.mutations().length, 0); // not even a verification token is minted
-    assert.strictEqual(cf.calls.length, 0);
-    assert.strictEqual(result.output.property.planned, 'verify-and-add');
+    assert.strictEqual(gsc.mutations().length, 0);
+    assert.strictEqual(cf.mutations().length, 0);
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual([...new Set(ended(result, 'property'))], ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+  });
+
+  test('search: a dry run plans each sitemap that is missing, and submits none', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const gsc = fakeGsc({ listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }], listSitemaps: [] });
+
+    const result = await runService(brandConfig({ gaLinked: true }), { gsc, options: { dryRun: true } });
+
+    assert.strictEqual(gsc.mutations().length, 0);
+    assert.deepStrictEqual(ended(result), ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+  });
+
+  test('search: an interactive run goes straight on from a domain Google calls verified already, with no wait', async (t) => {
+    const gsc = fakeGsc({ ...NO_PROPERTY, verifySite: verifiedBefore });
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const result = await runService(brandConfig({ gaLinked: true }), { gsc, cloudflare: fakeCf() });
+
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(gsc.callsTo('verifySite').length, 1);
+    assert.deepStrictEqual(gsc.callsTo('addSite').map(({ args }) => args), [[PROPERTY_URL]]);
   });
 
   test('search: interactive run polls verification until DNS propagates, then adds the property', async () => {
@@ -440,9 +555,7 @@ describe('search', () => {
       getVerificationToken: { token: TOKEN },
       verifySite: () => {
         verifies++;
-        if (verifies === 1) {
-          throw new Error('HTTP 400: The necessary verification token could not be found on your site.');
-        }
+        if (verifies === 1) notSpreadYet();
         return { site: { identifier: DOMAIN } };
       },
       addSite: { added: true },

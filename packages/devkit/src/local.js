@@ -287,14 +287,12 @@ function brandLockfileStale(installRoot) {
 }
 
 /**
- * The one install a flip of the specs ends in, under the lock refresh's own age limit:
- * npm never checks the age of a version the lock already names. The flags are loaded
- * at the call, since update.js requires this file.
+ * The one install a flip of the specs ends in.
  * @param {string} installRoot - The brand root (or standalone target).
  * @param {object} env - The environment npm runs in and is found on.
  * @returns {Promise<string>} As safeInstall answers.
  */
-const installFlippedSpecs = (installRoot, env) => safeInstall(`npm install ${require('./update.js').releaseAgeFlags()}`, { log: true, config: { cwd: installRoot }, env });
+const installFlippedSpecs = (installRoot, env) => safeInstall('npm install', { log: true, config: { cwd: installRoot }, env });
 
 /**
  * file:-install a brand's @omega.js dependencies from the local monorepo, idempotent.

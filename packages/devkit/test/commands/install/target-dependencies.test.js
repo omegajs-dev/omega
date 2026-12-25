@@ -164,6 +164,20 @@ describe('target-dependencies', () => {
     }
   });
 
+  test('updateManager: a dry run installs nothing, and a line names the version a real one would install', async (t) => {
+    const dir = tmpTarget({ name: 'consumer', devDependencies: { '@omega.js/desktop': '1.0.0' } });
+    const { calls, safeInstall } = installer();
+    const registry = await startRegistry({ '@omega.js/desktop': { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
+    t.after(() => registry.close());
+
+    const said = await printed(t, (sink) => updateManager({
+      projectDir: dir, package: { name: '@omega.js/desktop' }, log: sink, error: sink, safeInstall, dryRun: true, env: registry.env,
+    }));
+
+    assert.deepStrictEqual(calls, []);
+    assert.match(said, /would.*1\.1\.0/i);
+  });
+
   test('updateManager: an uninstalled framework is a loud error, not a silent skip', async () => {
     const dir = tmpTarget({ name: 'consumer' });
     const { calls, safeInstall } = installer();

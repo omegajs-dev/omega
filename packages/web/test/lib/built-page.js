@@ -99,6 +99,12 @@ permalink: /controls
   <span class="badge text-bg-primary" id="badge">New</span>
 
   <input type="checkbox" class="form-check-input" id="half" aria-label="Half checked">
+  <input type="checkbox" class="form-check-input" id="box-empty" aria-label="Not checked">
+  <input type="radio" class="form-check-input" name="plan" id="radio" aria-label="Picked" checked>
+  <input type="radio" class="form-check-input" name="plan" id="radio-empty" aria-label="Not picked">
+  <input type="radio" class="form-check-input" name="color" id="radio-none" aria-label="None picked yet">
+  <input type="radio" class="form-check-input" name="color" id="radio-none-either" aria-label="Nor this one">
+  <div class="form-check form-switch"><input type="checkbox" role="switch" class="form-check-input" id="switch-off" aria-label="Off"></div>
   <ul class="list-group">
     <li class="list-group-item active" id="listed">Active</li>
     <li class="list-group-item">Other</li>
@@ -270,12 +276,15 @@ async function builtPage(address, { mode = 'light', theme, color, open = casePag
       });
     },
 
-    /** The two colors most of an element's middle is painted in: a button's own and its icon's. One alone is no icon to see. */
-    async face(selector) {
+    /**
+     * The two colors most of an element's middle is painted in: a button's own and its icon's. One alone is no icon to see.
+     * `from` and `to` are the fractions of its width to read between.
+     */
+    async face(selector, { from = 0.2, to = 0.8 } = {}) {
       const image = await picture(page, selector);
       const { width, height } = await image.metadata();
-      const [left, top] = [Math.round(width * 0.2), Math.round(height * 0.2)];
-      const data = await image.extract({ left, top, width: width - (2 * left), height: height - (2 * top) }).raw().toBuffer();
+      const [left, right, top] = [width * from, width * to, height * 0.2].map(Math.round);
+      const data = await image.extract({ left, top, width: right - left, height: height - (2 * top) }).raw().toBuffer();
 
       const counts = new Map();
       for (let at = 0; at < data.length; at += 3) {

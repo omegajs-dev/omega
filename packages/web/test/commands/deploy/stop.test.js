@@ -1,23 +1,11 @@
 /**
  * `omega deploy --direct` asked to stop around its gh-pages push: the real verb
- * in a process of its own over a staged target, with real git. The website repo
- * is a bare one in the target's folder, which git is told to use for every
- * github.com address, and it may speak no protocol but `file`. The build, `gh`
- * and GitHub's API are stand-ins, so nothing leaves this machine.
+ * over a staged target whose git hooks hold it there (test/lib/direct-deploy.js).
  */
 const fs = require('node:fs');
-const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, start, runOk, verbEnv, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
-const { webTarget, CLI_RUN } = require('../../lib/web-target.js');
-
-const REPO = 'remote/Fixture-Org/fixture-web.git';
-
-const CONFIG = `{
-  brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
-  repo: { provider: 'github', owner: 'Fixture-Org' },
-  targets: { web: { type: 'web' } },
-}`;
+const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { directDeploy } = require('../../lib/direct-deploy.js');
 
 // Every git hook: the one HOLDS names says it is there, then waits for the file \`answer\`, as a slow disk or remote does,
 // and refuses with the line REFUSES holds, if any.
@@ -26,13 +14,6 @@ const HOOK = `#!/bin/sh
 : > "$TARGET/holding"
 while [ ! -e "$TARGET/answer" ]; do sleep 0.05; done
 [ -z "$REFUSES" ] || { echo "$REFUSES" >&2; exit 1; }
-`;
-
-// Loaded ahead of the verb: GitHub's API as it answers for a website repo no deploy has pushed to
-const NO_BRANCH_YET = `globalThis.fetch = async (url) => {
-  if (!String(url).includes('api.github.com/repos/Fixture-Org/fixture-web/git/ref/heads/gh-pages')) throw new Error('the deploy asked for ' + url);
-  return Response.json({ message: 'Not Found' }, { status: 404 });
-};
 `;
 
 /**
@@ -44,25 +25,11 @@ const NO_BRANCH_YET = `globalThis.fetch = async (url) => {
  *   its target, the branches the website repo has, and the target's deploy records
  */
 async function heldDeploy(t, holds, refuses = '') {
-  const dir = webTarget({
-    'config/omega.json5': CONFIG,
-    'node_modules/.bin/omega': '#!/bin/sh\nmkdir -p dist && echo "<h1>built</h1>" > dist/index.html\n',
-    'bin/gh': '#!/bin/sh\n: > "$TARGET/gh-ran"\nexit 1\n',
-    'hooks/post-index-change': HOOK,
-    'hooks/pre-receive': HOOK,
-    'github-api.js': NO_BRANCH_YET,
-  }, 'omega-deploy-stop-');
-  const at = (name) => path.join(dir, name);
-  for (const tool of ['node_modules/.bin/omega', 'bin/gh', 'hooks/post-index-change', 'hooks/pre-receive']) fs.chmodSync(at(tool), 0o755);
-  runOk('git', ['init', '-q', '--bare', at(REPO)]);
-  fs.writeFileSync(at('gitconfig'), `[user]\n\tname = Fixture\n\temail = fixture@example.com\n[core]\n\thooksPath = ${at('hooks')}\n[url "${at('remote')}/"]\n\tinsteadOf = https://github.com/\n`);
-
-  const env = verbEnv({
-    OMEGA_SKIP_FRESHNESS: '1', GH_TOKEN: 'fixture', TARGET: dir, HOLDS: holds, REFUSES: refuses,
-    GIT_CONFIG_GLOBAL: at('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file',
-    PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`,
-  }, (key) => key.startsWith('GIT_'));
-  const run = start(process.execPath, ['--require', at('github-api.js'), CLI_RUN, 'deploy', '--direct'], { cwd: dir, env, detached: true, timeout: SPAWN_TIMEOUT * 2 });
+  const { at, begin, pushed, records } = directDeploy({ 'index.html': '<h1>built</h1>\n' }, {
+    files: { 'hooks/post-index-change': HOOK, 'hooks/pre-receive': HOOK },
+    env: { HOLDS: holds, REFUSES: refuses },
+  });
+  const run = begin();
   t.after(async () => {
     // A held hook leaves on its own answer, whatever group it runs in
     fs.writeFileSync(at('answer'), '');
@@ -70,13 +37,7 @@ async function heldDeploy(t, holds, refuses = '') {
   });
   await t.waitFor(() => assert.ok(fs.existsSync(at('holding')), run.output()), { timeout: SPAWN_TIMEOUT, interval: 50 });
 
-  const state = at('.omega/state.json');
-  return {
-    run,
-    at,
-    pushed: () => runOk('git', ['branch', '--list', '--format=%(refname:short)'], { cwd: at(REPO) }).trim(),
-    records: () => (fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')).deploy || {} : {}),
-  };
+  return { run, at, pushed, records };
 }
 
 /**

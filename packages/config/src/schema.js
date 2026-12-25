@@ -194,7 +194,7 @@ const SHARED_SCHEMA = [
     type:        'string',
     required:    false,
     match:       /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/,
-    description: "Brand accent color as a hex string, #RGB or #RRGGBB. @omega.js/web composes the --omega-accent ramps (light + dark) from it; unset leaves the theme's neutral placeholder standing. @omega.js/backend colors the newsletter's pictures, links and buttons from it, unless `marketing.newsletter.content.theme` writes a color of its own.",
+    description: "Brand accent color as a hex string, #RGB or #RRGGBB. @omega.js/web composes the --omega-accent ramps (light + dark) from it; unset leaves the theme's neutral placeholder standing. @omega.js/backend colors the buttons and links of every email from it, and the newsletter's pictures; a color written in `marketing.newsletter.content.theme` wins in the newsletter alone.",
   },
   {
     path:        'brand.images',
@@ -920,8 +920,8 @@ const SHARED_SCHEMA = [
     path:        'marketing.newsletter.enabled',
     type:        'boolean',
     required:    false,
-    default:     true,
-    description: 'Role-level switch for the newsletter (default true). false skips the newsletter service, the backend subscriber sync and the recurring newsletter campaign.',
+    default:     false,
+    description: 'Role-level switch for the newsletter (default false). Only true turns on the newsletter service, the backend subscriber sync and the recurring newsletter campaign, which pays for AI and mails the readers.',
   },
   {
     path:        'marketing.newsletter.providers.beehiiv.publicationId',
@@ -939,8 +939,8 @@ const SHARED_SCHEMA = [
     path:        'marketing.prune.enabled',
     type:        'boolean',
     required:    false,
-    default:     true,
-    description: 'Monthly cold-contact prune across both providers. ON by default; false is the off switch.',
+    default:     false,
+    description: 'Monthly cold-contact prune across both providers (default false). Only true turns it on: it deletes contacts at the email services.',
   },
 
   // ── blog ─────────────────────────────────────────────────────────────────

@@ -4,7 +4,8 @@
  *
  * Nothing about the repo shapes is mocked, so what these prove is the manager's
  * half: which repo each role addresses, what visibility it asks for and why, that
- * Pages never lands on the source repo, and that a dry run mutates nothing.
+ * Pages never lands on the source repo, what a write GitHub refuses does, and that
+ * a dry run mutates nothing.
  *
  * The three org-Actions reads of the runner check come from stubs, since their
  * ANSWERS are the whole point of that step.
@@ -23,6 +24,7 @@ const devkit = require('@omega.js/devkit/github-repo');
 const { OPERATIONS } = require('../../../src/config.js');
 const service = require('../../../src/services/repo/index.js');
 const { createGitHub } = require('../../../src/services/repo/lib/github.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { answer, createGh } = require('../../lib/fake-gh.js');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -74,6 +76,28 @@ function brandRoot(isPrivate) {
 function ghWorld(world = {}) {
   return createGh({ user: 'fixture-user', orgs: ['fixture-org'], ...world });
 }
+
+// GitHub's own words for a repo this account may not make, and for a setting it may not change
+const NO_CREATE = 'GraphQL: fixture-user does not have the correct permissions to execute `CreateRepository` (createRepository)';
+const NO_ADMIN = 'gh: Must have admin rights to Repository. (HTTP 403)';
+
+/**
+ * The same fake `gh`, on an account GitHub refuses each call to that `isRefused` picks.
+ * @param {function} execFn - From ghWorld().
+ * @param {function(string[]): boolean} isRefused - Asked with the call's words.
+ * @returns {function} An execFn like ghWorld()'s, whose `.calls` leaves the refused ones out.
+ */
+function refusing(execFn, isRefused) {
+  const exec = (file, args, options) => {
+    if (!isRefused(args)) return execFn(file, args, options);
+    const stderr = `${args[0] === 'repo' ? NO_CREATE : NO_ADMIN}\n`;
+    throw Object.assign(new Error(`Command failed: gh ${args.join(' ')}\n${stderr}`), { status: 1, stdout: '', stderr });
+  };
+  return Object.assign(exec, { calls: execFn.calls, mutations: execFn.mutations });
+}
+
+/** Whether a call's words create the repo `slug`. */
+const creates = (slug) => (args) => args[0] === 'repo' && args[1] === 'create' && args[2] === slug;
 
 /**
  * The gh api endpoints the run touched, in order.
@@ -286,6 +310,37 @@ function brandWithTarget({ target, brandEnv = '', extra = {} }) {
   return { root, targets: [{ name: target, dir: `targets/${target}`, path: targetPath, target }] };
 }
 
+/** A `gh` that takes every secret it is sent: an execFn whose calls' words land on `.calls`. */
+function takesSecrets() {
+  const calls = [];
+  return Object.assign((file, args) => { calls.push(args); return ''; }, { calls });
+}
+
+/**
+ * One run of the whole service over a brand root with targets.
+ *
+ * @param {{ root: string, targets: object[] }} brand - From brandWithTarget().
+ * @param {object} [run]
+ * @param {function} [run.gh] - The `gh` of the two roles, over the converged world by default.
+ * @param {function} [run.send] - The `gh` the secrets go through; none means the one on the env's PATH.
+ * @param {object} [run.options] - The run's options.
+ * @returns {Promise<object>} The run's result.
+ */
+function runTargets({ root, targets }, { gh = ghWorld(convergedWorld()), send, options = {} } = {}) {
+  return service.run({
+    brandId: 'fixture-brand',
+    brandRoot: root,
+    brandConfig: brandConfig(),
+    brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
+    targets,
+    operations: OPERATIONS.repo,
+    options: { env: ownEnv(CI_FLAGS), ...options },
+    serviceData: {},
+    githubApi: client(gh),
+    ...(send ? { execFn: send } : {}),
+  });
+}
+
 describe('repo', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('repo service: a config with no repo block skips, naming repo.owner', async () => {
@@ -326,24 +381,24 @@ describe('repo', () => {
   });
 
   // ─── The plan (dry run) ──────────────────────────────────────────────────────
-  test('dry run: the plan names the private source repo and the public website repo, and mutates nothing', async () => {
+  test('dry run: the plan names the private source repo and the public website repo, each as one "would" line and one planned entry, and mutates nothing', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn), { options: { dryRun: true } });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(execFn.mutations(), []);
 
-    assert.deepStrictEqual(result.output.repo.planned, [`create ${SOURCE} (private)`]);
-    assert.deepStrictEqual(result.output.website.planned, [`create ${WEBSITE} (public: free plan)`]);
-    assert.strictEqual(result.output.website.repos[0].visibility, 'public');
+    assert.deepStrictEqual(operationsOf(result.changes), ['repo', 'website']);
+    assert.deepStrictEqual(wordsOf(result, 'planned'), [`create ${SOURCE} (private)`, `create ${WEBSITE} (public: free plan)`]);
+    assert.deepStrictEqual(unsaid(result, lines), []);
   });
 
   test('dry run: a private brand on a PAID org plans a private website repo, saying which plan', async () => {
     const execFn = ghWorld({ plan: 'team' });
     const result = await run(brandConfig(), client(execFn), { options: { dryRun: true } });
 
-    assert.deepStrictEqual(result.output.website.planned, [`create ${WEBSITE} (private: fixture-org is on the team plan)`]);
-    assert.strictEqual(result.output.website.repos[0].visibility, 'private');
+    assert.strictEqual(wordsOf(result, 'planned')[1], `create ${WEBSITE} (private: fixture-org is on the team plan)`);
   });
 
   test('dry run: a PUBLIC brand publishes both repos, the plan never asked about', async () => {
@@ -351,8 +406,7 @@ describe('repo', () => {
     const api = client(execFn);
     const result = await run(brandConfig(), api, { root: brandRoot(false), options: { dryRun: true } });
 
-    assert.deepStrictEqual(result.output.repo.planned, [`create ${SOURCE} (public)`]);
-    assert.deepStrictEqual(result.output.website.planned, [`create ${WEBSITE} (public: the brand is public)`]);
+    assert.deepStrictEqual(wordsOf(result, 'planned'), [`create ${SOURCE} (public)`, `create ${WEBSITE} (public: the brand is public)`]);
     assert.strictEqual(api.planReads, 0, 'a public brand needs no plan to know the answer');
   });
 
@@ -360,15 +414,62 @@ describe('repo', () => {
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn), { root: brandRoot(undefined), options: { dryRun: true } });
 
-    assert.deepStrictEqual(result.output.repo.planned, [`create ${SOURCE} (private)`]);
+    assert.strictEqual(wordsOf(result, 'planned')[0], `create ${SOURCE} (private)`);
   });
+
+  // ─── What GitHub refuses ─────────────────────────────────────────────────────
+  test('repo: a source repo GitHub refuses to make fails the step with its reason, the website repo is made, and no secret is sent', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const gh = refusing(ghWorld(), creates(SOURCE));
+    const send = takesSecrets();
+
+    const result = await runTargets(brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' }), { gh, send });
+
+    assertRefusedAlone(result, 'repo', /does not have the correct permissions/);
+    assert.strictEqual(gh.calls.filter(creates(WEBSITE)).length, 1);
+    assert.strictEqual(result.warned, undefined, 'the secrets wait for the repo, and are no warning of their own');
+    assert.deepStrictEqual(ended(result, 'secrets'), []);
+    assert.deepStrictEqual(send.calls, []);
+  });
+
+  test('website: a repo GitHub refuses to make fails the step with its reason, its Pages is not asked for, and the other target\'s repo is made', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const config = brandConfig({ targets: { web: { type: 'web' }, community: { type: 'web' } } });
+    const execFn = refusing(ghWorld({ repos: { [SOURCE]: convergedWorld().repos[SOURCE] } }), creates(WEBSITE));
+
+    const result = await run(config, client(execFn));
+
+    assertRefusedAlone(result, 'website', /does not have the correct permissions/);
+    assert.deepStrictEqual(ended(result, 'website'), ['failed', 'made']);
+    assert.strictEqual(execFn.calls.filter(creates('fixture-org/fixture-brand-community')).length, 1);
+    assert.deepStrictEqual(endpoints(execFn).filter((endpoint) => endpoint.startsWith(`repos/${WEBSITE}/`)), []);
+  });
+
+  for (const [what, { step, drift, refused }] of Object.entries({
+    'the visibility of the source repo': { step: 'repo', drift: (world) => { world.repos[SOURCE].private = false; }, refused: `repos/${SOURCE}` },
+    'the Pages of the website repo': { step: 'website', drift: (world) => { world.pages = {}; }, refused: `repos/${WEBSITE}/pages` },
+  })) {
+    test(`${step}: ${what} refused fails the step with GitHub's reason, and the secrets are sent`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const world = convergedWorld();
+      drift(world);
+      const send = takesSecrets();
+
+      const result = await runTargets(brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' }), {
+        gh: refusing(ghWorld(world), (args) => args[1] === refused && args.includes('-X')), send,
+      });
+
+      assertRefusedAlone(result, step, /Must have admin rights to Repository/);
+      assert.ok(send.calls.some((words) => words.includes('CHROME_CLIENT_ID')), 'the last step ran');
+    });
+  }
 
   // ─── The source role ─────────────────────────────────────────────────────────
   test('source: the repo is created private, with no homepage and no initial commit', async () => {
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn));
 
-    assert.strictEqual(result.output.repo.created, true);
+    assert.deepStrictEqual(ended(result, 'repo'), ['made']);
     const create = execFn.calls.find((args) => args[0] === 'repo' && args[1] === 'create');
     assert.deepStrictEqual(create, ['repo', 'create', SOURCE, '--private', '--description', 'A fixture brand']);
     assert.strictEqual(result.state.repo.fullName, SOURCE);
@@ -379,20 +480,21 @@ describe('repo', () => {
 
     const result = await run(brandConfig(), client(execFn));
 
-    assert.strictEqual(result.output.repo.changed, true);
-    assert.deepStrictEqual(result.output.repo.planned, [`${SOURCE}: public -> private`]);
+    assert.deepStrictEqual(ended(result, 'repo'), ['made']);
     const patch = execFn.calls.find((args) => args.includes('-X') && args[1] === `repos/${SOURCE}`);
     assert.deepStrictEqual(patch, ['api', `repos/${SOURCE}`, '-X', 'PATCH', '-F', 'private=true']);
   });
 
-  test('source: a description that is not the brand\'s is replaced with it, and the plan names the new one', async () => {
+  test('source: a description that is not the brand\'s is replaced with it, and the change names the new one', async () => {
     const world = convergedWorld();
     world.repos[SOURCE].description = 'Typed by hand on GitHub';
+    const execFn = ghWorld(world);
 
-    const result = await run(brandConfig(), client(ghWorld(world)));
+    const result = await run(brandConfig(), client(execFn));
 
-    assert.strictEqual(result.output.repo.changed, true);
-    assert.deepStrictEqual(result.output.repo.planned, [`${SOURCE}: description -> ${SOURCE_DESCRIPTION}`]);
+    assert.deepStrictEqual(ended(result), ['made']);
+    assert.ok(wordsOf(result, 'made')[0].includes(SOURCE_DESCRIPTION), wordsOf(result, 'made')[0]);
+    assert.deepStrictEqual(execFn.mutations(), [['api', `repos/${SOURCE}`, '-X', 'PATCH', '-f', `description=${SOURCE_DESCRIPTION}`]]);
   });
 
   test('source: Pages still serving the source repo is a warning with the by-hand steps, never a delete', async () => {
@@ -433,7 +535,7 @@ describe('repo', () => {
     ]);
     assert.ok(!create.includes('--add-readme'), 'a repo that holds the built site alone never starts with a commit');
 
-    assert.strictEqual(result.output.website.repos[0].pagesPending, true);
+    assert.deepStrictEqual(ended(result, 'website'), ['made'], 'the repo, and no Pages yet');
     assert.deepStrictEqual(endpoints(execFn).filter((endpoint) => endpoint === `repos/${WEBSITE}/pages`), []);
   });
 
@@ -444,7 +546,7 @@ describe('repo', () => {
     });
     const result = await run(brandConfig(), client(execFn));
 
-    assert.deepStrictEqual(result.output.website.planned, [`pages ${WEBSITE}: gh-pages -> fixture-brand.test`]);
+    assert.deepStrictEqual(ended(result, 'website'), ['made']);
     const post = execFn.calls.find((args) => args[1] === `repos/${WEBSITE}/pages` && args.includes('POST'));
     assert.deepStrictEqual(post, ['api', `repos/${WEBSITE}/pages`, '-X', 'POST', '-f', 'source[branch]=gh-pages', '-f', 'source[path]=/']);
     const domain = execFn.calls.find((args) => args[1] === `repos/${WEBSITE}/pages` && args.includes('PUT'));
@@ -458,12 +560,11 @@ describe('repo', () => {
 
     const result = await run(config, api, { options: { dryRun: true } });
 
-    assert.deepStrictEqual(result.output.website.repos.map((repo) => repo.slug), [
-      WEBSITE,
-      'fixture-org/fixture-brand-community',
+    assert.deepStrictEqual(wordsOf(result, 'planned').slice(1), [
+      `create ${WEBSITE} (public: free plan)`,
+      'create fixture-org/fixture-brand-community (public: free plan)',
     ]);
     assert.strictEqual(api.planReads, 1, 'the plan is the org\'s, not the target\'s');
-    assert.match(result.output.website.planned.join('\n'), /create fixture-org\/fixture-brand-community \(public: free plan\)/);
   });
 
   test('website: the second target\'s Pages domain is its OWN subdomain', async () => {
@@ -497,7 +598,7 @@ describe('repo', () => {
 
     const result = await run(config, client(execFn));
 
-    assert.deepStrictEqual(result.output.website.planned, [`pages ${WEBSITE}: gh-pages`], 'the branch, and no domain');
+    assert.deepStrictEqual(ended(result, 'website'), ['made'], 'the branch');
     const domain = execFn.calls.find((args) => args[1] === `repos/${WEBSITE}/pages` && args.includes('PUT'));
     assert.strictEqual(domain, undefined, 'no cname is ever PUT for a project site');
   });
@@ -506,7 +607,7 @@ describe('repo', () => {
     const execFn = ghWorld();
     const result = await run(brandConfig({ targets: { backend: { type: 'backend' } } }), client(execFn));
 
-    assert.strictEqual(result.output.website.skipped, 'no GitHub-hosted web target');
+    assert.deepStrictEqual(operationsOf(result.changes), ['repo']);
     assert.deepStrictEqual(endpoints(execFn).filter((endpoint) => endpoint.includes('-web')), []);
   });
 
@@ -517,7 +618,7 @@ describe('repo', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(execFn.mutations(), []);
-    assert.deepStrictEqual(result.output.website.planned, []);
+    assert.strictEqual(result.changes, undefined);
   });
 
   test('runners: an org group that allows public repositories passes', async () => {
@@ -735,59 +836,43 @@ describe('repo', () => {
     assert.match(result.error, /Allow public repositories/);
   });
 
-  test('secrets: a dry run plans the target\'s key NAMES and issues no gh call', async () => {
-    const { root, targets } = brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' });
-    const execFn = ghWorld(convergedWorld());
-    const secretsGh = ghWorld(convergedWorld());
+  test('secrets: a dry run plans the target\'s key NAMES and issues no gh call', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const send = takesSecrets();
 
-    const result = await service.run({
-      brandId: 'fixture-brand',
-      brandRoot: root,
-      brandConfig: brandConfig(),
-      brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
-      targets,
-      operations: OPERATIONS.repo,
-      options: { dryRun: true, env: ownEnv(CI_FLAGS) },
-      serviceData: {},
-      githubApi: client(execFn),
-      execFn: secretsGh,
+    const result = await runTargets(brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' }), {
+      send, options: { dryRun: true, env: ownEnv(CI_FLAGS) },
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(result.output.secrets.extension.planned, ['CHROME_CLIENT_ID']);
-    assert.deepStrictEqual(secretsGh.calls, [], 'a dry run sends nothing');
+    assert.deepStrictEqual(ended(result), ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    assert.match(lines.join('\n'), /CHROME_CLIENT_ID/);
+    assert.deepStrictEqual(send.calls, [], 'a dry run sends nothing');
   });
 
-  test('secrets: a REFUSED target is the operation\'s error, with the key and its fix', async () => {
+  test('secrets: a REFUSED target is the operation\'s error, with the key and its fix', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const send = takesSecrets();
+
     // Apple signing declared, no signing tree: the mac set is required and the
     // cascade cannot value it, so the publisher refuses and publishes nothing.
-    const { root, targets } = brandWithTarget({
+    const result = await runTargets(brandWithTarget({
       target: 'desktop',
       brandEnv: 'CSC_KEY_PASSWORD=pw\n',
       extra: { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } },
-    });
-    const secretsGh = ghWorld(convergedWorld());
-
-    const result = await service.run({
-      brandId: 'fixture-brand',
-      brandRoot: root,
-      brandConfig: brandConfig(),
-      brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
-      targets,
-      operations: OPERATIONS.repo,
-      options: { env: ownEnv(CI_FLAGS) },
-      serviceData: {},
-      githubApi: client(ghWorld(convergedWorld())),
-      execFn: secretsGh,
-    });
+    }), { send });
 
     assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /CSC_LINK/);
-    assert.match(result.error, /omega manage --service certificates/);
-    assert.deepStrictEqual(secretsGh.calls, [], 'a refusal publishes nothing');
+    assert.deepStrictEqual(operationsOf(result.failed), ['secrets']);
+    const printed = lines.join('\n');
+    assert.match(printed, /CSC_LINK/);
+    assert.match(printed, /omega manage --service certificates/);
+    assert.deepStrictEqual(send.calls, [], 'a refusal publishes nothing');
   });
 
-  test('secrets: a key gh refuses is the operation\'s error, naming the target, the key and the reason, and the next target is still sent', { skip: NO_RECORDED_TOOLS }, async () => {
+  test('secrets: a key gh refuses is the operation\'s error, naming the target, the key and the reason, and the next target is still sent', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
     const { root, targets } = brandWithTarget({
       target: 'extension',
       brandEnv: 'CHROME_CLIENT_ID=client-fixture\nMY_KEY=own-fixture\n',
@@ -795,23 +880,16 @@ describe('repo', () => {
     });
     const web = path.join(root, 'targets', 'web');
     jetpack.write(path.join(web, 'package.json'), { name: 'fixture-brand-web', private: true });
-    const { env: { PATH } } = recordTools({ gh: { 'secret set CHROME_CLIENT_ID': { status: 1, stderr: 'HTTP 403: no access' } } });
+    const { env: { PATH }, ran } = recordTools({ gh: { 'secret set CHROME_CLIENT_ID': { status: 1, stderr: 'HTTP 403: no access' } } });
 
-    const result = await service.run({
-      brandId: 'fixture-brand',
-      brandRoot: root,
-      brandConfig: brandConfig(),
-      brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
-      targets: [...targets, { name: 'web', dir: 'targets/web', path: web, target: 'web' }],
-      operations: OPERATIONS.repo,
+    const result = await runTargets({ root, targets: [...targets, { name: 'web', dir: 'targets/web', path: web, target: 'web' }] }, {
       options: { env: { ...ownEnv(CI_FLAGS), PATH } },
-      serviceData: {},
-      githubApi: client(ghWorld(convergedWorld())),
     });
 
-    assert.strictEqual(result.status, 'error');
-    assert.strictEqual(result.error, 'targets/extension: CHROME_CLIENT_ID: HTTP 403: no access');
-    assert.deepStrictEqual(result.output.secrets.extension.published, ['MY_KEY']);
-    assert.deepStrictEqual(result.output.secrets.web.published, ['MY_KEY']);
+    assertRefusedAlone(result, 'secrets', /HTTP 403: no access/);
+    const [{ what, reason }, ...others] = result.changes.filter(({ status }) => status === 'failed');
+    assert.deepStrictEqual(others, []);
+    for (const named of ['extension', 'CHROME_CLIENT_ID']) assert.ok(`${what}: ${reason}`.includes(named), `${what}: ${reason}`);
+    assert.strictEqual(ran().filter((command) => command.startsWith(`gh secret set MY_KEY --repo ${SOURCE}`)).length, 2, 'the refused target\'s other key, and the next target\'s');
   });
 });

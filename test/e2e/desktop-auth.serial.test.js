@@ -74,7 +74,7 @@ function skipReason() {
 // Copy the bundled fixture and apply the two test-time overrides. Everything
 // else (main.js, preload, views, styles) is the fixture verbatim, so what
 // boots here is the same consumer shape the desktop boot suite proves.
-function stageApp({ projectId, apiKey, ports }) {
+function stageApp({ projectId, apiKey }) {
   fs.rmSync(APP_DIR, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(APP_DIR), { recursive: true });
   fs.cpSync(FIXTURE, APP_DIR, {
@@ -106,12 +106,6 @@ function stageApp({ projectId, apiKey, ports }) {
       contact: { email: 'support@desktop-auth-e2e.test' },
       images: { icon: '' },
     },
-    // The baked word. The RUNNING environment beats it: the boot run
-    // names `testing`, main and the renderer both answer it, and the renderer's
-    // @omega.js/client connects to the auth/firestore emulators in any
-    // non-production environment, reading the ports from `dev.ports`.
-    environment: 'development',
-    dev: { ports },
     cloud: {
       provider: 'firebase',
       // The renderer's @omega.js/client boots Messaging, which refuses a config
@@ -196,7 +190,7 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
   }));
 
   test('a consumer app is staged from the bundled fixture', step((t) => {
-    stageApp({ projectId, apiKey: API_KEY, ports });
+    stageApp({ projectId, apiKey: API_KEY });
     t.diagnostic(path.relative(ROOT, APP_DIR));
   }));
 
@@ -208,6 +202,10 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
     cleanApp = done;
     assert.strictEqual(boot.error, undefined, boot.error);
     assert.strictEqual(boot.skip, undefined, boot.skip);
+
+    // The boot run builds for production, whose snapshot carries no port map, and a renderer
+    // reads its ports there alone: this is the line `omega dev` rewrites on a page it serves.
+    fs.appendFileSync(path.join(boot.appRoot, 'dist', 'build.js'), `self.OMEGA_BUILD_JSON.config.dev = ${JSON.stringify({ ports })};\n`);
 
     // Set once for the file's own process, whose env the app child takes: the
     // ports and the token exist only from here on, and nothing puts them back.

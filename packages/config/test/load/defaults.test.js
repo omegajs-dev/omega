@@ -38,12 +38,10 @@ describe('defaults', () => {
     assert.strictEqual(defaults.repo, undefined);
   });
 
-  test('schemaDefaults: marketing.prune.enabled defaults TRUE', () => {
-    // Pruning is ON by default, and a brand can turn it off.
-    const rule = SHARED_SCHEMA.find((entry) => entry.path === 'marketing.prune.enabled');
+  test('schemaDefaults: marketing email is on, the newsletter and the clean-up of contacts are off', () => {
+    const { campaigns, newsletter, prune } = schemaDefaults().marketing;
 
-    assert.strictEqual(rule.default, true);
-    assert.strictEqual(schemaDefaults().marketing.prune.enabled, true);
+    assert.deepStrictEqual({ campaigns: campaigns.enabled, newsletter: newsletter.enabled, prune: prune.enabled }, { campaigns: true, newsletter: false, prune: false });
   });
 
   test('schemaDefaults: owner-only decisions and provisioned ids carry NO default', () => {
@@ -71,11 +69,11 @@ describe('defaults', () => {
 
   test('schemaDefaults: each call returns its own copy — a caller cannot mutate the schema', () => {
     const first = schemaDefaults();
-    first.marketing.prune.enabled = false;
+    first.marketing.campaigns.enabled = false;
     first.search.providers.searchConsole.sitemapPaths.push('/sitemap-2.xml');
 
     const second = schemaDefaults();
-    assert.strictEqual(second.marketing.prune.enabled, true);
+    assert.strictEqual(second.marketing.campaigns.enabled, true);
     assert.deepStrictEqual(second.search.providers.searchConsole.sitemapPaths, ['/sitemap.xml']);
   });
 
@@ -87,7 +85,7 @@ describe('defaults', () => {
   });
 
   test('schemaDefaults: a target overlays its OWN refinements on the shared set', () => {
-    assert.strictEqual(schemaDefaults('web').marketing.prune.enabled, true, 'the shared set always applies');
+    assert.strictEqual(schemaDefaults('web').marketing.campaigns.enabled, true, 'the shared set always applies');
 
     // Each target's own defaults, never another target's: the rules overlay the
     // same top-level namespace, so `categories` is the extension's answer and a
@@ -108,14 +106,14 @@ describe('defaults', () => {
   test('loadConfig: schema defaults are the LOWEST layer, so a brand value beats them', () => {
     const root = makeBrand('defaults-lowest', `{
   brand: { id: 'mini', name: 'MiniCo' },
-  marketing: { prune: { enabled: false } },
+  marketing: { prune: { enabled: true } },
   targets: { web: { type: 'web' } },
 }
 `);
 
     const { config } = loadConfig(root, 'web');
 
-    assert.strictEqual(config.marketing.prune.enabled, false, 'the brand file wins');
+    assert.strictEqual(config.marketing.prune.enabled, true, 'the brand file wins');
     assert.strictEqual(config.marketing.campaigns.enabled, true, 'the untouched default still lands');
     assert.strictEqual(config.repo, undefined, 'a brand that declares no repo block resolves none');
   });
@@ -127,9 +125,9 @@ describe('defaults', () => {
 }
 `);
 
-    const { config } = loadConfig(root, 'web', { defaults: { marketing: { prune: { enabled: false } } } });
+    const { config } = loadConfig(root, 'web', { defaults: { marketing: { campaigns: { enabled: false } } } });
 
-    assert.strictEqual(config.marketing.prune.enabled, false, 'a genuine framework difference overrides the schema default');
+    assert.strictEqual(config.marketing.campaigns.enabled, false, 'a genuine framework difference overrides the schema default');
   });
 
   // ─── translation.include ───
@@ -159,7 +157,7 @@ describe('defaults', () => {
     const brand = {
       brand: { id: 'mini', name: 'MiniCo' },
       payment: { enabled: true, currency: 'USD' },
-      marketing: { newsletter: { enabled: true } },
+      marketing: { campaigns: { enabled: true } },
       // Some of the section's defaults, as a file from before the others has it
       forms: { providers: { slapform: { enabled: true, updateFormInfo: true } } },
       search: { providers: { searchConsole: { sitemapPaths: ['/sitemap.xml'] } } },
@@ -167,7 +165,7 @@ describe('defaults', () => {
     };
     const company = {
       payment: { currency: 'EUR' },
-      marketing: { newsletter: false },
+      marketing: { campaigns: false },
       forms: { providers: { slapform: false } },
       search: { providers: { searchConsole: { sitemapPaths: ['/pages.xml'] } } },
     };
@@ -176,7 +174,7 @@ describe('defaults', () => {
 
     assert.deepStrictEqual(byPath, {
       'payment.currency': { value: 'USD', company: 'EUR' },
-      'marketing.newsletter': { value: { enabled: true }, company: false },
+      'marketing.campaigns': { value: { enabled: true }, company: false },
       'forms.providers.slapform': { value: { enabled: true, updateFormInfo: true }, company: false },
       'search.providers.searchConsole.sitemapPaths': { value: ['/sitemap.xml'], company: ['/pages.xml'] },
     });
@@ -186,7 +184,7 @@ describe('defaults', () => {
     const pairs = [
       ['the default, which the company says too', { payment: { currency: 'USD' } }, { payment: { currency: 'USD' } }],
       ['no default', { payment: { currency: 'GBP' } }, { payment: { currency: 'EUR' } }],
-      ['a section holding an id of the brand\'s', { marketing: { newsletter: { enabled: true, providers: { beehiiv: { publicationId: 'pub-1' } } } } }, { marketing: { newsletter: false } }],
+      ['a section holding an id of the brand\'s', { marketing: { campaigns: { enabled: true, providers: { sendgrid: { listId: 'lst-1' } } } } }, { marketing: { campaigns: false } }],
       ['the Apple name prefix', { certificates: { providers: { apple: { bundleIdPrefix: 'com.mini' } } } }, { certificates: { providers: { apple: { bundleIdPrefix: 'com.acme' } } } }],
     ];
 

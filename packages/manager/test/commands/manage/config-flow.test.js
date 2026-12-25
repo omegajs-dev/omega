@@ -480,6 +480,24 @@ describe('config-flow', () => {
     }
   });
 
+  test('config-flow: a create-new handler that made nothing answers null: nothing is saved, and nothing is said to be created', async (t) => {
+    t.after(afterEachHook);
+    const tty = openTtyPrompt();
+    const lines = captureConsole(t);
+    try {
+      const context = makeContext();
+      const run = resolveConfigValue(context, accountSpec({ createNew: { label: 'account', handler: async () => null } }));
+      await tty.answer('Set up now?', '\r');
+      await tty.answer('Select Google Analytics account:', `${UP_ARROW}\r`);
+
+      assert.strictEqual(await run, null);
+      assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
+      assert.doesNotMatch(lines.join('\n'), /created/i);
+    } finally {
+      tty.close();
+    }
+  });
+
   test('config-flow: create-new via browser refreshes the list and lands the new pick', async (t) => {
     t.after(afterEachHook);
     const opened = [];

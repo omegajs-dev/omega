@@ -33,6 +33,7 @@
 
 - **Skipping a layer is the exception, not the default.** Skip one ONLY when the feature genuinely has no surface there: a pure build-time utility has no UI; a CSS-only tweak has no logic to call.
 - Convenience is never a reason: logic tests prove the logic, UI tests prove the wiring (a button can come unhooked while every logic test stays green), boot tests prove the packaging. When in doubt, write the test.
+- **Content gets no test, and neither does what omega makes from it**: [what needs no test in a brand](../shared/testing.md#what-needs-no-test-in-a-brand).
 
 ## Running tests
 

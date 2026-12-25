@@ -72,13 +72,13 @@ module.exports = async function ensurePaymentProvider(context) {
     // handler in the same walk, and the service runner merges every
     // operation's output into one flat map — a bare `users` key would
     // silently overwrite the users migration's stats.
-    for (const [collection, stats] of Object.entries(result.output || {})) {
+    for (const [collection, stats] of Object.entries(result.output)) {
       output[`payment-provider:${collection}`] = stats;
     }
 
-    // A REST failure is credentials or permissions, which every remaining
-    // collection would hit identically — stop and report rather than five
-    // copies of the same error.
+    // A read that failed is credentials or permissions, which every remaining
+    // collection would hit identically: stop and report rather than five
+    // copies of the same error. A refused document stops none of them.
     if (result.status === 'error') {
       return { ...result, output };
     }

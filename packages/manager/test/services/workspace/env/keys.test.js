@@ -14,12 +14,12 @@ const { parseEnv } = require('node:util');
 
 const { ENV_SCHEMA, generatedEnvKeys } = require('@omega.js/config');
 const { CUSTOM_MARKER } = require('@omega.js/devkit/merge-line-files');
-const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
-const { companyMachine } = require('../../lib/company-machine.js');
+const { buildScaffoldPlan } = require('../../../../src/lib/scaffold.js');
+const { companyMachine } = require('../../../lib/company-machine.js');
 
 const GENERATED_ENV_KEYS = generatedEnvKeys();
 
-const envKeysOp = require('../../../src/services/workspace/ensure/env-keys.js');
+const envKeysOp = require('../../../../src/services/workspace/ensure/env-keys.js');
 
 /**
  * An env of the run's own with every generated key absent from the cascade (the

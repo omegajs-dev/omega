@@ -11,11 +11,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The two workflow-owned names (the generated block below never restates a
+  # The one workflow-owned secret (the generated block below never restates a
   # key the template already declares, and a repeated YAML mapping key is
-  # invalid). Both are backend runtime keys, so both ride into the .env below.
+  # invalid). It is a backend runtime key, so it rides into the .env below.
   GH_TOKEN: ${{ secrets.GH_TOKEN }}
-  CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
   NODE_VERSION: '{{ versions.node }}'
   # No NODE_ENV here, deliberately: npm skips devDependencies under `NODE_ENV=production`,
   # which would leave @omega.js/manager and every framework declared as one off the

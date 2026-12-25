@@ -209,6 +209,7 @@ Today's readers:
 ### What the owner sees
 
 - The line that says an answer was saved names the file: `✓ CLOUDFLARE_TOKEN saved to the company .env (<full path>), for every brand of it`. A line that asks for a missing key or value names the same file.
+- **A value picked for something new is saved once that thing is made**: the organization of a new project ([cloud.md](cloud.md#config)), and the Google Analytics account of a new property ([analytics.md](analytics.md#config)).
 - **Two brands, two answers**: the first is saved for the company. A brand that needs another one writes it in its own file. To change it for all, edit the company's file.
 - **A company file that cannot be written stops that service**, with an error that names the file. The answer is not put in the brand instead.
 - The company brand is a brand of its own company: a shared answer given there lands in its `company/` folder.
@@ -227,6 +228,7 @@ Today's readers:
 
 - **It changes nothing, and the run does not count as warned.** omega cannot tell such a line from one the owner wrote on purpose with the same value, so the line may stay.
 - **A line is named only when it holds omega's default and the company says something else.** An equal answer, another value, and a section that holds anything of the brand's own are never named, and a brand with no company has nothing to name.
+  - So `marketing.newsletter.enabled: false` in a brand is named under a company's `true`. Leave it where the newsletter should stay off.
 - **A section the company turned off with `false` is one path**, when the brand's section holds nothing but omega's defaults.
 - **A company's `targets.<name>` entry** is read against the brand's own entry of that name and against its shared keys, whichever of them hides it.
 - **Only the two `config/omega.json5` files are read.** An environment overlay and `config/seo.json5` are not. A line in the brand's own `targets.<name>` entry over a shared line of the company is not named either.

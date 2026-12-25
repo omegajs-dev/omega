@@ -1,14 +1,18 @@
 /**
  * Ensure the Stripe account's business profile matches brand config
- * (name, url, support email, support url). Diff-then-update; account
- * updates aren't supported on every account type (org sub-accounts), so an
- * update failure warns instead of erroring. Disable entirely with
- * payment.providers.stripe.updateAccountInfo = false. A brand on a default
- * Pages host derives no support email from its host: with no
- * brand.contact.email the step skips with the default-address reason.
+ * (name, url, support email, support url).
+ *
+ * Stripe lets no key change an account's own profile, so a refusal waits for the owner:
+ * the Dashboard, or payment.providers.stripe.updateAccountInfo = false. With no
+ * brand.contact.email a brand on a default Pages host has no support address, and the
+ * step skips with that reason.
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
+const { change, firstLine } = require('../../../lib/change.js');
+const { isRefused } = require('../../../lib/refused.js');
+
+const DASHBOARD_URL = 'https://dashboard.stripe.com/settings/account';
 
 /**
  * Build desired account settings from brand config
@@ -43,18 +47,30 @@ function getAccountUpdates(account, desired) {
   return Object.keys(bpUpdates).length > 0 ? { business_profile: bpUpdates } : null;
 }
 
+/**
+ * What the owner does after Stripe says no to the update. No answer (an error with no status), a
+ * fault at Stripe and "too many requests" are no such no, and stay failures.
+ *
+ * @param {Error} error
+ * @returns {string|undefined}
+ */
+function ownerMustAct(error) {
+  return isRefused(error.statusCode) && error.type !== 'StripeRateLimitError'
+    ? `change the profile in the Stripe Dashboard (${DASHBOARD_URL}), or turn this step off with payment.providers.stripe.updateAccountInfo: false. Stripe says: ${firstLine(error)}`
+    : undefined;
+}
+
 module.exports = async function ensureStripeAccount(context) {
-  const { brandConfig, stripeApi: api, options } = context;
-  const dryRun = options?.dryRun || false;
+  const { brandConfig, stripeApi: api } = context;
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ Stripe not configured')}`);
-    return {};
+    return;
   }
 
   if (brandConfig.payment?.providers?.stripe?.updateAccountInfo === false) {
     console.log(`      ${chalk.dim('⊘ Account updates disabled (updateAccountInfo = false)')}`);
-    return {};
+    return;
   }
 
   const pagesReason = brandConfig.brand.contact?.email ? null : defaultAddressReason(brandConfig.brand.url);
@@ -63,6 +79,7 @@ module.exports = async function ensureStripeAccount(context) {
     return { output: { stripeAccount: { reason: pagesReason } } };
   }
 
+  // === READ ===
   let account;
   try {
     account = await api.getAccount();
@@ -71,32 +88,22 @@ module.exports = async function ensureStripeAccount(context) {
     return { status: 'warned', reason: 'could not read the Stripe account', output: { stripeAccount: { error: error.message } } };
   }
 
-  const desired = buildDesiredAccount(brandConfig);
-  const updates = getAccountUpdates(account, desired);
-
+  // === COMPARE ===
+  const updates = getAccountUpdates(account, buildDesiredAccount(brandConfig));
   if (!updates) {
     console.log(`      ${chalk.green('✓')} Account settings up to date`);
-    return { output: { stripeAccount: { updated: false } } };
+    return;
   }
 
-  // Log what's changing
   for (const [key, value] of Object.entries(updates.business_profile)) {
     const current = account.business_profile?.[key] || '(none)';
     console.log(`      ${key}: "${current}" ${chalk.dim('→')} "${chalk.cyan(value)}"`);
   }
 
-  if (dryRun) {
-    console.log(`      ${chalk.cyan('~')} Would update account settings ${chalk.yellow('[DRY RUN]')}`);
-    return { output: { stripeAccount: { planned: 'update' } } };
-  }
-
-  try {
-    await api.updateAccount(account.id, updates);
-    console.log(`      ${chalk.green('✓')} Account settings updated`);
-    return { output: { stripeAccount: { updated: true } } };
-  } catch (error) {
-    // Account updates may not be supported for this account type
-    console.log(`      ${chalk.yellow('⚠')} Could not update account${chalk.dim(`: ${error.message}`)}`);
-    return { status: 'warned', reason: 'could not update the Stripe account settings', output: { stripeAccount: { error: error.message } } };
-  }
+  // === CHANGE ===
+  await change(context, {
+    what: `correct ${Object.keys(updates.business_profile).join(', ')} of the Stripe account's profile`,
+    write: () => api.updateAccount(account.id, updates),
+    known: ownerMustAct,
+  });
 };

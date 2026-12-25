@@ -12,9 +12,11 @@
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
+const { change, firstLine } = require('../../../lib/change.js');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { confirmSetup, readTriState } = require('../../../lib/config-flow.js');
 const { googleTokenStorePath } = require('../../../lib/google-auth.js');
+const { alreadyThere } = require('../lib/refusals.js');
 
 // Where the gate's disable outcome lands the tri-state `false`.
 // The AUDIENCE opts out on its own — a brand that accepts an org-only sign-in
@@ -102,7 +104,8 @@ async function ensureExternalAudience(context, brand) {
         promptMessage: `Switch ${chalk.cyan(projectId)}'s audience to External (Audience → Publish app).`,
         waitMessage: 'Waiting for the consent audience to flip to External',
         check: async () => {
-          const [fresh] = await api.listBrands(projectId);
+          // A look that failed says nothing of the audience: ask again
+          const [fresh] = await api.listBrands(projectId).catch(() => []);
           return fresh && fresh.orgInternalOnly !== true ? { done: true, result: fresh } : { done: false };
         },
         intervalMs: AUDIENCE_POLL_MS,
@@ -122,14 +125,13 @@ async function ensureExternalAudience(context, brand) {
 }
 
 /**
- * Reconcile an existing brand's audience and report the screen as it stands.
- * The handler return for every path that READ the brand off the account.
+ * Reconcile a brand's audience and report the screen as it stands.
  *
  * @param {object} context - The handler context.
- * @param {object} brand - The existing IAP brand resource.
+ * @param {object} brand - The IAP brand resource just read or created.
  * @returns {Promise<object>} The handler return ({ status?, state }).
  */
-async function reportExistingBrand(context, brand) {
+async function reportBrand(context, brand) {
   const audience = await ensureExternalAudience(context, brand);
 
   logBrandingManualStep(context.projectId);
@@ -157,17 +159,12 @@ module.exports = async function ensureOAuthConsent(context) {
   if (existingBrands.length > 0) {
     console.log(`      ${chalk.green('✓')} OAuth consent screen exists`);
 
-    return reportExistingBrand(context, existingBrands[0]);
+    return reportBrand(context, existingBrands[0]);
   }
 
-  // === WRITE ===
-  if (options.dryRun) {
-    const planned = brandConfig.cloud?.supportEmail || "(authorizing user's email)";
-    return dryRunPlan(`create OAuth consent screen (${brandName}, ${planned})`, { output: { oauthConsent: { planned: 'create' } } });
-  }
-
+  // A dry run asks nobody who is signed in
   const supportEmail = brandConfig.cloud?.supportEmail
-    || await api.getAuthenticatedEmail();
+    || (options.dryRun ? "the authorizing user's email" : await api.getAuthenticatedEmail());
 
   if (!supportEmail) {
     console.log(`      ${chalk.yellow('⚠')} No usable support email: Google only accepts one the authorizing user OWNS`);
@@ -175,57 +172,25 @@ module.exports = async function ensureOAuthConsent(context) {
     return { status: 'warned', reason: 'no ownable support email: re-auth for the email scope or set cloud.supportEmail', output: { oauthConsent: { note: 'no ownable supportEmail available' } } };
   }
 
-  console.log('      Creating OAuth consent screen...');
-  try {
-    const brand = await api.createBrand(projectId, brandName, supportEmail);
-    console.log(`      ${chalk.green('✓')} Created OAuth consent screen`);
-    console.log(`        ${chalk.dim('→')} Application: ${chalk.cyan(brandName)}`);
-    console.log(`        ${chalk.dim('→')} Support email: ${chalk.cyan(supportEmail)}`);
+  // === CHANGE === Google makes one only in a project of an organization, and answers any
+  // other with 400 "Project must belong to an organization"
+  const made = await change(context, {
+    what: `create the OAuth consent screen (${brandName}, ${supportEmail})`,
+    write: () => api.createBrand(projectId, brandName, supportEmail),
+    known: (error) => alreadyThere(error)
+      || (firstLine(error).includes('must belong to an organization')
+        ? `${projectId} belongs to no organization, so the consent screen is made in the console`
+        : undefined),
+    help: `Create it by hand: ${chalk.cyan(`https://console.cloud.google.com/apis/credentials/consent?project=${projectId}`)}`,
+  });
+  if (!made) return;
 
-    // An API-made brand is born INTERNAL, always (proven live): the
-    // audience is READ off the new brand and taken through the same stopper
-    // as any other, never assumed
-    const audience = await ensureExternalAudience(context, brand);
+  // One that was there already is one the list above missed: read back, so this run still
+  // reconciles its audience. A new one is born Internal, and takes the same stopper
+  const [brand] = made.answer
+    ? [{ applicationTitle: brandName, supportEmail, ...made.answer }]
+    : await api.listBrands(projectId);
+  if (!brand) return;
 
-    logBrandingManualStep(projectId);
-
-    return {
-      ...(audience.status ? { status: audience.status, reason: audience.reason } : {}),
-      state: {
-        oauthConsent: {
-          brandName: brand.name,
-          applicationTitle: brandName,
-          supportEmail,
-          audience: audience.audience,
-        },
-      },
-    };
-  } catch (error) {
-    if (error.message?.includes('already exists')) {
-      console.log(`      ${chalk.green('✓')} OAuth consent screen already exists`);
-
-      // The list above missed it (IAP's list lags a create by another run, or
-      // a concurrent one won): read it back so this run still reconciles the
-      // audience and reports the screen, instead of saying nothing about it
-      const [existing] = await api.listBrands(projectId);
-      if (!existing) {
-        return {};
-      }
-
-      return reportExistingBrand(context, existing);
-    }
-
-    // Brand creation is ORG-ONLY (proven live): an org-less project
-    // answers 400 "Project must belong to an organization". A known cause
-    // gets named, never the generic could-not-create line
-    if (error.message?.includes('must belong to an organization')) {
-      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(projectId)} belongs to no organization: Google only creates a consent screen in an org-owned project`);
-      console.log(`      ${chalk.dim('→')} Create it by hand: ${chalk.cyan(`https://console.cloud.google.com/apis/credentials/consent?project=${projectId}`)}`);
-      return { status: 'warned', reason: 'the project belongs to no organization: create the consent screen in the console', output: { oauthConsent: { note: 'org-less project: brand creation is org-only' } } };
-    }
-
-    console.log(`      ${chalk.yellow('⚠')} Could not create OAuth consent screen${chalk.dim(`: ${error.message}`)}`);
-    console.log(`      ${chalk.dim('→')} Configure manually: ${chalk.cyan(`https://console.cloud.google.com/apis/credentials/consent?project=${projectId}`)}`);
-    return { status: 'warned', reason: 'could not create the OAuth consent screen', output: { oauthConsent: { error: error.message } } };
-  }
+  return reportBrand(context, brand);
 };

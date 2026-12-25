@@ -26,7 +26,7 @@ class RunSummary {
    * @param {string} brandId - Brand ID
    * @param {string} brandName - Brand display name
    * @param {string} serviceName - Service that ran
-   * @param {Object} result - Result from runService() { status, error?, output? }
+   * @param {Object} result - Result from runService() { status, error?, output?, changes? }
    */
   add(brandId, brandName, serviceName, result) {
     this.entries.push({ brandId, brandName, serviceName, result });
@@ -96,19 +96,33 @@ class RunSummary {
     }
     console.log(`  ${chalk.dim('Results:')}   ${resultParts.join('')}`);
 
+    const changes = this._countChanges();
+    if (changes) {
+      console.log(`  ${chalk.dim('Changes:')} ${changes}`);
+    }
+
     // Per-brand breakdown
     console.log('');
     for (const brandId of brandSet) {
       const brandEntries = this.entries.filter((e) => e.brandId === brandId);
       const brandName = brandEntries[0].brandName;
       const brandErrors = brandEntries.filter((e) => this._isError(e));
-      const brandWarnings = brandEntries.filter((e) => e.result.status === 'warned');
+      const brandWarnings = brandEntries.filter((e) => e.result.status === 'warned' || this._getWarnings(e.result).length > 0);
 
       if (brandErrors.length > 0) {
         console.log(`  ${chalk.red('✗')} ${chalk.bold(brandName)}`);
 
         for (const entry of brandErrors) {
           const details = this._getErrorDetails(entry.serviceName, entry.result);
+
+          for (const detail of details) {
+            console.log(`      ${detail}`);
+          }
+        }
+
+        // Beside a failure a warning carries its own mark, since one service can have both
+        for (const entry of brandWarnings) {
+          const details = this._getWarningDetails(`⚠ ${entry.serviceName}`, entry.result);
 
           for (const detail of details) {
             console.log(`      ${detail}`);
@@ -171,6 +185,22 @@ class RunSummary {
 
     console.log('');
     console.log(headerColor('━'.repeat(70)));
+  }
+
+  /**
+   * What the run changed at the outside services, counted over every service's list
+   * (lib/change.js): `12 made, 1 waiting, 2 failed`, or `12 planned` for a dry run.
+   *
+   * @returns {string} Empty for a run with none
+   */
+  _countChanges() {
+    const all = this.entries.flatMap(({ result }) => result.changes || []);
+
+    return ['made', 'planned', 'waiting', 'failed']
+      .map((status) => ({ status, count: all.filter((entry) => entry.status === status).length }))
+      .filter(({ count }) => count > 0)
+      .map(({ status, count }) => `${count} ${status}`)
+      .join(', ');
   }
 
   /**
@@ -333,6 +363,25 @@ class RunSummary {
   }
 
   /**
+   * What warned in a service: each warned operation, and what waits in one that failed
+   * too, since the reason of a failed one names its failure alone.
+   *
+   * @param {Object} result - Result from runService()
+   * @returns {Array<{ operation: string, reason: string|null }>}
+   */
+  _getWarnings(result) {
+    const warned = result.warned || [];
+    const waiting = (result.changes || [])
+      .filter(({ operation, status }) => status === 'waiting' && !warned.some((entry) => entry.operation === operation));
+
+    return [
+      ...warned,
+      ...Object.entries(Object.groupBy(waiting, ({ operation }) => operation))
+        .map(([operation, changes]) => ({ operation, reason: [...new Set(changes.map(({ reason }) => reason))].join('; ') })),
+    ];
+  }
+
+  /**
    * Get human-readable warning details for a service result
    *
    * ONE generic renderer: the service runner records every warned
@@ -342,10 +391,11 @@ class RunSummary {
    */
   _getWarningDetails(serviceName, result) {
     const details = [];
+    const warnings = this._getWarnings(result);
 
-    if (result.warned?.length) {
+    if (warnings.length > 0) {
       details.push(`${chalk.yellow(serviceName)}:`);
-      for (const { operation, reason } of result.warned) {
+      for (const { operation, reason } of warnings) {
         const msg = reason ? chalk.dim(`: ${reason}`) : '';
         details.push(`  ${chalk.bold(operation)}${msg}`);
       }

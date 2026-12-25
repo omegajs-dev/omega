@@ -494,6 +494,9 @@ class GoogleOAuth2Client {
 
   /**
    * Make an authenticated request to any Google API
+   *
+   * @throws {Error} Google's refusal: `httpStatus` is the number, `status` Google's own word for
+   *   it, else that number. With no answer the error has no `httpStatus`
    */
   async makeRequest(url, options = {}) {
     const token = await this.getAccessToken();
@@ -507,33 +510,34 @@ class GoogleOAuth2Client {
       },
     });
 
-    // Some endpoints return empty body on success (204)
-    if (response.status === 204 || response.headers.get('content-length') === '0') {
-      return { success: true };
-    }
-
-    const data = await response.json();
-
     if (!response.ok) {
-      const errorMessage = data.error?.message || JSON.stringify(data);
+      // A refusal can come with no body, or with a page that is no JSON
+      const data = await response.json().catch(() => null);
+      const errorMessage = data?.error?.message || `HTTP ${response.status}${data ? `: ${JSON.stringify(data)}` : ', with no reason given'}`;
       let message = `Google API Error: ${errorMessage}`;
       // Permission failures are an IDENTITY seam, not a transient fault (a
       // manage identity with no role on a hand-minted project gets a raw 403
       // that diagnoses nothing), so name the acting account and both remedies
       // right in the error.
-      if (response.status === 403 || data.error?.status === 'PERMISSION_DENIED') {
+      if (response.status === 403 || data?.error?.status === 'PERMISSION_DENIED') {
         const email = await this.getAccountEmail();
         const project = url.match(/\/projects\/([a-zA-Z0-9-]+)/)?.[1];
         message += `\n      → acting Google identity: ${email || 'unknown'}${this.tokenStorePath ? ` (token store: ${this.tokenStorePath})` : ''}`;
         message += `\n      → grant it access${project ? ` (a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner)` : ''}, or delete the token store and rerun interactively to consent as an owning account, for every brand that uses that file`;
       }
       const error = new Error(message);
-      error.details = data.error?.details || null;
-      error.status = data.error?.status || response.status;
+      error.details = data?.error?.details || null;
+      error.status = data?.error?.status || response.status;
+      error.httpStatus = response.status;
       throw error;
     }
 
-    return data;
+    // Some endpoints return empty body on success (204)
+    if (response.status === 204 || response.headers.get('content-length') === '0') {
+      return { success: true };
+    }
+
+    return response.json();
   }
 }
 

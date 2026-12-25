@@ -8,6 +8,7 @@
 const chalk = require('chalk').default;
 
 const { reconcileAssets } = require('../lib/reconcile.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 module.exports = async function writeReconcile(context) {
   const { brandRoot, companyRoot, outDir, options } = context;
@@ -21,8 +22,10 @@ module.exports = async function writeReconcile(context) {
   }
 
   if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would remove ${chalk.cyan(removed.length)} file(s) the sources no longer derive: ${removed.join(', ')}`);
-    return { output: { reconcile: { planned: removed.length } } };
+    return dryRunPlan(
+      `remove ${removed.length} file(s) the sources no longer derive: ${removed.join(', ')}`,
+      { output: { reconcile: { planned: removed.length } } },
+    );
   }
 
   console.log(`      ${chalk.yellow('↺')} Removed ${chalk.bold(removed.length)} file(s) the sources no longer derive ${chalk.dim(`(${removed.join(', ')})`)}`);

@@ -25,6 +25,16 @@ An unknown `--migration=<name>` lists the available ones and skips.
 Register a new one by adding a handler in `src/services/migrations/ensure/` and an entry in
 `operations.js`'s `OPERATIONS.migrations`.
 
+## How a migration writes
+
+- **Each page, at most 500 documents, is one change** ([the road every service takes](index.md#how-a-step-changes-an-outside-service)). An audit is its dry run.
+- **A document is saved before it is written.** The file with it as it was and as it will be lands in `.omega/migrations/<collection>/<time>/<id>.json`, a folder named to the millisecond. Only then is its page written, and an audit saves the same files.
+- **A document that changed since the migration read it is not written**, or a payment that landed in between would be undone.
+- **A refused document fails the service and holds back no other**, on its page or after it. It counts as an error alone, never as valid or invalid.
+  - Its id is on the `--ids` line the run ends on, and the next run does it.
+- **A read that fails ends that migration and those after it**, and the page it was on is not written. That counts for another document a fix asks for too, such as the user who referred an account.
+  - A sign-in service that does not answer for one person only warns, and that person's document stays.
+
 ## Config and credentials
 
 - No config of its own. Every migration needs a `backend` target and the brand's own service account at `.omega/secrets/service-account.json` (Identity Toolkit + `FirestoreREST`, not `firebase-admin`); without either the service skips, naming what is missing.

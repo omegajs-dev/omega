@@ -4,7 +4,7 @@
  * on newsletterConfig.method.image = 'svg', and both answer the same contract:
  * { png: Buffer, fallback, meta }.
  */
-const { newsletterTheme } = require('./newsletter-theme.js');
+const { emailTheme } = require('./email-theme.js');
 
 const DEFAULT_MODEL = 'gpt-image-2';
 const DEFAULT_SIZE = '1024x1024';     // square reads best for flat section art
@@ -27,7 +27,7 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
   const size = newsletterConfig?.image?.size || DEFAULT_SIZE;
   const quality = newsletterConfig?.image?.quality || DEFAULT_QUALITY;
 
-  const theme = newsletterTheme({ brand, newsletterConfig });
+  const theme = emailTheme({ brand, newsletterConfig });
   const subject = imagePrompt || 'An abstract geometric shape representing the topic.';
   const prompt = buildImagePrompt({ brand, theme, subject });
 

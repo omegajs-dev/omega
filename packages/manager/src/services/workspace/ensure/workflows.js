@@ -11,6 +11,8 @@ const chalk = require('chalk').default;
 
 const { reconcileComposedWorkflows } = require('@omega.js/devkit/ci-workflows');
 
+const { dryRunPlan } = require('../../../lib/run-gates.js');
+
 module.exports = async ({ brandRoot, brand, targets, options }) => {
   const dryRun = options?.dryRun || false;
 
@@ -33,8 +35,10 @@ module.exports = async ({ brandRoot, brand, targets, options }) => {
   }
 
   if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would remove ${chalk.cyan(removed.length)} composed workflow(s) for dropped targets: ${removed.join(', ')}`);
-    return { output: { workflows: { planned: removed.length } } };
+    return dryRunPlan(
+      `remove ${removed.length} composed workflow(s) for dropped targets: ${removed.join(', ')}`,
+      { output: { workflows: { planned: removed.length } } },
+    );
   }
 
   console.log(`      ${chalk.yellow('↺')} Removed ${chalk.bold(removed.length)} composed workflow(s) for dropped targets ${chalk.dim(`(${removed.join(', ')})`)}`);

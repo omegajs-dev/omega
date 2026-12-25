@@ -63,6 +63,8 @@ A feature is not done when it works — it's done when every surface it exposes 
 
 **Skipping a surface is the exception, not the default.** Skip ONLY when the feature genuinely doesn't expose that surface (a pure helper has no route; a route that touches no Firestore docs needs no rules test). Convenience is never a reason: "the handler test already covers it" does NOT excuse the route round-trip — handler tests prove the logic, round-trips prove the wiring (a route can be unregistered or mis-gated while every handler test stays green). When in doubt, write the test.
 
+- **Content gets no test, and neither does what omega makes from it**: [what needs no test in a brand](../shared/testing.md#what-needs-no-test-in-a-brand).
+
 ## Running Tests
 
 - **Where to run:** `npx omega test` runs in a **backend target**: `npx omega test --target=<name>` at a brand root, which runs the target's own `npm test`, or a standalone project's root or its `functions/` dir (the verb resolves the project from `cwd`, stripping a trailing `/functions`).
@@ -595,12 +597,13 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 | Test file | What it tests | Extended? |
 |---|---|---|
 | `content/templates.test.js` | MJML rendering for card/plain/order/feedback (11 tests) | No |
+| `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
 | `testing-capture.test.js` | The [testing-mode capture](#testing-mode-email-capture--how-a-test-reads-what-was-sent): the gate, the store, the summary, and the mailer's seam (6 tests) | No |
 | `transactional.test.js` | Transactional email building (output shape assertions) | No |
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part checks (80+ tests) | No |
 | `transactional-send.test.js` | Single transactional send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign, and the clear that leaves nothing of it at SendGrid ([below](#a-live-campaign)) | Only its two live cases |
-| `campaigns/provider-off.test.js` | A due newsletter on a brand that turned Beehiiv off: nothing is written or asked. With the newsletter on and no key, the issue is written and its report mailed | No |
+| `campaigns/provider-off.test.js` | A due campaign or newsletter whose roles are off: nothing is written or asked, and the reason names the line or the key. With the newsletter on and no key, the issue is written and its report mailed | No |
 | `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering (16 tests) | No |
 | `newsletter/theme.test.js` | The newsletter's colors: from `brand.color`, from a written theme, or omega's own | No |
@@ -612,6 +615,8 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 - **The campaign suites share one harness**, `test/lib/_campaign-harness.js`. `fakeProviderApi()` stands in for SendGrid, Beehiiv, the parent's newsletter sources and GitHub, and keeps every call.
   - `runNewsletter(api, options)` is one real run of the newsletter generator, sent when `sendAt` is given.
   - `api.githubCalls()` is what it asked of GitHub.
+  - Its Beehiiv refuses a post holding a field that Beehiiv's own page does not list, so a wrong field name fails a suite.
+- `test/lib/_mail-colors.js` reads the colors of a drawn mail: `colorOf($, words)` and `buttonsOf($)`.
 - **The extended case of `campaigns/recurring.test.js` deletes the Beehiiv draft it made**, by the id its own run stored, and only while the post is a draft. A run cut off before that leaves the draft, which nobody gets.
 - **A campaign that a suite seeds for the emulator's own jobs carries `providers: []`**, which sends it through no role, so a run never uses a brand's own key. Such a campaign ends as `failed`, with empty results.
 - Extended email tests send to `_test-<purpose>@{domain}` addresses, `{domain}` the brand's own; the live campaign alone goes to omega's test address. The full email reference: [email-system.md](email-system.md).

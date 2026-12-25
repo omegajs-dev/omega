@@ -4,19 +4,16 @@
  *
  * A property holds at most one link and a project links to at most one property,
  * so a project linked to the WRONG property is unlinked there and linked here.
- * GA holds a just-deleted link for a moment, so a terminal run polls the create
- * and any other reports warned. A link may store the project NUMBER rather than
+ * GA holds a just-deleted link for a moment, so a terminal run waits for the
+ * property and any other warns. A link may store the project NUMBER rather than
  * the ID, and cloud.config.messagingSenderId IS that number.
  */
 const chalk = require('chalk').default;
-const { pollWithSpinner } = require('@omega.js/devkit/flows');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
-
-// GA holds a just-deleted link for a moment before the property is free
-const LINK_RELEASE_INTERVAL_MS = 5000;
+const { change } = require('../../../lib/change.js');
+const { writeWhenReady } = require('../../../lib/write-when-ready.js');
 
 module.exports = async function ensureGoogleFirebaseLink(context) {
-  const { analyticsApi: api, propertyId, brandConfig, options = {} } = context;
+  const { analyticsApi: api, propertyId, brandConfig } = context;
 
   // Same derivation as the cloud service, ONE home: the client web
   // config names the project
@@ -24,12 +21,12 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
 
   if (brandConfig.cloud?.shared === true) {
     console.log(chalk.dim('      ⊘ Shared Firebase project: the link belongs to its owning brand'));
-    return {};
+    return;
   }
 
   if (!projectId) {
     console.log(chalk.dim('      ⊘ No cloud.config.projectId configured: nothing to link'));
-    return {};
+    return;
   }
 
   // Links can reference the project by ID or number
@@ -43,61 +40,20 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
   if (links.length > 0) {
     const linkedProject = (links[0].project || '').replace('projects/', '');
 
-    if (isOurProject(linkedProject)) {
-      console.log(`      ${chalk.green('✓')} GA property linked to this Firebase project`);
-      const streamResult = await normalizeFirebaseStream(api, propertyId, brandConfig.brand.name, projectId, options);
-      return { output: { firebaseLink: { propertyId, linked: true, streamUpdated: streamResult } } };
+    // The property belongs to another project: that's not ours to break
+    if (!isOurProject(linkedProject)) {
+      console.log(`      ${chalk.yellow('⚠')} GA property ${chalk.cyan(propertyId)} is linked to a DIFFERENT Firebase project: ${chalk.cyan(linkedProject)}`);
+      console.log(`      ${chalk.dim('→')} Unlink it in GA Admin (or fix analytics.providers.google.propertyId), then rerun`);
+      return { status: 'warned', reason: `the GA property is linked to a different Firebase project (${linkedProject})`, output: { firebaseLink: { error: `property linked to different project: ${linkedProject}` } } };
     }
 
-    // The property belongs to another project — that's not ours to break
-    console.log(`      ${chalk.yellow('⚠')} GA property ${chalk.cyan(propertyId)} is linked to a DIFFERENT Firebase project: ${chalk.cyan(linkedProject)}`);
-    console.log(`      ${chalk.dim('→')} Unlink it in GA Admin (or fix analytics.providers.google.propertyId), then rerun`);
-    return { status: 'warned', reason: `the GA property is linked to a different Firebase project (${linkedProject})`, output: { firebaseLink: { error: `property linked to different project: ${linkedProject}` } } };
+    console.log(`      ${chalk.green('✓')} GA property linked to this Firebase project`);
+  } else if (!await linkProperty(context, projectId, isOurProject)) {
+    return;
   }
 
-  // === No link on our property — find where (if anywhere) our project is linked ===
-  console.log(`      ${chalk.dim('→')} No link on property ${chalk.cyan(propertyId)}, searching all GA properties...`);
-  const elsewhere = await findExistingLink(api, isOurProject, propertyId);
-
-  if (options.dryRun) {
-    const plannedActions = elsewhere
-      ? [`unlink from property ${elsewhere.propertyId}`, `link to property ${propertyId}`]
-      : [`link to property ${propertyId}`];
-    return dryRunPlan(`${plannedActions.join(', then ')}`, { output: { firebaseLink: { planned: plannedActions } } });
-  }
-
-  if (elsewhere) {
-    console.log(`      ${chalk.yellow('⚠')} Firebase project is linked to the wrong GA property ${chalk.cyan(elsewhere.propertyId)}, unlinking...`);
-    await api.deleteFirebaseLink(elsewhere.propertyId, elsewhere.linkId);
-    console.log(`      ${chalk.green('✓')} Unlinked from property ${chalk.cyan(elsewhere.propertyId)}`);
-  }
-
-  // === WRITE: create the link (a just-deleted link can take a moment to
-  // release — GA answers with a precondition failure; the create is retried
-  // in THIS walk rather than left to a rerun) ===
-  console.log(`      ${chalk.dim('→')} Linking GA property ${chalk.cyan(propertyId)} to Firebase project ${chalk.cyan(projectId)}...`);
-  let link;
-  try {
-    link = await api.createFirebaseLink(propertyId, projectId);
-  } catch (error) {
-    if (!isLinkNotReady(error)) {
-      throw error;
-    }
-
-    console.log(`      ${chalk.yellow('⚠')} Link not ready yet${chalk.dim(`: ${error.message}`)}`);
-    link = canPrompt(options) ? await waitForLink(api, propertyId, projectId, options) : null;
-
-    if (!link) {
-      console.log(`      ${chalk.dim('→')} Still not ready: rerun in a minute`);
-      return { status: 'warned', reason: 'the Firebase link is not ready yet: rerun in a minute', output: { firebaseLink: { error: error.message } } };
-    }
-  }
-
-  console.log(`      ${chalk.green('✓')} Created Firebase link`);
-
-  const streamResult = await normalizeFirebaseStream(api, propertyId, brandConfig.brand.name, projectId, options);
-
-  return { output: { firebaseLink: { propertyId, linked: true, linkName: link.name || null, streamUpdated: streamResult } } };
+  await normalizeFirebaseStream(context, projectId);
+  return { output: { firebaseLink: { propertyId, linked: true } } };
 };
 
 /** GA's answer while a just-deleted link still holds the property. */
@@ -106,39 +62,37 @@ function isLinkNotReady(error) {
 }
 
 /**
- * Retry the create until GA releases the deleted link (ENTER checks now, `s`
- * skips). Any OTHER error is the caller's to throw — a poll must not turn a
- * real failure into a wait.
+ * Link the property to the project, once a link of the project to another property is gone.
  *
- * @returns {Promise<object|null>} - The created link, or null when the wait
- *   was skipped.
+ * @param {object} context - Handler context
+ * @param {string} projectId - The brand's Firebase project
+ * @param {Function} isOurProject - (id or number) => whether a link names that project
+ * @returns {Promise<boolean>} Whether it is linked now
  */
-async function waitForLink(api, propertyId, projectId, { env } = {}) {
-  let fatal = null;
+async function linkProperty(context, projectId, isOurProject) {
+  const { analyticsApi: api, propertyId, options = {} } = context;
 
-  const result = await pollWithSpinner({
-    check: async () => {
-      try {
-        return { done: true, result: await api.createFirebaseLink(propertyId, projectId) };
-      } catch (error) {
-        if (isLinkNotReady(error)) {
-          return { done: false };
-        }
-        fatal = error;
-        return { done: true, error: error.message };
-      }
-    },
-    intervalMs: LINK_RELEASE_INTERVAL_MS,
-    message: 'Waiting for GA to release the previous Firebase link',
-    indent: '      ',
-    env,
-  });
+  console.log(`      ${chalk.dim('→')} No link on property ${chalk.cyan(propertyId)}, searching all GA properties...`);
+  const elsewhere = await findExistingLink(api, isOurProject, propertyId);
 
-  if (fatal) {
-    throw fatal;
+  if (elsewhere) {
+    const unlinked = await change(context, {
+      what: `unlink the Firebase project ${projectId} from the wrong GA property ${elsewhere.propertyId}`,
+      write: () => api.deleteFirebaseLink(elsewhere.propertyId, elsewhere.linkId),
+    });
+    if (!unlinked && !options.dryRun) return false;
   }
 
-  return result.success ? result.result : null;
+  const linked = await change(context, {
+    what: `link the GA property ${propertyId} to the Firebase project ${projectId}`,
+    write: () => writeWhenReady(() => api.createFirebaseLink(propertyId, projectId), {
+      options,
+      waits: isLinkNotReady,
+      message: 'Waiting for GA to release the previous Firebase link',
+    }),
+    known: (error) => (isLinkNotReady(error) ? 'Google still holds the old Firebase link: rerun in a minute' : undefined),
+  });
+  return Boolean(linked);
 }
 
 /**
@@ -176,9 +130,10 @@ async function findExistingLink(api, isOurProject, targetPropertyId) {
  * to "{Brand} - Firebase" and set the URI when missing. Diff-gated; a
  * correct stream is untouched.
  */
-async function normalizeFirebaseStream(api, propertyId, brandName, projectId, options) {
+async function normalizeFirebaseStream(context, projectId) {
+  const { analyticsApi: api, propertyId, brandConfig } = context;
   const streams = await api.listDataStreams(propertyId);
-  const expectedName = `${brandName} - Firebase`;
+  const expectedName = `${brandConfig.brand.name} - Firebase`;
 
   const stream = streams.find((s) => {
     const uri = s.webStreamData?.defaultUri || '';
@@ -187,36 +142,22 @@ async function normalizeFirebaseStream(api, propertyId, brandName, projectId, op
       || uri.includes('.firebaseapp.com')
       || uri.includes('.web.app');
   });
-
-  if (!stream) {
-    return null;
-  }
-
-  const streamId = stream.name.split('/').pop();
-  const needsRename = stream.displayName !== expectedName;
-  const needsUri = !stream.webStreamData?.defaultUri;
-
-  if (!needsRename && !needsUri) {
-    return { alreadyCorrect: true, streamId };
-  }
-
-  if (options.dryRun) {
-    return { planned: { renamed: needsRename, uriSet: needsUri }, streamId };
-  }
+  if (!stream) return;
 
   const updates = {};
   const updateMaskFields = [];
-  if (needsRename) {
+  if (stream.displayName !== expectedName) {
     updates.displayName = expectedName;
     updateMaskFields.push('displayName');
   }
-  if (needsUri) {
+  if (!stream.webStreamData?.defaultUri) {
     updates.webStreamData = { defaultUri: `https://${projectId}.firebaseapp.com` };
     updateMaskFields.push('webStreamData.defaultUri');
   }
+  if (updateMaskFields.length === 0) return;
 
-  await api.updateDataStream(propertyId, streamId, updates, updateMaskFields);
-  console.log(`      ${chalk.green('✓')} Normalized the Firebase stream${needsRename ? ` ("${stream.displayName}" → "${expectedName}")` : ''}`);
-
-  return { updated: true, streamId, renamed: needsRename, uriSet: needsUri };
+  await change(context, {
+    what: `set the ${updateMaskFields.join(' and ')} of the stream Firebase made ("${expectedName}")`,
+    write: () => api.updateDataStream(propertyId, stream.name.split('/').pop(), updates, updateMaskFields),
+  });
 }

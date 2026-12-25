@@ -1,14 +1,13 @@
 /**
  * Ensure Managed Transforms match `edge.providers.cloudflare.rules.managedTransforms`.
  *
- * 1. Reads the current managed_request_headers + managed_response_headers state.
- * 2. Diffs against the config (enable/disable each Cloudflare-named transform).
- * 3. PATCHes the combined updated lists in one call.
+ * Config turns each Cloudflare-named transform on or off, and one it does not name keeps
+ * its place. Cloudflare takes the request and the response list in one PATCH.
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
 const { cacheRead } = require('../lib/read-cache.js');
-const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { getZoneId, hasZone } = require('../lib/ruleset-helper.js');
 
 const REQUEST_HEADERS_MAP = {
   addClientCertificateHeaders: 'add_client_certificate_headers',
@@ -23,10 +22,10 @@ const RESPONSE_HEADERS_MAP = {
 };
 
 module.exports = async function ensureManagedTransforms(context) {
-  const { cloudflareApi: api, brandRoot, brandConfig, options = {} } = context;
+  if (!hasZone(context)) return;
+
+  const { cloudflareApi: api, brandRoot, brandConfig } = context;
   const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'rulesManagedTransforms');
-  if (gated) return gated;
 
   // === READ ===
   const data = await api.makeRequest(`/zones/${zoneId}/managed_headers`);
@@ -36,14 +35,9 @@ module.exports = async function ensureManagedTransforms(context) {
   console.log(`      ${chalk.green('✓')} Read`);
   cacheRead(brandRoot, 'rules-managed-transforms', { managedRequestHeaders, managedResponseHeaders });
 
-  // === DIFF ===
-  const managedTransformsConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.managedTransforms;
-  if (!managedTransformsConfig) {
-    console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-    return;
-  }
-
-  let hasChanges = false;
+  // === COMPARE ===
+  const config = brandConfig?.edge?.providers?.cloudflare?.rules?.managedTransforms;
+  const turned = [];
   const updatedRequestHeaders = [...managedRequestHeaders];
   const updatedResponseHeaders = [...managedResponseHeaders];
 
@@ -58,7 +52,7 @@ module.exports = async function ensureManagedTransforms(context) {
 
       if (currentEnabled !== targetEnabled) {
         console.log(`      ${chalk.dim('·')} ${apiId}: ${chalk.dim(currentEnabled)} => ${chalk.cyan(targetEnabled)}`);
-        hasChanges = true;
+        turned.push(`${apiId} ${targetEnabled ? 'on' : 'off'}`);
         if (headerIndex >= 0) {
           headersList[headerIndex] = { ...headersList[headerIndex], enabled: targetEnabled };
         } else {
@@ -68,34 +62,23 @@ module.exports = async function ensureManagedTransforms(context) {
     }
   };
 
-  applyDiff(managedTransformsConfig.request, REQUEST_HEADERS_MAP, updatedRequestHeaders);
-  applyDiff(managedTransformsConfig.response, RESPONSE_HEADERS_MAP, updatedResponseHeaders);
+  applyDiff(config?.request, REQUEST_HEADERS_MAP, updatedRequestHeaders);
+  applyDiff(config?.response, RESPONSE_HEADERS_MAP, updatedResponseHeaders);
 
-  if (!hasChanges) {
+  if (turned.length === 0) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
     return;
   }
 
-  if (options.dryRun) {
-    return dryRunPlan('update Managed Transforms', { status: 'success', output: { managedTransforms: { planned: true } } });
-  }
-
-  // === WRITE ===
-  const output = { updated: false };
-  try {
-    await api.makeRequest(`/zones/${zoneId}/managed_headers`, {
+  // === CHANGE ===
+  await change(context, {
+    what: `turn the managed headers ${turned.join(', ')}`,
+    write: () => api.makeRequest(`/zones/${zoneId}/managed_headers`, {
       method: 'PATCH',
       body: JSON.stringify({
         managed_request_headers: updatedRequestHeaders,
         managed_response_headers: updatedResponseHeaders,
       }),
-    });
-    output.updated = true;
-    console.log(`      ${chalk.green('✓')} Managed Transforms updated`);
-  } catch (error) {
-    output.error = error.message;
-    console.error(`      ${chalk.red('✗')} Managed Transforms failed${chalk.dim(`: ${error.message}`)}`);
-  }
-
-  return { output: { managedTransforms: output } };
+    }),
+  });
 };

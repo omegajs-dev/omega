@@ -2,24 +2,24 @@
  * Ensure a Cloudflare Speed Test schedule for the brand homepage matches
  * `edge.providers.cloudflare.speedTest`.
  *
- * 1. Reads all currently-tested pages + their schedules.
- * 2. Locates the homepage schedule (compared loosely — Cloudflare returns mixed URL formats).
- * 3. POSTs the schedule (create-or-replace endpoint).
+ * Cloudflare answers a tested page in more than one URL format, so the homepage is found
+ * loosely, and one POST makes a schedule or replaces it.
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
+const { isNotFound } = require('../lib/cloudflare-api.js');
 const { cacheRead } = require('../lib/read-cache.js');
-const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { getZoneId, hasZone } = require('../lib/ruleset-helper.js');
 
 module.exports = async function ensureSpeedScheduledTests(context) {
-  const { cloudflareApi: api, brandRoot, brandConfig, domain, options = {} } = context;
+  if (!hasZone(context)) return;
+
+  const { cloudflareApi: api, brandRoot, brandConfig, domain } = context;
   const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'speedScheduledTests');
-  if (gated) return gated;
 
   // === READ ===
-  // The Speed API rejects zones that aren't active yet (nameservers pending)
-  // with 401 speed.errors.zone_not_active — skip until the zone activates
+  // The Speed API rejects a zone that is not active yet (nameservers pending)
+  // with 401 speed.errors.zone_not_active: skip until the zone activates
   let pagesData;
   try {
     pagesData = await api.makeRequest(`/zones/${zoneId}/speed_api/pages`);
@@ -40,59 +40,35 @@ module.exports = async function ensureSpeedScheduledTests(context) {
         schedules.push({ url: page.url, schedule: scheduleData.result });
       }
     } catch (error) {
-      if (!error.message.includes('404')) {
-        console.warn(`      ${chalk.yellow('⚠')} Failed to get schedule for ${chalk.cyan(page.url)}${chalk.dim(`: ${error.message}`)}`);
-      }
+      // A page tested by hand has no schedule
+      if (!isNotFound(error)) throw error;
     }
   }
 
   console.log(`      ${chalk.green('✓')} Read`);
   cacheRead(brandRoot, 'speed-scheduled-tests', { schedules });
 
-  // === DIFF ===
-  const speedTestConfig = brandConfig?.edge?.providers?.cloudflare?.speedTest;
-  if (!speedTestConfig) {
+  // === COMPARE ===
+  const wanted = brandConfig?.edge?.providers?.cloudflare?.speedTest;
+  const homepageUrl = `https://${domain}`;
+  const normalizeUrl = (url) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const current = schedules.find((s) => normalizeUrl(s.url) === normalizeUrl(homepageUrl))?.schedule;
+
+  if (!wanted || (current?.frequency === wanted.frequency && current?.region === wanted.region)) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
     return;
   }
 
-  const homepageUrl = `https://${domain}`;
-  const normalizeUrl = (url) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
-  const normalizedHomepage = normalizeUrl(homepageUrl);
-  const existingSchedule = schedules.find((s) => normalizeUrl(s.url) === normalizedHomepage);
-
-  const targetFrequency = speedTestConfig.frequency;
-  const targetRegion = speedTestConfig.region;
-
-  if (existingSchedule) {
-    const current = existingSchedule.schedule;
-    if (current.frequency === targetFrequency && current.region === targetRegion) {
-      console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-      return;
-    }
-    console.log(`      ${chalk.dim('·')} update ${chalk.cyan(homepageUrl)}: ${chalk.dim(`${current.frequency}/${current.region}`)} => ${chalk.cyan(`${targetFrequency}/${targetRegion}`)}`);
-  } else {
-    console.log(`      ${chalk.dim('·')} create ${chalk.cyan(homepageUrl)}: ${chalk.cyan(`${targetFrequency} in ${targetRegion}`)}`);
+  if (current) {
+    console.log(`      ${chalk.dim('·')} ${chalk.cyan(homepageUrl)}: ${chalk.dim(`${current.frequency}/${current.region}`)} => ${chalk.cyan(`${wanted.frequency}/${wanted.region}`)}`);
   }
 
-  if (options.dryRun) {
-    return dryRunPlan(`${existingSchedule ? 'update' : 'create'} the speed test schedule`, { status: 'success', output: { speedTest: { planned: existingSchedule ? 'update' : 'create' } } });
-  }
-
-  // === WRITE ===
-  const output = { updated: false };
-  const action = existingSchedule ? 'updated' : 'created';
-  try {
-    await api.makeRequest(`/zones/${zoneId}/speed_api/schedule/${encodeURIComponent(homepageUrl)}`, {
+  // === CHANGE ===
+  await change(context, {
+    what: `${current ? 'update' : 'create'} the speed test schedule of ${homepageUrl} (${wanted.frequency}, ${wanted.region})`,
+    write: () => api.makeRequest(`/zones/${zoneId}/speed_api/schedule/${encodeURIComponent(homepageUrl)}`, {
       method: 'POST',
-      body: JSON.stringify({ frequency: targetFrequency, region: targetRegion }),
-    });
-    output.updated = true;
-    console.log(`      ${chalk.green('✓')} Speed Test Schedule ${action}: ${chalk.cyan(homepageUrl)} (${chalk.cyan(`${targetFrequency}, ${targetRegion}`)})`);
-  } catch (error) {
-    output.error = error.message;
-    console.error(`      ${chalk.red('✗')} Speed Test Schedule failed for ${chalk.cyan(homepageUrl)}${chalk.dim(`: ${error.message}`)}`);
-  }
-
-  return { output: { speedTest: output } };
+      body: JSON.stringify({ frequency: wanted.frequency, region: wanted.region }),
+    }),
+  });
 };

@@ -20,7 +20,7 @@ share the account.
 | `list` | The brand's marketing list, resolved config id → exact-name lookup → create, with the id written back to `marketing.campaigns.providers.sendgrid.listId`. |
 | `unsubscribe-groups` | The account's ASM groups (below). |
 | `custom-fields` | `@omega.js/backend`'s custom fields, from its marketing SSOT, less the provider row's `nativeFields` (SendGrid has first/last name built in): ONE derivation (`fieldsForProvider()`), the same one the backend's contact sync writes through, so a native field is neither provisioned here nor sent there. A type mismatch cannot be patched in SendGrid, so the field is deleted and recreated. |
-| `segments` | `@omega.js/backend`'s segments, each one's `query_dsl` rebuilt from its conditions and compared against the live segment; stale ones are PATCHed, falling back to delete + recreate. This brand's orphaned `__temp_<brand.id>_<digits>` segments are swept (below). |
+| `segments` | `@omega.js/backend`'s segments, each one's `query_dsl` rebuilt from its conditions and compared against the live segment; stale ones are PATCHed, and one whose change SendGrid answers with a 400 is deleted and made again. This brand's orphaned `__temp_<brand.id>_<digits>` segments are swept (below). |
 | `event-webhook` | The account-global Event Webhook pointed at the PARENT backend's forwarder, with the consent toggles (`bounce`, `dropped`, `spam_report`, `unsubscribe`, `group_unsubscribe`) enabled and drift patched by minimum diff. |
 
 Fields and segments `@omega.js/backend` does not own are never touched.
@@ -30,17 +30,24 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 - Another brand's temporary segment, maybe mid-send on a shared account, stays.
 - A dim `− Removing:` line names each of this brand's orphans the sweep deletes, before it deletes them and in a dry run too.
 
+### When SendGrid refuses
+
+- **A refused group, field, segment or sender fails its step** ([as everywhere](index.md#how-a-step-changes-an-outside-service)) and holds back none of the others. The ids of the groups that exist are saved.
+- **A segment that asks for a refused field waits**, and a line names the field.
+- **A DNS record Cloudflare refused ends that step.** SendGrid is not asked to confirm, and the run does not wait for it.
+
 ## Verified senders
 
 - A Single Send names a verified sender id, which the backend resolves from the sender's address at send time, so every address a campaign can send from needs one.
 - The `sender-identity` operation walks `@omega.js/backend`'s `SENDERS` (read through `lib/backend-marketing.js` as `BACKEND_SENDERS`) and makes one verified sender per row.
 - A row's address and from name are the backend's own `senderFrom(key, { brandName, domain })` at the contact-email domain: the function its send path builds the envelope with.
 - The nickname is `{brand name} ({key})`, because SendGrid wants one nickname per sender in an account; the reply-to is `brand.contact.email`.
-- A sender already verified at a row's address is kept whatever its nickname; an unverified one is deleted and made again.
-- A sender holding a row's nickname at another address (the contact domain changed) is deleted when unverified, and warns for that row alone when verified.
+- A sender already verified at a row's address is kept whatever its nickname; an unverified one is deleted and made again, in one change.
+- A sender holding a row's nickname at another address (the contact domain changed) goes too when it is unverified.
+  - A verified one is a person's to free: the row warns, and nothing of it is deleted, its own unverified sender included.
 - The brand address is asked for once per run, before any sender is made; with none, the operation warns once and makes nothing.
-- A dry run plans one action per row and writes nothing, and a finished brand's rerun makes no change.
-- The output is `senderIdentities`, keyed by sender key; the operation is warned when any row is.
+- A dry run plans one change for each row that needs a sender, and a finished brand's rerun makes none.
+- The output is `senderIdentities`, keyed by sender key, with no entry for a row that was planned or refused. The operation is warned when any row is.
 
 ## Unsubscribe groups ([#649](https://github.com/omegajs-dev/omega/issues/649))
 
@@ -83,7 +90,7 @@ send time. A dry run names the groups it would create and writes nothing.
   `brand.url is the hosting provider's default address (<host>): no domain to manage`, before the SendGrid key ask: there is no
   sender domain to authenticate.
 - `marketing.campaigns.providers.sendgrid` — the vendor is a KEY under `providers`
-  ([#425](https://github.com/omegajs-dev/omega/issues/425)): no entry means none chosen.
+  ([#425](https://github.com/omegajs-dev/omega/issues/425)). A brand that writes no `providers` has this one, the role's own.
   The service runs only for the provider whose row serves the `campaigns` role
   (`emailProviderForRole('campaigns')` in `@omega.js/config`), and its field and segment
   views take that row's id.

@@ -13,14 +13,17 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { confirm, pressEnterToOpen } = require('@omega.js/devkit/prompt');
 const { GOOGLE_OAUTH_REL } = require('@omega.js/devkit/service-account');
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
+const { alreadyThere, needsBlaze } = require('../lib/refusals.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 const OAUTH_REDIRECTS_PATH = 'cloud.oauthRedirectsConfigured';
 
 module.exports = async function ensureAuthentication(context) {
   const { firebaseApi: api, brandConfig, brandRoot, projectId, domain, options = {} } = context;
+  const firebaseAuthUrl = `https://console.firebase.google.com/project/${projectId}/authentication/providers`;
 
   // What warned, by name: the run summary prints these as the
   // operation's reason
@@ -29,22 +32,20 @@ module.exports = async function ensureAuthentication(context) {
 
   // === Identity Platform (upgrade only when the config GET says it's absent) ===
   let config = await api.getIdentityConfig(projectId);
+  // A dry run that would turn it on: nothing in it can be read, so each setting is planned
+  let planned = false;
 
   if (!config) {
-    if (options.dryRun) {
-      return dryRunPlan('enable Identity Platform', { output: { authentication: { planned: 'initialize' } } });
-    }
+    const made = await change(context, {
+      what: 'enable Identity Platform',
+      write: () => api.initializeIdentityPlatform(projectId),
+      known: (error) => alreadyThere(error) || needsBlaze(error),
+      help: `Enable it by hand: ${chalk.cyan(firebaseAuthUrl)}`,
+    });
+    if (!made && !options.dryRun) return;
 
-    try {
-      await api.initializeIdentityPlatform(projectId);
-      console.log(`      ${chalk.green('✓')} Identity Platform enabled`);
-    } catch (error) {
-      if (!/409|ALREADY_EXISTS|already/.test(error.message || '')) {
-        console.log(`      ${chalk.yellow('⚠')} Could not enable Identity Platform${chalk.dim(`: ${error.message}`)}`);
-      }
-    }
-
-    config = await api.getIdentityConfig(projectId);
+    planned = !made;
+    config = planned ? {} : await api.getIdentityConfig(projectId);
     if (!config) {
       console.log(`      ${chalk.yellow('⚠')} Could not get Identity Platform config`);
       console.log(`      ${chalk.dim('→')} Enable Identity Platform in the Firebase Console, then rerun`);
@@ -54,34 +55,29 @@ module.exports = async function ensureAuthentication(context) {
     console.log(`      ${chalk.green('✓')} Identity Platform enabled`);
   }
 
-  const enabled = [];
-
-  // Helper: diff-gated PATCH of one identity-config slice
+  // Helper: one identity-config slice, patched when it differs. Answers whether it is in place
   const patchConfig = async (label, needsUpdate, payload) => {
     if (!needsUpdate) {
       console.log(`      ${chalk.green('✓')} ${label} already configured`);
-      return;
+      return true;
     }
-    if (options.dryRun) {
-      return dryRunPlan(`configure ${label}`);
-    }
-    try {
-      await api.updateIdentityConfig(projectId, payload);
-      console.log(`      ${chalk.green('✓')} ${label} configured`);
-    } catch (error) {
-      console.log(`      ${chalk.yellow('⚠')} Could not configure ${label}${chalk.dim(`: ${error.message}`)}`);
-    }
+    const made = await change(context, {
+      what: `configure ${label}`,
+      write: () => api.updateIdentityConfig(projectId, payload),
+      known: needsBlaze,
+    });
+    return Boolean(made);
   };
 
   // === Email/password sign-in ===
   const signInConfig = config.signIn || {};
-  await patchConfig('Email/password sign-in', !signInConfig.email?.enabled, {
+  const emailOn = await patchConfig('Email/password sign-in', !signInConfig.email?.enabled, {
     signIn: {
       ...signInConfig,
       email: { enabled: true, passwordRequired: true },
     },
   });
-  enabled.push('email');
+  const enabled = emailOn ? ['email'] : [];
 
   // === Email privacy (prevents email-enumeration attacks) ===
   await patchConfig('Email privacy', !config.emailPrivacyConfig?.enableImprovedEmailPrivacy, {
@@ -114,23 +110,17 @@ module.exports = async function ensureAuthentication(context) {
   });
 
   // === Google sign-in ===
-  const googleConfig = await api.getIdpConfig(projectId, 'google.com');
-  const firebaseAuthUrl = `https://console.firebase.google.com/project/${projectId}/authentication/providers`;
+  const googleConfig = planned ? null : await api.getIdpConfig(projectId, 'google.com');
   let googleClientId = null;
 
-  // OAuth client IDs start with the project number — a mismatch means the
+  // OAuth client IDs start with the project number: a mismatch means the
   // wrong project's credentials got attached
-  let projectNumber = null;
-  try {
-    projectNumber = await api.getProjectNumber(projectId);
-  } catch {
-    // Validation is best-effort without it
-  }
+  const projectNumber = await api.getProjectNumber(projectId);
 
   if (googleConfig?.enabled && googleConfig.clientId && googleConfig.clientSecret) {
     const clientProjectNumber = googleConfig.clientId.split('-')[0];
 
-    if (projectNumber && clientProjectNumber !== projectNumber) {
+    if (clientProjectNumber !== projectNumber) {
       console.log(`      ${chalk.yellow('⚠')} Google sign-in has the WRONG OAuth client (project ${clientProjectNumber}, expected ${projectNumber})`);
       console.log(`      ${chalk.dim('→')} Delete Google sign-in in the Firebase Console and re-enable it: ${chalk.cyan(firebaseAuthUrl)}`);
       warnings.push('Google sign-in has the wrong OAuth client');
@@ -232,28 +222,15 @@ module.exports = async function ensureAuthentication(context) {
     'localhost',
   ].filter((d) => !authorizedDomains.includes(d));
 
-  if (domainsToAdd.length === 0) {
-    console.log(`      ${chalk.green('✓')} Authorized domains configured`);
-  } else if (options.dryRun) {
-    dryRunPlan(`add ${domainsToAdd.length} authorized domain(s)`);
-  } else {
-    try {
-      await api.updateIdentityConfig(projectId, {
-        authorizedDomains: [...authorizedDomains, ...domainsToAdd],
-      });
-      console.log(`      ${chalk.green('✓')} Added ${chalk.bold(domainsToAdd.length)} authorized domain(s)`);
-    } catch (error) {
-      console.log(`      ${chalk.yellow('⚠')} Could not update authorized domains${chalk.dim(`: ${error.message}`)}`);
-    }
-  }
+  await patchConfig(`Authorized domains${domainsToAdd.length > 0 ? ` (${domainsToAdd.join(', ')})` : ''}`, domainsToAdd.length > 0, {
+    authorizedDomains: [...authorizedDomains, ...domainsToAdd],
+  });
 
   return {
-    status: warnings.length > 0 ? 'warned' : 'success',
-    ...(warnings.length > 0 ? { reason: warnings.join('; ') } : {}),
+    ...(warnings.length > 0 ? { status: 'warned', reason: warnings.join('; ') } : {}),
     output: {
       authentication: {
         enabled,
-        authorizedDomains: [domain, `${projectId}.firebaseapp.com`, `${projectId}.web.app`],
         oauthRedirectsConfigured,
         ...(needsInteractive ? { needsInteractive } : {}),
       },

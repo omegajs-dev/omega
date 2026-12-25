@@ -19,7 +19,7 @@ Convert old config formats (runtime config / nested JSON) into individual top-le
 | `stripe.secret_key` or `stripe.key` | `STRIPE_SECRET_KEY` |
 | `chargebee.site` | `payment.providers.chargebee.site` in config/omega.json5 (public, #893) |
 | `chargebee.api_key` or `chargebee.key` | `CHARGEBEE_API_KEY` |
-| `cloudflare.token` or `cloudflare.key` | `CLOUDFLARE_TOKEN` |
+| `cloudflare.token` or `cloudflare.key` | `CLOUDFLARE_TOKEN` in the `.env` of the brand root or its company, never the backend's: no backend is sent it |
 | `recaptcha.secret_key` or `recaptcha.key` | `RECAPTCHA_SECRET_KEY` |
 | `sendgrid.api_key` or `sendgrid.key` | `SENDGRID_API_KEY` |
 | `beehiiv.api_key` or `beehiiv.key` | `BEEHIIV_API_KEY` |
@@ -55,7 +55,6 @@ The old patterns below are the legacy text this migration matches, as a ported p
 | `Manager.config.paypal.client_secret` | `process.env.PAYPAL_CLIENT_SECRET` |
 | `Manager.config.chargebee.site` | `omega.config.payment.providers.chargebee.site` |
 | `Manager.config.chargebee.api_key` | `process.env.CHARGEBEE_API_KEY` |
-| `Manager.config.cloudflare.token` | `process.env.CLOUDFLARE_TOKEN` |
 | `Manager.config.recaptcha.secret_key` | `process.env.RECAPTCHA_SECRET_KEY` |
 | `Manager.config.beehiiv.api_key` | `process.env.BEEHIIV_API_KEY` |
 | `Manager.config.zerobounce.api_key` | `process.env.ZEROBOUNCE_API_KEY` |

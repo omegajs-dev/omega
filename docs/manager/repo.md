@@ -101,11 +101,11 @@ The website repo's visibility is NOT the brand's:
 The plan comes from `GET /orgs/{org}` (`.plan.name`); a user owner, or an org whose plan the
 token cannot read, answers `free`, the half that cannot serve private Pages. It is read ONCE
 per walk, because the plan is the owner's, not a target's. Every run prints which visibility it
-chose and why, and a dry run prints it as the plan line:
+chose and why, and a dry run's line for the change holds it too:
 
 ```
-create Acme-Org/acme-web (public: free plan)
-pages Acme-Org/acme-web: gh-pages -> acme.com
+⊘ Dry run: would create Acme-Org/acme-web (public: free plan)
+⊘ Dry run: would set up pages Acme-Org/acme-web: gh-pages -> acme.com
 ```
 
 This split is the whole point of #883: the built site used to force-push `gh-pages` onto the
@@ -167,6 +167,7 @@ authorizes through `gh`, not through a key.
 
 ## Gotchas
 
+- **A repo GitHub refuses fails its step, and the run goes on.** The repos of the other web targets are still made. No secret is sent while the source repo could not be made.
 - **A missing `gh-pages` branch is not an error.** It appears with the first deploy; the
   website step reports pending and moves on.
 - **No brand rewrites an org profile.** One org hosts as many brands as it likes, so the org

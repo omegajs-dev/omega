@@ -11,6 +11,7 @@
  * interactive picker stays the fallback when nothing is configured anywhere.
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
 
 const CREATE_ACCOUNT_URL = 'https://analytics.google.com/analytics/web/#/provision/create';
@@ -20,7 +21,7 @@ const CREATE_ACCOUNT_URL = 'https://analytics.google.com/analytics/web/#/provisi
  *
  * @param {Object} context - Service context
  * @param {Object} api - GoogleAnalyticsAPI client
- * @returns {Promise<string|null>} - propertyId, or null when skipped
+ * @returns {Promise<string|null>} - propertyId, or null when skipped or refused
  */
 async function resolveGoogleProperty(context, api) {
   // When the account flow just ran (and the user said Yes), the property
@@ -37,9 +38,11 @@ async function resolveGoogleProperty(context, api) {
     console.log(`    ${chalk.dim(`→ Google Analytics account ${configuredAccountId}: defaulting to company account`)}`);
   }
 
+  let saveAccount = null;
   const accountId = await resolveConfigValue(context, {
     path: 'analytics.providers.google.accountId',
     label: 'Google Analytics account',
+    holdSave: (save) => { saveAccount = save; },
     choices: () => api.listAccounts(),
     getName: (account) => `${account.displayName} (${account.name.replace('accounts/', '')})`,
     getValue: (account) => account.name.replace('accounts/', ''),
@@ -50,26 +53,48 @@ async function resolveGoogleProperty(context, api) {
     return null;
   }
 
-  return resolveConfigValue(context, {
-    path: 'analytics.providers.google.propertyId',
-    label: 'GA4 property',
-    gate: accountPreConfigured,
-    choices: () => api.listProperties(accountId),
-    getName: (property) => `${property.displayName} (${property.name.replace('properties/', '')})`,
-    getValue: (property) => property.name.replace('properties/', ''),
-    createNew: {
-      label: 'property',
-      handler: async () => {
-        const { brand } = context.brandConfig;
-        const google = context.brandConfig.analytics.providers.google;
-        const domain = brand.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
-        const property = await api.createProperty(accountId, {
-          displayName: `${brand.name} (${domain})`,
-          timeZone: google.timeZone,
-          currencyCode: google.currency,
-        });
-        return property.name.replace('properties/', '');
+  let refused = false;
+  try {
+    return await resolveConfigValue(context, {
+      path: 'analytics.providers.google.propertyId',
+      label: 'GA4 property',
+      gate: accountPreConfigured,
+      choices: () => api.listProperties(accountId),
+      getName: (property) => `${property.displayName} (${property.name.replace('properties/', '')})`,
+      getValue: (property) => property.name.replace('properties/', ''),
+      createNew: {
+        label: 'property',
+        handler: async () => {
+          const made = await createProperty(context, api, accountId);
+          refused = !made;
+          return made && made.answer;
+        },
       },
+    });
+  } finally {
+    // An account that refused its property is asked for again, so it is not saved
+    if (!refused) saveAccount?.();
+  }
+}
+
+/**
+ * Make the brand's GA4 property.
+ *
+ * @param {Object} context - Service context
+ * @param {Object} api - GoogleAnalyticsAPI client
+ * @param {string} accountId - The account it is made in
+ * @returns {Promise<{ answer: string }|null>} - Its id, or null when Google refused it
+ */
+function createProperty(context, api, accountId) {
+  const { brand, analytics } = context.brandConfig;
+  const { timeZone, currency: currencyCode } = analytics?.providers?.google || {};
+  const displayName = `${brand.name} (${brand.url.replace(/^https?:\/\//, '').replace(/\/$/, '')})`;
+
+  return change(context, {
+    what: `create the GA4 property "${displayName}" in the account ${accountId}`,
+    write: async () => {
+      const property = await api.createProperty(accountId, { displayName, timeZone, currencyCode });
+      return property.name.replace('properties/', '');
     },
   });
 }

@@ -76,10 +76,10 @@ headers included, so it never rides a request carrying ANY credential header —
 
 - `[DRY RUN]` survives as a MARKER after the tag, never as an identity tag (casing
   unified; the lowercase form is retired).
-- The manager's reconciliation report is product output, not logging — it stays
-  untagged by design (ruling 2026-07-29). That covers ALL its rows: the indented
-  `✓ / ~ / +` lines AND the `[DRY RUN]` rows printed through the same report
-  (there the marker may open the line, since the report carries no tags at all).
+- The manager's reconciliation report is product output, not logging: it stays
+  untagged by design. That covers ALL its rows, the indented `✓ / ⚠ / ✗` lines and
+  the `⊘ Dry run: would <what>` rows of a dry run
+  ([how a step prints](../manager/index.md#how-a-step-changes-an-outside-service)).
 - Backend's record classifiers (`skip`, `expire`, `authenticated`, `test-mode`, …)
   classify one function's records, not modules. They survive as leading WORDS, never
   brackets (`ctx.log('local: Clearing...')`) — a bracket there would read as a second

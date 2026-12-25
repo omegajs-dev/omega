@@ -249,9 +249,9 @@ describe('deploy-direct', () => {
   });
 
   // A fatal config finding is a refusal, not a plan: it stops the direct lane
-  // before the build, the CNAME write and the push, and it stops a DRY RUN too:
-  // a plan printed from a config nothing will read is a lie about what would happen.
-  test('deploy --direct: a fatal config finding stops the lane before any deploy work', async (t) => {
+  // before the scaffold, the build, the CNAME write and the push, and it stops a DRY RUN
+  // too: a plan printed from a config nothing will read is a lie about what would happen.
+  test('deploy --direct: a fatal config finding stops the lane before any deploy work, the scaffold included', async (t) => {
     const dir = mkTmp('omega-deploy-invalid-');
     const previous = process.cwd();
     t.after(() => process.chdir(previous));
@@ -269,6 +269,10 @@ describe('deploy-direct', () => {
 
     process.chdir(dir);
     await assert.rejects(require('../../../dist/commands/deploy.js')({ direct: true, dryRun: true }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the findings surface as a thrown fatal, not a silently-ignored array');
+
+    // The verb's own log is open by then, and it is all the run may leave behind
+    assert.deepStrictEqual(fs.readdirSync(dir).filter((name) => name !== 'logs').sort(), ['config', 'package.json']);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'), JSON.stringify({ name: 'acme-website', private: true }));
   });
 
   // Both deploy lanes publish a PRODUCTION site, so the config they read is

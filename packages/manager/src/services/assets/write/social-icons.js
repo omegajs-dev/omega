@@ -10,6 +10,7 @@ const chalk = require('chalk').default;
 const { makeSocialSquare } = require('@omega.js/devkit/brand-image-raster');
 const { SOCIAL_ICON_CONFIG } = require('../lib/assets-config.js');
 const { socialIconFiles } = require('../lib/derived.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { isStale } = require('../../../lib/stale.js');
 
 module.exports = async function writeSocialIcons(context) {
@@ -27,8 +28,7 @@ module.exports = async function writeSocialIcons(context) {
   }
 
   if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would generate ${chalk.cyan(targets.length)} social icon files`);
-    return { output: { socialIcons: { planned: targets.length } } };
+    return dryRunPlan(`generate ${targets.length} social icon files`, { output: { socialIcons: { planned: targets.length } } });
   }
 
   for (const name of targets) {

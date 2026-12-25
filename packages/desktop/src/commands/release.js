@@ -31,6 +31,9 @@ module.exports = async function release(options = {}) {
   const logPath = path.join(projectRoot, 'logs', 'deploy.log');
   attachLogFile(logPath, { env });
 
+  // Read first: a config the check refuses stops here, ahead of the token question
+  const config = build.getConfig({ env });
+
   // devkit's token chain (`GH_TOKEN`, `GITHUB_TOKEN`, `gh auth token`), never the
   // bare variable: most machines are signed in with `gh` and hold no variable.
   // A dry run needs none, since every step under it is a read or a plan.
@@ -41,7 +44,7 @@ module.exports = async function release(options = {}) {
   // The CI dispatch address: the brand's own repo, and the workflow file the
   // scaffold actually wrote (`desktop-build.yml` at the brand root inside a
   // monorepo, plain `build.yml` standalone).
-  const { owner, repo, workflow } = dispatchTarget({ projectRoot, config: build.getConfig({ env }), workflow: 'build.yml' });
+  const { owner, repo, workflow } = dispatchTarget({ projectRoot, config, workflow: 'build.yml' });
 
   // --platforms / --platform goes out as a workflow input: one value, a comma
   // list, or 'all'. `inputs` is attached only when the flag was passed, so a

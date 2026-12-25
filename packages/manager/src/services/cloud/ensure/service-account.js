@@ -10,7 +10,9 @@ const { join } = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change, firstLine } = require('../../../lib/change.js');
+const { withRoles } = require('../lib/iam-policy.js');
+const { alreadyThere } = require('../lib/refusals.js');
 const { appEngineDefaultAccount, computeDefaultAccount } = require('../lib/runtime-accounts.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
@@ -28,204 +30,143 @@ const REQUIRED_ROLES = [
 const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
 
 /**
- * Grant any missing REQUIRED_ROLES to the account. Reads the policy, diffs,
- * and only writes when a binding actually changed.
+ * Grant the account each of REQUIRED_ROLES it lacks on the project.
+ *
+ * @param {object} context - Handler context
+ * @param {string} serviceAccountEmail - The account being granted
  */
-async function ensureRoles(api, projectId, serviceAccountEmail, options) {
-  const member = `serviceAccount:${serviceAccountEmail}`;
-  const policy = await api.getIamPolicy(projectId);
-  let changed = false;
+async function ensureRoles(context, serviceAccountEmail) {
+  const { firebaseApi: api, projectId } = context;
 
-  for (const role of REQUIRED_ROLES) {
-    let binding = policy.bindings?.find((b) => b.role === role);
-    if (!binding) {
-      binding = { role, members: [] };
-      policy.bindings = policy.bindings || [];
-      policy.bindings.push(binding);
-    }
-    if (!binding.members.includes(member)) {
-      binding.members.push(member);
-      changed = true;
-    }
-  }
-
-  if (!changed) {
+  const policy = withRoles(await api.getIamPolicy(projectId), `serviceAccount:${serviceAccountEmail}`, REQUIRED_ROLES);
+  if (!policy) {
     console.log(`      ${chalk.green('✓')} IAM roles verified`);
     return;
   }
 
-  if (options.dryRun) {
-    return dryRunPlan('grant missing IAM roles');
-  }
-
-  await api.setIamPolicy(projectId, policy);
-  console.log(`      ${chalk.green('✓')} Granted IAM roles`);
+  await change(context, {
+    what: 'grant the service account its missing IAM roles',
+    write: () => api.setIamPolicy(projectId, policy),
+  });
 }
 
 /**
  * Grant `roles/iam.serviceAccountUser` on the two default runtime accounts a
  * functions deploy acts as: App Engine's (gen 1) and compute's (gen 2). A RUNNER
  * deploys as this key and stops without it, while a laptop's Owner login hides
- * the gap, so a failed grant is LOUD and prints the by-hand command.
- * @param {object} api - The FirebaseAPI surface.
- * @param {string} projectId - The brand's project.
+ * the gap, so a missing grant is LOUD and prints the by-hand command.
+ * @param {object} context - Handler context
  * @param {string} serviceAccountEmail - The deploy account being granted.
- * @param {object} options - The run options (`dryRun`).
  * @returns {Promise<{ status: string, reason: string }|undefined>} A warned
- *   marker the caller merges into its result, or nothing when all is well.
+ *   marker for an account Google has not made, or nothing: a grant answers for itself.
  */
-async function ensureActAs(api, projectId, serviceAccountEmail, options) {
+async function ensureActAs(context, serviceAccountEmail) {
+  const { firebaseApi: api, projectId } = context;
   const member = `serviceAccount:${serviceAccountEmail}`;
-  // Null until the loop reaches an account, so a failure before the first read
-  // is attributed to the lookup and not to an account nobody touched
-  let target = null;
 
-  try {
-    const projectNumber = await api.getProjectNumber(projectId);
-    const accounts = [appEngineDefaultAccount(projectId), computeDefaultAccount(projectNumber)];
-    let planned = false;
-    let granted = false;
+  const notMade = [];
+  let held = 0;
+  const accounts = [appEngineDefaultAccount(projectId), computeDefaultAccount(await api.getProjectNumber(projectId))];
+  for (const account of accounts) {
+    const byHand = `Grant it by hand: ${chalk.cyan(`gcloud iam service-accounts add-iam-policy-binding ${account} --project ${projectId} --member="${member}" --role="${ACT_AS_ROLE}"`)}`;
 
-    for (const account of accounts) {
-      target = account;
-
-      const policy = await api.getServiceAccountIamPolicy(projectId, account);
-      policy.bindings = policy.bindings || [];
-
-      let binding = policy.bindings.find((b) => b.role === ACT_AS_ROLE);
-      if (binding && binding.members.includes(member)) {
-        continue;
-      }
-
-      if (!binding) {
-        binding = { role: ACT_AS_ROLE, members: [] };
-        policy.bindings.push(binding);
-      }
-      binding.members.push(member);
-
-      if (options.dryRun) {
-        planned = true;
-        continue;
-      }
-
-      await api.setServiceAccountIamPolicy(projectId, account, policy);
-      granted = true;
+    let current;
+    try {
+      current = await api.getServiceAccountIamPolicy(projectId, account);
+    } catch (error) {
+      if (error.status !== 'NOT_FOUND' && error.status !== 404) throw error;
+      console.log(`      ${chalk.yellow('⚠')} Google has not made ${account} in the project yet: rerun once it has, to grant the deploy role`);
+      notMade.push(account);
+      continue;
     }
 
-    if (planned) {
-      return dryRunPlan(`grant ${ACT_AS_ROLE} on the default service accounts`);
+    const policy = withRoles(current, member, [ACT_AS_ROLE]);
+    if (!policy) {
+      held += 1;
+      continue;
     }
 
-    console.log(`      ${chalk.green('✓')} ${granted ? 'Granted the deploy role' : 'Deploy role verified'}`);
-  } catch (error) {
-    if (!target) {
-      // The lookup that names the compute account failed, so no account was read
-      console.log(`      ${chalk.yellow('⚠')} Could not resolve the project number for the deploy role grant${chalk.dim(`: ${error.message}`)}`);
+    await change(context, {
+      what: `grant ${ACT_AS_ROLE} on ${account}`,
+      write: () => api.setServiceAccountIamPolicy(projectId, account, policy),
+      help: byHand,
+    });
+  }
 
-      return { status: 'warned', reason: `could not grant ${ACT_AS_ROLE}: the project number lookup failed` };
-    }
-
-    console.log(`      ${chalk.yellow('⚠')} Could not grant the deploy role on ${target}${chalk.dim(`: ${error.message}`)}`);
-    console.log(`      ${chalk.dim('→')} Grant it by hand: ${chalk.cyan(`gcloud iam service-accounts add-iam-policy-binding ${target} --project ${projectId} --member="${member}" --role="${ACT_AS_ROLE}"`)}`);
-
-    return { status: 'warned', reason: `could not grant ${ACT_AS_ROLE} on ${target}` };
+  if (held === accounts.length) {
+    console.log(`      ${chalk.green('✓')} Deploy role verified`);
+  }
+  if (notMade.length > 0) {
+    return { status: 'warned', reason: `could not grant ${ACT_AS_ROLE} on ${notMade.join(' and ')}: not in the project yet` };
   }
 }
 
+/**
+ * The account the key is of: the one Firebase made, else one made here.
+ *
+ * @param {object} context - Handler context
+ * @returns {Promise<{ email: string, stands: boolean }|null>} Null when it was refused. A dry
+ *   run answers the email it would make, of an account that does not stand yet
+ */
+async function resolveAccount(context) {
+  const { firebaseApi: api, brandConfig, projectId, options = {} } = context;
+
+  // Firebase Console creates these with random suffixes (firebase-adminsdk-abc12@…)
+  const existing = (await api.listServiceAccounts(projectId)).find((a) => a.email.startsWith('firebase-adminsdk'));
+  if (existing) {
+    console.log(`      ${chalk.green('✓')} Service account exists`);
+    return { email: existing.email, stands: true };
+  }
+
+  const email = `firebase-adminsdk@${projectId}.iam.gserviceaccount.com`;
+  const made = await change(context, {
+    what: `create the service account ${email}`,
+    write: () => api.createServiceAccount(projectId, 'firebase-adminsdk', `Firebase Admin SDK Service Account for ${brandConfig.brand?.name || context.brandId}`),
+    known: alreadyThere,
+  });
+  if (!made) return options.dryRun ? { email, stands: false } : null;
+
+  // Eventual consistency: a new account is not grantable at once
+  if (made.answer) await new Promise((resolve) => setTimeout(resolve, 2000));
+  return { email, stands: true };
+}
+
 module.exports = async function ensureServiceAccount(context) {
-  const { firebaseApi: api, brandConfig, brandRoot, projectId, options = {} } = context;
-  const brandName = brandConfig.brand?.name || context.brandId;
+  const { firebaseApi: api, brandRoot, projectId } = context;
 
   // The key's ONE home, the backend stage step reads it from here
   const sourceKeyPath = join(brandRoot, SERVICE_ACCOUNT_REL);
+  const existingKey = jetpack.read(sourceKeyPath, 'json');
 
-  // === Key already downloaded — verify roles ===
-  if (jetpack.exists(sourceKeyPath)) {
-    const existingKey = jetpack.read(sourceKeyPath, 'json');
-    const serviceAccountEmail = existingKey?.client_email;
-
+  let account;
+  if (existingKey) {
     console.log(`      ${chalk.green('✓')} Service account key exists`);
-
-    try {
-      await ensureRoles(api, projectId, serviceAccountEmail, options);
-    } catch (error) {
-      console.log(`      ${chalk.yellow('⚠')} Could not verify roles${chalk.dim(`: ${error.message}`)}`);
-    }
-
-    const actAsWarning = await ensureActAs(api, projectId, serviceAccountEmail, options);
-
-    return { ...(actAsWarning || {}), state: { serviceAccount: { email: serviceAccountEmail } } };
-  }
-
-  // === Find or create the firebase-adminsdk account ===
-  // Firebase Console creates these with random suffixes (firebase-adminsdk-abc12@…)
-  const existingAccounts = await api.listServiceAccounts(projectId);
-  const existing = existingAccounts.find((a) => a.email.startsWith('firebase-adminsdk'));
-  let serviceAccountEmail;
-
-  if (existing) {
-    serviceAccountEmail = existing.email;
-    console.log(`      ${chalk.green('✓')} Service account exists`);
+    account = { email: existingKey.client_email, stands: true };
   } else {
-    serviceAccountEmail = `firebase-adminsdk@${projectId}.iam.gserviceaccount.com`;
-
-    if (options.dryRun) {
-      return dryRunPlan('create service account + key', { output: { serviceAccount: { planned: 'create' } } });
-    }
-
-    console.log('      Creating service account...');
-    try {
-      await api.createServiceAccount(projectId, 'firebase-adminsdk', `Firebase Admin SDK Service Account for ${brandName}`);
-      console.log(`      ${chalk.green('✓')} Created service account`);
-
-      // Eventual consistency — the account isn't immediately grantable
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    } catch (error) {
-      if (!error.message?.includes('already exists')) {
-        console.log(`      ${chalk.yellow('⚠')} Could not create service account${chalk.dim(`: ${error.message}`)}`);
-        return { status: 'warned', reason: 'could not create the service account', output: { serviceAccount: { error: error.message } } };
-      }
-    }
+    account = await resolveAccount(context);
+    if (!account) return;
   }
 
-  try {
-    await ensureRoles(api, projectId, serviceAccountEmail, options);
-  } catch (error) {
-    console.log(`      ${chalk.yellow('⚠')} Could not verify roles${chalk.dim(`: ${error.message}`)}`);
-  }
-
-  const actAsWarning = await ensureActAs(api, projectId, serviceAccountEmail, options);
+  const { email, stands } = account;
+  await ensureRoles(context, email);
+  const notMade = await ensureActAs(context, email);
 
   // === Create + download a new key (up to 10 per account) ===
-  if (options.dryRun) {
-    dryRunPlan('create + download a service account key');
-    return {
-      ...(actAsWarning || {}),
-      state: { serviceAccount: { email: serviceAccountEmail } },
-      output: { serviceAccount: { planned: 'create-key' } },
-    };
-  }
+  if (!existingKey) {
+    const made = await change(context, {
+      what: 'create + download a service account key',
+      write: () => api.createServiceAccountKey(projectId, email),
+      known: (error) => (/not allowed|policy/.test(firstLine(error))
+        ? 'the policy of the organization allows no service account keys'
+        : undefined),
+      help: `Download it by hand: ${chalk.cyan(`https://console.firebase.google.com/project/${projectId}/settings/serviceaccounts/adminsdk`)}`,
+    });
 
-  console.log('      Creating service account key...');
-  try {
-    const keyData = await api.createServiceAccountKey(projectId, serviceAccountEmail);
-
-    writeJson(sourceKeyPath, keyData);
-    console.log(`      ${chalk.green('✓')} Saved key to ${chalk.cyan('.omega/secrets/')}`);
-
-    return { ...(actAsWarning || {}), state: { serviceAccount: { email: serviceAccountEmail } } };
-  } catch (error) {
-    if (error.message?.includes('not allowed') || error.message?.includes('policy')) {
-      console.log(`      ${chalk.yellow('⚠')} Key creation blocked by organization policy`);
-      console.log(`      ${chalk.dim('→')} Download manually: ${chalk.cyan(`https://console.firebase.google.com/project/${projectId}/settings/serviceaccounts/adminsdk`)}`);
-    } else {
-      console.log(`      ${chalk.yellow('⚠')} Could not create key${chalk.dim(`: ${error.message}`)}`);
+    if (made) {
+      writeJson(sourceKeyPath, made.answer);
+      console.log(`      ${chalk.green('✓')} Saved key to ${chalk.cyan('.omega/secrets/')}`);
     }
-    return {
-      status: 'warned',
-      reason: 'could not create the service account key',
-      state: { serviceAccount: { email: serviceAccountEmail } },
-      output: { serviceAccount: { error: error.message } },
-    };
   }
+
+  return { ...notMade, ...(stands ? { state: { serviceAccount: { email } } } : {}) };
 };

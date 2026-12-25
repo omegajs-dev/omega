@@ -29,6 +29,11 @@ module.exports = async function (options) {
   // and tees STACK, so a brand fan-out's log gets the same lines.
   attachLogFile(path.join(projectDir, 'logs', 'deploy.log'), { env });
 
+  // The production config is read here first, on every lane, a dry run
+  // included: a config the check refuses stops here, before the scaffold writes,
+  // the hook runs or a secret is sent.
+  const config = build.getConfig({ env });
+
   // The local scaffold, idempotent and quiet on a converged target. Nothing
   // COPIES signing material: the tree is read in place and the env load derived
   // the paths to it.
@@ -62,7 +67,7 @@ module.exports = async function (options) {
       return;
     }
 
-    const publishes = releasesOn(build.getConfig({ env }));
+    const publishes = releasesOn(config);
     logger.log(`Building ${publishes ? '+ publishing ' : ''}LOCALLY for ${platform} (signing credentials must be available on this machine)...`);
     const record = () => require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'desktop', detail: { method: 'direct' } });
     try {

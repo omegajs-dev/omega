@@ -4,13 +4,14 @@
  * framework suite exercises the REAL file map against a temp dir.
  *
  * No page copying (default pages are virtual templates served from the
- * package) and no Ruby; .gitignore and .gitattributes are marker-merged, and
- * AGENTS.md comes from devkit's one builder.
+ * package) and no Ruby; .gitignore is marker-merged, and AGENTS.md and
+ * .gitattributes come from devkit's one builder of each.
  */
 const path = require('node:path');
 const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
 const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
+const { ensureGitattributes } = require('@omega.js/devkit/gitattributes');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 const { composeTargetEnv, nodeVersions, resolveSeedMode } = require('@omega.js/config');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
@@ -22,7 +23,6 @@ const { PATHS } = require('./paths.js');
 const FILE_MAP = {
   '**/*': { overwrite: false },
   '_.gitignore': { mergeLines: true },
-  '_.gitattributes': { mergeLines: true },
   // JSON5 defaults-merge: consumer values win, new framework keys are added
   'config/omega.json5': { merge: true },
   // Scaffolded docs are generated output: the framework rewrites the Default
@@ -33,6 +33,27 @@ const FILE_MAP = {
   // The walkthrough page is the framework's: a page starts as a copy, `<name>.md`
   'src/pages/example.md.txt': { overwrite: true },
 };
+
+/**
+ * The .gitattributes of a website used alone, which is its own project root: in
+ * a brand the file is the brand root's, and the manager writes it. Recorded and
+ * logged the way the defaults engine does.
+ * @param {object} options
+ * @param {string} options.outputDir - the project root
+ * @param {{ written: string[], merged: string[], skipped: string[] }} options.result - the engine result to record into
+ * @param {object} options.logger - `{ log }`
+ */
+function scaffoldGitattributes({ outputDir, result, logger }) {
+  const verdict = ensureGitattributes(outputDir);
+  if (verdict === 'present') {
+    result.skipped.push('.gitattributes');
+    return;
+  }
+
+  const created = verdict === 'created';
+  (created ? result.written : result.merged).push('.gitattributes');
+  logger.log(`${created ? 'Scaffolded' : 'Merged'} → .gitattributes`);
+}
 
 /**
  * Scaffold @omega.js/web's defaults into a consumer project.
@@ -93,7 +114,9 @@ function scaffoldDefaults(options) {
   // The project-root AGENTS.md, through devkit's one builder.
   scaffoldAgentsMd({ outputDir: options.outputDir, standalone: seed.standalone, result, logger });
 
-  if (!seed.standalone) {
+  if (seed.standalone) {
+    scaffoldGitattributes({ outputDir: options.outputDir, result, logger });
+  } else {
     composeTargetWorkflows({
       sourceDir: path.join(defaultsDir, '.github', 'workflows'),
       targetDir: options.outputDir,

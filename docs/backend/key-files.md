@@ -19,7 +19,7 @@
 | Auth: on-create | `src/omega/events/auth/on-create.js` |
 | Auth: on-delete | `src/omega/events/auth/on-delete.js` |
 | Auth: shared utilities | `src/omega/events/auth/utils.js` |
-| Config template | `templates/config/omega.json5` |
+| The starter config a backend used alone gets in its folder (examples to edit, read by nothing else) | `templates/config/omega.json5` |
 | CLI entry | `src/cli/index.js` |
 | CLI command table (dispatch order + generated help) | `src/cli/command-table.js` |
 | Stripe webhook forwarding | `src/cli/commands/stripe.js` |

@@ -1,0 +1,45 @@
+// =============================================================================
+// Checks, Radios & Switches
+// =============================================================================
+// A mark on the accent takes the ink of the words on a filled button. Bootstrap's picture of it
+// cannot read a token, so it is a stencil here: a layer of the ink shows through its shape.
+
+.form-check-input::before {
+  background-color: var(--omega-accent-ink);
+}
+
+// A browser with no `mask` keeps Bootstrap's white picture. `mask-size` is the question, since
+// an older Chrome says yes to `mask` for its svg use. A switch draws a knob, not a mark.
+@supports (mask-size: contain) {
+  .form-check-input:not(.form-switch *) {
+    background-image: none;
+
+    &:checked::before,
+    &[type='checkbox']:indeterminate::before {
+      content: '';
+      display: block;
+      height: 100%;
+      mask: var(--bs-form-check-bg-image) center / contain no-repeat;
+    }
+  }
+}
+
+// The knob is a gradient (../_config.scss), which fills any box it gets. This is the square of
+// Bootstrap's own knob, so it slides as far: the track less 1em, and 1em on a wider track.
+.form-switch .form-check-input:checked {
+  background-size: min(100% - 1em, 1em) 100%;
+}
+
+// The high contrast mode of Windows keeps only its own colors, so the ink is its text color. It
+// drops a gradient too, so a switch that is on names all its colors itself to keep the knob.
+@media (forced-colors: active) {
+  .form-check-input {
+    --omega-accent-ink: CanvasText;
+  }
+
+  .form-switch .form-check-input:checked {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+}

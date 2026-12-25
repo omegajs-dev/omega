@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../../src/env-when.js');
+const { onlyWhenOn } = require('../../src/switches.js');
 const { missingEnvKeys } = require('../../src/index.js');
 
 const DESKTOP = { targets: { desktop: { type: 'desktop' } } };
@@ -97,29 +98,68 @@ describe('env-when', () => {
     assert.strictEqual(onUnlessOff('captcha.providers.recaptcha.enabled')({ captcha: { providers: { recaptcha } } }), true);
   });
 
-  test('marketingOn(key): the marketing.<key>.enabled switch, on when absent, off at the switch or any section above it', () => {
-    const rule = marketingOn('newsletter');
+  test('onlyWhenOn(path): absent means off, and only a literal true turns it on', () => {
+    const rule = onlyWhenOn('directory.enabled');
 
-    assert.strictEqual(rule.path, 'marketing.newsletter.enabled');
-    assert.strictEqual(rule({}), true, 'a config that says nothing has the switch on');
-    assert.strictEqual(rule({ marketing: { newsletter: { enabled: true } } }), true);
-    assert.strictEqual(rule({ marketing: { newsletter: { enabled: false } } }), false, 'enabled: false reads off');
-    assert.strictEqual(rule({ marketing: { newsletter: false } }), false, 'marketing.newsletter: false reads off');
-    assert.strictEqual(rule({ marketing: false }), false, 'marketing: false reads off');
-    assert.strictEqual(rule({ marketing: { campaigns: { enabled: false } } }), true, 'another key off leaves this one on');
+    assert.strictEqual(rule.path, 'directory.enabled');
+    assert.strictEqual(rule({ directory: { enabled: true } }), true);
+    for (const directory of [undefined, null, false, {}, { enabled: false }, { enabled: null }, { enabled: 'true' }]) {
+      assert.strictEqual(rule({ directory }), false, JSON.stringify(directory));
+    }
   });
 
-  // Each email role's section as a brand may write it, and the line that turns the role off, none while it is on
+  test('marketingOn(key): marketing email is on until a brand turns it off, the newsletter and the clean-up are off until one turns them on', () => {
+    // A section as a brand may write it, and whether each switch reads on
+    for (const [section, campaigns, consequential] of [
+      [undefined, true, false],
+      [{}, true, false],
+      [{ enabled: true }, true, true],
+      [{ enabled: false }, false, false],
+      [false, false, false],
+    ]) {
+      for (const [key, on] of [['campaigns', campaigns], ['newsletter', consequential], ['prune', consequential]]) {
+        assert.strictEqual(marketingOn(key)({ marketing: { [key]: section } }), on, `${key}: ${JSON.stringify(section)}`);
+      }
+    }
+
+    for (const key of ['newsletter', 'prune']) {
+      const rule = marketingOn(key);
+
+      assert.strictEqual(rule.path, `marketing.${key}.enabled`);
+      for (const marketing of [null, false, { [key]: null }, { [key]: { enabled: null } }]) {
+        assert.strictEqual(rule({ marketing }), false, `${key}: ${JSON.stringify(marketing)}`);
+      }
+      assert.strictEqual(rule({ marketing: { campaigns: { enabled: false }, [key]: { enabled: true } } }), true, 'another key off leaves this one on');
+    }
+  });
+
+  // Each role's section where its switch is not `true`, and the line that turns the role off, none while it is on
+  const NOT_TRUE = {
+    campaigns: [
+      [{ providers: { sendgrid: {} } }, null],
+      [{ enabled: false, providers: { sendgrid: {} } }, 'marketing.campaigns.enabled: false'],
+    ],
+    newsletter: [
+      [undefined, 'marketing.newsletter.enabled is not true'],
+      [null, 'marketing.newsletter: null'],
+      [{ providers: { beehiiv: {} } }, 'marketing.newsletter.enabled is not true'],
+      [{ enabled: false, providers: { beehiiv: {} } }, 'marketing.newsletter.enabled is not true'],
+      [{ enabled: null, providers: { beehiiv: {} } }, 'marketing.newsletter.enabled is not true'],
+    ],
+  };
+
+  // Each email role's section as a brand may write it, and that line
   const roleShapes = (role, id) => [
-    [{ providers: { [id]: {} } }, null],
+    ...NOT_TRUE[role],
+    [{ enabled: true }, null],
+    [{ enabled: true, providers: {} }, null],
     [{ enabled: true, providers: { [id]: { ownId: 'one-of-the-brand' } } }, null],
     [false, `marketing.${role}: false`],
-    [{ enabled: false, providers: { [id]: {} } }, `marketing.${role}.enabled: false`],
-    [{ providers: false }, `marketing.${role}.providers: false`],
-    [{ providers: null }, `marketing.${role}.providers: null`],
-    [{ providers: { [id]: false } }, `marketing.${role}.providers.${id}: false`],
-    [{ providers: { [id]: null } }, `marketing.${role}.providers.${id}: null`],
-    [{ providers: { another: {} } }, `marketing.${role}.providers does not pick ${id}`],
+    [{ enabled: true, providers: false }, `marketing.${role}.providers: false`],
+    [{ enabled: true, providers: null }, `marketing.${role}.providers: null`],
+    [{ enabled: true, providers: { [id]: false } }, `marketing.${role}.providers.${id}: false`],
+    [{ enabled: true, providers: { [id]: null } }, `marketing.${role}.providers.${id}: null`],
+    [{ enabled: true, providers: { another: {} } }, `marketing.${role}.providers does not pick ${id}`],
   ];
 
   for (const [role, id] of [['newsletter', 'beehiiv'], ['campaigns', 'sendgrid']]) {

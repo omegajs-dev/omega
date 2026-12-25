@@ -41,7 +41,7 @@ Auto-loads tasks from `<@omega.js/desktop>/dist/gulp/tasks/*.js` via `<@omega.js
 | `package` | real | Run `electron-builder build --config dist/electron-builder.yml` (full DMG/zip/universal-mac, NSIS-win, deb+AppImage-linux) |
 | `package-quick` | real | Quick-package for host platform/arch only — `--dir` mode, no DMG/zip/universal/notarize. ~30s vs ~3min for full `package`. Output: `release/<platform>-<arch>/<ProductName>.app` (or `.exe`-folder/linux-unpacked) — directly launchable. Used for smoke-testing packaged-mode behavior locally. `--quick` trims the electron-builder phase and NOTHING else: the build ahead of it is full and cold (#737). |
 | `release` | real | `electron-builder build --publish always` |
-| `audit` | real | Validate consumer config (required keys, valid enums, deep-link scheme format), ensure icon + entrypoints exist; in publish mode with releases on also requires an ADDRESSABLE releases repo (`repo.owner` + `brand.id`). Throws with a numbered list of every problem found |
+| `audit` | real | Check what the config read cannot know, since `build.getConfig()` already refused a bad config ([config-schema.md](config-schema.md)): the icon + entrypoints exist; in publish mode with releases on also requires an ADDRESSABLE releases repo (`repo.owner` + `brand.id`). Throws with a numbered list of every problem found |
 | `serve` | real | Spawns `electron .` against the build output, websocket on `OMEGA_LIVERELOAD_PORT` |
 
 ### Composition

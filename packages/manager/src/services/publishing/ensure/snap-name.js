@@ -17,7 +17,7 @@ const { formatShips } = require('@omega.js/config/env-when');
 const { SNAPCRAFT, missingTool, machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { PUBLISHING_WALK } = require('@omega.js/devkit/ship-plan');
 
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
 
 // The snap's row: the store's label and the page a human logs in on
 const SNAP = FORMATS.desktop.linux.snap;
@@ -109,18 +109,17 @@ module.exports = async (context) => {
     return { output: { snapName: { name, registered: false } } };
   }
 
-  if (options.dryRun) {
-    return dryRunPlan(`register the snap name ${name}`, { output: { snapName: { name, registered: false } } });
-  }
+  const made = await change(context, {
+    what: `register the snap name ${name} at the ${SNAP.label}`,
+    write: () => {
+      try {
+        snapcraft(execFn, ['register', name, '--yes'], { env });
+      } catch (error) {
+        // The store's own words are on stderr: the message holds the command alone
+        throw new Error(String(error?.stderr || error?.message || '').trim());
+      }
+    },
+  });
 
-  try {
-    snapcraft(execFn, ['register', name, '--yes'], { env });
-  } catch (error) {
-    const reason = String(error?.stderr || error?.message || '').trim();
-    return { status: 'error', error: `The ${SNAP.label} refused to register ${name}: ${reason}` };
-  }
-
-  console.log(`      ${chalk.green('✓')} Registered snap name ${chalk.cyan(name)}`);
-
-  return { output: { snapName: { name, registered: true } } };
+  return { output: { snapName: { name, registered: Boolean(made) } } };
 };

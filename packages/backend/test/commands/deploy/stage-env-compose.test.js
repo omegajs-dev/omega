@@ -17,6 +17,7 @@ const JSON5 = require('json5');
 
 const { stageFunctions, envWatchInputs, watchAndStage } = require('../../../dist/cli/utils/stage-functions.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
+const { collectTargetSecrets } = require('../../../dist/vendor/devkit/target-secrets.js');
 const TestCommand = require('../../../dist/cli/commands/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, waitTimedOut, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
@@ -184,6 +185,29 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
     } finally {
       jetpack.remove(root);
     }
+  });
+
+  // One brand .env serves every target, so the website's token sits beside the backend's own keys
+  test('the-websites-cloudflare-token-never-joins-the-functions-upload', async () => {
+    const { targetDir } = seedBrand({ brandEnv: 'CLOUDFLARE_TOKEN="cf-token"\nGH_TOKEN="brand-gh"\n' });
+
+    const env = stagedEnv(targetDir, { environment: 'production' });
+
+    assert.deepStrictEqual({ CLOUDFLARE_TOKEN: env.CLOUDFLARE_TOKEN, GH_TOKEN: env.GH_TOKEN }, { CLOUDFLARE_TOKEN: undefined, GH_TOKEN: 'brand-gh' });
+  });
+
+  // How a brand's own backend code keeps reading a token omega sends to the website alone
+  test('a-key-of-the-brands-own-in-the-backends-env-reaches-its-upload-and-no-other-target', async () => {
+    const { brandRoot, targetDir } = seedBrand({
+      targetEnv: 'ACME_CLOUDFLARE_TOKEN="cf-own"\n',
+      brandConfig: { targets: { backend: { type: 'backend' }, web: { type: 'web' } } },
+    });
+    const website = path.join(brandRoot, 'targets', 'web');
+    jetpack.write(path.join(website, 'package.json'), JSON.stringify({ name: 'fixture-web', version: '0.0.0' }));
+
+    assert.strictEqual(stagedEnv(targetDir, { environment: 'production' }).ACME_CLOUDFLARE_TOKEN, 'cf-own');
+    assert.strictEqual(collectTargetSecrets({ targetDir, target: 'backend' }).ACME_CLOUDFLARE_TOKEN, 'cf-own', 'the runner that stages it is handed it');
+    assert.deepStrictEqual(collectTargetSecrets({ targetDir: website, target: 'web' }), {});
   });
 
   test('the-target-env-wins-per-key', async () => {

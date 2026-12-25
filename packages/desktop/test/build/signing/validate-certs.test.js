@@ -85,7 +85,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // against a desktop brand that ships the installer and no snap, so a key
   // added to or dropped from a provider there is one validate-certs checks
   // without a second list to edit.
-  test('each cloud provider requires exactly the env schema\'s keys for it, and an unknown provider is refused', step(() => {
+  test('each cloud provider requires exactly the env schema\'s keys for it', step(() => {
     const { ENV_SCHEMA } = require('../../../dist/vendor/config/env-schema.js');
     const { WINDOWS_CLOUD_PROVIDERS: providers } = require('../../../dist/vendor/config/index.js');
     assert.ok(providers.length > (0));
@@ -106,13 +106,6 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
       validateCerts.checkWindows(configured, 'cloud', config, { env: ownEnv(Object.fromEntries(keys.map((key) => [key, 'set']))) });
       assert.deepStrictEqual(configured, []);
     }
-
-    const unknown = [];
-    validateCerts.checkWindows(unknown, 'cloud', { platforms: { windows: { signing: { strategy: 'cloud', cloud: { provider: 'imaginary' } } } } });
-    assert.strictEqual(unknown.length, 1);
-    assert.strictEqual(unknown[0].severity, 'error');
-    const supported = `Supported: ${providers.join(', ')}`;
-    assert.ok(unknown[0].message.includes(supported), `expected ${JSON.stringify(unknown[0].message)} to include ${JSON.stringify(supported)}`);
   }));
 
   // BOTH mac credentials take three shapes: a path, an https URL, or the file

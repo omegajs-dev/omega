@@ -110,6 +110,7 @@ describe('onboard', () => {
     const tracked = run('git', ['-C', root, 'ls-files']).stdout;
     assert.ok(tracked.includes('config/omega.json5'), 'config committed');
     assert.ok(tracked.includes('package.json'), 'manifest committed');
+    assert.ok(tracked.split('\n').includes('.gitattributes'), 'the content list is committed, so no later post brings it');
     assert.ok(!tracked.includes('.env'), '.env never committed (scaffolded .gitignore is live before the commit)');
   });
 
@@ -147,6 +148,7 @@ describe('onboard', () => {
       '.env.development',
       '.env.production',
       '.env.testing',
+      '.gitattributes',
       '.gitignore',
       'README.md',
       'config/omega.json5',
@@ -434,7 +436,7 @@ describe('onboard', () => {
 
     assert.strictEqual(report.mode, 'resume');
     assert.strictEqual(report.brandRoot, root);
-    assert.deepStrictEqual(report.created.sort(), ['.env', '.env.development', '.env.production', '.env.testing', '.gitignore', 'README.md', 'package.json']);
+    assert.deepStrictEqual(report.created.sort(), ['.env', '.env.development', '.env.production', '.env.testing', '.gitattributes', '.gitignore', 'README.md', 'package.json']);
 
     // Scaffolded files carry the EXISTING brand's identity, not derived guesses
     const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');

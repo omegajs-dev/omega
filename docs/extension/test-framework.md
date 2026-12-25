@@ -83,6 +83,7 @@ npx omega test --extended               # extended suites against REAL external 
 | **End-to-end** | `boot` | The feature survives in the consumer's actual packaged extension |
 
 - **Skipping a layer is the exception, not the default.** Skip one ONLY when the feature genuinely has no surface there. "The logic test already covers it" does NOT excuse the UI test: logic tests prove the logic, UI tests prove the wiring, boot tests prove the packaging.
+- **Content gets no test, and neither does what omega makes from it**: [what needs no test in a brand](../shared/testing.md#what-needs-no-test-in-a-brand).
 
 ## `testing`: the environment a test run names
 

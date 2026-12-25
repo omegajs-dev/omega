@@ -16,6 +16,7 @@ const Main = require('../../dist/cli.js');
 const { scaffoldDefaults, FILE_MAP } = require('../../dist/scaffold.js');
 const { ensureTarget } = require('../../dist/commands/lib/ensure-target.js');
 const { loadConfig } = require('../../dist/vendor/config/index.js');
+const { renderGitattributes } = require('../../dist/vendor/devkit/gitattributes.js');
 
 const { WEB } = require('../lib/web-target.js');
 const quiet = { log() {}, warn() {}, error() {} };
@@ -214,21 +215,15 @@ describe('cli', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('scaffold: a pre-marker .gitattributes converges, consumer lines kept, and a marked .gitignore Custom section stays verbatim', () => {
+  test('scaffold: a marked .gitignore Custom section stays verbatim', () => {
     const root = tmpConsumer();
-    const scaffoldDir = path.join(WEB, 'scaffold');
-    const template = fs.readFileSync(path.join(scaffoldDir, '_.gitignore'), 'utf8');
+    const template = fs.readFileSync(path.join(WEB, 'scaffold', '_.gitignore'), 'utf8');
     const withCustom = (custom) => template.replace(/# ========== Custom Values ==========\n$/, `# ========== Custom Values ==========\n${custom}`);
-    const oldAttributes = fs.readFileSync(path.join(scaffoldDir, '_.gitattributes'), 'utf8')
-      .split('\n').filter((line) => !line.includes('==========')).join('\n').trim();
-    fs.writeFileSync(path.join(root, '.gitattributes'), `${oldAttributes}\n*.psd binary\n`);
     const boilerplate = withCustom('# Add your custom ignore patterns below this line\n# ...\n');
     fs.writeFileSync(path.join(root, '.gitignore'), boilerplate);
 
     scaffoldDefaults({ outputDir: root, logger: quiet });
 
-    const attributes = fs.readFileSync(path.join(root, '.gitattributes'), 'utf8');
-    assert.strictEqual(attributes, `${fs.readFileSync(path.join(scaffoldDir, '_.gitattributes'), 'utf8')}*.psd binary\n`, 'the framework line under Default, the consumer line under Custom');
     assert.strictEqual(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), boilerplate, 'a Custom section of old boilerplate is the brand\'s, kept byte for byte');
 
     const mixed = withCustom('# Add your custom ignore patterns below this line\n# ...\n/my-custom-dir\n');
@@ -237,8 +232,40 @@ describe('cli', () => {
     assert.strictEqual(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), mixed, 'a Custom section carrying a consumer line stays verbatim');
 
     const again = scaffoldDefaults({ outputDir: root, logger: quiet });
-    assert.deepStrictEqual(again.merged.filter((file) => file.startsWith('.git')), [], 'a second run writes neither file');
+    assert.deepStrictEqual(again.merged.filter((file) => file === '.gitignore'), [], 'a second run does not write it');
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test('scaffold: a website used alone gets the content list at its root, an unmarked old file converges onto it, and a second run writes nothing', () => {
+    const list = renderGitattributes();
+    const attributes = (root) => path.join(root, '.gitattributes');
+    const fresh = tmpConsumer();
+    scaffoldDefaults({ outputDir: fresh, logger: quiet });
+    assert.strictEqual(fs.readFileSync(attributes(fresh), 'utf8'), list);
+
+    const old = tmpConsumer();
+    fs.writeFileSync(attributes(old), '# Machine-written translation string caches\ntranslations/** linguist-generated=true\n*.psd binary\n');
+    scaffoldDefaults({ outputDir: old, logger: quiet });
+    const converged = fs.readFileSync(attributes(old), 'utf8');
+    assert.ok(converged.startsWith(list), converged);
+    assert.ok(converged.slice(list.length).split('\n').includes('*.psd binary'), `the site's own line is kept under Custom\n${converged}`);
+
+    const { mtimeMs } = fs.statSync(attributes(old));
+    scaffoldDefaults({ outputDir: old, logger: quiet });
+    assert.strictEqual(fs.statSync(attributes(old)).mtimeMs, mtimeMs);
+  });
+
+  // The list stands once, at the brand root; a line a brand added to an old copy still counts for git.
+  test('scaffold: a target in a brand gets no .gitattributes, and an old copy stays byte for byte', () => {
+    const { targetDir } = ensuredBrand();
+    const copy = path.join(targetDir, '.gitattributes');
+    assert.strictEqual(fs.existsSync(copy), false);
+
+    const old = '# ========== Default Values ==========\ntranslations/** linguist-generated=true\n\n# ========== Custom Values ==========\n*.psd binary\n';
+    fs.writeFileSync(copy, old);
+    ensureTarget({ projectDir: targetDir });
+
+    assert.strictEqual(fs.readFileSync(copy, 'utf8'), old);
   });
 
   test('scaffold: consumer omega.json5 values win the JSON5 merge', () => {

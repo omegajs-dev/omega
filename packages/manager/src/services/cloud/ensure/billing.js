@@ -1,16 +1,16 @@
 /**
  * Ensure the project is on the Blaze plan.
  *
- * omega-manager silently linked a hardcoded company billing account; the
- * account is tri-state config: `cloud.billingAccount` set →
+ * The account is tri-state config: `cloud.billingAccount` set →
  * link it, `false` → the user chose Spark (silent, no nagging), missing →
  * ask in an interactive run (pick from the accounts the authed user can
  * see, or create one in the console; the answer lands in omega.json5) and
  * warn with guidance otherwise.
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
-const { dryRunPlan, needsInteractiveSkip } = require('../../../lib/run-gates.js');
+const { needsInteractiveSkip } = require('../../../lib/run-gates.js');
 
 /** Interactive pick/create/opt-out flow — the answer lands in omega.json5. */
 function resolveBillingAccount(context, api) {
@@ -34,7 +34,7 @@ function resolveBillingAccount(context, api) {
 }
 
 module.exports = async function ensureBilling(context) {
-  const { firebaseApi: api, brandConfig, projectId, options = {} } = context;
+  const { firebaseApi: api, brandConfig, projectId } = context;
 
   // === READ ===
   const billingInfo = await api.getProjectBillingInfo(projectId);
@@ -51,10 +51,9 @@ module.exports = async function ensureBilling(context) {
     };
   }
 
-  // A failed READ is not a Spark verdict: getProjectBillingInfo() turns
-  // every failure (auth timeout, permission denied, disabled API) into null,
-  // and a live run announced "on the Spark plan" right after its auth attempt
-  // timed out. "Could not check" and "checked: Spark" are separate outputs.
+  // A refused READ is not a Spark verdict: getProjectBillingInfo() answers null
+  // for one (no permission, the API off), so "could not check" and "checked:
+  // Spark" are separate outputs.
   if (!billingInfo) {
     console.log(`      ${chalk.yellow('⚠')} Could not check the billing plan ${chalk.dim('(the billing API read failed: unauthenticated, no permission, or the API is off)')}`);
     console.log(`      ${chalk.dim('→')} Rerun once Google auth succeeds: ${chalk.cyan(`https://console.firebase.google.com/project/${projectId}/usage/details`)}`);
@@ -90,30 +89,11 @@ module.exports = async function ensureBilling(context) {
     );
   }
 
-  // === WRITE ===
-  if (options.dryRun) {
-    return dryRunPlan(`link ${billingAccountName} (Blaze plan)`, { output: { billing: { planned: 'link' } } });
-  }
+  // === CHANGE ===
+  const linked = await change(context, {
+    what: `link ${billingAccountName} (Blaze plan)`,
+    write: () => api.linkBillingAccount(projectId, billingAccountName),
+  });
 
-  console.log(`      ${chalk.yellow('⏳')} Upgrading to Blaze plan...`);
-  try {
-    await api.linkBillingAccount(projectId, billingAccountName);
-    console.log(`      ${chalk.green('✓')} Upgraded to Blaze plan`);
-    return {
-      state: {
-        billing: {
-          enabled: true,
-          billingAccountName,
-        },
-      },
-    };
-  } catch (error) {
-    console.log(`      ${chalk.yellow('⚠')} Could not upgrade${chalk.dim(`: ${error.message}`)}`);
-    return {
-      status: 'warned',
-      reason: 'could not upgrade the billing plan',
-      state: { billing: { enabled: false } },
-      output: { billing: { error: error.message } },
-    };
-  }
+  return { state: { billing: linked ? { enabled: true, billingAccountName } : { enabled: false } } };
 };

@@ -12,7 +12,7 @@ const mjml = require('mjml');
 
 const { resolveNewsletterTemplate, resolveEmailTemplate } = require('./templates/index.js');
 const { formatAddress } = require('./templates/newsletter-shared.js');
-const { newsletterTheme, DEFAULT_THEME } = require('./newsletter-theme.js');
+const { emailTheme } = require('./email-theme.js');
 const { tagLinks } = require('../../utm');
 
 const DEFAULT_TEMPLATE = 'clean';
@@ -30,7 +30,7 @@ const DEFAULT_TEMPLATE = 'clean';
  * @returns {Promise<{mjml: string, html: string, template: string, errors: object[]}>}
  */
 async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths, campaign, template, sponsorships }) {
-  const theme = newsletterTheme({ brand, newsletterConfig });
+  const theme = emailTheme({ brand, newsletterConfig });
   const brandName = brand?.name || 'Newsletter';
   const brandUrl = brand?.url || '#';
   const brandId = brand?.id || '';
@@ -78,7 +78,7 @@ async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths
  * Uses the campaign template registry (card, plain, order, feedback).
  *
  * @param {object} args
- * @param {object} args.brand - { id, url }: what the links are tagged with
+ * @param {object} args.brand - { id, url, color }: what the links are tagged with, and the color the mail is drawn in
  * @param {string} args.template - Template name ('card', 'plain', 'order', 'feedback')
  * @param {object} args.data - Full data object (brand, user, content, signoff, email, etc.)
  * @param {object} [args.utm] - UTM overrides for link tagging ({ campaign, type })
@@ -88,7 +88,7 @@ async function renderEmail({ brand, template, data, utm }) {
   const templateName = template || 'card';
   const builder = resolveEmailTemplate(templateName);
 
-  const mjmlString = builder.build({ data, theme: DEFAULT_THEME, templateName });
+  const mjmlString = builder.build({ data, theme: emailTheme({ brand }), templateName });
 
   const compiled = await mjml(mjmlString, { validationLevel: 'soft' });
 

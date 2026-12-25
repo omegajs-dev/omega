@@ -229,7 +229,7 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
     const tmp = mkTmp('desktop-strategy-');
     fs.mkdirSync(path.join(tmp, 'config'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'config', 'omega.json5'),
-      `{ targets: { desktop: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud' } } } } } }`);
+      `{ brand: { id: 'acme', name: 'Acme' }, targets: { desktop: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud' } } } } } }`);
     // The strategy reads the cwd, with no seam to hand it a root.
     const orig = process.cwd();
     try {

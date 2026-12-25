@@ -20,10 +20,11 @@ const SUBSCRIBER = subscribers(['handler-post-token']);
  * Run the route on an instance of the case's own, with one subscriber.
  * @param {object} [options]
  * @param {string} [options.websiteUrl] - The instance's website address
+ * @param {object} [options.images] - The brand's pictures; without it the brand writes none
  * @param {Function} [options.google] - Google's answer to a batch (_own-push.js)
  * @returns {Promise<{ sent: object, batches: object[][], logs: string[] }>} The answer, what Google was handed, and the log
  */
-async function announce({ websiteUrl = 'https://acme.example', google } = {}) {
+async function announce({ websiteUrl = 'https://acme.example', images, google } = {}) {
   const res = recordingResponse();
   const { omega, ctx, logs, batches } = await ownPush({
     docs: SUBSCRIBER,
@@ -31,6 +32,7 @@ async function announce({ websiteUrl = 'https://acme.example', google } = {}) {
     exchange: { req: { method: 'POST', headers: {}, query: {}, body: {} }, res },
   });
   omega.project.websiteUrl = websiteUrl;
+  if (images) omega.config.brand.images = images;
 
   await handler({
     ctx,
@@ -73,6 +75,14 @@ describe('POST /handler/post: the push that announces a guest post', () => {
     assert.deepStrictEqual(sent.body.notification, { success: true, data: { subscribers: 1, batches: 1, sent: 1, captured: 0, deleted: 0 } });
     assert.strictEqual(batches.flat().length, 1, 'the one subscriber is sent to');
     assert.match(batches[0][0].webpush.fcm_options.link, /^https:\/\/acme\.example\/blog\?cb=\d+$/);
+  });
+
+  test('the-push-carries-the-brandmark-as-its-icon-and-none-for-a-brand-with-no-pictures', async () => {
+    const icons = ({ batches }) => batches.flat().map(({ notification, webpush }) => [notification.imageUrl, webpush.notification.icon]);
+    const icon = 'https://acme.example/assets/brandmark.png';
+
+    assert.deepStrictEqual(icons(await announce()), [[undefined, undefined]]);
+    assert.deepStrictEqual(icons(await announce({ images: { brandmark: '/assets/brandmark.png' } })), [[icon, icon]]);
   });
 
   test('a-push-google-fails-is-answered-as-not-sent-with-its-error', async () => {

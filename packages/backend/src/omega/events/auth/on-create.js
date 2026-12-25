@@ -1,5 +1,5 @@
 import { retryWrite, runAuthHook, MAX_RETRIES } from './utils.js';
-import { buildUserDoc, isUserDoc, extractProviderName } from '../../libraries/user-doc.js';
+import { buildUserDoc, writeUserDoc, isUserDoc, extractProviderName } from '../../libraries/user-doc.js';
 
 /**
  * onCreate: create the user doc, for ALL user creations, the Admin SDK's included.
@@ -55,11 +55,10 @@ export default async ({ ctx, omega, user, context }) => {
   // retention window, so none of it rides this line.
   ctx.log(`onCreate: Creating user doc for ${user.uid}`);
 
-  // Write user doc with retry
+  // Write user doc with retry. One found real by now is this event's own (an attempt whose
+  // answer was lost) or another writer's: it stays as it is, and the hook runs all the same
   try {
-    await retryWrite(ctx, 'onCreate', async () => {
-      await admin.firestore().doc(`users/${user.uid}`).set(userRecord);
-    });
+    await retryWrite(ctx, 'onCreate', () => writeUserDoc(admin, user.uid, userRecord));
 
     ctx.log(`onCreate: Successfully created user doc for ${user.uid} (${Date.now() - startTime}ms)`);
   } catch (error) {

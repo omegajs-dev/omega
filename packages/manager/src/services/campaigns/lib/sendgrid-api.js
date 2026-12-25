@@ -30,21 +30,20 @@ class SendGridAPI {
     }
 
     const text = await response.text();
-    if (!text) {
-      if (!response.ok) {
-        throw new Error(`SendGrid API error (${response.status}): ${response.statusText}`);
-      }
+    if (!text && response.ok) {
       return null;
     }
 
-    const data = JSON.parse(text);
+    const data = text ? JSON.parse(text) : {};
 
     if (!response.ok) {
       const message = data.errors?.map((e) => e.message).join(', ')
         || data.message
         || data.error
         || response.statusText;
-      throw new Error(`SendGrid API error (${response.status}): ${message}`);
+      const error = new Error(`SendGrid API error (${response.status}): ${message}`);
+      error.status = response.status;
+      throw error;
     }
 
     return data;
@@ -80,7 +79,7 @@ class SendGridAPI {
     try {
       return await this.makeRequest(`/marketing/lists/${listId}`);
     } catch (error) {
-      if (error.message.includes('404')) {
+      if (error.status === 404) {
         return null;
       }
       throw error;

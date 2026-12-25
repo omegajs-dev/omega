@@ -1,4 +1,5 @@
-// Build-layer tests for gulp/audit: schema + filesystem validation against the consumer config.
+// Build-layer tests for gulp/audit: what the config check cannot know, the files a build
+// needs and the releases repo's address. The config's own faults: resolve.test.js.
 //
 // audit operates on process.cwd() so we stage a fake consumer dir in a temp folder, chdir in,
 // invoke the gulp task, and inspect what it does (calls done() vs calls done(err)).
@@ -55,16 +56,6 @@ describe('gulp/audit: config + filesystem validation', () => {
     assert.strictEqual(err, null);
   }));
 
-  // The schema is strict: a key nothing declares is what a typo (or a
-  // legacy shape) looks like, and it fails the build naming the fix.
-  test('an undeclared key fails the audit, naming omega migrate', step(async () => {
-    const tmp = stageConsumer({ brand: { id: 'testapp', name: 'TestApp' } }, { notAKey: true });
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    assert.match(err.message, /config\.notAKey is not a key the schema declares/);
-    assert.match(err.message, /npx omega migrate/);
-  }));
-
   // The resolved config carries the company the loader fills and the
   // environment the build attaches: neither is the brand's key.
   test('a clean config passes with the loader-filled and build-attached keys on it', step(async (t) => {
@@ -72,21 +63,6 @@ describe('gulp/audit: config + filesystem validation', () => {
     const { err, output } = await runAuditCapturing(t, tmp);
     assert.strictEqual(err, null);
     assert.match(output, /audit ok \(0 warnings\)/);
-  }));
-
-  test('fails when brand.id is missing', step(async () => {
-    const tmp = stageConsumer({ brand: {} });
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    assert.match(err.message, /brand\.id is required/);
-  }));
-
-  test('fails when brand.name is missing', step(async () => {
-    // brand.name is now required (it drives the productName default).
-    const tmp = stageConsumer({ brand: { id: 'x' } });
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    assert.match(err.message, /brand\.name is required/);
   }));
 
   test('passes when only brand.id + brand.name set (appId/productName auto-derive)', step(async () => {
@@ -106,9 +82,8 @@ describe('gulp/audit: config + filesystem validation', () => {
   }));
 
   test('publish mode: an UNADDRESSABLE releases repo fails, naming the default', step(async () => {
-    // No brand.id and no repo owner: nothing in the config can name a repo,
-    // which is the only way the gate fires now.
-    const tmp = stageConsumer({ brand: { name: 'Acme', images: { icon: 'icon.png' } } }, { releases: {} });
+    // No repo owner: the config is a good one, and nothing in it can name a repo.
+    const tmp = stageConsumer({ brand: { id: 'acme', name: 'Acme', images: { icon: 'icon.png' } } }, { releases: {} });
     jetpack.write(path.join(tmp, 'icon.png'), 'stub');
     const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: 'true' });
     assert.notStrictEqual(err, undefined);
@@ -134,7 +109,7 @@ describe('gulp/audit: config + filesystem validation', () => {
 
   test('fails when brand.images.icon points to a missing file (build mode)', step(async () => {
     const tmp = stageConsumer({
-      brand: { id: 'testapp', images: { icon: 'src/assets/icons/missing.png' } },
+      brand: { id: 'testapp', name: 'TestApp', images: { icon: 'src/assets/icons/missing.png' } },
       app:   { appId: 'com.test.app', productName: 'TestApp' },
     });
     const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true' });
@@ -151,48 +126,15 @@ describe('gulp/audit: config + filesystem validation', () => {
     assert.strictEqual(err, null);
   }));
 
-  test('fails on invalid startup.mode', step(async () => {
-    const tmp = stageConsumer(
-      { brand: { id: 'testapp' }, app: { appId: 'com.test.app', productName: 'TestApp' } },
-      { startup: { mode: 'invisible' } },
-    );
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    assert.match(err.message, /startup\.mode "invisible" is not allowed/);
-  }));
+  test('names every missing file of a build in one numbered list', step(async () => {
+    const tmp = stageConsumer({ brand: { id: 'testapp', name: 'TestApp', images: { icon: 'src/assets/icons/missing.png' } } });
+    fs.unlinkSync(path.join(tmp, 'src', 'main.js'));
 
-  test('fails on invalid Windows signing strategy', step(async () => {
-    const tmp = stageConsumer(
-      { brand: { id: 'testapp', name: 'TestApp' }, app: { appId: 'com.test.app', productName: 'TestApp' } },
-      { platforms: { windows: { signing: { strategy: 'banana' } } } },
-    );
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    assert.match(err.message, /platforms\.windows\.signing\.strategy "banana" is not allowed/);
-  }));
+    const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true' });
 
-  test('fails on brand.id that is not a valid URL scheme', step(async () => {
-    // brand.id doubles as the deep-link scheme: it must be lowercase, alnum/+/-/.
-    const tmp = stageConsumer({
-      brand: { id: 'My App!', name: 'X' },
-    });
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    assert.match(err.message, /brand\.id.*does not match.*deep-link scheme/);
-  }));
-
-  test('collects multiple errors into one numbered list', step(async () => {
-    // Multiple required fields missing + an invalid mode → must collect all into one
-    // numbered list (not stop at first failure).
-    const tmp = stageConsumer(
-      { brand: {}, app: {} },
-      { startup: { mode: 'invisible' } },
-    );
-    const err = await runAudit(tmp);
-    assert.notStrictEqual(err, undefined);
-    // brand.id, brand.name, startup.mode = 3 numbered lines.
-    assert.match(err.message, /1\. /);
-    assert.match(err.message, /2\. /);
-    assert.match(err.message, /3\. /);
+    const numbered = err.message.split('\n').filter((line) => /^\s*\d+\. /.test(line));
+    assert.deepStrictEqual(numbered.map((line) => line.trim().slice(0, 3)), ['1. ', '2. ']);
+    assert.ok(numbered.some((line) => line.includes('src/main.js not found')), err.message);
+    assert.ok(numbered.some((line) => /icon.*not found/.test(line)), err.message);
   }));
 });

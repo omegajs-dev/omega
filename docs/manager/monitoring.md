@@ -12,7 +12,7 @@ walk provisions.
 
 - **`projects`** — resolves the org (config wins, else the token's one visible org, written
   back to `monitoring.providers.sentry.org`) and the team, then ensures one project per
-  enabled target.
+  enabled target. With the team refused, no project is asked for.
 - **`dsn`** — each project's client-key DSN written to
   `targets.<name>.monitoring.providers.sentry.dsn`
   ([#425](https://github.com/omegajs-dev/omega/issues/425)) through the comment-preserving

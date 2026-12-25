@@ -77,6 +77,7 @@ the file its answer goes in, and the service skips as before.
   reset and whitelist all live there), and rechecks the refused call until it passes — ENTER
   checks now, `s` steps aside. Non-interactive and dry runs warn and continue as before.
   There is no JSON variant of the API — it is the XML query API.
+- **An answer from Namecheap that says nothing was updated is a refusal**, even when its status says OK, so the step fails.
 - **Nameservers live at the REGISTRABLE domain.** For a subdomain project
   (`playground.omegajs.dev`) that is the parent (`omegajs.dev`) — the zone the edge service
   manages and the domain the registrar actually holds. The split uses the public suffix list,

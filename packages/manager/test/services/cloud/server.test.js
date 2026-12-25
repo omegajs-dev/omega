@@ -3,16 +3,17 @@
  * each case in a project of its own. Holds the skips, the no-op on an entry that
  * matches (whatever its key order), the whitelist (only brand/repo/sponsorships
  * cross, an absent section omitted), the full replace on drift, which drops a
- * stale key, and a dry run that writes nothing.
+ * stale key, what a refused write does, and a dry run that writes nothing.
  *
  * The emulator cases fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs, captureConsole } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/server/index.js');
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { startProjects, DENIED } = require('../../lib/emulator-projects.js');
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
 const REPO = { provider: 'github', owner: 'fixture-org' };
@@ -113,7 +114,7 @@ describe('server', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(project.reads(), [DOC_PATH]);
-      assert.strictEqual(result.output.brands.synced, true);
+      assert.strictEqual(result.changes, undefined);
       // No durable state: the registry doc IS the sync target
       assert.strictEqual(result.state, null);
     });
@@ -146,7 +147,7 @@ describe('server', () => {
       // The whole document: payment/analytics/targets/server never cross
       assert.deepStrictEqual(await project.read(DOC_PATH), desiredDoc());
       assert.deepStrictEqual(project.writes(), [DOC_PATH]);
-      assert.strictEqual(result.output.brands.created, true);
+      assert.deepStrictEqual(ended(result), ['made']);
     });
 
     test('server: an absent sponsorships section is omitted from the document', async () => {
@@ -168,7 +169,20 @@ describe('server', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(await project.read(DOC_PATH), desiredDoc());
       assert.deepStrictEqual(project.writes(), [DOC_PATH]);
-      assert.strictEqual(result.output.brands.updated, true);
+      assert.deepStrictEqual(ended(result), ['made']);
+    });
+
+    test('brands: a refused write fails the step with the reason, leaves the entry, and the run may go on', async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const stale = { ...desiredDoc(), legacy: true };
+      const project = await projectWith(stale);
+      project.refuse = ({ write }) => write && DENIED;
+
+      const result = await runService(brandConfig(), { project });
+
+      assertRefusedAlone(result, 'brands', /Missing or insufficient permissions/);
+      assert.deepStrictEqual(project.writes(), [DOC_PATH]);
+      assert.deepStrictEqual(await project.read(DOC_PATH), stale);
     });
 
     test('server: a stale key in the registry entry is drift (replace removes it)', async () => {
@@ -196,7 +210,8 @@ describe('server', () => {
     });
 
     // ─── Dry run ─────────────────────────────────────────────────────────────────
-    test('server: dry run on a drifted entry performs zero mutations', async () => {
+    test('server: dry run on a drifted entry performs zero mutations', async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
       const stale = desiredDoc();
       stale.brand.url = 'https://old-url.test';
       const project = await projectWith(stale);
@@ -206,7 +221,8 @@ describe('server', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(await project.read(DOC_PATH), stale);
-      assert.strictEqual(result.output.brands.planned, 'update');
+      assert.deepStrictEqual(ended(result), ['planned']);
+      assert.deepStrictEqual(unsaid(result, lines), []);
       assert.strictEqual(result.state, null);
     });
 
@@ -218,7 +234,7 @@ describe('server', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.strictEqual(await project.read(DOC_PATH), null);
-      assert.strictEqual(result.output.brands.planned, 'create');
+      assert.deepStrictEqual(ended(result), ['planned']);
     });
   });
 });

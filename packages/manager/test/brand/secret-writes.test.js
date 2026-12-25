@@ -9,7 +9,8 @@ const path = require('node:path');
 const { writeEnvValue } = require('../../src/lib/env-secret.js');
 const { envLine } = require('@omega.js/config');
 const dotenv = require('dotenv');
-const { redactWebhookUrl, resolveWebhookUrl } = require('../../src/services/payment/lib/payment-utils.js');
+const { redactWebhookUrl } = require('../../src/lib/webhook-key.js');
+const { resolveWebhookUrl } = require('../../src/services/payment/lib/payment-utils.js');
 const { GoogleOAuth2Client } = require('../../src/lib/google-auth.js');
 
 describe('security-fixes', () => {

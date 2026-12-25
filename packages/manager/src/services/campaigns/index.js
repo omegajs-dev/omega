@@ -10,9 +10,9 @@
  * the webhook also needs OMEGA_WEBHOOK_KEY, OMEGA's own key, which the setup MINTS.
  * With marketing.campaigns.enabled false, only ACCOUNT_EMAIL_OPERATIONS run.
  */
-const { chosenProvider, defaultAddressReason, emailProviderForRole } = require('@omega.js/config');
+const { defaultAddressReason, emailProviderForRole } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
-const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES, emailRoleOn } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -29,7 +29,6 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const { env = process.env } = context.options || {};
     const { id, envKey } = emailProviderForRole('campaigns');
-    const campaigns = context.brandConfig.marketing?.campaigns || {};
     const marketing = SERVICE_SWITCHES.campaigns(context.brandConfig);
 
     // Off and with no key it asks for none: "Disable" on that ask writes this very switch
@@ -37,9 +36,9 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: `${SERVICE_SWITCHES.campaigns.path} = false, and no ${envKey} for account email` };
     }
 
-    // The vendor is a KEY under marketing.campaigns.providers: no
-    // entry means none chosen and this service skips.
-    const provider = chosenProvider(campaigns.providers);
+    // The pick alone, since the switch only narrows this service: the role's own provider
+    // while none is named, none where a `false` or `null` turns it off.
+    const provider = emailRoleOn('campaigns').pick(context.brandConfig);
     if (!provider) {
       return { skip: true, reason: 'no marketing.campaigns.providers entry' };
     }

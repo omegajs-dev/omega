@@ -70,24 +70,4 @@ function buildEntry(config) {
   return entry;
 }
 
-/**
- * The framework-owned slice of the entry as it stands in the directory today —
- * what `buildEntry` output is diffed against. Everything else in the document
- * belongs to the hub and is not this service's business.
- *
- * @param {object|null} current - The document read from the directory.
- * @returns {object} Only the owned sections that are present.
- */
-function ownedSlice(current) {
-  const slice = {};
-
-  for (const key of OWNED_SECTIONS) {
-    if (current && current[key] !== undefined) {
-      slice[key] = current[key];
-    }
-  }
-
-  return slice;
-}
-
-module.exports = { BLOCKS, OWNED_SECTIONS, buildEntry, ownedSlice };
+module.exports = { BLOCKS, OWNED_SECTIONS, buildEntry };

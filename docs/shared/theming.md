@@ -74,6 +74,9 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
   - `--omega-accent` is the shade that is drawn. It is the fill itself when that reaches 3 to 1 on the page and on a card, the contrast a shape needs to be seen (WCAG 1.4.11).
   - A color that does not is moved until it reaches 3 to 1 on the page, on a card and on the well (`--omega-surface-2`): darker in light mode, lighter in dark mode.
     - Only its lightness moves, so a yellow is drawn as a dark gold. Its hover and active shades go further the same way.
+  - The hover and the active shade of a color that is not moved are each checked on all three. One that can be seen stays. One that cannot goes the other way: lighter in dark mode, darker in light mode.
+    - So a deep color can get darker under the mouse and lighter when pressed.
+    - The fill's own two (`--omega-accent-fill-hover` and `-active`) are never moved, since a filled button is read by its words.
   - `--omega-accent-ring` follows the accent, and `--omega-accent-subtle` is a light tint of the fill.
   - `--omega-accent-ink` is the color of the words on the fill: dark or white, whichever reads better on it by contrast.
   - With no `brand.color` the fill is the accent. The token sheet says so once, so no theme sets it.
@@ -85,9 +88,11 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
   | `.bg-primary` and `.text-bg-primary`, badges and cards included | sliders, progress bars, checked boxes, switches |
   | the active item of a list, a menu or the page numbers | focus rings, dots, icons, charts |
   | the browser's own bar (`theme-color`) | the native controls of desktop and extension |
+  | the words on it: `--omega-accent-ink` | the mark on a checked box (below): `--omega-accent-ink` too |
 
 - **The page, card and well colors stand in two files**: the token sheet, and `packages/devkit/src/brand-tokens.js` for the contrast sum. A change to one is made in both.
   - A case in `packages/web/test/styles/tokens.test.js` reads all three from the compiled sheet, and fails when any `brand.color` is drawn under 3 to 1 on the page or on a card, or a moved one on the well. A color that is not moved can be a little under on the well.
+  - A second case there holds the shades under the mouse and pressed at 3 to 1 on the page, a card and the well, for every three-digit hex.
   - They are the default theme's. In a theme with a darker page or a lighter dark card, a color can land a little under.
 - **In every theme the accent comes from the tokens, not from `$primary`.** Two files under `themes/bootstrap/` do it once for all of them:
   - `overrides/_accent.scss` points Bootstrap's `--bs-primary`, `--bs-primary-rgb` and link variables at the accent, and `.bg-primary` and `.text-bg-primary` at the fill.
@@ -102,17 +107,21 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
 - **A theme or a sheet that re-values `--omega-accent` re-values `--omega-accent-rgb` with it**, in each mode. The twin holds the same color as plain channels (`37, 99, 235`), which is what Bootstrap paints an accent with an opacity from. The three status hues have [the same rule](#one-status-hue-site-wide).
   - Where a `brand.color` is set the fill is a color of its own, so filled shapes follow `--omega-accent-fill` and its own `-rgb` twin.
   - A sheet that sets `--omega-accent` on an element, not on `:root`, sets `--omega-accent-fill` and its `-rgb` twin there too, or the filled shapes inside it keep the page's color.
-- **An icon inside CSS (a `data:` image) cannot read a token**, so the check mark of a checked box is white under every brand color.
+- **The mark on a checked box takes `--omega-accent-ink`**, the color of the words on the fill, in every theme and both modes: the check mark, the dot of a radio button, the dash of a half-checked box, and the knob of a switch that is on.
+  - One sheet does it, `themes/bootstrap/overrides/_form-check.scss`. Bootstrap draws a mark as a `data:` image, which cannot read a token, so the image is a stencil: a layer of the ink shows through its shape (CSS `mask`). A browser with no `mask`, such as Chrome before 120, keeps the white mark.
+  - The knob is a gradient (`$form-switch-checked-bg-image` in `_config.scss`), so it can still slide. The same sheet gives it its size. Without that it would not slide.
+  - In newsflash and neobrutalism the primary button is filled from the theme's own color, so there the mark matches the words on a badge in the brand's color, not the button's.
+  - In the high contrast mode of Windows the four marks take the system's text color. A switch that is on sets its own system colors there, because the browser drops a gradient.
 
-- **ONE hex, four surfaces**: web, desktop, the extension ([#912](https://github.com/omegajs-dev/omega/issues/912)) and the AI newsletter.
+- **ONE hex, four surfaces**: web, desktop, the extension ([#912](https://github.com/omegajs-dev/omega/issues/912)) and the emails.
   - Desktop and the extension have no `<head>` of their own to inline into, so their sass tasks write the SAME ramp to a generated partial before every compile, rendered by `renderBrandScss()` beside the ramp math.
     - It is `<dist>/assets/scss/_brand.scss` on desktop and `<dist>/assets/css/_brand.scss` on the extension.
   - The partial carries `$primary` (the brand's own color, which Bootstrap's color ramp compiles from) plus a `ramp` mixin holding the runtime `--omega-accent` family.
   - The scaffold's `main.scss` reads both: `@use 'brand'` above the framework import for the variable, `@include brand.ramp;` below it for the css.
   - The mixin is why the include sits below: a used module's css is emitted at its LOAD position, ahead of the token sheet and theme it has to beat. A root-level rule in the partial would lose to the very placeholders it replaces.
-  - The newsletter reads the light ramp: the fill for its pictures and its button, the accent for its links ([marketing-campaigns.md](../backend/marketing-campaigns.md#the-newsletters-colors)).
-- **A target that wants an accent of its own names it in the config**, `targets.<name>.brand.color`, the backend's for the newsletter. A literal `$primary` in the `with (...)` block recolors only what `$primary` still colors, above.
-- With no `brand.color` at all, the renderer's own fallback (`#2563EB`, the hex the classy theme declares with `!default`) is what compiles. The newsletter has a default of its own.
+  - Every email reads the light ramp, through `emailTheme` in the backend's `lib/email-theme.js`: the fill for its button and the newsletter's pictures, the accent for its links ([email-system.md](../backend/email-system.md#the-colors-of-an-email)).
+- **A target that wants an accent of its own names it in the config**, `targets.<name>.brand.color`, the backend's for its emails. A literal `$primary` in the `with (...)` block recolors only what `$primary` still colors, above.
+- With no `brand.color` at all, the renderer's own fallback (`#2563EB`, the hex the classy theme declares with `!default`) is what compiles. An email then takes omega's `#5B5BFF`.
 
 ## Sliders and button groups
 
@@ -274,8 +283,8 @@ the `.omega-quiet` fine-print voice.
 **Post media + author contracts** (post-card AND the post page honor them):
 `post.image: false` → designed no-media panel (serif italic category
 monogram on dotgrid), never a 404 `<img>`; `post.image: "<path>"` → that
-image lazy-loaded; absent → the legacy `/assets/images/blog/post-<id>/`
-convention. An author that resolves to no team member renders a neutral
+image lazy-loaded; absent → the `.jpg`, `.jpeg` or `.png`, in small letters, that is there in the post's
+[own folder](../web/template-kit.md#pictures-and-videos). An author that resolves to no team member renders a neutral
 pen-nib mark + the brand name (no broken avatar rows).
 
 **Footer pattern** (`frontend/sections/footer.html` + `css/layout/_footer.scss`,

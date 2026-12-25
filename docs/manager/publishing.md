@@ -21,7 +21,7 @@ targets: {
 }
 ```
 
-@omega.js/config's format table ([platforms.js](../shared/config.md#the-shipping-declaration))
+@omega.js/config's format table ([platforms.js](../shared/config.md#the-shipping-declaration-platforms-and-the-format-table-867))
 says what each of those formats requires, and devkit's `ship-plan` narrows it to this brand:
 the Chrome and Firefox store keys (Edge is dropped, so its two keys are never asked for), and
 `SNAPCRAFT_STORE_CREDENTIALS`, which every desktop brand owes while it ships the snap: the

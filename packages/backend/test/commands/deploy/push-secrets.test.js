@@ -116,6 +116,19 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
     }
   });
 
+  test('the-websites-cloudflare-token-is-not-one-of-the-secrets-a-backend-sends', async () => {
+    const { targetDir } = seedBrand({
+      owner: 'acme',
+      brandEnv: `CLOUDFLARE_TOKEN="cf-token"\nOMEGA_ADMIN_KEY="brand-admin"\n${REQUIRED_ENV}`,
+    });
+    const gh = [];
+
+    publish(targetDir, gh);
+
+    const sent = gh.filter((call) => call.args[0] === 'secret').map((call) => call.args[2]);
+    assert.deepStrictEqual(sent.sort(), ['OMEGA_ADMIN_KEY', 'OMEGA_NAMESPACE', 'OMEGA_WEBHOOK_KEY', 'UNSUBSCRIBE_HMAC_KEY']);
+  });
+
   test('the-composed-brand-env-plus-the-key-file-is-the-published-set', async () => {
     const { root, targetDir } = seedBrand({
       owner: 'acme',

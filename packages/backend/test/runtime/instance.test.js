@@ -230,13 +230,13 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     }
   });
 
-  test('a-boot-records-the-project-in-the-brand-list-and-never-the-framework-templates', async () => {
+  test('a-boot-records-the-project-alone-in-the-brand-list', async () => {
     const env = ownEnv({ OMEGA_HOME: mkTmp('omega-instance-home-') });
 
     bootOmega(undefined, { env });
     const registry = readRegistry({ env });
 
-    assert.deepStrictEqual(Object.keys(registry), ['omega-backend-fixture'], 'the project\'s line, and no `my-app` line for the framework\'s templates');
+    assert.deepStrictEqual(Object.keys(registry), ['omega-backend-fixture'], 'the project\'s line alone');
     assert.strictEqual(registry['omega-backend-fixture'].root, FIXTURE_DIR, 'the project\'s line points at the project');
   });
 

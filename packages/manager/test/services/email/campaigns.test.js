@@ -7,18 +7,21 @@
  * list resolution through config, then name, then create, unsubscribe groups
  * matched by name with their ids written to config, SSOT-driven field and
  * segment reconciliation (type recreate, stale PATCH + fallback, the sweep
- * of this brand's own __temp_ segments), the min-diff event webhook, and the dry-run zero-mutation
- * guarantee.
+ * of this brand's own __temp_ segments), the min-diff event webhook, what a write SendGrid or
+ * Cloudflare refuses does, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { fieldsFor, segmentsFor, BACKEND_GROUP_KEYS } = require('../../../src/lib/backend-marketing.js');
 const { buildQueryDsl } = require('../../../src/services/campaigns/lib/segment-query.js');
 const service = require('../../../src/services/campaigns/index.js');
+const { SendGridAPI } = require('../../../src/services/campaigns/lib/sendgrid-api.js');
 const { GROUP_DEFINITIONS } = require('../../../src/services/campaigns/ensure/unsubscribe-groups.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
+const { liveSite } = require('../../lib/live-site.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { emailProviderForRole } = require('@omega.js/config');
 
@@ -141,13 +144,14 @@ function fakeSendgrid(responses = {}) {
 }
 
 /**
- * Recording fake Cloudflare client (zone lookup + raw DNS record requests).
+ * Recording fake Cloudflare client (zone lookup + raw DNS record requests, the list in pages).
  *
  * The zone is STATEFUL: a created record is visible to the next read, which is
  * what the link-branding flow depends on — it writes the branded-link CNAMEs
- * and then has to find one of them again to flip it proxied.
+ * and then has to find one of them again to flip it proxied. `refuse` is asked
+ * about each write before the zone takes it, and refuses it by throwing.
  */
-function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, records = [] } = {}) {
+function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, records = [], refuse = () => {} } = {}) {
   const api = { requests: [] };
   const zoneRecords = structuredClone(records);
   let nextId = 1;
@@ -163,9 +167,11 @@ function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, records = [] } = {}) {
     api.requests.push({ method, path, body });
 
     if (method === 'GET') {
-      return { result: structuredClone(zoneRecords) };
+      const { result, resultInfo } = pageOf(structuredClone(zoneRecords), path);
+      return { result, result_info: resultInfo };
     }
 
+    refuse(api.requests.at(-1));
     if (method === 'POST') {
       zoneRecords.push({ id: `new-${nextId++}`, ...body });
     } else if (method === 'PATCH') {
@@ -239,6 +245,83 @@ function leftoverAccount(leftovers) {
   });
 }
 
+/** The read of a converged account whose segment `staleId` asks for something else than omega's. */
+const staleSegment = (staleId) => ({
+  getSegment: (id) => {
+    const segment = convergedResponses().getSegment(id);
+    return id === staleId ? { ...segment, query_dsl: 'SELECT stale' } : segment;
+  },
+});
+
+// ─── What SendGrid refuses ───────────────────────────────────────────────────
+
+/** SendGrid's answer to a key without the permission, as the client throws it. */
+const refused = () => { throw Object.assign(new Error('SendGrid API error (403): access forbidden'), { status: 403 }); };
+
+/**
+ * An account that lacks two of the things `list` reads, `key` naming one: SendGrid
+ * refuses to `make` the first, and what it makes is on the next read.
+ */
+function oneOfTwoRefused(list, make, key = 'name') {
+  const all = convergedResponses()[list];
+  const held = all.slice(2);
+
+  return {
+    [list]: () => structuredClone(held),
+    [make]: (asked) => {
+      const made = all.find((entry) => entry[key] === (asked[key] ?? asked));
+      if (made === all[0]) refused();
+      held.push(made);
+      return structuredClone(made);
+    },
+  };
+}
+
+/**
+ * What SendGrid may refuse, a group aside (its own case is below): the step it fails, how the
+ * account differs, how many of the step's other changes are made, and the call that builds on
+ * the refused one, which is never sent.
+ */
+const REFUSALS = {
+  'the domain': { step: 'domain-auth', drift: () => ({ getAuthenticatedDomains: [], authenticateDomain: refused }), unsent: 'validateDomain' },
+  'the link host': { step: 'link-branding', drift: () => ({ getBrandedLinks: [], createBrandedLink: refused }), unsent: 'validateBrandedLink' },
+  'one sender of two': { step: 'sender-identity', drift: () => oneOfTwoRefused('getVerifiedSenders', 'createVerifiedSender', 'nickname'), made: 1 },
+  'the list': { step: 'list', drift: () => ({ getListByName: () => undefined, createList: refused }) },
+  'one field of two': { step: 'custom-fields', drift: () => oneOfTwoRefused('getCustomFields', 'createCustomField'), made: 1 },
+  'one segment of two': { step: 'segments', drift: () => oneOfTwoRefused('getSegments', 'createSegment'), made: 1 },
+  'the webhook': {
+    step: 'event-webhook',
+    drift: () => ({ getEventWebhookSettings: { ...convergedResponses().getEventWebhookSettings, enabled: false }, updateEventWebhookSettings: refused }),
+  },
+};
+
+/**
+ * Each step whose entry SendGrid holds and has not confirmed: its DNS records, those the zone
+ * holds already, the one Cloudflare refuses, every one sent, and the call that asks SendGrid
+ * to confirm.
+ */
+const UNCONFIRMED = {
+  'domain-auth': {
+    drift: { getAuthenticatedDomains: [{ id: 111, domain: DOMAIN, valid: false, dns: DNS_FIXTURE }], validateDomain: VALIDATION_OK },
+    dns: DNS_FIXTURE,
+    records: [],
+    record: DNS_FIXTURE.dkim1.host,
+    sent: Object.values(DNS_FIXTURE).map(({ host }) => host),
+    confirm: 'validateDomain',
+  },
+  'link-branding': {
+    drift: { getBrandedLinks: [{ id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE }], validateBrandedLink: LINK_VALIDATION_OK },
+    dns: LINK_DNS_FIXTURE,
+    records: [EMAILURL_RECORD],
+    record: LINK_OWNER_HOST,
+    sent: [LINK_OWNER_HOST],
+    confirm: 'validateBrandedLink',
+  },
+};
+
+/** SendGrid's answer to a group it makes: the account's id for that name. */
+const groupMade = (name, description) => ({ id: GROUP_IDS[GROUP_KEYS.find((key) => GROUP_DEFINITIONS[key].name === name)], name, description });
+
 /** Each create call's sender, ordered by address so a run's row order never matters. */
 const createdSenders = (api) => api.callsTo('createVerifiedSender').map((call) => call.args[0]).sort((a, b) => a.fromEmail.localeCompare(b.fromEmail));
 
@@ -256,8 +339,9 @@ function expectedSender(key, address = ADDRESS) {
 
 const expectedSenders = (keys, address) => keys.map((key) => expectedSender(key, address)).sort((a, b) => a.fromEmail.localeCompare(b.fromEmail));
 
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
-const { removedNames } = require('../../lib/edge-fixture.js');
+const { forbidden, pageOf, removedNames } = require('../../lib/edge-fixture.js');
 
 // Writeback target — the list op edits config/omega.json5 in the brand root;
 // these comments must survive every service write byte-for-byte.
@@ -380,10 +464,13 @@ describe('campaigns', () => {
     assert.match(result.reason, /marketing\.campaigns\.providers\.other/);
   });
 
-  test('campaigns: an empty providers block means none chosen — the service skips', async () => {
-    const result = await runService(brandConfig({ campaigns: { providers: {} } }), { sendgrid: fakeSendgrid() });
-    assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /no marketing\.campaigns\.providers entry/);
+  test('campaigns: an empty providers block has the role\'s own service, and one turned off there skips', async () => {
+    const empty = await runService(brandConfig({ campaigns: { providers: {} } })); // no injected api, so the credential check applies
+    assert.ok(empty.reason.includes(emailProviderForRole('campaigns').envKey));
+
+    const off = await runService(brandConfig({ campaigns: { providers: { sendgrid: false } } }), { sendgrid: fakeSendgrid() });
+    assert.strictEqual(off.status, 'skipped');
+    assert.match(off.reason, /no marketing\.campaigns\.providers entry/);
   });
 
   test('campaigns: the service answers to the provider row of the campaigns role', async () => {
@@ -422,7 +509,6 @@ describe('campaigns', () => {
     // The parent IS the resolved company, so the defaults layer carries no
     // `parent` and leaves the choice to config.
     assert.strictEqual('parent' in DEFAULTS, false);
-    assert.strictEqual(DEFAULTS.marketing.campaigns.providers.sendgrid.listId, null);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -433,11 +519,57 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.changes, undefined);
     assert.strictEqual(result.state.listId, 'lst_1');
-    assert.strictEqual(result.output.customFields.created, 0);
-    assert.strictEqual(result.output.segments.created, 0);
-    assert.strictEqual(result.output.eventWebhook.url, 'converged');
   });
+
+  // ─── What SendGrid and Cloudflare refuse ─────────────────────────────────────
+  for (const [what, { step, drift, made = 0, unsent }] of Object.entries(REFUSALS)) {
+    test(`${step}: ${what} refused fails the step with SendGrid's reason, and the later steps run`, async () => {
+      const api = fakeSendgrid({ ...convergedResponses(), ...drift() });
+      const cf = fakeCf();
+
+      const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf });
+
+      assertRefusedAlone(result, step, /access forbidden/);
+      assert.deepStrictEqual(ended(result, step).toSorted(), ['failed', ...Array(made).fill('made')]);
+      assert.ok(api.callsTo('getEventWebhookSettings').length > 0, 'the last step ran');
+      if (unsent) assert.deepStrictEqual(api.callsTo(unsent), [], `${unsent} builds on it`);
+      assert.deepStrictEqual(cf.writes(), [], 'no record stands for a thing that was not made');
+    });
+  }
+
+  for (const [step, { drift, records, record, sent, confirm }] of Object.entries(UNCONFIRMED)) {
+    test(`${step}: a record Cloudflare refuses fails the step, SendGrid is never asked to confirm, and the link stays off the proxy`, async () => {
+      const api = fakeSendgrid({ ...convergedResponses(), ...drift });
+      const cf = fakeCf({ records, refuse: ({ body }) => { if (body.name === record) forbidden(); } });
+      const tty = openTtyPrompt();
+
+      try {
+        // At a terminal a wait asks SendGrid again and again, so no question asked is no wait
+        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf });
+
+        assertRefusedAlone(result, step, /Authentication error/);
+        assert.deepStrictEqual(api.callsTo(confirm), []);
+        assert.deepStrictEqual(cf.writes().map(({ body }) => [body.name, body.proxied]), sent.map((name) => [name, false]), 'every record is tried, and none is proxied');
+      } finally {
+        tty.close();
+      }
+    });
+  }
+
+  for (const [step, { drift, dns }] of Object.entries(UNCONFIRMED)) {
+    test(`${step}: a dry run over an entry SendGrid has not confirmed, its records all there, warns and asks nothing of SendGrid`, async () => {
+      const api = fakeSendgrid({ ...convergedResponses(), ...drift });
+      const cf = fakeCf({ records: Object.values(dns).map(({ host, data }, i) => ({ id: `rec-${i}`, type: 'CNAME', name: host, content: data, proxied: false })) });
+
+      const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, options: { dryRun: true } });
+
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(operationsOf(result.warned), [step]);
+      assert.deepStrictEqual([api.mutations(), cf.writes()], [[], []]);
+    });
+  }
 
   // ─── domain-auth ─────────────────────────────────────────────────────────────
   test('campaigns: missing domain auth is created, DNS written, validated once — pending warns', async () => {
@@ -539,7 +671,7 @@ describe('campaigns', () => {
     assert.strictEqual(writes[2].method, 'PATCH', 'and only then does the record ride the proxy');
     assert.strictEqual(writes[2].body.name, LINK_HOST);
     assert.strictEqual(writes[2].body.proxied, true);
-    assert.deepStrictEqual(result.output.linkBranding, { id: 333, valid: true, proxied: true });
+    assert.strictEqual(result.output.linkBranding.valid, true);
   });
 
   test('campaigns: missing link branding is created and validated once — pending warns', async () => {
@@ -574,7 +706,7 @@ describe('campaigns', () => {
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('createBrandedLink').length, 0);
     assert.strictEqual(api.callsTo('validateBrandedLink').length, 0);
-    assert.deepStrictEqual(result.output.linkBranding, { id: 333, valid: true });
+    assert.strictEqual(result.output.linkBranding.valid, true);
 
     // A validated branding whose record is still grey costs no extra walk
     assert.deepStrictEqual(cf.writes(), [{
@@ -603,7 +735,7 @@ describe('campaigns', () => {
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(api.callsTo('createBrandedLink').length, 0); // reused, not recreated
       assert.strictEqual(validations, 2); // initial attempt + the poll's first re-check
-      assert.deepStrictEqual(result.output.linkBranding, { id: 333, valid: true, proxied: true });
+      assert.strictEqual(result.output.linkBranding.valid, true);
 
       const writes = cf.writes();
       assert.strictEqual(writes[0].body.name, LINK_OWNER_HOST); // the missing half of the record set
@@ -627,7 +759,7 @@ describe('campaigns', () => {
     const result = await runService(brandConfig(), { sendgrid: api });
 
     assert.strictEqual(result.status, 'warned');
-    assert.deepStrictEqual(result.output.linkBranding, { id: 333, valid: true, proxied: false });
+    assert.strictEqual(result.output.linkBranding.valid, true);
   });
 
   // A subdomain brand's apex records belong to the PARENT brand's walk — the
@@ -864,8 +996,7 @@ describe('campaigns', () => {
       getUnsubscribeGroups: [],
       createUnsubscribeGroup: (name, description) => {
         created.push({ name, description });
-        const key = GROUP_KEYS.find((k) => GROUP_DEFINITIONS[k].name === name);
-        return { id: GROUP_IDS[key], name, description };
+        return groupMade(name, description);
       },
     });
 
@@ -874,13 +1005,30 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(created, GROUP_KEYS.map((key) => ({ name: GROUP_DEFINITIONS[key].name, description: GROUP_DEFINITIONS[key].description })));
-    assert.strictEqual(result.output.unsubscribeGroups.created, GROUP_KEYS.length);
+    assert.deepStrictEqual(ended(result, 'unsubscribe-groups'), Array(GROUP_KEYS.length).fill('made'));
 
     const written = readConfigSource(brandRoot);
     for (const key of GROUP_KEYS) {
       assert.ok(written.includes(`${key}: ${GROUP_IDS[key]},`), `${key} id landed in omega.json5`);
     }
     assert.ok(written.includes('// Fixture Brand — hand-edited writeback target'));
+  });
+
+  test('unsubscribe-groups: one group of seven refused fails the step, and the ids of the other six are in omega.json5', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getUnsubscribeGroups: [],
+      createUnsubscribeGroup: (name, description) => (name === GROUP_DEFINITIONS.security.name ? refused() : groupMade(name, description)),
+    });
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+
+    const result = await runService(brandConfig(), { sendgrid: api, brandRoot });
+
+    assertRefusedAlone(result, 'unsubscribe-groups', /access forbidden/);
+    const written = readConfigSource(brandRoot);
+    assert.deepStrictEqual(GROUP_KEYS.filter((key) => written.includes(`${key}: ${GROUP_IDS[key]},`)), GROUP_KEYS.filter((key) => key !== 'security'));
+    assert.ok(!written.includes('security:'), 'the refused group has no id to write');
+    assert.ok(api.callsTo('getEventWebhookSettings').length > 0, 'the last step ran');
   });
 
   test('campaigns: groups already on the account are matched by NAME, never recreated', async () => {
@@ -892,7 +1040,7 @@ describe('campaigns', () => {
     const result = await runService(brandConfig(), { sendgrid: api, brandRoot });
 
     assert.strictEqual(api.callsTo('createUnsubscribeGroup').length, 0);
-    assert.strictEqual(result.output.unsubscribeGroups.created, 0);
+    assert.strictEqual(result.changes, undefined);
 
     const written = readConfigSource(brandRoot);
     for (const key of GROUP_KEYS) {
@@ -905,29 +1053,12 @@ describe('campaigns', () => {
     const api = fakeSendgrid({
       ...convergedResponses(),
       getUnsubscribeGroups: accountGroups(present),
-      createUnsubscribeGroup: (name, description) => {
-        const key = GROUP_KEYS.find((k) => GROUP_DEFINITIONS[k].name === name);
-        return { id: GROUP_IDS[key], name, description };
-      },
+      createUnsubscribeGroup: groupMade,
     });
 
-    const result = await runService(brandConfig(), { sendgrid: api, brandRoot: makeBrandRoot(WRITEBACK_CONFIG) });
+    await runService(brandConfig(), { sendgrid: api, brandRoot: makeBrandRoot(WRITEBACK_CONFIG) });
 
     assert.deepStrictEqual(api.callsTo('createUnsubscribeGroup').map((c) => c.args[0]), [GROUP_DEFINITIONS.security.name, GROUP_DEFINITIONS.internal.name]);
-    assert.strictEqual(result.output.unsubscribeGroups.created, 2);
-  });
-
-  test('campaigns: a brand whose config already carries the ids writes nothing', async () => {
-    const configuredRoot = makeBrandRoot(GROUPS_WRITEBACK_CONFIG);
-    const before = readConfigSource(configuredRoot);
-
-    const result = await runService(
-      brandConfig({ listId: 'lst_1', groups: GROUP_IDS }),
-      { sendgrid: fakeSendgrid(convergedResponses()), brandRoot: configuredRoot },
-    );
-
-    assert.strictEqual(result.output.unsubscribeGroups.written, 0);
-    assert.strictEqual(readConfigSource(configuredRoot), before);
   });
 
   // ─── custom-fields ───────────────────────────────────────────────────────────
@@ -946,7 +1077,6 @@ describe('campaigns', () => {
     const result = await runService(brandConfig(), { sendgrid: api });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.customFields.total, SENDGRID_FIELDS.length);
     assert.deepStrictEqual(api.callsTo('createCustomField'), []);
   });
 
@@ -968,24 +1098,36 @@ describe('campaigns', () => {
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('deleteCustomField')[0].args, [initial[0].id]);
     assert.strictEqual(api.callsTo('createCustomField').length, 2); // the missing one + the recreated one
-    assert.strictEqual(result.output.customFields.created, 1);
-    assert.strictEqual(result.output.customFields.recreated, 1);
+    assert.deepStrictEqual(ended(result, 'custom-fields'), ['made', 'made'], 'one change for each field');
+  });
+
+  test('custom-fields: a field of the wrong type SendGrid will not remove fails the step, and is not made a second time', async () => {
+    const [field, ...others] = convergedResponses().getCustomFields;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getCustomFields: [{ ...field, field_type: 'Date' }, ...others],
+      deleteCustomField: refused,
+      createCustomField: { id: 'f_new' },
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api });
+
+    assertRefusedAlone(result, 'custom-fields', /access forbidden/);
+    assert.deepStrictEqual(api.callsTo('deleteCustomField').map((call) => call.args), [[field.id]]);
+    assert.deepStrictEqual(api.callsTo('createCustomField'), []);
   });
 
   // ─── segments ────────────────────────────────────────────────────────────────
   test('campaigns: stale segments PATCH in place, missing ones are created, this brand\'s __temp_ orphans are swept', async () => {
     const list = convergedResponses().getSegments;
     const initial = [{ id: 'tmp1', name: '__temp_fixture-brand_1765700000000' }, ...list.slice(1)]; // segment 0 missing
-    const staleId = 'seg1';
     const expectedDsl = (i) => buildQueryDsl(SENDGRID_SEGMENTS[i].conditions, SENDGRID_SEGMENTS[i].logic);
 
     let reads = 0;
     const api = fakeSendgrid({
       ...convergedResponses(),
+      ...staleSegment('seg1'),
       getSegments: () => (reads += 1) === 1 ? structuredClone(initial) : structuredClone(list),
-      getSegment: (id) => id === staleId
-        ? { id, name: SENDGRID_SEGMENTS[1].name, query_dsl: 'SELECT stale' }
-        : convergedResponses().getSegment(id),
       updateSegment: {},
       deleteSegment: null,
       createSegment: { id: 'seg_new' },
@@ -995,31 +1137,62 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('deleteSegment')[0].args, ['tmp1']);
-    assert.deepStrictEqual(api.callsTo('updateSegment')[0].args, [staleId, SENDGRID_SEGMENTS[1].name, expectedDsl(1)]);
+    assert.deepStrictEqual(api.callsTo('updateSegment')[0].args, ['seg1', SENDGRID_SEGMENTS[1].name, expectedDsl(1)]);
     assert.deepStrictEqual(api.callsTo('createSegment')[0].args, [SENDGRID_SEGMENTS[0].name, expectedDsl(0)]);
   });
 
-  test('campaigns: a rejected segment PATCH falls back to delete + recreate', async () => {
-    const list = convergedResponses().getSegments;
-    const staleId = 'seg2';
-
-    let reads = 0;
+  test('segments: SendGrid refusing the change itself (400) gets the segment deleted and made again, and a busy or broken one (429, 500) leaves it as it is', async (t) => {
+    const errors = (message) => ({ errors: [{ field: null, message }] });
+    // The client calls the global fetch, which has no seam: one answer for each run below
+    t.mock.method(globalThis, 'fetch', await liveSite(t, {
+      'https://api.sendgrid.com/v3/marketing/segments/2.0/seg2': [
+        { status: 429, body: errors('too many requests') },
+        { status: 500, body: errors('internal server error') },
+        { status: 400, body: errors('this segment cannot be updated') },
+      ],
+    }));
+    const client = new SendGridAPI({ apiKey: 'sg-made-up' });
     const api = fakeSendgrid({
       ...convergedResponses(),
-      getSegments: () => { reads += 1; return structuredClone(list); },
-      getSegment: (id) => id === staleId
-        ? { id, name: SENDGRID_SEGMENTS[2].name, query_dsl: 'SELECT stale' }
-        : convergedResponses().getSegment(id),
-      updateSegment: () => { throw new Error('PATCH not supported for this segment'); },
+      ...staleSegment('seg2'),
+      updateSegment: (...args) => client.updateSegment(...args),
+      deleteSegment: null,
+      createSegment: { id: 'seg_recreated' },
+    });
+
+    for (const reason of [/too many requests/, /internal server error/]) {
+      assertRefusedAlone(await runService(brandConfig(), { sendgrid: api }), 'segments', reason);
+    }
+    assert.deepStrictEqual([api.callsTo('deleteSegment'), api.callsTo('createSegment')], [[], []]);
+
+    const result = await runService(brandConfig(), { sendgrid: api });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(ended(result, 'segments'), ['made']);
+    assert.deepStrictEqual(api.callsTo('deleteSegment').map((call) => call.args), [['seg2']]);
+    assert.deepStrictEqual(api.callsTo('createSegment').map((call) => call.args[0]), ['subscription_trialing']);
+  });
+
+  test('segments: a stale one that asks for a field SendGrid refused is left as it is, and a line names the field it waits for', async (t) => {
+    const lines = captureConsole(t);
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      ...staleSegment('seg2'),
+      getCustomFields: convergedResponses().getCustomFields.filter(({ name }) => name !== 'user_subscription_trialing'),
+      createCustomField: refused,
+      updateSegment: {},
       deleteSegment: null,
       createSegment: { id: 'seg_recreated' },
     });
 
     const result = await runService(brandConfig(), { sendgrid: api });
 
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(api.callsTo('deleteSegment')[0].args, [staleId]);
-    assert.strictEqual(api.callsTo('createSegment')[0].args[0], SENDGRID_SEGMENTS[2].name);
+    assertRefusedAlone(result, 'custom-fields', /access forbidden/);
+    assert.deepStrictEqual(api.mutations().map(({ method }) => method), ['createCustomField'], 'no segment is changed, deleted or made');
+    // The field's own step names it too, so only what is printed after it counts
+    const printed = lines.map(stripVTControlCharacters);
+    const after = printed.slice(printed.findIndex((line) => line.trim() === '→ segments'));
+    assert.ok(after.some((line) => line.includes('user_subscription_trialing')), after.join('\n'));
   });
 
   // Another brand on the account may be sending with its temp segment right now
@@ -1097,7 +1270,6 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('getEventWebhookSettings').length, 0);
-    assert.strictEqual(result.output.eventWebhook, undefined);
   });
 
   test('campaigns: a company on a default Pages host points the Event Webhook at its project\'s Cloud Functions forwarder', async () => {
@@ -1121,7 +1293,6 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('getEventWebhookSettings').length, 0, 'never api.parent-org.github.io, a host nobody serves');
-    assert.strictEqual(result.output.eventWebhook, undefined);
   });
 
   test('campaigns: company.webhooks = false is the deliberate account opt-out', async () => {
@@ -1133,7 +1304,6 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('getEventWebhookSettings').length, 0);
-    assert.strictEqual(result.output.eventWebhook, undefined);
   });
 
   test('campaigns: webhook drift is patched with the minimum diff against the parent forwarder', async () => {
@@ -1153,6 +1323,21 @@ describe('campaigns', () => {
     assert.deepStrictEqual(api.callsTo('updateEventWebhookSettings')[0].args[0], { url: parentUrl, dropped: true });
   });
 
+  test('event-webhook: a refusal that repeats the address shows its key in no line, no reason and no change', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getEventWebhookSettings: { ...convergedResponses().getEventWebhookSettings, url: 'https://old.example.com/hook' },
+      updateEventWebhookSettings: ({ url }) => { throw new Error(`SendGrid API error (400): Webhook at '${url}' already exists. Please provide a unique URL.`); },
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api });
+
+    assert.strictEqual(api.callsTo('updateEventWebhookSettings')[0].args[0].url, WEBHOOK_URL, 'SendGrid was sent the key');
+    assertRefusedAlone(result, 'event-webhook', /already exists/);
+    assert.deepStrictEqual([...lines, JSON.stringify(result)].filter((text) => text.includes(WEBHOOK_KEY)), []);
+  });
+
   // ─── no person ───────────────────────────────────────────────────────────────
   test('campaigns: the walk has no contact-person operation and converges without a person', async () => {
     assert.strictEqual(OPERATIONS.campaigns.map((operation) => operation.name).includes('contact-person'), false);
@@ -1165,7 +1350,7 @@ describe('campaigns', () => {
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('campaigns: dry-run on a fully drifted brand performs zero mutations', async () => {
+  test('campaigns: a dry run of a brand with everything still to make writes nothing, and each change is one "would" line and one planned entry', async (t) => {
     const api = fakeSendgrid({
       ...convergedResponses(),
       getAuthenticatedDomains: [],
@@ -1178,20 +1363,26 @@ describe('campaigns', () => {
       getEventWebhookSettings: { enabled: false, url: '', bounce: false, dropped: false, spam_report: false, unsubscribe: false, group_unsubscribe: false },
     });
     const cf = fakeCf();
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const lines = captureConsole(t);
 
-    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, options: { dryRun: true } });
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, brandRoot, options: { dryRun: true } });
 
     assert.deepStrictEqual(api.mutations(), []);
     assert.deepStrictEqual(cf.writes(), []);
-    assert.deepStrictEqual(result.output.domainAuth.planned, ['authenticate-domain', 'dns-records', 'validate']);
-    assert.deepStrictEqual(result.output.linkBranding.planned, ['brand-links', 'dns-records', 'validate', 'proxy-record']);
-    assert.deepStrictEqual(Object.entries(result.output.senderIdentities || {}).map(([key, row]) => [key, row.planned]).sort(), SENDER_KEYS.map((key) => [key, 'create-sender']).sort(), 'one planned sender per row');
-    assert.strictEqual(result.output.list.planned, 'create');
-    assert.deepStrictEqual(result.output.unsubscribeGroups.planned.create, GROUP_KEYS.map((key) => GROUP_DEFINITIONS[key].name));
-    assert.strictEqual(result.output.customFields.planned.create.length, SENDGRID_FIELDS.length);
-    assert.strictEqual(result.output.segments.planned.create.length, SENDGRID_SEGMENTS.length);
-    assert.strictEqual(result.output.segments.planned.sweepOrphans, 1);
-    assert.ok(result.output.eventWebhook.planned.includes('url'));
+    assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
+
+    const planned = Object.groupBy(result.changes, ({ operation }) => operation);
+    assert.deepStrictEqual(Object.keys(planned), OPERATIONS.campaigns.map(({ name }) => name), 'every step plans a change');
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+
+    assert.strictEqual(planned['sender-identity'].length, SENDER_KEYS.length, 'one for each row');
+    assert.strictEqual(planned['custom-fields'].length, SENDGRID_FIELDS.length, 'one for each field');
+    assert.strictEqual(planned.segments.length, SENDGRID_SEGMENTS.length + 1, 'one for each segment, and the leftover');
+    const groups = planned['unsubscribe-groups'].map(({ what }) => what);
+    assert.strictEqual(groups.length, GROUP_KEYS.length);
+    assert.deepStrictEqual(GROUP_KEYS.filter((key) => !groups.some((what) => what.includes(GROUP_DEFINITIONS[key].name))), [], 'each group is named');
   });
 
   // ─── domain-auth: interactive validation poll ────────────────────────────────

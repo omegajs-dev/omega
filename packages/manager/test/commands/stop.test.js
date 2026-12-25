@@ -10,6 +10,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, pidIn, writeTree, verbEnv, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { NPM_STAND_IN } = require('@omega.js/devkit/test/recorded-tools');
 
 // The started verb inherits it: no real `claude` or `gh`, and no real ~/.omega
 require('../lib/machine-floor.js');
@@ -55,7 +56,7 @@ const VERBS = {
     argv: ['update'],
     targets: ['web'],
     pins: { '@omega.js/manager': '0.1.0' },
-    files: { ...frameworkTarget('web', ''), 'bin/npu': '#!/bin/sh\nexit 1\n', 'bin/npm': '#!/bin/sh\nexec node "$BRAND_ROOT/npm.js"\n', 'npm.js': PROGRAM },
+    files: { ...frameworkTarget('web', ''), 'bin/npu': '#!/bin/sh\nexit 1\n', 'bin/npm': NPM_STAND_IN, 'bin/install.js': PROGRAM },
   },
   deploy: {
     argv: ['deploy', '--direct'],
@@ -79,6 +80,7 @@ async function startVerb(t, verb) {
       targets: Object.fromEntries(targets.map((type) => [type, { type }])),
     }),
     'cli.js': CLI,
+    'user.npmrc': '',
     ...files,
   }, 'omega-verb-stop-');
   const at = (name) => path.join(root, name);
@@ -86,7 +88,13 @@ async function startVerb(t, verb) {
   // A newer manager than the pin, for the case whose install moves it
   const registry = await startRegistry({ '@omega.js/manager': { latest: '0.2.0', versions: ['0.1.0', '0.2.0'] } });
   t.after(registry.close);
-  const env = verbEnv({ npm_config_registry: registry.env.npm_config_registry, OMEGA_SKIP_FRESHNESS: '1', BRAND_ROOT: root, PATH: `${at('bin')}${path.delimiter}${process.env.PATH}` });
+  const env = verbEnv({
+    npm_config_registry: registry.env.npm_config_registry,
+    npm_config_userconfig: at('user.npmrc'),
+    OMEGA_SKIP_FRESHNESS: '1',
+    BRAND_ROOT: root,
+    PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`,
+  });
   const run = start(process.execPath, ['cli.js', ...argv], { cwd: root, env, detached: true, timeout: SPAWN_TIMEOUT * 2 });
   const pids = () => ['program.pid', 'child.pid'].map((name) => pidIn(at(name)));
   t.after(async () => {

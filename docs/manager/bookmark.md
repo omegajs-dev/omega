@@ -15,6 +15,9 @@ unpacked at `chrome://extensions` (`npx omega build --target=extension` at the `
 One operation, `sync`: start the WebSocket server the extension auto-connects to (it retries
 every 5s), send one `OMEGA_BOOKMARK_SYNC` message, and wait for the extension's ack.
 
+- **An extension that is not connected, or a port in use, warns** and names what to do.
+- **A sync the extension refuses fails the step**, and so does an extension that connects and then closes or never answers.
+
 Link sources are the brand's own config, so groups with unmet inputs are simply
 absent — a brand with no analytics ids gets no Analytics folder. Deployed Cloud Function names
 (for per-function log links) come from a `gcloud` shell-out whose every failure — no gcloud, no
@@ -28,5 +31,5 @@ None of its own: everything is derived from the brand's existing config.
 
 - **A headless run skips cleanly** rather than burning the ten-second connect wait: there is no
   Chrome to talk to.
-- **A dry run prints the link groups** it would sync without opening the server and without the
-  gcloud lookup — no live reads.
+- **A dry run names the link groups** it would sync without opening the server and without the
+  gcloud lookup: no live reads.

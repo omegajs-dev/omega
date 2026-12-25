@@ -3,7 +3,7 @@
  *   - 8 outputs per jpg/jpeg/png (320/640/1024/original × source-format +
  *     webp), quality 80, upscaling allowed so every variant name exists
  *   - gif/svg (and the favicon dir) ship verbatim, byte-identical
- *   - uppercase extensions lowercase safely on case-insensitive filesystems
+ *   - a picture keeps its name, an ending in capitals included, from the cache too
  *   - content-addressed cache: byte-identical on a warm rerun, stale entries pruned
  *   - a file sharp can't decode warns and stays verbatim, never a failed build
  *   - devImageFallback: dev rewrites missing variant URLs to the original
@@ -25,6 +25,10 @@ let imagesDir; // the working dist/assets/images tree processImages mutates
 let cacheDir;
 let firstRun; // result of the cold run
 let firstHero320; // bytes of hero-320px.jpg from the cold run (cache determinism pin)
+
+// What ships of UPPER.JPG, and what imagesDir holds of it, each name as the disk spells it
+const UPPER = ['UPPER-1024px.JPG', 'UPPER-1024px.webp', 'UPPER-320px.JPG', 'UPPER-320px.webp', 'UPPER-640px.JPG', 'UPPER-640px.webp', 'UPPER.JPG', 'UPPER.webp'];
+const shippedUpper = () => fs.readdirSync(imagesDir).filter((name) => /^upper/i.test(name)).sort();
 
 /** Reset imagesDir to a pristine copy of sourceDir. */
 function restage() {
@@ -94,13 +98,11 @@ describe('imagemin', () => {
     assert.ok(jetpack.exists(path.join(imagesDir, 'sub', 'logo-1024px.webp')));
   });
 
-  test('imagemin: uppercase extensions ship lowercased: safe on case-insensitive filesystems', async () => {
-    const files = jetpack.list(imagesDir).filter((name) => name.startsWith('UPPER'));
-    assert.ok(!files.includes('UPPER.JPG'), 'uppercase original gone');
-    assert.ok(files.includes('UPPER.jpg'), 'lowercased re-encoded original present');
-    assert.ok(files.includes('UPPER-320px.webp'), 'variants lowercased too');
-    const meta = await sharp(path.join(imagesDir, 'UPPER.jpg')).metadata();
-    assert.strictEqual(meta.width, 400);
+  test('imagemin: a picture with its ending in capitals ships under its own name, its sizes too', async () => {
+    assert.deepStrictEqual(shippedUpper(), UPPER);
+    const meta = await sharp(path.join(imagesDir, 'UPPER-640px.JPG')).metadata();
+    assert.strictEqual(meta.width, 640);
+    assert.strictEqual(meta.format, 'jpeg');
   });
 
   test('imagemin: gif/svg and the favicon dir ship verbatim, byte-identical', () => {
@@ -119,6 +121,7 @@ describe('imagemin', () => {
     assert.strictEqual(rerun.fromCache, 3);
     assert.strictEqual(rerun.pruned, 0);
     assert.deepStrictEqual(jetpack.read(path.join(imagesDir, 'hero-320px.jpg'), 'buffer'), firstHero320, 'cache round-trip is byte-identical');
+    assert.deepStrictEqual(shippedUpper(), UPPER, 'a cached picture ships under its own name');
   });
 
   test('imagemin: deleted sources prune their cache entries', async () => {
@@ -188,6 +191,15 @@ describe('imagemin', () => {
     assert.strictEqual(rewrite(middleware, '/assets/images/hero-640px.jpg'), '/assets/images/hero.jpg');
     assert.strictEqual(rewrite(middleware, '/assets/images/hero-320px.webp'), '/assets/images/hero.jpg');
     assert.strictEqual(rewrite(middleware, '/assets/images/hero.webp?cb=123'), '/assets/images/hero.jpg');
+
+    // A source with its ending in capitals is found too: the address has to be a file, however this disk reads capitals
+    jetpack.write(path.join(outDir, 'assets', 'images', 'IMG_2.JPG'), 'jpg-bytes');
+    const served = rewrite(middleware, '/assets/images/IMG_2-320px.webp');
+    assert.ok(fs.existsSync(path.join(outDir, served)), served);
+
+    // A % that begins no code is a character of the name, never a crash of the dev server
+    jetpack.write(path.join(outDir, 'assets', 'images', '100%.jpg'), 'jpg-bytes');
+    assert.strictEqual(rewrite(middleware, '/assets/images/100%.jpg'), '/assets/images/100%.jpg');
 
     // Files that exist (or aren't images) pass through untouched
     assert.strictEqual(rewrite(middleware, '/assets/images/real.webp'), '/assets/images/real.webp');

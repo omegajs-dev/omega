@@ -1,19 +1,22 @@
 /**
- * Edge service tests — the read → diff → write reconciliation against a
+ * Edge service tests: the read → diff → write reconciliation against a
  * recording fake API (the real client wraps fetch; these prove the diff
  * logic, skip semantics, subdomain filtering, the converged-zone zero-mutation
- * no-op, and the dry-run guarantee).
+ * no-op, the dry-run guarantee, and what a write Cloudflare refuses does).
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const { DEFAULTS } = require('../../../src/config.js');
+const { CloudflareAPI } = require('../../../src/services/edge/lib/cloudflare-api.js');
 const { buildRequiredRecords } = require('../../../src/services/edge/lib/dns-records-helpers.js');
 const { loadBrand } = require('../../../src/lib/brand.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const {
-  DOMAIN, ZONE, brandConfig, fakeApi, handlerContext, runService, convergedResponses,
+  DOMAIN, ZONE, ROUTING, brandConfig, fakeApi, dnsZone, mailRouting, cloudflareFetch, handlerContext, runService, runOnly, convergedResponses, rumResponses,
+  apiError, forbidden, serverError, missingRuleset, unconfirmedInbox,
 } = require('../../lib/edge-fixture.js');
 const { reversedKeys } = require('../../lib/reversed-keys.js');
 
@@ -43,6 +46,117 @@ function fakeSendgrid({ domains = SENDGRID_DOMAINS, links = [] } = {}) {
   return {
     getAuthenticatedDomains: async () => (typeof domains === 'function' ? domains() : domains),
     getBrandedLinks: async () => (typeof links === 'function' ? links() : links),
+  };
+}
+
+/** SendGrid out of service, as its client throws it: the answer of either read. */
+function sendgridDown() {
+  throw new Error('SendGrid API error (503): Service Unavailable');
+}
+
+// ─── What Cloudflare refuses ─────────────────────────────────────────────────
+
+/** The converged zone with some of its settings at 'off', where the default config has each on. */
+function settingsAt(responses, ids) {
+  const read = 'GET /zones/zone-1/settings';
+  return { ...responses, [read]: responses[read].map((setting) => (ids.includes(setting.id) ? { ...setting, value: 'off' } : setting)) };
+}
+
+/**
+ * The steps that send one kind of write and are no rule list (those are in
+ * rules.test.js), each with the one answer of the converged zone that drifted.
+ */
+const DRIFTED = {
+  'zone-settings': (responses) => settingsAt(responses, ['ssl']),
+  'rules-managed-transforms': (responses) => ({
+    ...responses,
+    'GET /zones/zone-1/managed_headers': {
+      managed_request_headers: [{ id: 'add_visitor_location_headers', enabled: false }],
+      managed_response_headers: [{ id: 'remove_x-powered-by_header', enabled: true }],
+    },
+  }),
+  'speed-scheduled-tests': (responses) => ({
+    ...responses,
+    [`GET /zones/zone-1/speed_api/schedule/${encodeURIComponent(`https://${DOMAIN}`)}`]: { frequency: 'DAILY', region: 'us-central1' },
+  }),
+};
+
+/**
+ * The records omega requires that change by value, by type: the name, a value that
+ * is wrong, the right ones, and the mailbox provider whose servers they are.
+ */
+const REQUIRED = {
+  A: { wrong: '192.0.2.10', right: ['185.199.108.153'] },
+  AAAA: { wrong: '2001:db8::10', right: ['2606:50c0:8000::153'] },
+  MX: { wrong: 'mxa.mailgun.org', right: ['route1.mx.cloudflare.net', 'route2.mx.cloudflare.net', 'route3.mx.cloudflare.net'], provider: 'cloudflare' },
+  CNAME: { name: `www.${DOMAIN}`, wrong: 'old-host.test', right: [DOMAIN] },
+};
+
+/** The brand's config, and a zone that keeps its records and is config's but for the record of `type`: it holds the wrong value, under the id `wrong`. */
+function wrongRecord(type) {
+  const { name = DOMAIN, wrong, provider } = REQUIRED[type];
+  const config = brandConfig();
+  if (provider) config.domain.email.providers = { [provider]: {} };
+  const records = convergedResponses(config)['GET /zones/zone-1/dns_records'].filter((record) => record.type !== type);
+
+  return { config, zone: dnsZone([...records, { id: 'wrong', type, name, content: wrong, ...(type === 'MX' ? { priority: 10 } : { proxied: true }) }]) };
+}
+
+/** A zone that keeps its records and is config's, with `servers` taking the domain's mail. */
+const zoneWithMail = (config, ...servers) => dnsZone([
+  ...convergedResponses(config)['GET /zones/zone-1/dns_records'],
+  ...servers.map((content, index) => ({ id: `mail-${index}`, type: 'MX', name: DOMAIN, content, priority: 10, comment: 'Fixture mail' })),
+]);
+
+/** The mail routing of a zone that never had it, and the rule a run may make there. */
+const neverHadMail = () => ({
+  ...mailRouting(),
+  [`GET ${ROUTING}/rules`]: [],
+  [`GET ${ROUTING}/rules/catch_all`]: { enabled: false },
+  [`POST ${ROUTING}/rules`]: {},
+});
+
+/** The brand's config with Cloudflare as the mailbox provider and one address to forward. */
+function mailConfig() {
+  const config = brandConfig();
+  config.domain.email.providers = { cloudflare: {} };
+  config.domain.email.forwarding = [{ from: 'support', to: 'help@corp.test' }];
+  return config;
+}
+
+/**
+ * Three reads whose failure must not pass for "off" or "not set", by step: the read,
+ * and what the zone answers so that the step has something to write.
+ */
+const READS = {
+  'email-routing': { read: `GET ${ROUTING}`, zone: () => neverHadMail() },
+  'speed-scheduled-tests': {
+    read: `GET /zones/zone-1/speed_api/schedule/${encodeURIComponent(`https://${DOMAIN}`)}`,
+    zone: (responses) => DRIFTED['speed-scheduled-tests'](responses),
+  },
+  // `fonts` is one of the settings Cloudflare's list leaves out, so it has a read of its own
+  'zone-settings': {
+    read: 'GET /zones/zone-1/settings/fonts',
+    zone: (responses) => ({
+      'GET /zones/zone-1/settings': settingsAt(responses, ['ssl'])['GET /zones/zone-1/settings'].filter(({ id }) => id !== 'fonts'),
+    }),
+  },
+};
+
+/** The mail servers of the domain once a run is over. */
+const mailServers = (zone) => zone.states.at(-1).filter(({ type, name }) => type === 'MX' && name === DOMAIN).map(({ content }) => content);
+
+/** A zone that exists and holds nothing config asks for: each read of `config`'s zone answers, and each step has work. */
+function emptyZoneResponses(config) {
+  const responses = Object.values(DRIFTED).reduce((answers, drift) => drift(answers), convergedResponses(config));
+  const phases = Object.keys(responses).filter((read) => read.endsWith('/entrypoint'));
+
+  return {
+    ...responses,
+    ...Object.fromEntries(phases.map((read) => [read, missingRuleset])),
+    ...rumResponses({ sites: [] }),
+    'GET /zones/zone-1/dns_records': [],
+    ...neverHadMail(),
   };
 }
 
@@ -176,11 +290,21 @@ describe('edge', () => {
   test('zone: dry-run never creates', async () => {
     const ensureZone = require('../../../src/services/edge/ensure/zone.js');
     const api = fakeApi({ zones: [], responses: { 'GET /accounts': [{ id: 'acct-1' }] } });
+    const context = handlerContext(brandConfig(), api, { options: { dryRun: true } });
 
-    const result = await ensureZone(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
+    await ensureZone(context);
 
-    assert.strictEqual(result.output.zone.planned, 'create');
+    assert.deepStrictEqual(ended(context), ['planned']);
     assert.deepStrictEqual(api.mutations(), []);
+  });
+
+  test('zone: a zone Cloudflare refuses to make is the one failed step, and the later steps add nothing', async () => {
+    const api = fakeApi({ zones: [], responses: { 'GET /accounts': [{ id: 'acct-1' }] }, refuse: forbidden });
+
+    const result = await runService(brandConfig(), api);
+
+    assertRefusedAlone(result, 'zone', /Authentication error/);
+    assert.strictEqual(result.warned, undefined);
   });
 
   test('zone: subdomain project with a missing parent zone CREATES the parent', async () => {
@@ -204,7 +328,6 @@ describe('edge', () => {
     const create = api.call('POST', '/zones');
     assert.strictEqual(create.body.name, DOMAIN);
     assert.strictEqual(result.state.zoneId, 'zone-parent');
-    assert.strictEqual(result.output.zone.created, true);
     assert.strictEqual(result.output.zone.status, 'pending');
     assert.deepStrictEqual(result.output.zone.nameservers, ['a.ns.cloudflare.com', 'b.ns.cloudflare.com']);
   });
@@ -226,18 +349,40 @@ describe('edge', () => {
     assert.deepStrictEqual(sub.mutations(), []);
   });
 
+  test('edge: a dry run over a zone with everything still to make writes nothing, and each change is one "would" line and one planned entry', async (t) => {
+    const config = brandConfig();
+    config.domain.email.providers = { cloudflare: {} };
+    config.domain.email.forwarding = [{ from: 'support', to: 'help@corp.test' }];
+    const { cloudflare } = config.edge.providers;
+    cloudflare.rules.configuration = [{ name: 'Fixture: Strict TLS', expression: 'true', settings: { ssl: 'strict' }, enabled: true }];
+    cloudflare.workers = [{ name: 'api-proxy', script: 'omega-api-proxy.js', route: 'api.{ domain }/x*', env: {} }];
+    const api = fakeApi({ zones: [ZONE], responses: emptyZoneResponses(config) });
+    const lines = captureConsole(t);
+
+    const result = await runService(config, api, { dryRun: true });
+
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.deepStrictEqual([...new Set(operationsOf(result.changes))], [
+      'dns-records', 'email-routing', 'zone-settings', 'cache-rules', 'rules-managed-transforms', 'rules-redirect',
+      'rules-configuration', 'rules-response-headers', 'rules-security', 'speed-scheduled-tests', 'web-analytics', 'workers',
+    ]);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+  });
+
   test('zone: subdomain missing-parent dry-run plans the parent create, zero mutations', async () => {
     const ensureZone = require('../../../src/services/edge/ensure/zone.js');
     const api = fakeApi({ zones: [], responses: { 'GET /accounts': [{ id: 'acct-1' }] } });
-
-    const result = await ensureZone(handlerContext(brandConfig(`https://app.${DOMAIN}`), api, {
+    const context = handlerContext(brandConfig(`https://app.${DOMAIN}`), api, {
       domain: `app.${DOMAIN}`,
       zoneDomain: DOMAIN,
       isSubdomainProject: true,
       options: { dryRun: true },
-    }));
+    });
 
-    assert.strictEqual(result.output.zone.planned, 'create');
+    await ensureZone(context);
+
+    assert.deepStrictEqual(ended(context), ['planned']);
     assert.deepStrictEqual(api.mutations(), []);
   });
 
@@ -253,6 +398,15 @@ describe('edge', () => {
     await ensureDns(handlerContext(config, api, { zoneId: null, serviceData: { zoneId: 'zone-fresh' } }));
 
     assert.ok(api.call('GET', '/zones/zone-fresh/dns_records'));
+  });
+
+  test('the Cloudflare client lists every zone of an account that holds more than one page of them', async (t) => {
+    const held = Array.from({ length: 120 }, (_, index) => ({ id: `zone-${index}`, name: `brand-${index}.test` }));
+    t.mock.method(global, 'fetch', cloudflareFetch(fakeApi({ responses: { 'GET /zones': held } })));
+
+    const zones = await new CloudflareAPI({ apiToken: 'cf-made-up' }).getAllZones();
+
+    assert.deepStrictEqual(zones.map(({ id }) => id), held.map(({ id }) => id));
   });
 
   // ─── DNS records ─────────────────────────────────────────────────────────────
@@ -381,12 +535,12 @@ describe('edge', () => {
           'POST /zones/zone-1/dns_records': { id: 'new' },
         },
       });
-      await ensureDns(handlerContext(brandConfig(), api, extra));
+      const result = await ensureDns(handlerContext(brandConfig(), api, extra));
       const logs = lines.splice(0).join('\n');
       const sendgridRecords = api.calls.filter((c) =>
         c.method === 'POST' && /^(emailauth|emailurl|123|s[12]\._domainkey)\./.test(c.body.name),
       );
-      return { logs, sendgridRecords, api };
+      return { result, logs, sendgridRecords, api };
     };
 
     // No SENDGRID_API_KEY (deleted for this file) and no injected client
@@ -412,13 +566,52 @@ describe('edge', () => {
     assert.match(malformed.logs, /domain-auth host /);
     assert.match(malformed.logs, /em1234\.fixture-brand\.test/);
 
-    // An unreachable SendGrid is survivable — the zone still reconciles
-    const unreachable = await run({
-      sendgridApi: { getAuthenticatedDomains: async () => { throw new Error('SendGrid API error (503): Service Unavailable'); } },
-    });
+    // An unreachable SendGrid is survivable: the zone still reconciles, and the step warns with SendGrid's reason
+    const unreachable = await run({ sendgridApi: fakeSendgrid({ domains: sendgridDown }) });
     assert.strictEqual(unreachable.sendgridRecords.length, 0);
+    assert.ok(unreachable.api.calls.some((c) => c.method === 'POST' && c.body.name === DOMAIN), 'the platform records still land');
     assert.match(unreachable.logs, /could not read the domain authentication/);
     assert.match(unreachable.logs, /503/);
+    assert.strictEqual(unreachable.result.status, 'warned');
+    assert.match(unreachable.result.reason, /SendGrid.*503/);
+  });
+
+  test('dns-records: a branded-link read SendGrid does not answer warns with its reason, never as a link it has not validated', async (t) => {
+    const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
+    const lines = captureConsole(t);
+    const api = fakeApi({
+      responses: {
+        'GET /zones/zone-1/dns_records': [],
+        'POST /zones/zone-1/dns_records': { id: 'new' },
+      },
+    });
+
+    const result = await ensureDns(handlerContext(brandConfig(), api, { sendgridApi: fakeSendgrid({ links: sendgridDown }) }));
+
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /SendGrid.*503/);
+    assert.doesNotMatch([result.reason, ...lines].join('\n'), /has not validated/);
+    const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
+    assert.strictEqual(created.body.proxied, false, 'nothing says the link is confirmed, so its record stays off the proxy');
+  });
+
+  test('dns-records: a branded-link read SendGrid does not answer leaves a proxied record on the proxy', async (t) => {
+    const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
+    captureConsole(t);
+    const api = fakeApi({
+      responses: {
+        'GET /zones/zone-1/dns_records': [{ id: 'rec-link', type: 'CNAME', name: `emailurl.${DOMAIN}`, content: 'sendgrid.net', ttl: 1, proxied: true }],
+        'POST /zones/zone-1/dns_records': { id: 'new' },
+        'PATCH /zones/zone-1/dns_records/rec-link': {},
+      },
+    });
+
+    const result = await ensureDns(handlerContext(brandConfig(), api, { sendgridApi: fakeSendgrid({ links: sendgridDown }) }));
+
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /SendGrid.*503/);
+    const patched = api.calls.filter((c) => c.method === 'PATCH' && c.endpoint.endsWith('rec-link'));
+    assert.ok(patched.every((c) => c.body.proxied === true), 'confirmed links keep their HTTPS through an outage of SendGrid');
   });
 
   // config is not a fallback for the live read. A brand that still carries
@@ -480,7 +673,7 @@ describe('edge', () => {
     assert.notStrictEqual(result, 'WAITED', 'the branding arrives from the campaigns service — a wait on it here would never end');
     const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
     assert.strictEqual(created.body.proxied, false, 'branding that does not exist never rides the proxy');
-    assert.strictEqual(result.status, 'success', 'nothing is PENDING — there is no branding to validate');
+    assert.notStrictEqual(result?.status, 'warned', 'nothing is PENDING: there is no branding to validate');
     assert.match(logs, /SendGrid has no link branding for that host yet/);
     assert.match(logs, /campaigns service creates and validates it later in this run/, 'the line names who creates it');
   });
@@ -490,34 +683,23 @@ describe('edge', () => {
     const config = brandConfig();
     config.domain.email.providers = { cloudflare: {} };
 
-    const api = fakeApi({
-      responses: {
-        'GET /zones/zone-1/dns_records': [
-          // Wrong A content → replaced (delete + create of the right one)
-          { id: 'a1', type: 'A', name: DOMAIN, content: '1.2.3.4', proxied: true, comment: 'GitHub Pages IP' },
-          // SPF with soft enforcement while config says strict → content update
-          { id: 't1', type: 'TXT', name: DOMAIN, content: '"v=spf1 include:_spf.google.com include:sendgrid.net include:_spf.mx.cloudflare.net ~all"', comment: 'SPF policy' },
-          // Mailgun MX while provider is cloudflare → obsolete
-          { id: 'm1', type: 'MX', name: DOMAIN, content: 'mxa.mailgun.org', priority: 10, comment: 'Squarespace email forwarding' },
-        ],
-        'POST /zones/zone-1/dns_records': {},
-        'PATCH /zones/zone-1/dns_records/t1': {},
-        'DELETE /zones/zone-1/dns_records/m1': {},
-        'DELETE /zones/zone-1/dns_records/a1': {},
-      },
-    });
+    const { responses } = dnsZone([
+      // Wrong A content → replaced (the right one, then the delete)
+      { id: 'a1', type: 'A', name: DOMAIN, content: '1.2.3.4', proxied: true, comment: 'GitHub Pages IP' },
+      // SPF with soft enforcement while config says strict → content update
+      { id: 't1', type: 'TXT', name: DOMAIN, content: '"v=spf1 include:_spf.google.com include:sendgrid.net include:_spf.mx.cloudflare.net ~all"', comment: 'SPF policy' },
+      // Mailgun MX while provider is cloudflare → obsolete
+      { id: 'm1', type: 'MX', name: DOMAIN, content: 'mxa.mailgun.org', priority: 10, comment: 'Squarespace email forwarding' },
+    ]);
+    const api = fakeApi({ responses });
 
-    const result = await ensureDns(handlerContext(config, api));
+    const context = handlerContext(config, api);
+    await ensureDns(context);
 
-    assert.strictEqual(result.status, 'success');
-    // Creates: AAAA, www CNAME, DMARC = 3. The wrong-content A and the route MX
-    // records converge on the NEXT run — existing records matching by name+type
-    // block creation this run while the deletes clear them (faithful omega-
-    // manager two-run convergence).
-    assert.strictEqual(result.output.dns.created.length, 3);
-    assert.strictEqual(result.output.dns.updated.length, 1);
-    assert.strictEqual(result.output.dns.deleted.length, 2);
-    assert.strictEqual(result.output.dns.errors.length, 0);
+    // Creates: A, AAAA, www CNAME, DMARC and Cloudflare's three MX
+    const sent = (method) => api.mutations().filter((call) => call.method === method).length;
+    assert.deepStrictEqual([sent('POST'), sent('PATCH'), sent('DELETE')], [7, 1, 2]);
+    assert.deepStrictEqual(ended(context), Array(10).fill('made'), 'one change for each record that differs');
 
     const patched = api.call('PATCH', '/zones/zone-1/dns_records/t1');
     assert.ok(patched.body.content.endsWith('-all"'));
@@ -526,17 +708,263 @@ describe('edge', () => {
     assert.ok(!created.some((n) => n.includes('emailauth') || n.includes('_bimi')));
   });
 
-  test('dns-records: dry-run reports planned counts with zero mutations', async () => {
+  // ─── A record that changes its value ─────────────────────────────────────────
+  for (const [type, { name = DOMAIN, right }] of Object.entries(REQUIRED)) {
+    test(`dns-records: a wrong ${type} is right after one run and its name never without one, and the next run writes nothing`, async () => {
+      const { config, zone } = wrongRecord(type);
+      const api = fakeApi({ zones: [ZONE], responses: zone.responses });
+
+      const first = await runOnly('dns-records', config, api);
+
+      assert.strictEqual(first.status, 'success');
+      const at = (records) => records.filter((record) => record.type === type && record.name === name);
+      assert.deepStrictEqual(at(zone.states.at(-1)).map(({ content }) => content).toSorted(), right);
+      assert.ok(zone.states.every((records) => at(records).length > 0), JSON.stringify(zone.states.map(at)));
+      if (type === 'CNAME') {
+        assert.ok(!api.mutations().some(({ method }) => method === 'DELETE'), 'an alias is never deleted');
+        assert.strictEqual(at(zone.states.at(-1))[0].id, 'wrong', 'it is corrected in place');
+      }
+
+      const before = api.mutations().length;
+      const second = await runOnly('dns-records', config, api);
+      assert.strictEqual(second.status, 'success');
+      assert.deepStrictEqual(api.mutations().slice(before), []);
+    });
+  }
+
+  // Of the three mail servers one alone is refused: the old one waits for all of them
+  for (const type of ['A', 'AAAA', 'MX']) {
+    test(`dns-records: a right ${type} refused leaves the wrong one in place, and fails the step`, async () => {
+      const { config, zone } = wrongRecord(type);
+      const api = fakeApi({
+        zones: [ZONE],
+        responses: zone.responses,
+        refuse: ({ method, body }) => { if (method === 'POST' && body.content === REQUIRED[type].right.at(-1)) forbidden(); },
+      });
+
+      const result = await runOnly('dns-records', config, api);
+
+      assertRefusedAlone(result, 'dns-records', /Authentication error/);
+      assert.ok(zone.states.at(-1).some(({ id }) => id === 'wrong'), 'the zone still holds the old one');
+    });
+  }
+
+  test('dns-records: a zone with more records than Cloudflare lists in a page has each one seen, so a second run writes nothing', async () => {
+    const config = brandConfig();
+    config.edge.providers.cloudflare.dns.records = Array.from({ length: 120 }, (_, index) => ({
+      type: 'TXT', name: `note-${index}.${DOMAIN}`, content: `"note ${index}"`, comment: 'Fixture note',
+    }));
+    const zone = dnsZone([]);
+    const api = fakeApi({ zones: [ZONE], responses: zone.responses });
+
+    await runOnly('dns-records', config, api);
+    const written = api.mutations().length;
+    assert.ok(zone.states.at(-1).length > 120, 'the first run made them all');
+
+    const second = await runOnly('dns-records', config, api);
+
+    assert.strictEqual(second.status, 'success');
+    assert.deepStrictEqual(api.mutations().slice(written), []);
+  });
+
+  test('dns-records: a mail server omega does not know stays alone at the domain, and the step warns and names it', async () => {
+    const config = brandConfig();
+    config.domain.email.providers = { cloudflare: {} };
+    const zone = zoneWithMail(config, 'mx.corp-mail.test');
+
+    const result = await runOnly('dns-records', config, fakeApi({ zones: [ZONE], responses: zone.responses }));
+
+    assert.deepStrictEqual(mailServers(zone), ['mx.corp-mail.test']);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['dns-records']);
+    assert.match(result.warned[0].reason, /mx\.corp-mail\.test/);
+  });
+
+  test('dns-records: a move to another mail provider beside a server omega does not know deletes none of the old servers, and the warning names all that stay', async () => {
+    const held = ['mx1.privateemail.com', 'mx2.privateemail.com', 'mail.old-host.test'];
+    const config = mailConfig();
+    const zone = zoneWithMail(config, ...held);
+    const api = fakeApi({ zones: [ZONE], responses: zone.responses });
+
+    for (const round of ['the first run', 'the next run']) {
+      const result = await runOnly('dns-records', config, api);
+
+      assert.deepStrictEqual(mailServers(zone), held, round);
+      assert.strictEqual(result.failed, undefined, round);
+      assert.deepStrictEqual(operationsOf(result.warned), ['dns-records'], round);
+      for (const server of held) assert.ok(result.warned[0].reason.includes(server), `${round}: ${result.warned[0].reason}`);
+    }
+  });
+
+  test('email-routing: mail routing is not turned on beside a mail server omega does not know, and the step warns and names it', async () => {
+    const config = mailConfig();
+    const zone = zoneWithMail(config, 'mx.corp-mail.test');
+    const api = fakeApi({ zones: [ZONE], responses: Object.assign(zone.responses, neverHadMail()) });
+
+    const result = await runOnly(['dns-records', 'email-routing'], config, api);
+
+    assert.deepStrictEqual(api.mutations().filter(({ endpoint }) => endpoint.startsWith(ROUTING)), []);
+    assert.deepStrictEqual(mailServers(zone), ['mx.corp-mail.test']);
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['dns-records', 'email-routing']);
+    assert.match(result.warned[1].reason, /mx\.corp-mail\.test/);
+  });
+
+  for (const [label, held] of [['the zone holds', ['mx.corp-mail.test']], ['this run makes', []]]) {
+    test(`email-routing: mail routing is not turned on beside a mail server the brand writes in dns.records and ${label}, and the step warns and names it`, async () => {
+      const config = mailConfig();
+      config.edge.providers.cloudflare.dns.records = [{ type: 'MX', name: '@', content: 'mx.corp-mail.test', priority: 10, comment: 'Fixture mail' }];
+      const zone = zoneWithMail(config, ...held);
+      const api = fakeApi({ zones: [ZONE], responses: Object.assign(zone.responses, neverHadMail()) });
+
+      const result = await runOnly(['dns-records', 'email-routing'], config, api);
+
+      assert.deepStrictEqual(api.mutations().filter(({ endpoint }) => endpoint.startsWith(ROUTING)), []);
+      assert.ok(mailServers(zone).includes('mx.corp-mail.test'));
+      assert.strictEqual(result.failed, undefined);
+      const waits = result.warned?.find(({ operation }) => operation === 'email-routing');
+      assert.match(waits?.reason ?? '', /mx\.corp-mail\.test/);
+    });
+  }
+
+  // ─── A brand's own record ────────────────────────────────────────────────────
+  for (const [label, own, kept] of [
+    ['a mail server written with a dot at its end', { type: 'MX', name: '@', content: 'mx.corp-mail.test.', priority: 10 }, 'mx.corp-mail.test'],
+    ['an IPv6 address written long', { type: 'AAAA', name: '@', content: '2001:0db8:0000:0000:0000:0000:0000:0010' }, '2001:db8::10'],
+  ]) {
+    test(`dns-records: ${label} is the one the zone holds, so it is made once and the next run writes nothing`, async () => {
+      const config = brandConfig();
+      config.edge.providers.cloudflare.dns.records = [own];
+      const zone = dnsZone([]);
+      const api = fakeApi({ zones: [ZONE], responses: zone.responses });
+
+      await runOnly('dns-records', config, api);
+      const written = api.mutations().length;
+      const second = await runOnly('dns-records', config, api);
+
+      assert.strictEqual(second.status, 'success');
+      assert.deepStrictEqual(api.mutations().slice(written), []);
+      const held = zone.states.at(-1).filter(({ type, name }) => type === own.type && name === DOMAIN);
+      assert.deepStrictEqual(held.map(({ content }) => content), [kept]);
+    });
+  }
+
+  test('dns-records: a brand\'s own CAA counts as there once the name holds one, whatever its value, so nothing is written', async () => {
+    const config = brandConfig();
+    config.edge.providers.cloudflare.dns.records = [{ type: 'CAA', name: '@', content: '0 issue "pki.goog"' }];
+    const records = convergedResponses(config)['GET /zones/zone-1/dns_records'];
+    const zone = dnsZone([...records, { id: 'caa', type: 'CAA', name: DOMAIN, content: '0 issue "letsencrypt.org"' }]);
+    const api = fakeApi({ zones: [ZONE], responses: zone.responses });
+
+    const result = await runOnly('dns-records', config, api);
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+  });
+
+  for (const [label, own, name] of [
+    ['address where omega wants an alias', { type: 'A', name: 'www', content: '192.0.2.4' }, `www.${DOMAIN}`],
+    ['alias where omega wants addresses', { type: 'CNAME', name: '@', content: 'brand-site.pages.dev' }, DOMAIN],
+  ]) {
+    /** The brand's config with that record of its own, over `records`, and what stands at the name in one state of the zone. */
+    const ownRecord = (records, refuse) => {
+      const config = brandConfig();
+      config.edge.providers.cloudflare.dns.records = [own];
+      const zone = dnsZone(records);
+      const at = (state) => state.filter((record) => record.name === name && ['A', 'AAAA', 'CNAME'].includes(record.type)).map(({ type, content }) => [type, content]);
+      return { config, zone, at, api: fakeApi({ zones: [ZONE], responses: zone.responses, refuse }) };
+    };
+    const omegaRan = () => convergedResponses(brandConfig())['GET /zones/zone-1/dns_records'];
+
+    test(`dns-records: a brand's own ${label} stands on a new zone, omega's is not asked for, and the next run writes nothing`, async () => {
+      const { config, zone, at, api } = ownRecord([]);
+
+      const first = await runOnly('dns-records', config, api);
+
+      assert.strictEqual(first.status, 'success');
+      assert.deepStrictEqual(at(zone.states.at(-1)), [[own.type, own.content]]);
+
+      const written = api.mutations().length;
+      await runOnly('dns-records', config, api);
+      assert.deepStrictEqual(api.mutations().slice(written), []);
+    });
+
+    test(`dns-records: a brand's own ${label} takes the place of what omega made there in one change, and the next run writes nothing`, async () => {
+      const { config, zone, at, api } = ownRecord(omegaRan());
+
+      const first = await runOnly('dns-records', config, api);
+
+      assert.strictEqual(first.status, 'success');
+      assert.deepStrictEqual(ended(first), ['made'], 'the old ones and the new one go in one change');
+      assert.deepStrictEqual(at(zone.states.at(-1)), [[own.type, own.content]]);
+      assert.ok(zone.states.every((state) => at(state).length > 0), 'the name was never without a record');
+
+      const written = api.mutations().length;
+      await runOnly('dns-records', config, api);
+      assert.deepStrictEqual(api.mutations().slice(written), []);
+    });
+
+    test(`dns-records: a brand's own ${label} that Cloudflare refuses takes nothing away`, async () => {
+      const { config, zone, api } = ownRecord(omegaRan(), forbidden);
+
+      const result = await runOnly('dns-records', config, api);
+
+      assertRefusedAlone(result, 'dns-records', /Authentication error/);
+      assert.ok(api.mutations().length > 0, 'the change was sent');
+      assert.deepStrictEqual(zone.states.at(-1), omegaRan());
+    });
+  }
+
+  for (const [label, providers] of [['no provider picked', {}], ['a provider picked', { cloudflare: {} }]]) {
+    test(`dns-records: a mail server the brand writes in dns.records is made beside its first one, with ${label}`, async () => {
+      const config = brandConfig();
+      config.domain.email.providers = providers;
+      config.edge.providers.cloudflare.dns.records = ['mx1', 'mx2'].map((host) => ({
+        type: 'MX', name: '@', content: `${host}.corp-mail.test`, priority: 10, comment: 'Fixture mail',
+      }));
+      const zone = zoneWithMail(config, 'mx1.corp-mail.test');
+      const api = fakeApi({ zones: [ZONE], responses: zone.responses });
+
+      const first = await runOnly('dns-records', config, api);
+
+      assert.strictEqual(first.failed, undefined);
+      for (const server of ['mx1.corp-mail.test', 'mx2.corp-mail.test']) assert.ok(mailServers(zone).includes(server), server);
+
+      const written = api.mutations().length;
+      await runOnly('dns-records', config, api);
+      assert.deepStrictEqual(api.mutations().slice(written), []);
+    });
+  }
+
+  test('dns-records: dry-run plans each record with zero mutations', async () => {
     const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
     const api = fakeApi({
       responses: { 'GET /zones/zone-1/dns_records': [] },
     });
+    const context = handlerContext(brandConfig(), api, { options: { dryRun: true } });
 
-    const result = await ensureDns(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
+    await ensureDns(context);
 
     assert.deepStrictEqual(api.mutations(), []);
     // A, AAAA, www, SPF, DMARC (no email provider → no MX)
-    assert.strictEqual(result.output.dns.planned.create, 5);
+    assert.deepStrictEqual(ended(context), Array(5).fill('planned'));
+  });
+
+  test('dns-records: one record Cloudflare refuses fails the step by name, and the others are made', async () => {
+    const api = fakeApi({
+      zones: [ZONE],
+      responses: { 'GET /zones/zone-1/dns_records': [], 'POST /zones/zone-1/dns_records': { id: 'new' } },
+      refuse: ({ body }) => { if (body.name === `www.${DOMAIN}`) forbidden(); },
+    });
+
+    const result = await runOnly('dns-records', brandConfig(), api);
+
+    assertRefusedAlone(result, 'dns-records', /Authentication error/);
+    assert.strictEqual(wordsOf(result, 'made').length, 4, 'every record but the refused one');
+    const [refused, ...others] = wordsOf(result, 'failed');
+    assert.deepStrictEqual(others, []);
+    assert.ok(refused.includes(`www.${DOMAIN}`), refused);
   });
 
   // The domain-auth read is a READ, so a dry run does it too and plans the
@@ -548,15 +976,16 @@ describe('edge', () => {
     });
 
     const lines = captureConsole(t);
-    const result = await ensureDns(handlerContext(brandConfig(), api, {
+    const context = handlerContext(brandConfig(), api, {
       options: { dryRun: true },
       sendgridApi: fakeSendgrid({ links: [{ domain: DOMAIN, subdomain: 'emailurl', valid: true }] }),
-    }));
+    });
+    await ensureDns(context);
     const logs = lines.join('\n');
 
     assert.deepStrictEqual(api.mutations(), []);
     // The 5 platform records + emailauth, the owner CNAME, emailurl, 2 DKIM keys
-    assert.strictEqual(result.output.dns.planned.create, 10);
+    assert.deepStrictEqual(ended(context), Array(10).fill('planned'));
     assert.match(logs, /SendGrid domain auth read live: u123\.wl001\.sendgrid\.net/);
   });
 
@@ -576,12 +1005,66 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureSettings(handlerContext(brandConfig(), api));
+    const context = handlerContext(brandConfig(), api);
+    await ensureSettings(context);
 
-    assert.deepStrictEqual(result.output.settings.success, ['ssl']);
+    assert.deepStrictEqual(ended(context), ['made']);
     assert.strictEqual(api.mutations().length, 1);
     assert.deepStrictEqual(api.call('PATCH', '/zones/zone-1/settings/ssl').body, { value: 'full' });
   });
+
+  test('zone-settings: one setting of three refused is named, and the other two are written', async () => {
+    const config = brandConfig();
+    const settings = '/zones/zone-1/settings';
+    const api = fakeApi({
+      zones: [ZONE],
+      responses: { ...settingsAt(convergedResponses(config), ['ssl', 'brotli', 'http3']), [`PATCH ${settings}/ssl`]: {}, [`PATCH ${settings}/http3`]: {} },
+      refuse: ({ endpoint }) => {
+        if (endpoint === `${settings}/brotli`) throw apiError([{ code: 1015, message: 'Not allowed to edit setting for brotli' }], 403);
+      },
+    });
+
+    const result = await runOnly('zone-settings', config, api);
+
+    assertRefusedAlone(result, 'zone-settings', /Not allowed to edit setting for brotli/);
+    const [refused, ...others] = wordsOf(result, 'failed');
+    assert.deepStrictEqual(others, []);
+    assert.match(refused, /brotli/);
+    assert.deepStrictEqual(ended(result).toSorted(), ['failed', 'made', 'made']);
+    assert.deepStrictEqual(api.mutations().map(({ endpoint }) => endpoint).toSorted(), ['brotli', 'http3', 'ssl'].map((id) => `${settings}/${id}`));
+  });
+
+  // ─── A read Cloudflare refuses, where the answer could pass for "off" ────────
+  for (const [step, { read, zone }] of Object.entries(READS)) {
+    for (const [code, refusal, reason] of [[403, forbidden, /Authentication error/], [500, serverError, /Internal server error/]]) {
+      test(`${step}: its read answered with ${code} stops the step, and nothing is written`, async () => {
+        const config = mailConfig();
+        const responses = convergedResponses(config);
+        const api = fakeApi({ zones: [ZONE], responses: { ...responses, ...zone(responses), [read]: refusal } });
+
+        const result = await runOnly(step, config, api);
+
+        assert.deepStrictEqual(api.mutations(), []);
+        assert.strictEqual(result.status, 'error');
+        assert.deepStrictEqual(operationsOf(result.failed), [step]);
+        assert.match(result.failed[0].reason, reason);
+        assert.ok(!result.goOn, 'a read that fails stops the run');
+      });
+    }
+  }
+
+  // ─── A write Cloudflare refuses, for each step that sends one kind ───────────
+  for (const [step, drift] of Object.entries(DRIFTED)) {
+    test(`${step}: a write Cloudflare refuses fails the step, and the service, with Cloudflare's reason`, async () => {
+      const config = brandConfig();
+      const api = fakeApi({ zones: [ZONE], responses: drift(convergedResponses(config)), refuse: forbidden });
+
+      const result = await runOnly(step, config, api);
+
+      assert.strictEqual(api.mutations().length, 1, 'the write was sent');
+      assertRefusedAlone(result, step, /Authentication error/);
+    });
+  }
 
   test('zone-settings: an object setting with its keys in another order is left alone, and one nested value that differs is patched', async () => {
     const ensureSettings = require('../../../src/services/edge/ensure/zone-settings.js');
@@ -622,9 +1105,12 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureSettings(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
+    const context = handlerContext(brandConfig(), api, { options: { dryRun: true } });
+    await ensureSettings(context);
 
-    assert.deepStrictEqual(result.output.settings.planned, ['ssl']);
+    const [planned, ...others] = wordsOf(context, 'planned');
+    assert.deepStrictEqual(others, []);
+    assert.match(planned, /\bssl\b/);
     assert.deepStrictEqual(api.mutations(), []);
   });
 
@@ -633,16 +1119,15 @@ describe('edge', () => {
     const ensureCacheRules = require('../../../src/services/edge/ensure/cache-rules.js');
     const api = fakeApi({
       responses: {
-        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': () => {
-          throw new Error('Cloudflare API Error: could not find entrypoint ruleset (10003)');
-        },
+        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': missingRuleset,
         'POST /zones/zone-1/rulesets': {},
       },
     });
+    const context = handlerContext(brandConfig(), api);
 
-    const result = await ensureCacheRules(handlerContext(brandConfig(), api));
+    await ensureCacheRules(context);
 
-    assert.strictEqual(result.output.cacheRules.updated, true);
+    assert.deepStrictEqual(ended(context), ['made']);
     const post = api.call('POST', '/zones/zone-1/rulesets');
     assert.strictEqual(post.body.phase, 'http_request_cache_settings');
     assert.strictEqual(post.body.rules.length, DEFAULTS.edge.providers.cloudflare.cacheRules.length);
@@ -705,10 +1190,8 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureCacheRules(handlerContext(config, api));
+    await ensureCacheRules(handlerContext(config, api));
 
-    assert.ok(result, 'the reconcile saw a stale rule and wrote');
-    assert.strictEqual(result.output.cacheRules.updated, true);
     assert.deepStrictEqual(api.mutations().map((call) => `${call.method} ${call.endpoint}`), ['PUT /zones/zone-1/rulesets/rs-cache']);
     const written = api.mutations()[0].body.rules.find((rule) => rule.description === 'Assets: Cache for 1 Year');
     assert.notStrictEqual(written.expression, OLD_ASSETS_EXPRESSION);
@@ -724,9 +1207,7 @@ describe('edge', () => {
 `));
     const api = fakeApi({
       responses: {
-        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': () => {
-          throw new Error('Cloudflare API Error: could not find entrypoint ruleset (10003)');
-        },
+        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': missingRuleset,
         'POST /zones/zone-1/rulesets': {},
       },
     });
@@ -785,9 +1266,7 @@ describe('edge', () => {
 `));
     const api = fakeApi({
       responses: {
-        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': () => {
-          throw new Error('Cloudflare API Error: could not find entrypoint ruleset (10003)');
-        },
+        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': missingRuleset,
         'POST /zones/zone-1/rulesets': {},
       },
     });
@@ -813,9 +1292,10 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureTransforms(handlerContext(brandConfig(), api));
+    const context = handlerContext(brandConfig(), api);
+    await ensureTransforms(context);
 
-    assert.strictEqual(result.output.managedTransforms.updated, true);
+    assert.deepStrictEqual(ended(context), ['made']);
     const patch = api.call('PATCH', '/zones/zone-1/managed_headers');
     const visitor = patch.body.managed_request_headers.find((h) => h.id === 'add_visitor_location_headers');
     assert.strictEqual(visitor.enabled, true);
@@ -844,7 +1324,7 @@ describe('edge', () => {
 
     const api = fakeApi({
       responses: {
-        'GET /zones/zone-1/email/routing': { enabled: true },
+        ...mailRouting({ enabled: true }),
         'GET /zones/zone-1/email/routing/rules': [{
           tag: 't1', enabled: true,
           matchers: [{ type: 'literal', field: 'to', value: `support@${DOMAIN}` }],
@@ -856,37 +1336,42 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureEmailRouting(handlerContext(config, api));
+    await ensureEmailRouting(handlerContext(config, api));
 
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.emailRouting.skipped, 2);
     assert.deepStrictEqual(api.mutations(), []);
   });
 
-  test('email-routing: unverified destination sends a verification email and returns warned (no interactive poll)', async () => {
-    const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
+  test('email-routing: a rule to an inbox nobody confirmed is a warning that says so and gets the mail sent, and the other rule is written', async () => {
     const config = brandConfig();
     config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }];
+    config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }, { from: 'sales', to: 'desk@corp.test' }];
+    const rules = '/zones/zone-1/email/routing/rules';
 
     const api = fakeApi({
+      zones: [ZONE],
       responses: {
-        'GET /zones/zone-1/email/routing': { enabled: true },
-        'GET /zones/zone-1/email/routing/rules': [],
-        'POST /zones/zone-1/email/routing/rules': () => {
-          throw new Error('Cloudflare API Error: [{"code":2054,"message":"destination address not verified"}]');
-        },
+        ...mailRouting({ enabled: true }),
+        [`GET ${rules}`]: [],
+        [`POST ${rules}`]: {},
         'GET /zones/zone-1': { account: { id: 'acct-1' } },
         'POST /accounts/acct-1/email/routing/addresses': {},
-        'GET /zones/zone-1/email/routing/rules/catch_all': { enabled: false },
+        [`GET ${rules}/catch_all`]: { enabled: false },
       },
+      refuse: ({ endpoint, body }) => { if (endpoint === rules && body.actions[0].value.includes('new@corp.test')) unconfirmedInbox(); },
     });
 
-    const result = await ensureEmailRouting(handlerContext(config, api));
+    const result = await runOnly('email-routing', config, api);
 
     assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.output.emailRouting.unverified, 1);
-    assert.ok(api.call('POST', '/accounts/acct-1/email/routing/addresses'));
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['email-routing']);
+    const [waiting, ...others] = result.changes.filter(({ status }) => status === 'waiting');
+    assert.deepStrictEqual(others, []);
+    assert.match(waiting.reason, /confirm|verif/i);
+    assert.match(`${waiting.what} ${waiting.reason}`, /new@corp\.test/);
+    assert.ok(api.call('POST', '/accounts/acct-1/email/routing/addresses'), 'Cloudflare was asked to send its mail');
+    const sent = api.mutations().filter(({ endpoint }) => endpoint === rules).map(({ body }) => body.actions[0].value[0]);
+    assert.ok(sent.includes('desk@corp.test'), sent.join(', '));
   });
 
   // ─── Speed ───────────────────────────────────────────────────────────────────
@@ -957,21 +1442,19 @@ describe('edge', () => {
   });
 
   test('email-routing: interactive run opens the dashboard and retries the write once verified', async (t) => {
-    const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
     const config = brandConfig();
     config.domain.email.providers = { cloudflare: {} };
     config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }];
 
     let attempts = 0;
     const api = fakeApi({
+      zones: [ZONE],
       responses: {
-        'GET /zones/zone-1/email/routing': { enabled: true },
+        ...mailRouting({ enabled: true }),
         'GET /zones/zone-1/email/routing/rules': [],
         'POST /zones/zone-1/email/routing/rules': () => {
           attempts++;
-          if (attempts === 1) {
-            throw new Error('Cloudflare API Error: [{"code":2054,"message":"destination address not verified"}]');
-          }
+          if (attempts === 1) unconfirmedInbox();
           return {};
         },
         'GET /zones/zone-1': { account: { id: 'acct-1' } },
@@ -984,15 +1467,51 @@ describe('edge', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = ensureEmailRouting(handlerContext(config, api));
-      await tty.answer('Press Enter to open the Cloudflare destination-addresses page', '\r');
+      const run = runOnly('email-routing', config, api);
+      await tty.answer('Press Enter to open the Email Routing page', '\r');
       const result = await run;
 
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(result.output.emailRouting.created, 1);
-      assert.strictEqual(result.output.emailRouting.unverified, 0);
-      assert.deepStrictEqual(opened, ['https://dash.cloudflare.com/acct-1/email-routing/destination-addresses']);
+      assert.strictEqual(result.status, 'success', 'the rule was made, so nothing waits');
+      assert.ok(ended(result).includes('made'));
+      assert.deepStrictEqual(opened, ['https://dash.cloudflare.com/?to=/:account/email-service/routing']);
+      const asked = api.mutations().filter(({ endpoint }) => endpoint === '/accounts/acct-1/email/routing/addresses');
+      assert.deepStrictEqual(asked.map(({ body }) => body.email), ['new@corp.test'], 'the inbox is asked once');
       assert.strictEqual(attempts, 2); // initial write + the poll's retry after verification
+    } finally {
+      tty.close();
+    }
+  });
+
+  test('email-routing: an inbox Cloudflare refuses to ask is waited for by nobody, in a terminal too', async (t) => {
+    const config = brandConfig();
+    config.domain.email.providers = { cloudflare: {} };
+    config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }];
+    const rules = '/zones/zone-1/email/routing/rules';
+    const inboxes = '/accounts/acct-1/email/routing/addresses';
+
+    const api = fakeApi({
+      zones: [ZONE],
+      responses: {
+        ...mailRouting({ enabled: true }),
+        [`GET ${rules}`]: [],
+        'GET /zones/zone-1': { account: { id: 'acct-1' } },
+        [`GET ${rules}/catch_all`]: { enabled: false },
+      },
+      refuse: ({ method, endpoint }) => {
+        if (method === 'POST' && endpoint === rules) unconfirmedInbox();
+        if (endpoint === inboxes) forbidden();
+      },
+    });
+    const opened = [];
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
+    const tty = openTtyPrompt();
+
+    try {
+      const result = await runOnly('email-routing', config, api);
+
+      assertRefusedAlone(result, 'email-routing', /Authentication error/);
+      assert.match(wordsOf(result, 'failed').join(), /new@corp\.test/);
+      assert.deepStrictEqual(opened, []);
     } finally {
       tty.close();
     }
@@ -1029,7 +1548,7 @@ describe('edge', () => {
 
       const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
       assert.strictEqual(created.body.proxied, true, 'validation landed mid-run — the record is written proxied, not on a rerun');
-      assert.strictEqual(result.status, 'success', 'nothing is owed to a second run');
+      assert.notStrictEqual(result?.status, 'warned', 'nothing is owed to a second run');
       assert.ok(reads >= 3, 'SendGrid was re-asked on a later tick');
     } finally {
       tty.close();

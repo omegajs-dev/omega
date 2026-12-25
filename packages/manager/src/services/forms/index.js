@@ -60,7 +60,7 @@ module.exports.run = createServiceRunner({
     // means MINT the brand's own (product user + doc), write the id back,
     // and let the ensures below converge it in this same run.
     if (!formId && db && config?.templateFormId && brand.contact?.email) {
-      const created = await createProductAsset({
+      const created = await createProductAsset(context, {
         db,
         authAdmin,
         collection: 'forms',
@@ -73,10 +73,9 @@ module.exports.run = createServiceRunner({
           dryRun,
           env,
         }),
-        dryRun,
-        log: (line) => console.log(`      ${line}`),
       });
 
+      // Refused, the runner fails the service whatever is said here
       if (!created) {
         return { skip: true, reason: 'dry run: form creation planned (from forms.providers.slapform.templateFormId)' };
       }

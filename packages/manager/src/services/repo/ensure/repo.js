@@ -11,54 +11,33 @@
  */
 const chalk = require('chalk').default;
 const { repoUrl } = require('@omega.js/devkit/git-remote');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { ensureOwnRepo } = require('../lib/own-repo.js');
 
 /**
  * Reconcile the brand's source repo, and report the Pages retirement.
  *
  * @param {object} context - The service context: githubApi, sourceRepoInfo,
  *   brandVisibility, brandConfig, options.
- * @returns {Promise<object>} A handler return: `{ status, reason?, state, output }`.
+ * @returns {Promise<object>} A handler return: `{ status?, reason?, state }`. `state.repo` is null
+ *   when GitHub refused to make the repo, which the `secrets` step reads.
  */
 module.exports = async function ensureSourceRepo(context) {
-  const { brandConfig, options = {}, githubApi: github, sourceRepoInfo: source, brandVisibility: visibility } = context;
-
+  const { brandConfig, sourceRepoInfo: source, brandVisibility: visibility } = context;
   const isPrivate = visibility === 'private';
-  let result;
 
-  try {
-    result = github.ensureRepo({
-      owner: source.owner,
-      name: source.name,
-      private: isPrivate,
-      description: brandConfig.brand?.description || '',
-    }, { dryRun: options.dryRun });
-  } catch (error) {
-    console.log(`      ${chalk.red('✗')} Could not reconcile ${source.slug}${chalk.dim(`: ${error.message}`)}`);
-    return { status: 'error', error: error.message };
-  }
+  const { exists, created } = await ensureOwnRepo(context, {
+    owner: source.owner,
+    name: source.name,
+    private: isPrivate,
+    description: brandConfig.brand?.description || '',
+  });
+  if (!exists) return { state: { repo: null } };
 
-  const state = { repo: { fullName: source.slug, private: isPrivate } };
-
-  if (options.dryRun && result.planned.length) {
-    dryRunPlan(result.planned.join(', '), null);
-    return { ...retirementReport(context, source), state, output: { repo: { planned: result.planned } } };
-  }
-
-  if (result.created) {
-    console.log(`      ${chalk.green('✓')} Created ${chalk.cyan(source.slug)} (${visibility})`);
+  if (created) {
     console.log(`      ${chalk.dim(`Push your local repo: git remote add origin ${repoUrl(source.owner, source.name)} && git push -u origin main`)}`);
-  } else if (result.changed) {
-    console.log(`      ${chalk.green('✓')} ${chalk.cyan(source.slug)} updated${chalk.dim(`: ${result.planned.join(', ')}`)}`);
-  } else {
-    console.log(`      ${chalk.green('✓')} ${chalk.cyan(source.slug)} already configured`);
   }
 
-  return {
-    ...retirementReport(context, source),
-    state,
-    output: { repo: { created: result.created, changed: result.changed, planned: result.planned } },
-  };
+  return { ...retirementReport(context, source), state: { repo: { fullName: source.slug, private: isPrivate } } };
 };
 
 /**
@@ -75,7 +54,7 @@ function retirementReport(context, source) {
   // One read answers both halves: a repo that does not exist yet 404s the same
   // way a repo with Pages off does, and neither has anything to retire.
   const pages = github.getPages(source.owner, source.name);
-  if (!pages) return { status: 'success' };
+  if (!pages) return {};
 
   const reason = `${source.slug} still serves GitHub Pages: the website moved to its own repo`;
   console.log(`      ${chalk.yellow('⚠')} ${reason}`);
