@@ -39,9 +39,10 @@ How the rows are reached:
 - `emailProvider(id)` and `emailProviderForRole(role)` answer a row, or null for an unknown id or role.
 - The provider functions stay in the backend, one file per row at `libraries/email/providers/<id>.js`, gathered by the registry `libraries/email/providers/index.js` (static requires; `providerModule(id)` answers the module and throws for an id with none). `test/email/provider-registry.test.js` pins rows against files and every listed operation against the file's exports.
 - Callers reach a provider through its role, never its name: `Marketing.roleProvider(role)` (`marketing/index.js`) answers the module through the registry. The marketing library and the daily prune read it this way, and the manager's campaigns and newsletter services find their row with `emailProviderForRole`.
-- **`Marketing.roleOff(config, role, { env })` is the one role gate.** It answers why a role is off, in the words of a log, and `null` while the role is on. `Marketing.roleOn` is on when it answers `null`.
-  - In the config a role is on by `emailRoleOn(role)` of `@omega.js/config` ([the named rules](../shared/config.md#the-env-schema-srcenv-schemajs--581)): its switch is not off, and its provider is picked. While it is off the answer is the line that turned it off, such as `marketing.newsletter.providers.beehiiv: false`.
-  - A role the config has on still needs its row's `envKey`. Without the key the answer is `no <envKey>`.
+- **`Marketing.roleOff(config, role, { env, keys })` is the one role gate**, in `marketing/roles.js`. It answers why a role is off, in the words of a log, and `null` while the role is on. `Marketing.roleOn` is on when it answers `null`.
+  - In the config a role is on by `emailRoleOn(role)` of `@omega.js/config` ([the named rules](../shared/config.md#the-env-schema-srcenv-schemajs--581)): its switch is on, and its provider is picked. While it is off the answer is that rule's own word, such as `marketing.newsletter.enabled is not true` or `marketing.newsletter.providers.beehiiv: false`.
+  - A role the config has on still needs its row's `envKey`. Without the key the answer is `no <envKey>`. `keys: false` asks the config alone.
+  - `Marketing.rolesOff(config, roles, { env, keys })` is the same question for a whole send, in [one wording](marketing-campaigns.md#a-campaign-whose-roles-are-off). It answers `null` while one of the roles is on.
   - A role that is off is never asked: `add()`, `sync()` and `remove()` call the other role alone, and their result has no entry for it.
 - The role words are the public shape: results, `settings.providers`, `data.providers.*` and config keep `campaigns` and `newsletter`.
 
@@ -69,6 +70,7 @@ Nothing in the email path carries a built-in human or company identity. Every na
 |---|---|---|
 | Email footer parent entity | `company.name` (RESOLVED from `company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)) | Falls back to `brand.name`, and a brand with no company resolves to its own name anyway |
 | Email footer parent wordmark | `company.images.wordmark` (RESOLVED from the parent's own `brand.images.wordmark`) | The wordmark block is **omitted**: never another company's logo |
+| The brand's own address | `brand.contact.email` | Every send throws 400, `Missing brand.contact.email in config/omega.json5`, and a campaign ends `failed` |
 | Audit BCCs, on every send that does not say `copy: false` | `brand.contact.carbonCopy` (`[{ email, name }]`) | No BCCs. A listed entry missing `email` throws 400 |
 
 - A send is copied unless it says `copy: false`, whether it comes from `ctx.email.send()`, `POST /admin/email` or the `send_email` tool.
@@ -155,7 +157,7 @@ After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h �
 
 ### Recurring campaigns (`recurring-campaigns.js`)
 
-- The five recurring campaigns every brand carries have their one definition here, `recurringCampaigns()`, and the frequent cron ensures them through `ensureRecurringCampaigns()`: the rule, the ids, the enforced fields and the schedule are in [marketing-campaigns.md](marketing-campaigns.md#the-built-in-recurring-campaigns).
+- The recurring campaigns a brand carries have their one definition here, `recurringCampaigns()`, and the frequent cron ensures them through `ensureRecurringCampaigns()`: the rule, the ids, the enforced fields and the schedule are in [marketing-campaigns.md](marketing-campaigns.md#the-built-in-recurring-campaigns).
 - When the cron stores a campaign's end state: [marketing-campaigns.md § Claim/Lease Lifecycle](marketing-campaigns.md#claimlease-lifecycle).
 
 ### Email Validation Pipeline (`validation.js`)
@@ -268,15 +270,15 @@ module.exports = { build, meta };
 
 ### Composable Base Blocks (`base.js`)
 
-All templates compose from shared building blocks. `skeleton()` is required; everything else is opt-in.
+`card`, `order` and `feedback` compose from shared building blocks. `skeleton()` is required; everything else is opt-in. `plain` writes a bare MJML document of its own.
 
 | Block | Purpose | Used by |
 |---|---|---|
-| `skeleton(opts, content)` | Required wrapper. `<mjml>` + `<mj-head>` (title, preview, styles) + `<mj-body>` + hidden ASM tags + hidden category tags | All templates |
+| `skeleton(opts, content)` | Required wrapper. `<mjml>` + `<mj-head>` (title, preview, styles, and from `opts.theme` the look of every button and the color of every link) + `<mj-body>` + hidden ASM tags + hidden category tags | card, order, feedback |
 | `logo(brand, theme)` | Centered brandmark image (or fallback text) | card, order, feedback |
 | `cardWrapper(content)` | White card with border + 16px rounded corners | card, order, feedback |
 | `signoff(data, theme)` | Team ("The Brand Team") or personal (headshot + name + link) | card, order |
-| `button(btn)` | Dark CTA button | card, order |
+| `button(btn)` | CTA button, in the look `skeleton()` gives every button | card |
 | `footer(brand, email)` | ITW wordmark, footer text, links (account/terms/privacy/unsub), copyright, address | card, order, feedback |
 
 ### Hidden Tags (inside `skeleton()`)
@@ -284,7 +286,24 @@ All templates compose from shared building blocks. `skeleton()` is required; eve
 Every email includes hidden elements that SendGrid and email clients process but users don't see:
 
 - **ASM tags**: `<%asm_group_unsubscribe_raw_url%>` + `<%asm_preferences_raw_url%>` — suppress SendGrid's auto-inserted unsubscribe text
-- **Category tags**: `category=transactional`, `category=order/confirmation`, etc. — used for email sorting/filtering
+- **Category tags**: `category=transactional`, `category=order/confirmation`, etc.: used for email sorting/filtering
+
+### The colors of an email
+
+- **Every email takes its button, its links and its accents from `brand.color`**, by the one helper [the newsletter](marketing-campaigns.md#the-newsletters-colors) uses, `emailTheme({ brand })` in `lib/email-theme.js`.
+
+| Part of the mail | Its color |
+|---|---|
+| the button | the brand's color itself |
+| the words on the button | dark or white, whichever reads better on it |
+| links, the brand's name at the top when it has no logo picture, the link under a person's signature | the brand's color, or its darker shade when it is too pale to read |
+
+- The color is the one the config answers: the brand's own, else its company's, else omega's `#5B5BFF`. A `brand.color` that is no hex color gets omega's too.
+  - `targets.backend.brand.color` gives a brand's mails a color of their own.
+  - A color written in `marketing.newsletter.content.theme` colors the newsletter alone, and a caller's `data.brand` colors nothing.
+- **Money off and money back stay green**, `#16a34a`, whatever the brand's color: the free trial line, the promo code line and the amount refunded. The grays of text, small print and footer links stay too.
+- A link takes its color from the mail's style sheet, so a mail app that ignores style sheets shows its own blue. The one link `plain` adds itself carries its color in the tag.
+- Mails omega does not draw keep their own look: Firebase's password reset, a complete page a caller hands over as `html`, and a hand-written campaign sent through Beehiiv, which is posted as text.
 
 ### Email Templates
 
@@ -294,7 +313,7 @@ The workhorse. White card on gray background with logo, title, markdown body, op
 
 #### `plain`
 
-Looks like a regular email from a person. No logo, no card, no branding. Full-width (`<mj-body width="100%">`). Just message + signoff + minimal gray footer with unsubscribe link. Used for: personal outreach, plain notifications.
+Looks like a regular email from a person. No logo, no card, no button: only its links take [the brand's color](#the-colors-of-an-email). Full-width (`<mj-body width="100%">`). Just message + signoff + minimal gray footer with unsubscribe link. Used for: personal outreach, plain notifications.
 
 #### `order`
 
@@ -452,12 +471,13 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 | Test file | What it tests | Extended? |
 |---|---|---|
 | `content/templates.test.js` | MJML rendering for all 4 email templates (11 tests) | No |
+| `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
 | `testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam (6 tests) | No |
 | `transactional.test.js` | Transactional email building (assertions on output shape) | No |
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks (55 tests) | No |
 | `transactional-send.test.js` | Single transactional email send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign through SendGrid, and [the clear](test-framework.md#a-live-campaign) that leaves nothing of it there. The clear's own cases run on the harness's fake (5 tests) | Only its two live cases |
-| `campaigns/provider-off.test.js` | A due newsletter with Beehiiv turned off, or with no Beehiiv key | No |
+| `campaigns/provider-off.test.js` | A due campaign or newsletter [whose roles are off](marketing-campaigns.md#a-campaign-whose-roles-are-off), and one with no key | No |
 | `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering (16 tests) | No |
 | `newsletter/theme.test.js` | [The newsletter's colors](marketing-campaigns.md#the-newsletters-colors), in its pictures, links and button | No |
@@ -487,6 +507,8 @@ None of the others reaches a provider. The suites that read or write Firestore (
 | Shared preparation | `src/omega/libraries/email/prepare.js` |
 | Transactional pipeline | `src/omega/libraries/email/transactional/index.js` |
 | Marketing pipeline | `src/omega/libraries/email/marketing/index.js` |
+| The role gate | `src/omega/libraries/email/marketing/roles.js` |
+| The colors of every email | `src/omega/libraries/email/generators/lib/email-theme.js` |
 | Recurring campaign definitions + ensure | `src/omega/libraries/email/recurring-campaigns.js` |
 | MJML compiler (both email + newsletter) | `src/omega/libraries/email/generators/lib/mjml-template.js` |
 | Template registry | `src/omega/libraries/email/generators/lib/templates/index.js` |

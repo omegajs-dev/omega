@@ -5,6 +5,7 @@
  * the touch it folds into.
  */
 const { join } = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { stamp } = require('@omega.js/account/stamp');
 const { mkTmp } = require('@omega.js/devkit/test');
@@ -130,7 +131,10 @@ function foldedAttribution() {
   return { affiliate: legacyAttribution().affiliate, first: foldedTouch(), last: foldedTouch() };
 }
 
+/** The ids on the printed `--ids` line that repeats what was refused, undefined with no such line. */
+const repeatedIds = (lines) => stripVTControlCharacters(lines.join('\n')).match(/--ids[= ]([\w,-]+)/)?.[1];
+
 module.exports = {
-  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith,
+  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith, repeatedIds,
   convergedUser, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
 };

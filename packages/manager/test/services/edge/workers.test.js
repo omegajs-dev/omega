@@ -14,7 +14,8 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
 
-const { ZONE, brandConfig, fakeApi, handlerContext, forbidden, removedNames } = require('../../lib/edge-fixture.js');
+const { ZONE, brandConfig, fakeApi, handlerContext, runOnly, forbidden, removedNames } = require('../../lib/edge-fixture.js');
+const { assertRefusedAlone, wordsOf } = require('../../lib/changes.js');
 const ensureWorkers = require('../../../src/services/edge/ensure/workers.js');
 
 // Tests must never see a real token from the shell environment
@@ -107,8 +108,8 @@ function sharedAccount() {
 const SCRIPTS_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Scripts Read" permission (account level), so the workers step cannot read the account\'s workers: add it to the token';
 const ROUTES_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Routes Read" permission (zone level), so the workers step cannot read the zone\'s routes: add it to the token';
 
-/** The recording fake over `account`, answering every write the step could send; `overrides` replace answers. */
-function accountApi(account, overrides = {}) {
+/** The recording fake over `account`, answering every write the step could send; `overrides` replace answers, and each write is put to `refuse`. */
+function accountApi(account, overrides = {}, refuse = undefined) {
   const responses = {
     'GET /accounts': [{ id: 'acct-1' }],
     'GET /zones/zone-1': { ...ZONE, account: { id: 'acct-1', name: 'Fixture Account' } },
@@ -124,7 +125,7 @@ function accountApi(account, overrides = {}) {
     responses[`PUT ${ROUTES}/${route.id}`] = route;
     responses[`DELETE ${ROUTES}/${route.id}`] = null;
   }
-  return fakeApi({ zones: [ZONE], responses: { ...responses, ...overrides } });
+  return fakeApi({ zones: [ZONE], responses: { ...responses, ...overrides }, refuse });
 }
 
 /** A config naming `api-proxy` alone, its script in the brand's `workers/`. */
@@ -136,10 +137,11 @@ const proxyContext = (api, options = {}) => contextWith(
 async function runShared(t, options = {}) {
   const api = accountApi(sharedAccount());
   const lines = captureConsole(t);
+  const context = proxyContext(api, options);
 
-  const result = await ensureWorkers(proxyContext(api, options));
+  await ensureWorkers(context);
 
-  return { api, result, removed: removedNames(lines) };
+  return { api, changes: context.changes, removed: removedNames(lines) };
 }
 
 const deleted = (api) => api.calls.filter((call) => call.method === 'DELETE').map((call) => call.endpoint);
@@ -329,12 +331,58 @@ describe('edge-workers', () => {
     }
   });
 
+  test('workers: one worker Cloudflare refuses fails the step by name and gets no route, and the other worker and its route are made', async (t) => {
+    captureConsole(t);
+    const config = brandConfig();
+    // Both scripts are the framework's own, so the brand root holds none
+    config.edge.providers.cloudflare.workers = ['api-proxy', 'admin-proxy'].map((name) => ({
+      name, script: 'omega-api-proxy.js', route: `${name}.{ domain }/*`, env: {},
+    }));
+    const api = accountApi({ workers: [], routes: [] }, { [`PUT ${SCRIPTS}/admin-proxy`]: { id: 'admin-proxy' } });
+    api.responses[`PUT ${SCRIPTS}/api-proxy`] = forbidden;
+
+    const result = await runOnly('workers', config, api);
+
+    assertRefusedAlone(result, 'workers', /Authentication error/);
+    const [refused, ...others] = wordsOf(result, 'failed');
+    assert.deepStrictEqual(others, []);
+    assert.match(refused, /api-proxy/);
+    assert.ok(upload(api, 'admin-proxy'), 'the other worker was sent');
+    const routed = api.mutations().filter(({ endpoint }) => endpoint === ROUTES).map(({ body }) => body.script);
+    assert.deepStrictEqual(routed, ['admin-proxy'], 'a route builds on its worker');
+  });
+
+  // The brand's worker has a new name: the old one serves the live route and one config dropped
+  for (const [refused, refuse, stays] of [
+    ['nothing', () => {}, false],
+    ['the new worker', ({ endpoint }) => { if (endpoint === `${SCRIPTS}/new-proxy`) forbidden(); }, true],
+    ['the change of its route', ({ method, endpoint }) => { if (endpoint.startsWith(ROUTES) && method !== 'DELETE') forbidden(); }, true],
+    ['the removal of the old route', ({ method, endpoint }) => { if (endpoint.startsWith(ROUTES) && method === 'DELETE') forbidden(); }, true],
+  ]) {
+    test(`workers: a worker with a new name, ${refused} refused: the old worker ${stays ? 'stays while a route still names it' : 'goes'}`, async (t) => {
+      captureConsole(t);
+      const api = accountApi({
+        workers: [{ id: 'old-proxy', tags: [BRAND_TAG] }],
+        routes: [
+          { id: 'r-live', pattern: 'api.fixture-brand.test/x*', script: 'old-proxy' },
+          { id: 'r-dropped', pattern: 'api.fixture-brand.test/old*', script: 'old-proxy' },
+        ],
+      }, { [`PUT ${SCRIPTS}/new-proxy`]: { id: 'new-proxy' } }, refuse);
+
+      const result = await runOnly('workers', configWith({ name: 'new-proxy', script: 'omega-api-proxy.js', env: {} }), api);
+
+      assert.strictEqual(deleted(api).includes(`${SCRIPTS}/old-proxy`), !stays);
+      if (stays) assertRefusedAlone(result, 'workers', /Authentication error/);
+      else assert.strictEqual(result.status, 'success');
+    });
+  }
+
   test('workers: a dry run plans every route config does not name and the worker only this brand tagged, writing nothing', async (t) => {
-    const { api, result, removed } = await runShared(t, { dryRun: true });
+    const { api, changes, removed } = await runShared(t, { dryRun: true });
 
     assert.deepStrictEqual(api.mutations(), []);
-    assert.strictEqual(result.output.workers.planned.deleteRoutes, 4, 'every route but the configured one');
-    assert.strictEqual(result.output.workers.planned.deleteWorkers, 1, 'retired alone');
+    // Every route but the configured one, the worker `retired`, and the upload each run makes
+    assert.deepStrictEqual(changes.map(({ status }) => status), Array(6).fill('planned'));
     assert.strictEqual(removed.length, 1, 'one removed line');
     assert.deepStrictEqual(removed[0].toSorted(), [
       'route api.fixture-brand.test/old*',

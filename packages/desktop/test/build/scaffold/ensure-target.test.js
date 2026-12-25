@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, withOrigin } = require('@omega.js/desktop/test');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
+const { startRegistry } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
 const package = build.getPackage('main');
@@ -50,15 +51,15 @@ const FRESHNESS = `Checking if ${package.name} is up to date`;
 
 /**
  * A satisfied target of a brand checked out from its own repo, and its precheck run on
- * a laptop with no registry to reach, whose `gh` is the stand-in. The certificate is a
- * URL, so the signing check asks no keychain.
+ * a laptop with no registry to reach, whose `gh`, `npm` and `sfw` are stand-ins. The
+ * certificate is a URL, so the signing check asks no keychain.
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
  * @param {object} [vars] - More vars of that laptop's env
- * @returns {{projectDir: string, precheck: function(object=): Promise<object>, ran: function(): string[], lines: string[], env: object}}
- *   `precheck(options)`, the precheck run in the target on `env`, `ran`, each `gh` call so far, and `lines`, all it logged
+ * @returns {{projectDir: string, precheck: function(object=, object=): Promise<object>, ran: function(): string[], lines: string[], env: object}}
+ *   `precheck(options, { dryRun })`, the precheck run in the target on `env`, `ran`, each call of a stand-in so far, and `lines`, all it logged
  */
 function deployable(answers = {}, vars = {}) {
-  const { env: { PATH }, ran } = recordTools({ gh: answers });
+  const { env: { PATH }, ran } = recordTools({ gh: answers, npm: {}, sfw: {} });
   const root = mkTmp('desktop-precheck-');
   const at = (name) => path.join(root, name);
   const projectDir = stageConsumer(at('targets/desktop'));
@@ -89,7 +90,7 @@ function deployable(answers = {}, vars = {}) {
   const logger = { log: note, warn: note, error: note };
   return {
     projectDir,
-    precheck: (options = {}) => inProject(projectDir, ({ deployPrecheck }) => deployPrecheck({ projectDir, options, logger, env }), 'commands/lib/deploy-precheck.js', { env }),
+    precheck: (options = {}, { dryRun } = {}) => inProject(projectDir, ({ deployPrecheck }) => deployPrecheck({ projectDir, options, logger, dryRun, env }), 'commands/lib/deploy-precheck.js', { env }),
     ran,
     lines,
     env,
@@ -214,6 +215,18 @@ describe('ensure-target: the local half every verb runs', () => {
       'gh secret set MY_KEY',
       'gh secret set MY_OTHER_KEY',
     ]);
+  });
+
+  test('deploy precheck: a dry run over an omega that is behind installs nothing, and a line names the version a real one would install', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const registry = await startRegistry({ [package.name]: { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
+    t.after(() => registry.close());
+    const { projectDir, precheck, ran, lines } = deployable({}, { npm_config_registry: registry.url });
+    jetpack.write(path.join(projectDir, 'package.json'), `{ "name": "staged-app", "devDependencies": { "${package.name}": "1.0.0" } }`);
+
+    await precheck({}, { dryRun: true });
+
+    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh ')), []);
+    assert.match(lines.join('\n'), /would.*1\.1\.0/i);
   });
 
   // The CLI loaded the deploy's cascade at boot; the build module's own `development` picks no second overlay.

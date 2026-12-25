@@ -13,6 +13,7 @@
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
+const { isRefused } = require('../../../lib/refused.js');
 
 // The code of an error a long-running operation itself reported, told from a look that failed
 const OPERATION_FAILED = 'OPERATION_FAILED';
@@ -46,6 +47,24 @@ class FirebaseAPI {
 
   request(url, options = {}) {
     return this.auth.makeRequest(url, options);
+  }
+
+  /**
+   * Read a thing that may not be there. A refusal (a 404, a 403) says it is not. A read that
+   * failed says nothing: taken for "not there", the caller would make the thing again.
+   *
+   * @param {string} url
+   * @param {object} [options] - As request() takes them
+   * @returns {Promise<object|null>} Google's answer, null for a refusal
+   * @throws {Error} The failure itself: too many requests, a fault at Google, no answer
+   */
+  async _readOrNull(url, options) {
+    try {
+      return await this.request(url, options);
+    } catch (error) {
+      if (isRefused(error.httpStatus)) return null;
+      throw error;
+    }
   }
 
   /**
@@ -89,17 +108,13 @@ class FirebaseAPI {
 
   /** Firebase project details (null if inaccessible) */
   async getProject(projectId) {
-    try {
-      return await this.request(`${FIREBASE_API_BASE}/projects/${projectId}`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${FIREBASE_API_BASE}/projects/${projectId}`);
   }
 
   /**
-   * Raw project-access probe — getProject() swallows failures into null
-   * (its consumers treat "inaccessible" and "absent" alike), but the access
-   * self-heal needs the REAL failure: PERMISSION_DENIED here is the
+   * Raw project-access probe: getProject() answers null for a refusal (its
+   * consumers treat "inaccessible" and "absent" alike), but the access
+   * self-heal needs the refusal itself. PERMISSION_DENIED here is the
    * identity seam (lib/access-heal.js); anything else is a genuine fault.
    * Resource Manager GET works for any role and for projects not yet
    * Firebase-added.
@@ -115,26 +130,22 @@ class FirebaseAPI {
   }
 
   /**
-   * Organizations visible to the authed user — [] when there are none OR the
-   * search fails (org-less personal accounts are the normal case; a listing
-   * error must never block project creation).
+   * Organizations visible to the authed user: [] when there are none or Google
+   * refuses the search (an account with no organization is the normal case). A
+   * search that failed throws: taken for "none", that answer would be saved.
    */
   async listOrganizations() {
-    try {
-      const response = await this.request(`${RESOURCE_MANAGER_V1}/organizations:search`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      return response.organizations || [];
-    } catch {
-      return [];
-    }
+    const response = await this._readOrNull(`${RESOURCE_MANAGER_V1}/organizations:search`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return response?.organizations || [];
   }
 
   /**
-   * Create a GCP project (inside the organization when configured — that's
-   * what gives the compute service account its default roles) and add
-   * Firebase to it. Both are long-running operations, awaited.
+   * Create a GCP project, inside the organization when configured: that's what
+   * gives the compute service account its default roles. A long-running
+   * operation, awaited. Firebase is added on its own (addFirebase).
    */
   async createProject(projectId, displayName, organizationId = null) {
     const payload = { projectId, name: displayName };
@@ -142,22 +153,23 @@ class FirebaseAPI {
       payload.parent = { type: 'organization', id: organizationId };
     }
 
-    const gcpResponse = await this.request(`${RESOURCE_MANAGER_V1}/projects`, {
+    const response = await this.request(`${RESOURCE_MANAGER_V1}/projects`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    if (gcpResponse.name) {
-      await this.waitForOperation(gcpResponse.name, RESOURCE_MANAGER_V1);
+    if (response.name) {
+      await this.waitForOperation(response.name, RESOURCE_MANAGER_V1);
     }
+  }
 
-    const firebaseResponse = await this.request(`${FIREBASE_API_BASE}/projects/${projectId}:addFirebase`, {
+  /** Add Firebase to a GCP project; waits for the operation */
+  async addFirebase(projectId) {
+    const response = await this.request(`${FIREBASE_API_BASE}/projects/${projectId}:addFirebase`, {
       method: 'POST',
     });
-    if (firebaseResponse.name) {
-      await this.waitForOperation(firebaseResponse.name, FIREBASE_API_BASE);
+    if (response.name) {
+      await this.waitForOperation(response.name, FIREBASE_API_BASE);
     }
-
-    return { projectId, displayName };
   }
 
   async listWebApps(projectId) {
@@ -198,11 +210,7 @@ class FirebaseAPI {
 
   /** GCP project (v3 — carries the editable displayName) */
   async getGcpProject(projectId) {
-    try {
-      return await this.request(`${RESOURCE_MANAGER_V3}/projects/${projectId}`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${RESOURCE_MANAGER_V3}/projects/${projectId}`);
   }
 
   async updateProjectName(projectId, displayName) {
@@ -311,12 +319,8 @@ class FirebaseAPI {
 
   async isServiceEnabled(projectId, serviceName) {
     const projectNumber = await this.getProjectNumber(projectId);
-    try {
-      const response = await this.request(`${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services/${serviceName}`);
-      return response.state === 'ENABLED';
-    } catch {
-      return false;
-    }
+    const service = await this._readOrNull(`${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services/${serviceName}`);
+    return service?.state === 'ENABLED';
   }
 
   async enableService(projectId, serviceName) {
@@ -352,12 +356,8 @@ class FirebaseAPI {
   // ===========================================================================
 
   async listServiceAccounts(projectId) {
-    try {
-      const response = await this.request(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts`);
-      return response.accounts || [];
-    } catch {
-      return [];
-    }
+    const response = await this._readOrNull(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts`);
+    return response?.accounts || [];
   }
 
   /**
@@ -413,11 +413,7 @@ class FirebaseAPI {
   // ===========================================================================
 
   async getProjectBillingInfo(projectId) {
-    try {
-      return await this.request(`${CLOUD_BILLING_API_BASE}/projects/${projectId}/billingInfo`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${CLOUD_BILLING_API_BASE}/projects/${projectId}/billingInfo`);
   }
 
   /** Billing accounts visible to the authed user (open + closed; callers mark closed) */
@@ -438,12 +434,8 @@ class FirebaseAPI {
   // ===========================================================================
 
   async listBrands(projectId) {
-    try {
-      const response = await this.request(`https://iap.googleapis.com/v1/projects/${projectId}/brands`);
-      return response.brands || [];
-    } catch {
-      return [];
-    }
+    const response = await this._readOrNull(`https://iap.googleapis.com/v1/projects/${projectId}/brands`);
+    return response?.brands || [];
   }
 
   /**
@@ -468,12 +460,8 @@ class FirebaseAPI {
    * scope (re-consent adds it).
    */
   async getAuthenticatedEmail() {
-    try {
-      const info = await this.request('https://www.googleapis.com/oauth2/v2/userinfo');
-      return info?.email || null;
-    } catch {
-      return null;
-    }
+    const info = await this._readOrNull('https://www.googleapis.com/oauth2/v2/userinfo');
+    return info?.email || null;
   }
 
   // ===========================================================================
@@ -489,11 +477,7 @@ class FirebaseAPI {
   }
 
   async getIdentityConfig(projectId) {
-    try {
-      return await this.request(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/config`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/config`);
   }
 
   async updateIdentityConfig(projectId, config) {
@@ -505,11 +489,7 @@ class FirebaseAPI {
   }
 
   async getIdpConfig(projectId, idpId) {
-    try {
-      return await this.request(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/defaultSupportedIdpConfigs/${idpId}`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/defaultSupportedIdpConfigs/${idpId}`);
   }
 
   // ===========================================================================
@@ -517,11 +497,7 @@ class FirebaseAPI {
   // ===========================================================================
 
   async getFirestoreDatabase(projectId, databaseId = '(default)') {
-    try {
-      return await this.request(`${FIRESTORE_API_BASE}/projects/${projectId}/databases/${databaseId}`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${FIRESTORE_API_BASE}/projects/${projectId}/databases/${databaseId}`);
   }
 
   async createFirestoreDatabase(projectId, locationId = 'nam5') {
@@ -567,12 +543,8 @@ class FirebaseAPI {
   // ===========================================================================
 
   async listRealtimeDatabases(projectId) {
-    try {
-      const response = await this.request(`https://firebasedatabase.googleapis.com/v1beta/projects/${projectId}/locations/-/instances`);
-      return response.instances || [];
-    } catch {
-      return [];
-    }
+    const response = await this._readOrNull(`https://firebasedatabase.googleapis.com/v1beta/projects/${projectId}/locations/-/instances`);
+    return response?.instances || [];
   }
 
   /** The default instance must be named {projectId}-default-rtdb */
@@ -589,12 +561,8 @@ class FirebaseAPI {
   // ===========================================================================
 
   async getStorageBucket(projectId) {
-    try {
-      const response = await this.request(`https://firebasestorage.googleapis.com/v1beta/projects/${projectId}/defaultBucket`);
-      return response?.bucket || null;
-    } catch {
-      return null;
-    }
+    const response = await this._readOrNull(`https://firebasestorage.googleapis.com/v1beta/projects/${projectId}/defaultBucket`);
+    return response?.bucket || null;
   }
 
   /**
@@ -607,25 +575,16 @@ class FirebaseAPI {
       return { alreadyLinked: true, bucket: existing.name };
     }
 
-    try {
-      const response = await this.request(`https://firebasestorage.googleapis.com/v1beta/projects/${projectId}/defaultBucket`, {
-        method: 'POST',
-        body: JSON.stringify({
-          location,
-          storageClass: 'STANDARD',
-        }),
-      });
+    const response = await this.request(`https://firebasestorage.googleapis.com/v1beta/projects/${projectId}/defaultBucket`, {
+      method: 'POST',
+      body: JSON.stringify({
+        location,
+        storageClass: 'STANDARD',
+      }),
+    });
 
-      const bucketName = response?.bucket?.name || response?.name;
-      return { created: true, bucket: bucketName };
-    } catch (error) {
-      if (error.message?.includes('already') || error.message?.includes('409')) {
-        const bucket = await this.getStorageBucket(projectId);
-        return { alreadyLinked: true, bucket: bucket?.name };
-      }
-
-      throw error;
-    }
+    const bucketName = response?.bucket?.name || response?.name;
+    return { created: true, bucket: bucketName };
   }
 
   // ===========================================================================
@@ -646,11 +605,7 @@ class FirebaseAPI {
 
   async getCustomDomain(projectId, siteId, domainName) {
     const encodedDomain = encodeURIComponent(domainName);
-    try {
-      return await this.request(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites/${siteId}/customDomains/${encodedDomain}`);
-    } catch {
-      return null;
-    }
+    return this._readOrNull(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites/${siteId}/customDomains/${encodedDomain}`);
   }
 
   async createCustomDomain(projectId, siteId, domainName) {

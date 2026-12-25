@@ -113,16 +113,16 @@ async function ensurePeerDependencies({ projectDir, package: frameworkPackage, l
 /**
  * Is the installed framework the latest published one? Hits the npm registry,
  * so it rides `omega deploy`'s network precheck, never a build.
- *
  * @param {object} input
  * @param {string} input.projectDir - The target root.
  * @param {object} input.package - The framework manifest.
  * @param {function} input.log - Line logger.
  * @param {function} input.error - Error logger.
  * @param {function} input.safeInstall - The framework's install runner.
+ * @param {boolean} [input.dryRun] - Say the version it would install, and install nothing.
  * @param {object} [input.env] - The environment npm's registry setting is read from and the install runs in (default: process.env).
  */
-async function updateManager({ projectDir, package: frameworkPackage, log, error, safeInstall, env = process.env }) {
+async function updateManager({ projectDir, package: frameworkPackage, log, error, safeInstall, dryRun, env = process.env }) {
   const project = readProject(projectDir);
 
   // Either section counts: the framework is a build-time dep,
@@ -147,6 +147,9 @@ async function updateManager({ projectDir, package: frameworkPackage, log, error
   if (!isUpToDate) {
     if (levelDifference === 'major' && installedVersion !== 'latest') {
       return error(`Major version difference detected. Please update to ${latestVersion} manually.`);
+    }
+    if (dryRun) {
+      return log(`DRY RUN, would install: ${frameworkPackage.name}@${latestVersion}`);
     }
     await install({ projectDir, project, log, safeInstall, pkg: frameworkPackage.name, ver: latestVersion, env });
   }

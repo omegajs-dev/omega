@@ -3,6 +3,7 @@
  * (`gh`, `firebase`, `gcloud`, a store's uploader) as stand-ins first on the PATH of
  * an env to hand the code under test. Each notes how it was run, then answers as the
  * case says, so a verb that reaches one really starts it and nothing leaves this machine.
+ * NPM_STAND_IN: an `npm` whose install alone is a program of the case's own.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,6 +12,12 @@ const { ownEnv } = require('./with-env.js');
 
 /** The `skip` value of a case that needs a stand-in: each is a shell script. */
 const NO_RECORDED_TOOLS = process.platform === 'win32' && 'no shell-script stand-in on Windows';
+
+/**
+ * The script of an `npm` to write, executable, in a folder put first on a PATH: an install runs
+ * the `install.js` beside it, and the npm behind it on that PATH answers every other call.
+ */
+const NPM_STAND_IN = '#!/bin/sh\n[ "$1" = install ] || { PATH="${PATH#*:}"; exec npm "$@"; }\nexec node "${0%/*}/install.js"\n';
 
 // What a note is written with: ahead of each call, after each of its words and values, and after each of its parts.
 const [CALL, WORD, PART] = ['\x1e', '\x1f', '\x1d'];
@@ -72,4 +79,4 @@ function recordTools(tools, { keeps = [] } = {}) {
   };
 }
 
-module.exports = { recordTools, NO_RECORDED_TOOLS };
+module.exports = { recordTools, NO_RECORDED_TOOLS, NPM_STAND_IN };

@@ -12,7 +12,8 @@
 const chalk = require('chalk').default;
 const { hasTargetOfType, composeBundleId } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
-const { catchAgreements } = require('../lib/apple-api.js');
+const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
+const { change } = require('../../../lib/change.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
 
 // Where the brand's identifiers live — the page a prefix is read off of
@@ -23,12 +24,11 @@ const {
   createBundleId,
   findBundleId,
   listBundleIdCapabilities,
-  enableCapabilities,
+  enableCapability,
 } = require('../lib/identifier-manager.js');
 
 module.exports = catchAgreements(async (context) => {
-  const { appleClient, brandConfig, brandId } = context;
-  const dryRun = context.options?.dryRun || false;
+  const { appleClient, brandConfig, brandId, options = {} } = context;
 
   const appleConfig = brandConfig.certificates.providers?.apple || {};
 
@@ -65,51 +65,44 @@ module.exports = catchAgreements(async (context) => {
   console.log(`      ${chalk.dim('•')} ${chalk.cyan(bundleIdentifier)} ${chalk.dim(`(${brandName})`)}`);
 
   let record = findBundleId(existingBundleIds, bundleIdentifier);
-  let output;
+  let missing = capabilities;
 
   if (record) {
     console.log(`        ${chalk.green('✓')} Bundle ID exists ${chalk.dim(`(${record.attributes.platform})`)}`);
-    output = { synced: true };
 
     if (capabilities.length > 0) {
       const existingCaps = await listBundleIdCapabilities(appleClient, record.id);
       const existingCapTypes = existingCaps.map((cap) => cap.attributes.capabilityType);
-      const missing = capabilities.filter((cap) => !existingCapTypes.includes(cap));
+      missing = capabilities.filter((cap) => !existingCapTypes.includes(cap));
 
-      if (missing.length > 0) {
-        if (dryRun) {
-          console.log(`        ${chalk.cyan('[DRY RUN]')} Would enable: ${missing.join(', ')}`);
-          output = { planned: missing.map((cap) => `enable ${cap}`) };
-        } else {
-          const results = await enableCapabilities(appleClient, record.id, missing);
-          for (const result of results) {
-            if (result.success) {
-              console.log(`          ${chalk.green('✓')} ${result.capability}`);
-            } else {
-              console.log(`          ${chalk.yellow('⚠')} ${result.capability}: ${chalk.gray(result.error)}`);
-            }
-          }
-          output = { capabilitiesAdded: results.filter((r) => r.success).length };
-        }
-      } else {
+      if (missing.length === 0) {
         console.log(`        ${chalk.dim(`✓ All ${capabilities.length} capability(ies) enabled`)}`);
       }
     }
   } else {
-    if (dryRun) {
-      console.log(`        ${chalk.cyan('[DRY RUN]')} Would create ${bundleIdentifier} with ${capabilities.join(', ') || 'no capabilities'}`);
-      return { output: { bundleIds: { planned: [`create ${bundleIdentifier}`] } } };
-    }
-
-    record = await createBundleId(appleClient, bundleIdentifier, brandName, 'IOS', capabilities);
-    console.log(`        ${chalk.green('✓')} Created bundle ID`);
-    output = { created: true };
+    const made = await change(context, {
+      what: `create bundle ID ${bundleIdentifier}`,
+      write: () => createBundleId(appleClient, bundleIdentifier, brandName, 'IOS'),
+      known: needsAgreements,
+    });
+    if (!made && !options.dryRun) return;
+    record = made?.answer;
   }
+
+  for (const capability of missing) {
+    await change(context, {
+      what: `enable ${capability} on ${bundleIdentifier}`,
+      write: () => enableCapability(appleClient, record.id, capability),
+      known: needsAgreements,
+    });
+  }
+
+  // A dry run made none, so there is no id to hand on
+  if (!record) return;
 
   return {
     state: {
       bundleId: { identifier: bundleIdentifier, id: record.id, platforms },
     },
-    output: { bundleIds: output },
   };
 });

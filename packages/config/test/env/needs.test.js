@@ -42,7 +42,7 @@ const DEFAULT_SHIP = [SNAP, ...SELF_HOSTED];
 // "Targets: backend" rows), hard-coded so the case never reads the schema.
 const BACKEND_ONLY = [
   'OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY',
-  'RECAPTCHA_SECRET_KEY', 'HCAPTCHA_SECRET', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN',
+  'RECAPTCHA_SECRET_KEY', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN',
   'SENDGRID_API_KEY', 'BEEHIIV_API_KEY',
   'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY', 'COINBASE_COMMERCE_API_KEY',
   'ANTHROPIC_API_KEY', 'NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY', 'GOOGLE_ANALYTICS_SECRET_BACKEND',
@@ -316,9 +316,9 @@ describe('env-needs', () => {
 
   // ─── The delivery name ──────────────────────────────────────────────
   test('a key present under its delivery name counts as present', () => {
-    const config = { brand: { id: 'acme', name: 'Acme' }, cloud: REAL_PROJECT, ...GA_ID, targets: { web: { type: 'web' }, backend: { type: 'backend' } } };
+    const config = { brand: { id: 'acme', name: 'Acme' }, cloud: REAL_PROJECT, ...GA_ID, targets: { extension: { type: 'extension' }, backend: { type: 'backend' } } };
 
-    for (const [target, key] of [['web', 'GOOGLE_ANALYTICS_SECRET_WEB'], ['backend', 'GOOGLE_ANALYTICS_SECRET_BACKEND']]) {
+    for (const [target, key] of [['extension', 'GOOGLE_ANALYTICS_SECRET_EXTENSION'], ['backend', 'GOOGLE_ANALYTICS_SECRET_BACKEND']]) {
       // Missing under either name: the row names the key a human sets in the brand .env
       assert.deepStrictEqual(pairsFor(missingEnvKeys(config, MINTED_ENV, { target, verb: 'deploy' }), [key]), [[key, 'required']], target);
 
@@ -328,7 +328,7 @@ describe('env-needs', () => {
     }
   });
 
-  test('the GA Measurement Protocol secret is owed by each target that has a stream id, and only by its own', () => {
+  test('the GA Measurement Protocol secret is owed by each target that sends with it, and only by its own', () => {
     const config = {
       brand: { id: 'acme', name: 'Acme' },
       cloud: REAL_PROJECT,
@@ -337,8 +337,16 @@ describe('env-needs', () => {
     };
     const GA = ['GOOGLE_ANALYTICS_SECRET_WEB', 'GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_DESKTOP', 'GOOGLE_ANALYTICS_SECRET_EXTENSION', 'GOOGLE_ANALYTICS_SECRET'];
 
-    for (const [target, key] of [['web', 'GOOGLE_ANALYTICS_SECRET_WEB'], ['backend', 'GOOGLE_ANALYTICS_SECRET_BACKEND'], ['desktop', 'GOOGLE_ANALYTICS_SECRET_DESKTOP'], ['extension', 'GOOGLE_ANALYTICS_SECRET_EXTENSION']]) {
+    for (const [target, key] of [['backend', 'GOOGLE_ANALYTICS_SECRET_BACKEND'], ['desktop', 'GOOGLE_ANALYTICS_SECRET_DESKTOP'], ['extension', 'GOOGLE_ANALYTICS_SECRET_EXTENSION']]) {
       assert.deepStrictEqual(pairsFor(missingEnvKeys(config, MINTED_ENV, { target, verb: 'deploy' }), GA), [[key, 'required']], target);
+    }
+
+    // A page reports through its own Google tag, so its stream id owes no verb a secret
+    const site = { ...config, targets: { web: { type: 'web' } } };
+    for (const verb of ENV_VERBS) {
+      for (const target of [undefined, 'web']) {
+        assert.deepStrictEqual(pairsFor(missingEnvKeys(site, {}, { target, verb }), GA), [], `${verb}${target ? ` on ${target}` : ''}`);
+      }
     }
 
     // No GA4 id, no secret owed anywhere

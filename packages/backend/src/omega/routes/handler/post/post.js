@@ -106,15 +106,14 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Send notification (unless explicitly disabled)
   if (data.sendNotification !== false) {
     try {
+      const brandmark = omega.config.brand.images?.brandmark;
       const result = await notification.send(ctx, {
         title: data.title,
         body: `"${data.title}" was just published on our blog. It's a great read and we think you'll enjoy the content!`,
         clickAction: `${omega.project.websiteUrl}/blog`,
         // brand.images stores site-relative paths: the push icon must be a
         // fetchable URL, resolved against THIS environment's website origin
-        icon: omega.config.brand.images.brandmark
-          ? new URL(omega.config.brand.images.brandmark, omega.project.websiteUrl).href
-          : undefined,
+        icon: brandmark ? new URL(brandmark, omega.project.websiteUrl).href : undefined,
       });
 
       // send() logs its own failure and answers it as `error`

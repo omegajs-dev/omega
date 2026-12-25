@@ -122,7 +122,6 @@ describe('env-delivery', () => {
     assert.deepStrictEqual(workflowSecretKeys('web'), [
       'CLOUDFLARE_TOKEN',
       'GH_TOKEN',
-      'GOOGLE_ANALYTICS_SECRET',
       'OMEGA_LICENSE_KEY',
     ]);
 
@@ -136,9 +135,6 @@ describe('env-delivery', () => {
     // laptop's composed .env. Translation runs locally and CI reads the
     // committed cache, so no runner is ever handed the key.
     assert.ok(!block.includes('OPENAI_API_KEY'), 'an `env` delivery renders no workflow line');
-    // The brand's GOOGLE_ANALYTICS_SECRET_WEB reaches CI under its delivered name
-    assert.ok(block.includes('GOOGLE_ANALYTICS_SECRET: ${{ secrets.GOOGLE_ANALYTICS_SECRET }}'));
-    assert.ok(!block.includes('GOOGLE_ANALYTICS_SECRET_WEB'), 'the brand-level name never reaches a runner');
     assert.ok(!block.includes('GH_TOKEN'), 'the template declares it itself');
     for (const backendOnly of ['STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'SENDGRID_API_KEY']) {
       assert.ok(!block.includes(backendOnly), `${backendOnly} is a backend runtime key — a static site build never sees it`);
@@ -146,6 +142,15 @@ describe('env-delivery', () => {
     assert.ok(!block.includes('OMEGA_FONTAWESOME_ROOT'), 'the machine-local Pro path never publishes');
 
     assert.deepStrictEqual(bakeKeys('web'), [], 'the web build bakes nothing — the client blob reads the runner env');
+  });
+
+  // The website's secret composes under the one name the desktop app and the extension send
+  // theirs under, so one sent from here would write over theirs in the repo.
+  test('web: a filled Analytics secret is neither sent nor injected, under either of its names', () => {
+    const values = { GOOGLE_ANALYTICS_SECRET: 'x', GOOGLE_ANALYTICS_SECRET_WEB: 'x' };
+
+    assert.deepStrictEqual(publishSecretKeys('web', { values }), ['CLOUDFLARE_TOKEN', 'GH_TOKEN', 'OMEGA_LICENSE_KEY']);
+    assert.strictEqual(renderSecretsBlock('web', { values }), 'OMEGA_LICENSE_KEY: ${{ secrets.OMEGA_LICENSE_KEY }}');
   });
 
   test('a workflow-owned key is PUBLISHED and never re-rendered, so the workflow holds no duplicate mapping key', () => {
@@ -216,6 +221,7 @@ describe('env-delivery', () => {
     assert.ok(keys.includes('OMEGA_ADMIN_KEY'), 'the runtime keys ride the runner so the .env can be written');
     assert.ok(keys.includes('STRIPE_SECRET_KEY'));
     assert.ok(keys.includes('OMEGA_SERVICE_ACCOUNT_JSON'), 'the deploy credential the runner authenticates with');
+    assert.ok(!keys.includes('CLOUDFLARE_TOKEN'), 'the token clears the website\'s cache, so only the website\'s run holds it');
     assert.deepStrictEqual(bakeKeys('backend'), []);
 
     // The .env the workflow writes carries the RUNTIME half only

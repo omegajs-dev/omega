@@ -7,7 +7,7 @@
  */
 const { Resvg } = require('@resvg/resvg-js');
 const { emptyTokens, addTokens } = require('../../../ai/tokens.js');
-const { newsletterTheme } = require('./newsletter-theme.js');
+const { emailTheme } = require('./email-theme.js');
 
 const DEFAULT_PROVIDER = 'openai';
 
@@ -35,7 +35,7 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
   const model = newsletterConfig?.model?.svg || SVG_MODELS[provider] || ai.defaultModel(provider);
   const startTime = Date.now();
 
-  const theme = newsletterTheme({ brand, newsletterConfig });
+  const theme = emailTheme({ brand, newsletterConfig });
   const systemPrompt = buildSvgSystemPrompt(theme);
   const userPrompt = imagePrompt || 'An abstract geometric illustration representing the topic.';
 

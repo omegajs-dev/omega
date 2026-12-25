@@ -1,14 +1,19 @@
 /**
  * Service-runner contract tests — the ported omega-manager semantics pinned:
  * strict { state, output, status, error } handler returns, state/output
- * accumulation across handlers, the declared switch, setup skip, stop-on-error.
+ * accumulation across handlers, the declared switch, setup skip, stop-on-error,
+ * and what each step's list of changes makes of its result.
  */
 const assert = require('node:assert/strict');
-const { describe, test, writeTree } = require('@omega.js/devkit/test');
+const path = require('node:path');
+const { describe, test, writeTree, captureConsole } = require('@omega.js/devkit/test');
 const { onUnlessOff } = require('@omega.js/config/env-when');
 
+const { change } = require('../../../src/lib/change.js');
+const { RunSummary } = require('../../../src/lib/run-summary.js');
 const { createServiceRunner, splitReturn } = require('../../../src/lib/service-runner.js');
 const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
+const { assertRefusedAlone } = require('../../lib/changes.js');
 
 // A handler that hits the Google consent gate headlessly: the throw is
 // CODED, so the runner steps the operation aside instead of failing the walk.
@@ -23,6 +28,58 @@ module.exports = async () => {
 function stageService(handlers) {
   return writeTree(handlers, 'omega-manager-svc-');
 }
+
+// The real `change`, by its full path for a step staged in a temp folder
+const CHANGE = path.join(__dirname, '..', '..', '..', 'src', 'lib', 'change.js');
+
+const REFUSED = "throw new Error('Authentication error');";
+
+/**
+ * The source of a step that makes `changes`, one call of `change` each: its words, the
+ * body of its write, and the text its `known` answers. `last` is the step's own ending.
+ */
+const stepOf = (changes, last = '') => `const { change } = require(${JSON.stringify(CHANGE)});
+module.exports = async (context) => {
+${changes.map(({ what, write = '', known }) => `  await change(context, {
+    what: ${JSON.stringify(what)},
+    write: async () => { ${write} },
+    known: () => ${known ? JSON.stringify(known) : 'undefined'},
+  });`).join('\n')}
+  ${last}
+};`;
+
+const AFTER = 'module.exports = async () => ({ output: { ranAfter: true } });';
+
+/** The staged service over two steps, `changes` and `after`, on a run with `options`. */
+function runChanges(t, handlers, options = {}) {
+  captureConsole(t, ['log', 'warn', 'error']);
+  const phase = 'write/changes.js' in handlers ? 'write' : 'ensure';
+  const run = createServiceRunner({ serviceDir: stageService({ 'ensure/after.js': AFTER, ...handlers }), logOperations: false });
+
+  return run({ operations: [{ name: 'changes', [phase]: true }, { name: 'after', ensure: true }], serviceData: {}, options });
+}
+
+/**
+ * A service that makes a project before its first step, and steps aside when none was made.
+ * @param {import('node:test').TestContext} t - The case's context
+ * @param {Function} write - The call that makes the project
+ * @param {object} [options] - The run's options
+ */
+function runWithSetup(t, write, options = {}) {
+  captureConsole(t, ['log', 'warn', 'error']);
+  const run = createServiceRunner({
+    serviceDir: stageService({ 'ensure/after.js': AFTER }),
+    logOperations: false,
+    setup: async (context) => {
+      const made = await change(context, { what: 'create the project', write });
+      return made ? {} : { skip: true, reason: 'there is no project yet' };
+    },
+  });
+
+  return run({ operations: [{ name: 'after', ensure: true }], serviceData: {}, options });
+}
+
+const listed = (result) => result.changes.map(({ operation, status, what }) => [operation, status, what]);
 
 describe('runner', () => {
   // ─── splitReturn contract ────────────────────────────────────────────────────
@@ -131,6 +188,120 @@ describe('runner', () => {
 
     assert.strictEqual(result.status, 'warned');
     assert.deepStrictEqual(result.output, { findings: ['x'], ok: true });
+  });
+
+  // ─── A step's changes at an outside service ──────────────────────────────────
+  for (const phase of ['ensure', 'write']) {
+    test(`runner: a refused change fails its ${phase} step whatever the step returns; its other changes and the later steps still run, and the run may go on`, async (t) => {
+      const result = await runChanges(t, {
+        [`${phase}/changes.js`]: stepOf([{ what: 'set ssl', write: REFUSED }, { what: 'set http3' }], "return { status: 'success' };"),
+      });
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(result.failed.map(({ operation }) => operation), ['changes']);
+      assert.match(result.failed[0].reason, /Authentication error/);
+      assert.deepStrictEqual(listed(result), [['changes', 'failed', 'set ssl'], ['changes', 'made', 'set http3']]);
+      assert.strictEqual(result.output.ranAfter, true);
+      assert.strictEqual(result.goOn, true);
+    });
+  }
+
+  test('runner: a change that waits for someone is a warning with its reason, and no failure', async (t) => {
+    const result = await runChanges(t, {
+      'ensure/changes.js': stepOf([{ what: 'forward support', write: REFUSED, known: 'the inbox is not confirmed yet' }]),
+    });
+
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(result.warned.map(({ operation }) => operation), ['changes']);
+    assert.match(result.warned[0].reason, /the inbox is not confirmed yet/);
+    assert.ok(!result.goOn, 'there is nothing to go on past');
+  });
+
+  test('runner: a service with a refused change in one step and a wait in another carries both to the summary, whichever came first', async (t) => {
+    const refused = stepOf([{ what: 'set ssl', write: REFUSED }]);
+    const waits = stepOf([{ what: 'forward support', write: REFUSED, known: 'the inbox is not confirmed yet' }]);
+
+    for (const [first, second, failed, warned] of [[refused, waits, 'changes', 'after'], [waits, refused, 'after', 'changes']]) {
+      const result = await runChanges(t, { 'ensure/changes.js': first, 'ensure/after.js': second });
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(result.failed.map(({ operation }) => operation), [failed]);
+      assert.deepStrictEqual(result.warned.map(({ operation }) => operation), [warned]);
+      assert.strictEqual(result.goOn, true);
+    }
+  });
+
+  test('runner: a step that warns of something itself beside a refused change is a failure, and the summary names its own warning too, once', async (t) => {
+    const result = await runChanges(t, {
+      'ensure/changes.js': stepOf([{ what: 'create the list', write: REFUSED }], "return { status: 'warned', reason: 'there is no postal address yet' };"),
+    });
+
+    assertRefusedAlone(result, 'changes', /Authentication error/);
+
+    const summary = new RunSummary();
+    summary.add('brand-a', 'Brand A', 'campaigns', result);
+    const lines = captureConsole(t);
+    summary.printSummary();
+    const printed = lines.join('\n');
+    assert.ok(printed.includes('Authentication error'), printed);
+    assert.strictEqual(printed.split('there is no postal address yet').length - 1, 1, printed);
+  });
+
+  test('runner: a step that fails for any other reason stops the service there, a refused change before it or not', async (t) => {
+    const reads = "throw new Error('the zone could not be read');";
+
+    for (const changes of [[], [{ what: 'set ssl', write: REFUSED }]]) {
+      const result = await runChanges(t, { 'ensure/changes.js': stepOf(changes, reads) });
+
+      assert.strictEqual(result.status, 'error');
+      assert.match(JSON.stringify(result.failed), /the zone could not be read/);
+      assert.strictEqual(result.output?.ranAfter, undefined, 'the later step never ran');
+      assert.ok(!result.goOn, `${changes.length} refused before it`);
+    }
+  });
+
+  test('runner: each step has a list of its own, so one step\'s refusal is not the next one\'s', async (t) => {
+    const result = await runChanges(t, {
+      'ensure/changes.js': stepOf([{ what: 'set ssl', write: REFUSED }]),
+      'ensure/after.js': stepOf([{ what: 'add the site' }]),
+    });
+
+    assert.deepStrictEqual(result.failed.map(({ operation }) => operation), ['changes']);
+    assert.deepStrictEqual(listed(result), [['changes', 'failed', 'set ssl'], ['after', 'made', 'add the site']]);
+  });
+
+  test('runner: a dry run lists what each step would change, and ends well', async (t) => {
+    const result = await runChanges(t, { 'ensure/changes.js': stepOf([{ what: 'set ssl', write: REFUSED }]) }, { dryRun: true });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(listed(result), [['changes', 'planned', 'set ssl']]);
+  });
+
+  // ─── What a service makes before its first step ──────────────────────────────
+  test('runner: what a setup makes is on the list under `setup`, and the steps run', async (t) => {
+    const result = await runWithSetup(t, async () => ({ projectId: 'fixture-proj' }));
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(listed(result), [['setup', 'made', 'create the project']]);
+    assert.strictEqual(result.output.ranAfter, true);
+  });
+
+  test('runner: a setup that steps aside after a refused change fails the service, no step runs, and the run may go on', async (t) => {
+    const result = await runWithSetup(t, async () => { throw new Error('Authentication error'); });
+
+    assertRefusedAlone(result, 'setup', /Authentication error/);
+    assert.deepStrictEqual(listed(result), [['setup', 'failed', 'create the project']]);
+    assert.strictEqual(result.output?.ranAfter, undefined, 'no step ran');
+  });
+
+  test('runner: a setup that steps aside on a dry run skips the service with its reason, and what it would make is listed', async (t) => {
+    const result = await runWithSetup(t, async () => { throw new Error('a dry run writes nothing'); }, { dryRun: true });
+
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'there is no project yet');
+    assert.deepStrictEqual(listed(result), [['setup', 'planned', 'create the project']]);
+    assert.strictEqual(result.output?.ranAfter, undefined, 'no step ran');
   });
 
   // ─── Consent gates are pending, not failures ──────────────────────────

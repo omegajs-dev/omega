@@ -18,7 +18,6 @@ const { safeInstall } = require('./safe-install.js');
 const { writeJson } = require('./write-json.js');
 const { brandLockfileDrift, staleLockPaths } = require('./brand-version.js');
 const { isInside } = require('./typed-path.js');
-const { releaseAgeFlags } = require('./update.js');
 
 /** A lock path equal to base, or nested beneath it: a lock spells both from its root, not the cwd. */
 const under = (root, value, base) => isInside(path.resolve(root, base), path.resolve(root, value));
@@ -102,8 +101,7 @@ function pruneLockfile({ root, log }) {
 
 /**
  * Regenerate `root`'s package-lock.json from its manifests, lock-only: no
- * scripts, no node_modules writes. A version the lock names stays; any other
- * is picked under the age limit of `omega update`.
+ * scripts, no node_modules writes. A version the lock names stays.
  *
  * @param {object} options
  * @param {string} options.root - The install root whose lock is regenerated.
@@ -127,7 +125,7 @@ async function regenerateLockfile({ root, log, stop, env = process.env }) {
 
   try {
     await safeInstall(
-      `npm install --package-lock-only --ignore-scripts --no-audit --no-fund ${releaseAgeFlags()} --prefix "${prefix}"`,
+      `npm install --package-lock-only --ignore-scripts --no-audit --no-fund --prefix "${prefix}"`,
       { log: false, config: { cwd: prefix, stop }, env },
     );
   } catch (error) {

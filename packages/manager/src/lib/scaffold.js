@@ -1,8 +1,8 @@
 /**
  * Brand-monorepo scaffolding: the file plan the onboard wizard writes.
  * buildScaffoldPlan() turns the answers into config/omega.json5, the root
- * package.json (targets/* workspaces), .gitignore, the .env stubs, README.md
- * and a package.json per target; applyScaffoldPlan() writes it fill-missing,
+ * package.json (targets/* workspaces), .gitignore, .gitattributes, the .env stubs,
+ * README.md and a package.json per target; applyScaffoldPlan() writes it fill-missing,
  * so a rerun only fills gaps. A target's package.json carries its framework
  * (a dependency for the backend, a devDependency elsewhere), and each
  * framework's setup owns the interior. Every `@omega.js/*` spec is an exact
@@ -24,8 +24,9 @@ const { renderEnvTemplate } = require('./env-order.js');
 const { generatedEnvKeys } = require('@omega.js/config');
 // The one home of each root script value: the scaffold writes what the heal mints
 const { START_SCRIPT, MANAGE_SCRIPT, DEPLOY_SCRIPT } = require('./package-scripts.js');
-// The marked .gitignore the workspace service heals every manage
+// The marked .gitignore and .gitattributes the workspace service heals every manage
 const { renderBrandGitignore } = require('./gitignore.js');
+const { renderGitattributes } = require('@omega.js/devkit/gitattributes');
 const { TEMPLATE_URL, carriesTemplateMarker } = require('./template-marker.js');
 const { isOpen } = require('./config-flow.js');
 const { formatJson } = require('@omega.js/devkit/write-json');
@@ -361,6 +362,7 @@ function buildScaffoldPlan(answers) {
     { path: 'config/omega.json5', contents: renderOmegaConfig(answers) },
     { path: 'package.json', contents: renderRootPackageJson(answers) },
     { path: '.gitignore', contents: renderBrandGitignore() },
+    { path: '.gitattributes', contents: renderGitattributes() },
     { path: ENV_FILE, contents: renderEnvStub() },
     // The overlay is the last, strongest, file envLayerFiles names
     ...ENV_ENVIRONMENTS.map((environment) => ({ path: envLayerFiles(ENV_FILE, environment).at(-1), contents: renderEnvOverlayStub(environment) })),

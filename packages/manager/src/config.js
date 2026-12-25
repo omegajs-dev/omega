@@ -113,25 +113,9 @@ const MANAGER_DEFAULTS = {
   // an entry here would opt them all in. A brand or its company authors the
   // provider entry, even empty, to opt in.
 
-  // Two roles, one providers block each, the vendor a KEY under `providers`.
-  // The campaigns and newsletter services resolve listId and publicationId and
-  // write them back here.
-  marketing: {
-    campaigns: {
-      providers: {
-        sendgrid: {
-          listId: null,
-        },
-      },
-    },
-    newsletter: {
-      providers: {
-        beehiiv: {
-          publicationId: null,
-        },
-      },
-    },
-  },
+  // Email marketing and the newsletter have no entry: a role nobody names a service for
+  // has its own (@omega.js/config's `emailRoleOn`), and the two services write listId and
+  // publicationId into the brand's file.
 
   // Payment providers + products. The public halves live here, the secrets in the
   // brand .env. A provider set to `false` is off: the setup ask's Disable writes

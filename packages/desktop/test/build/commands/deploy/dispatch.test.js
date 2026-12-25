@@ -19,9 +19,10 @@ const { CI_FLAGS } = require('../../../../dist/vendor/devkit/ci.js');
 /**
  * A desktop target inside a brand that names its repo, run as cwd.
  *
+ * @param {object} [entry] - More keys of the target's config entry.
  * @returns {string} The target's folder.
  */
-function stageBrand() {
+function stageBrand(entry = {}) {
   const brandRoot = mkTmp('desktop-dispatch-');
   const targetDir = path.join(brandRoot, 'targets', 'desktop');
 
@@ -29,7 +30,7 @@ function stageBrand() {
   fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
     brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
     repo: { provider: 'github', owner: 'Acme-Org' },
-    targets: { desktop: { type: 'desktop' } },
+    targets: { desktop: { type: 'desktop', ...entry } },
   }));
   fs.writeFileSync(path.join(brandRoot, 'package.json'), '{"name":"acme-brand","version":"0.0.0"}');
   fs.mkdirSync(targetDir, { recursive: true });
@@ -47,11 +48,11 @@ const ends = ({ dryRun }) => ({ dispatched: !dryRun, conclusion: dryRun ? null :
  * @param {import('node:test').TestContext} t - The case, which keeps what the verb prints.
  * @param {object} [run] - `dispatch`: what `dispatchAndFollow` does; `options`: extra verb options;
  *   `envToken`: what `GH_TOKEN` holds (null: never exported); `resolved`: what devkit's
- *   `resolveToken()` chain answers (null: no token anywhere, `gh` included).
+ *   `resolveToken()` chain answers (null: no token anywhere, `gh` included); `entry`: more keys of the target's config.
  * @returns {Promise<{ handed: object[], error: Error|null, lines: string[], targetDir: string }>} The run's record.
  */
-async function runRelease(t, { dispatch = ends, options = {}, envToken = 'tok', resolved = 'tok' } = {}) {
-  const targetDir = stageBrand();
+async function runRelease(t, { dispatch = ends, options = {}, envToken = 'tok', resolved = 'tok', entry = {} } = {}) {
+  const targetDir = stageBrand(entry);
   const handed = [];
   const patched = [
     [devkitDeploy, 'resolveToken', () => resolved],
@@ -161,4 +162,14 @@ describe('deploy dispatch: the run is followed, and its conclusion is the verb\'
 
     assert.strictEqual(error, red);
   }));
+
+  // A machine with no token is told what is wrong with the config first, never to sign in for a run that cannot build
+  for (const [machine, token] of [['a GitHub token', 'tok'], ['no token anywhere', null]]) {
+    test(`with ${machine}, a config the check refuses stops the release and nothing is dispatched`, async (t) => {
+      const { handed, error } = await runRelease(t, { entry: { notAKey: true }, envToken: token, resolved: token });
+
+      assert.match(String(error && error.message), /^config\/omega\.json5 is invalid:\n {2}1\. config\.notAKey is not a key the schema declares/);
+      assert.deepStrictEqual(handed, []);
+    });
+  }
 });

@@ -20,7 +20,7 @@ everything that depends on a backend.
 | `hosting` | The default hosting site gets `api.{domain}`: ONE api domain, shared by every web target the brand runs ([#588](https://github.com/omegajs-dev/omega/issues/588)); DNS is written through Cloudflare. The main domain is NOT added: the website hosts on GitHub Pages. |
 | `firestore` | The Firestore database (nam5 US multi-region) with Point-in-Time Recovery. |
 | `database` | The default Realtime Database instance (`{projectId}-default-rtdb`, us-central1). |
-| `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy, authorized domains — all diffed via Identity Toolkit — plus Google sign-in. |
+| `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy, authorized domains — all diffed via Identity Toolkit — plus Google sign-in. A project number that cannot be read stops the step. |
 | `storage` | The default storage bucket, created and linked. |
 | `functions` | A read-only readiness check on cloudfunctions/cloudbuild/run. |
 | `cloud-messaging` | The FCM API plus a VAPID key pair — the PUBLIC half to `cloud.messaging.vapidKey`, the private half to `VAPID_PRIVATE_KEY` in the brand `.env`. |
@@ -36,6 +36,8 @@ everything that depends on a backend.
 - `cloud.config.projectId` — the ONE home of the project id
   ([#23](https://github.com/omegajs-dev/omega/issues/23)). Missing → an interactive run
   offers the selection/creation flow and lands it in omega.json5; otherwise the service skips.
+  - A new project is made in two steps, the Google project and then Firebase on it. The id, and the organization picked for it, are saved only once Firebase is on the project.
+  - If Google refuses Firebase, the next run asks again, and for the same id it adds Firebase to the project Google already made.
 - `cloud.config.*` — the SDK keys (`apiKey`, `authDomain`, `databaseURL`, `projectId`,
   `storageBucket`, `messagingSenderId`, `appId`, `measurementId`), owned by `sdk-config`.
 - `cloud.billingAccount`, `cloud.organizationId`: both tri-state
@@ -84,7 +86,8 @@ everything that depends on a backend.
 - **Only a person's yes moves a project.** `--yes` never answers this question. With no terminal the move is listed among the steps that need a person, and a dry run says what it would ask.
 - **`false` in a brand whose company names an organization** prints one line that names the brand's file: delete the line there to follow the company. Google is not asked.
 - **Nothing set, or `false` with nothing at the company**: nothing is read and nothing is said. A `cloud.shared: true` project skips the step.
-- **A refusal of Google costs one warning, never the run.** A refused read asks nothing. A refused move gives Google's reason and what the account needs: Project IAM Admin on the project and Project Creator on the organization.
+- **A read Google refuses or does not answer costs one warning, and asks nothing.**
+- **A move Google refuses fails the step, and the run goes on.** The line gives Google's reason and what the account needs: Project IAM Admin on the project and Project Creator on the organization.
 - A move Google has not finished says so, and the next run reads where the project sits. A connection lost while Google moves it reads the same way, never as a refusal.
 
 ## The consent screen's audience — a manage-time STOPPER
@@ -107,8 +110,8 @@ attempting a write that cannot exist:
   warned`. A dry run plans the stopper and touches nothing.
 
 Creating the screen is org-only too: on a project that belongs to no organization the create answers
-400 "Project must belong to an organization", and the ensure names that cause with the console consent URL
-instead of the generic could-not-create line.
+400 "Project must belong to an organization". The screen then waits: the step ends as a warning that
+names that cause and the console consent URL.
 
 - The [`organization` step](#the-organization-a-project-sits-in) offers to move such a project.
 
@@ -131,10 +134,17 @@ named step, not a warning — the run's status never changes for it.
 - **The service-account key is shown ONCE.** Google never re-serves it, so its ONE home is the
   brand's gitignored `.omega/secrets/service-account.json`; the backend's stage step carries it
   into the staged `dist/` tree.
-- **Access self-heals before any operation runs.** A manage identity with no role on the
-  project gets granted one through a local `gcloud` account that can (owner first, then
-  editor + firebase.admin — projects outside an organization only accept new owners via a
-  console invitation), then the probe re-runs through a short IAM-propagation window.
+- **On the free plan some parts wait.** Google refuses them for want of billing: an API, the Firestore database and its recovery, the Realtime Database, sign-in, the storage bucket.
+  - Each one warns and names the Blaze plan (`cloud.billingAccount`), so a brand that chose Spark keeps a run that exits 0.
+  - The deploy roles of the compute service account wait too: Google makes that account with the APIs of the paid plan.
+- **Access self-heals before any operation runs.** A manage identity with no role on the project gets one through a local `gcloud` account that can give it, then the probe re-runs through a short IAM-propagation window.
+  - Owner is tried first, then editor + firebase.admin, since a project outside an organization takes a new owner only by a console invitation.
+  - It is one change, under `setup`: `✓ Done: give <account> a role on the project <id>`. A dry run only names it.
+  - When no account can give the role, the service fails with Google's refusal, and the run goes on.
+- **The deploy role needs the runtime accounts.** One Google has not made yet warns: rerun once it has. A read of them that fails ends the step.
+- **An organization can forbid service-account keys.** The key then waits: the step warns and names the page to download one by hand.
+- **A refused DNS record ends the wait for its API domain**, since the domain cannot verify without it.
+- **One failed look does not end a wait.** While the run waits for DNS or for the consent screen, the next look asks again.
 - **`supportEmail` must be an address the AUTHORIZING USER owns** (their own, or a Google Group
   they manage) — anything else is "Request contains an invalid argument". The default is the
   authenticated user's own email.

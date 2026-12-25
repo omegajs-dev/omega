@@ -13,7 +13,8 @@
 const chalk = require('chalk').default;
 const { input } = require('@omega.js/devkit/prompt');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
 const { confirmSetup, landValue } = require('../../../lib/config-flow.js');
 const { configHome } = require('../../../lib/config-write.js');
 const { BACKEND_SENDERS, senderFrom } = require('../../../lib/backend-marketing.js');
@@ -66,74 +67,76 @@ async function askBrandAddress(context) {
 }
 
 /**
- * Decide one row's action against the account's senders. A verified sender
- * at the row's address is kept whatever its nickname; the nickname is the
- * managed handle (unique per SendGrid account), so a sender holding it at
- * another address is stale (contact.email changed) and would 400 the create.
+ * Compare one row with the account's senders. A verified sender at the
+ * row's address is kept whatever its nickname; the nickname is the managed
+ * handle (unique per SendGrid account), so a sender holding it at another
+ * address is stale (contact.email changed) and would 400 the create.
  *
  * @param {Object} row - `{ key, email, name, nickname }`.
  * @param {Object[]} senders - The account's verified senders.
- * @returns {Object} The row plus its `match`, `stale` and `action`.
+ * @returns {Object} The row plus its `kept` sender, or the `match` and `stale` ones in its way.
  */
 function planRow(row, senders) {
   const match = senders.find((s) => s.from_email === row.email);
-  const stale = senders.find((s) => s.nickname === row.nickname && s.from_email !== row.email);
-
   if (match && match.verified !== false) {
-    return { ...row, match, action: 'keep' };
+    return { ...row, kept: match };
   }
 
-  const action = match ? 'recreate-unverified-sender' : stale ? 'replace-stale-nickname-sender' : 'create-sender';
-  return { ...row, match, stale, action };
+  return { ...row, match, stale: senders.find((s) => s.nickname === row.nickname && s.from_email !== row.email) };
 }
 
 /**
- * Make one row's sender: an unverified leftover at its address is deleted and
- * made again, a stale unverified one under its nickname is deleted, and a
- * stale verified one warns for this row only.
+ * Make one row's sender. An unverified one at its address or under its nickname
+ * goes first, in the same change; a verified one under its nickname is a person's
+ * to free, so the row warns and nothing is written.
  *
- * @param {Object} api - The SendGrid client.
- * @param {Object} plan - A planRow result whose action is not `keep`.
+ * @param {Object} context - Handler context.
+ * @param {Object} plan - A planRow result with nothing kept.
  * @param {Object} brand - `{ brandName, contactEmail, address }`.
- * @returns {Promise<{ identity: Object, reason?: string }>} The row's output and its warn reason.
+ * @returns {Promise<{ identity?: Object, reason?: string }>} The row's output and its warn reason.
  */
-async function ensureRow(api, plan, { brandName, contactEmail, address }) {
-  if (plan.match) {
-    await api.deleteVerifiedSender(plan.match.id);
-    console.log(`      ${chalk.yellow('↻')} Deleted unverified sender ${chalk.cyan(plan.email)} for recreation`);
+async function ensureRow(context, plan, { brandName, contactEmail, address }) {
+  const { sendgridApi: api } = context;
+
+  if (plan.stale && plan.stale.verified !== false) {
+    console.log(`      ${chalk.yellow('⚠')} Verified sender ${chalk.cyan(plan.stale.from_email)} already uses the nickname ${chalk.cyan(plan.nickname)}: delete it in SendGrid or align brand.contact.email, then rerun`);
+    return { identity: { fromEmail: plan.email, staleNickname: plan.stale.from_email }, reason: 'a verified sender already uses its nickname' };
   }
 
-  if (plan.stale) {
-    if (plan.stale.verified !== false) {
-      console.log(`      ${chalk.yellow('⚠')} Verified sender ${chalk.cyan(plan.stale.from_email)} already uses the nickname ${chalk.cyan(plan.nickname)}: delete it in SendGrid or align brand.contact.email, then rerun`);
-      return { identity: { fromEmail: plan.email, staleNickname: plan.stale.from_email }, reason: 'a verified sender already uses its nickname' };
-    }
-    await api.deleteVerifiedSender(plan.stale.id);
-    console.log(`      ${chalk.yellow('↻')} Deleted stale unverified sender ${chalk.cyan(plan.stale.from_email)}: the contact domain changed`);
-  }
-
-  const sender = await api.createVerifiedSender({
-    nickname: plan.nickname,
-    fromEmail: plan.email,
-    fromName: plan.name,
-    replyToEmail: contactEmail,
-    replyToName: brandName,
-    address: {
-      street: address.line1,
-      street2: address.line2 || '',
-      city: address.city,
-      state: address.region,
-      zip: address.postalCode,
-      country: address.country,
+  const inTheWay = [plan.match, plan.stale].filter(Boolean);
+  const made = await change(context, {
+    what: `create the sender ${plan.email}${inTheWay.length > 0
+      ? ` in place of the unverified ${inTheWay.map((s) => s.from_email).join(' and ')}`
+      : ''}`,
+    write: async () => {
+      for (const sender of inTheWay) {
+        await api.deleteVerifiedSender(sender.id);
+      }
+      return api.createVerifiedSender({
+        nickname: plan.nickname,
+        fromEmail: plan.email,
+        fromName: plan.name,
+        replyToEmail: contactEmail,
+        replyToName: brandName,
+        address: {
+          street: address.line1,
+          street2: address.line2 || '',
+          city: address.city,
+          state: address.region,
+          zip: address.postalCode,
+          country: address.country,
+        },
+      });
     },
   });
+  if (!made) return {};
 
+  const sender = made.answer;
   if (sender.verified === false) {
-    console.log(`      ${chalk.yellow('⚠')} Created sender ${chalk.cyan(plan.email)} but it did not auto-verify: ensure domain authentication is valid, then rerun`);
+    console.log(`      ${chalk.yellow('⚠')} The sender ${chalk.cyan(plan.email)} did not auto-verify: ensure domain authentication is valid, then rerun`);
     return { identity: { id: sender.id, fromEmail: plan.email, verified: false }, reason: 'the created sender did not auto-verify' };
   }
 
-  console.log(`      ${chalk.green('✓')} Created verified sender ${chalk.cyan(plan.email)} ${chalk.dim(`(id: ${sender.id})`)}`);
   return { identity: { id: sender.id, fromEmail: plan.email, verified: true } };
 }
 
@@ -157,12 +160,12 @@ module.exports = async function ensureSenderIdentity(context) {
   }, senders));
 
   const senderIdentities = {};
-  for (const plan of plans.filter((p) => p.action === 'keep')) {
-    console.log(`      ${chalk.green('✓')} Verified sender ${chalk.cyan(plan.email)} ${chalk.dim(`(id: ${plan.match.id})`)}`);
-    senderIdentities[plan.key] = { id: plan.match.id, fromEmail: plan.email, verified: true };
+  for (const { key, email, kept } of plans.filter((plan) => plan.kept)) {
+    console.log(`      ${chalk.green('✓')} Verified sender ${chalk.cyan(email)} ${chalk.dim(`(id: ${kept.id})`)}`);
+    senderIdentities[key] = { id: kept.id, fromEmail: email, verified: true };
   }
 
-  const pending = plans.filter((p) => p.action !== 'keep');
+  const pending = plans.filter((plan) => !plan.kept);
   if (!pending.length) {
     return { output: { senderIdentities } };
   }
@@ -186,18 +189,12 @@ module.exports = async function ensureSenderIdentity(context) {
     return { status: 'warned', reason: 'no sender yet: brand.address is required by CAN-SPAM', output: { senderIdentities } };
   }
 
-  if (options.dryRun) {
-    pending.forEach((plan) => {
-      dryRunPlan(`${plan.action} (${plan.email})`);
-      senderIdentities[plan.key] = { planned: plan.action, fromEmail: plan.email };
-    });
-    return { output: { senderIdentities } };
-  }
-
   const reasons = [];
   for (const plan of pending) {
-    const { identity, reason } = await ensureRow(api, plan, { brandName, contactEmail, address });
-    senderIdentities[plan.key] = identity;
+    const { identity, reason } = await ensureRow(context, plan, { brandName, contactEmail, address });
+    if (identity) {
+      senderIdentities[plan.key] = identity;
+    }
     if (reason) {
       reasons.push(`${plan.key}: ${reason}`);
     }

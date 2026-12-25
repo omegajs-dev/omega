@@ -2,7 +2,8 @@
  * The dispatch lane's hand-off: the verb gives devkit's ONE `dispatchAndFollow`
  * the address, the folder and the snapshot of this deploy, and its failure is the
  * verb's exit code. What that function does with them is pinned in devkit's
- * `test/commands/deploy/dispatch.test.js`.
+ * `test/commands/deploy/dispatch.test.js`. A config the check refuses stops every
+ * lane ahead of all of it.
  *
  * Offline by construction: that function, the scaffold and the precheck are stubs.
  */
@@ -21,19 +22,33 @@ const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const ensureTargetLib = require('../../../dist/commands/lib/ensure-target.js');
 const deployPrecheckLib = require('../../../dist/commands/lib/deploy-precheck.js');
 
-/** A web target inside a brand that names its repo. */
-function stageBrand() {
+// What the config check says of a target entry whose one fault is a key nobody declares.
+const BAD = { notAKey: true };
+const REFUSED = /^config\/omega\.json5 is invalid:\n {2}1\. config\.notAKey is not a key the schema declares/;
+
+/**
+ * A web target inside a brand that names its repo. A build started here fails: its
+ * `omega` is a stand-in, so a lane that builds never reaches a real one.
+ *
+ * @param {object} [web] - More keys of the target's entry.
+ * @param {object} [production] - More keys of it in the production overlay.
+ * @returns {string} The target's folder.
+ */
+function stageBrand(web = {}, production) {
   const brandRoot = mkTmp('web-dispatch-');
   const targetDir = path.join(brandRoot, 'targets', 'web');
+  const build = path.join(targetDir, 'node_modules', '.bin', 'omega');
 
   fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
   fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
     brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
     repo: { provider: 'github', owner: 'Acme-Org' },
-    targets: { web: { type: 'web' } },
+    targets: { web: { type: 'web', ...web } },
   }));
+  if (production) fs.writeFileSync(path.join(brandRoot, 'config', 'omega.production.json5'), JSON.stringify({ targets: { web: production } }));
   fs.writeFileSync(path.join(brandRoot, 'package.json'), '{"name":"acme-brand","version":"0.0.0"}');
-  fs.mkdirSync(targetDir, { recursive: true });
+  fs.mkdirSync(path.dirname(build), { recursive: true });
+  fs.writeFileSync(build, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(path.join(targetDir, 'package.json'), '{"name":"acme-website","version":"0.0.0","private":true}');
 
   return targetDir;
@@ -46,18 +61,21 @@ function stageBrand() {
  *
  * @param {Function} dispatch - What `dispatchAndFollow` does for this run.
  * @param {object} [options] - Extra verb options for this run (the fan-out's `--snapshot`).
- * @returns {Promise<{ handed: object[], error: Error|null, targetDir: string }>} The run's record.
+ * @param {string} [targetDir] - The staged target (default: a brand with nothing wrong in it).
+ * @returns {Promise<{ handed: object[], ran: string[], error: Error|null, targetDir: string }>} The run's record:
+ *   what the function was handed, and each stubbed step that ran, in order.
  */
-async function runDeploy(dispatch, options = {}) {
-  const targetDir = stageBrand();
+async function runDeploy(dispatch, options = {}, targetDir = stageBrand()) {
   const handed = [];
+  const ran = [];
   const patched = [
     [devkitDispatch, 'dispatchAndFollow', async (args) => {
+      ran.push('dispatch');
       handed.push(args);
       return dispatch(args);
     }],
-    [ensureTargetLib, 'ensureTarget', () => {}],
-    [deployPrecheckLib, 'deployPrecheck', async () => {}],
+    [ensureTargetLib, 'ensureTarget', () => { ran.push('scaffold'); }],
+    [deployPrecheckLib, 'deployPrecheck', async () => { ran.push('secrets'); }],
   ];
 
   assertStubsLoaded(DEPLOY, patched.map(([module]) => module));
@@ -85,18 +103,21 @@ async function runDeploy(dispatch, options = {}) {
     delete require.cache[DEPLOY];
   }
 
-  return { handed, error, targetDir };
+  return { handed, ran, error, targetDir };
 }
+
+/** A hand-off that ends well. */
+const ends = async () => ({ dispatched: true, conclusion: 'success' });
 
 describe('deploy-dispatch', () => {
   // The repo is the one the brand's config names, never the website repo this
   // target publishes to, and the workflow is the per-target name the scaffold
   // composed at the brand root. `--snapshot` is the brand root's word to the verb.
   test('deploy: the hand-off carries the brand\'s repo, the composed workflow, the target\'s folder and type, and the snapshot', async () => {
-    const { handed, error, targetDir } = await runDeploy(async () => ({ dispatched: true, conclusion: 'success' }), { snapshot: 'abc1234567890' });
+    const { handed, ran, error, targetDir } = await runDeploy(ends, { snapshot: 'abc1234567890' });
 
     assert.strictEqual(error, null, error && error.message);
-    assert.strictEqual(handed.length, 1);
+    assert.deepStrictEqual(ran, ['scaffold', 'secrets', 'dispatch']);
     const [{ type, owner, repo, workflow, dir, snapshot }] = handed;
     assert.deepStrictEqual({ type, owner, repo, workflow, dir: fs.realpathSync(dir), snapshot }, {
       type: 'web', owner: 'Acme-Org', repo: 'acme-omega', workflow: 'web-build.yml', dir: fs.realpathSync(targetDir), snapshot: 'abc1234567890',
@@ -111,5 +132,22 @@ describe('deploy-dispatch', () => {
     const { error } = await runDeploy(async () => { throw red; });
 
     assert.strictEqual(error, red);
+  });
+
+  // The secrets reach the brand's repo in the precheck, so a config read after it is read too late
+  for (const [lane, options] of [['bare', {}], ['--dry-run', { dryRun: true }], ['--direct', { direct: true }], ['--local', { local: true }]]) {
+    test(`deploy (${lane}): a config the check refuses stops it first: nothing scaffolded, sent, built or dispatched`, async () => {
+      const { ran, error } = await runDeploy(ends, options, stageBrand(BAD));
+
+      assert.match(String(error && error.message), REFUSED);
+      assert.deepStrictEqual(ran, []);
+    });
+  }
+
+  test('deploy: a bad line in the production overlay alone stops it the same way', async () => {
+    const { ran, error } = await runDeploy(ends, {}, stageBrand({}, BAD));
+
+    assert.match(String(error && error.message), REFUSED);
+    assert.deepStrictEqual(ran, []);
   });
 });

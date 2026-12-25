@@ -35,6 +35,9 @@
 - **Email**: dispatches through each role via `mailer.sendCampaign()`: the `campaigns` role's provider (SendGrid, a Single Send) and the `newsletter` role's (Beehiiv, a post). `settings.providers` names the roles to send through (`['campaigns']`, `['newsletter']`, as the admin calendar's checkboxes send them); omitted, every role that is on sends. The provider behind each role is its row in `@omega.js/config`'s `EMAIL_PROVIDERS` ([email-system.md](email-system.md#email-providers-and-roles)). A word in `settings.providers` that is no role fails the campaign with a coded 400 naming the word (keyed by that word in the results), and nothing is sent on any role
 - **One publish point**: `sendCampaign()` is the one place a campaign is published, generator campaigns included (the newsletter generator builds the content and creates no post). Its newsletter leg makes one post whose title is the campaign's `subject` (else its `name`), whose tags are the settings' `contentTags`, and which is a draft whenever the run is a testing one (`ctx.isTesting()`), whatever `sendAt` says
 - **A testing run mails no real subscriber**, `--extended` included: a SendGrid campaign goes to omega's own test address alone ([Test mode](#test-mode))
+- **A newsletter campaign that names a group is email only.** Its Beehiiv post has no copy on the web, since a group means these people and no others, and anyone with the address can read a page. That holds for a group to reach and for one to leave out.
+  - The groups to reach go in `recipients.email.include_segment_ids`, those to leave out in `exclude_segment_ids`. With only groups to leave out, the post also names the free tier (`tier_ids: ['free']`), the one Beehiiv picks when nobody names one.
+  - A campaign that names no group sends no `recipients`, so it goes to the free tier, on the web and by email.
 - **Push**: dispatches to FCM via `notification.send()` (shared library). The icon falls back to `brand.images.brandmark` and is omitted when unset; the click target falls back to `brand.url` and throws when unset — a push never wears a framework identity.
   - The emulator counts each token in `captured` and reaches no device ([test-framework.md](test-framework.md#push-notifications-are-captured-too)); `omega serve` and production send it.
   - A captured push campaign reads `sent`: `Marketing.campaignSucceeded(results)` is the one rule every sender asks, and it takes a role that succeeded, a token sent or a token captured.
@@ -100,18 +103,16 @@ All scheduling helpers live in `constants.js` (SSOT): `nextWeekday()`, `nextNthW
 
 ### The built-in recurring campaigns
 
-- Every brand carries five recurring campaigns, four with its newsletter off. Their one definition is `recurringCampaigns()` in `src/omega/libraries/email/recurring-campaigns.js`.
+- Every brand carries four recurring campaigns, and a fifth with its newsletter on. Their one definition is `recurringCampaigns()` in `src/omega/libraries/email/recurring-campaigns.js`.
 - The frequent campaign cron ensures them at the start of every run through `ensureRecurringCampaigns()`, so a deployed backend creates them on its first run, with nothing to do by hand.
 - A missing campaign is created from its definition, first due at its next occurrence.
 - An existing campaign has only its `enforced` fields put back (its type, sender, providers, template, generator and segments), with `metadata.updated` stamped. Every other field is the brand's to change: content, subject, `sendAt`, recurrence timing.
 - A run with nothing to put back writes nothing, so running it twice equals running once.
 - `marketing.campaigns.enabled: false` turns the step off with the rest of the campaigns role: nothing is created or enforced.
-- The newsletter campaign follows the newsletter role in the config. The role is off with its switch off (`marketing.newsletter.enabled: false`) or its provider turned off (`marketing.newsletter.providers.beehiiv: false`). The rule is `emailRoleOn('newsletter')` ([config.md](../shared/config.md#one-provider-per-role)). While it is off:
+- The newsletter campaign follows the newsletter role in the config, by the rule `emailRoleOn('newsletter')` ([config.md](../shared/config.md#one-provider-per-role)). The role is on once the brand or its company writes `marketing.newsletter.enabled: true`, unless its provider is turned off (`marketing.newsletter.providers.beehiiv: false`). While it is off:
   - `_recurring-newsletter` is neither created nor enforced, and an existing one is kept as the brand left it.
-  - The cron skips each due occurrence as it skips a missed one: `sendAt` advances to the next future occurrence, the status stays `pending`, and no history doc is written. Nothing is asked of the AI, of GitHub or of Beehiiv.
-    - The log names the line: `Newsletter is off (marketing.newsletter.providers.beehiiv: false) on <id>, occurrence skipped, <next>`.
-  - A due one-off newsletter campaign has no next occurrence, so it is finalized as `failed` with `The newsletter is off (<line>)`, and its generator never runs.
-- A brand with the newsletter on and no `BEEHIIV_API_KEY` still gets its issue: nothing is posted, and [the report](#asset-hosting-production-cron-flow) has it for an upload by hand.
+  - A due newsletter campaign ends as [any campaign whose roles are off](#a-campaign-whose-roles-are-off), before its generator runs: nothing is asked of the AI, of GitHub or of Beehiiv.
+- A brand with the newsletter on and no `BEEHIIV_API_KEY` still gets its issue: nothing is posted, and [the report](#asset-hosting-production-cron-flow) has it for an upload by hand. The report and the history doc both name the missing key.
 - The suites that seed a newsletter campaign take its settings from the same definitions, never a copy.
 
 | ID | Type | Description |
@@ -121,6 +122,18 @@ All scheduling helpers live in `constants.js` (SSOT): `nextWeekday()`, `nextNthW
 | `_recurring-sale-churned-paid` | email (campaigns) | Sale targeting churned paid users, 2nd Wednesday, 17:30 UTC |
 | `_recurring-sale-cancelled` | email (campaigns) | Sale targeting cancelled users, 2nd Wednesday, 17:30 UTC |
 | `_recurring-newsletter` | email (newsletter) | AI-generated newsletter (`generator: 'newsletter'`), every Wednesday, 17:30 UTC |
+
+### A campaign whose roles are off
+
+- A role is off by a line of the config, or by a missing key. A campaign that names no role goes through both.
+- **When every role a campaign goes through is off, nothing is sent**, no service is asked for anything and no audience is built:
+  - A one-off is finalized as `failed`, with the reason in its `error`, which the admin calendar shows.
+  - A recurring one skips the occurrence. It did not fail: `sendAt` advances to the next future occurrence, the status stays `pending`, and no history doc is written. The log reads `Campaign <id>: <reason>, occurrence skipped, next occurrence: <time>`.
+  - One sent at once from the admin route is `failed`, and the result of each role it names holds that role's reason.
+- With one of its roles on, a campaign goes out through that one, and its results hold that one alone.
+- **One helper words the reason**, `Marketing.rolesOff(config, roles, { env, keys })`, for a campaign, the newsletter and the monthly prune alike: `the campaigns role is off (marketing.campaigns.enabled: false)`. With both roles off it names both.
+  - The part in brackets is the config's own word on it ([`offLine`](../shared/config.md#the-env-schema-srcenv-schemajs--581)), such as `marketing.newsletter.enabled is not true`, else the missing key: `no SENDGRID_API_KEY`.
+- A newsletter campaign is judged by the config alone, since with no key it is still written.
 
 ## Generator Campaigns
 
@@ -243,13 +256,12 @@ Per-brand subusers provide full contact/segment/field isolation under one billin
 
 ## Contact Pruning
 
-- **A running backend prunes only for a brand that writes `marketing.prune.enabled: true`**, in its own config or its company's.
-  - The config schema's default is `true` ([#478](https://github.com/omegajs-dev/omega/issues/478)), and `omega manage` reads that one. A running backend puts its own default file on top, `packages/backend/templates/config/omega.json5`, which holds `false`.
-  - `marketing.newsletter.enabled` is the same: `true` in the schema and in `omega manage`, `false` in the backend's file. So a running backend has its newsletter on only for a brand that writes `enabled: true`.
-  - A `null` is no off switch. At `marketing.prune`, or at either `enabled`, it clears the backend's `false` and turns the job on.
-  - While the prune is off, the run logs the skip and deletes nothing. While it is on, the per-provider safety floors below bound what it may delete.
+- **The prune is off until the brand or its company writes `marketing.prune.enabled: true`**, since it deletes contacts. The newsletter is off the same way (`marketing.newsletter.enabled`), since it pays for AI and mails readers ([the rule](../shared/config.md#feature-gating-polarity-527)).
+  - A `null` is off too, at the switch or above it. The brand's own line wins over its company's.
+  - Write both switches under the shared `marketing`: `omega manage` reads the shared lines, never one under `targets.backend`.
+  - While the prune is off, the run logs `Marketing prune: disabled (marketing.prune.enabled is not true)` and deletes nothing. While it is on, the per-provider safety floors below bound what it may delete.
 - **No testing run prunes**, `--extended` included: it logs `Marketing prune: skipped on a testing run (extended included)` and asks neither provider for anything.
-- A role that is off skips its prune stages, 1 and 2 for `campaigns` and 3 for `newsletter`. The log says why for each: `Marketing prune: the <role> role is off (<why>), skipping`. `<why>` is the config line that turned it off, or `no <key name>`.
+- A role that is off skips its prune stages, 1 and 2 for `campaigns` and 3 for `newsletter`. The log says why for each: `Marketing prune: the <role> role is off (<why>), skipping`, in [the shared words](#a-campaign-whose-roles-are-off).
 
 `cron/daily/marketing-prune.js` runs on the UTC 1st of each month. Pruning is strictly PER-PROVIDER: each provider's own engagement decides that provider's removals, so a reader who opens every newsletter but ignores offer mail is never deleted from the newsletter on a SendGrid-only signal ([#365](https://github.com/omegajs-dev/omega/issues/365)). Three stages:
 1. **Re-engagement**: send email to `engagement_inactive_5m` (excluding `engagement_inactive_6m`), its text in `data.content.message`, through the `campaigns` role alone (`providers: ['campaigns']`): that provider holds the engagement segments, which Beehiiv cannot create by API.
@@ -367,8 +379,8 @@ marketing.newsletter = {
 - A written color is used as it is, for links too, however pale. Write it as a hex color, since the button's words are picked from it.
 - An empty key counts as not written.
 - `field-report` has a paper, a text color and fonts of its own, and its button is an outline in the main color. `editorial` puts white words on its button.
-- `newsletterTheme({ brand, newsletterConfig })` in `lib/newsletter-theme.js` works all of this out. It is the one home of the colors and of omega's defaults, and both picture makers and the templates read it.
-- Receipts, account mail, campaign mail and the report mail have a look of their own, which `brand.color` does not change.
+- `emailTheme({ brand, newsletterConfig })` in `lib/email-theme.js` works all of this out. It is the one home of the colors of every email and of omega's defaults, and both picture makers and the templates read it.
+- Every other email takes `brand.color` by the same rule, and never a color written in `theme` ([email-system.md](email-system.md#the-colors-of-an-email)).
 
 ## Asset hosting (production cron flow)
 
@@ -432,7 +444,7 @@ Templates add their own fields on top (e.g. classic adds `intro` + `sections`; f
 
 - **The newsletter's report is mailed after every generated send.** Once `sendCampaign()` has answered, the cron calls the generator's `sendReport()` with the send's newsletter result, which mails an internal report via `sender: 'internal'` (resolves to `alerts@{brandDomain}`). It holds:
   - The post's status (published with its id, or the failure reason; the subject line adapts)
-  - A prominent "Preview Newsletter" button (GitHub Pages viewer)
+  - A prominent "Preview Newsletter" button (GitHub Pages viewer), in the brand's color
   - Subject, preheader, tags
   - Direct links to the rendered HTML, per-section markdown, and summary
   - Linked articles (published ones only, never an unpublished one)
@@ -454,7 +466,7 @@ Templates add their own fields on top (e.g. classic adds `intro` + `sections`; f
 | Module | Purpose |
 |---|---|
 | `lib/structure.js` | Generic AI dispatcher — merges template schema with BASE_SCHEMA, calls template.buildPrompt, normalizes |
-| `lib/newsletter-theme.js` | [The newsletter's colors](#the-newsletters-colors): `newsletterTheme()`, and omega's defaults |
+| `lib/email-theme.js` | The colors of every email, [the newsletter's](#the-newsletters-colors) among them: `emailTheme()`, and omega's defaults |
 | `lib/svg-illustrator.js` | Per-section SVG → PNG (rasterized via `@resvg/resvg-js`) |
 | `lib/mjml-template.js` | Template dispatcher → MJML → email-safe HTML, UTM-tagged |
 | `lib/templates/index.js` | Template registry (`clean`, `editorial`, `field-report`) |
@@ -468,7 +480,7 @@ Templates add their own fields on top (e.g. classic adds `intro` + `sections`; f
 
 ## Marketing Config
 
-The three `enabled` values below are the ones a running backend has when the brand writes none, from its own default file. `newsletter` and `prune` run there only with `enabled: true` ([Contact Pruning](#contact-pruning)).
+The three `enabled` values below are omega's defaults, which a brand has when neither it nor its company writes one. `newsletter` and `prune` run only with `enabled: true` ([Contact Pruning](#contact-pruning)).
 
 ```javascript
 marketing: {
@@ -498,6 +510,7 @@ marketing: {
 | Purpose | File |
 |---------|------|
 | Marketing library | `src/omega/libraries/email/marketing/index.js` |
+| The email roles: which are on, and why one is off | `src/omega/libraries/email/marketing/roles.js` |
 | Shared preparation (brand, sender, render) | `src/omega/libraries/email/prepare.js` |
 | Email template registry | `src/omega/libraries/email/generators/lib/templates/index.js` |
 | Composable base blocks (skeleton, logo, card, etc.) | `src/omega/libraries/email/generators/lib/templates/base.js` |
@@ -505,7 +518,7 @@ marketing: {
 | UTM tagging | `src/omega/libraries/email/utm.js` |
 | Newsletter generator | `src/omega/libraries/email/generators/newsletter.js` |
 | Newsletter copy (AI) | `src/omega/libraries/email/generators/lib/structure.js` |
-| Newsletter colors | `src/omega/libraries/email/generators/lib/newsletter-theme.js` |
+| The colors of every email | `src/omega/libraries/email/generators/lib/email-theme.js` |
 | Newsletter SVG (AI) | `src/omega/libraries/email/generators/lib/svg-illustrator.js` |
 | Newsletter MJML → HTML | `src/omega/libraries/email/generators/lib/mjml-template.js` |
 | Newsletter asset host (GitHub upload: PNGs + newsletter.html + newsletter.md + summary.md) | `src/omega/libraries/email/generators/lib/image-host.js` |

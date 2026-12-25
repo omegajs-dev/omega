@@ -23,6 +23,7 @@ const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { deployPrecheck } = require('./lib/deploy-precheck.js');
 const { resolvePathPrefix } = require('../path-prefix.js');
+const { linkFindings, EXCEPTIONS_FILE } = require('../link-resolver.js');
 
 const logger = new Logger('deploy');
 
@@ -196,18 +197,30 @@ function buildDirectPlan(config, options) {
 }
 
 /**
- * Build, then push dist to the WEBSITE repo's gh-pages (CNAME + .nojekyll
- * included), then point Pages at that branch and domain. Both lanes run this
+ * The link check of the smoke tests, over the site a deploy is about to
+ * publish. It only warns, and a stale exception is left to `omega test`.
+ * @param {object} options - `distDir`, the built site, and `targetRoot`, the target dir
+ */
+function warnDeadLinks(options) {
+  const { dead } = linkFindings(options);
+  if (dead.length === 0) return;
+
+  logger.warn([
+    'The site links to pages or files it does not have, and is published all the same:',
+    ...dead,
+    `A link that has to stay goes in ${EXCEPTIONS_FILE}.`,
+  ].join('\n'));
+}
+
+/**
+ * Build, check the links, then push dist to the WEBSITE repo's gh-pages (CNAME +
+ * .nojekyll included), then point Pages at that branch and domain. Both lanes run this
  * ONE path (the scaffolded workflow's deploy step calls the same verb), so the
  * first deploy of a fresh `<brand.id>-<name>` repo configures its own Pages
  * instead of waiting for the next manage walk.
- * @param {object} options - `dryRun`, and `env`, the environment of the whole deploy
+ * @param {object} options - `config`, the lane's production config, `dryRun`, and `env`, the environment of the whole deploy
  */
-async function deployDirect({ dryRun, env }) {
-  // Fatal BEFORE anything is planned, printed or pushed, a dry run included,
-  // whose whole job is to say what a real run would do.
-  const config = loadDeployConfig(process.cwd(), { env });
-
+async function deployDirect({ config, dryRun, env }) {
   const plan = buildDirectPlan(config, { env });
   const dist = path.join(process.cwd(), 'dist');
 
@@ -233,6 +246,7 @@ async function deployDirect({ dryRun, env }) {
     if (!fs.existsSync(path.join(dist, 'index.html')) && !fs.existsSync(path.join(dist, '404.html'))) {
       throw new Error(`Build produced no site in ${dist}: refusing to push an empty branch`);
     }
+    warnDeadLinks({ distDir: dist, targetRoot: process.cwd() });
 
     logger.log(`Pushing dist → ${plan.repo}#${plan.branch} (${plan.cname ? `CNAME ${plan.cname}` : 'project site, no CNAME'})...`);
     // A project site has no custom domain to claim, and an empty CNAME file
@@ -310,6 +324,11 @@ module.exports = async function (options) {
   // of scrollback. Tees STACK, so a brand fan-out's log gets the same lines.
   attachLogFile(path.join(process.cwd(), 'logs', 'deploy.log'), { env });
 
+  // The lane's ONE production config read, first on every lane, a dry run
+  // included: a config the check refuses stops here, before the scaffold writes
+  // or a secret is sent.
+  const config = loadDeployConfig(process.cwd(), { env });
+
   // The local scaffold every verb runs: idempotent, offline, and quiet on a
   // converged target. Runs before the manifest is read: it is
   // what writes that manifest on a virgin target.
@@ -324,7 +343,7 @@ module.exports = async function (options) {
   // file: packages are fine there (the monorepo model). The guard below
   // protects the CI-dispatch path, where CI rebuilds from pushed source.
   if (options.direct) {
-    return deployDirect({ dryRun, env });
+    return deployDirect({ config, dryRun, env });
   }
 
   if (options.local) {
@@ -344,7 +363,7 @@ module.exports = async function (options) {
   // the target's scaffold composed at the brand root.
   const { owner, repo, workflow } = dispatchTarget({
     projectRoot: process.cwd(),
-    config: loadDeployConfig(process.cwd(), { env }),
+    config,
     workflow: 'build.yml',
   });
   await dispatchAndFollow({

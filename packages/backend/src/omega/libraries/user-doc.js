@@ -73,6 +73,35 @@ function buildUserDoc({ ctx, user, tag }) {
 }
 
 /**
+ * Write a user doc's birth, what the doc already carries winning over the record: the
+ * activity of a sign-in, or the role and the plan `omega manage` gives an account it just made.
+ * In a transaction, so nothing that lands between the read and the write is lost.
+ *
+ * @param {object} admin - The firebase-admin app
+ * @param {string} uid - The uid whose doc is born
+ * @param {object} record - buildUserDoc()'s complete doc
+ * @returns {Promise<{ doc: object, wrote: boolean }>} The doc that now exists; a real one is left as it is
+ */
+async function writeUserDoc(admin, uid, record) {
+  const ref = admin.firestore().doc(`users/${uid}`);
+
+  return admin.firestore().runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const existing = snapshot.exists ? snapshot.data() : null;
+
+    if (isUserDoc(existing)) {
+      return { doc: existing, wrote: false };
+    }
+
+    const merged = mergeValue(record, existing || {});
+
+    transaction.set(ref, merged);
+
+    return { doc: merged, wrote: true };
+  });
+}
+
+/**
  * Recreate a missing user doc for a signed-in caller
  *
  * Idempotent: whichever of the heal and auth:on-create arrives second finds the doc
@@ -117,29 +146,11 @@ async function healUserDoc({ ctx, admin, uid }) {
 
   // Left false, flags.signupProcessed sends an established account back through the
   // signup flow (welcome emails, affiliate credit, marketing sync) on its next page
-  // load. The merge below lets existing values win, so this holds only while nothing
+  // load. The write lets existing values win, so this holds only while nothing
   // writes flags onto a doc-less account.
   record.flags = { ...record.flags, signupProcessed: true };
 
-  const ref = admin.firestore().doc(`users/${uid}`);
-
-  const result = await admin.firestore().runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(ref);
-    const existing = snapshot.exists ? snapshot.data() : null;
-
-    // Somebody won the race — a doc that is already real is left exactly as it is
-    if (isUserDoc(existing)) {
-      return { doc: existing, wrote: false };
-    }
-
-    // Deepest-first: the schema-complete record, then whatever residue the doc
-    // already carries (real values win over defaults)
-    const merged = mergeValue(record, existing || {});
-
-    transaction.set(ref, merged);
-
-    return { doc: merged, wrote: true };
-  });
+  const result = await writeUserDoc(admin, uid, record);
 
   if (result.wrote) {
     // Loud on purpose: a signed-in account with no doc is a database out of sync
@@ -207,4 +218,4 @@ function extractProviderName(user) {
   };
 }
 
-module.exports = { buildUserDoc, healUserDoc, isUserDoc, extractProviderName, HEAL_TAG, SIGNUP_WINDOW_MS };
+module.exports = { buildUserDoc, writeUserDoc, healUserDoc, isUserDoc, extractProviderName, HEAL_TAG, SIGNUP_WINDOW_MS };

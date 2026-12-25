@@ -9,6 +9,8 @@ Auth hooks let consumer projects inject custom logic into @omega.js/backend's au
 | `on-create` | `hooks/auth/on-create.js` | Runs after @omega.js/backend creates the user doc. **Non-blocking** — errors are caught and logged. |
 | `on-delete` | `hooks/auth/on-delete.js` | Runs after @omega.js/backend deletes the user doc. **Non-blocking** — errors are caught and logged. |
 
+- **`on-create` keeps what the user doc holds already**, such as the role and the plan `omega manage` gave a new account, or the activity of a first sign-in, and adds the rest. A doc that is whole stays as it is.
+
 Hook signature (the same object @omega.js/backend's own handler received):
 
 - A hook is an ES module whose default export is the async function, loaded through the one handler loader.

@@ -1,7 +1,7 @@
 /**
- * Marketing contact pruning cron job: runs daily, acts on the UTC 1st of each month,
- * and is on unless marketing.prune.enabled is false or the run is a testing one. Strictly per role: each
- * provider's own engagement decides its own removals, paying customers are kept,
+ * Marketing contact pruning cron job: runs daily, acts on the UTC 1st of each month, and
+ * is off until marketing.prune.enabled is true, and on a testing run. Strictly per role:
+ * each provider's own engagement decides its own removals, paying customers are kept,
  * and removal is a DELETE, never an unsubscribe.
  *
  *   Stage 1: a re-engagement email to engagement_inactive_5m (excluding _6m),
@@ -20,7 +20,7 @@ export default async ({ ctx, omega }) => {
 
   const pruneOn = marketingOn('prune');
   if (!pruneOn(omega.config)) {
-    ctx.log(`Marketing prune: disabled (${pruneOn.path} resolved false, the schema default is true)`);
+    ctx.log(`Marketing prune: disabled (${pruneOn.path} is not true)`);
     return;
   }
 

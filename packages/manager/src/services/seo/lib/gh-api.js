@@ -6,7 +6,10 @@
  * falling back to the default `gh` auth.
  * Tests fake this surface method for method via context.seoApi.
  */
-const { gh, ghJson, isNotFound } = require('@omega.js/devkit/github-repo');
+const { gh, ghJson, httpStatus, isNotFound } = require('@omega.js/devkit/github-repo');
+
+// What GitHub answers for the files of a repo that has none: no such branch yet, an empty repo
+const NO_FILES = [404, 409];
 
 /**
  * The GitHub surface the seo service's step calls.
@@ -45,13 +48,22 @@ function createSeoApi({ env = process.env } = {}) {
       gh(['repo', 'create', slug, '--public', '--add-readme', ...(description ? ['--description', description] : [])], optionsFor(token));
     },
 
-    /** Flat file tree of the main branch ([{ path, type }]); [] when unreadable (e.g. empty repo). */
-    getTree(slug, token) {
+    /**
+     * Flat file tree ([{ path, type }]) of `branch`, the repo's default one, which a write lands
+     * on. [] is a repo with no files yet (GitHub's 404 and 409): any other failure throws, since
+     * a real repo taken for an empty one would be written over.
+     */
+    getTree(slug, token, branch) {
+      let answer;
       try {
-        return read(`repos/${slug}/git/trees/main?recursive=1`, token)?.tree || [];
-      } catch {
-        return [];
+        answer = read(`repos/${slug}/git/trees/${encodeURIComponent(branch)}?recursive=1`, token);
+      } catch (error) {
+        if (NO_FILES.includes(httpStatus(error))) return [];
+        throw error;
       }
+
+      if (!Array.isArray(answer?.tree)) throw new Error(`GitHub gave no file list for ${slug}`);
+      return answer.tree;
     },
 
     /** Contents-API file record ({ content: base64, sha }), or null when absent. */
@@ -84,13 +96,14 @@ function createSeoApi({ env = process.env } = {}) {
       return write(`repos/${slug}/topics`, 'PUT', { names }, token);
     },
 
-    /** Whether the authenticated (token) user has starred the repo. */
+    /** Whether the authenticated (token) user has starred the repo: GitHub's 404 alone is a no. */
     isStarred(slug, token) {
       try {
         gh(['api', `user/starred/${slug}`, '-X', 'GET'], optionsFor(token));
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        if (isNotFound(error)) return false;
+        throw error;
       }
     },
 

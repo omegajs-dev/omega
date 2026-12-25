@@ -9,9 +9,11 @@
  */
 const chalk = require('chalk').default;
 const { input, pressEnterToOpen } = require('@omega.js/devkit/prompt');
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { writeEnvValue } = require('../../../lib/env-secret.js');
-const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../../../lib/run-gates.js');
+const { canPrompt, needsInteractiveSkip } = require('../../../lib/run-gates.js');
+const { needsBlaze } = require('../lib/refusals.js');
 
 const VAPID_PUBLIC_PATH = 'cloud.messaging.vapidKey';
 const VAPID_PRIVATE_ENV = 'VAPID_PRIVATE_KEY';
@@ -25,17 +27,12 @@ module.exports = async function ensureCloudMessaging(context) {
 
   if (fcmEnabled) {
     console.log(`      ${chalk.green('✓')} FCM API enabled`);
-  } else if (options.dryRun) {
-    dryRunPlan('enable the FCM API');
   } else {
-    console.log('      Enabling FCM API...');
-    try {
-      await api.enableService(projectId, 'fcm.googleapis.com');
-      console.log(`      ${chalk.green('✓')} FCM API enabled`);
-    } catch (error) {
-      console.log(`      ${chalk.yellow('⚠')} Failed to enable FCM API${chalk.dim(`: ${error.message}`)}`);
-      return { status: 'warned', reason: 'failed to enable the FCM API', output: { cloudMessaging: { error: error.message } } };
-    }
+    await change(context, {
+      what: 'enable the FCM API',
+      write: () => api.enableService(projectId, 'fcm.googleapis.com'),
+      known: needsBlaze,
+    });
   }
 
   // === VAPID key pair (config + .env — no API to create or read them) ===

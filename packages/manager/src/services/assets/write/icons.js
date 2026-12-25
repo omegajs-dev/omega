@@ -11,6 +11,7 @@ const jetpack = require('fs-jetpack');
 const sharp = require('sharp');
 const png2icons = require('png2icons');
 const { appIconFiles } = require('../lib/derived.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { isStale } = require('../../../lib/stale.js');
 
 module.exports = async function writeIcons(context) {
@@ -51,8 +52,7 @@ module.exports = async function writeIcons(context) {
   }
 
   if (dryRun && planned.length > 0) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would generate ${planned.map((name) => chalk.cyan(name)).join(' + ')}`);
-    return { output: { icons: { planned: planned.length } } };
+    return dryRunPlan(`generate ${planned.join(' + ')}`, { output: { icons: { planned: planned.length } } });
   }
 
   if (generated === 0) {

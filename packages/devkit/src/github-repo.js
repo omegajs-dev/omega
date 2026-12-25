@@ -161,7 +161,7 @@ function getRepo(owner, name, options = {}) {
  *   a commit); a repo whose history is pushed from a machine must not, or that push has to fight it.
  * @param {object} [options] - `execFn` and `env`, see gh().
  * @param {boolean} [options.dryRun] - Build the plan and touch nothing.
- * @returns {{ created: boolean, changed: boolean, planned: string[] }}
+ * @returns {{ created: boolean, changed: boolean, missing?: true, planned: string[] }} `missing` on a dry run whose repo GitHub does not have.
  */
 function ensureRepo(repo, options = {}) {
   const { owner, name } = repo;
@@ -171,7 +171,7 @@ function ensureRepo(repo, options = {}) {
 
   if (!existing) {
     const planned = [`create ${slug} (${isPrivate ? 'private' : 'public'}${repo.reason ? `: ${repo.reason}` : ''})`];
-    if (options.dryRun) return { created: false, changed: false, planned };
+    if (options.dryRun) return { created: false, changed: false, missing: true, planned };
 
     const args = ['repo', 'create', slug, isPrivate ? '--private' : '--public'];
     if (repo.description) args.push('--description', repo.description);

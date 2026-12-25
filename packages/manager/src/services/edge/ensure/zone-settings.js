@@ -1,27 +1,28 @@
 /**
  * Ensure zone settings match `edge.providers.cloudflare.settings`.
  *
- * 1. Reads all settings in one bulk call + any addon settings individually.
- * 2. Diffs against desired settings — skips read-only and absent ones.
- * 3. Patches each changed setting (one API call per setting — Cloudflare has no bulk PATCH).
- *
- * Failures on individual settings don't block the rest.
+ * A setting that is read-only or absent on the zone's plan is left alone, and each one that
+ * differs is one change, since Cloudflare has no bulk PATCH.
  */
 const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { DEFAULTS } = require('../../../config.js');
+const { change } = require('../../../lib/change.js');
+const { isNotFound } = require('../lib/cloudflare-api.js');
 const { cacheRead } = require('../lib/read-cache.js');
-const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { getZoneId, hasZone } = require('../lib/ruleset-helper.js');
 
-// Settings not returned by /zones/{id}/settings — each needs its own GET.
+// Settings /zones/{id}/settings leaves out: each needs its own GET
 const ADDON_SETTINGS = ['speed_brain', 'fonts'];
 
+// A setting's value on a line: an object stays out of it
+const shown = (value) => (typeof value === 'object' && value !== null ? '(object)' : String(value));
+
 module.exports = async function ensureZoneSettings(context) {
-  const { cloudflareApi: api, brandRoot, brandConfig, options = {} } = context;
+  if (!hasZone(context)) return;
+
+  const { cloudflareApi: api, brandRoot, brandConfig } = context;
   const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'zoneSettings');
-  if (gated) return gated;
 
   // === READ ===
   const bulkResponse = await api.makeRequest(`/zones/${zoneId}/settings`);
@@ -37,6 +38,7 @@ module.exports = async function ensureZoneSettings(context) {
       const response = await api.makeRequest(`/zones/${zoneId}/settings/${id}`);
       settings[id] = { value: response.result.value, editable: response.result.editable !== false };
     } catch (error) {
+      if (!isNotFound(error) && !/undefined zone setting/i.test(error.message)) throw error;
       console.log(`      ${chalk.yellow('⚠')} addon setting ${chalk.bold(id)} not available${chalk.dim(`: ${error.message}`)}`);
     }
   }
@@ -44,7 +46,7 @@ module.exports = async function ensureZoneSettings(context) {
   console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${Object.keys(settings).length} items)`)}`);
   cacheRead(brandRoot, 'zone-settings', { count: Object.keys(settings).length, settings });
 
-  // === DIFF ===
+  // === COMPARE ===
   const desired = brandConfig?.edge?.providers?.cloudflare?.settings;
   if (!desired || typeof desired !== 'object') {
     return;
@@ -64,10 +66,7 @@ module.exports = async function ensureZoneSettings(context) {
     if (isDeepStrictEqual(current.value, desiredValue)) continue;
 
     updates[key] = desiredValue;
-    const isObject = typeof desiredValue === 'object' && desiredValue !== null;
-    const currentDisplay = isObject ? '(object)' : String(current.value);
-    const desiredDisplay = isObject ? '(object)' : String(desiredValue);
-    console.log(`      ${chalk.dim('·')} ${key}: ${chalk.dim(currentDisplay)} => ${chalk.cyan(desiredDisplay)}`);
+    console.log(`      ${chalk.dim('·')} ${key}: ${chalk.dim(shown(current.value))} => ${chalk.cyan(shown(desiredValue))}`);
   }
 
   if (skipped.length > 0) {
@@ -79,28 +78,14 @@ module.exports = async function ensureZoneSettings(context) {
     return;
   }
 
-  if (options.dryRun) {
-    return dryRunPlan(`patch ${Object.keys(updates).length} setting(s)`, { status: 'success', output: { settings: { planned: Object.keys(updates) } } });
-  }
-
-  // === WRITE ===
-  const output = { updated: true, success: [], failed: [] };
-
+  // === CHANGE ===
   for (const [key, value] of Object.entries(updates)) {
-    try {
-      await api.makeRequest(`/zones/${zoneId}/settings/${key}`, {
+    await change(context, {
+      what: `set ${key} to ${shown(value)}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/settings/${key}`, {
         method: 'PATCH',
         body: JSON.stringify({ value }),
-      });
-      output.success.push(key);
-      const display = typeof value === 'object' ? '(object)' : String(value);
-      console.log(`      ${chalk.green('✓')} ${key} => ${chalk.cyan(display)}`);
-    } catch (error) {
-      output.failed.push({ key, error: error.message });
-      console.error(`      ${chalk.red('✗')} ${key}${chalk.dim(`: ${error.message}`)}`);
-    }
+      }),
+    });
   }
-
-  output.count = output.success.length;
-  return { output: { settings: output } };
 };

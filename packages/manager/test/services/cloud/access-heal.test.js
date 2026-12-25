@@ -1,14 +1,20 @@
 /**
  * Access self-heal: the identity seam inside `npm start`, self-healing and
- * idempotent, so nobody runs a command by hand. Probe → grant via a local
- * gcloud account → re-probe; every degraded lane (no gcloud, no able account,
- * unknown identity, genuine faults) falls back to the original diagnostic
- * error from google-auth's 403 decoration.
+ * idempotent, so nobody runs a command by hand. Probe, then grant via a local
+ * gcloud account as one change, then probe again. With nothing to try (no gcloud,
+ * no other account, unknown identity, genuine faults) the original diagnostic
+ * error from google-auth's 403 decoration stands, and no change is listed.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 
 const { ensureProjectAccess } = require('../../../src/services/cloud/lib/access-heal.js');
+const { ended, wordsOf, unsaid } = require('../../lib/changes.js');
+
+const PROJECT = 'fixture-proj';
+// The account omega signed in to Google with, and one that owns the project
+const MANAGE = 'manage@example.com';
+const OWNER = 'Owner@example.com';
 
 function deniedError() {
   const error = new Error('Google API Error: The caller does not have permission');
@@ -41,11 +47,12 @@ function fakeGcloud({ accounts = [], grantFails = [] } = {}) {
   };
   exec.calls = calls;
   exec.grants = () => calls.filter((args) => args[0] === 'projects');
+  exec.roles = () => exec.grants().map((args) => args.find((arg) => arg.startsWith('--role=')).replace('--role=', ''));
   return exec;
 }
 
 /** Fake api whose probe denies `denyCount` times, then succeeds. */
-function fakeApi({ denyCount = 0, email = 'itw.creative.works@gmail.com', probeError } = {}) {
+function fakeApi({ denyCount = 0, email = MANAGE, probeError } = {}) {
   let denies = denyCount;
   return {
     probes: 0,
@@ -62,119 +69,130 @@ function fakeApi({ denyCount = 0, email = 'itw.creative.works@gmail.com', probeE
   };
 }
 
-const quiet = () => {};
+/** One heal of the project, on a run with `options`: the list of changes it was handed, and what it printed. */
+async function heal(t, firebaseApi, exec, options = {}) {
+  const lines = captureConsole(t, ['log', 'warn', 'error']);
+  const context = { options, changes: [] };
+  await ensureProjectAccess(context, { firebaseApi, projectId: PROJECT, exec, log: () => {}, delayMs: 0 });
+  return { changes: context.changes, lines };
+}
+
+/** A heal with nothing it can try: it throws `message`, and lists no change. */
+async function assertUntried(t, firebaseApi, exec, message) {
+  captureConsole(t, ['log', 'warn', 'error']);
+  const context = { options: {}, changes: [] };
+  await assert.rejects(ensureProjectAccess(context, { firebaseApi, projectId: PROJECT, exec, log: () => {}, delayMs: 0 }), { message });
+  assert.deepStrictEqual(context.changes, []);
+  assert.deepStrictEqual(exec.grants(), []);
+}
 
 describe('access-heal', () => {
-  test('access-heal: accessible project probes once and heals nothing', async () => {
+  test('access-heal: accessible project probes once and heals nothing', async (t) => {
     const api = fakeApi();
     const exec = fakeGcloud();
 
-    const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
+    const result = await heal(t, api, exec);
 
-    assert.deepStrictEqual(result, { healed: false, probed: true });
+    assert.deepStrictEqual(result.changes, []);
     assert.strictEqual(api.probes, 1);
     assert.strictEqual(exec.calls.length, 0, 'gcloud never consulted');
   });
 
-  test('access-heal: denied → grant via the able local account → healed', async () => {
+  test('access-heal: denied → grant via the able local account is one made change, that names who gets the role and the project', async (t) => {
     const api = fakeApi({ denyCount: 1 });
-    const exec = fakeGcloud({ accounts: ['Ian.Wiedenman@gmail.com', 'itw.creative.works@gmail.com'] });
+    const exec = fakeGcloud({ accounts: [OWNER, MANAGE] });
 
-    const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
+    const result = await heal(t, api, exec);
 
-    assert.strictEqual(result.healed, true);
-    assert.strictEqual(result.grantor, 'Ian.Wiedenman@gmail.com');
-    assert.strictEqual(result.manageEmail, 'itw.creative.works@gmail.com');
-    assert.deepStrictEqual(result.roles, ['roles/owner'], 'owner lands first when the API allows it');
-    assert.strictEqual(exec.grants().length, 1, 'one grant call');
+    assert.deepStrictEqual(ended(result), ['made']);
+    const [what] = wordsOf(result, 'made');
+    assert.ok(what.includes(MANAGE) && what.includes(PROJECT), what);
+    assert.deepStrictEqual(exec.roles(), ['roles/owner'], 'owner lands first when the API allows it');
     const grant = exec.grants()[0];
-    assert.ok(grant.includes('add-iam-policy-binding') && grant.includes('omegajs'), 'grants on the project');
-    assert.ok(grant.includes('--member=user:itw.creative.works@gmail.com'), 'grants the MANAGE identity');
-    assert.ok(grant.includes('--account=Ian.Wiedenman@gmail.com'), 'acts as the OTHER local account');
+    assert.ok(grant.includes('add-iam-policy-binding') && grant.includes(PROJECT), 'grants on the project');
+    assert.ok(grant.includes(`--member=user:${MANAGE}`), 'grants the MANAGE identity');
+    assert.ok(grant.includes(`--account=${OWNER}`), 'acts as the OTHER local account');
   });
 
-  test('access-heal: owner rejected (no-org invitation rule) → editor + firebase.admin land', async () => {
-    const api = fakeApi({ denyCount: 1 });
-    const exec = fakeGcloud({
-      accounts: ['Ian.Wiedenman@gmail.com', 'itw.creative.works@gmail.com'],
-      grantFails: (args) => args.includes('--role=roles/owner'),
-    });
+  test('access-heal: a dry run gives no role, and plans the one change', async (t) => {
+    const exec = fakeGcloud({ accounts: [OWNER, MANAGE] });
 
-    const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
+    const result = await heal(t, fakeApi({ denyCount: 99 }), exec, { dryRun: true });
 
-    assert.strictEqual(result.healed, true);
-    assert.deepStrictEqual(result.roles, ['roles/editor', 'roles/firebase.admin']);
-    const roles = exec.grants().map((args) => (args.find((a) => a.startsWith('--role=')) || '').replace('--role=', ''));
-    assert.deepStrictEqual(roles, ['roles/owner', 'roles/editor', 'roles/firebase.admin'], 'owner attempted first, pair follows');
+    assert.deepStrictEqual(exec.grants(), []);
+    assert.deepStrictEqual(ended(result), ['planned']);
+    assert.deepStrictEqual(unsaid(result, result.lines), []);
   });
 
-  test('access-heal: the manage identity itself is never a grantor candidate', async () => {
-    const api = fakeApi({ denyCount: 1 });
-    const exec = fakeGcloud({ accounts: ['itw.creative.works@gmail.com'] });
+  test('access-heal: owner rejected (no-org invitation rule) → editor + firebase.admin land', async (t) => {
+    const exec = fakeGcloud({ accounts: [OWNER, MANAGE], grantFails: (args) => args.includes('--role=roles/owner') });
 
-    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
-    assert.strictEqual(exec.grants().length, 0, 'no self-grant attempt');
+    const result = await heal(t, fakeApi({ denyCount: 1 }), exec);
+
+    assert.deepStrictEqual(ended(result), ['made']);
+    assert.deepStrictEqual(exec.roles(), ['roles/owner', 'roles/editor', 'roles/firebase.admin'], 'owner attempted first, pair follows');
   });
 
-  test('access-heal: a failing grantor falls through to the next', async () => {
-    const api = fakeApi({ denyCount: 1 });
-    const exec = fakeGcloud({
-      accounts: ['first@x.com', 'second@x.com', 'itw.creative.works@gmail.com'],
-      grantFails: ['first@x.com'],
-    });
+  test('access-heal: the manage identity itself is never a grantor candidate', async (t) => {
+    await assertUntried(t, fakeApi({ denyCount: 1 }), fakeGcloud({ accounts: [MANAGE] }), /does not have permission/);
+  });
 
-    const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
+  test('access-heal: a failing grantor falls through to the next, and is no failure of its own', async (t) => {
+    const exec = fakeGcloud({ accounts: ['first@example.com', 'second@example.com', MANAGE], grantFails: ['first@example.com'] });
 
-    assert.strictEqual(result.healed, true);
-    assert.strictEqual(result.grantor, 'second@x.com');
-    assert.deepStrictEqual(result.roles, ['roles/owner']);
+    const result = await heal(t, fakeApi({ denyCount: 1 }), exec);
+
+    assert.deepStrictEqual(ended(result), ['made']);
     assert.strictEqual(exec.grants().length, 3, 'first tried owner + fallback, second landed owner');
+    assert.ok(exec.grants().at(-1).includes('--account=second@example.com'));
   });
 
-  test('access-heal: propagation lag — probe retries until the grant lands', async () => {
+  test('access-heal: propagation lag: the probe retries until the grant lands', async (t) => {
     const api = fakeApi({ denyCount: 3 }); // initial + 2 post-grant denials
-    const exec = fakeGcloud({ accounts: ['Ian.Wiedenman@gmail.com'] });
 
-    const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
+    const result = await heal(t, api, fakeGcloud({ accounts: [OWNER] }));
 
-    assert.strictEqual(result.healed, true);
+    assert.deepStrictEqual(ended(result), ['made']);
     assert.strictEqual(api.probes, 4, 'initial + retries through propagation');
   });
 
-  test('access-heal: no able account → the original diagnostic error stands', async () => {
-    const api = fakeApi({ denyCount: 99 });
-    const exec = fakeGcloud({ accounts: ['cant@x.com'], grantFails: ['cant@x.com'] });
+  test('access-heal: every account refused is one failed change, for Google\'s own refusal of the project', async (t) => {
+    const accounts = ['cant@example.com', 'neither@example.com'];
+    const exec = fakeGcloud({ accounts, grantFails: accounts });
 
-    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
+    const result = await heal(t, fakeApi({ denyCount: 99 }), exec);
+
+    assert.deepStrictEqual(ended(result), ['failed']);
+    assert.match(result.changes[0].reason, /The caller does not have permission/);
+    assert.deepStrictEqual(accounts.filter((account) => !exec.grants().some((args) => args.includes(`--account=${account}`))), [], 'each was tried');
   });
 
-  test('access-heal: no local gcloud → the original diagnostic error stands', async () => {
-    const api = fakeApi({ denyCount: 1 });
-    const exec = fakeGcloud({ accounts: new Error('gcloud: command not found') });
-
-    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
+  test('access-heal: no local gcloud → the original diagnostic error stands', async (t) => {
+    await assertUntried(t, fakeApi({ denyCount: 1 }), fakeGcloud({ accounts: new Error('gcloud: command not found') }), /does not have permission/);
   });
 
-  test('access-heal: unknowable manage identity → original error, gcloud untouched', async () => {
-    const api = fakeApi({ denyCount: 1, email: null });
-    const exec = fakeGcloud({ accounts: ['Ian.Wiedenman@gmail.com'] });
+  test('access-heal: unknowable manage identity → original error, gcloud untouched', async (t) => {
+    const exec = fakeGcloud({ accounts: [OWNER] });
 
-    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
+    await assertUntried(t, fakeApi({ denyCount: 1, email: null }), exec, /does not have permission/);
     assert.strictEqual(exec.calls.length, 0);
   });
 
-  test('access-heal: non-permission probe faults rethrow untouched — not the seam', async () => {
+  test('access-heal: a probe fault that is no refusal of permission rethrows untouched', async (t) => {
     const fault = new Error('Google API Error: backend timeout');
     fault.status = 500;
-    const api = fakeApi({ probeError: fault });
-    const exec = fakeGcloud({ accounts: ['Ian.Wiedenman@gmail.com'] });
+    const exec = fakeGcloud({ accounts: [OWNER] });
 
-    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /backend timeout/ });
+    await assertUntried(t, fakeApi({ probeError: fault }), exec, /backend timeout/);
     assert.strictEqual(exec.calls.length, 0);
   });
 
-  test('access-heal: fakes without the probe surface skip the heal', async () => {
-    const result = await ensureProjectAccess({ firebaseApi: {}, projectId: 'omegajs', exec: fakeGcloud(), log: quiet, delayMs: 0 });
-    assert.deepStrictEqual(result, { healed: false, probed: false });
+  test('access-heal: fakes without the probe surface skip the heal', async (t) => {
+    const exec = fakeGcloud();
+
+    const result = await heal(t, {}, exec);
+
+    assert.deepStrictEqual(result.changes, []);
+    assert.strictEqual(exec.calls.length, 0);
   });
 });

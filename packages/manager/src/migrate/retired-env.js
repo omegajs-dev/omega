@@ -66,6 +66,10 @@ const RETIRED_ENV_KEYS = {
     replacement: 'OMEGA_WEBHOOK_KEY',
     why: 'the backend is @omega.js/backend: its webhook key is OMEGA_WEBHOOK_KEY',
   },
+  HCAPTCHA_SECRET: {
+    replacement: null,
+    why: 'retired: a backend checks reCAPTCHA only, with RECAPTCHA_SECRET_KEY, and no code of omega reads an hCaptcha secret',
+  },
   WIN_RUNNER_LOGON_ACCOUNT: {
     replacement: null,
     why: RUNNER_LOGON_WHY,

@@ -239,7 +239,7 @@ describe('github-repo', () => {
 
   test('ensureRepo: a dry run is the PLAN, with nothing touched', () => {
     const create = ghStub({});
-    assert.deepStrictEqual(ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { dryRun: true, execFn: create.execFn }), { created: false, changed: false, planned: ['create acme/acme-web (public)'] });
+    assert.deepStrictEqual(ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { dryRun: true, execFn: create.execFn }), { created: false, changed: false, missing: true, planned: ['create acme/acme-web (public)'] });
     assert.strictEqual(create.calls.length, 1, 'the existence read only');
 
     const reconcile = ghStub({ 'api repos/acme/acme-web': REPO });

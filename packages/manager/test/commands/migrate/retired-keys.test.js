@@ -725,6 +725,7 @@ describe('migrate-retired', () => {
       'CHROME_EXTENSION_ID',
       'EDGE_PRODUCT_ID',
       'FIREFOX_EXTENSION_ID',
+      'HCAPTCHA_SECRET',
       'OMEGA_ANTHROPIC_API_KEY',
       'OMEGA_OPENAI_API_KEY',
       'OMEGA_TEST_FIREBASE_ADMIN_KEY',
@@ -785,6 +786,18 @@ describe('migrate-retired', () => {
     for (const name of ['WIN_RUNNER_LOGON_ACCOUNT', 'WIN_RUNNER_LOGON_PASSWORD']) {
       assert.strictEqual(RETIRED_ENV_KEYS[name].replacement, null, name);
     }
+  });
+
+  // A name omega does not know goes to every target, so a filled line left there travels further
+  test('migrate: an HCAPTCHA_SECRET line is named for deletion by hand, and the report exits 1', async (t) => {
+    const brand = stageBrand("{ brand: { id: 'fixture-brand', name: 'Fixture Brand' }, targets: { backend: { type: 'backend' } } }\n");
+    fs.writeFileSync(path.join(brand, '.env'), 'HCAPTCHA_SECRET="value-marker"\n');
+
+    const { text, code } = await runMigrate(t, brand);
+
+    assert.match(block(text, '.env'), /due\s+delete HCAPTCHA_SECRET by hand: retired outright, nothing replaces it \(.+\)/, text);
+    assert.doesNotMatch(text, /value-marker/, 'a value never reaches the report');
+    assert.strictEqual(code, 1);
   });
 
   test('the test-lane pair is retired outright, naming the mechanism', () => {

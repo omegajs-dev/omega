@@ -1,4 +1,5 @@
-// Build-layer tests for build.getConfig(): omega.json5 resolution + derived defaults.
+// Build-layer tests for build.getConfig(): omega.json5 resolution + derived defaults,
+// and the refusal of a config the check finds a fault in.
 // Stages a temp consumer dir with a config/omega.json5, sets process.cwd()
 // at it, and asserts the resolution + derivation rules.
 
@@ -145,4 +146,43 @@ describe('build.getConfig: omega.json5 resolution + derived defaults', () => {
     // `environment` rides on every resolved config as the build fact.
     assert.deepStrictEqual(cfg, { environment: 'development', brand: {}, app: {} });
   }));
+});
+
+// Every desktop command that reads the config stops here, on the text every target's deploy prints
+describe('build.getConfig: a config the check refuses throws', () => {
+  const brand = { id: 'somiibo', name: 'Somiibo' };
+  const stage = (brandBlock, entry) => stageConsumer(JSON.stringify({ brand: brandBlock, targets: { desktop: { type: 'desktop', ...entry } } }));
+
+  // Each fault: the brand block, the desktop entry's keys, and the line that names it. The
+  // snap is named after brand.id, so it is off where that id is the fault.
+  const FAULTS = {
+    'a key nobody declares': [brand, { notAKey: true }, /^ {2}1\. config\.notAKey is not a key the schema declares.*npx omega migrate/],
+    'no brand.id': [{ name: 'Somiibo' }, {}, /^ {2}1\. config\.brand\.id is required/],
+    'no brand.name': [{ id: 'somiibo' }, {}, /^ {2}1\. config\.brand\.name is required/],
+    'a brand.id that is no URL scheme': [{ ...brand, id: 'My App!' }, { platforms: { linux: { formats: { snap: false } } } }, /^ {2}1\. config\.brand\.id.*does not match.*deep-link scheme/],
+    'an unknown startup.mode': [brand, { startup: { mode: 'invisible' } }, /^ {2}1\. config\.startup\.mode "invisible" is not allowed/],
+    'an unknown Windows signing strategy': [brand, { platforms: { windows: { signing: { strategy: 'banana' } } } }, /^ {2}1\. config\.platforms\.windows\.signing\.strategy "banana" is not allowed/],
+  };
+
+  for (const [fault, [brandBlock, entry, line]] of Object.entries(FAULTS)) {
+    test(`on ${fault}, the one line of its list`, async () => {
+      await assert.rejects(loadConfigInDir(stage(brandBlock, entry)), (error) => {
+        const [heading, ...list] = error.message.split('\n');
+        assert.strictEqual(heading, 'config/omega.json5 is invalid:');
+        assert.strictEqual(list.length, 1, error.message);
+        assert.match(list[0], line);
+        return true;
+      });
+    });
+  }
+
+  test('on several faults at once, each on a numbered line, and on the next call too', async () => {
+    const dir = stage({}, { startup: { mode: 'invisible' } });
+
+    await inProject(dir, (build) => {
+      for (const call of ['first', 'second']) {
+        assert.throws(() => build.getConfig(), { message: /^config\/omega\.json5 is invalid:\n {2}1\. .*brand\.id.*\n {2}2\. .*brand\.name.*\n {2}3\. .*startup\.mode.*$/ }, `the ${call} call`);
+      }
+    }, 'build.js');
+  });
 });

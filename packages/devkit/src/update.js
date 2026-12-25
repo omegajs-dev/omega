@@ -1,8 +1,8 @@
 /**
  * `omega update` core: the ONE dependency-freshness implementation behind every
- * framework's update verb (docs/shared/updates.md). A release younger than --min-age
- * days is QUARANTINED: a brand-new publish may be a compromised one. A breaking release
- * needs the explicit --major opt-in.
+ * framework's update verb (docs/shared/updates.md). Omega sets no wait for a new
+ * release: one the person's own npm would refuse is QUARANTINED (readHold). A breaking
+ * release needs the explicit --major opt-in.
  *
  * `file:`/`link:`/git specs have no registry story: skipped with a note, never
  * updated. The registry read is the one npm is set to (npm-registry.js).
@@ -10,17 +10,16 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { execSync } = require('node:child_process');
-const { resolvePackageRealDir } = require('./local.js');
+const { findInstallRoot, resolvePackageRealDir } = require('./local.js');
 const { packageUrl } = require('./npm-registry.js');
 const { runProgram } = require('./start-program.js');
 
-const DEFAULT_MIN_AGE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// The packages the age quarantine never holds: an exact name or a `<scope>/*`.
-// The family is the brand's own lockstep framework, and workkit-core is the test
-// runner it depends on, made in the same house, so both move the day they ship.
-const QUARANTINE_EXEMPT = ['@omega.js/*', 'workkit-core'];
+// The first npm that holds a min-release-age, and the first that reads its list: an
+// older one answers what is written and heeds none of it
+const AGE_SINCE = '11.10.0';
+const LIST_SINCE = '11.17.0';
 
 // What makes npm write a spec back in the shape it had; with neither it writes `^<version>`
 const SAVE_TILDE = ' --save-prefix="~"';
@@ -194,27 +193,74 @@ function resolveWanted(spec, versions) {
 }
 
 /**
- * Whether a package is on the quarantine allowlist (QUARANTINE_EXEMPT).
- * @param {string} name - package name
+ * What an npm holds, from its answer to readHold's question: a `<name>=<value>` line for each
+ * setting. A written `before` wins over an age.
+ * @param {string} answer - npm's answer
+ * @param {object} [options]
+ * @param {number|Date} [options.now] - the moment an age counts back from (default: now)
+ * @returns {{ before: Date|null, exempt: string[] }} the date npm takes no release after, and
+ *   the names it takes all the same: an exact one or a `<scope>/*`
+ */
+function parseHold(answer, { now = Date.now() } = {}) {
+  // '' for a setting nobody wrote, which npm spells three ways
+  const read = (name) => {
+    const value = answer.match(new RegExp(`^${name}=(.*)$`, 'm'))?.[1].trim() ?? '';
+    return ['null', 'undefined'].includes(value) ? '' : value;
+  };
+  const isSince = (version) => compareVersions(read('npm-version'), version) >= 0;
+
+  // No date at all where none is written, or where npm answers `Invalid Date` for one that is none
+  const date = new Date(read('before'));
+  const list = isSince(LIST_SINCE) ? read('min-release-age-exclude') : '';
+  // An age of 0 is no wait, to npm as here
+  const age = isSince(AGE_SINCE) ? Number(read('min-release-age')) : 0;
+
+  let before = null;
+  if (!Number.isNaN(date.getTime())) before = date;
+  else if (age > 0) before = new Date(now - age * DAY_MS);
+
+  return { before, exempt: list.split(',').map((name) => name.trim()).filter(Boolean) };
+}
+
+/**
+ * Ask the npm that does the install which releases it takes, from the install root, whose
+ * `.npmrc` counts. Never with `--prefix`, which moves npm's global settings file as well.
+ * `--no-workspaces`: npm refuses the question in a workspace folder.
+ * @param {object} options
+ * @param {string} options.dir - target directory
+ * @param {boolean} options.hasNpu - the install runs through npu, which adds a wait of its own
+ * @param {object} [options.env] - the environment npm runs in and is found on (default: process.env)
+ * @returns {Promise<{ before: Date|null, exempt: string[] }>} as parseHold
+ * @throws {Error} npm's own message: the install after it would fail too
+ */
+async function readHold({ dir, hasNpu, env = process.env }) {
+  const question = `${hasNpu ? 'npu npm' : 'npm'} config get npm-version before min-release-age min-release-age-exclude --no-workspaces`;
+  return parseHold(await runProgram(question, { cwd: findInstallRoot(dir), stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, env }));
+}
+
+/**
+ * The one hold rule: a release published after npm's date is held, unless its package is on
+ * npm's list. One with no publish time is never held.
+ * @param {object} options
+ * @param {string} options.name - package name
+ * @param {string|Date|null} [options.publishedAt] - the release's publish time
+ * @param {{ before: Date|null, exempt: string[] }|null} [options.hold] - parseHold's answer; none holds nothing
  * @returns {boolean}
  */
-function isQuarantineExempt(name) {
-  return QUARANTINE_EXEMPT.some((entry) => (entry.endsWith('/*')
+function isHeld({ name, publishedAt, hold }) {
+  if (!hold?.before || !publishedAt || new Date(publishedAt) <= hold.before) return false;
+  return !hold.exempt.some((entry) => (entry.endsWith('/*')
     ? name.startsWith(entry.slice(0, -1))
     : name === entry));
 }
 
 /**
- * The one age rule: a release younger than minAge days is held, unless its
- * package is exempt. An unknown age (no publish time) is never held.
- * @param {object} options
- * @param {string} options.name - package name
- * @param {number|null} options.ageDays - the release's age in whole days
- * @param {number} options.minAge - quarantine threshold in days (0 disables)
- * @returns {boolean}
+ * The day of a date, as the report prints it.
+ * @param {Date} date
+ * @returns {string} e.g. '2026-01-31'
  */
-function isHeld({ name, ageDays, minAge }) {
-  return minAge > 0 && ageDays !== null && ageDays < minAge && !isQuarantineExempt(name);
+function dayOf(date) {
+  return date.toISOString().split('T')[0];
 }
 
 /**
@@ -233,10 +279,10 @@ function ageInDays(publishedAt) {
  * @param {object} row - a buildUpdateReport row
  * @param {object} [options]
  * @param {boolean} [options.major] - allow breaking jumps
- * @param {number} [options.minAge] - quarantine threshold in days (0 disables)
+ * @param {object|null} [options.hold] - as isHeld takes it
  * @returns {{ to: string|null, held: string|null }} the version to install, and the newer one held
  */
-function pickTarget(row, { major, minAge = DEFAULT_MIN_AGE_DAYS } = {}) {
+function pickTarget(row, { major, hold } = {}) {
   const inRange = row.versions.filter((version) => {
     // 0 for a version nothing can compare, so what is left parses
     if (compareVersions(version, row.current) <= 0) return false;
@@ -244,12 +290,12 @@ function pickTarget(row, { major, minAge = DEFAULT_MIN_AGE_DAYS } = {}) {
     return isStable(version) && !isBreaking(row.current, version, row.name);
   }).sort(compareVersions);
 
-  const young = (version) => isHeld({ name: row.name, ageDays: ageInDays(row.time?.[version]), minAge });
+  const waits = (version) => isHeld({ name: row.name, publishedAt: row.time?.[version], hold });
   const newest = inRange.at(-1) ?? null;
-  if (newest === null || newest === row.installed || !young(newest)) return { to: newest, held: null };
+  if (newest === null || newest === row.installed || !waits(newest)) return { to: newest, held: null };
 
   const onDisk = row.installed ?? row.current;
-  return { to: inRange.findLast((version) => compareVersions(version, onDisk) > 0 && !young(version)) ?? null, held: newest };
+  return { to: inRange.findLast((version) => compareVersions(version, onDisk) > 0 && !waits(version)) ?? null, held: newest };
 }
 
 /**
@@ -305,13 +351,12 @@ async function fetchPackument(name, options) {
  * @param {string} options.dir - target directory (package.json + node_modules climb)
  * @param {string[]} [options.only] - check just these package names
  * @param {string[]} [options.skip] - leave these package names out: no lookup and no row
- * @param {number} [options.minAge] - quarantine threshold in days (default 7; 0 disables)
+ * @param {object|null} [options.hold] - as isHeld takes it
  * @param {object} [options.env] - the environment npm's registry setting is read from (default: process.env)
  * @returns {Promise<{ project: string, rows: object[], locals: object[] }>}
  */
 async function buildUpdateReport(options) {
-  const { dir, env = process.env } = options;
-  const minAge = options.minAge ?? DEFAULT_MIN_AGE_DAYS;
+  const { dir, hold, env = process.env } = options;
 
   const manifestPath = path.join(dir, 'package.json');
   if (!fs.existsSync(manifestPath)) {
@@ -365,12 +410,11 @@ async function buildUpdateReport(options) {
       || resolveWanted('*', packument.versions);
     row.bump = classifyBump(current, row.latest, name);
 
-    // Quarantine display: how fresh is the latest release?
     const publishedAt = packument.time?.[row.latest];
     if (publishedAt) {
       row.publishedAt = new Date(publishedAt);
       row.ageDays = ageInDays(publishedAt);
-      row.quarantined = isHeld({ name, ageDays: row.ageDays, minAge }) && installed !== row.latest;
+      row.quarantined = isHeld({ name, publishedAt, hold }) && installed !== row.latest;
     }
   })));
 
@@ -386,16 +430,16 @@ async function buildUpdateReport(options) {
 }
 
 /**
- * Pick the updates a run installs (pickTarget), and what it holds: the release too young
- * to take, with the version installed `instead`, and the breaking one that waits for --major.
+ * Pick the updates a run installs (pickTarget), and what it holds: the release npm would
+ * refuse, with the version installed `instead`, and the breaking one that waits for --major.
  * @param {object[]} rows - buildUpdateReport rows
  * @param {object} [options]
  * @param {boolean} [options.major] - allow breaking jumps to latest
- * @param {number} [options.minAge] - quarantine threshold in days (0 disables)
+ * @param {object|null} [options.hold] - as isHeld takes it
  * @returns {{ updates: object[], quarantined: object[], majorsHeld: object[] }}
  */
 function selectUpdates(rows, options = {}) {
-  const { major, minAge } = options;
+  const { major, hold } = options;
 
   const updates = [];
   const quarantined = [];
@@ -405,7 +449,7 @@ function selectUpdates(rows, options = {}) {
     if (row.error || !row.current) continue;
 
     const { name, group, spec, current: from } = row;
-    const { to, held } = pickTarget(row, { major, minAge });
+    const { to, held } = pickTarget(row, { major, hold });
 
     if (to) updates.push({ name, group, spec, from, to, bump: classifyBump(from, to, name) });
     if (held) quarantined.push({ name, from, to: held, ageDays: ageInDays(row.time?.[held]), instead: to });
@@ -459,10 +503,12 @@ function saveFlag(name, spec) {
  * @param {object[]} updates - selectUpdates().updates
  * @param {object} options
  * @param {boolean} options.hasNpu
+ * @param {boolean} [options.forceFresh] - pass the person's own wait, npm's and npu's, for these installs
  * @returns {Array<{ command: string, group: string }>}
  */
 function buildInstallCommands(updates, options) {
   const bin = options.hasNpu ? 'npu install' : 'npm install';
+  const fresh = options.forceFresh ? ' --min-release-age=0' : '';
   const commands = [];
 
   for (const [group, flag] of [['prod', ''], ['dev', ' --save-dev']]) {
@@ -471,7 +517,7 @@ function buildInstallCommands(updates, options) {
         .filter((update) => update.group === group && saveFlag(update.name, update.spec) === save)
         .map((update) => `${update.name}@${update.to}`);
       if (specs.length > 0) {
-        commands.push({ command: `${bin} ${specs.join(' ')}${flag}${save}`, group });
+        commands.push({ command: `${bin} ${specs.join(' ')}${flag}${save}${fresh}`, group });
       }
     }
   }
@@ -480,44 +526,33 @@ function buildInstallCommands(updates, options) {
 }
 
 /**
- * npm's own flags for the age rule, for an install that writes a lock omega ships.
- * `--before` and not `--min-release-age`, which an older npm ignores in silence; npm before
- * 11.17 ignores the exclude list, and fails naming the package and the date.
- * @returns {string}
- */
-function releaseAgeFlags() {
-  const before = new Date(Date.now() - DEFAULT_MIN_AGE_DAYS * DAY_MS).toISOString();
-  return [`--before=${before}`, ...QUARANTINE_EXEMPT.map((entry) => `--min-release-age-exclude=${entry}`)].join(' ');
-}
-
-/**
  * Render the report as plain padded-table lines (framework wrappers print
  * them through their own logger; no color dependency in the shared core).
  * @param {{ project: string, rows: object[], locals: object[] }} report
  * @param {object} [options]
- * @param {number} [options.minAge]
+ * @param {object|null} [options.hold] - the one the report was built with
  * @param {boolean} [options.major] - the run allows breaking jumps
  * @returns {string[]}
  */
 function formatReport(report, options = {}) {
-  const { major, minAge = DEFAULT_MIN_AGE_DAYS } = options;
+  const { major, hold } = options;
   const lines = [];
 
   if (report.rows.length === 0) {
     lines.push('All registry dependencies are up to date.');
   } else {
     const header = ['Package', 'Group', 'Current', 'Installed', 'Wanted', 'Latest', 'Bump', 'Released', 'Status'];
-    // The run's own pick, so a dry run names what an install takes: a young release is held
-    // whether it is `latest` or the newest this run may take
+    // The run's own pick, so a dry run names what an install takes: a release npm refuses is
+    // held whether it is `latest` or the newest this run may take
     const statusOf = (row) => {
       if (row.error) return `lookup failed: ${row.error}`;
-      const { to, held } = pickTarget(row, { major, minAge });
+      const { to, held } = pickTarget(row, { major, hold });
       if (!row.quarantined && !held) return '';
       return to ? `QUARANTINED, takes ${to}` : 'QUARANTINED';
     };
     const body = report.rows.map((row) => {
       const released = row.publishedAt
-        ? `${row.publishedAt.toISOString().split('T')[0]} (${row.ageDays}d)`
+        ? `${dayOf(row.publishedAt)} (${row.ageDays}d)`
         : '-';
       return [
         row.name, row.group, row.current || '-', row.installed || '-',
@@ -532,7 +567,7 @@ function formatReport(report, options = {}) {
     for (const cells of body) lines.push(render(cells));
 
     if (body.some((cells) => cells.at(-1).startsWith('QUARANTINED'))) {
-      lines.push(`QUARANTINED = the newest release this run may take, or latest, is under ${minAge} days old (held from the install; --min-age 0 or --force-fresh overrides; ${QUARANTINE_EXEMPT.join(', ')} exempt)`);
+      lines.push(`QUARANTINED = your npm takes no release published after ${dayOf(hold.before)} (its before or min-release-age setting; --force-fresh passes it)`);
     }
     if (report.rows.some((row) => row.bump === 'major')) {
       lines.push('major = breaking (a 0.x minor counts): never auto-applied (explicit --major opt-in)');
@@ -549,30 +584,32 @@ function formatReport(report, options = {}) {
 /**
  * The flags `omega update` takes, for a command to spread into its `runUpdate` call.
  * @param {object} options - The parsed command line.
- * @returns {{ dryRun: *, major: *, minAge: *, forceFresh: * }} Each as typed, undefined when it was not.
+ * @returns {{ dryRun: *, major: *, forceFresh: * }} Each as typed, undefined when it was not.
  */
-function updateFlags({ dryRun, major, minAge, forceFresh }) {
-  return { dryRun, major, minAge, forceFresh };
+function updateFlags({ dryRun, major, forceFresh }) {
+  return { dryRun, major, forceFresh };
 }
 
 /**
- * The one verb body every wrapper calls: report, then install.
- * @param {object} [options] - buildUpdateReport's own (`dir` defaults to the cwd, and the install runs in
- *   `env` too), `logger` (log/warn, default console), and the seams (tests): `execFn` and `hasNpu`
+ * The one verb body every wrapper calls: ask npm what it holds, report, then install.
+ * @param {object} [options] - buildUpdateReport's own (`dir` defaults to the cwd, and npm runs in `env`
+ *   too), `logger` (log/warn, default console), and the seams (tests): `execFn`, `hasNpu` and `hold`
  * @param {boolean} [options.dryRun] - report only, install nothing
  * @param {boolean} [options.major] - allow breaking jumps
- * @param {boolean} [options.forceFresh] - disable the age quarantine
+ * @param {boolean} [options.forceFresh] - pass the person's own wait: ask nothing and hold nothing
  * @returns {Promise<{ report: object, selection: object|null, commands: object[] }>}
  */
 async function runUpdate(options = {}) {
   const dir = options.dir || process.cwd();
   const logger = options.logger || console;
-  const { env = process.env } = options;
-  const minAge = options.forceFresh ? 0 : Number(options.minAge ?? DEFAULT_MIN_AGE_DAYS);
+  const { env = process.env, major, forceFresh } = options;
 
-  const report = await buildUpdateReport({ dir, env, minAge, only: options.only, skip: options.skip });
+  const hasNpu = options.hasNpu ?? detectNpu({ execFn: options.execFn, env });
+  const { hold = await readHold({ dir, hasNpu, env }) } = forceFresh ? { hold: null } : options;
+
+  const report = await buildUpdateReport({ dir, env, hold, only: options.only, skip: options.skip });
   logger.log(`Dependency report for ${report.project}:`);
-  for (const line of formatReport(report, { minAge, major: options.major })) logger.log(line);
+  for (const line of formatReport(report, { major, hold })) logger.log(line);
 
   if (options.dryRun) {
     if (report.rows.length > 0) {
@@ -581,11 +618,11 @@ async function runUpdate(options = {}) {
     return { report, selection: null, commands: [] };
   }
 
-  const selection = selectUpdates(report.rows, { major: options.major, minAge });
+  const selection = selectUpdates(report.rows, { major, hold });
 
   for (const held of selection.quarantined) {
     const instead = held.instead ? `, installing ${held.instead} instead` : '';
-    logger.warn(`held ${held.name}@${held.to}: published ${held.ageDays}d ago (< ${minAge}d quarantine)${instead}`);
+    logger.warn(`held ${held.name}@${held.to}: published ${held.ageDays}d ago, and your npm takes none after ${dayOf(hold.before)}${instead}`);
   }
   for (const held of selection.majorsHeld) {
     logger.warn(`held ${held.name} ${held.from} → ${held.to} — major (breaking); re-run with --major to include`);
@@ -596,12 +633,11 @@ async function runUpdate(options = {}) {
     return { report, selection, commands: [] };
   }
 
-  const hasNpu = options.hasNpu ?? detectNpu({ execFn: options.execFn, env });
   if (!hasNpu) {
-    logger.warn('npu (node-power-user) is NOT on this machine — installing via plain `npm install`, WITHOUT the Socket supply-chain firewall.');
+    logger.warn('npu (node-power-user) is NOT on this machine: installing via plain `npm install`, WITHOUT the Socket supply-chain firewall.');
   }
 
-  const commands = buildInstallCommands(selection.updates, { hasNpu });
+  const commands = buildInstallCommands(selection.updates, { hasNpu, forceFresh });
   const install = options.execFn || runProgram;
   for (const entry of commands) {
     logger.log(`Running: ${entry.command}`);
@@ -613,9 +649,8 @@ async function runUpdate(options = {}) {
 }
 
 module.exports = {
-  DEFAULT_MIN_AGE_DAYS,
-  QUARANTINE_EXEMPT,
-  isQuarantineExempt,
+  parseHold,
+  readHold,
   isHeld,
   parseVersion,
   compareVersions,
@@ -631,7 +666,6 @@ module.exports = {
   selectUpdates,
   detectNpu,
   buildInstallCommands,
-  releaseAgeFlags,
   formatReport,
   updateFlags,
   runUpdate,

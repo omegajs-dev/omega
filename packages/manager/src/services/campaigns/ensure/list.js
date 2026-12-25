@@ -4,19 +4,19 @@
  * Resolution order: marketing.campaigns.providers.sendgrid.listId from
  * config → exact-name lookup → create. The resolved id is written back into
  * omega.json5 (marketing.campaigns.providers.sendgrid.listId, its ONE
- * authoritative home — comment-preserving).
+ * authoritative home, comment-preserving).
  */
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 module.exports = async function ensureList(context) {
-  const { sendgridApi: api, brandConfig, options = {} } = context;
+  const { sendgridApi: api, brandConfig } = context;
 
   const listName = brandConfig.brand.name;
   const configuredId = brandConfig.marketing?.campaigns?.providers?.sendgrid?.listId;
 
-  // 1. Configured id — verify it still exists
+  // 1. Configured id: verify it still exists
   if (configuredId) {
     const list = await api.getList(configuredId);
     if (list) {
@@ -38,13 +38,14 @@ module.exports = async function ensureList(context) {
   }
 
   // 3. Create
-  if (options.dryRun) {
-    return dryRunPlan(`create list "${listName}"`, { output: { list: { planned: 'create', listName } } });
-  }
+  const made = await change(context, {
+    what: `create the list "${listName}"`,
+    write: () => api.createList(listName),
+  });
+  if (!made) return;
 
-  const created = await api.createList(listName);
-  console.log(`      ${chalk.green('✓')} Created list ${chalk.cyan(`"${listName}"`)} ${chalk.dim(`(${created.id})`)}`);
-  writeBrandConfig(context, { 'marketing.campaigns.providers.sendgrid.listId': created.id });
+  const { id: listId } = made.answer;
+  writeBrandConfig(context, { 'marketing.campaigns.providers.sendgrid.listId': listId });
 
-  return { state: { listId: created.id, listName } };
+  return { state: { listId, listName } };
 };

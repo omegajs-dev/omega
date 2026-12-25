@@ -4,11 +4,13 @@
  * Each OTHER account the local gcloud is signed in to is asked, in turn, to
  * grant the role, then the probe re-runs through a short IAM-propagation window.
  *
- * With no local gcloud, no able account or an unknowable identity the original
- * error stands: it names the acting account and the manual remedies.
+ * It is one change of the service's setup. With no able account the original
+ * error is its reason: it names the acting account and the manual remedies. With
+ * no local gcloud, no other account or an unknowable identity that error is thrown.
  */
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
+const { change } = require('../../../lib/change.js');
 
 // A fresh IAM grant can take a few seconds to propagate to API authz.
 const PROPAGATION_PROBES = 8;
@@ -37,16 +39,16 @@ function gcloud(args, { env = process.env } = {}) {
 /**
  * Ensure the manage identity can access the project, healing the grant if a
  * local gcloud account is able to. A test fake with no probe skips the heal.
- * @param {Object} options
- * @param {Object} options.firebaseApi - FirebaseAPI (or test fake)
- * @param {string} options.projectId
- * @param {Object} [options.env] - the environment gcloud runs in (default `process.env`)
- * @param {Function} [options.exec] - gcloud runner, injectable for tests
- * @param {Function} [options.log] - line logger (default console.log)
- * @param {number} [options.delayMs] - propagation retry delay override
- * @returns {Promise<{healed: boolean, probed?: boolean, grantor?: string, manageEmail?: string}>}
+ * @param {Object} context - Service context: `options` and the setup's `changes`
+ * @param {Object} spec - `firebaseApi` (FirebaseAPI, or a test fake), `projectId`, and
+ *   `env`, the environment gcloud runs in (default `process.env`)
+ * @param {Function} [spec.exec] - gcloud runner, injectable for tests
+ * @param {Function} [spec.log] - line logger (default console.log)
+ * @param {number} [spec.delayMs] - propagation retry delay override
+ * @returns {Promise<{healed: boolean, probed: boolean, grantor?: string, manageEmail?: string, roles?: string[]}|null>} Null: planned, or refused by every account
+ * @throws {Error} Google's refusal, when there is no account to ask
  */
-async function ensureProjectAccess({ firebaseApi, projectId, env, exec = (args) => gcloud(args, { env }), log = console.log, delayMs = PROPAGATION_DELAY_MS }) {
+async function ensureProjectAccess(context, { firebaseApi, projectId, env, exec = (args) => gcloud(args, { env }), log = console.log, delayMs = PROPAGATION_DELAY_MS }) {
   if (typeof firebaseApi.probeProjectAccess !== 'function') {
     return { healed: false, probed: false };
   }
@@ -65,7 +67,7 @@ async function ensureProjectAccess({ firebaseApi, projectId, env, exec = (args) 
     }
   };
 
-  let denied = await probe();
+  const denied = await probe();
   if (!denied) {
     return { healed: false, probed: true };
   }
@@ -83,8 +85,12 @@ async function ensureProjectAccess({ firebaseApi, projectId, env, exec = (args) 
   }
 
   const candidates = accounts.filter((account) => account.toLowerCase() !== manageEmail.toLowerCase());
-  for (const account of candidates) {
-    let granted = null;
+  if (candidates.length === 0) {
+    throw denied;
+  }
+
+  // The strongest set of roles this account can give, or null when it can give none
+  const grantFrom = (account) => {
     for (const roles of ROLE_SETS) {
       try {
         log(`      ${chalk.dim('→')} Access heal: granting ${chalk.cyan(manageEmail)} ${chalk.cyan(roles.join(' + '))} on ${chalk.cyan(projectId)} via local gcloud (${chalk.cyan(account)})`);
@@ -95,26 +101,32 @@ async function ensureProjectAccess({ firebaseApi, projectId, env, exec = (args) 
             `--account=${account}`, '--quiet', '--format=none',
           ]);
         }
-        granted = roles;
-        break;
+        return roles;
       } catch (error) {
         log(`      ${chalk.dim(`⊘ ${roles.join(' + ')} via ${account}: ${gcloudReason(error)}`)}`);
       }
     }
-    if (!granted) {
-      continue; // this account can't grant anything — try the next
-    }
+    return null;
+  };
 
-    for (let attempt = 0; attempt < PROPAGATION_PROBES; attempt++) {
-      denied = await probe();
-      if (!denied) {
-        return { healed: true, probed: true, grantor: account, manageEmail, roles: granted };
+  // One change, however many accounts it takes: one that cannot give the role is no failure while another is left
+  const made = await change(context, {
+    what: `give ${manageEmail} a role on the project ${projectId}`,
+    write: async () => {
+      for (const account of candidates) {
+        const roles = grantFrom(account);
+        if (!roles) continue;
+
+        for (let attempt = 0; attempt < PROPAGATION_PROBES; attempt++) {
+          if (!await probe()) return { grantor: account, roles };
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
+      throw denied;
+    },
+  });
 
-  throw denied;
+  return made && { healed: true, probed: true, manageEmail, ...made.answer };
 }
 
 module.exports = { ensureProjectAccess, PROPAGATION_PROBES };

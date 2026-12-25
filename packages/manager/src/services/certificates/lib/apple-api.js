@@ -19,6 +19,9 @@ const API_BASE = 'https://api.appstoreconnect.apple.com/v1';
 // banner (the per-team agreement URL is unique per developer account).
 const APPLE_AGREEMENTS_URL = 'https://developer.apple.com/account/';
 
+const AGREEMENTS_REASON = 'Apple Developer agreements need acceptance';
+const AGREEMENTS_STEPS = `${AGREEMENTS_REASON}: visit ${APPLE_AGREEMENTS_URL} (Paid Apps / Free Apps / Program License), then re-run`;
+
 const TOKEN_TTL_SECONDS = 20 * 60; // Apple max — 20 minutes
 const TOKEN_REFRESH_BUFFER_SECONDS = 5 * 60; // Refresh 5 min before expiry
 
@@ -37,8 +40,19 @@ function isAgreementsError(errorMessage) {
 }
 
 /**
- * Wrap an ensure operation so Apple's agreements 403 downgrades to a WARNED
- * result with the fix-it guidance — a pending agreement is a human-gated
+ * Whether Apple refused a change until its agreements are accepted, for the `known` of
+ * every change at Apple (lib/change.js).
+ *
+ * @param {Error} error
+ * @returns {string|undefined} What must happen first
+ */
+function needsAgreements(error) {
+  return isAgreementsError(error.message) ? AGREEMENTS_STEPS : undefined;
+}
+
+/**
+ * Wrap an ensure operation so Apple's agreements 403 on a READ downgrades to a WARNED
+ * result with the fix-it guidance: a pending agreement is a human-gated
  * prerequisite (the AdSense-approval pattern), not a service failure.
  * Anything else rethrows untouched.
  */
@@ -47,11 +61,8 @@ function catchAgreements(operation) {
     printAgreementsNotice();
     return {
       status: 'warned',
-      reason: 'Apple Developer agreements need acceptance',
-      output: {
-        agreements: 'pending',
-        warning: `Apple Developer agreements need acceptance: visit ${APPLE_AGREEMENTS_URL} (Paid Apps / Free Apps / Program License), then re-run`,
-      },
+      reason: AGREEMENTS_REASON,
+      output: { agreements: 'pending', warning: AGREEMENTS_STEPS },
     };
   };
 
@@ -180,4 +191,4 @@ function createAppleClient(secrets) {
   return { request, paginate };
 }
 
-module.exports = { API_BASE, createAppleClient, isAgreementsError, catchAgreements };
+module.exports = { API_BASE, createAppleClient, isAgreementsError, needsAgreements, catchAgreements };

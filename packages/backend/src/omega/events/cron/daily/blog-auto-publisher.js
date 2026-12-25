@@ -45,6 +45,11 @@ export default async ({ ctx, omega, context }) => {
     return;
   }
 
+  if (!blog.content) {
+    ctx.log('Blog auto-publisher skipped: no blog.content in config');
+    return;
+  }
+
   ctx.log('Starting...');
 
   postId = moment().unix();

@@ -7,7 +7,6 @@ const glob = require('glob').globSync;
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const compiler = require('gulp-sass')(require('sass'));
-const cleanCSS = require('gulp-clean-css');
 const rename = require('gulp-rename');
 const filter = require('gulp-filter').default;
 const { composeBrandTokens, renderBrandScss } = require('@omega.js/devkit/brand-tokens');
@@ -86,6 +85,12 @@ function sass(complete) {
     .pipe(filter(file => !shouldSkip(file.path), { restore: true }))
     // Compile SASS
     .pipe(compiler({
+      // Sass writes the final sheet, small for production. A minifier after it would have to
+      // know every selector a theme uses, and one it misreads is a rule the browser drops.
+      style: build.actLikeProduction() ? 'compressed' : 'expanded',
+      // No byte-order mark: `scripting.insertCSS` joins it to the first rule's selector, and
+      // that rule matches nothing. Every page and sheet is UTF-8, so nothing needs one.
+      charset: false,
       loadPaths: [
         // So we can use "@use 'omega-extension' as *;"
         path.resolve(rootPathPackage, 'dist/assets/css'),
@@ -108,9 +113,6 @@ function sass(complete) {
 
   // Process
   return stream
-    .pipe(cleanCSS({
-      format: build.actLikeProduction() ? 'compressed' : 'beautify',
-    }))
     .pipe(rename((file) => {
       // Get list of expected bundle names from the bundle files glob
       // These are files that should be in the root CSS directory

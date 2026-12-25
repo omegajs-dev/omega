@@ -63,6 +63,8 @@ TEST_EXTENDED_MODE=true npx omega test   # identical, the env-var form
 
 Every feature ships with tests at every surface it exposes: logic (handler suites), wiring (route round-trips over `http.as(...)`), and rules (when Firestore rules change). Skip a surface only when the feature genuinely doesn't have one; "the handler test covers it" does not excuse the route round-trip.
 
+- **Content gets no test, written or run**: posts, team members, pictures, saved translations, every path the brand root's `.gitattributes` marks `linguist-documentation`. What omega makes from them, such as the blog, category and tag pages, gets none here either: omega tests it. Test what omega cannot know, such as a toy of your own theme.
+
 ## Quick example
 
 A suite file registers its cases with `describe` and `test` from the framework's public test door (`@omega.js/backend/test`, one of the package's `exports`; a deep `dist/` path is refused), and checks with Node's `node:assert/strict`:

@@ -21,7 +21,7 @@ const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
-const { canPrompt } = require('../../lib/run-gates.js');
+const { canPrompt, dryRunPlan } = require('../../lib/run-gates.js');
 const { savedFor } = require('../../lib/answer-home.js');
 const { writeEnvValue, envHome } = require('../../lib/env-secret.js');
 const { createAppleClient } = require('./lib/apple-api.js');
@@ -127,7 +127,7 @@ async function resolveAppleSecrets(context, tree) {
   let certificatePassword = env[CERT_PASSWORD_ENV] || '';
   if (!certificatePassword) {
     if (dryRun) {
-      console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate ${CERT_PASSWORD_ENV} and save it to ${envHome(context, CERT_PASSWORD_ENV).place}`);
+      dryRunPlan(`generate ${CERT_PASSWORD_ENV} and save it to ${envHome(context, CERT_PASSWORD_ENV).place}`);
     } else {
       certificatePassword = ensureCertPassword(context);
       env[CERT_PASSWORD_ENV] = certificatePassword;

@@ -11,7 +11,8 @@
  */
 const chalk = require('chalk').default;
 const { targetsOfType, hostingProvider, websiteRepo, targetUrl, pagesHost } = require('@omega.js/config');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
+const { ensureOwnRepo } = require('../lib/own-repo.js');
 
 // GitHub Pages serves the built site from this branch, the one every OMEGA web
 // deploy pushes to.
@@ -46,20 +47,19 @@ function resolveVisibility(visibility, ownerPlan, owner) {
  *
  * @param {object} context - The service context: githubApi, repoBlock, ownerPlan,
  *   brandVisibility, brandConfig, options.
- * @returns {Promise<object>} A handler return: `{ status, error?, output }`.
+ * @returns {Promise<object>} A handler return: `{ output }`.
  */
 module.exports = async function ensureWebsiteRepos(context) {
-  const { brandConfig, options = {}, githubApi: github, repoBlock: block, brandVisibility: visibility, ownerPlan } = context;
+  const { brandConfig, repoBlock: block, brandVisibility: visibility, ownerPlan } = context;
 
   const hosted = targetsOfType(brandConfig, 'web').filter((entry) => hostingProvider(brandConfig, entry.name) === 'github');
 
   if (!hosted.length) {
     console.log(`      ${chalk.dim('⊘ No GitHub-hosted web target, no website repo to own')}`);
-    return { status: 'success', output: { website: { skipped: 'no GitHub-hosted web target' } } };
+    return { output: { website: { skipped: 'no GitHub-hosted web target' } } };
   }
 
   const repos = [];
-  const planned = [];
 
   for (const entry of hosted) {
     const repo = websiteRepo(brandConfig, entry.name);
@@ -71,54 +71,58 @@ module.exports = async function ensureWebsiteRepos(context) {
 
     console.log(`      ${chalk.cyan(repo.slug)} ${chalk.dim(`(${wanted.visibility}: ${wanted.reason})`)}`);
 
-    let repoResult;
-    let pagesResult;
+    const { exists } = await ensureOwnRepo(context, {
+      owner: repo.owner,
+      name: repo.name,
+      private: wanted.private,
+      // The WHY is this role's alone, so it travels with the visibility and
+      // devkit states it on the create line it composes.
+      reason: wanted.reason,
+      description: `${brandConfig.brand?.name || brandConfig.brand?.id} website (${entry.name})`,
+      ...(url ? { homepage: url } : {}),
+    });
+    if (!exists) continue;
 
-    try {
-      repoResult = github.ensureRepo({
-        owner: repo.owner,
-        name: repo.name,
-        private: wanted.private,
-        // The WHY is this role's alone, so it travels with the visibility and
-        // devkit states it on the create line it composes.
-        reason: wanted.reason,
-        description: `${brandConfig.brand?.name || brandConfig.brand?.id} website (${entry.name})`,
-        ...(url ? { homepage: url } : {}),
-      }, { dryRun: options.dryRun });
+    const pagesPending = await servePages(context, {
+      owner: repo.owner,
+      name: repo.name,
+      branch: PAGES_BRANCH,
+      ...(host ? { cname: host } : {}),
+    });
 
-      pagesResult = github.ensurePages({
-        owner: repo.owner,
-        name: repo.name,
-        branch: PAGES_BRANCH,
-        ...(host ? { cname: host } : {}),
-      }, { dryRun: options.dryRun, logger: { log: (line) => console.log(`      ${chalk.dim(line)}`) } });
-    } catch (error) {
-      console.log(`      ${chalk.red('✗')} Could not reconcile ${repo.slug}${chalk.dim(`: ${error.message}`)}`);
-      return { status: 'error', error: error.message };
-    }
-
-    const lines = [...repoResult.planned, ...pagesResult.planned];
-
-    if (options.dryRun && lines.length) {
-      dryRunPlan(lines.join(', '), null);
-    } else if (!options.dryRun && lines.length) {
-      console.log(`      ${chalk.green('✓')} ${lines.join(', ')}`);
-    } else if (!options.dryRun && !pagesResult.pending) {
-      console.log(`      ${chalk.green('✓')} ${chalk.cyan(repo.slug)} already configured`);
-    }
-
-    planned.push(...lines);
     repos.push({
       target: entry.name,
       slug: repo.slug,
       visibility: wanted.visibility,
       reason: wanted.reason,
-      created: repoResult.created,
-      changed: repoResult.changed,
-      planned: lines,
-      ...(pagesResult.pending ? { pagesPending: true } : {}),
+      ...(pagesPending ? { pagesPending: true } : {}),
     });
   }
 
-  return { status: 'success', output: { website: { repos, planned } } };
+  return { output: { website: { repos } } };
 };
+
+/**
+ * Serve a site repo's branch through GitHub Pages: devkit's ensure says first what it
+ * would do (`dryRun`, which only reads), and that is the change.
+ *
+ * @param {object} context - The service context.
+ * @param {object} pages - What devkit's ensurePages takes: `owner`, `name`, `branch`, `cname`.
+ * @returns {Promise<boolean>} Whether Pages waits for the first deploy to push the branch.
+ */
+async function servePages(context, pages) {
+  const { githubApi: github } = context;
+
+  const { planned, pending = false } = github.ensurePages(pages, {
+    dryRun: true,
+    logger: { log: (line) => console.log(`      ${chalk.dim(line)}`) },
+  });
+
+  if (planned.length > 0) {
+    await change(context, {
+      what: `set up ${planned.join(', ')}`,
+      write: () => github.ensurePages(pages, { dryRun: false }),
+    });
+  }
+  return pending;
+}

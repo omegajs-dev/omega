@@ -389,8 +389,8 @@
       enabled: false,
     },
     prune: {
-      // Monthly cold-contact prune across both providers. ON by default and
-      // materialized into every brand config; false is the per-brand off switch.
+      // Monthly cold-contact prune across both providers, which deletes contacts.
+      // Off by default: only true turns it on.
       enabled: true,
     },
   },

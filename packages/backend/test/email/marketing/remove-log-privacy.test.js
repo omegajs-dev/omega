@@ -18,9 +18,9 @@ const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
-// Both providers on: a role is off while its key is unset or its provider is not picked.
+// Both providers on: a role is off while its key is unset, its switch is off or its provider is turned off.
 applyEnv({ SENDGRID_API_KEY: 'sg-test-710', BEEHIIV_API_KEY: 'bh-test-710' });
-const MARKETING = { campaigns: { providers: { sendgrid: {} } }, newsletter: { providers: { beehiiv: {} } } };
+const MARKETING = { campaigns: { enabled: true, providers: { sendgrid: {} } }, newsletter: { enabled: true, providers: { beehiiv: {} } } };
 
 const EMAIL = 'contact.person@omegajs-test.dev';
 

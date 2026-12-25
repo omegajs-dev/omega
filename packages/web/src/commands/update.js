@@ -1,7 +1,7 @@
 /**
- * `omega update` — dependency freshness (npu-outdated semantics):
- * installed/wanted/latest + patch/minor/major per dep, releases younger than
- * --min-age days (default 7) QUARANTINED. A bare run installs the
+ * `omega update`: dependency freshness (npu-outdated semantics):
+ * installed/wanted/latest + patch/minor/major per dep, a release the person's
+ * own npm would refuse as too new QUARANTINED. A bare run installs the
  * non-quarantined, non-breaking set (`--major` opts into breaking) through
  * npu when present; `--dry-run` reports and installs nothing. The whole verb
  * is the shared devkit implementation.

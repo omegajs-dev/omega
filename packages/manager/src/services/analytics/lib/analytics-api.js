@@ -57,7 +57,7 @@ class GoogleAnalyticsAPI {
     try {
       return await this.makeRequest(`/properties/${propertyId}`);
     } catch (error) {
-      if (error.message.includes('404')) {
+      if (error.status === 'NOT_FOUND' || error.status === 404) {
         return null;
       }
       throw error;

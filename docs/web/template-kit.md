@@ -47,10 +47,21 @@ Two consumption paths (plan §4 A0):
 | `omega_language` | inline | LANGUAGES data (184 codes, machine-extracted from the Ruby) |
 | `omega_translation_url` | inline | `site.translation` {default, languages, exclude} |
 | `omega_logo` | inline | `options.logos.dir`; per-instance SVG id prefixing (url()/href/xlink:href refs rewritten) |
-| `omega_image` | inline | pure HTML builder (picture + webp sources + lazy placeholders; `max_width`, `webp=false`, external `<img>`) |
-| `omega_video` | inline | pure HTML builder (flag attrs, mime map, lazy sources; `max_width`) |
-| `omega_member` | inline | `options.getCollection('team')`, docs `{ id, url, data }`: an exact id or slug, else a part of the id |
-| `omega_post` | inline | `options.getCollection/getCollectionNames`: an exact id, slug or `post.id` in any collection, else a part of the id |
+| `omega_image` | inline | pure HTML builder: a `<picture>` with webp sources and lazy placeholders for a picture [with sizes](#pictures-and-videos) (`max_width`, `webp=false`), one lazy `<img>` for any other. `options.hasSizes(address)` |
+| `omega_video` | inline | pure HTML builder (flag attrs, mime map, one lazy source) |
+| `omega_member` | inline | `options.getCollection('team')`, docs `{ id, url, data }`: an exact id or slug, else a part of the id. Its [picture](#pictures-and-videos): `options.fileExists(path)` |
+| `omega_post` | inline | `options.getCollection/getCollectionNames`: an exact id, slug or `post.id` in any collection, else a part of the id. Its [picture](#pictures-and-videos): `options.fileExists(path)` |
+
+### Pictures and videos
+
+- **Which pictures have sizes** is one question, `hasSizes(address)` in `@omega.js/devkit/post-picture`: a `.jpg`, `.jpeg` or `.png` under `/assets/images/`, but for the folders `core` and `favicon`.
+  - The build asks it before it makes the sizes, and the image tag and a markdown image before they name one, so a page names no size that is never made.
+  - With `imagemin` off in `targets.web`, no picture has sizes.
+- **A video has one address.** The build makes no sizes of a video, so `max_width` on `omega_video` does nothing.
+- **White space in an address is written as `%20`**, since a browser ends an address in a list of sizes at a space. A `%20` already there stays.
+- **The picture of a post or a team member** is the one its frontmatter names (`post.image`, `member.image`). `post.image: false` is no picture.
+  - With none named it is the file in its own folder, `/assets/images/blog/post-<id>/<name>` or `/assets/images/team/<id>/profile`, as a `.jpg`, a `.jpeg` or a `.png` in small letters, in that order; name any other in the frontmatter. With no file there it is the `.jpg`, so [the link check](test-framework.md#the-internal-link-check) names it.
+  - The file is looked for once for each document and build.
 
 Port simplification: the Ruby `member`/`post` `image-tag` property re-parsed a
 `{% omega_image %}` template string; the JS calls the shared `buildImageHtml()`
@@ -112,9 +123,9 @@ registerLiquid(new Liquid({ jekyllInclude: true }), {
   site,                                  // the site.* global — pair with @omega.js/config's toSiteGlobal()
   getCollection: (name) => docs,         // docs: { id: '/team/x', url, data }  (Jekyll doc parity)
   getCollectionNames: () => [...],
-  fileExists: (path) => boolean,
+  fileExists: (path) => boolean,         // backs iffile, and the picture of a post or a member
+  hasSizes: (address) => boolean,        // does the site's build make sizes of this picture; left out, devkit's own rule answers
   markdown: (content) => html,           // e.g. markdown-it render
-  icons: { fontAwesomeDirs, aliasFile, flagsDir, style },
   logos: { dir },
 });
 ```

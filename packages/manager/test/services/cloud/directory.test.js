@@ -3,15 +3,16 @@
  * each case in a project of its own. Holds the three gates (opt-in, a parent to
  * push into, demo-* no-op), the payload (identity and the blocks the brand
  * declares, repo slugs from @omega.js/config's ONE derivation), the no-op on an
- * unchanged config, the hub-owned fields no push touches, and a dry run that
- * writes nothing. The emulator cases fail without the firebase CLI or a JVM.
+ * unchanged config, the hub-owned fields no push touches, what a refused write does,
+ * and a dry run that writes nothing. The emulator cases fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs, captureConsole } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/directory/index.js');
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { startProjects, DENIED } = require('../../lib/emulator-projects.js');
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
 const COMPANY = { id: 'parent-brand', name: 'Parent Brand', url: 'https://parent-brand.test', images: {} };
@@ -155,8 +156,7 @@ describe('directory', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(project.reads(), [DOC_PATH]);
-      assert.strictEqual(result.output.entry.synced, true);
-      assert.deepStrictEqual(result.output.entry.blocks, ['sponsorships']);
+      assert.strictEqual(result.changes, undefined);
       // No durable state: the directory doc IS the sync target
       assert.strictEqual(result.state, null);
     });
@@ -198,7 +198,7 @@ describe('directory', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), [DOC_PATH]);
       assert.deepStrictEqual(await project.read(DOC_PATH), desiredEntry());
-      assert.strictEqual(result.output.entry.created, true);
+      assert.deepStrictEqual(ended(result), ['made']);
     });
 
     test('directory: the write masks only the framework-owned sections', async () => {
@@ -220,7 +220,19 @@ describe('directory', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), [DOC_PATH]);
       assert.deepStrictEqual(await project.read(DOC_PATH), desiredEntry());
-      assert.strictEqual(result.output.entry.updated, true);
+      assert.deepStrictEqual(ended(result), ['made']);
+    });
+
+    test('entry: a refused write fails the step with the reason, leaves the entry, and the run may go on', async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const project = await projectWith(HUB_FIELDS);
+      project.refuse = ({ write }) => write && DENIED;
+
+      const result = await runService(brandConfig(), { project });
+
+      assertRefusedAlone(result, 'entry', /Missing or insufficient permissions/);
+      assert.deepStrictEqual(project.writes(), [DOC_PATH]);
+      assert.deepStrictEqual(await project.read(DOC_PATH), HUB_FIELDS);
     });
 
     test('directory: drifted brand identity is pushed', async () => {
@@ -241,7 +253,6 @@ describe('directory', () => {
       assert.strictEqual(result.status, 'success');
       const { brand, github } = desiredEntry();
       assert.deepStrictEqual(await project.read(DOC_PATH), { brand, github, ...HUB_FIELDS }, 'the mask names the dropped block, so the directory loses it too');
-      assert.deepStrictEqual(result.output.entry.blocks, []);
     });
 
     test('directory: an empty sponsorships block is not a declared block', async () => {
@@ -294,27 +305,28 @@ describe('directory', () => {
       const entryAt = (price) => ({ ...desiredEntry(), ...HUB_FIELDS, sponsorships: { ...SPONSORSHIPS, prices: { ...SPONSORSHIPS.prices, 'guest-post': price } } });
 
       // ── The first walk: the hub's document gains the entry ────────────────────
-      assert.strictEqual((await walk(70)).output.entry.updated, true, 'the document already existed, so this is an update');
+      assert.deepStrictEqual(ended(await walk(70)), ['made']);
       assert.deepStrictEqual(await project.read(DOC_PATH), entryAt(70));
 
       // ── Unchanged config: no write, by the server's own clock too ─────────────
       const settled = await project.updateTime(DOC_PATH);
-      assert.strictEqual((await walk(70)).output.entry.synced, true);
+      assert.deepStrictEqual(ended(await walk(70)), []);
       assert.deepStrictEqual(project.writes(), [DOC_PATH]);
       assert.strictEqual(await project.updateTime(DOC_PATH), settled);
 
       // ── A price change: one write, the other price and the hub's fields kept ──
-      assert.strictEqual((await walk(95)).output.entry.updated, true);
+      assert.deepStrictEqual(ended(await walk(95)), ['made']);
       assert.deepStrictEqual(project.writes(), [DOC_PATH, DOC_PATH]);
       assert.deepStrictEqual(await project.read(DOC_PATH), entryAt(95));
 
       // ── Converged again ───────────────────────────────────────────────────────
-      assert.strictEqual((await walk(95)).output.entry.synced, true);
+      assert.deepStrictEqual(ended(await walk(95)), []);
       assert.deepStrictEqual(project.writes(), [DOC_PATH, DOC_PATH], 'the push is idempotent');
     });
 
     // ─── Dry run ─────────────────────────────────────────────────────────────────
-    test('directory: dry run on a drifted entry performs zero mutations', async () => {
+    test('directory: dry run on a drifted entry performs zero mutations', async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
       const stale = desiredEntry();
       stale.brand.url = 'https://old-url.test';
       const project = await projectWith(stale);
@@ -324,7 +336,8 @@ describe('directory', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(await project.read(DOC_PATH), stale);
-      assert.strictEqual(result.output.entry.planned, 'update');
+      assert.deepStrictEqual(ended(result), ['planned']);
+      assert.deepStrictEqual(unsaid(result, lines), []);
       assert.strictEqual(result.state, null);
     });
 
@@ -335,7 +348,7 @@ describe('directory', () => {
 
       assert.deepStrictEqual(project.writes(), []);
       assert.strictEqual(await project.read(DOC_PATH), null);
-      assert.strictEqual(result.output.entry.planned, 'create');
+      assert.deepStrictEqual(ended(result), ['planned']);
     });
   });
 });

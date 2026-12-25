@@ -5,18 +5,19 @@
  *
  * A rule is a function `(config) => boolean` carrying `text` (what a refusal
  * prints after "required by"), `note` (a clause it prints after that, if one),
- * `path` (the config path it reads, if one) and `switches` (the `onUnlessOff`
- * paths it honours, in order: the last is the narrowest, what "Disable" turns
- * off for that ask).
+ * `path` (the config path it reads, if one) and `switches` (the switch paths it
+ * honours, in order: the last is the narrowest, what "Disable" turns off for
+ * that ask).
  */
 
 const { getAtPath, offAt } = require('./paths.js');
+const { SHARED_SCHEMA } = require('./schema.js');
 const { chosenProvider } = require('./providers.js');
 const { emailProviderForRole } = require('./email-providers.js');
 const { hasTargetOfType } = require('./targets.js');
 const { isDemoProject } = require('./demo.js');
-const { deepMerge } = require('./merge.js');
-const { rule, onUnlessOff } = require('./switches.js');
+const { deepMerge, isPlainObject } = require('./merge.js');
+const { rule, onUnlessOff, onlyWhenOn } = require('./switches.js');
 const { windowsSigningStrategy, DEFAULT_WINDOWS_SIGNING_STRATEGY } = require('./windows-signing.js');
 
 // The one target type whose default formats owe keys
@@ -35,12 +36,16 @@ function holds(path) {
 
 /**
  * A marketing switch (`marketing.<key>.enabled`: the campaigns and newsletter
- * roles, the monthly prune), read by onUnlessOff.
+ * roles, the monthly prune), read by its own schema default: onUnlessOff where
+ * that is `true`, onlyWhenOn where it is `false`.
  * @param {string} key - The switch's section (`campaigns`, `newsletter`, `prune`).
  * @returns {function} The rule.
  */
 function marketingOn(key) {
-  return onUnlessOff(`marketing.${key}.enabled`);
+  const path = `marketing.${key}.enabled`;
+  const { default: onByDefault } = SHARED_SCHEMA.find((entry) => entry.path === path);
+
+  return onByDefault ? onUnlessOff(path) : onlyWhenOn(path);
 }
 
 /**
@@ -184,25 +189,44 @@ function any(...rules) {
 }
 
 /**
- * An email role is on while its switch is not off and `providers` picks the service that
- * does its job. The one rule the backend, `omega manage` and the key asks read.
+ * An email role is on while its switch is on (marketingOn) and `providers` picks the service
+ * of its row, the pick too when none is named. The one rule the backend, `omega manage` and
+ * the key asks read.
  * @param {string} role - `campaigns` or `newsletter`.
- * @returns {function} The rule, with `offLine(config)`: while the rule is off, the line that
- *   turned it off, the switch first (`marketing.newsletter.providers.beehiiv: false`).
+ * @returns {function} The rule, with `offLine(config)`: while the rule is off, why. The line that
+ *   turned it off, the switch first (`marketing.newsletter.providers.beehiiv: false`), or
+ *   `marketing.newsletter.enabled is not true` at a switch that is off by default. And with
+ *   `pick(config)`: the service `providers` picks whatever the switch says, null for none.
  */
 function emailRoleOn(role) {
   const { id } = emailProviderForRole(role);
   const providers = `marketing.${role}.providers`;
+  const service = `${providers}.${id}`;
   const switchOn = marketingOn(role);
+  const offByDefault = !switchOn({});
+
+  // The row's own service while nobody names one. A `false` or `null` at `providers` or above
+  // it is a line somebody wrote, never "no service named"
+  const pick = (config) => {
+    const named = getAtPath(config, providers);
+    const unnamed = named === undefined && !offAt(config, providers);
+
+    return unnamed || isPlainObject(named) ? chosenProvider(named, id) : null;
+  };
+  const picked = rule((config) => pick(config) === id, { text: `${providers}=${id}`, path: providers });
 
   const offLine = (config) => {
-    // A `null` at the switch leaves it on, so its path is walked only while it is off
-    const off = offAt(config, switchOn(config) ? `${providers}.${id}` : switchOn.path);
+    const on = switchOn(config);
+    // A `null` at a switch that is on by default leaves it on, so its path is walked only while it is off
+    const off = offAt(config, on ? service : switchOn.path);
+
+    // A `false` at the switch itself may be the default, a line the brand never wrote
+    if (!on && offByDefault && (!off || off.path === switchOn.path)) return `${switchOn.path} is not true`;
 
     return off ? `${off.path}: ${off.value}` : `${providers} does not pick ${id}`;
   };
 
-  return Object.assign(all(switchOn, chosen(providers, id)), { offLine });
+  return Object.assign(all(switchOn, picked), { offLine, pick });
 }
 
 /**
@@ -217,8 +241,8 @@ function asks(byService) {
 
 // Each manager service's on/off switch, keyed by service: the one home of its
 // path. The service runner skips a service its rule reads off (campaigns keeps
-// its account email steps), and the manager's REQUIRES row lands "Disable
-// permanently" at the rule's `.path`.
+// its account email steps, newsletter asks emailRoleOn, which holds its switch),
+// and the manager's REQUIRES row lands "Disable permanently" at the rule's `.path`.
 const SERVICE_SWITCHES = {
   edge: onUnlessOff('edge.providers.cloudflare.enabled'),
   domain: onUnlessOff('domain.enabled'),
@@ -242,4 +266,4 @@ const SERVICE_SWITCHES = {
   account: onUnlessOff('account.enabled'),
 };
 
-module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };
+module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, onlyWhenOn, marketingOn, emailRoleOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };

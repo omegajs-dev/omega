@@ -1,18 +1,20 @@
 /**
  * How a migrations run is chosen and bounded: the gates, one migration or all of
- * them in order, `--ids`, `--limit`, the pages of a large collection, and
- * `--execute` as the one thing that lets a run write. The emulator cases run on a
- * real Firestore and Auth, and fail without the firebase CLI or a JVM.
+ * them in order, `--ids`, `--limit`, the pages of a large collection, `--execute`
+ * as the one thing that lets a run write, and how far a refused write or a failed
+ * read reaches. The emulator cases run on a real Firestore and Auth, and fail
+ * without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, captureConsole, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { startProjects, DENIED, UNAVAILABLE } = require('../../lib/emulator-projects.js');
 const {
-  stageBrand, brandConfig, runService, projectWith, convergedUser, convergedNotification, foldedTouch,
+  stageBrand, brandConfig, runService, projectWith, convergedUser, convergedNotification, legacyAttribution, foldedTouch,
 } = require('../../lib/migrations-fixtures.js');
 
 /** A notification the migration has work on: its owner still under the old key. */
@@ -20,6 +22,17 @@ function legacyNotification() {
   const { owner, ...rest } = convergedNotification();
   return { ...rest, uid: owner };
 }
+
+/** An order or an intent its migration has work on: the old attribution blob. */
+const legacyPayment = (id) => ({ id, owner: 'uid-1', attribution: legacyAttribution() });
+
+// A document that each of these migrations writes. The first and the last migration
+// have a refused document in suites of their own
+const WORK = {
+  users: ['users/uid-1', { ...convergedUser(), plan: { id: 'legacy' } }],
+  orders: ['payments-orders/order-1', legacyPayment('order-1')],
+  'payments-intents': ['payments-intents/intent-1', legacyPayment('intent-1')],
+};
 
 /** The collections a run listed, in order. */
 const listed = (project) => project.calls.filter(({ call, path }) => call === 'GET' && !path.includes('/')).map(({ path }) => path);
@@ -180,6 +193,57 @@ describe('migrations', () => {
       const pages = project.calls.filter(({ call }) => call === 'GET').map(({ query }) => query.pageToken);
       assert.ok(pages.length > 1 && pages[0] === undefined, `more than one page: ${pages.length}`);
       assert.strictEqual(new Set(pages).size, pages.length, 'each page is asked for by its own token');
+      assert.strictEqual(result.changes, undefined, 'a page with no work is no change');
+    });
+
+    test('migrations: an audit, and --execute with --dry-run, write nothing, and each page with work is one planned entry that counts its documents', async (t) => {
+      // A page follows the names: two documents with work lead the first page, and one ends the last
+      const idle = Array.from({ length: 500 }, (_, n) => [`payments-orders/order-${n}`, { id: `order-${n}` }]);
+      const work = ['a-first', 'a-second', 'z-last'].map((id) => [`payments-orders/${id}`, legacyPayment(id)]);
+      const project = await projectWith(google, Object.fromEntries([...idle, ...work]));
+      const lines = captureConsole(t);
+
+      for (const options of [{}, { execute: true, dryRun: true }]) {
+        lines.splice(0);
+
+        const result = await runService(brandConfig(), { project, options: { migration: 'orders', ...options } });
+
+        assert.strictEqual(result.status, 'success');
+        assert.deepStrictEqual(project.writes(), []);
+        assert.deepStrictEqual(operationsOf(result.changes), ['orders', 'orders']);
+        assert.deepStrictEqual(ended(result), ['planned', 'planned']);
+        const [first, last] = result.changes;
+        assert.match(first.what, /\b2\b/);
+        assert.match(last.what, /\b1\b/);
+        assert.deepStrictEqual(unsaid(result, lines), []);
+      }
+    });
+
+    // ─── What Google refuses ─────────────────────────────────────────────────────
+    for (const [migration, [docPath, data]] of Object.entries(WORK)) {
+      test(`${migration}: a refused document fails its step with Google's reason and stays as it was, and the later migrations run`, async () => {
+        const project = await projectWith(google, { [docPath]: data }, ['uid-1']);
+        project.refuse = ({ write, path }) => write && path === docPath && DENIED;
+
+        const result = await runService(brandConfig(), { project, options: { migration: true, execute: true } });
+
+        assertRefusedAlone(result, migration, /Missing or insufficient permissions/);
+        assert.deepStrictEqual(await project.read(docPath), data);
+        assert.ok(project.reads().includes('payments-disputes'), 'the last migration ran');
+      });
+    }
+
+    test('migrations: a read that fails stops its migration and those after it, with nothing written', async () => {
+      const [docPath, data] = WORK.users;
+      const project = await projectWith(google, { 'notifications/notif-1': legacyNotification(), [docPath]: data }, ['uid-1']);
+      project.refuse = ({ call, path }) => call === 'GET' && path === 'notifications' && UNAVAILABLE;
+
+      const result = await runService(brandConfig(), { project, options: { migration: true, execute: true } });
+
+      assert.strictEqual(result.status, 'error');
+      assert.ok(!result.goOn, 'and the run stops there');
+      assert.deepStrictEqual(listed(project), ['notifications']);
+      assert.deepStrictEqual(project.writes(), []);
     });
   });
 });

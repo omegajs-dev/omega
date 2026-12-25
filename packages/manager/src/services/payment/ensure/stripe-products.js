@@ -8,9 +8,9 @@
  */
 const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
-const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
-const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { intervalFor } = require('@omega.js/config');
+const { change } = require('../../../lib/change.js');
+const { ensureProducts, notOnSale, productDisplayName, productImage } = require('../lib/payment-utils.js');
 
 /**
  * Build desired product details from brand/product config.
@@ -46,7 +46,7 @@ function getProductUpdates(stripeProduct, desired) {
     updates.images = desired.images;
   }
 
-  // Metadata — ensure all desired keys exist with correct values
+  // Metadata: ensure all desired keys exist with correct values
   const currentMeta = stripeProduct.metadata || {};
   const metadataUpdates = {};
   for (const [key, value] of Object.entries(desired.metadata)) {
@@ -62,173 +62,88 @@ function getProductUpdates(stripeProduct, desired) {
 }
 
 /**
- * Ensure active prices on a Stripe product match config amounts.
- * Creates missing prices, archives actives at the wrong amount.
+ * Put config's amount on sale for each interval of a product, or for its one price. A price on
+ * sale at another amount goes first, inside the same change: refused, the new one is not made.
+ *
+ * @param {Object} context - Handler context
+ * @param {Object} product - Product entry from payment.products
+ * @param {string|null} stripeId - The Stripe product, null on a dry run that would make it
  */
-async function ensurePrices(api, stripeProductId, product, dryRun) {
-  const activePrices = await api.listPricesForProduct(stripeProductId);
+async function ensurePrices(context, product, stripeId) {
+  const { brandConfig, stripeApi: api } = context;
+  const activePrices = (stripeId ? await api.listPricesForProduct(stripeId) : []).filter((price) => price.active);
+  const intervals = { subscription: Object.keys(product.prices), 'one-time': ['once'] }[product.type] || [];
 
-  if (product.type === 'subscription') {
-    for (const interval of Object.keys(product.prices)) {
-      const expectedAmount = product.prices[interval];
+  for (const interval of intervals) {
+    const amount = product.prices[interval];
+    if (!amount) {
+      continue;
+    }
 
-      if (!expectedAmount) {
-        continue;
-      }
+    const billed = interval === 'once' ? undefined : intervalFor(interval);
+    const onSale = activePrices.filter((price) => price.recurring?.interval === billed);
+    const match = onSale.find((price) => price.unit_amount === Math.round(amount * 100));
+    if (match) {
+      console.log(`        ${chalk.green('✓')} ${interval}: $${amount} ${chalk.dim(match.id)}`);
+      continue;
+    }
 
-      const expectedCents = Math.round(expectedAmount * 100);
-      const stripeInterval = intervalFor(interval);
-
-      const match = activePrices.find((p) =>
-        p.active
-        && p.recurring?.interval === stripeInterval
-        && p.unit_amount === expectedCents
-      );
-
-      if (match) {
-        console.log(`        ${chalk.green('✓')} ${interval}: $${expectedAmount} ${chalk.dim(match.id)}`);
-        continue;
-      }
-
-      // Archive active prices at the wrong amount for this interval
-      const stale = activePrices.filter((p) =>
-        p.active
-        && p.recurring?.interval === stripeInterval
-      );
-
-      for (const old of stale) {
-        if (dryRun) {
-          console.log(`        ${chalk.yellow('↓')} ${interval}: would archive $${old.unit_amount / 100} ${chalk.dim(old.id)} ${chalk.yellow('[DRY RUN]')}`);
-        } else {
+    const name = productDisplayName(brandConfig, product);
+    const now = onSale.map((price) => `$${price.unit_amount / 100}`).join(' and ');
+    await change(context, {
+      what: `${now ? `replace the price ${now} by` : 'create the price'} $${amount} (${interval}) of "${name}"`,
+      help: notOnSale(`"${name}" (${interval})`),
+      write: async () => {
+        for (const old of onSale) {
           await api.archivePrice(old.id);
-          console.log(`        ${chalk.yellow('↓')} ${interval}: archived $${old.unit_amount / 100} ${chalk.dim(old.id)}`);
         }
-      }
-
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('+')} ${interval}: would create $${expectedAmount} ${chalk.yellow('[DRY RUN]')}`);
-      } else {
-        const newPrice = await api.createRecurringPrice(stripeProductId, expectedAmount, interval);
-        console.log(`        ${chalk.green('✓')} ${interval}: created $${expectedAmount} ${chalk.cyan(newPrice.id)}`);
-      }
-    }
-  }
-
-  if (product.type === 'one-time') {
-    const expectedAmount = product.prices.once;
-
-    if (expectedAmount) {
-      const expectedCents = Math.round(expectedAmount * 100);
-      const match = activePrices.find((p) => p.active && !p.recurring && p.unit_amount === expectedCents);
-
-      if (match) {
-        console.log(`        ${chalk.green('✓')} once: $${expectedAmount} ${chalk.dim(match.id)}`);
-      } else {
-        const stale = activePrices.filter((p) => p.active && !p.recurring);
-        for (const old of stale) {
-          if (dryRun) {
-            console.log(`        ${chalk.yellow('↓')} once: would archive $${old.unit_amount / 100} ${chalk.dim(old.id)} ${chalk.yellow('[DRY RUN]')}`);
-          } else {
-            await api.archivePrice(old.id);
-            console.log(`        ${chalk.yellow('↓')} once: archived $${old.unit_amount / 100} ${chalk.dim(old.id)}`);
-          }
-        }
-
-        if (dryRun) {
-          console.log(`        ${chalk.cyan('+')} once: would create $${expectedAmount} ${chalk.yellow('[DRY RUN]')}`);
-        } else {
-          const newPrice = await api.createOneTimePrice(stripeProductId, expectedAmount);
-          console.log(`        ${chalk.green('✓')} once: created $${expectedAmount} ${chalk.cyan(newPrice.id)}`);
-        }
-      }
-    }
+        return interval === 'once'
+          ? api.createOneTimePrice(stripeId, amount)
+          : api.createRecurringPrice(stripeId, amount, interval);
+      },
+    });
   }
 }
 
 module.exports = async function ensureStripeProducts(context) {
-  const { brandConfig, brandId, stripeApi: api, options } = context;
-  const dryRun = options?.dryRun || false;
+  const { brandConfig, brandId, stripeApi: api } = context;
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ Stripe not configured')}`);
-    return {};
+    return;
   }
 
-  if (dryRun) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} No changes will be made`);
-  }
-
-  const products = paidProducts(brandConfig);
-  const configEdits = {};
   let catalog = null; // Lazy-listed only when a product has no configured ID
 
-  for (const product of products) {
-    console.log(`      ${chalk.bold(product.name)} (${product.id}):`);
-
-    const desired = buildProductDetails(brandConfig, brandId, product);
-
-    // --- Resolve the Stripe product: config → metadata match → create ---
-    const stripeId = product.stripe?.productId || null;
-    let stripeProduct = null;
-
-    if (stripeId) {
-      stripeProduct = await api.getProduct(stripeId);
-    } else {
-      // Self-heal: our products carry { brandId, productId } metadata
-      catalog = catalog || await api.listAllProducts();
-      stripeProduct = catalog.find((p) =>
-        p.active !== false
-        && p.metadata?.brandId === brandId
-        && p.metadata?.productId === product.id
-      ) || null;
-
-      if (stripeProduct) {
-        console.log(`        ${chalk.green('✓')} Matched existing product by metadata: ${chalk.dim(stripeProduct.id)}`);
-      }
+  /** The Stripe product: config's id, else the one carrying our metadata. */
+  async function resolveProduct(product) {
+    if (product.stripe?.productId) {
+      return api.getProduct(product.stripe.productId);
     }
 
-    if (stripeProduct) {
-      console.log(`        ${chalk.green('✓')} Product exists: ${chalk.dim(stripeProduct.id)}`);
-
-      const updates = getProductUpdates(stripeProduct, desired);
-      if (updates) {
-        const fields = Object.keys(updates).join(', ');
-        if (dryRun) {
-          console.log(`        ${chalk.cyan('~')} Would update: ${chalk.dim(fields)} ${chalk.yellow('[DRY RUN]')}`);
-        } else {
-          await api.updateProduct(stripeProduct.id, updates);
-          console.log(`        ${chalk.green('✓')} Updated: ${chalk.dim(fields)}`);
-        }
-      }
-    } else {
-      if (dryRun) {
-        console.log(`        ${chalk.cyan('+')} Would create product: ${chalk.dim(desired.name)} ${chalk.yellow('[DRY RUN]')}`);
-        // Can't manage prices without a real product ID
-        continue;
-      }
-
-      stripeProduct = await api.createProduct({
-        name: desired.name,
-        brandId,
-        productId: product.id,
-        description: desired.description,
-        images: desired.images || undefined,
-        url: desired.url,
-      });
-      console.log(`        ${chalk.green('✓')} Created product: ${chalk.cyan(stripeProduct.id)}`);
+    catalog = catalog || await api.listAllProducts();
+    const match = catalog.find((p) =>
+      p.active !== false
+      && p.metadata?.brandId === brandId
+      && p.metadata?.productId === product.id
+    );
+    if (match) {
+      console.log(`        ${chalk.green('✓')} Matched existing product by metadata: ${chalk.dim(match.id)}`);
     }
-
-    if (stripeProduct.id !== product.stripe?.productId) {
-      configEdits[`payment.products[id=${product.id}].stripe.productId`] = stripeProduct.id;
-    }
-
-    // --- Ensure prices match config amounts ---
-    await ensurePrices(api, stripeProduct.id, product, dryRun);
+    return match || null;
   }
 
-  if (Object.keys(configEdits).length > 0) {
-    writeBrandConfig(context, configEdits);
-  }
-
-  return { output: { stripeSync: { productsProcessed: products.length } } };
+  await ensureProducts(context, {
+    provider: 'stripe',
+    find: async (product) => {
+      const live = await resolveProduct(product);
+      return live && { id: live.id, updates: getProductUpdates(live, buildProductDetails(brandConfig, brandId, product)) };
+    },
+    make: (product) => {
+      const { name, description, images, url, metadata } = buildProductDetails(brandConfig, brandId, product);
+      return api.createProduct({ name, ...metadata, description, images: images || undefined, url });
+    },
+    correct: (id, updates) => api.updateProduct(id, updates),
+    prices: (product, id) => ensurePrices(context, product, id),
+  });
 };

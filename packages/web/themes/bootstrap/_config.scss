@@ -23,9 +23,16 @@
   $form-range-thumb-bg: #fff !default,
   $form-range-thumb-disabled-bg: #fff !default,
 
-  // Bootstrap paints these inside a `data:` image, which cannot read a token.
+  // Bootstrap paints these inside a `data:` image, which cannot read a token. The two white ones
+  // give a mark its shape alone (overrides/_form-check.scss), and are seen where there is no `mask`.
   $form-check-input-checked-color: #fff !default,
   $form-check-input-indeterminate-color: #fff !default,
-  $form-switch-checked-color: #fff !default,
-  $form-switch-focus-color: #6c757d !default
+  $form-switch-focus-color: #6c757d !default,
+
+  // The knob of a switch that is on, as big as Bootstrap's picture of it, with a soft edge
+  $form-switch-checked-bg-image: radial-gradient(
+    circle closest-side,
+    var(--omega-accent-ink) calc(75% - 0.5px),
+    transparent calc(75% + 0.5px)
+  ) !default
 );

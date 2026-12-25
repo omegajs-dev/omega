@@ -19,7 +19,7 @@ const package = build.getPackage('main');
 const STEPS = [
   {
     name: 'framework-freshness',
-    run: ({ projectDir, log, warn, env }) => updateManager({ projectDir, package, log, error: warn, env }),
+    run: ({ projectDir, log, warn, dryRun, env }) => updateManager({ projectDir, package, log, error: warn, dryRun, env }),
   },
   {
     name: 'push-secrets',

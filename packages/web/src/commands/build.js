@@ -16,9 +16,9 @@ const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { readPortsFile, pagesHost, targetNameFromDir } = require('@omega.js/config');
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
-const { onUnlessOff } = require('@omega.js/config/env-when');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { buildSite } = require('../build.js');
+const { imageSizesOn } = require('../imagemin.js');
 const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
 const { resolveStaticDirs } = require('../static-assets.js');
 const { resolveClientEntry } = require('../paths.js');
@@ -28,8 +28,6 @@ const { fetchFirebaseAuthHelpers } = require('../firebase-auth-helpers.js');
 const { visibleProducts } = require('../pricing.js');
 
 const logger = new Logger('build');
-
-const imageSizesOn = onUnlessOff('imagemin.enabled');
 
 /**
  * payment.products is the only pricing source: surface the honest empty

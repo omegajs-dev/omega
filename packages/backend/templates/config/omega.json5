@@ -2,10 +2,10 @@
 // (brand, cloud, analytics, payment, monitoring, connections) sit at the top level
 // with identical spelling in every omega.json5. Backend settings live under
 // targets.backend: key presence under `targets` means "this project supports this target".
-// This file doubles as @omega.js/backend's framework-defaults layer: the backend
-// resolves it through @omega.js/config at boot and merges the consumer's own
-// config/omega.json5 on top. Secrets NEVER live here: they go in .env (the
-// loader hard-fails on secret-shaped keys).
+// This is the starter file a backend used alone gets in its folder: every value is an
+// example for you to edit. omega reads your copy of it and never this original, and a key
+// you leave out has omega's default (@omega.js/manager/docs/shared/config.md). Secrets
+// NEVER live here: they go in .env (the loader hard-fails on secret-shaped keys).
 {
   brand: {
     id: 'my-app',
@@ -14,8 +14,7 @@
     url: 'https://example.com',
     contact: {
       email: 'support@example.com',
-      // Email identity: deliberately UNSET here so this defaults layer never supplies
-      // an identity a brand did not choose. Set them in your own config when needed:
+      // Audit copies: nobody gets one until you name them here.
       //   carbonCopy: [{ email: 'audit@example.com', name: 'Audit' }]
       //               audit BCCs added to every transactional send that does not say copy: false
     },
@@ -181,16 +180,16 @@
     backend: {
       type: 'backend',
       marketing: {
+        // Marketing email is on until you write `enabled: false` here.
         campaigns: {
-          enabled: true,
           providers: {
             sendgrid: {
               listId: '',  // SendGrid Marketing list UUID. Populated by OMEGA's campaigns/ensure/list.js. Skips runtime list-discovery API call.
             },
           },
         },
+        // OPT-IN: no newsletter is written or sent until you write `enabled: true` here.
         newsletter: {
-          enabled: false,
           providers: {
             beehiiv: {
               publicationId: '',  // Beehiiv publication ID (e.g., 'pub_xxxxx'). Populated by OMEGA's newsletter/ensure/publication.js. Required for marketing sync to Beehiiv.
@@ -219,11 +218,8 @@
           ],
         },
         // Monthly contact prune (deletes cold contacts from your mail providers).
-        // OPT-IN: nothing runs unless enabled is true. See @omega.js/backend's
+        // OPT-IN: nothing runs until you write `prune: { enabled: true }` here. See
         // @omega.js/manager/docs/backend/marketing-campaigns.md (Contact Pruning).
-        prune: {
-          enabled: false,
-        },
       },
       // Standalone blog auto-publisher (daily cron). OPT-IN: set enabled: true and quantity >= 1.
       // For newsletter-linked articles, use marketing.newsletter.content.article.enabled instead.

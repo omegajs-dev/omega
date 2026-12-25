@@ -1,5 +1,5 @@
 /**
- * A campaign whose audience resolves to nothing never sends.
+ * A campaign reaches whom it names, and one whose audience resolves to nothing never sends.
  *
  * A segment key with no segment behind it, or a segment with no query, must
  * fail the campaign with a coded error naming the key, and neither provider
@@ -205,7 +205,7 @@ describe('Who a campaign reaches on a testing run', () => {
 
   /** Send one campaign to `asked` through SendGrid, and answer its name and who it goes to, each segment by its query. */
   async function reached(asked, env) {
-    const api = fakeProviderApi({ sendgridSegments: segments });
+    const api = fakeProviderApi({ sendgridSegments: segments, beehiivSegments: BEEHIIV_SEGMENTS });
     const outcome = await attempt(api, campaign({ name: 'Summer Sale', providers: ['campaigns'], ...asked }), { env });
 
     assert.strictEqual(api.singleSends().length, 1, `one campaign is created, the send answered ${JSON.stringify(outcome)}`);
@@ -234,22 +234,49 @@ describe('Who a campaign reaches on a testing run', () => {
     });
   }
 
-  test('a run that is no testing one sends to the audience it was asked for', async () => {
-    const segment = (await reached(ASKED.segment)).audiences;
+  test('a run that is no testing one sends to the audience it was asked for, through both services too', async () => {
+    for (const asked of [ASKED.segment, { ...ASKED.segment, providers: ['campaigns', 'newsletter'] }]) {
+      const segment = (await reached(asked)).audiences;
 
-    assert.strictEqual(segment.length, 1, JSON.stringify(segment));
-    assert.ok(segment[0].includes(FREE) && segment[0].includes('"brand_id" = \'acme\''), `the segment, scoped to the brand, got ${segment[0]}`);
+      assert.strictEqual(segment.length, 1, JSON.stringify(segment));
+      assert.ok(segment[0].includes(FREE) && segment[0].includes('"brand_id" = \'acme\''), `the segment, scoped to the brand, got ${segment[0]}`);
+    }
+
     assert.deepStrictEqual((await reached(ASKED.list)).audiences, ['lst_other']);
     assert.deepStrictEqual((await reached(ASKED.everyone)).audiences, ['everyone']);
   });
+});
 
-  test('a newsletter on a testing run is a draft for its own segments', async () => {
-    const api = fakeProviderApi({ sendgridSegments: segments, beehiivSegments: BEEHIIV_SEGMENTS });
+describe('Who a newsletter campaign reaches at Beehiiv', () => {
+  const beehiivSegments = { subscription_free: 'bh_free', subscription_paid: 'bh_paid', test_admin: 'bh_test_admin' };
 
-    await attempt(api, campaign({ providers: ['newsletter'], ...ASKED.segment }), { env: { TEST_EXTENDED_MODE: '1' } });
-    const posts = api.beehiivPosts().map(({ body }) => body);
+  /** Send one campaign to `asked` through the newsletter service, and answer the one post Beehiiv took. */
+  async function posted(asked, env) {
+    const api = fakeProviderApi({ beehiivSegments });
+    const { thrown, result } = await attempt(api, campaign({ providers: ['newsletter'], ...asked }), { env });
 
-    assert.deepStrictEqual(posts.map(({ status }) => status), ['draft']);
-    assert.ok(JSON.stringify(posts[0].recipients).includes(BEEHIIV_SEGMENTS.subscription_free), `the segment it was asked for, got ${JSON.stringify(posts[0].recipients)}`);
+    assert.strictEqual(result?.newsletter?.success, true, `Beehiiv takes the post, the send answered ${thrown?.message || JSON.stringify(result)}`);
+    assert.strictEqual(api.beehiivPosts().length, 1);
+
+    return api.beehiivPosts()[0].body;
+  }
+
+  // The whole `recipients`, so an email aimed at a group carries no tier and no copy on the web
+  for (const [what, asked, recipients] of [
+    ['a campaign for one group is an email to that group alone', { segments: ['subscription_free'] }, { email: { include_segment_ids: ['bh_free'] } }],
+    ['a campaign for one group less another names both', { segments: ['subscription_free'], excludeSegments: ['subscription_paid'] }, { email: { include_segment_ids: ['bh_free'], exclude_segment_ids: ['bh_paid'] } }],
+    ['a campaign that only leaves a group out goes to the free tier without it', { excludeSegments: ['subscription_paid'] }, { email: { tier_ids: ['free'], exclude_segment_ids: ['bh_paid'] } }],
+    ['a campaign that names no group leaves its readers to Beehiiv', {}, undefined],
+    ['a test send reaches the test group alone', { segments: ['subscription_free'], test: true }, { email: { include_segment_ids: ['bh_test_admin'] } }],
+  ]) {
+    test(what, async () => {
+      assert.deepStrictEqual((await posted(asked)).recipients, recipients);
+    });
+  }
+
+  test('on a testing run a campaign for one group is a draft for that group', async () => {
+    const { status, recipients } = await posted({ segments: ['subscription_free'] }, { TEST_EXTENDED_MODE: '1' });
+
+    assert.deepStrictEqual({ status, recipients }, { status: 'draft', recipients: { email: { include_segment_ids: ['bh_free'] } } });
   });
 });

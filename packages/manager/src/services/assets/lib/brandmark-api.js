@@ -30,15 +30,15 @@ function apiUrl({ env = process.env } = {}) {
  * Resolve the logo API's Bearer credential down the ladder, or null when no tier
  * is configured. One Authorization header takes a privateKey and an ID token alike.
  *
- * @param {object} spec
- * @param {object} spec.brandConfig - Merged brand config
- * @param {string} spec.brandRoot - Brand root (SA paths + password channels)
- * @param {string|null} [spec.companyRoot] - The company tree, which a relative SA path is looked up in too
- * @param {function} spec.log - line logger
- * @param {object} [spec.env] - The env object the credentials are read from (default `process.env`)
+ * @param {object} context - Service context: the brand's config and roots, `options.env` (default
+ *   `process.env`), which the credentials are read from, and the setup's `changes`
  * @returns {Promise<{ token: string, source: string }|null>}
+ * @throws {Error} When MrLogo refuses the brand's account
  */
-async function resolveLogoAuth({ brandConfig, brandRoot, companyRoot, log, env = process.env }) {
+async function resolveLogoAuth(context) {
+  const { brandConfig, brandRoot, companyRoot } = context;
+  const { env = process.env } = context.options || {};
+
   // Tier 1, operator SA: mint/reuse the brand's own product user
   if (env.MRLOGO_SERVICE_ACCOUNT) {
     const serviceAccount = loadServiceAccount(env.MRLOGO_SERVICE_ACCOUNT, { brandRoot, companyRoot });
@@ -50,7 +50,9 @@ async function resolveLogoAuth({ brandConfig, brandRoot, companyRoot, log, env =
       throw new Error('MRLOGO_SERVICE_ACCOUNT is set but brand.contact.email is missing: the brand\'s product user needs it');
     }
 
-    const { uid } = await ensureProductUser({
+    // The picture is an extra: a refused account is the caller's warning, so only a made one joins the run's list
+    const changes = [];
+    const account = await ensureProductUser({ ...context, changes }, {
       db,
       authAdmin,
       email,
@@ -61,8 +63,11 @@ async function resolveLogoAuth({ brandConfig, brandRoot, companyRoot, log, env =
         dryRun: false,
         env,
       }),
-      log,
     });
+    if (!account) throw new Error(`MrLogo gave the brand no account: ${changes[0].reason}`);
+
+    context.changes.push(...changes);
+    const { uid } = account;
 
     const userDoc = await db.getDoc(`users/${uid}`);
     const privateKey = userDoc?.api?.privateKey;

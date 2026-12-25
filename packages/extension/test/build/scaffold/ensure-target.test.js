@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, withOrigin } = require('@omega.js/extension/test');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
+const { startRegistry } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
 const package = build.getPackage('main');
@@ -54,13 +55,13 @@ const FRESHNESS = `Checking if ${package.name} is up to date`;
 
 /**
  * A satisfied target with two store keys to publish, checked out from its brand's own
- * repo, and the env of a laptop with no registry to reach, whose `gh` is the stand-in.
+ * repo, and the env of a laptop with no registry to reach, whose `gh`, `npm` and `sfw` are stand-ins.
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
  * @returns {{projectDir: string, env: object, ran: function(): string[], logger: object, lines: string[]}}
- *   `ran`, each `gh` call so far, and `lines`, all that `logger` was told
+ *   `ran`, each call of a stand-in so far, and `lines`, all that `logger` was told
  */
 function deployable(answers = {}) {
-  const { env: { PATH }, ran } = recordTools({ gh: answers });
+  const { env: { PATH }, ran } = recordTools({ gh: answers, npm: {}, sfw: {} });
   const { target: projectDir, configPath } = stageBrand(`{
     brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },
     repo: { provider: 'github', owner: 'acme' },
@@ -221,6 +222,18 @@ describe('ensure-target: the local half every verb runs', () => {
       'gh secret set CHROME_CLIENT_ID --repo acme/staged-brand-omega',
       'gh secret set CHROME_CLIENT_SECRET --repo acme/staged-brand-omega',
     ]);
+  });
+
+  test('deploy precheck: a dry run over an omega that is behind installs nothing, and a line names the version a real one would install', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const registry = await startRegistry({ [package.name]: { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
+    t.after(() => registry.close());
+    const { projectDir, env, ran, logger, lines } = deployable();
+    jetpack.write(path.join(projectDir, 'package.json'), `{ "name": "staged-app", "devDependencies": { "${package.name}": "1.0.0" } }`);
+
+    await deployPrecheck({ projectDir, options: {}, logger, dryRun: true, env: { ...env, npm_config_registry: registry.url } });
+
+    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh ')), []);
+    assert.match(lines.join('\n'), /would.*1\.1\.0/i);
   });
 
   // The dispatched publish reads what push-secrets sends, so that step alone is FATAL.

@@ -12,9 +12,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 
-const envRulesOp = require('../../../src/services/workspace/ensure/env-rules.js');
-const { loadBrand } = require('../../../src/lib/brand.js');
-const { OPERATIONS } = require('../../../src/config.js');
+const envRulesOp = require('../../../../src/services/workspace/ensure/env-rules.js');
+const { loadBrand } = require('../../../../src/lib/brand.js');
+const { OPERATIONS } = require('../../../../src/config.js');
 
 // A real brand root on disk — the op resolves each enabled target's config
 // through @omega.js/config, so the brand's FILE is the honest input.
@@ -105,7 +105,7 @@ const APPLE_ENV = {
 };
 
 describe('env-rules', () => {
-  test('env-rules op: the canonical per-target GA id owes its target\'s secret', async (t) => {
+  test('env-rules op: the canonical per-target GA id owes its target\'s secret, the website\'s none', async (t) => {
     const { lines, keys } = await runOp(t, CANONICAL, {
       env: { RECAPTCHA_SECRET_KEY: null, ...GA_KEYS },
     });
@@ -113,16 +113,12 @@ describe('env-rules', () => {
     // The flagship rule, on the shape brands actually carry: the id lives at
     // targets.<t>.analytics.providers.google.id, so a brand-ROOT evaluation
     // would find nothing to warn about.
-    assert.deepStrictEqual(keys.sort(), [
-      'GOOGLE_ANALYTICS_SECRET_BACKEND',
-      'GOOGLE_ANALYTICS_SECRET_WEB',
-      'RECAPTCHA_SECRET_KEY',
-    ]);
+    assert.deepStrictEqual(keys.sort(), ['GOOGLE_ANALYTICS_SECRET_BACKEND', 'RECAPTCHA_SECRET_KEY']);
 
     const said = lines.join('\n');
-    // The BRAND-level key name — what a human sets in the brand .env — and the
+    // The BRAND-level key name, what a human sets in the brand .env, and the
     // path that requires it.
-    assert.match(said, /GOOGLE_ANALYTICS_SECRET_WEB/);
+    assert.match(said, /GOOGLE_ANALYTICS_SECRET_BACKEND/);
     assert.match(said, /analytics\.providers\.google\.id/);
     assert.match(said, /RECAPTCHA_SECRET_KEY/);
     assert.match(said, /captcha\.providers\.recaptcha\.siteKey/);
@@ -138,27 +134,30 @@ describe('env-rules', () => {
       targets: { web: { type: 'web' }, backend: { type: 'backend' } },
     }, { env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS } });
 
-    assert.deepStrictEqual(keys.sort(), ['GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_WEB']);
+    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_BACKEND']);
   });
 
   test('env-rules op: each target\'s own secret is judged on its own', async (t) => {
-    const { keys } = await runOp(t, CANONICAL, {
-      env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS, GOOGLE_ANALYTICS_SECRET_WEB: 'web-secret' },
+    const { keys } = await runOp(t, {
+      ...CANONICAL,
+      targets: { ...CANONICAL.targets, extension: { type: 'extension', analytics: { providers: { google: { id: 'G-FIXTUREEXT' } } } } },
+    }, {
+      env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS, GOOGLE_ANALYTICS_SECRET_BACKEND: 'backend-secret' },
     });
 
-    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_BACKEND']);
+    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_EXTENSION']);
   });
 
   // The target is addressed by NAME and typed by its `type`: the schema's
   // rules are scoped by TYPE, so a renamed target still owes its type's key.
-  test('env-rules op: a web target NAMED site still owes GOOGLE_ANALYTICS_SECRET_WEB', async (t) => {
+  test('env-rules op: an extension target NAMED companion still owes GOOGLE_ANALYTICS_SECRET_EXTENSION', async (t) => {
     const { keys, lines } = await runOp(t, {
       brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
       analytics: { providers: { google: { id: null } } },
-      targets: { site: { type: 'web', analytics: { providers: { google: { id: 'G-SITE' } } } } },
+      targets: { companion: { type: 'extension', analytics: { providers: { google: { id: 'G-COMPANION' } } } } },
     }, { env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS } });
 
-    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_WEB'], 'the key is the TYPE\'s, the target is found by it');
+    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_EXTENSION'], 'the key is the TYPE\'s, the target is found by it');
     assert.match(lines.join('\n'), /analytics\.providers\.google\.id/);
   });
 

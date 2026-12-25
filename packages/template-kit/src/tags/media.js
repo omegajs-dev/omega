@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { hasSizes } = require('@omega.js/devkit/post-picture');
 const { resolveInput, parseArguments, parseOptions, stripQuotes } = require('../variable-resolver.js');
 
 // Constants (verbatim from the Ruby port)
@@ -45,6 +46,17 @@ function escapeAttr(value) {
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+/**
+ * A caller's address as a page writes it: a list of sizes ends at a space, so
+ * white space is written as `%20`. Nothing else is coded, since markdown has
+ * coded its address already.
+ * @param {string} address
+ * @returns {string}
+ */
+function codeSpaces(address) {
+  return String(address).trim().replace(/\s/g, '%20');
 }
 
 function readFileIfExists(filePath) {
@@ -132,24 +144,29 @@ function prefixSvgIds(svgContent, prefix) {
   return result;
 }
 
+// A picture's address in two parts: up to its ending, and the ending with what follows it
+const PICTURE_ADDRESS = /^([^?#]*)(\.[^./?#]+(?:[?#].*)?)$/;
+
 /**
- * Build the responsive image HTML for a source + options (shared by omega_image,
- * the member/post image-tag properties, and @omega.js/web's markdown image
- * renderer — one image-markup SSOT).
+ * Build the image HTML for a source + options: the one image markup, shared by
+ * omega_image, the member/post image-tag properties and @omega.js/web's markdown
+ * image renderer. A picture the build makes sizes of names each of them, and any
+ * other the one address it has.
  * @param {string} src
  * @param {object} options - alt/title/class/style/width/height/max_width/webp/loading
+ * @param {function(string): boolean} [sized] - does this site's build make sizes of the picture at this address?
  * @returns {string}
  */
-function buildImageHtml(src, options = {}) {
-  const isExternal = /^https?:\/\//.test(src);
-  if (isExternal) return buildExternalImage(src, options);
+function buildImageHtml(src, options = {}, sized = hasSizes) {
+  const address = codeSpaces(src);
+  if (!sized(address)) return buildPlainImage(address, options);
 
-  const rawExtension = path.extname(src);
-  // src is caller-supplied like the options — escape once at derivation;
-  // every interpolation below is attribute-position
-  const srcPath = escapeAttr(rawExtension ? src.slice(0, -rawExtension.length) : src);
-  const extension = escapeAttr(rawExtension);
-  src = escapeAttr(src);
+  // The source is caller-supplied like the options: escaped once here, and every
+  // interpolation below is attribute-position
+  const [, name, ending] = PICTURE_ADDRESS.exec(address);
+  const srcPath = escapeAttr(name);
+  const extension = escapeAttr(ending);
+  src = `${srcPath}${extension}`;
   const maxWidthRaw = options.max_width || false;
   const maxWidth = maxWidthRaw ? String(maxWidthRaw) : false;
 
@@ -219,7 +236,8 @@ function buildOriginalSources(srcPath, extension, maxWidth, src) {
   }
 }
 
-function buildExternalImage(src, options) {
+// The late picture with one address: one on another site, or one the build makes no sizes of
+function buildPlainImage(src, options) {
   src = escapeAttr(src);
   const alt = escapeAttr(options.alt || '');
   const title = escapeAttr(options.title || '');
@@ -253,7 +271,7 @@ const omegaImage = {
     if (!src) return '';
 
     const options = parseOptions(args.slice(1), ctx.lookup);
-    return buildImageHtml(String(src), options);
+    return buildImageHtml(src, options, ctx.site.hasSizes);
   },
 };
 
@@ -266,40 +284,31 @@ const omegaVideo = {
     if (!src) return '';
 
     const options = parseOptions(args.slice(1), ctx.lookup);
-    return buildVideoHtml(String(src), options);
+    return buildVideoHtml(src, options);
   },
 };
 
+/**
+ * Build the video HTML for a source + options. The build makes no sizes of a
+ * video, so it has its one address, on this site as on another.
+ * @param {string} src
+ * @param {object} options - class/style/width/height/autoplay/loop/muted/controls/playsinline/preload/poster
+ * @returns {string}
+ */
 function buildVideoHtml(src, options) {
-  const isExternal = /^https?:\/\//.test(src);
-  if (isExternal) return buildExternalVideo(src, options);
+  const address = codeSpaces(src);
+  const mime = getVideoMimeType(path.extname(address));
 
-  const rawExtension = path.extname(src);
-  // Same attribute-position escaping at derivation as buildImageHtml
-  const srcPath = escapeAttr(rawExtension ? src.slice(0, -rawExtension.length) : src);
-  const extension = escapeAttr(rawExtension);
-  src = escapeAttr(src);
-  const maxWidthRaw = options.max_width || false;
-  const maxWidth = maxWidthRaw ? String(maxWidthRaw) : false;
-
-  let html = '<div class="lazy-loading" data-lazy-load-container>\n';
-  html += '<video\n';
-  html += videoAttributes(options, '\n');
-  html += '>\n';
-  html += buildVideoSources(srcPath, extension, maxWidth, src);
-  html += 'Your browser does not support the video tag.\n';
-  html += '</video>\n';
-  html += '</div>';
-
-  return html;
+  return '<div class="lazy-loading" data-lazy-load-container>'
+    + `<video${videoAttributes(options)}>`
+    + `<source data-lazy="@src ${escapeAttr(address)}" type="video/${mime}">`
+    + 'Your browser does not support the video tag.'
+    + '</video>'
+    + '</div>';
 }
 
-/**
- * Shared <video> attribute rendering. `sep` is '\n' for local (multi-line)
- * and '' (leading-space single-line) for external — matching the Ruby output.
- */
-function videoAttributes(options, sep) {
-  const attr = (text) => (sep === '\n' ? `${text}\n` : ` ${text}`);
+function videoAttributes(options) {
+  const attr = (text) => ` ${text}`;
   const flagOn = (value) => value && value !== '' && value !== 'false';
 
   let html = '';
@@ -314,42 +323,7 @@ function videoAttributes(options, sep) {
   if (options.controls !== 'false' && options.controls !== false) html += attr('controls');
   if (flagOn(options.playsinline)) html += attr('playsinline');
   html += attr(`preload="${escapeAttr(options.preload || 'metadata')}"`);
-  if (options.poster) html += attr(`poster="${escapeAttr(options.poster)}"`);
-
-  return html;
-}
-
-function buildVideoSources(srcPath, extension, maxWidth, src) {
-  const mime = getVideoMimeType(extension);
-  switch (maxWidth) {
-    case '320':
-      return `<source data-lazy="@src ${srcPath}-320px${extension}" type="video/${mime}">\n`;
-    case '640':
-      return `<source data-lazy="@src ${srcPath}-320px${extension}" media="(max-width: 320px)" type="video/${mime}">\n`
-        + `<source data-lazy="@src ${srcPath}-640px${extension}" type="video/${mime}">\n`;
-    case '1024':
-      return `<source data-lazy="@src ${srcPath}-320px${extension}" media="(max-width: 320px)" type="video/${mime}">\n`
-        + `<source data-lazy="@src ${srcPath}-640px${extension}" media="(max-width: 640px)" type="video/${mime}">\n`
-        + `<source data-lazy="@src ${srcPath}-1024px${extension}" type="video/${mime}">\n`;
-    default:
-      return `<source data-lazy="@src ${srcPath}-320px${extension}" media="(max-width: 320px)" type="video/${mime}">\n`
-        + `<source data-lazy="@src ${srcPath}-640px${extension}" media="(max-width: 640px)" type="video/${mime}">\n`
-        + `<source data-lazy="@src ${srcPath}-1024px${extension}" media="(max-width: 1024px)" type="video/${mime}">\n`
-        + `<source data-lazy="@src ${src}" media="(min-width: 1025px)" type="video/${mime}">\n`;
-  }
-}
-
-function buildExternalVideo(src, options) {
-  let html = '<div class="lazy-loading" data-lazy-load-container>';
-  html += '<video';
-  html += videoAttributes(options, '');
-  html += '>';
-
-  const mime = getVideoMimeType(path.extname(src));
-  html += `<source data-lazy="@src ${escapeAttr(src)}" type="video/${mime}">`;
-  html += 'Your browser does not support the video tag.';
-  html += '</video>';
-  html += '</div>';
+  if (options.poster) html += attr(`poster="${escapeAttr(codeSpaces(options.poster))}"`);
 
   return html;
 }
@@ -371,7 +345,7 @@ module.exports = {
   omegaImage,
   omegaVideo,
   buildImageHtml,
-  buildExternalImage,
+  codeSpaces,
   DEFAULT_ICON,
   IMAGE_PLACEHOLDER,
 };

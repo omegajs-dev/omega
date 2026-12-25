@@ -221,20 +221,12 @@ function publishingKeysAnswer(config, env) {
 
 /**
  * A target's resolved config, loaded the way that target's own lane loads it.
- * The backend boot layers its template config under the brand's.
  * @param {string} brandRoot - The scratch brand root.
  * @param {{ name: string, type: string }} target - The target entry.
  * @returns {object} The resolved config.
  */
 function targetView(brandRoot, { name, type }) {
-  const env = envOf();
-  const options = { environment: 'production', env };
-  if (type === 'backend') {
-    options.defaults = loadConfig(path.join(ROOT, 'packages', 'backend', 'templates'), 'backend', { env }).config;
-    delete options.defaults.targets;
-  }
-
-  return loadConfig(path.join(brandRoot, 'targets', name), type, options).config;
+  return loadConfig(path.join(brandRoot, 'targets', name), type, { environment: 'production', env: envOf() }).config;
 }
 
 /**
@@ -376,7 +368,7 @@ function stringLeaves(value) {
 
 const BACKEND_ONLY = [
   'OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY',
-  'RECAPTCHA_SECRET_KEY', 'HCAPTCHA_SECRET', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN', 'SENDGRID_API_KEY', 'BEEHIIV_API_KEY',
+  'RECAPTCHA_SECRET_KEY', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN', 'SENDGRID_API_KEY', 'BEEHIIV_API_KEY',
   'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY', 'COINBASE_COMMERCE_API_KEY',
   'ANTHROPIC_API_KEY', 'NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY', 'GOOGLE_ANALYTICS_SECRET_BACKEND',
 ];
@@ -393,7 +385,7 @@ const DISAGREEMENTS = [
   {
     why: 'the deploy check compared the brand name of a GA secret with its delivery name and dropped the miss; it compares by delivery name now',
     callers: /^devkit\.missingRequiredSecrets@.+$/,
-    keys: ['GOOGLE_ANALYTICS_SECRET_WEB', 'GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_DESKTOP', 'GOOGLE_ANALYTICS_SECRET_EXTENSION', 'GOOGLE_ANALYTICS_SECRET'],
+    keys: ['GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_DESKTOP', 'GOOGLE_ANALYTICS_SECRET_EXTENSION', 'GOOGLE_ANALYTICS_SECRET'],
     change: 'added',
   },
   {
@@ -401,6 +393,12 @@ const DISAGREEMENTS = [
     configs: NO_BACKEND_TARGET,
     callers: /^manager\.runPreflight$/,
     keys: BACKEND_ONLY,
+    change: 'removed',
+  },
+  {
+    why: 'the newsletter is off until a brand writes `enabled: true`, so manage asks no other brand for its key',
+    callers: /^manager\.runPreflight$/,
+    keys: ['BEEHIIV_API_KEY'],
     change: 'removed',
   },
   {

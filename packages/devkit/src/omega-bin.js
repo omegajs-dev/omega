@@ -407,10 +407,10 @@ async function runMonorepoRoot({ root, argv, verb }) {
 
 /**
  * `omega update` at the monorepo root: devkit's own update in each package `--target=`
- * picks, else in every one and then at the root. A failing package never stops the rest,
- * and a stop ends the run.
+ * picks, else in every one and then at the root. A failing package never stops the rest;
+ * a stop ends the run, and so does an npm that cannot say what it holds.
  * @param {object} run - The monorepo `root`, and the `args` after the verb.
- * @returns {Promise<number>} The exit code: the stop's, 1 when a package failed, else 0
+ * @returns {Promise<number>} The exit code: the stop's, 1 when npm or a package failed, else 0
  */
 async function updateMonorepo({ root, args }) {
   const packages = workspacePackages(root);
@@ -419,7 +419,7 @@ async function updateMonorepo({ root, args }) {
 
   // Loaded here alone: no other verb the dispatcher routes needs them
   const { parseArgv } = require('./argv.js');
-  const { runUpdate, updateFlags } = require('./update.js');
+  const { detectNpu, readHold, runUpdate, updateFlags } = require('./update.js');
   const { collectManifests } = require('./workspaces.js');
   const flags = updateFlags(parseArgv(rest));
   const manifest = readPackage(root);
@@ -429,11 +429,22 @@ async function updateMonorepo({ root, args }) {
     ? [...packages, { dirName: path.basename(root), dir: root, manifest }]
     : packages.filter((pkg) => tokens.some((token) => picks(token, pkg)));
 
+  // Every package installs from this one root, so npm is asked once for them all
+  const hasNpu = detectNpu();
+  let hold = null;
+  try {
+    if (!flags.forceFresh) hold = await readHold({ dir: root, hasNpu });
+  } catch (error) {
+    if (error.stopped) return error.exitCode;
+    console.error(`omega: ${error.message}`);
+    return 1;
+  }
+
   let code = 0;
   for (const { dirName, dir, manifest: { name = dirName } } of picked) {
     console.error(`omega: ${name}: omega update ${rest.join(' ')}`.trimEnd());
     try {
-      await runUpdate({ dir, skip, ...flags });
+      await runUpdate({ dir, skip, ...flags, hasNpu, hold });
     } catch (error) {
       if (error.stopped) return error.exitCode;
       console.error(`omega: ${name}: ${error.message}`);

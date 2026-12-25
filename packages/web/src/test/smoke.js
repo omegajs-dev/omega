@@ -8,31 +8,20 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { describe, test } = require('@omega.js/devkit/test');
-const { checkDistLinks, loadExceptions, loadLinkExceptions, EXCEPTIONS_FILE } = require('../link-resolver.js');
+const { linkFindings, loadExceptions, EXCEPTIONS_FILE } = require('../link-resolver.js');
 const { auditDist } = require('../dist-audit.js');
 
 /**
- * The built-output link check as smoke-check lines.
- *
- * Both halves are failures: a link that resolves to nothing, and a declared
- * exception that has started resolving (an exception standing over a fixed link
- * masks the next regression at that URL, so the declared list has to shrink).
- *
+ * The built-output link check as smoke-check lines. Both halves are failures
+ * here: a dead link or picture, and a declared exception that has gone stale.
  * @param {object} options
  * @param {string} options.distDir - the build output
  * @param {string} options.targetRoot - the consumer root (holds the exception list)
  * @returns {string[]} one line per failure (empty = the check passed)
  */
 function linkCheckFailures(options) {
-  const { offenders, stale } = checkDistLinks({
-    distDir: options.distDir,
-    exceptions: loadLinkExceptions(options.targetRoot),
-  });
-
-  return [
-    ...offenders.map((entry) => `dead internal link: ${entry}; add the page or fix the link`),
-    ...stale.map((entry) => `stale link exception in ${EXCEPTIONS_FILE}: ${entry} resolves now; drop it`),
-  ];
+  const { dead, stale } = linkFindings(options);
+  return [...dead, ...stale];
 }
 
 /**

@@ -4,10 +4,11 @@
  * {projectId}.appspot.com).
  */
 const chalk = require('chalk').default;
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
+const { alreadyThere, needsBlaze } = require('../lib/refusals.js');
 
 module.exports = async function ensureStorage(context) {
-  const { firebaseApi: api, projectId, options = {} } = context;
+  const { firebaseApi: api, projectId } = context;
 
   // === READ ===
   const existing = await api.getStorageBucket(projectId);
@@ -17,31 +18,16 @@ module.exports = async function ensureStorage(context) {
     return { state: { storage: { bucket: existing.name } } };
   }
 
-  // === WRITE ===
-  if (options.dryRun) {
-    return dryRunPlan('create the default storage bucket', { output: { storage: { planned: 'create' } } });
-  }
+  // === CHANGE ===
+  const made = await change(context, {
+    what: 'create the default storage bucket',
+    write: () => api.createDefaultStorageBucket(projectId),
+    known: (error) => alreadyThere(error) || needsBlaze(error),
+    help: `Create it by hand: ${chalk.cyan(`https://console.firebase.google.com/project/${projectId}/storage`)}`,
+  });
+  if (!made) return;
 
-  console.log('      Creating storage bucket...');
-  try {
-    const result = await api.createDefaultStorageBucket(projectId);
-
-    if (result.alreadyLinked) {
-      console.log(`      ${chalk.green('✓')} Storage bucket exists: ${chalk.cyan(result.bucket)}`);
-    } else {
-      console.log(`      ${chalk.green('✓')} Storage bucket created: ${chalk.cyan(result.bucket)}`);
-    }
-
-    return { state: { storage: { bucket: result.bucket } } };
-  } catch (error) {
-    console.log(`      ${chalk.yellow('⚠')} Could not create storage bucket${chalk.dim(`: ${error.message}`)}`);
-
-    if (error.message?.includes('BILLING')) {
-      console.log(`      ${chalk.dim('→')} Project must be on the Blaze plan to create storage buckets`);
-    } else {
-      console.log(`      ${chalk.dim('→')} Create manually: ${chalk.cyan(`https://console.firebase.google.com/project/${projectId}/storage`)}`);
-    }
-
-    return { status: 'warned', reason: 'could not create the storage bucket', output: { storage: { error: error.message } } };
-  }
+  // One that was there already is one the read above missed: read back
+  const bucket = made.answer ? made.answer.bucket : (await api.getStorageBucket(projectId))?.name;
+  return { state: { storage: { bucket } } };
 };

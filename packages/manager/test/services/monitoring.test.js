@@ -4,13 +4,14 @@
  * roots via the shared config fixture). Proves skip semantics, org
  * resolution (config wins / lone-org self-heal / multi-org warn), the
  * region repoint, per-target project creation with the right platforms,
- * the converged zero-mutation byte-identical no-op, DSN drift patching,
- * and the dry-run zero-mutation guarantee.
+ * the converged zero-mutation byte-identical no-op, DSN drift patching, what
+ * a refused write does, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../../src/config.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 const service = require('../../src/services/monitoring/index.js');
@@ -92,6 +93,21 @@ function fakeSentry(responses = {}) {
   return api;
 }
 
+/** What Sentry answers of an org that holds nothing of the brand yet, until every write went through. */
+const emptyOrg = () => ({
+  getOrganizations: [ORG],
+  getTeams: [],
+  createTeam: { slug: 'fixture-brand' },
+  getProjects: [],
+  createProject: (org, team, { slug }) => ({ id: `proj-${slug}`, slug }),
+  getProjectKeys: (org, slug) => keysFor(slug.replace('fixture-brand-', '')),
+});
+
+// Sentry's 403 for a token without the scope, as the client throws it
+function refused() {
+  throw new Error('Sentry API error (403): You do not have permission to perform this action.');
+}
+
 function runService(config, { sentry, options = {}, serviceData = {}, brandRoot } = {}) {
   return service.run({
     brandId: 'fixture-brand',
@@ -143,20 +159,12 @@ describe('monitoring', () => {
   // ─── Create-on-missing ───────────────────────────────────────────────────────
   test('monitoring: empty org — team + one project per target created, org and DSNs written back', async () => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-    const api = fakeSentry({
-      getOrganizations: [ORG],
-      getTeams: [],
-      createTeam: { slug: 'fixture-brand' },
-      getProjects: [],
-      createProject: (org, team, { slug }) => ({ id: `proj-${slug}`, slug }),
-      getProjectKeys: (org, slug) => keysFor(slug.replace('fixture-brand-', '')),
-    });
+    const api = fakeSentry(emptyOrg());
 
     const result = await runService(brandConfig(), { sentry: api, brandRoot });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.projects.created, 4);
-    assert.strictEqual(result.output.dsn.landed, 4);
+    assert.deepStrictEqual([...new Set(ended(result, 'projects'))], ['made']);
     assert.strictEqual(result.state.org, 'fixture-org');
     assert.strictEqual(result.state.projectMap.backend.slug, 'fixture-brand-backend');
 
@@ -190,8 +198,33 @@ describe('monitoring', () => {
 
     const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { sentry: api });
 
-    assert.strictEqual(result.output.projects.created, 1);
+    assert.deepStrictEqual(ended(result), ['made']);
     assert.deepStrictEqual(api.callsTo('createProject').map(({ args }) => args[2].slug), ['fixture-brand-web']);
+  });
+
+  // ─── What Sentry refuses ─────────────────────────────────────────────────────
+  test('projects: one refused project fails the step with Sentry\'s reason, and the others are made with their DSNs', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const { createProject, ...answers } = emptyOrg();
+    const api = fakeSentry({ ...answers, createProject: (org, team, project) => (project.slug === 'fixture-brand-backend' ? refused() : createProject(org, team, project)) });
+
+    const result = await runService(brandConfig(), { sentry: api, brandRoot });
+
+    assertRefusedAlone(result, 'projects', /You do not have permission to perform this action/);
+    assert.ok(wordsOf(result, 'failed')[0].includes('fixture-brand-backend'), wordsOf(result, 'failed')[0]);
+    const written = readConfigSource(brandRoot);
+    assert.deepStrictEqual(Object.keys(ALL_TARGETS).filter((target) => written.includes(dsnOf(target))), ['web', 'desktop', 'extension']);
+  });
+
+  test('projects: a refused team fails the step with Sentry\'s reason, and no project is asked for', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const api = fakeSentry({ ...emptyOrg(), createTeam: refused });
+
+    const result = await runService(brandConfig(), { sentry: api });
+
+    assertRefusedAlone(result, 'projects', /You do not have permission to perform this action/);
+    assert.deepStrictEqual(api.callsTo('createProject'), []);
   });
 
   // A target answers to the NAME its brand gave it: the TYPE picks the
@@ -245,8 +278,7 @@ describe('monitoring', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
-    assert.strictEqual(result.output.projects.synced, 1);
-    assert.strictEqual(result.output.dsn.landed, 0);
+    assert.strictEqual(result.changes, undefined);
     assert.strictEqual(readConfigSource(brandRoot), configured);
   });
 
@@ -262,9 +294,8 @@ describe('monitoring', () => {
       getProjectKeys: keysFor('web'),
     });
 
-    const result = await runService(config, { sentry: api, brandRoot });
+    await runService(config, { sentry: api, brandRoot });
 
-    assert.strictEqual(result.output.dsn.landed, 1);
     assert.deepStrictEqual(api.mutations(), []);
     assert.ok(readConfigSource(brandRoot).includes(dsnOf('web')));
   });
@@ -279,7 +310,7 @@ describe('monitoring', () => {
     const result = await runService(brandConfig(), { sentry: api, brandRoot });
 
     assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.output.projects.orgUnresolved, true);
+    assert.ok(operationsOf(result.warned).includes('projects'));
     assert.deepStrictEqual(api.mutations(), []);
     assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
   });
@@ -323,7 +354,8 @@ describe('monitoring', () => {
       const result = await runService(brandConfig(), { sentry: api, brandRoot });
 
       assert.strictEqual(result.status, 'warned');
-      assert.strictEqual(result.output.projects.orgUnresolved, true);
+      assert.strictEqual(result.failed, undefined);
+      assert.ok(operationsOf(result.warned).includes('projects'));
       assert.deepStrictEqual(api.mutations(), []);
       assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
     } finally {
@@ -342,19 +374,23 @@ describe('monitoring', () => {
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
-  test('monitoring: dry run on an empty org plans everything and mutates nothing', async () => {
+  test('monitoring: dry run on an empty org mutates nothing, and each change is one "would" line and one planned entry', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const api = fakeSentry({
       getOrganizations: [ORG],
+      getTeams: [],
       getProjects: [],
     });
 
     const result = await runService(brandConfig(), { sentry: api, brandRoot, options: { dryRun: true } });
 
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(result.output.projects.planned, [
-      'fixture-brand-web', 'fixture-brand-backend', 'fixture-brand-desktop', 'fixture-brand-extension',
-    ]);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    for (const target of Object.keys(ALL_TARGETS)) {
+      assert.strictEqual(wordsOf(result, 'planned').filter((what) => what.includes(`fixture-brand-${target}`)).length, 1, target);
+    }
+    assert.deepStrictEqual(unsaid(result, lines), []);
     assert.deepStrictEqual(api.mutations(), []);
     assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
   });

@@ -11,6 +11,7 @@ const OPERATIONS = {
     { name: 'defaults', ensure: true },   // Brand lines holding omega's default over a company answer are named; nothing is written
     { name: 'company', ensure: true },    // The ONE key joining this brand to its company, asked when the file carries none
     { name: 'gitignore', ensure: true },  // brand + company .gitignore marker sections (state and secrets never committed)
+    { name: 'gitattributes', ensure: true }, // Brand .gitattributes marker sections (the files that are content, which need no test)
     { name: 'scripts', ensure: true },    // Root manage + deploy minted when missing; target scripts fill from framework projectScripts
     { name: 'node', ensure: true },       // Root .nvmrc + package.json devEngines carry the config's node.toolchain
     { name: 'agents', ensure: true },     // AGENTS.md manager import

@@ -9,10 +9,11 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const aiPictures = require('../../../dist/omega/libraries/email/generators/lib/image-illustrator.js');
 const drawnPictures = require('../../../dist/omega/libraries/email/generators/lib/svg-illustrator.js');
-const { renderNewsletter, renderEmail } = require('../../../dist/omega/libraries/email/generators/lib/mjml-template.js');
+const { renderNewsletter } = require('../../../dist/omega/libraries/email/generators/lib/mjml-template.js');
 const { contrast, parseHex } = require('../../../dist/vendor/devkit/brand-tokens.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { modelServer } = require('../../lib/_model-server.js');
+const { buttonsOf, colorOf } = require('../../lib/_mail-colors.js');
 
 const BRAND = {
   id: 'testco',
@@ -97,27 +98,18 @@ async function mail(template, { color, theme } = {}, changes = {}) {
   return html.toLowerCase();
 }
 
-/** The color some words of a mail are shown in: their own element's, else that of the nearest one around it. */
-function inkOf(html, words) {
-  const $ = cheerio.load(html);
-  const element = $('*').filter((index, node) => $(node).text().trim() === words.toLowerCase()).last();
-
-  return element.add(element.parents()).filter((index, node) => $(node).css('color')).last().css('color');
-}
-
 /** The three colors of a clean issue, read where each is seen: a source's number, the intro and the page. */
 async function cleanColors(look) {
-  const html = await mail('clean', look);
+  const $ = cheerio.load(await mail('clean', look));
 
-  return { primary: inkOf(html, '[1]'), text: inkOf(html, ISSUES.clean.intro), page: cheerio.load(html)('body').css('background-color') };
+  return { primary: colorOf($, '[1]'), text: colorOf($, ISSUES.clean.intro.toLowerCase()), page: $('body').css('background-color') };
 }
 
 /** The buttons of a clean issue that are filled with this color: each one's label, and the color of its words. */
 async function buttonsIn(fill, look) {
-  const $ = cheerio.load(await mail('clean', look, WITH_BUTTON));
-  const filled = $('a').toArray().filter((node) => $(node).css('background') === fill);
+  const buttons = buttonsOf(cheerio.load(await mail('clean', look, WITH_BUTTON)));
 
-  return Object.fromEntries(filled.map((node) => [$(node).text().trim(), $(node).css('color')]));
+  return Object.fromEntries(buttons.filter((button) => button.fill === fill).map(({ label, ink }) => [label, ink]));
 }
 
 /** In each template the labels are in this color, and so is all else that omega's own newsletter has in its purple. */
@@ -125,7 +117,7 @@ async function assertDrawnIn(color, look) {
   for (const template of Object.keys(ISSUES)) {
     const html = await mail(template, look);
 
-    assert.strictEqual(inkOf(html, '[1]'), color, `${template}: a source's number`);
+    assert.strictEqual(colorOf(cheerio.load(html), '[1]'), color,`${template}: a source's number`);
     assert.strictEqual(html, (await mail(template)).replaceAll(OMEGA.primary, color), `${template}: its links, labels and lines`);
   }
 }
@@ -208,30 +200,4 @@ describe('A newsletter with no color of its own', () => {
     assert.deepStrictEqual(await cleanColors({ color: 'grass green' }), OMEGA);
     assert.deepStrictEqual(await buttonsIn(OMEGA.primary, { color: 'grass green' }), { 'read on': '#ffffff' });
   });
-});
-
-describe('The mails that are no newsletter', () => {
-  const MAILS = {
-    card: { title: 'Your export is ready', message: '<p>It holds <strong>42</strong> rows.</p>', button: { url: 'https://testco.example/exports', text: 'Open it' } },
-    order: {
-      event: 'confirmation',
-      id: 'ORD-12345',
-      type: 'subscription',
-      unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: 9.99, frequency: 'monthly' } },
-      _computed: { totalToday: '9.99' },
-    },
-  };
-
-  for (const [template, content] of Object.entries(MAILS)) {
-    test(`the brand's color changes nothing in the ${template} mail`, async () => {
-      const rendered = await Promise.all([undefined, '#FFD600'].map(async (color) => {
-        const brand = { ...BRAND, color };
-        const { html } = await renderEmail({ brand, template, data: { brand, company: { name: 'TestCo', images: {} }, content, email: { subject: 'Hi', preview: 'Hi' }, signoff: { type: 'team' } } });
-
-        return html;
-      }));
-
-      assert.strictEqual(rendered[1], rendered[0]);
-    });
-  }
 });

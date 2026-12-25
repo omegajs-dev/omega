@@ -17,6 +17,37 @@ function isForbidden(error) {
   return error.status === 403 || error.errors?.some((e) => e.code === 10000);
 }
 
+/**
+ * Whether Cloudflare answered that the thing asked for is not there: HTTP 404, or that
+ * number as the error's own code.
+ *
+ * @param {Error} error - A `makeRequest` rejection
+ * @returns {boolean}
+ */
+function isNotFound(error) {
+  return error.status === 404 || Boolean(error.errors?.some((e) => e.code === 404));
+}
+
+/**
+ * Every item of a list Cloudflare answers in pages. A later page is read only when the
+ * first one's result_info says there are more.
+ *
+ * @param {object} api - The client
+ * @param {string} endpoint - The list, its page size in the query when it takes one
+ * @returns {Promise<object[]>}
+ */
+async function listAll(api, endpoint) {
+  const { result, result_info: info } = await api.makeRequest(endpoint);
+  const items = [...(result || [])];
+
+  for (let page = 2; (page - 1) * info?.per_page < info?.total_count; page += 1) {
+    const next = await api.makeRequest(`${endpoint}${endpoint.includes('?') ? '&' : '?'}page=${page}`);
+    items.push(...(next.result || []));
+  }
+
+  return items;
+}
+
 class CloudflareAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
@@ -69,31 +100,11 @@ class CloudflareAPI {
   }
 
   /**
-   * List every zone on the account (paginated)
+   * List every zone on the account
    */
   async getAllZones() {
-    const zones = [];
-    let page = 1;
-    const perPage = 50;
-
-    while (true) {
-      const data = await this.makeRequest(`/zones?page=${page}&per_page=${perPage}`);
-
-      if (!data.result || data.result.length === 0) {
-        break;
-      }
-
-      zones.push(...data.result);
-
-      if (data.result.length < perPage) {
-        break;
-      }
-
-      page++;
-    }
-
-    return zones;
+    return listAll(this, '/zones?per_page=50');
   }
 }
 
-module.exports = { CloudflareAPI, isForbidden };
+module.exports = { CloudflareAPI, isForbidden, isNotFound, listAll };

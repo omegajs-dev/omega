@@ -5,19 +5,29 @@
  * the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
+const { stripVTControlCharacters } = require('node:util');
+const { describe, test, before, after, captureConsole, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { stamp } = require('@omega.js/account/stamp');
 
 const { DEFAULT_USER } = require('../../../src/services/migrations/lib/user-schema.js');
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { assertRefusedAlone } = require('../../lib/changes.js');
+const { startProjects, DENIED, UNAVAILABLE } = require('../../lib/emulator-projects.js');
 const {
-  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith,
+  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith, repeatedIds,
   convergedUser, legacyAttribution, foldedTouch, foldedAttribution,
 } = require('../../lib/migrations-fixtures.js');
 
 const USER = 'users/uid-1';
+
+/** A user as an older release stored the plan: its id and name straight under `subscription`. */
+function flatPlanUser() {
+  const data = convergedUser();
+  delete data.subscription.product;
+  Object.assign(data.subscription, { id: 'premium', name: 'Premium' });
+  return data;
+}
 
 describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
   let google;
@@ -50,22 +60,106 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     });
   });
 
+  test('users: only an answer that no such account exists deletes a document, never a sign-in service that does not answer', async (t) => {
+    // The migration asks again four times, whole seconds apart: those waits alone end at once
+    const { setTimeout: wait } = globalThis;
+    t.mock.method(globalThis, 'setTimeout', (callback, delay, ...rest) => wait(callback, delay % 1000 === 0 ? 0 : delay, ...rest));
+    const project = await projectWith(google, { [USER]: { auth: { uid: 'uid-1' } }, 'users/uid-ghost': { auth: { uid: 'uid-ghost' } } });
+    project.refuse = ({ call, body }) => call === 'accounts:lookup' && body.localId?.includes('uid-1') && UNAVAILABLE;
+
+    const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.notStrictEqual(await project.read(USER), null);
+    assert.deepStrictEqual(project.calls.filter(({ call }) => call === 'DELETE').map(({ path }) => path), ['users/uid-ghost']);
+    assert.strictEqual(result.status, 'warned', 'a document that could not be judged is no refused write');
+  });
+
+  test('users: the file with a document as it was is saved before the document is written or deleted', async () => {
+    const root = stageBrand();
+    const docs = { [USER]: { ...convergedUser(), plan: { id: 'legacy' } }, 'users/uid-ghost': { auth: { uid: 'uid-ghost' } } };
+    const project = await projectWith(google, docs, ['uid-1']);
+    // What the file holds as each write leaves, before Firestore has it
+    const saved = {};
+    project.refuse = ({ write, path }) => {
+      if (!write) return null;
+      const [file] = jetpack.find(root, { matching: `${path.split('/').at(-1)}.json` });
+      saved[path] = file && jetpack.read(file, 'json').before;
+      return null;
+    };
+
+    await runService(brandConfig(), { root, project, options: { migration: 'users', execute: true } });
+
+    assert.deepStrictEqual(saved, docs);
+  });
+
+  // ─── A document that moves while the migration runs ──────────────────────────
+  test('users: a payment that lands between the read and the write is kept, its person is on the --ids line, and the next run migrates the document with it', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const payment = { provider: 'stripe', resourceId: 'sub_paid', price: 10 };
+    const paid = flatPlanUser();
+    Object.assign(paid.subscription.payment, payment);
+    const project = await projectWith(google, { [USER]: flatPlanUser() }, ['uid-1']);
+    project.refuse = async ({ write, path }) => { if (write && path === USER) await project.seed(USER, paid); };
+
+    const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.deepStrictEqual(await project.read(USER), paid);
+    assertRefusedAlone(result, 'users', /changed since/);
+    assert.match(result.failed[0].reason, /uid-1/);
+    assert.strictEqual(repeatedIds(lines), 'uid-1');
+
+    project.refuse = () => null;
+    const next = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.strictEqual(next.status, 'success');
+    const wanted = convergedUser();
+    wanted.subscription.product = { id: 'premium', name: 'Premium' };
+    Object.assign(wanted.subscription.payment, payment);
+    assert.deepStrictEqual(await project.read(USER), wanted);
+  });
+
+  const ORPHAN = { auth: { uid: 'uid-1' } };
+  const RETURNED = { auth: { uid: 'uid-1' }, roles: { admin: false } };
+  for (const [what, stored, uids, meanwhile, left] of [
+    ['goes before its write is not brought back', flatPlanUser(), ['uid-1'], (project) => project.remove(USER), null],
+    ['changes before its delete stays', ORPHAN, [], (project) => project.seed(USER, RETURNED), RETURNED],
+  ]) {
+    test(`users: a document that ${what}, and is on the --ids line`, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const project = await projectWith(google, { [USER]: stored }, uids);
+      project.refuse = async ({ write, path }) => { if (write && path === USER) await meanwhile(project); };
+
+      const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+      assert.deepStrictEqual(await project.read(USER), left);
+      assertRefusedAlone(result, 'users', /uid-1/);
+      assert.strictEqual(repeatedIds(lines), 'uid-1');
+    });
+  }
+
+  test('users: a document whose write was refused is told and counted as refused alone, never as valid too', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const project = await projectWith(google, { [USER]: flatPlanUser() }, ['uid-1']);
+    project.refuse = ({ write }) => write && DENIED;
+
+    const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assertRefusedAlone(result, 'users', /uid-1/);
+    const { totalDocs, validDocs, invalidDocs } = result.output.users;
+    assert.deepStrictEqual({ totalDocs, validDocs, invalidDocs }, { totalDocs: 1, validDocs: 0, invalidDocs: 0 });
+    // A total of none may name the word; the one document may not
+    const told = lines.map(stripVTControlCharacters).filter((line) => /\bvalid\b/i.test(line) && !/\b0\b/.test(line));
+    assert.deepStrictEqual(told, []);
+  });
+
   test('users: converged doc is a zero-mutation no-op that validates', async () => {
     const { result, project } = await migrate(convergedUser());
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(project.writes(), []);
     assert.strictEqual(project.calls.filter(({ call }) => call === 'accounts:lookup').length, 1, 'one account lookup per user');
-    assert.deepStrictEqual(result.output.users, {
-      totalDocs: 1,
-      validDocs: 1,
-      invalidDocs: 0,
-      docsFixed: 0,
-      docsDeleted: undefined,
-      errors: undefined,
-      errorDocIds: undefined,
-      invalidDocIds: undefined,
-    });
+    const { totalDocs, validDocs, invalidDocs, docsFixed } = result.output.users;
+    assert.deepStrictEqual({ totalDocs, validDocs, invalidDocs, docsFixed }, { totalDocs: 1, validDocs: 1, invalidDocs: 0, docsFixed: 0 });
   });
 
   test('users: a doc created at its account\'s whole second, rounded down, is left as it is', async () => {
@@ -93,12 +187,7 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
   });
 
   test('users: flat subscription.id/name become subscription.product in one write', async () => {
-    const data = convergedUser();
-    delete data.subscription.product;
-    data.subscription.id = 'premium';
-    data.subscription.name = 'Premium';
-
-    const { result, project, left } = await migrate(data);
+    const { result, project, left } = await migrate(flatPlanUser());
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(project.writes(), [USER]);
@@ -195,6 +284,38 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     const wanted = convergedUser();
     wanted.attribution.affiliate.code = 'REF4567';
     assert.deepStrictEqual(await project.read(USER), wanted);
+  });
+
+  test('users: a referrer who is gone, or who has no code, leaves no affiliate.referrer behind', async () => {
+    const referredBy = (uid, referrer) => {
+      const data = convergedUser(uid);
+      data.affiliate.referrer = referrer;
+      return data;
+    };
+    const codeless = convergedUser('uid-codeless');
+    codeless.affiliate.code = null;
+    const project = await projectWith(google, {
+      [USER]: referredBy('uid-1', 'uid-gone'), 'users/uid-2': referredBy('uid-2', 'uid-codeless'), 'users/uid-codeless': codeless,
+    }, ['uid-1', 'uid-2', 'uid-codeless']);
+
+    await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.deepStrictEqual(await project.read(USER), convergedUser('uid-1'));
+    assert.deepStrictEqual(await project.read('users/uid-2'), convergedUser('uid-2'));
+  });
+
+  test('users: a referrer who cannot be read stops the migration with Google\'s reason, and affiliate.referrer stays', async () => {
+    const data = convergedUser();
+    data.affiliate.referrer = 'uid-referrer';
+    const project = await projectWith(google, { [USER]: data, 'users/uid-referrer': convergedUser('uid-referrer') }, ['uid-1', 'uid-referrer']);
+    project.refuse = ({ call, path }) => call === 'GET' && path === 'users/uid-referrer' && UNAVAILABLE;
+
+    const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.failed[0].reason, /The service is currently unavailable/);
+    assert.ok(!result.goOn, 'and the run stops there');
+    assert.deepStrictEqual(await project.read(USER), data);
   });
 
   // ─── Attribution ─────────────────────────────────────────────────────────────

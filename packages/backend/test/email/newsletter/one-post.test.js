@@ -57,6 +57,15 @@ describe('One newsletter run creates exactly one Beehiiv post', () => {
     assert.ok(String(posts[0].body.body_content).includes(`/acme/content/${NEWSLETTER_CAMPAIGN_ID}/section-1.png`), 'and its first section\'s image, where the upload put it');
   });
 
+  test('Beehiiv takes the one post, with its subject line and preview text and no readers named', async () => {
+    const { api } = await sentNewsletter();
+    const [post] = api.beehiivPosts();
+
+    assert.ok(post.response, `Beehiiv lists every field of the post: ${Object.keys(post.body).join(', ')}`);
+    assert.deepStrictEqual(post.body.email_settings, { email_subject_line: FIXTURE.subject, email_preview_text: FIXTURE.preheader });
+    assert.strictEqual('recipients' in post.body, false, 'so it goes where Beehiiv sends one that names none: the free tier, on the web and by email');
+  });
+
   test('a testing run\'s one post is a draft, whatever sendAt says', async () => {
     const tomorrow = Math.round(Date.now() / 1000) + 86400;
 

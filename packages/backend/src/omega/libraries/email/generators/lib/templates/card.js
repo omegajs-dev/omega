@@ -14,7 +14,7 @@ function build({ data, theme }) {
     ? `<h2 style="font-size: 32px; line-height: 1.2; font-weight: 500; margin: 0 0 8px;">${escape(title)}</h2>`
     : '';
 
-  return skeleton({ subject: email.subject, preview: email.preview, categories: email.categories }, `
+  return skeleton({ theme, subject: email.subject, preview: email.preview, categories: email.categories }, `
     ${logo(brand, theme)}
     ${cardWrapper(`
         <mj-text padding="0">${titleMjml}${message}</mj-text>

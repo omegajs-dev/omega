@@ -10,13 +10,8 @@
  * mount them twice.
  */
 
-const { mapSrcset } = require('./srcset.js');
+const { mapAttributes, mapAddresses } = require('./page-tags.js');
 const { readHtmlStamp } = require('./html-stamp.js');
-
-// The attributes a browser resolves as a URL. The lookbehind keeps `data-src`,
-// `data-srcset` and friends out of scope (same guard cachebreak-html.js uses):
-// those are runtime-consumed values, and the browser half mounts them itself.
-const URL_ATTR_PATTERN = /(?<![-\w])(href|src|srcset|action)=(?:"([^"]*)"|'([^']*)')/gi;
 
 // A url() target in emitted CSS, with or without quotes.
 const CSS_URL_PATTERN = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")]*))\s*\)/gi;
@@ -98,9 +93,11 @@ function readBuildPathPrefix(pages) {
 }
 
 /**
- * Rewrite a rendered page for a mounted site: every root-relative URL
- * attribute moves under the base path, and <html> carries the value so the
- * browser half (core/js/libs/path-prefix.js) can build URLs too.
+ * Rewrite a rendered page for a mounted site: every root-relative address in
+ * its tags, and a form's `action`, moves under the base path, and <html> carries
+ * the value so the browser half (core/js/libs/path-prefix.js) can build URLs too.
+ * The late loader takes a `data-lazy` address as it stands, so it is mounted
+ * HERE. A `data-src` and its like stay: the script that reads one mounts it.
  * @param {string} html - rendered page
  * @param {string} prefix - resolvePathPrefix output ('' → the page is returned as-is)
  * @returns {string}
@@ -108,18 +105,8 @@ function readBuildPathPrefix(pages) {
 function prefixHtml(html, prefix) {
   if (!prefix) return html;
 
-  const mounted = String(html).replace(
-    URL_ATTR_PATTERN,
-    (attr, name, doubleQuoted, singleQuoted) => {
-      const value = doubleQuoted !== undefined ? doubleQuoted : singleQuoted;
-      const quote = doubleQuoted !== undefined ? '"' : "'";
-      const next = name.toLowerCase() === 'srcset'
-        ? mapSrcset(value, (url) => prefixUrl(url, prefix))
-        : prefixUrl(value, prefix);
-
-      return `${name}=${quote}${next}${quote}`;
-    },
-  );
+  const mount = (url) => prefixUrl(url, prefix);
+  const mounted = mapAttributes(html, (name, value) => (name === 'action' ? mount(value) : mapAddresses(name, value, mount)));
 
   // Stamped AFTER the rewrite, so the value itself can never be mounted twice.
   return mounted.replace(/<html\b/i, `<html data-omega-path-prefix="${prefix}"`);

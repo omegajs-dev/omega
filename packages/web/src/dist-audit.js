@@ -9,16 +9,9 @@
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
+const { tagsOf, attributesOf } = require('./page-tags.js');
 const { readBuildPathPrefix, stripPathPrefix } = require('./path-prefix.js');
-const {
-  CODE_DISPLAY,
-  EXTERNAL,
-  LINK_ATTR,
-  fileDir,
-  normalize,
-  openTag,
-  toPosix,
-} = require('./link-resolver.js');
+const { EXTERNAL, decodeEscapes, fileDir, normalize, toPosix } = require('./link-resolver.js');
 
 // Pages the build COPIES rather than renders: Firebase's self-hosted OAuth
 // helpers (src/firebase-auth-helpers.js), vendor markup no brand authored and
@@ -46,14 +39,11 @@ const FRAMEWORK_HASH_ROUTES = {
 const pageUrl = (id) => normalize(`/${id.replace(/\.html$/, '').replace(/(^|\/)index$/, '$1')}`);
 
 /**
- * Every HTML page a build wrote, read once for all four checks.
- *
- * Code DISPLAY is stripped exactly as the link scan strips it: a `<pre>`
- * block prints escaped source, so the `<img>` inside a docs snippet is
- * characters on the page, not an image the page emits.
- *
+ * Every HTML page a build wrote, read once for all four checks. Its tags are read
+ * as the link check reads them: the `<img>` inside a docs snippet is characters
+ * on the page, not an image the page emits.
  * @param {string} distDir - the build output root
- * @returns {Array<{id: string, url: string, html: string}>} dist-relative id, site URL, markup
+ * @returns {Array<{id: string, url: string, html: string, tags: string[]}>} dist-relative id, site URL, the page and its opening tags
  */
 function readDistPages(distDir) {
   const disk = jetpack.cwd(distDir);
@@ -62,46 +52,36 @@ function readDistPages(distDir) {
   return files
     .map((file) => {
       const id = toPosix(file);
-      return { id, url: pageUrl(id), html: String(disk.read(file)).replace(CODE_DISPLAY, '') };
+      const html = disk.read(file);
+      return { id, url: pageUrl(id), html, tags: tagsOf(html) };
     })
     .filter((page) => !NOT_A_PAGE.test(page.url));
 }
 
 /**
- * One tag's attributes, lowercased names to values, through the link scan's
- * quote-aware attribute reader: the quote that OPENED a value is the
- * quote that closes it.
+ * One tag's attributes, lowercased names to values.
  * @param {string} tag - the raw tag, `<` to `>`
  * @returns {Object<string, string>}
  */
-function attributes(tag) {
-  const out = {};
-  for (const match of tag.matchAll(LINK_ATTR)) {
-    out[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? '';
-  }
-  return out;
-}
+const attributes = (tag) => Object.fromEntries(attributesOf(tag));
 
-const META_TAG = openTag('meta');
+const META_TAG = /^<meta[\s/>]/i;
 
 /** The `content` of the first `<meta name="…">` a page carries ('' = none). */
-function metaContent(html, name) {
-  for (const match of html.matchAll(META_TAG)) {
-    const attr = attributes(match[0]);
+function metaContent(page, name) {
+  for (const tag of page.tags) {
+    if (!META_TAG.test(tag)) continue;
+    const attr = attributes(tag);
     if ((attr.name || '').toLowerCase() === name) return attr.content || '';
   }
   return '';
 }
 
-/** Every element id on a page — the anchors it actually offers. */
-function elementIds(html) {
-  const ids = new Set();
-  for (const match of html.matchAll(LINK_ATTR)) {
-    if (match[1].toLowerCase() !== 'id') continue;
-    const value = match[2] ?? match[3] ?? match[4];
-    if (value) ids.add(value);
-  }
-  return ids;
+/** Every element id on a page: the anchors it actually offers. */
+function elementIds(page) {
+  return new Set(attributesOf(page.tags.join(''))
+    .filter(([name, value]) => name === 'id' && value)
+    .map(([, value]) => value));
 }
 
 /**
@@ -110,7 +90,7 @@ function elementIds(html) {
  * Presence proves nothing — core/head.html emits both tags on every page, so a
  * page whose `meta.description` resolved to nothing ships `content=""` and
  * reads as described to any scan that counts tags.
- * @param {{html: string}} page
+ * @param {{html: string, tags: string[]}} page
  * @returns {string[]} the missing ones ('title', 'description')
  */
 function metaFindings(page) {
@@ -118,7 +98,7 @@ function metaFindings(page) {
 
   const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(page.html);
   if (!title || !title[1].trim()) found.push('title');
-  if (!metaContent(page.html, 'description').trim()) found.push('description');
+  if (!metaContent(page, 'description').trim()) found.push('description');
 
   return found;
 }
@@ -129,21 +109,21 @@ function metaFindings(page) {
 // and the leading space keeps `data-alt=` from answering for it.
 const ALT_ATTR = /\salt(?=[\s=/>]|$)/i;
 
-const IMG_TAG = openTag('img');
+const IMG_TAG = /^<img[\s/>]/i;
 
 /**
  * The image alt check: every `<img>` carries the attribute. An EMPTY `alt` is
  * the decorative declaration and passes — the failure is having no answer at
  * all, which is what leaves a screen reader announcing a file name.
- * @param {{html: string}} page
+ * @param {{tags: string[]}} page
  * @returns {string[]} one entry per image with no alt, by src
  */
 function altFindings(page) {
   const found = new Set();
 
-  for (const match of page.html.matchAll(IMG_TAG)) {
-    if (ALT_ATTR.test(match[0])) continue;
-    const attr = attributes(match[0]);
+  for (const tag of page.tags) {
+    if (!IMG_TAG.test(tag) || ALT_ATTR.test(tag)) continue;
+    const attr = attributes(tag);
     found.add(attr.src || attr['data-src'] || '(no src)');
   }
 
@@ -157,7 +137,7 @@ function altFindings(page) {
  * of the sitemap on purpose. No URL list here, because the dev surface, /admin/,
  * redirect stubs and drafts all carry that same rendered flag.
  *
- * @param {Array<{id: string, url: string, html: string}>} pages
+ * @param {Array<{id: string, url: string, tags: string[]}>} pages
  * @param {Set<string>} listed - the URLs sitemap.xml carries
  * @returns {Map<string, string[]>} page id → its URL, for the orphans
  */
@@ -166,7 +146,7 @@ function sitemapFindings(pages, listed) {
 
   for (const page of pages) {
     if (listed.has(page.url)) continue;
-    if (/noindex/i.test(metaContent(page.html, 'robots'))) continue;
+    if (/noindex/i.test(metaContent(page, 'robots'))) continue;
 
     findings.set(page.id, [page.url]);
   }
@@ -204,7 +184,7 @@ function sitemapUrls(distDir, prefix) {
  * A fragment on a page the build never wrote is skipped on purpose: that is a
  * dead link, the link check reports it, and one break must not read as two.
  *
- * @param {Array<{id: string, url: string, html: string}>} pages
+ * @param {Array<{id: string, url: string, tags: string[]}>} pages
  * @param {string} [prefix] - the base path a mounted build carries
  * @returns {{findings: Map<string, string[]>, sources: Map<string, Set<string>>}}
  */
@@ -212,7 +192,7 @@ function fragmentFindings(pages, prefix) {
   const byUrl = new Map(pages.map((page) => [page.url, page]));
   const ids = new Map();
   const idsOf = (page) => {
-    if (!ids.has(page.id)) ids.set(page.id, elementIds(page.html));
+    if (!ids.has(page.id)) ids.set(page.id, elementIds(page));
     return ids.get(page.id);
   };
 
@@ -222,10 +202,8 @@ function fragmentFindings(pages, prefix) {
   for (const page of pages) {
     const dir = fileDir(page.id);
 
-    for (const match of page.html.matchAll(LINK_ATTR)) {
-      if (match[1].toLowerCase() !== 'href') continue;
-      const value = match[2] ?? match[3] ?? match[4];
-      if (value === undefined) continue;
+    for (const [name, value] of attributesOf(page.tags.join(''))) {
+      if (name !== 'href') continue;
 
       const hash = value.indexOf('#');
       if (hash < 0) continue;
@@ -249,7 +227,7 @@ function fragmentFindings(pages, prefix) {
       if (!target) continue;
 
       const token = `#${fragment}`;
-      if (idsOf(target).has(decodeFragment(fragment))) continue;
+      if (idsOf(target).has(decodeEscapes(fragment))) continue;
       if (frameworkRoutes(target.id).includes(token)) continue;
 
       if (!findings.has(target.id)) findings.set(target.id, []);
@@ -267,19 +245,6 @@ function fragmentFindings(pages, prefix) {
 /** The hashes a page routes in JS, in any language the build wrote it in. */
 function frameworkRoutes(id) {
   return FRAMEWORK_HASH_ROUTES[id] || FRAMEWORK_HASH_ROUTES[id.replace(LANGUAGE_PREFIX, '')] || [];
-}
-
-/**
- * A percent-encoded fragment as the id attribute spells it. A malformed escape
- * is a value the page emitted, not a programmer error here, so it is compared
- * raw rather than crashing the run.
- */
-function decodeFragment(fragment) {
-  try {
-    return decodeURIComponent(fragment);
-  } catch {
-    return fragment;
-  }
 }
 
 /**

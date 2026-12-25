@@ -15,7 +15,7 @@ const { EMAIL_PROVIDERS } = require('../../dist/vendor/config/index.js');
 const { FIELDS, fieldsForProvider } = require('../../dist/omega/libraries/email/constants.js');
 const Marketing = require('../../dist/omega/libraries/email/marketing/index.js');
 const Context = require('../../dist/omega/context.js');
-const { fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
+const { brandConfig, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownOmega } = require('../lib/_own-omega.js');
 
@@ -27,8 +27,8 @@ const providerFile = (id) => require(path.join(PROVIDERS_DIR, `${id}.js`));
 
 applyEnv(PROVIDER_KEYS);
 
-// A marketing block with every row's provider picked, as each loaded config has it
-const PICKED = Object.fromEntries(ROWS.map((row) => [row.role, { providers: { [row.id]: {} } }]));
+// A marketing block with every row's role on and its provider picked
+const PICKED = Object.fromEntries(ROWS.map((row) => [row.role, { enabled: true, providers: { [row.id]: {} } }]));
 
 /** Swap every row's contact calls for recorders; answers who was asked, and what the run answered. */
 async function withContactRecorders(run) {
@@ -102,6 +102,25 @@ describe('Email provider rows: files, operations, field views and the role gate'
     }
   });
 
+  test('rolesOff says why every role asked for is off, and answers null while one is on or none is asked for', () => {
+    const marketing = { ...PICKED, campaigns: { ...PICKED.campaigns, enabled: false } };
+    const env = ownEnv({ BEEHIIV_API_KEY: undefined });
+    const off = (roles, options) => Marketing.rolesOff({ marketing }, roles, { env, ...options });
+    const both = 'the campaigns role is off (marketing.campaigns.enabled: false) and the newsletter role is off (no BEEHIIV_API_KEY)';
+
+    assert.strictEqual(off(['newsletter']), 'the newsletter role is off (no BEEHIIV_API_KEY)');
+    assert.strictEqual(off(['campaigns', 'newsletter']), both);
+    assert.strictEqual(off(undefined), both, 'no roles means every one');
+
+    // The config alone has the newsletter on
+    assert.strictEqual(off(['newsletter'], { keys: false }), null);
+    assert.strictEqual(off(['campaigns', 'newsletter'], { keys: false }), null);
+    assert.strictEqual(Marketing.roleOff({ marketing }, 'newsletter', { env, keys: false }), null);
+
+    assert.strictEqual(off([]), null, 'the send answers an empty list');
+    assert.strictEqual(off(['sendgrid']), null, 'and a word that is no role');
+  });
+
   test('a role that is off is never reached, and the other role still runs', async () => {
     for (const row of ROWS) {
       const ctx = ctxOn({ ...PICKED, [row.role]: { ...PICKED[row.role], enabled: false } });
@@ -113,7 +132,7 @@ describe('Email provider rows: files, operations, field views and the role gate'
 
   test('with beehiiv off a contact is added, synced and removed at SendGrid alone', async () => {
     const { admin } = await ownFirestore();
-    const ctx = ctxOn({ ...PICKED, newsletter: { providers: { beehiiv: false } } }, admin);
+    const ctx = ctxOn({ ...PICKED, newsletter: { enabled: true, providers: { beehiiv: false } } }, admin);
 
     for (const [name, call] of Object.entries({
       add: () => ctx.email.add({ email: EMAIL, firstName: 'Row', lastName: 'Reader' }),
@@ -143,5 +162,27 @@ describe('Email provider rows: files, operations, field views and the role gate'
     assert.strictEqual(result?.newsletter?.success, true, `the newsletter role sends, got ${JSON.stringify(result)}`);
     assert.strictEqual(api.beehiivPosts().length, 1, 'one post goes out through the newsletter role');
     assert.strictEqual(api.singleSends().length, 0, 'the campaigns role is not reached');
+  });
+
+  test('a campaign sent with every role off answers each role\'s own reason, with no code that would end it for good', async () => {
+    const api = fakeProviderApi();
+    const config = brandConfig();
+
+    config.marketing.campaigns.enabled = false;
+    config.marketing.newsletter.providers.beehiiv = false;
+
+    const result = await withProviderApi(api, () => campaignCtx({ config }).ctx.email.sendCampaign({
+      name: '[TEST] Every role off',
+      subject: 'Every role off',
+      template: 'card',
+      data: { content: { title: 'Off', message: 'Never sent.' } },
+      sendAt: 'now',
+    }));
+
+    assert.deepStrictEqual(result, {
+      campaigns: { success: false, error: 'the campaigns role is off (marketing.campaigns.enabled: false)' },
+      newsletter: { success: false, error: 'the newsletter role is off (marketing.newsletter.providers.beehiiv: false)' },
+    });
+    assert.deepStrictEqual(api.calls, [], 'no service is asked');
   });
 });

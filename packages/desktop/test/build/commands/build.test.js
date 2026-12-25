@@ -18,7 +18,7 @@ const pkg     = require(path.join(commandsDir, 'package.js'));
 const publish = require(path.join(commandsDir, 'publish.js'));
 const assert = require('node:assert/strict');
 const { describe, test, steps, ownEnv, captureConsole, writeTree } = require('@omega.js/desktop/test');
-const { SRC, inProject } = require('../../lib/_in-project.js');
+const { SRC, inProject, endOf } = require('../../lib/_in-project.js');
 
 // Record the steps a plan runs, in order, without executing anything real. The step
 // implementations are the seam the pipeline takes as an argument: nothing is faked,
@@ -33,26 +33,34 @@ function recorder(log) {
   };
 }
 
-/**
- * Run `omega publish --local` in a project with this releases switch, each pipeline step
- * recorded in place of run: the real ones build, sign and upload for minutes.
- * @param {object} t - The case's context.
- * @param {object|boolean} [releases] - The desktop target's `releases`; none leaves the key out.
- * @returns {Promise<{ ran: string[], said: string }>} Each step in order, and every line printed.
- */
-async function publishLocal(t, releases) {
-  const dir = writeTree({
+// What the config check says of a target entry whose one fault is a key nobody declares.
+const BAD = { notAKey: true };
+const REFUSED = /^config\/omega\.json5 is invalid:\n {2}1\. config\.notAKey is not a key the schema declares/;
+
+/** A project whose desktop entry holds these keys beside its type. */
+function projectWith(entry) {
+  return writeTree({
     'package.json': JSON.stringify({ name: 'acme-desktop', version: '1.0.0' }),
     'config/omega.json5': JSON.stringify({
       brand: { id: 'acme', name: 'Acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
-      targets: { desktop: { type: 'desktop', releases } },
+      targets: { desktop: { type: 'desktop', ...entry } },
     }),
   }, 'desktop-publish-');
-  const ran = [];
+}
+
+/**
+ * Run `omega publish --local` in a project, each pipeline step recorded in place of run:
+ * the real ones build, sign and upload for minutes.
+ * @param {object} t - The case's context.
+ * @param {object} [entry] - The desktop entry's keys beside its type.
+ * @param {string[]} [ran] - Where each step is noted, for a run that throws.
+ * @returns {Promise<{ ran: string[], said: string }>} Each step in order, and every line printed.
+ */
+async function publishLocal(t, entry, ran = []) {
   const lines = captureConsole(t, ['log', 'info', 'warn']);
 
-  await inProject(dir, async (publishVerb) => {
+  await inProject(projectWith(entry), async (publishVerb) => {
     Object.assign(require(path.join(SRC, 'utils', 'build-pipeline.js')).RUNNERS, recorder(ran));
     await publishVerb({ local: true });
   }, 'commands/publish.js', { env: ownEnv(['OMEGA_BUILD_MODE', 'OMEGA_IS_PUBLISH']) });
@@ -185,10 +193,27 @@ describe('build verbs: the CLI owns the pipeline and its env flags', () => {
   }));
 });
 
+describe('a config the check refuses stops a build and a publish', () => {
+  test('a publish ends before its first step: nothing is cleaned, checked, signed or built', async (t) => {
+    const ran = [];
+
+    await assert.rejects(publishLocal(t, BAD, ran), { message: REFUSED });
+    assert.deepStrictEqual(ran, []);
+  });
+
+  test('a build ends at its bundle, which writes nothing', async () => {
+    const dir = projectWith(BAD);
+    const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: 'true', OMEGA_LICENSE_KEY: undefined, OMEGA_BUILD_OUTPUT: undefined });
+
+    await assert.rejects(inProject(dir, endOf, 'gulp/tasks/bundle.js', { env }), { message: REFUSED });
+    assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false);
+  });
+});
+
 describe('omega publish --local follows the releases switch', () => {
   for (const releases of [false, { enabled: false }]) {
     test(`releases: ${JSON.stringify(releases)} packages under the same credential checks, and says releases are off`, async (t) => {
-      const { ran, said } = await publishLocal(t, releases);
+      const { ran, said } = await publishLocal(t, { releases });
 
       assert.deepStrictEqual(ran, ['clean', 'ship-keys', 'validate-certs', 'gulp:packageBuild']);
       assert.match(said, /Releases are off/);
@@ -197,7 +222,7 @@ describe('omega publish --local follows the releases switch', () => {
 
   for (const [world, releases] of [['no releases block', undefined], ['releases: {}', {}]]) {
     test(`${world} publishes, and never says releases are off`, async (t) => {
-      const { ran, said } = await publishLocal(t, releases);
+      const { ran, said } = await publishLocal(t, { releases });
 
       assert.strictEqual(ran.at(-1), 'gulp:publish');
       assert.doesNotMatch(said, /Releases are off/);

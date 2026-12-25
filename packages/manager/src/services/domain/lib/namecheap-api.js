@@ -155,13 +155,18 @@ class NamecheapAPI {
    * @param {string} sld - Second level domain
    * @param {string} tld - Top level domain
    * @param {string[]} nameservers - Array of nameserver hostnames
+   * @throws {Error} A refusal, which Namecheap can also give inside an answer that says OK
    */
   async setCustomNameservers(sld, tld, nameservers) {
-    await this.makeRequest('namecheap.domains.dns.setCustom', {
+    const xml = await this.makeRequest('namecheap.domains.dns.setCustom', {
       SLD: sld,
       TLD: tld,
       Nameservers: nameservers.join(','),
     });
+
+    if (/\bUpdated="false"/i.test(xml)) {
+      throw new Error('Namecheap API error: it answered that the nameservers were not updated');
+    }
   }
 }
 

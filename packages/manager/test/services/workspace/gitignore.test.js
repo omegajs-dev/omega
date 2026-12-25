@@ -8,7 +8,8 @@ const { describe, test, mkTmp, run, captureConsole } = require('@omega.js/devkit
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { ensureGitignore, renderBrandGitignore, renderCompanyGitignore } = require('../../../src/lib/gitignore.js');
+const { ensureMarkedFile } = require('@omega.js/devkit/marked-file');
+const { renderBrandGitignore, renderCompanyGitignore } = require('../../../src/lib/gitignore.js');
 const gitignoreOp = require('../../../src/services/workspace/ensure/gitignore.js');
 
 const DEFAULT = '# ========== Default Values ==========';
@@ -79,7 +80,7 @@ describe('gitignore', () => {
     const before = `${DEFAULT}\nnode_modules/\ndist/\n.omega/\nlogs/\ntest/e2e/.logs/\n.env\n.env.*\n.DS_Store\n\n${CUSTOM}\nmine/\n`;
     fs.writeFileSync(path.join(root, '.gitignore'), before);
 
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'healed');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'healed');
     const { entries, custom } = halves(readGitignore(root));
     assert.ok(entries.includes(PRIVATE_SETTINGS));
     assert.strictEqual(custom, 'mine/\n');
@@ -91,53 +92,53 @@ describe('gitignore', () => {
     assert.deepStrictEqual(halves(contents), { entries: ['.env', '.env.*', '.omega/'], custom: '' });
   });
 
-  // ─── ensureGitignore ─────────────────────────────────────────────────────────
+  // ─── The marked-file writer, on each template ────────────────────────────────
   test('gitignore: a missing file is created from the template, then present', () => {
     const root = mkTmp('omega-gitignore-');
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'created');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'created');
     assert.strictEqual(readGitignore(root), renderBrandGitignore());
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'present');
   });
 
   test('gitignore: an unmarked brand file of framework lines only converges to the template', () => {
     const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), UNMARKED_BRAND);
 
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'converged');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'converged');
     assert.strictEqual(readGitignore(root), renderBrandGitignore(), 'every old header and entry was the framework\'s');
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present', 'a second run writes nothing');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'present', 'a second run writes nothing');
   });
 
   test('gitignore: an unmarked file keeps every consumer line under Custom, nothing duplicated', () => {
     const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\ntest/e2e/.logs/\n\n# Omega manager state (durable IDs + per-run output)\n.omega/\n\n# my own\n*.log\n');
 
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'converged');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'converged');
     const contents = readGitignore(root);
     assert.strictEqual(contents, `${renderBrandGitignore()}# my own\n*.log\n`);
     for (const entry of ['node_modules/', 'test/e2e/.logs/']) {
       assert.strictEqual(contents.split('\n').filter((line) => line === entry).length, 1, entry);
     }
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'present');
   });
 
   test('gitignore: a marked file heals its Default section and keeps the Custom section verbatim', () => {
     const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), `${DEFAULT}\nnode_modules/\nretired-by-the-framework/\n\n${CUSTOM}\nmy-secret-dir/\n`);
 
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'healed');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'healed');
     assert.strictEqual(readGitignore(root), `${renderBrandGitignore()}my-secret-dir/\n`);
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore()), 'present');
   });
 
   test('gitignore: a dry run returns the verdict and writes nothing', () => {
     const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\n');
-    assert.strictEqual(ensureGitignore(root, renderBrandGitignore(), { dryRun: true }), 'converged');
+    assert.strictEqual(ensureMarkedFile(root, '.gitignore', renderBrandGitignore(), { dryRun: true }), 'converged');
     assert.strictEqual(readGitignore(root), 'node_modules/\n');
 
     const empty = mkTmp('omega-gitignore-');
-    assert.strictEqual(ensureGitignore(empty, renderBrandGitignore(), { dryRun: true }), 'created');
+    assert.strictEqual(ensureMarkedFile(empty, '.gitignore', renderBrandGitignore(), { dryRun: true }), 'created');
     assert.strictEqual(fs.existsSync(path.join(empty, '.gitignore')), false);
   });
 

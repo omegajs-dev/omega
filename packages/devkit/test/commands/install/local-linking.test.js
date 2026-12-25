@@ -16,11 +16,13 @@ const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 const local = require('../../../src/local');
 const { assertBrandLockfile } = require('../../../src/brand-version');
 const { regenerateLockfile } = require('../../../src/lockfile');
-const { agedPackage, npmEnv } = require('../../lib/_aged-package.js');
+const { commandOnPath } = require('../../../src/command-path.js');
+const { day, agedPackage, npmEnv, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../../lib/_aged-package.js');
 
 const MONOREPO_ROOT = fs.realpathSync(path.resolve(__dirname, '..', '..', '..', '..', '..'));
 const FIXTURES = path.join(__dirname, '..', '..', 'fixtures', 'local');
 const FAKE_MONOREPO = path.join(FIXTURES, 'fake-monorepo');
+const NO_EXCLUDE_LIST = noExcludeList();
 
 /**
  * Stage a brand root whose one target declares @omega.js/web, beside a
@@ -101,21 +103,22 @@ function makeNestedBrand(dependencies) {
 /**
  * The loopback registry holding `@omega.js/client@0.1.0` and any package a case
  * adds, up while `fn` runs. The `env` it hands `fn` points npm at it, on a cache
- * of its own.
+ * and a user file of its own.
  *
  * @param {function} fn - async ({ url, requests, env }) => void
- * @param {object} [extra] - More packages, as `agedPackage` answers one, by name; one of the client's name takes its place.
+ * @param {object} [extra] - More packages, as `agedPackage` answers one, by name.
+ * @param {string} [npmrc] - What the user file holds; none sets nothing.
  */
-async function withRegistry(fn, extra = {}) {
+async function withRegistry(fn, extra = {}, npmrc) {
   const registry = await startRegistry({ '@omega.js/client': agedPackage('@omega.js/client', { '0.1.0': 60 }), ...extra });
   try {
-    await fn({ url: registry.url, requests: registry.requests, env: npmEnv(registry) });
+    await fn({ url: registry.url, requests: registry.requests, env: npmEnv(registry, npmrc) });
   } finally {
     await registry.close();
   }
 }
 
-// ---- A lock omega writes, and the release age window
+// ---- A lock omega writes, and the wait of the person's own npm
 
 /**
  * A brand of its own, under no outer workspace, so npm installs into it.
@@ -127,14 +130,20 @@ function standalone(nested) {
   return nested;
 }
 
-/** `dep` as its registry holds it: one release long past the window, and one a day old. */
-const agedDep = () => ({ dep: agedPackage('dep', { '1.0.0': 60, '1.1.0': 1 }) });
+/** The versions of `names` a lock holds: the brand's own, or npm's record of the copies it installed. */
+const versionsIn = (file, names) => {
+  const { packages } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return Object.fromEntries(names.map((name) => [name, packages[`node_modules/${name}`].version]));
+};
+const lockedVersions = (brand, ...names) => versionsIn(path.join(brand, 'package-lock.json'), names);
+const installedVersions = (brand, ...names) => versionsIn(path.join(brand, 'node_modules', '.package-lock.json'), names);
 
-/** The version of `name` a lock names: the brand's own, or npm's record of the copies it installed. */
-const lockedVersion = (brand, name, lock = 'package-lock.json') => (
-  JSON.parse(fs.readFileSync(path.join(brand, lock), 'utf8')).packages[`node_modules/${name}`].version
-);
-const installedVersion = (brand, name) => lockedVersion(brand, name, path.join('node_modules', '.package-lock.json'));
+/** Write a brand's lock with npm itself, omega's code nowhere in it. */
+async function lockWithNpm(brand, env, ...flags) {
+  // Awaited, never a sync run: the registry npm reads is in this process
+  const npm = start('npm', ['install', '--package-lock-only', ...flags], { cwd: brand, env });
+  assert.strictEqual((await npm.done).status, 0, npm.output());
+}
 
 /** The lock the local era left behind: @omega.js/client a LINK into a checkout. */
 function writeStaleLinkLock(brand, linkTarget) {
@@ -349,7 +358,9 @@ describe('local', () => {
       name: 'scratch-target-b', private: true, devDependencies: { '@omega.js/devkit': '*' },
     }));
 
-    const actions = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
+    // Every spec is a folder, so npm asks no registry
+    const env = npmEnv(process);
+    const actions = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env });
     assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
       { name: '@omega.js/client', action: 'link' },
       { name: '@omega.js/devkit', action: 'link' },
@@ -367,7 +378,7 @@ describe('local', () => {
 
     // Rerun converges: everything skips, no manifest churn
     const before = fs.readFileSync(path.join(targetA, 'package.json'), 'utf8');
-    const again = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
+    const again = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env });
     assert.deepStrictEqual(again.map(({ action }) => action), ['skip', 'skip'], 'second run all-skip');
     assert.strictEqual(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'), before, 'no rewrite on rerun');
   });
@@ -667,7 +678,7 @@ describe('local', () => {
 
   test('linkLocalPackages writes the BRAND\'s own lockfile when the brand sits inside an outer workspace', async () => {
     const { outer, brand, targetA } = makeNestedBrand({ '@omega.js/client': '*' });
-    await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
+    await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env: npmEnv(process) });
 
     const spec = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8')).dependencies['@omega.js/client'];
     const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
@@ -795,59 +806,63 @@ describe('local', () => {
     });
   });
 
-  // ---- A lock omega writes never takes a release inside the age window
-  test('regenerateLockfile locks the release past the window, never the day-old one', async () => {
-    const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
+  // ---- A lock omega writes takes what the person's own npm settings take
+  test('regenerateLockfile locks a listed name at its day-old release, and the rest at the one past the person\'s wait', { skip: NO_EXCLUDE_LIST }, async () => {
+    const { brand } = standalone(makeNestedBrand({ own: '^1.0.0', dep: '^1.0.0' }));
 
     await withRegistry(async ({ env }) => {
       await regenerateLockfile({ root: brand, env });
-      assert.strictEqual(lockedVersion(brand, 'dep'), '1.0.0');
-    }, agedDep());
+      assert.deepStrictEqual(lockedVersions(brand, 'own', 'dep'), { own: '1.1.0', dep: '1.0.0' });
+    }, youngReleases(), WAITS_BUT_OWN);
   });
 
-  test('restoreRegistrySpecs installs and locks the release past the window, never the day-old one', async () => {
-    const { brand, targetA } = standalone(makeLinkedBrand({ dep: '^1.0.0' }));
+  test('restoreRegistrySpecs installs and locks what the person\'s npm takes', { skip: NO_EXCLUDE_LIST }, async () => {
+    const { brand, targetA } = standalone(makeLinkedBrand({ own: '^1.0.0', dep: '^1.0.0' }));
 
     await withRegistry(async ({ env }) => {
       await local.restoreRegistrySpecs({ dir: targetA, env });
-      assert.strictEqual(installedVersion(brand, 'dep'), '1.0.0', 'the installed copy');
-      assert.strictEqual(lockedVersion(brand, 'dep'), '1.0.0', 'the lock');
-    }, agedDep());
+      assert.deepStrictEqual(installedVersions(brand, 'own', 'dep'), { own: '1.1.0', dep: '1.0.0' }, 'the installed copies');
+      assert.deepStrictEqual(lockedVersions(brand, 'own', 'dep'), { own: '1.1.0', dep: '1.0.0' }, 'the lock');
+    }, youngReleases(), WAITS_BUT_OWN);
   });
 
-  test('linkLocalPackages installs and locks the release past the window, never the day-old one', async () => {
-    const { brand, targetA } = standalone(makeNestedBrand({ '@omega.js/client': '*', dep: '^1.0.0' }));
+  test('linkLocalPackages installs and locks what the person\'s npm takes', { skip: NO_EXCLUDE_LIST }, async () => {
+    const { brand, targetA } = standalone(makeNestedBrand({ '@omega.js/client': '*', own: '^1.0.0', dep: '^1.0.0' }));
 
     await withRegistry(async ({ env }) => {
       await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env });
-      assert.strictEqual(installedVersion(brand, 'dep'), '1.0.0', 'the installed copy');
-      assert.strictEqual(lockedVersion(brand, 'dep'), '1.0.0', 'the lock');
-    }, agedDep());
+      assert.deepStrictEqual(installedVersions(brand, 'own', 'dep'), { own: '1.1.0', dep: '1.0.0' }, 'the installed copies');
+      assert.deepStrictEqual(lockedVersions(brand, 'own', 'dep'), { own: '1.1.0', dep: '1.0.0' }, 'the lock');
+    }, youngReleases(), WAITS_BUT_OWN);
   });
 
-  test('restoreRegistrySpecs flips to a family release published yesterday: the window never holds the exact pin', async () => {
-    const { brand, targetA } = standalone(makeLinkedBrand());
+  test('regenerateLockfile locks a day-old release where nothing sets a wait', async (t) => {
+    const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
+    const plain = standalone(makeNestedBrand({ dep: '^1.0.0' })).brand;
 
     await withRegistry(async ({ env }) => {
-      await local.restoreRegistrySpecs({ dir: targetA, env });
-      assert.strictEqual(installedVersion(brand, '@omega.js/client'), '0.1.0');
-      assert.strictEqual(lockedVersion(brand, '@omega.js/client'), '0.1.0');
-    }, { '@omega.js/client': agedPackage('@omega.js/client', { '0.1.0': 1 }) });
+      // A wrapper named npm can hold a wait that no setting shows, so npm's own lock tells
+      await lockWithNpm(plain, env);
+      if (lockedVersions(plain, 'dep').dep !== '1.1.0') {
+        t.skip(`${commandOnPath('npm', { env })} adds a wait of its own`);
+        return;
+      }
+
+      await regenerateLockfile({ root: brand, env });
+      assert.deepStrictEqual(lockedVersions(brand, 'dep'), { dep: '1.1.0' });
+    }, youngReleases());
   });
 
   test('regenerateLockfile keeps a day-old release the lock already names', async () => {
     const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
 
     await withRegistry(async ({ env }) => {
-      // Awaited, never a sync run: the registry npm reads is in this process. The age is
-      // typed, since the machine may hold a wait of its own for every npm install.
-      const npm = start('npm', ['install', '--package-lock-only', '--min-release-age=0'], { cwd: brand, env });
-      assert.strictEqual((await npm.done).status, 0, npm.output());
-      assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0', 'the lock an npm with no wait wrote');
+      await lockWithNpm(brand, env, '--min-release-age=0');
+      assert.deepStrictEqual(lockedVersions(brand, 'dep'), { dep: '1.1.0' }, 'the lock an npm told to wait no days wrote');
 
       await regenerateLockfile({ root: brand, env });
-      assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0');
-    }, agedDep());
+      assert.deepStrictEqual(lockedVersions(brand, 'dep'), { dep: '1.1.0' });
+    }, youngReleases(), WAITS_BUT_OWN);
   });
 
   test('regenerateLockfile refuses a range only a day-old release satisfies, naming it, and puts the old lock back as it was', async () => {
@@ -857,9 +872,10 @@ describe('local', () => {
     const old = `${JSON.stringify({ name: 'nested-brand', lockfileVersion: 3, requires: true, packages: { '': { name: 'nested-brand', workspaces: ['targets/*'] } } }, null, 5)}\n\n`;
     fs.writeFileSync(lockFile, old);
 
+    // The wait is a written date: every npm holds one, and npm before 11.10 ignores a written age
     await withRegistry(async ({ env }) => {
       await assert.rejects(regenerateLockfile({ root: brand, env }), { message: /\bdep@\^1\.1\.0/ });
       assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), old);
-    }, agedDep());
+    }, youngReleases(), `before=${day(7)}\n`);
   });
 });

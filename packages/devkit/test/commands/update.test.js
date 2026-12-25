@@ -1,17 +1,19 @@
 /**
- * `omega update` core: classification, wanted-resolution, quarantine math,
- * file:-spec skipping, install selection, and install-command routing (npu vs
- * npm). Every lookup reads a real registry on a loopback port, set through the
- * env as npm's own is; the install is recorded, but for one through real npm.
+ * `omega update` core: classification, wanted-resolution, the hold npm's own
+ * settings put on young releases, file:-spec skipping, install selection, and
+ * install-command routing (npu vs npm). Every lookup reads a real registry on a
+ * loopback port, set through the env as npm's own is; an install is recorded,
+ * but in the cases named for real npm.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const update = require('../../src/update.js');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
-const { day, agedPackage, npmEnv } = require('../lib/_aged-package.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
+const { day, agedPackage, npmEnv, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../lib/_aged-package.js');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -36,11 +38,6 @@ const REGISTRY = {
     latest: '5.5.5',
     versions: ['5.5.5'],
     time: { '5.5.5': day(1000) },
-  },
-  '@omega.js/web': {
-    latest: '0.55.0',
-    versions: ['0.54.1', '0.55.0'],
-    time: { '0.55.0': day(1), '0.54.1': day(30) },
   },
   'day-old-pkg': {
     latest: '1.1.0',
@@ -71,15 +68,16 @@ const REGISTRY = {
     versions: ['2.0.0', '3.0.0', '3.1.0', '4.0.0'],
     time: { '4.0.0': day(200), '3.1.0': day(1), '3.0.0': day(30), '2.0.0': day(400) },
   },
-  'workkit-core': {
-    latest: '0.119.1',
-    versions: ['0.119.0', '0.119.1'],
-    time: { '0.119.1': day(1), '0.119.0': day(3) },
-  },
 };
 
-// The env npm is set to that registry in, once it listens
+// The env npm is set to that registry in, once it listens, on a user file that sets nothing
 let env;
+
+// What an npm with no wait answers, and one that takes nothing of the last 7 days. The date
+// is a noon, so it reads as one day in every zone.
+const NO_HOLD = { before: null, exempt: [] };
+const WEEK_AGO = day(7).slice(0, 10);
+const WEEK_HOLD = { before: new Date(`${WEEK_AGO}T12:00:00.000Z`), exempt: [] };
 
 /** Stage a target dir with a package.json and optional installed copies. */
 function stageTarget(manifest, installed = {}) {
@@ -95,13 +93,13 @@ function stageTarget(manifest, installed = {}) {
 
 // ─── Apply selection ─────────────────────────────────────────────────────────
 
-async function fixtureRows(minAge = 7) {
+async function fixtureRows() {
   const dir = stageTarget({
     name: 'sel',
     dependencies: { 'stable-pkg': '^1.2.3', 'fresh-pkg': '^2.0.0' },
     devDependencies: { 'breaking-pkg': '^1.0.0' },
   }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
-  const report = await update.buildUpdateReport({ dir, env, minAge });
+  const report = await update.buildUpdateReport({ dir, env, hold: WEEK_HOLD });
   return report.rows;
 }
 
@@ -116,34 +114,24 @@ function collectLogger() {
  * `omega update` over one dependency at its manifest version, its installs recorded.
  * @param {string} name
  * @param {string} spec - What the manifest holds
- * @param {object} [flags] - The run's flags
+ * @param {object} [flags] - The run's flags, and its `hold` where that is not the week's
  * @returns {Promise<{ commands: string[], lines: string[], selection: object|null }>}
  */
 async function runOver(name, spec, flags = {}) {
   const dir = stageTarget({ name: 'one', dependencies: { [name]: spec } }, { [name]: spec.replace(/^[~^]/, '') });
   const logger = collectLogger();
   const commands = [];
-  const { selection } = await update.runUpdate({ dir, logger, env, hasNpu: false, execFn: (command) => commands.push(command), ...flags });
+  const { selection } = await update.runUpdate({
+    dir, logger, env, hold: WEEK_HOLD, hasNpu: false, execFn: (command) => commands.push(command), ...flags,
+  });
   return { commands, lines: logger.lines, selection };
-}
-
-// ─── The quarantine allowlist ────────────────────────────────────────────────
-
-/** One run holding a family release and a third-party release, both 1 day old. */
-async function familyReport() {
-  const dir = stageTarget({
-    name: 'family',
-    dependencies: { '@omega.js/web': '0.54.1', 'day-old-pkg': '^1.0.0' },
-  }, { '@omega.js/web': '0.54.1', 'day-old-pkg': '1.0.0' });
-  const report = await update.buildUpdateReport({ dir, env });
-  return report;
 }
 
 describe('update', () => {
   let registry;
   before(async () => {
     registry = await startRegistry(REGISTRY);
-    env = registry.env;
+    env = npmEnv(registry);
   });
   after(() => registry.close());
 
@@ -200,8 +188,102 @@ describe('update', () => {
     }
   });
 
+  // ─── What npm holds back ─────────────────────────────────────────────────────
+  // Each text is what that npm prints when asked for the four settings
+  const NOW = new Date('2026-12-24T08:53:00.000Z');
+
+  test('parseHold: an npm that holds no age takes no date from a written one, and reads no list', () => {
+    for (const version of ['10.9.9', '11.6.2']) {
+      const answer = `npm-version=${version}\nbefore=null\nmin-release-age=3\nmin-release-age-exclude=own,@x/*\n`;
+      assert.deepStrictEqual(update.parseHold(answer, { now: NOW }), { before: null, exempt: [] }, version);
+    }
+  });
+
+  test('parseHold: npm 11.13 answers a written age as its date, and reads no list', () => {
+    const answer = [
+      'npm-version=11.13.0',
+      'before=Mon Dec 21 2026 00:53:00 GMT-0800 (Pacific Standard Time)',
+      'min-release-age=null',
+      'min-release-age-exclude=own,@x/*\n',
+    ].join('\n');
+    assert.deepStrictEqual(update.parseHold(answer, { now: NOW }), { before: new Date('2026-12-21T08:53:00.000Z'), exempt: [] });
+  });
+
+  test('parseHold: from npm 11.17 a written age is the date that many days back, and the list counts', () => {
+    // The space is the one a person typed after the comma
+    for (const [version, list] of [['11.17.0', 'own,@x/*'], ['12.2.2', 'own, @x/*']]) {
+      const answer = `npm-version=${version}\nbefore=null\nmin-release-age=3\nmin-release-age-exclude=${list}\n`;
+      assert.deepStrictEqual(update.parseHold(answer, { now: NOW }), { before: new Date('2026-12-21T08:53:00.000Z'), exempt: ['own', '@x/*'] }, version);
+    }
+  });
+
+  test('parseHold: settings nobody wrote are no date and no names, however npm spells them', () => {
+    for (const unset of ['null', 'undefined', '']) {
+      const answer = `npm-version=11.17.0\nbefore=${unset}\nmin-release-age=${unset}\nmin-release-age-exclude=${unset}\n`;
+      assert.deepStrictEqual(update.parseHold(answer, { now: NOW }), { before: null, exempt: [] }, `"${unset}"`);
+    }
+    // What npm prints for a written `before` that is no date
+    assert.deepStrictEqual(update.parseHold('npm-version=11.17.0\nbefore=Invalid Date\nmin-release-age=null\n', { now: NOW }), { before: null, exempt: [] }, 'no date');
+    assert.deepStrictEqual(update.parseHold('npm-version=11.17.0\nbefore=Invalid Date\nmin-release-age=3\n', { now: NOW }).before, new Date('2026-12-21T08:53:00.000Z'), 'no date, beside an age');
+  });
+
+  test('readHold: a brand\'s own .npmrc answers the same from its root and from a workspace folder', async () => {
+    const brand = writeTree({
+      '.npmrc': 'before=2026-12-01T00:00:00.000Z\n',
+      'package.json': JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }),
+      'targets/site/package.json': JSON.stringify({ name: 'site', private: true }),
+    }, 'devkit-hold-');
+
+    const atRoot = await update.readHold({ dir: brand, hasNpu: false, env });
+    assert.deepStrictEqual(atRoot.before, new Date('2026-12-01T00:00:00.000Z'));
+    assert.deepStrictEqual(await update.readHold({ dir: path.join(brand, 'targets', 'site'), hasNpu: false, env }), atRoot);
+  });
+
+  for (const [where, folder] of [['of its own', 'alone'], ['that is a workspace of a bigger root', 'bigger/brand']]) {
+    test(`readHold: a wait in npm's global settings file counts for a brand ${where}`, async () => {
+      const site = JSON.stringify({ name: 'site', private: true });
+      const brand = JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] });
+      const root = writeTree({
+        'global/etc/npmrc': 'before=2026-12-01T00:00:00.000Z\n',
+        'alone/package.json': brand,
+        'alone/targets/site/package.json': site,
+        'bigger/package.json': JSON.stringify({ name: 'bigger', private: true, workspaces: ['brand'] }),
+        'bigger/brand/package.json': brand,
+        'bigger/brand/targets/site/package.json': site,
+      }, 'devkit-global-hold-');
+      // `npm test` names the global file and folder to all it starts, and either name would win over PREFIX
+      const typed = Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_(globalconfig|prefix)$/i.test(name)));
+
+      const hold = await update.readHold({ dir: path.join(root, folder, 'targets', 'site'), hasNpu: false, env: { ...typed, PREFIX: path.join(root, 'global') } });
+
+      assert.deepStrictEqual(hold.before, new Date('2026-12-01T00:00:00.000Z'));
+    });
+  }
+
+  test('readHold: where npu does the install it is npu that is asked, so a wait of its own counts', { skip: NO_RECORDED_TOOLS }, async () => {
+    const answer = 'npm-version=11.17.0\nbefore=Tue Dec 01 2026 00:00:00 GMT+0000 (Coordinated Universal Time)\nmin-release-age=null\nmin-release-age-exclude=\n';
+    const { PATH } = recordTools({ npu: { 'npm config get': { stdout: answer } } }).env;
+
+    const hold = await update.readHold({ dir: stageTarget({ name: 'asked' }), hasNpu: true, env: { ...env, PATH } });
+
+    assert.deepStrictEqual(hold.before, new Date('2026-12-01T00:00:00.000Z'));
+  });
+
+  test('isHeld: a release after the date is held, unless the list names its package or scope', () => {
+    const hold = { before: new Date('2026-12-17T12:00:00.000Z'), exempt: ['own', '@x/*'] };
+    const heldAt = (name, publishedAt) => update.isHeld({ name, publishedAt, hold });
+    const [earlier, later] = ['2026-12-17T11:59:00.000Z', '2026-12-17T12:01:00.000Z'];
+
+    assert.strictEqual(heldAt('dep', later), true, 'after the date');
+    assert.strictEqual(heldAt('dep', earlier), false, 'before the date');
+    assert.strictEqual(heldAt('own', later), false, 'a listed name');
+    assert.strictEqual(heldAt('@x/web', later), false, 'a name under a listed scope');
+    assert.strictEqual(heldAt('@xy/web', later), true, 'a look-alike scope');
+    assert.strictEqual(heldAt('dep', undefined), false, 'no publish time');
+  });
+
   // ─── Report ──────────────────────────────────────────────────────────────────
-  test('buildUpdateReport: rows classify, quarantine flags, file: specs skipped', async () => {
+  test('buildUpdateReport: rows classify, a held release is flagged, file: specs skipped', async () => {
     const dir = stageTarget({
       name: 'fixture-target',
       dependencies: {
@@ -215,7 +297,7 @@ describe('update', () => {
       },
     }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0', 'current-pkg': '5.5.5' });
 
-    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, hold: WEEK_HOLD });
 
     assert.strictEqual(report.project, 'fixture-target');
     assert.deepStrictEqual(report.locals, [{ name: '@omega.js/web', group: 'prod', spec: 'file:../../omega/packages/web' }]);
@@ -234,7 +316,7 @@ describe('update', () => {
 
     const fresh = report.rows.find((row) => row.name === 'fresh-pkg');
     assert.strictEqual(fresh.ageDays, 2);
-    assert.strictEqual(fresh.quarantined, true, '2-day-old latest is quarantined at min-age 7');
+    assert.strictEqual(fresh.quarantined, true, 'a 2-day-old latest is held by a week\'s wait');
 
     const breaking = report.rows.find((row) => row.name === 'breaking-pkg');
     assert.strictEqual(breaking.bump, 'major');
@@ -245,14 +327,10 @@ describe('update', () => {
     assert.ok(names.indexOf('fresh-pkg') < names.indexOf('breaking-pkg'), 'prod group first');
   });
 
-  test('buildUpdateReport: quarantine clears once installed matches latest, and at min-age 0', async () => {
+  test('buildUpdateReport: a held latest that is installed already leaves nothing to report', async () => {
     const dir = stageTarget({ name: 'x', dependencies: { 'fresh-pkg': '^2.1.0' } }, { 'fresh-pkg': '2.1.0' });
-    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, hold: WEEK_HOLD });
     assert.strictEqual(report.rows.length, 0, 'installed latest = nothing to report');
-
-    const dir2 = stageTarget({ name: 'y', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-    const report2 = await update.buildUpdateReport({ dir: dir2, env, minAge: 0 });
-    assert.strictEqual(report2.rows[0].quarantined, false, 'min-age 0 disables the quarantine');
   });
 
   test('buildUpdateReport: lookup failure surfaces as a row error, not a crash', async () => {
@@ -261,9 +339,9 @@ describe('update', () => {
     assert.strictEqual(report.rows[0].error, 'not on the registry (unpublished?)');
   });
 
-  test('selectUpdates: default = non-breaking + non-quarantined; majors and fresh releases held', async () => {
+  test('selectUpdates: default = non-breaking and off the hold; majors and fresh releases held', async () => {
     const rows = await fixtureRows();
-    const selection = update.selectUpdates(rows, { minAge: 7 });
+    const selection = update.selectUpdates(rows, { hold: WEEK_HOLD });
 
     assert.deepStrictEqual(selection.updates, [
       { name: 'stable-pkg', group: 'prod', spec: '^1.2.3', from: '1.2.3', to: '1.4.2', bump: 'minor' },
@@ -287,23 +365,19 @@ describe('update', () => {
 
   test('selectUpdates: a young version already installed is the one taken, and nothing is held', async () => {
     const dir = stageTarget({ name: 'in', dependencies: { 'weekly-pkg': '^0.35.2' } }, { 'weekly-pkg': '0.35.5' });
-    const { rows } = await update.buildUpdateReport({ dir, env, minAge: 7 });
-    const selection = update.selectUpdates(rows, { minAge: 7 });
+    const { rows } = await update.buildUpdateReport({ dir, env, hold: WEEK_HOLD });
+    const selection = update.selectUpdates(rows, { hold: WEEK_HOLD });
 
     assert.deepStrictEqual(selection.updates.map(({ to }) => to), ['0.35.5']);
     assert.deepStrictEqual(selection.quarantined, []);
   });
 
-  test('selectUpdates: --major unlocks latest; --min-age 0 releases the quarantine', async () => {
+  test('selectUpdates: --major unlocks latest', async () => {
     const rows = await fixtureRows();
-    const withMajor = update.selectUpdates(rows, { major: true, minAge: 7 });
+    const withMajor = update.selectUpdates(rows, { major: true, hold: WEEK_HOLD });
     const breaking = withMajor.updates.find((entry) => entry.name === 'breaking-pkg');
     assert.deepStrictEqual(breaking, { name: 'breaking-pkg', group: 'dev', spec: '^1.0.0', from: '1.0.0', to: '3.0.0', bump: 'major' });
     assert.strictEqual(withMajor.majorsHeld.length, 0);
-
-    const forced = update.selectUpdates(rows, { minAge: 0 });
-    assert.ok(forced.updates.some((entry) => entry.name === 'fresh-pkg' && entry.to === '2.1.0'), 'quarantine lifted');
-    assert.strictEqual(forced.quarantined.length, 0);
   });
 
   // ─── Install command routing ─────────────────────────────────────────────────
@@ -353,7 +427,7 @@ describe('update', () => {
     const calls = [];
 
     const result = await update.runUpdate({
-      dir, logger, env, dryRun: true,
+      dir, logger, env, hold: NO_HOLD, dryRun: true,
       execFn: (cmd) => calls.push(cmd),
       hasNpu: true,
     });
@@ -365,7 +439,7 @@ describe('update', () => {
     assert.ok(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output');
   });
 
-  test('runUpdate bare: installs via npu, holds quarantined + majors, warns on missing npu', async () => {
+  test('runUpdate bare: installs via npu with no age of its own, holds young releases + majors, warns on missing npu', async () => {
     const dir = stageTarget({
       name: 'ap',
       dependencies: { 'stable-pkg': '^1.2.3', 'fresh-pkg': '^2.0.0' },
@@ -375,7 +449,7 @@ describe('update', () => {
     const logger = collectLogger();
     const calls = [];
     const result = await update.runUpdate({
-      dir, logger, env, hasNpu: true,
+      dir, logger, env, hold: WEEK_HOLD, hasNpu: true,
       execFn: (cmd, opts) => calls.push({ cmd, cwd: opts.cwd }),
     });
 
@@ -384,7 +458,7 @@ describe('update', () => {
       'npu install breaking-pkg@1.9.4 --save-dev',
     ]);
     assert.strictEqual(calls[0].cwd, dir, 'installs run in the target dir');
-    assert.ok(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0')), 'quarantine hold logged');
+    assert.ok(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0') && line.includes(WEEK_AGO)), 'the hold is logged with its date');
     assert.ok(logger.lines.some((line) => line.includes('--major to include')), 'major hold logged');
     assert.strictEqual(result.selection.updates.length, 2);
 
@@ -392,22 +466,41 @@ describe('update', () => {
     const logger2 = collectLogger();
     const calls2 = [];
     await update.runUpdate({
-      dir, logger: logger2, env, hasNpu: false,
+      dir, logger: logger2, env, hold: WEEK_HOLD, hasNpu: false,
       execFn: (cmd) => calls2.push(cmd),
     });
     assert.ok(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback');
     assert.ok(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note');
   });
 
-  test('runUpdate --force-fresh: quarantined release installs', async () => {
-    const dir = stageTarget({ name: 'ff', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
+  test('runUpdate --force-fresh: a hold holds nothing, and each install tells npm to wait no days', async () => {
+    const dir = stageTarget({
+      name: 'ff', dependencies: { 'fresh-pkg': '^2.0.0' }, devDependencies: { 'day-old-pkg': '^1.0.0' },
+    }, { 'fresh-pkg': '2.0.5', 'day-old-pkg': '1.0.0' });
     const calls = [];
-    await update.runUpdate({
-      dir, logger: collectLogger(), env,
+    const { selection } = await update.runUpdate({
+      dir, logger: collectLogger(), env, hold: WEEK_HOLD,
       forceFresh: true, hasNpu: true,
       execFn: (cmd) => calls.push(cmd),
     });
-    assert.deepStrictEqual(calls, ['npu install fresh-pkg@2.1.0']);
+    assert.deepStrictEqual(selection.quarantined, []);
+    assert.deepStrictEqual(calls, [
+      'npu install fresh-pkg@2.1.0 --min-release-age=0',
+      'npu install day-old-pkg@1.1.0 --save-dev --min-release-age=0',
+    ]);
+  });
+
+  test('runUpdate: a question npm fails stops the run with its message, before any install', async () => {
+    const dir = stageTarget({ name: 'stopped', dependencies: { 'stable-pkg': '^1.2.3' } }, { 'stable-pkg': '1.2.3' });
+    const commands = [];
+    // npm refuses to start on one file as both the user's and the machine's settings
+    const refused = { ...env, npm_config_globalconfig: env.npm_config_userconfig };
+
+    await assert.rejects(update.runUpdate({
+      dir, logger: collectLogger(), env: refused, hasNpu: false, execFn: (command) => commands.push(command),
+    }), { message: /double-loading config/ });
+
+    assert.deepStrictEqual(commands, []);
   });
 
   test('runUpdate bare: an exact 0.x pin takes the patch and holds the next minor as breaking', async () => {
@@ -434,6 +527,29 @@ describe('update', () => {
     assert.deepStrictEqual(dependencies, { 'pinned-pkg': '1.0.1' }, logger.lines.join('\n'));
   });
 
+  test('runUpdate through real npm: a name on the person\'s own list moves to its day-old release, the rest are held, and npm takes the install', { skip: noExcludeList() }, async (t) => {
+    const young = await startRegistry(youngReleases());
+    t.after(young.close);
+    const dir = stageTarget({
+      name: 'waiting', version: '1.0.0', private: true, dependencies: { own: '^1.0.0', dep: '^1.0.0' },
+    }, { own: '1.0.0', dep: '1.0.0' });
+    const logger = collectLogger();
+
+    const { selection } = await update.runUpdate({ dir, logger, env: npmEnv(young, WAITS_BUT_OWN), hasNpu: false });
+
+    assert.deepStrictEqual(selection.quarantined.map(({ name, to }) => ({ name, to })), [{ name: 'dep', to: '1.1.0' }]);
+    const { dependencies } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    assert.deepStrictEqual(dependencies, { own: '^1.1.0', dep: '^1.0.0' }, logger.lines.join('\n'));
+  });
+
+  test('runUpdate bare: with no hold a day-old release is taken, and its row shows the age alone', async () => {
+    const { commands, lines } = await runOver('day-old-pkg', '^1.0.0', { hold: NO_HOLD });
+
+    assert.deepStrictEqual(commands, ['npm install day-old-pkg@1.1.0']);
+    assert.match(lines.join('\n'), /day-old-pkg.*\(1d\)/);
+    assert.doesNotMatch(lines.join('\n'), /QUARANTINED/);
+  });
+
   test('runUpdate bare: a release too young never blocks the older one under it, and the held line names both', async () => {
     const { commands, lines, selection } = await runOver('weekly-pkg', '^0.35.2');
 
@@ -456,10 +572,10 @@ describe('update', () => {
     assert.match(lines.join('\n'), /patched-pkg.*QUARANTINED/);
   });
 
-  test('updateFlags: the four flags of a command line, and nothing else it holds', () => {
+  test('updateFlags: the three flags of a command line, and nothing else it holds', () => {
     assert.deepStrictEqual(
       update.updateFlags({ _: ['update'], 'dry-run': true, dryRun: true, major: true, 'min-age': '3', minAge: '3', 'force-fresh': true, forceFresh: true, only: ['x'] }),
-      { dryRun: true, major: true, minAge: '3', forceFresh: true },
+      { dryRun: true, major: true, forceFresh: true },
     );
   });
 
@@ -468,77 +584,13 @@ describe('update', () => {
       name: 'fmt',
       dependencies: { 'fresh-pkg': '^2.0.0', 'breaking-pkg': '^1.0.0', '@omega.js/web': 'file:../x' },
     }, { 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
-    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
-    const lines = update.formatReport(report, { minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, hold: WEEK_HOLD });
+    const lines = update.formatReport(report, { hold: WEEK_HOLD });
 
     assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')));
-    // The legend names the run's own number of days
-    for (const minAge of [7, 30]) {
-      const legend = update.formatReport(report, { minAge }).find((line) => line.startsWith('QUARANTINED ='));
-      assert.match(legend ?? '', new RegExp(`\\b${minAge}\\b`));
-    }
+    const legend = lines.find((line) => line.startsWith('QUARANTINED ='));
+    assert.ok(legend?.includes(WEEK_AGO), `the legend names the date npm holds from:\n${lines.join('\n')}`);
     assert.ok(lines.some((line) => line.includes('major = breaking')));
     assert.ok(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)')));
-  });
-
-  test('QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family and workkit-core', () => {
-    assert.deepStrictEqual(update.QUARANTINE_EXEMPT, ['@omega.js/*', 'workkit-core']);
-  });
-
-  test('a 1-day-old workkit-core release in the same range is taken, never held', async () => {
-    const { commands, selection } = await runOver('workkit-core', '^0.119.0');
-
-    assert.deepStrictEqual(commands, ['npm install workkit-core@0.119.1']);
-    assert.deepStrictEqual(selection.quarantined, []);
-  });
-
-  test('isQuarantineExempt: a name under the scope matches; a look-alike scope or bare name does not', () => {
-    assert.strictEqual(update.isQuarantineExempt('@omega.js/web'), true);
-    assert.strictEqual(update.isQuarantineExempt('@omega.js/manager'), true);
-    assert.strictEqual(update.isQuarantineExempt('@omega.jsx/web'), false);
-    assert.strictEqual(update.isQuarantineExempt('omega.js'), false);
-  });
-
-  test('buildUpdateReport: a 1-day-old family release is never QUARANTINED', async () => {
-    const report = await familyReport();
-
-    const family = report.rows.find((row) => row.name === '@omega.js/web');
-    assert.strictEqual(family.latest, '0.55.0');
-    assert.strictEqual(family.ageDays, 1);
-    assert.strictEqual(family.quarantined, false, 'the family is exempt from the age hold');
-
-    const lines = update.formatReport(report, { minAge: 7 });
-    const familyLines = lines.filter((line) => line.includes('@omega.js/web') && line.includes('0.55.0'));
-    assert.ok(familyLines.length > 0, 'the family row prints');
-    assert.ok(familyLines.every((line) => !line.includes('QUARANTINED')), 'and never as QUARANTINED');
-  });
-
-  test('selectUpdates: the 1-day-old family release installs at the default min-age', async () => {
-    const { rows } = await familyReport();
-    const selection = update.selectUpdates(rows);
-
-    assert.ok(selection.updates.some((entry) => entry.name === '@omega.js/web' && entry.to === '0.55.0'), 'the family moves');
-    assert.ok(!selection.quarantined.some((entry) => entry.name === '@omega.js/web'), 'and is not held');
-  });
-
-  test('a 1-day-old third-party release in the same run is still held', async () => {
-    const report = await familyReport();
-
-    const thirdParty = report.rows.find((row) => row.name === 'day-old-pkg');
-    assert.strictEqual(thirdParty.quarantined, true, 'the exemption never reaches a third-party package');
-
-    const selection = update.selectUpdates(report.rows);
-    assert.ok(selection.quarantined.some((entry) => entry.name === 'day-old-pkg'), 'listed as held');
-    assert.ok(!selection.updates.some((entry) => entry.name === 'day-old-pkg'), 'and not installed');
-  });
-
-  test('formatReport: with a held row, the legend names the exempt family', async () => {
-    // No @omega.js row or local in this run, so any line naming the family is the legend
-    const dir = stageTarget({ name: 'legend', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
-    const lines = update.formatReport(report, { minAge: 7 });
-
-    assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row');
-    assert.ok(lines.some((line) => line.includes('@omega.js')), `the legend names the family:\n${lines.join('\n')}`);
   });
 });

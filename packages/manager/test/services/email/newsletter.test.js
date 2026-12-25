@@ -7,18 +7,23 @@
  * (Beehiiv has no segment-create API — the API side never mutates; the
  * interactive extension-automation path is driven end-to-end over a fake
  * TTY + a REAL ws client standing in for the extension, with the
- * post-automation re-verify pinned to what the API reports), the
- * min-diff webhook patch, and the dry-run zero-mutation guarantee.
+ * post-automation re-verify pinned to what the API reports), the min-diff
+ * webhook patch, what a refused write does, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, applyEnv, freePort } = require('@omega.js/devkit/test');
+const { setImmediate } = require('node:timers/promises');
+const { describe, test, ownEnv, applyEnv, captureConsole, freePort } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
 
-const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
+const { OPERATIONS } = require('../../../src/config.js');
 const { fieldsFor, segmentsFor } = require('../../../src/lib/backend-marketing.js');
 const { loadBrand } = require('../../../src/lib/brand.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
+const { liveSite } = require('../../lib/live-site.js');
 const service = require('../../../src/services/newsletter/index.js');
+const { BeehiivAPI } = require('../../../src/services/newsletter/lib/beehiiv-api.js');
 const { emailProviderForRole } = require('@omega.js/config');
 
 // Tests must never see real credentials from the shell environment
@@ -27,8 +32,9 @@ applyEnv({ BEEHIIV_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
 const DOMAIN = 'fixture-brand.test';
 const BRAND_NAME = 'Fixture Brand';
 const PUB_ID = 'pub_fixture123';
-// Why the service skips on a config that names another provider, or none
+// Why the service skips on a config that names another provider, and on one whose switch nobody turned on
 const NOT_PICKED = 'marketing.newsletter.providers does not pick beehiiv';
+const NOT_TRUE = 'marketing.newsletter.enabled is not true';
 const WEBHOOK_KEY = 'fixture-webhook-key';
 const WEBHOOK_URL = `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`;
 const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA: do not edit manually)';
@@ -48,7 +54,7 @@ function brandConfig({ url = `https://${DOMAIN}`, company = { id: null, url, ima
     company: { cloud: { config: {} }, ...company, webhooks },
     marketing: {
       newsletter: {
-        ...structuredClone(DEFAULTS.marketing.newsletter),
+        enabled: true,
         providers: { beehiiv: { publicationId } },
         ...newsletter,
       },
@@ -105,6 +111,27 @@ const WRITEBACK_CONFIG = `// Fixture Brand — hand-edited writeback target
 }
 `;
 
+/**
+ * A brand with a backend on a machine of its own, as `omega manage` loads it.
+ * @param {object} [written]
+ * @param {string} [written.brand] - The text of the brand's `marketing.newsletter`, no such line when absent
+ * @param {string} [written.company] - The text of its company's
+ * @returns {{ config: object, brandRoot: string, env: object }} `env` holds the webhook key, never Beehiiv's
+ */
+function loadedBrand({ brand, company } = {}) {
+  const line = (section) => (section ? `marketing: { newsletter: ${section} },` : '');
+  const { env } = companyMachine(`{ ${line(company)} }`, { base: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }) });
+  const brandRoot = makeBrandRoot(`{
+    brand: { id: 'fixture-brand', name: '${BRAND_NAME}', url: 'https://${DOMAIN}' },
+    company: { id: 'fixture-co' },
+    cloud: { provider: 'firebase', config: { projectId: 'fixture-live' } },
+    ${line(brand)}
+    targets: { backend: { type: 'backend' } },
+  }`);
+
+  return { config: loadBrand(brandRoot, { env }).config, brandRoot, env };
+}
+
 // Each run has an env of its own that holds the webhook key, unless `options` names one.
 function runService(config, { beehiiv, options = {}, serviceData = {}, brandRoot } = {}) {
   return service.run({
@@ -120,12 +147,24 @@ function runService(config, { beehiiv, options = {}, serviceData = {}, brandRoot
   });
 }
 
+// ─── What Beehiiv refuses ────────────────────────────────────────────────────
+
+/** Beehiiv's 400, as the client throws it. */
+const refused = () => { throw new Error('Beehiiv API error (400): Bad Request'); };
+
+/** What Beehiiv may refuse: the step it fails, and how the publication differs. The segments have no write there. */
+const REFUSALS = {
+  'a field': { step: 'custom-fields', drift: { getCustomFields: convergedResponses().getCustomFields.slice(1), createCustomField: refused } },
+  'the webhook': { step: 'webhook', drift: { listWebhooks: [], createWebhook: refused } },
+};
+
 /**
  * A fake extension: retries until the AutomationClient's server is up,
  * then answers every OMEGA_AUTOMATE with a success whose value satisfies
  * all the automation's clicked/typed gates. Records the command stream.
+ * A command that types the text `lost` finds no element, and fails.
  */
-function startFakeExtension(port) {
+function startFakeExtension(port, { lost } = {}) {
   const commands = [];
   let ws = null;
   let stopped = false;
@@ -137,12 +176,10 @@ function startFakeExtension(port) {
     ws.on('message', (data) => {
       const msg = JSON.parse(data.toString());
       commands.push(msg);
-      ws.send(JSON.stringify({
-        type: 'OMEGA_AUTOMATE_RESULT',
-        id: msg.id,
-        success: true,
-        result: { value: { clicked: true, typed: true, focused: true } },
-      }));
+      const answer = lost && msg.params.text === lost
+        ? { success: false, error: { message: `no element matches ${msg.params.selector}`, code: 'ELEMENT_NOT_FOUND' } }
+        : { success: true, result: { value: { clicked: true, typed: true, focused: true } } };
+      ws.send(JSON.stringify({ type: 'OMEGA_AUTOMATE_RESULT', id: msg.id, ...answer }));
     });
   };
   tryConnect();
@@ -154,19 +191,49 @@ function startFakeExtension(port) {
 
 const opener = require('@omega.js/devkit/open');
 
+/**
+ * The service at a terminal, its missing segments handed to the extension on `port`.
+ * @param {import('node:test').TestContext} t - The case's context, whose end closes the terminal
+ * @param {object} api - The fake Beehiiv
+ * @param {number} port - The port the extension is looked for on
+ * @param {{ yes?: boolean }} [options] - `yes` runs it with --yes, which asks no question first
+ * @returns {Promise<{ running: Promise<object> }>} The run, going on as the automation starts
+ */
+async function handToExtension(t, api, port, { yes = false } = {}) {
+  t.mock.method(opener, 'openExternal', async () => true); // the Enter gate always opens, never a real browser in tests
+  const tty = openTtyPrompt();
+  t.after(() => tty.close());
+
+  const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_EXTENSION_PORT: String(port), OMEGA_YES: yes ? '1' : undefined });
+  const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { env } });
+  if (!yes) await tty.answer('Create missing segments?', '\r'); // default: Automate via extension
+  await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
+  await tty.answer('(enter)=done', '\r'); // publication selected: start the automation
+
+  return { running };
+}
+
 describe('newsletter', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('newsletter: marketing.newsletter.enabled = false skips the service', async () => {
-    const result = await runService(brandConfig({ newsletter: { enabled: false } }), { beehiiv: fakeBeehiiv() });
-    assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /marketing\.newsletter\.enabled/);
-  });
+  // What the brand and its company write about the newsletter, and why the run then skips it
+  for (const [what, { brand, company, reason }] of Object.entries({
+    'no line anywhere': { reason: NOT_TRUE },
+    'the brand\'s enabled: false': { brand: '{ enabled: false }', reason: NOT_TRUE },
+    'the brand\'s false over its company\'s true': { brand: '{ enabled: false }', company: '{ enabled: true }', reason: NOT_TRUE },
+    'a null at the switch': { brand: '{ enabled: null }', reason: NOT_TRUE },
+    'a null for the whole section': { brand: 'null', reason: 'marketing.newsletter: null' },
+    'a false for the whole section': { brand: 'false', reason: 'marketing.newsletter: false' },
+  })) {
+    test(`newsletter: ${what} skips the service for that reason, and asks for no key`, async () => {
+      const { config, brandRoot, env } = loadedBrand({ brand, company });
 
-  test('newsletter: marketing.newsletter = false skips the service', async () => {
-    const result = await runService({ ...brandConfig(), marketing: { newsletter: false } }, { beehiiv: fakeBeehiiv() });
-    assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /marketing\.newsletter\.enabled/);
-  });
+      const result = await runService(config, { brandRoot, options: { env } });
+
+      assert.strictEqual(result.status, 'skipped');
+      assert.strictEqual(result.reason, reason);
+      assert.strictEqual(result.missingEnv, undefined);
+    });
+  }
 
   test('newsletter: a different newsletter provider skips the service', async () => {
     const result = await runService(brandConfig({ newsletter: { providers: { other: {} } } }), { beehiiv: fakeBeehiiv() });
@@ -187,28 +254,22 @@ describe('newsletter', () => {
     }
   });
 
-  // The provider a brand leaves out is the one the defaults name, which only a load lays under it
-  for (const written of ['{ enabled: true }', '{ enabled: true, providers: {} }']) {
-    test(`newsletter: a brand that writes ${written} keeps its newsletter`, async () => {
-      const brandRoot = makeBrandRoot(`{
-        brand: { id: 'fixture-brand', name: '${BRAND_NAME}', url: 'https://${DOMAIN}' },
-        marketing: { newsletter: ${written} },
-        targets: { web: { type: 'web' } },
-      }`);
-      const api = fakeBeehiiv({ ...convergedResponses(), listPublications: [{ id: PUB_ID, name: BRAND_NAME }] });
+  // Beehiiv is the provider of a brand that names none
+  for (const [what, written] of Object.entries({
+    'the brand\'s enabled: true': { brand: '{ enabled: true }' },
+    'enabled: true with an empty providers': { brand: '{ enabled: true, providers: {} }' },
+    'its company\'s enabled: true alone': { company: '{ enabled: true }' },
+  })) {
+    test(`newsletter: ${what} sets it up at Beehiiv`, async () => {
+      const { config, brandRoot, env } = loadedBrand(written);
+      const api = fakeBeehiiv({ ...convergedResponses(), listPublications: [{ id: PUB_ID, name: BRAND_NAME }], updateWebhook: {} });
 
-      const result = await runService(loadBrand(brandRoot).config, { beehiiv: api, brandRoot });
+      const result = await runService(config, { beehiiv: api, brandRoot, options: { env } });
 
       assert.strictEqual(result.status, 'success', result.error || result.reason);
       assert.strictEqual(result.state.publicationId, PUB_ID);
     });
   }
-
-  test('newsletter: an empty providers block means none chosen — the service skips', async () => {
-    const result = await runService(brandConfig({ newsletter: { providers: {} } }), { beehiiv: fakeBeehiiv() });
-    assert.strictEqual(result.status, 'skipped');
-    assert.strictEqual(result.reason, NOT_PICKED);
-  });
 
   test('newsletter: the service answers to the provider row of the newsletter role', async () => {
     const row = emailProviderForRole('newsletter');
@@ -230,10 +291,6 @@ describe('newsletter', () => {
     assert.match(result.reason, /brand\.url/);
   });
 
-  test('newsletter: the newsletter defaults carry no company values', () => {
-    assert.strictEqual(DEFAULTS.marketing.newsletter.providers.beehiiv.publicationId, null);
-  });
-
   // ─── Converged no-op ─────────────────────────────────────────────────────────
   test('newsletter: fully converged brand is a zero-mutation no-op across all 4 operations', async () => {
     const api = fakeBeehiiv(convergedResponses());
@@ -242,10 +299,37 @@ describe('newsletter', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.changes, undefined);
     assert.strictEqual(result.state.publicationId, PUB_ID);
-    assert.strictEqual(result.output.customFields.created, 0);
-    assert.deepStrictEqual(result.output.segments.missing, []);
-    assert.strictEqual(result.output.webhook.url, 'converged');
+  });
+
+  // ─── What Beehiiv refuses ────────────────────────────────────────────────────
+  for (const [what, { step, drift }] of Object.entries(REFUSALS)) {
+    test(`${step}: ${what} refused fails the step with Beehiiv's reason, and the later steps run`, async () => {
+      const api = fakeBeehiiv({ ...convergedResponses(), ...drift });
+
+      const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+
+      assertRefusedAlone(result, step, /Bad Request/);
+      assert.deepStrictEqual(ended(result, step), ['failed']);
+      assert.ok(api.callsTo('listWebhooks').length > 0, 'the last step ran');
+    });
+  }
+
+  test('beehiiv-api: a refused call throws every reason Beehiiv gives, in its own words', async (t) => {
+    const errors = [
+      { message: 'Kind must be one of the supported kinds', code: 'invalid_kind' },
+      { message: 'Display has already been taken', code: 'taken' },
+    ];
+    // The client calls the global fetch, which has no seam
+    t.mock.method(globalThis, 'fetch', await liveSite(t, {
+      [`https://api.beehiiv.com/v2/publications/${PUB_ID}/custom_fields`]: { status: 400, body: { status: 400, statusText: 'Bad Request', errors } },
+    }));
+
+    await assert.rejects(
+      new BeehiivAPI({ apiKey: 'bh-made-up' }).createCustomField(PUB_ID, 'plan', 'Plan', 'colour'),
+      { message: /400.*Kind must be one of the supported kinds.*Display has already been taken/ },
+    );
   });
 
   // ─── publication ─────────────────────────────────────────────────────────────
@@ -319,8 +403,23 @@ describe('newsletter', () => {
     // Exact creation payload: (publicationId, name, display, kind)
     const missingField = BEEHIIV_FIELDS[0];
     assert.deepStrictEqual(api.callsTo('createCustomField')[0].args, [PUB_ID, missingField.name, missingField.display, KIND_MAP[missingField.type]]);
-    assert.strictEqual(result.output.customFields.created, 1);
-    assert.strictEqual(result.output.customFields.recreated, 1);
+    assert.deepStrictEqual(ended(result, 'custom-fields'), ['made', 'made'], 'one change for each field');
+  });
+
+  test('custom-fields: a field of the wrong kind Beehiiv will not remove fails the step, and is not made a second time', async () => {
+    const [field, ...others] = convergedResponses().getCustomFields;
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      getCustomFields: [{ ...field, kind: 'datetime' }, ...others],
+      deleteCustomField: refused,
+      createCustomField: { id: 'bf_new' },
+    });
+
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+
+    assertRefusedAlone(result, 'custom-fields', /Bad Request/);
+    assert.deepStrictEqual(api.callsTo('deleteCustomField').map((call) => call.args), [[PUB_ID, field.id]]);
+    assert.deepStrictEqual(api.callsTo('createCustomField'), []);
   });
 
   // ─── segments (verify-only — no create API) ──────────────────────────────────
@@ -369,35 +468,119 @@ describe('newsletter', () => {
 
     const port = await freePort();
     const ext = startFakeExtension(port);
+    t.after(() => ext.stop());
 
-    t.mock.method(opener, 'openExternal', async () => true); // the Enter gate always opens, never a real browser in tests
-    const tty = openTtyPrompt();
-    try {
-      const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_EXTENSION_PORT: String(port), OMEGA_YES: yes ? '1' : undefined });
-      const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { env } });
-      if (!yes) await tty.answer('Create missing segments?', '\r'); // default: Automate via extension
-      await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
-      await tty.answer('(enter)=done', '\r');               // publication selected: start the automation
-      const result = await running;
+    const { running } = await handToExtension(t, api, port, { yes });
+    const result = await running;
 
-      assert.strictEqual(result.status, 'success');
-      assert.deepStrictEqual(result.output.segments.missing, []);
-      assert.deepStrictEqual(result.output.segments.created, [BEEHIIV_SEGMENTS[0].name]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(ended(result, 'segments'), ['made']);
 
-      // The automation drove the real protocol: navigation to the segment
-      // builder, the trusted-typed name, and the save click
-      assert.strictEqual(ext.commands[0].command, 'navigate');
-      assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
-      const typed = ext.commands.find((c) => c.command === 'type');
-      assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
-      assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
+    // The automation drove the real protocol: navigation to the segment
+    // builder, the trusted-typed name, and the save click
+    assert.strictEqual(ext.commands[0].command, 'navigate');
+    assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
+    const typed = ext.commands.find((c) => c.command === 'type');
+    assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
+    assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
 
-      // Still zero Beehiiv API writes: creation happened in the browser
-      assert.deepStrictEqual(api.mutations(), []);
-    } finally {
-      tty.close();
-      ext.stop();
+    // Still zero Beehiiv API writes: creation happened in the browser
+    assert.deepStrictEqual(api.mutations(), []);
+  });
+
+  test('segments: one of two the extension fails to make fails the step with its reason, and the other one is made', async (t) => {
+    const full = convergedResponses().getSegments;
+    let reads = 0;
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      // The first two are missing, and the automation makes the second alone
+      getSegments: () => ((reads += 1) === 1 ? full.slice(2) : full.slice(1)),
+    });
+    const port = await freePort();
+    const ext = startFakeExtension(port, { lost: BEEHIIV_SEGMENTS[0].name });
+    t.after(() => ext.stop());
+
+    const { running } = await handToExtension(t, api, port);
+    const result = await running;
+
+    assertRefusedAlone(result, 'segments', /no element matches #text-input-name/);
+    assert.deepStrictEqual(ended(result, 'segments'), ['failed', 'made']);
+    assert.ok(api.callsTo('listWebhooks').length > 0, 'the last step ran');
+  });
+
+  test('segments: one the browser saved and Beehiiv does not list fails the step', async (t) => {
+    const api = fakeBeehiiv({ ...convergedResponses(), getSegments: convergedResponses().getSegments.slice(1) });
+    const port = await freePort();
+    const ext = startFakeExtension(port);
+    t.after(() => ext.stop());
+
+    const { running } = await handToExtension(t, api, port);
+    const result = await running;
+
+    assertRefusedAlone(result, 'segments', /does not list it/);
+    assert.deepStrictEqual(ended(result, 'segments'), ['failed']);
+  });
+
+  test('segments: one only a person can build is a warning that prints the steps to take, and no failure', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      // It asks for a signup more than 150 days ago, which the browser cannot fill in
+      getSegments: convergedResponses().getSegments.filter(({ name }) => name !== 'engagement_inactive_5m'),
+    });
+    const port = await freePort();
+    const ext = startFakeExtension(port);
+    t.after(() => ext.stop());
+
+    const { running } = await handToExtension(t, api, port);
+    const result = await running;
+
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['segments']);
+    assert.match(lines.join('\n'), /Signup date[\s\S]*is on or before[\s\S]*150 days ago/);
+  });
+
+  test('segments: one that asks for a field Beehiiv refused waits, and the browser makes the other one', async (t) => {
+    const without = (list, names) => list.filter(({ name }) => !names.includes(name));
+    const { getSegments: segments, getCustomFields: fields } = convergedResponses();
+    let reads = 0;
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      getCustomFields: without(fields, ['user_subscription_trialing']),
+      createCustomField: refused,
+      getSegments: () => without(segments, (reads += 1) === 1 ? ['subscription_free', 'subscription_trialing'] : ['subscription_trialing']),
+    });
+    const port = await freePort();
+    const ext = startFakeExtension(port);
+    t.after(() => ext.stop());
+
+    const { running } = await handToExtension(t, api, port);
+    const result = await running;
+
+    assertRefusedAlone(result, 'custom-fields', /Bad Request/);
+    assert.deepStrictEqual(ext.commands.filter(({ command }) => command === 'type').map(({ params }) => params.text), ['subscription_free']);
+    assert.deepStrictEqual(ended(result, 'segments'), ['made']);
+  });
+
+  test('segments: an extension that is not connected is a warning, and no failure', async (t) => {
+    const api = fakeBeehiiv({ ...convergedResponses(), getSegments: convergedResponses().getSegments.slice(1) });
+
+    const { running } = await handToExtension(t, api, await freePort());
+    // The client gives the extension 15 seconds: the case moves the clock that wait runs on
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let over = false;
+    const settled = running.finally(() => { over = true; });
+    while (!over) {
+      t.mock.timers.tick(1000);
+      await setImmediate();
     }
+    const result = await settled;
+
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['segments']);
+    assert.ok(api.callsTo('listWebhooks').length > 0, 'the last step ran');
   });
 
   test('newsletter: manual choice re-verifies, so still-missing segments stay warned', async (t) => {
@@ -415,7 +598,7 @@ describe('newsletter', () => {
 
       assert.strictEqual(result.status, 'warned');
       assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name]);
-      assert.strictEqual(result.output.segments.created, undefined);
+      assert.ok(!ended(result, 'segments').includes('made'), 'none is said to be made');
       assert.strictEqual(api.callsTo('getSegments').length, 2); // verified again after the manual window
     } finally {
       tty.close();
@@ -474,7 +657,7 @@ describe('newsletter', () => {
     const planned = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: dry, options: { dryRun: true } });
 
     assert.deepStrictEqual(dry.mutations(), []);
-    assert.deepStrictEqual(planned.output.webhook.planned.toSorted(), ['description', 'url']);
+    assert.deepStrictEqual(ended(planned, 'webhook'), ['planned']);
   });
 
   test('newsletter: a webhook on another path under other wording is left untouched, and the managed webhook is created', async () => {
@@ -512,7 +695,22 @@ describe('newsletter', () => {
       event_types: EVENT_TYPES,
       description: WEBHOOK_DESCRIPTION,
     }]);
-    assert.strictEqual(result.output.webhook.created, true);
+    assert.deepStrictEqual(ended(result, 'webhook'), ['made']);
+  });
+
+  test('webhook: a refusal that repeats the address shows its key in no line, no reason and no change', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      listWebhooks: [],
+      createWebhook: (publicationId, { url }) => { throw new Error(`Beehiiv API error (400): Url ${url} has already been taken`); },
+    });
+
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+
+    assert.strictEqual(api.callsTo('createWebhook')[0].args[1].url, WEBHOOK_URL, 'Beehiiv was sent the key');
+    assertRefusedAlone(result, 'webhook', /has already been taken/);
+    assert.deepStrictEqual([...lines, JSON.stringify(result)].filter((text) => text.includes(WEBHOOK_KEY)), []);
   });
 
   test('newsletter: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async () => {
@@ -553,7 +751,6 @@ describe('newsletter', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('listWebhooks').length, 0);
-    assert.strictEqual(result.output.webhook, undefined);
   });
 
   test('newsletter: a company on a default Pages host points the webhook at its project\'s Cloud Functions forwarder', async () => {
@@ -579,7 +776,6 @@ describe('newsletter', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('listWebhooks').length, 0, 'never api.parent-org.github.io, a host nobody serves');
-    assert.strictEqual(result.output.webhook, undefined);
   });
 
   test('newsletter: company.webhooks = false is the deliberate account opt-out', async () => {
@@ -589,11 +785,10 @@ describe('newsletter', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('listWebhooks').length, 0);
-    assert.strictEqual(result.output.webhook, undefined);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('newsletter: dry-run on a fully drifted brand performs zero mutations', async () => {
+  test('newsletter: a dry run of a brand with everything still to make writes nothing, and each change is one "would" line and one planned entry', async (t) => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       getCustomFields: [],
@@ -601,12 +796,16 @@ describe('newsletter', () => {
       listWebhooks: [],
     });
 
+    const lines = captureConsole(t);
+
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { dryRun: true } });
 
     assert.deepStrictEqual(api.mutations(), []);
-    assert.strictEqual(result.output.customFields.planned.create.length, BEEHIIV_FIELDS.length);
+    assert.strictEqual(ended(result, 'custom-fields').length, BEEHIIV_FIELDS.length, 'one for each field');
+    assert.strictEqual(ended(result, 'webhook').length, 1);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
     assert.strictEqual(result.output.segments.missing.length, BEEHIIV_SEGMENTS.length); // verify-only op: dry-run ≡ normal run
-    assert.deepStrictEqual(result.output.webhook.planned, ['create']);
   });
 
   test('publication: interactive run opens the create page and polls until the new publication auto-matches', async (t) => {

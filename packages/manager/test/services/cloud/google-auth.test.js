@@ -460,6 +460,24 @@ describe('google-auth', () => {
       });
   });
 
+  test('google-auth: a failed answer carries its HTTP status beside Google\'s word for it, and a request nothing answered has none', async (t) => {
+    let answer;
+    t.mock.method(global, 'fetch', async () => answer());
+    const failure = async (given) => {
+      answer = given;
+      return client(cachedStore()).makeRequest('https://iam.googleapis.com/v1/projects/omegajs/serviceAccounts').then(() => assert.fail('no failure'), (error) => error);
+    };
+
+    const told = await failure(() => Response.json({ error: { message: 'The service is currently unavailable.', status: 'UNAVAILABLE' } }, { status: 503 }));
+    assert.deepStrictEqual([told.status, told.httpStatus], ['UNAVAILABLE', 503]);
+
+    const wordless = await failure(() => new Response('<html>Bad gateway</html>', { status: 502 }));
+    assert.deepStrictEqual([wordless.status, wordless.httpStatus], [502, 502]);
+
+    const unanswered = await failure(() => { throw new TypeError('fetch failed'); });
+    assert.strictEqual(unanswered.httpStatus, undefined);
+  });
+
   test('google-auth: saveTokens merges over the store — refresh saves keep account_email', () => {
     const storePath = cachedStore({ account_email: 'itw.creative.works@gmail.com' });
 

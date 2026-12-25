@@ -13,7 +13,7 @@ const { execute } = require('node-powertools');
 const { certificateExpiry, EXPIRY_WARN_DAYS } = require('@omega.js/devkit/certs');
 const { signingPathCandidates, signingValueKind } = require('@omega.js/devkit/signing-env');
 const { isInside, shownPath } = require('@omega.js/devkit/typed-path');
-const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS, windowsCloudProviderKeys, missingEnvKeys, shownValue } = require('@omega.js/config');
+const { windowsCloudProviderKeys, missingEnvKeys, shownValue } = require('@omega.js/config');
 
 const build = require('../build.js');
 const logger = build.logger('validate-certs');
@@ -296,29 +296,21 @@ function checkWindows(issues, strategy, config, { env = process.env } = {}) {
     return;
   }
 
-  if (strategy === 'cloud') {
-    // The same key sign-windows and the build read: a platform setting, so it
-    // sits under `platforms`, never under `targets`.
-    const provider = config.platforms?.windows?.signing?.cloud?.provider;
-    if (!provider) {
-      issues.push({ severity: 'error', message: 'Cloud signing strategy selected but no provider set (platforms.windows.signing.cloud.provider in omega.json5).' });
-      return;
-    }
-    if (!WINDOWS_CLOUD_PROVIDERS.includes(provider)) {
-      issues.push({ severity: 'error', message: `Unknown cloud signing provider "${provider}" (platforms.windows.signing.cloud.provider). Supported: ${WINDOWS_CLOUD_PROVIDERS.join(', ')}.` });
-      return;
-    }
-
-    const missing = windowsCloudProviderKeys(provider).filter((k) => !env[k]);
-    if (missing.length > 0) {
-      issues.push({ severity: 'error', message: `Missing cloud-signing env vars for ${provider}: ${missing.join(', ')}` });
-      return;
-    }
-    logger.log(logger.format.green(`✓ Cloud signing provider "${provider}" configured.`));
+  // Only `cloud` is left: build.getConfig() refused a strategy or a provider outside the sets.
+  // The provider is the key sign-windows and the build read: a platform setting, so it
+  // sits under `platforms`, never under `targets`.
+  const provider = config.platforms?.windows?.signing?.cloud?.provider;
+  if (!provider) {
+    issues.push({ severity: 'error', message: 'Cloud signing strategy selected but no provider set (platforms.windows.signing.cloud.provider in omega.json5).' });
     return;
   }
 
-  issues.push({ severity: 'error', message: `Unknown Windows signing strategy: ${strategy}. Supported: ${WINDOWS_SIGNING_STRATEGIES.join(', ')}.` });
+  const missing = windowsCloudProviderKeys(provider).filter((k) => !env[k]);
+  if (missing.length > 0) {
+    issues.push({ severity: 'error', message: `Missing cloud-signing env vars for ${provider}: ${missing.join(', ')}` });
+    return;
+  }
+  logger.log(logger.format.green(`✓ Cloud signing provider "${provider}" configured.`));
 }
 
 /**

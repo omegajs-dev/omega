@@ -33,6 +33,7 @@ marketing lanes (`campaigns`, `newsletter`).
 
 1. **Operator SA**: `REPLYIFY_SERVICE_ACCOUNT` in the brand's or its company's `.env`, a path read as in [server.md](server.md#config-and-credentials).
    - Full create + manage, minting the brand's own agent from `templateAgentId` and converging filter/knowledge/plan in the same run.
+   - A dry run plans the account and the agent. A refused one saves no id, and the next run makes what is missing, as in [forms.md](forms.md#the-three-auth-tiers-ian-2026-07-13).
 2. **User API key** — `REPLYIFY_API_KEY` is recognized; product-API management is not wired yet.
 3. **Dashboard** — an interactive run opens replyify.app and takes the pasted agent id, with a
    Disable option.

@@ -47,7 +47,7 @@ describe('requires', () => {
       analytics: { providers: { google: { id: 'G-B123' }, meta: { id: '123' }, tiktok: { id: 'TT123' } } },
       advertising: { providers: { adsense: { client: 'ca-pub-1' } } },
       payment: { providers: { stripe: {}, paypal: {}, chargebee: {}, coinbase: { enabled: true } } },
-      marketing: { campaigns: { providers: { sendgrid: {} } }, newsletter: { providers: { beehiiv: {} } } },
+      marketing: { campaigns: { providers: { sendgrid: {} } }, newsletter: { enabled: true, providers: { beehiiv: {} } } },
       targets: { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' }, extension: { type: 'extension' } },
     };
 

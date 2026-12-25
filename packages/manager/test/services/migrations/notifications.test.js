@@ -1,15 +1,16 @@
 /**
  * The notifications migration on a real Firestore emulator: each case stores the
- * document as the old client wrote it and reads what the server holds after. The
- * suite fails without the firebase CLI or a JVM.
+ * document as the old client wrote it and reads what the server holds after, a
+ * document Google refuses included. The suite fails without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, captureConsole, needs } = require('@omega.js/devkit/test');
 const { stamp } = require('@omega.js/account/stamp');
 
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { assertRefusedAlone } = require('../../lib/changes.js');
+const { startProjects, DENIED } = require('../../lib/emulator-projects.js');
 const {
-  brandConfig, runService, projectWith, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
+  brandConfig, runService, projectWith, repeatedIds, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
 } = require('../../lib/migrations-fixtures.js');
 const { reversedKeys } = require('../../lib/reversed-keys.js');
 
@@ -46,16 +47,8 @@ describe('migrations-notifications', { skip: needs('firebase', 'java') }, () => 
       },
       attribution: {},
     });
-    assert.deepStrictEqual(result.output.notifications, {
-      totalDocs: 1,
-      validDocs: 1,
-      invalidDocs: 0,
-      docsFixed: 1,
-      docsDeleted: undefined,
-      errors: undefined,
-      errorDocIds: undefined,
-      invalidDocIds: undefined,
-    });
+    const { totalDocs, validDocs, invalidDocs, docsFixed } = result.output.notifications;
+    assert.deepStrictEqual({ totalDocs, validDocs, invalidDocs, docsFixed }, { totalDocs: 1, validDocs: 1, invalidDocs: 0, docsFixed: 1 });
   });
 
   test('notifications: converged doc is a zero-mutation no-op', async () => {
@@ -90,18 +83,24 @@ describe('migrations-notifications', { skip: needs('firebase', 'java') }, () => 
     assert.deepStrictEqual(result.output.notifications.invalidDocIds, ['notif-bad']);
   });
 
-  test('notifications: a failed write is counted and downgrades to warned', async () => {
+  test('notifications: one refused document of three fails the step, named with the --ids line that repeats it; the other two are written and the next migrations run', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const { owner, ...rest } = convergedNotification();
-    const project = await projectWith(google, { [DOC]: { ...rest, uid: owner } });
-    project.refuseWrites = 'firestore unavailable';
+    const legacy = { ...rest, uid: owner };
+    const refused = 'notifications/notif-2';
+    const project = await projectWith(google, { [DOC]: legacy, [refused]: legacy, 'notifications/notif-3': legacy });
+    project.refuse = ({ write, path }) => write && path === refused && DENIED;
 
-    const result = await migrate(project);
+    const result = await runService(brandConfig(), { project, options: { migration: true, execute: true } });
 
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.output.notifications.errors, 1);
-    assert.deepStrictEqual(result.output.notifications.errorDocIds, [
-      { id: 'notif-1', errors: ['Write failed: Firestore API error: firestore unavailable'] },
-    ]);
+    assert.deepStrictEqual(await project.read(DOC), convergedNotification());
+    assert.deepStrictEqual(await project.read(refused), legacy);
+    assert.deepStrictEqual(await project.read('notifications/notif-3'), convergedNotification());
+
+    assertRefusedAlone(result, 'notifications', /Missing or insufficient permissions/);
+    assert.match(result.failed[0].reason, /notif-2/);
+    assert.ok(project.reads().includes('payments-disputes'), 'the last migration ran');
+    assert.strictEqual(repeatedIds(lines), 'notif-2', 'the line repeats the refused one alone');
   });
 
   test('notifications: the legacy utm blob folds into first/last, and the affiliate is untouched', async () => {

@@ -22,7 +22,7 @@ Mirrored across all four OMEGA frameworks — same ID means the same check every
 
 | ID | Sev | Scope | Check |
 |----|-----|-------|-------|
-| U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / background / view / boot); a test replaces only what [Allowed stand-ins](../shared/testing.md#allowed-stand-ins) names ([test-framework.md](test-framework.md)) |
+| U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / background / view / boot); a test replaces only what [Allowed stand-ins](../shared/testing.md#allowed-stand-ins) names, and [content](../shared/testing.md#what-needs-no-test-in-a-brand) gets no test ([test-framework.md](test-framework.md)) |
 | U-02 | HIGH | B | Test hygiene: a normal run never calls a real external service: the case gives its answer, or skips, and `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)); no tests that assert nothing ([test-framework.md](test-framework.md)) |
 | U-03 | CRIT | B | XSS: inline `omega.utilities.escapeHTML(value)` at EVERY DOM sink, `sanitizeURL(url)` at executable URL sinks, zero local escape helpers ([xss-prevention.md](xss-prevention.md)) |
 | U-04 | HIGH | B | @omega.js/client owns Firebase: no direct `firebase` imports anywhere; `omega.auth` / `omega.firestore` ([common-mistakes.md](common-mistakes.md)) |

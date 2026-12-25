@@ -16,6 +16,7 @@ const { generateStructure } = require('./lib/structure.js');
 const { generateSectionImage: generateImageSection } = require('./lib/image-illustrator.js');
 const { generateSectionImage: generateSvgSection } = require('./lib/svg-illustrator.js');
 const { renderNewsletter } = require('./lib/mjml-template.js');
+const { emailTheme } = require('./lib/email-theme.js');
 
 // Default illustration method. 'image' = gpt-image-2 flat-vector PNGs (default).
 // 'svg' = legacy AI-authored SVG rasterized via resvg. Selected per-brand via
@@ -491,7 +492,8 @@ async function sendReport(omega, ctx, args, post) {
 
     // --- Preview button (big, prominent) ---
     if (args.previewUrl) {
-      messageLines.push(`<p style="text-align:center;margin:16px 0;"><a href="${safeUrl(args.previewUrl)}" style="display:inline-block;padding:14px 32px;background:#1a1a2e;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;font-size:16px;">Preview Newsletter</a></p>`);
+      const { fillColor, fillInk } = emailTheme({ brand: omega.config.brand });
+      messageLines.push(`<p style="text-align:center;margin:16px 0;"><a href="${safeUrl(args.previewUrl)}" style="display:inline-block;padding:14px 32px;background:${fillColor};color:${fillInk};text-decoration:none;border-radius:6px;font-weight:bold;font-size:16px;">Preview Newsletter</a></p>`);
       messageLines.push('');
     }
 

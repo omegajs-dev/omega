@@ -4,17 +4,20 @@
  * message, and wait for its ack.
  *
  * A headless run has no Chrome to talk to, so it skips instead of burning the
- * connect wait. A dry run prints the link groups and makes no live read. A group
+ * connect wait. A dry run names the link groups and makes no live read. A group
  * with unmet inputs is simply absent.
  */
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
 const { WebSocketServer } = require('ws');
 const { sourceRepo, apiAddress } = require('@omega.js/config');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { isInteractive } = require('@omega.js/devkit/prompt');
 const { resolveExtensionPort } = require('../../../lib/automation-client.js');
+const { change } = require('../../../lib/change.js');
 
 const CONNECT_TIMEOUT = 10000;
+const NOT_CONNECTED = 'NOT_CONNECTED';
 
 /**
  * Deployed Cloud Function names for the project (for per-function log
@@ -147,103 +150,103 @@ function generateLinks(brandConfig, targets = [], extras = {}) {
   return links;
 }
 
-module.exports = async function ensureSync(context) {
-  const { brandConfig, targets, options = {} } = context;
-  const { env = process.env } = options;
-
-  const brandId = brandConfig.brand.id;
-  const brandName = brandConfig.brand.name || brandId;
-  const groupCount = (links) => Object.keys(links).length;
-  const linkCount = (links) => Object.values(links).flat().length;
-
-  if (options.dryRun) {
-    const links = generateLinks(brandConfig, targets);
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would sync ${chalk.cyan(linkCount(links))} bookmarks in ${chalk.cyan(groupCount(links))} groups: ${Object.keys(links).join(', ') || '(none)'}`);
-    return { output: { sync: { planned: Object.keys(links) } } };
+/** A message of the extension as it sent it, or null for one that is no JSON. */
+function answerOf(data) {
+  try {
+    return JSON.parse(data.toString());
+  } catch {
+    return null;
   }
+}
 
-  if (!isInteractive({ env })) {
-    console.log(chalk.dim('      ⊘ Interactive sessions only: the sync needs a running Chrome with the Omega extension connected'));
-    return { output: { sync: { reason: 'non-interactive' } } };
-  }
-
-  const firebaseProjectId = brandConfig.cloud?.config?.projectId;
-  const links = generateLinks(brandConfig, targets, {
-    deployedFunctions: firebaseProjectId ? getDeployedFunctions(firebaseProjectId, { env }) : [],
-  });
-
-  const message = {
-    type: 'OMEGA_BOOKMARK_SYNC',
-    brand: { id: brandId, name: brandName, url: brandConfig.brand?.url },
-    links,
-  };
-
-  const port = resolveExtensionPort({ env });
-  const connectTimeout = Number(env.OMEGA_EXTENSION_TIMEOUT) || CONNECT_TIMEOUT;
-
-  return new Promise((resolve) => {
-    // Loopback only — the extension connects from this machine; binding all
+/**
+ * Send one message to the extension and wait for its answer, `{ success, error? }`.
+ *
+ * @param {object} message - What the extension takes
+ * @param {object} options
+ * @param {number} options.port - The port it connects to
+ * @param {number} options.timeoutMs - How long it has to connect and answer
+ * @returns {Promise<void>}
+ * @throws {Error} The extension's own refusal, no answer, NOT_CONNECTED, or the server's error
+ */
+function sendToExtension(message, { port, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    // Loopback only: the extension connects from this machine, and binding all
     // interfaces would expose the sync socket to the LAN for its lifetime
     const wss = new WebSocketServer({ host: '127.0.0.1', port });
-    let resolved = false;
+    let connected = false;
+    let settled = false;
 
-    const cleanup = (result) => {
-      if (resolved) return;
-      resolved = true;
+    const settle = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
 
       for (const client of wss.clients) {
         client.terminate();
       }
-      wss.close(() => resolve(result));
+      wss.close(() => (error ? reject(error) : resolve()));
     };
 
-    const timeout = setTimeout(() => {
-      console.log(`      ${chalk.yellow('⚠')} Extension not connected (timeout): install the OMEGA Companion from the Chrome Web Store, or load ${chalk.cyan('omega-omega/targets/extension/packaged/chrome/raw/')} unpacked (chrome://extensions → Load unpacked)`);
-      cleanup({ status: 'warned', reason: 'extension not connected', output: { sync: { reason: 'extension not connected' } } });
-    }, connectTimeout);
+    const unanswered = () => settle(new Error('the extension did not answer'));
 
-    wss.on('error', (error) => {
-      clearTimeout(timeout);
-      const reason = error.code === 'EADDRINUSE'
-        ? `port ${port} already in use (another manager run or the extension MCP server?)`
-        : error.message;
-      console.log(`      ${chalk.yellow('⚠')} WebSocket server failed: ${reason}`);
-      cleanup({ status: 'warned', reason, output: { sync: { reason } } });
-    });
+    const timeout = setTimeout(() => {
+      if (connected) unanswered();
+      else settle(errorWithCode('the extension did not connect', NOT_CONNECTED));
+    }, timeoutMs);
+
+    wss.on('error', settle);
 
     wss.on('connection', (ws) => {
-      console.log(`      ${chalk.dim('→')} Extension connected, sending ${chalk.cyan(brandName)} bookmarks (${linkCount(links)} links)...`);
+      connected = true;
+      console.log(`      ${chalk.dim('→')} Extension connected, sending the bookmarks...`);
 
       ws.send(JSON.stringify(message));
 
       ws.on('message', (data) => {
-        clearTimeout(timeout);
-
-        let response = null;
-        try {
-          response = JSON.parse(data.toString());
-        } catch {
-          // Non-JSON ack — treat as synced
-        }
-
-        if (response && response.success === false) {
-          console.log(`      ${chalk.yellow('⚠')} Sync failed${chalk.dim(`: ${response.error}`)}`);
-          cleanup({ status: 'warned', reason: 'extension reported a sync failure', output: { sync: { reason: response.error || 'extension reported failure' } } });
-          return;
-        }
-
-        console.log(`      ${chalk.green('✓')} Bookmarks synced for ${chalk.cyan(brandName)}`);
-        cleanup({ output: { sync: { synced: true, links: linkCount(links) } } });
+        // Any message without a `success` is no answer to the sync, so the wait goes on
+        const { success, error } = answerOf(data) || {};
+        if (success === true) settle();
+        if (success === false) settle(new Error(error || 'the extension gave no reason'));
       });
 
-      // Extension closed without answering — the send went out; call it synced
-      ws.on('close', () => {
-        clearTimeout(timeout);
-        cleanup({ output: { sync: { synced: true, links: linkCount(links) } } });
-      });
+      ws.on('close', unanswered);
     });
 
     console.log(`      ${chalk.dim('→')} Waiting for the extension on ${chalk.cyan(`ws://localhost:${port}`)}...`);
+  });
+}
+
+module.exports = async function ensureSync(context) {
+  const { brandConfig, targets, options = {} } = context;
+  const { env = process.env } = options;
+
+  if (!options.dryRun && !isInteractive({ env })) {
+    console.log(chalk.dim('      ⊘ Interactive sessions only: the sync needs a running Chrome with the Omega extension connected'));
+    return { output: { sync: { reason: 'non-interactive' } } };
+  }
+
+  const { id, url } = brandConfig.brand;
+  const name = brandConfig.brand.name || id;
+  const firebaseProjectId = brandConfig.cloud?.config?.projectId;
+  const links = generateLinks(brandConfig, targets, {
+    deployedFunctions: firebaseProjectId && !options.dryRun ? getDeployedFunctions(firebaseProjectId, { env }) : [],
+  });
+
+  const port = resolveExtensionPort({ env });
+  const waits = {
+    [NOT_CONNECTED]: 'the extension is not connected: install the OMEGA Companion from the Chrome Web Store, '
+      + 'or load omega-omega/targets/extension/packaged/chrome/raw/ unpacked (chrome://extensions → Load unpacked)',
+    EADDRINUSE: `port ${port} is already in use (another manager run or the extension MCP server?)`,
+  };
+
+  await change(context, {
+    what: `sync ${Object.values(links).flat().length} bookmarks of ${name} to the browser (${Object.keys(links).join(', ')})`,
+    write: () => sendToExtension({ type: 'OMEGA_BOOKMARK_SYNC', brand: { id, name, url }, links }, {
+      port,
+      timeoutMs: Number(env.OMEGA_EXTENSION_TIMEOUT) || CONNECT_TIMEOUT,
+    }),
+    known: (error) => waits[error.code],
   });
 };
 

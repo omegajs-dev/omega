@@ -8,9 +8,10 @@
  * managed: the tracking ones (open, click, delivered) are not ours to touch.
  */
 const chalk = require('chalk').default;
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
 const { FORWARD_PATH, resolveParentHost } = require('../../../lib/company-webhook.js');
 const { requireGeneratedKey } = require('../../../lib/env-secret.js');
+const { hidingKey } = require('../../../lib/webhook-key.js');
 
 // The consent-pipeline events @omega.js/backend must receive
 const DESIRED_TOGGLES = {
@@ -29,48 +30,24 @@ module.exports = async function ensureEventWebhook(context) {
   // shared helper's: the newsletter service's webhook answers them identically.
   const parent = resolveParentHost(context, 'Event Webhook');
   if (parent.skip) {
-    return {};
+    return;
   }
 
   const key = requireGeneratedKey(env, 'OMEGA_WEBHOOK_KEY', 'campaigns');
-  const { parentApi } = parent;
-  const desiredUrl = `${parentApi}${FORWARD_PATH}?provider=sendgrid&key=${key}`;
+  const address = `${parent.parentApi}${FORWARD_PATH}`;
+  const desired = { url: `${address}?provider=sendgrid&key=${key}`, enabled: true, ...DESIRED_TOGGLES };
 
   const current = await api.getEventWebhookSettings();
-
-  const patch = {};
-  if (current.url !== desiredUrl) {
-    patch.url = desiredUrl;
-  }
-  if (current.enabled !== true) {
-    patch.enabled = true;
-  }
-  for (const [toggle, value] of Object.entries(DESIRED_TOGGLES)) {
-    if (current[toggle] !== value) {
-      patch[toggle] = value;
-    }
-  }
+  const patch = Object.fromEntries(Object.entries(desired).filter(([setting, value]) => current[setting] !== value));
 
   if (Object.keys(patch).length === 0) {
     console.log(`      ${chalk.green('✓')} Event Webhook up to date`);
-    console.log(`      ${chalk.dim('→')} ${chalk.dim(`${parentApi}${FORWARD_PATH}`)}`);
-    return { output: { eventWebhook: { url: 'converged' } } };
+    console.log(`      ${chalk.dim('→')} ${chalk.dim(address)}`);
+    return;
   }
 
-  if (options.dryRun) {
-    return dryRunPlan(`patch: ${Object.keys(patch).join(', ')}`, { output: { eventWebhook: { planned: Object.keys(patch) } } });
-  }
-
-  if (patch.url) {
-    console.log(`      ${chalk.yellow('↻')} Pointing Event Webhook at ${chalk.cyan(parentApi)}'s forwarder`);
-  }
-  const enablingToggles = Object.keys(patch).filter((key) => key !== 'url' && key !== 'enabled');
-  if (enablingToggles.length > 0) {
-    console.log(`      ${chalk.yellow('↻')} Enabling events: ${chalk.cyan(enablingToggles.join(', '))}`);
-  }
-
-  await api.updateEventWebhookSettings(patch);
-  console.log(`      ${chalk.green('✓')} Event Webhook updated`);
-
-  return { output: { eventWebhook: { updated: Object.keys(patch) } } };
+  await change(context, {
+    what: `set ${Object.keys(patch).join(', ')} of the Event Webhook at ${address}`,
+    write: () => hidingKey(desired.url, () => api.updateEventWebhookSettings(patch)),
+  });
 };

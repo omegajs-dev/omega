@@ -10,6 +10,7 @@ const { mkTmp } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/cloud/index.js');
+const { apiError } = require('./edge-fixture.js');
 
 const DOMAIN = 'fixture-brand.test';
 const PROJECT = 'fixture-proj';
@@ -103,9 +104,10 @@ function fakeFirebase(responses = {}) {
  * Cloudflare fake for hosting's DNS reads/writes + TLS-coverage lookups.
  * Defaults model a free zone: /acm/total_tls rejects (no ACM entitlement,
  * like the real API) and the only certificate pack is the Universal one.
- * Pass an Error as certPacks/totalTls to simulate a lookup failure.
+ * Pass an Error as certPacks/totalTls to simulate a lookup failure. `refuse` is
+ * asked about each write, and refuses it by throwing.
  */
-function fakeCf({ zone = ZONE, records = [], certPacks, totalTls } = {}) {
+function fakeCf({ zone = ZONE, records = [], certPacks, totalTls, refuse = () => {} } = {}) {
   const api = { calls: [], records };
 
   api.getZoneByName = async () => zone;
@@ -116,7 +118,7 @@ function fakeCf({ zone = ZONE, records = [], certPacks, totalTls } = {}) {
     if (method === 'GET') {
       if (endpoint.includes('/acm/total_tls')) {
         if (totalTls instanceof Error) throw totalTls;
-        if (!totalTls) throw new Error('Cloudflare API Error: [{"code":1001,"message":"no ACM entitlement"}]');
+        if (!totalTls) throw apiError([{ code: 1001, message: 'no ACM entitlement' }], 403);
         return { success: true, result: totalTls };
       }
       if (endpoint.includes('/ssl/certificate_packs')) {
@@ -132,6 +134,7 @@ function fakeCf({ zone = ZONE, records = [], certPacks, totalTls } = {}) {
       return { success: true, result: api.records.filter((r) => r.type === type && r.name === name) };
     }
 
+    refuse(api.calls.at(-1));
     return { success: true, result: {} };
   };
 
@@ -143,6 +146,34 @@ function fakeCf({ zone = ZONE, records = [], certPacks, totalTls } = {}) {
 const convergedCf = () => fakeCf({
   records: [{ id: 'c1', type: 'CNAME', name: `api.${DOMAIN}`, content: `${PROJECT}.web.app`, proxied: true }],
 });
+
+// The HTTP status Google answers each of its own words with
+const HTTP_STATUS = {
+  INVALID_ARGUMENT: 400, FAILED_PRECONDITION: 400, PERMISSION_DENIED: 403, NOT_FOUND: 404, ALREADY_EXISTS: 409,
+  RESOURCE_EXHAUSTED: 429, INTERNAL: 500, UNAVAILABLE: 503,
+};
+
+/** A failed answer as the real Google client throws it: Google's words, its details, and its `status`, a word or, without one, the number. */
+const googleError = (message, status, details = null) => Object.assign(new Error(`Google API Error: ${message}`), { status, httpStatus: HTTP_STATUS[status] ?? status, details });
+
+// Google at a time it cannot answer
+function unavailable() {
+  throw googleError('The service is currently unavailable.', 'UNAVAILABLE');
+}
+
+// An account with no role for the call: the client adds who asked, on lines of its own
+function denied() {
+  throw googleError('The caller does not have permission\n      → acting Google identity: owner@example.com', 'PERMISSION_DENIED');
+}
+
+// Google's answer on any API whose project has no billing
+function needsBilling() {
+  throw googleError(
+    `This API method requires billing to be enabled. Please enable billing on project #${PROJECT_NUMBER} by visiting https://console.developers.google.com/billing/enable?project=${PROJECT_NUMBER} then retry.`,
+    'PERMISSION_DENIED',
+    [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'BILLING_DISABLED', domain: 'googleapis.com' }],
+  );
+}
 
 function runService(config, { firebase, cloudflare, options = {}, serviceData = {}, brandRoot, companyRoot = null, companyConfig = null, targetDirs = [], operations = OPERATIONS.cloud } = {}) {
   return service.run({
@@ -233,4 +264,5 @@ function stagedRoot(source) {
 module.exports = {
   DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, ACT_AS_ROLE, ALL_SERVICES, EXPECTED_SDK,
   tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
+  googleError, denied, unavailable, needsBilling,
 };

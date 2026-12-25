@@ -1,7 +1,7 @@
 /**
  * Ensure @omega.js/backend's segments exist on the Beehiiv publication.
  *
- * Beehiiv has NO segment-create API — the read side lists what exists,
+ * Beehiiv has NO segment-create API: the read side lists what exists,
  * and creation happens through the dashboard UI. Interactive runs offer
  * to drive that UI via the OMEGA Companion extension (trusted-event
  * browser automation; see lib/segment-automation.js) or to open the
@@ -14,18 +14,80 @@ const { emailProviderForRole } = require('@omega.js/config');
 const { select } = require('@omega.js/devkit/prompt');
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { segmentsFor } = require('../../../lib/backend-marketing.js');
+const { change } = require('../../../lib/change.js');
 const { AutomationClient } = require('../../../lib/automation-client.js');
-const { formatCondition, automateCreateSegment } = require('../lib/segment-automation.js');
+const { segmentsToWrite } = require('../../../lib/ensure-fields.js');
+const { formatCondition, automateCreateSegment, MANUAL_CONDITION } = require('../lib/segment-automation.js');
 const { canPrompt } = require('../../../lib/run-gates.js');
 
 const BEEHIIV_SEGMENTS = segmentsFor(emailProviderForRole('newsletter').id);
 const SEGMENTS_URL = 'https://app.beehiiv.com/segments';
 
-/** Names of the @omega.js/backend segments missing from the publication. */
+/** The @omega.js/backend segments missing from the publication. */
 async function listMissing(api, publicationId) {
   const existing = await api.getSegments(publicationId);
   const existingByName = new Set(existing.map((s) => s.name));
   return BEEHIIV_SEGMENTS.filter((s) => !existingByName.has(s.name));
+}
+
+/** The warned return that names what is `missing`, for a reason of the caller's or for the lack alone. */
+function warnMissing(missing, reason = `${missing.length} segment(s) missing: ${missing.map((s) => s.name).join(', ')}`) {
+  return {
+    status: 'warned',
+    reason,
+    output: { segments: { total: BEEHIIV_SEGMENTS.length, missing: missing.map((s) => s.name) } },
+  };
+}
+
+/**
+ * What a segment waits for when a person must act first, nothing for any other failure:
+ * the extension went away, or the dashboard has a condition only a person can set.
+ *
+ * @param {AutomationClient} client
+ * @param {Error} error
+ * @returns {string|undefined}
+ */
+function awaits(client, error) {
+  if (!client.ws) return 'the extension is not connected';
+  // That error carries its steps on lines of their own, and a reason is one line
+  return error.code === MANUAL_CONDITION ? error.message.replace(/\s*\n\s*/g, ' ') : undefined;
+}
+
+/**
+ * Make each missing segment in the dashboard, through the extension.
+ *
+ * @param {Object} context - Handler context
+ * @param {Object[]} missing - The segments to make
+ * @returns {Promise<string|undefined>} Why none was tried, when the extension did not connect
+ */
+async function automateMissing(context, missing) {
+  const { beehiivApi: api, serviceData } = context;
+  console.log(`      ${chalk.dim('Connecting to extension...')}`);
+  const client = new AutomationClient({ env: context.options?.env });
+
+  try {
+    const unreached = await client.connect().then(() => undefined, (error) => error.message);
+    if (unreached) {
+      console.log(`      ${chalk.yellow('⚠')} ${unreached}`);
+      return unreached;
+    }
+    console.log(`      ${chalk.dim('→')} Extension connected`);
+
+    for (const segment of missing) {
+      await change(context, {
+        what: `create the segment ${segment.display} (${segment.name}) in the dashboard`,
+        write: async () => {
+          await automateCreateSegment(client, segment);
+          // The browser cannot see that Beehiiv refused what it saved
+          const unlisted = await listMissing(api, serviceData.publicationId);
+          if (unlisted.includes(segment)) throw new Error('Beehiiv does not list it');
+        },
+        known: (error) => awaits(client, error),
+      });
+    }
+  } finally {
+    await client.disconnect();
+  }
 }
 
 module.exports = async function ensureSegments(context) {
@@ -35,14 +97,14 @@ module.exports = async function ensureSegments(context) {
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
     console.log(chalk.dim('      ⊘ No publication yet: nothing to verify segments on'));
-    return {};
+    return;
   }
 
   const missing = await listMissing(api, publicationId);
 
   if (missing.length === 0) {
     console.log(`      ${chalk.green('✓')} All ${BEEHIIV_SEGMENTS.length} segments exist`);
-    return { output: { segments: { total: BEEHIIV_SEGMENTS.length, missing: [] } } };
+    return;
   }
 
   console.log(`      ${chalk.yellow('⚠')} ${missing.length} segment(s) missing; Beehiiv has no segment-create API:`);
@@ -53,16 +115,15 @@ module.exports = async function ensureSegments(context) {
     console.log(`          ${chalk.dim('→')} ${criteria}`);
   }
 
-  const warned = (created = []) => ({
-    status: 'warned',
-    reason: `${missing.length} segment(s) missing: ${missing.map((s) => s.name).join(', ')}`,
-    output: { segments: { total: BEEHIIV_SEGMENTS.length, missing: missing.map((s) => s.name), ...(created.length ? { created } : {}) } },
-  });
+  const ready = segmentsToWrite(context, missing);
+  if (ready.length === 0) {
+    return warnMissing(missing);
+  }
 
   // Headless/dry runs stop at the instructions (build them at SEGMENTS_URL)
   if (!canPrompt(options)) {
     console.log(`        ${chalk.dim(`→ Build them at ${SEGMENTS_URL}`)}`);
-    return warned();
+    return warnMissing(missing);
   }
 
   const action = await select({
@@ -78,22 +139,20 @@ module.exports = async function ensureSegments(context) {
   });
 
   if (action === 'skip') {
-    return warned();
+    return warnMissing(missing);
   }
-
-  const created = [];
 
   if (action === 'manual') {
     await openBrowserAndPoll({
       url: SEGMENTS_URL,
       label: 'the Beehiiv segments page',
-      promptMessage: `Create ${missing.length} missing segment(s) in Beehiiv`,
+      promptMessage: `Create ${ready.length} missing segment(s) in Beehiiv`,
       waitMessage: 'Press ENTER when done',
       manualOnly: true,
       env,
     });
   } else {
-    // Automate via extension — open the dashboard first so the user can
+    // Automate via extension: open the dashboard first so the user can
     // select the right publication before the automation drives the UI
     await openBrowserAndPoll({
       url: SEGMENTS_URL,
@@ -104,43 +163,22 @@ module.exports = async function ensureSegments(context) {
       env,
     });
 
-    console.log(`      ${chalk.dim('Connecting to extension...')}`);
-    const client = new AutomationClient({ env });
-
-    try {
-      await client.connect();
-      console.log(`      ${chalk.dim('→')} Extension connected`);
-
-      for (const segment of missing) {
-        try {
-          console.log(`      ${chalk.dim(`Creating ${segment.display}...`)}`);
-          await automateCreateSegment(client, segment);
-          console.log(`      ${chalk.green('✓')} Created ${chalk.cyan(segment.display)}`);
-          created.push(segment.name);
-        } catch (e) {
-          console.log(`      ${chalk.red('✗')} Failed to create ${chalk.cyan(segment.display)}: ${e.message}`);
-        }
-      }
-    } catch (e) {
-      console.log(`      ${chalk.red('✗')} Automation failed: ${e.message}`);
-    } finally {
-      await client.disconnect();
+    const unreached = await automateMissing(context, ready);
+    if (unreached) {
+      return warnMissing(missing, unreached);
     }
   }
 
-  // Re-verify — "created" is what Beehiiv reports, not what the automation
+  // Re-verify: "created" is what Beehiiv reports, not what the automation
   // believes it did
   const remaining = await listMissing(api, publicationId);
 
   if (remaining.length === 0) {
     console.log(`      ${chalk.green('✓')} All ${BEEHIIV_SEGMENTS.length} segments exist`);
-    return { output: { segments: { total: BEEHIIV_SEGMENTS.length, missing: [], ...(created.length ? { created } : {}) } } };
+    return;
   }
 
-  console.log(`      ${chalk.yellow('⚠')} ${remaining.length} segment(s) still missing: ${remaining.map((s) => s.name).join(', ')}`);
-  return {
-    status: 'warned',
-    reason: `${remaining.length} segment(s) still missing: ${remaining.map((s) => s.name).join(', ')}`,
-    output: { segments: { total: BEEHIIV_SEGMENTS.length, missing: remaining.map((s) => s.name), ...(created.length ? { created } : {}) } },
-  };
+  const reason = `${remaining.length} segment(s) still missing: ${remaining.map((s) => s.name).join(', ')}`;
+  console.log(`      ${chalk.yellow('⚠')} ${reason}`);
+  return warnMissing(remaining, reason);
 };

@@ -13,8 +13,9 @@ const { openBrowserAndPoll, pollWithSpinner } = require('@omega.js/devkit/flows'
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { DOMAIN_PROVIDERS, resolveRegistrar } = require('../../domain/lib/providers.js');
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
 
 const CONFIG_PATH = 'edge.providers.cloudflare.zone';
 
@@ -46,8 +47,7 @@ function reportPending(zone) {
  * (when domain.providers names one with a known dashboard) and re-reads the
  * zone until Cloudflare reports it active.
  *
- * @returns {Object|null} - The active zone, or null (deferred/skipped —
- *   the caller returns its pending shape)
+ * @returns {Object|null} - The active zone, or null when the wait was skipped or put off
  */
 async function waitForActiveZone(context, zone) {
   const { cloudflareApi: api, brandConfig, zoneDomain, options = {} } = context;
@@ -98,78 +98,66 @@ async function waitForActiveZone(context, zone) {
 }
 
 module.exports = async function ensureZone(context) {
-  const { cloudflareApi: api, brandRoot, zoneDomain, isSubdomainProject, options = {} } = context;
+  const { cloudflareApi: api, brandRoot, zoneDomain, isSubdomainProject } = context;
 
   // === READ ===
   // The account comes first: a missing zone is created under it
   const accountId = await resolveAccountId(context, null);
 
   const allZones = await api.getAllZones();
-  let zone = allZones.find((z) => z.name === zoneDomain);
-  cacheRead(brandRoot, 'zone', { accountId, zone: zone || null });
+  const existing = allZones.find((z) => z.name === zoneDomain);
+  cacheRead(brandRoot, 'zone', { accountId, zone: existing || null });
 
-  if (zone) {
-    console.log(`      ${chalk.green('✓')} Zone exists: ${chalk.cyan(zoneDomain)} ${chalk.dim(`(${zone.status})`)}`);
+  if (existing) {
+    console.log(`      ${chalk.green('✓')} Zone exists: ${chalk.cyan(zoneDomain)} ${chalk.dim(`(${existing.status})`)}`);
     console.log(`      ${chalk.dim(`Dashboard: https://dash.cloudflare.com/${accountId}/${zoneDomain}`)}`);
-
-    if (zone.status === 'pending' && !isSubdomainProject) {
-      reportPending(zone);
-      const activeZone = await waitForActiveZone(context, zone);
-      if (!activeZone) {
-        return {
-          state: landZoneId(context, zone),
-          output: { zone: { status: 'pending', nameservers: zone.name_servers } },
-        };
-      }
-      zone = activeZone;
-    }
-
-    return {
-      state: landZoneId(context, zone),
-      output: { zone: { status: zone.status } },
-    };
   }
 
-  // === WRITE: create the zone (the PARENT zone for subdomain projects —
-  // inert until the registrar points at it, so records under the subdomain
-  // can land in the same run) ===
-  if (isSubdomainProject) {
-    console.log(`      ${chalk.yellow('⚠')} Parent zone ${chalk.cyan(zoneDomain)} not in Cloudflare yet, creating it (subdomain project)`);
-  }
+  const zone = existing || await addZone(context, accountId);
+  if (!zone) return;
 
-  if (options.dryRun) {
-    return dryRunPlan(`add zone ${zoneDomain} to Cloudflare`, { status: 'success', output: { zone: { planned: 'create' } } });
-  }
-
-  console.log(`      Adding zone ${chalk.cyan(zoneDomain)} to Cloudflare...`);
-
-  const response = await api.makeRequest('/zones', {
-    method: 'POST',
-    body: JSON.stringify({
-      account: { id: accountId },
-      name: zoneDomain,
-      type: 'full',
-    }),
-  });
-
-  zone = response.result;
-
-  console.log(`      ${chalk.green('✓')} Zone added ${chalk.dim(`(${zone.id})`)}`);
-
-  if (zone.status === 'pending') {
+  // A subdomain project waits for the parent zone it added itself, never for the parent brand's
+  if (zone.status === 'pending' && !(existing && isSubdomainProject)) {
     reportPending(zone);
     const activeZone = await waitForActiveZone(context, zone);
-    if (!activeZone) {
-      return {
-        state: landZoneId(context, zone),
-        output: { zone: { created: true, status: 'pending', nameservers: zone.name_servers } },
-      };
-    }
-    zone = activeZone;
+    return {
+      state: landZoneId(context, zone),
+      output: { zone: activeZone ? { status: activeZone.status } : { status: 'pending', nameservers: zone.name_servers } },
+    };
   }
 
   return {
     state: landZoneId(context, zone),
-    output: { zone: { created: true, status: zone.status } },
+    output: { zone: { status: zone.status } },
   };
 };
+
+/**
+ * Add the zone (the PARENT zone for subdomain projects). It is inert until the registrar
+ * points at it, so records under it can land in the same run.
+ *
+ * @param {Object} context - Handler context
+ * @param {string} accountId - The Cloudflare account it is added to
+ * @returns {Promise<Object|null>} The new zone, or null when it was planned or refused
+ */
+async function addZone(context, accountId) {
+  const { cloudflareApi: api, zoneDomain, isSubdomainProject } = context;
+
+  if (isSubdomainProject) {
+    console.log(`      ${chalk.yellow('⚠')} Parent zone ${chalk.cyan(zoneDomain)} not in Cloudflare yet (subdomain project)`);
+  }
+
+  const added = await change(context, {
+    what: `add zone ${zoneDomain} to Cloudflare`,
+    write: () => api.makeRequest('/zones', {
+      method: 'POST',
+      body: JSON.stringify({
+        account: { id: accountId },
+        name: zoneDomain,
+        type: 'full',
+      }),
+    }),
+  });
+
+  return added && added.answer.result;
+}

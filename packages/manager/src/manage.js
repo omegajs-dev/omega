@@ -19,6 +19,7 @@ const { writeRunOutput } = require('./lib/run-output.js');
 const { formatDuration } = require('./lib/duration.js');
 const { runPreflight, assertFamilyVersions } = require('./lib/preflight.js');
 const { CONSENT_REQUIRED } = require('./lib/google-auth.js');
+const { tellFailure } = require('./lib/change.js');
 const { RunSummary } = require('./lib/run-summary.js');
 
 // Timestamp for this process run — used in .omega/runs/{RUN_TIMESTAMP}.json
@@ -31,7 +32,7 @@ const RUN_TIMESTAMP = new Date().toISOString().replace(/[:.]/g, '-');
  * @param {Object} brand - Loaded brand (from loadBrand)
  * @param {Object} options - Run options
  * @param {Array} [operations] - The operations to run (default: all of the service's)
- * @returns {Object} - { status, error?, state?, output? }
+ * @returns {Object} - The service runner's result, or { status, error?, reason?, output? }
  */
 async function runService(serviceName, brand, options = {}, operations = OPERATIONS[serviceName] || []) {
   // A service REGISTERED with nothing to do says so: disperse is
@@ -84,8 +85,7 @@ async function runService(serviceName, brand, options = {}, operations = OPERATI
       };
     }
 
-    console.error(`  Error in ${serviceName}: ${error.message}`);
-    return { status: 'error', error: error.message };
+    return { status: 'error', error: tellFailure(error, `run ${serviceName}`) };
   }
 }
 
@@ -301,7 +301,8 @@ async function runManage(startDir, options = {}) {
 
     summary.add(brand.id, brand.config.brand?.name || brand.id, serviceName, result);
 
-    if (result.status === 'error' && !options.continueOnError) {
+    // A refused change holds nothing else back, so one run shows all that was refused
+    if (result.status === 'error' && !result.goOn && !options.continueOnError) {
       console.log(`  ${chalk.red(`Stopping due to error in ${serviceName}`)} ${chalk.dim('(--continue-on-error to keep going)')}`);
       break;
     }
@@ -315,6 +316,7 @@ async function runManage(startDir, options = {}) {
     ...(result.durationMs !== undefined ? { durationMs: result.durationMs } : {}),
     output: result.output ?? null,
     error: result.error ?? null,
+    ...(result.changes ? { changes: result.changes } : {}),
     // Machine-readable WHY for skips — the pipeline command asserts on it
     ...(result.reason ? { reason: result.reason } : {}),
     ...(result.missingEnv ? { missingEnv: result.missingEnv } : {}),

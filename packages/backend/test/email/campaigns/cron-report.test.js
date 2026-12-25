@@ -8,6 +8,7 @@
  * the case's own on the emulator and the harness's fake of the clouds. The AI and the
  * report's mail are its two stand-ins on the ctx.
  */
+const cheerio = require('cheerio');
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const {
@@ -18,6 +19,7 @@ const {
   NEWSLETTER_FIXTURE,
   recurringNewsletter,
 } = require('../../lib/_campaign-harness.js');
+const { buttonsOf } = require('../../lib/_mail-colors.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { stamp } = require('../../lib/_webhook-harness.js');
 
@@ -115,5 +117,16 @@ describe('The newsletter run reports after the send, and keeps the report out of
     assert.match(history[0].assets.folderUrl, /\/newsletter-assets\/tree\/acme\/content\//, 'with the folder its assets were uploaded to');
     assert.deepStrictEqual(history[0].meta.config, { categories: ['platforms'], tone: null, template: null }, 'what the config leaves out is stored as null');
     assert.strictEqual(new Map(campaigns).get(`marketing-campaigns/${CAMPAIGN_ID}`).status, 'sent', 'and the campaign is ended');
+  });
+
+  test('the report\'s preview button is in the brand\'s color, under the words that read on it', async () => {
+    const config = brandConfig();
+    config.brand.color = '#FFD600';
+
+    const { reports, logged } = await runCron(newsletterCampaign(), config);
+
+    assert.strictEqual(reports.length, 1, `one report email is sent; the cron logged: ${logged}`);
+
+    assert.deepStrictEqual(buttonsOf(cheerio.load(reports[0].data.content.message)), [{ label: 'Preview Newsletter', fill: '#ffd600', ink: '#111213' }]);
   });
 });

@@ -11,6 +11,9 @@ auto-init README), push the generated + static template files (content-compared,
 unchanged file is never rewritten), delete stale non-template files, reconcile description /
 homepage / topics, and star the repo as the author.
 
+- **The file list is read on the repo's own default branch, and every read comes before the first write.** An item GitHub will not show ends alone: nothing is written in its repo, and the other items go on.
+- **An old file goes only when every new file of that item is in.**
+
 ## Config
 
 Content lives at `seo.github.content[]` in `config/omega.json5`, or in a `config/seo.json5`

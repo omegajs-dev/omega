@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { stageLocalPackages } = require('../../../src/pack-local.js');
-const { agedPackage, npmEnv } = require('../../lib/_aged-package.js');
+const { day, agedPackage, npmEnv } = require('../../lib/_aged-package.js');
 
 /** Write a package.json, the trailing newline npm writes included. */
 function writeManifest(dir, manifest) {
@@ -160,7 +160,7 @@ describe('pack-local', () => {
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
   });
 
-  test('a dependency of a packed package is locked at the release past the age window, never the day-old one', async (t) => {
+  test('a dependency of a packed package is locked at the release past the person\'s own wait, never the day-old one', async (t) => {
     const registry = await startRegistry({ dep: agedPackage('dep', { '1.0.0': 60, '1.1.0': 1 }) });
     t.after(registry.close);
     const tmp = mkTmp('omega-pack-local-');
@@ -168,7 +168,7 @@ describe('pack-local', () => {
     const dir = path.join(tmp, 'functions');
     writeManifest(dir, { name: 'test-functions', version: '0.0.1', private: true, dependencies: { '@omega.js/fakepkg': 'file:../fakepkg' } });
 
-    await stageLocalPackages({ dir, env: npmEnv(registry) });
+    await stageLocalPackages({ dir, env: npmEnv(registry, `before=${day(7)}\n`) });
 
     assert.strictEqual(read(path.join(dir, 'package-lock.json')).packages['node_modules/dep'].version, '1.0.0');
   });

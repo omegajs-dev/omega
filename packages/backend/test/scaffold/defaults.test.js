@@ -261,6 +261,20 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     }
   });
 
+  // The job env reaches every step of the run, so a key no backend reads has no line in it
+  test('deploy-workflow-hands-its-run-no-key-a-backend-never-reads', async () => {
+    const tmp = makeTmp();
+    jetpack.write(path.join(tmp, 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' } }\n");
+    jetpack.write(path.join(tmp, '.env'), 'CLOUDFLARE_TOKEN="cf-token"\nSTRIPE_SECRET_KEY="stripe-key"\n');
+    const targetDir = path.join(tmp, 'targets', 'backend');
+    jetpack.dir(targetDir);
+
+    scaffoldDefaults({ outputDir: targetDir, logger: quiet });
+
+    const workflow = jetpack.read(path.join(tmp, '.github', 'workflows', 'backend-deploy.yml'));
+    assert.deepStrictEqual(['CLOUDFLARE_TOKEN', 'HCAPTCHA_SECRET', 'STRIPE_SECRET_KEY'].filter((key) => workflow.includes(key)), ['STRIPE_SECRET_KEY']);
+  });
+
   test('deploy-workflow-runs-on-the-brands-toolchain-node-never-the-runtime', async () => {
     const tmp = makeTmp();
     jetpack.write(path.join(tmp, 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' }, node: { toolchain: 26 }, targets: { backend: { type: 'backend', node: { runtime: 20 } } } }\n");

@@ -9,7 +9,8 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { createProviderRenameFix } = require('../../../src/services/migrations/ensure/payment-provider.js');
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { assertRefusedAlone } = require('../../lib/changes.js');
+const { startProjects, DENIED } = require('../../lib/emulator-projects.js');
 const { stageBrand, brandConfig, runService, projectWith } = require('../../lib/migrations-fixtures.js');
 
 const COLLECTIONS = ['users', 'payments-orders', 'payments-intents', 'payments-webhooks', 'payments-disputes'];
@@ -88,6 +89,18 @@ describe('migrations-payment-provider', { skip: needs('firebase', 'java') }, () 
     assert.strictEqual(project.writes().length, 5, 'a second --execute is a strict no-op');
     assert.deepStrictEqual(COLLECTIONS.map((name) => rerun.output[`payment-provider:${name}`].docsFixed), [0, 0, 0, 0, 0]);
     assert.strictEqual(rerun.output['payment-provider:users'].totalDocs, 2);
+  });
+
+  test('payment-provider: a document refused in the first collection fails the step and is named, and every other collection is still written', async () => {
+    const refused = 'users/uid-legacy';
+    const project = await projectWith(google, LEGACY);
+    project.refuse = ({ write, path }) => write && path === refused && DENIED;
+
+    const result = await migrate(project);
+
+    assert.deepStrictEqual(await readAll(project, LEGACY), { ...MOVED, [refused]: LEGACY[refused] });
+    assertRefusedAlone(result, 'payment-provider', /Missing or insufficient permissions/);
+    assert.match(result.failed[0].reason, /uid-legacy/);
   });
 
   test('payment-provider: a null value still moves, and the retired key never survives', async () => {

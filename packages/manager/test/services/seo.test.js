@@ -6,12 +6,14 @@
  * creation with full template push, content-compared updates + stale-file
  * deletion, the MAX_STALE_FILES collision guardrail (nothing touched on a
  * suspected real repo), per-item author identity (a named .env token + git
- * author/committer), the loud per-item error surfacing omega-manager
- * swallowed, and the dry-run zero-mutation guarantee.
+ * author/committer), a file list that cannot be read, a write GitHub refuses,
+ * and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { join } = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 
 // The machine registry is per-machine state: the playground load records into a temp home.
@@ -22,6 +24,7 @@ const { loadConfig } = require('@omega.js/config');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { loadTemplate } = require('../../src/services/seo/templates/index.js');
 const service = require('../../src/services/seo/index.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../lib/changes.js');
 const { ghOnPath } = require('../lib/fake-gh.js');
 
 // A run with no injected API reaches the `gh` on its env's PATH: the fake, signed out.
@@ -126,6 +129,93 @@ function convergedResponses(item, owner = item.owner) {
   };
 }
 
+const TOOL = 'fixture-org/fixture-tool';
+const OTHER = 'fixture-org/other-tool';
+
+/** Responses by the repo asked about, each slug's own. A call one of them has no response for throws LOUDLY. */
+function perRepo(bySlug) {
+  const methods = new Set(Object.values(bySlug).flatMap((responses) => Object.keys(responses)));
+  return Object.fromEntries([...methods].map((method) => [method, (slug, ...rest) => {
+    const own = bySlug[slug];
+    if (!(method in own)) throw new Error(`fakeSeo: unexpected call ${method}("${slug}")`);
+    return typeof own[method] === 'function' ? own[method](slug, ...rest) : structuredClone(own[method]);
+  }]));
+}
+
+/**
+ * Two repos: TOOL, which is its item in every way but what `answers` gives of its converged
+ * responses, and OTHER, which only lacks its star, so a star there says that repo was done.
+ * @param {function(object): object} answers
+ */
+function twoRepos(answers) {
+  const other = contentItem({ name: 'other-tool' });
+  const converged = convergedResponses(contentItem());
+  return {
+    config: brandConfig({ content: [contentItem(), other] }),
+    api: fakeSeo(perRepo({
+      [TOOL]: { ...converged, ...answers(converged) },
+      [OTHER]: { ...convergedResponses(other), isStarred: false, starRepo: {} },
+    })),
+  };
+}
+
+const outdated = (sha) => ({ content: Buffer.from('outdated').toString('base64'), sha });
+
+/** What GitHub may refuse in a repo: how the repo differs from its item, and the one write that asks for. */
+const REFUSALS = {
+  'a new repo': { write: 'createRepo', drift: () => ({ getRepo: null }) },
+  'a changed file': { write: 'putContents', drift: ({ getContents }) => ({ getContents: (slug, path) => (path === 'README.md' ? outdated('sha-readme') : getContents(slug, path)) }) },
+  'the removal of an old file': {
+    write: 'deleteContents',
+    drift: ({ getTree, getContents }) => ({
+      getTree: [...getTree, { path: 'old-script.js', type: 'blob' }],
+      getContents: (slug, path) => (path === 'old-script.js' ? outdated('sha-old') : getContents(slug, path)),
+    }),
+  },
+  'the description': { write: 'patchRepo', drift: ({ getRepo }) => ({ getRepo: { ...getRepo, description: 'typed by hand' } }) },
+  'the topics': { write: 'putTopics', drift: () => ({ getTopics: ['wrong-topic'] }) },
+  'the star': { write: 'starRepo', drift: () => ({ isStarred: false }) },
+};
+
+// GitHub's 403 for a token without the right, as the client throws it
+function forbidden() {
+  throw new Error('gh api failed: gh: Resource not accessible by personal access token (HTTP 403)');
+}
+
+/**
+ * A stand-in `gh` first on the PATH of an env, for the service's own client: TOOL as its item has it, on `branch`,
+ * with none of the template's files.
+ * @param {object} github
+ * @param {string} [github.branch] - The repo's own default branch
+ * @param {Object<string, object>} [github.reads] - More answers, by the path under the repo
+ * @param {string} github.otherwise - The stderr of every call no answer is given for, the file list's included
+ * @returns {{ env: object, calls: function }} See recordTools()
+ */
+function standInGitHub({ branch = 'main', reads = {}, otherwise }) {
+  const { getRepo } = convergedResponses(contentItem());
+  const underRepo = (answers) => Object.fromEntries(Object.entries(answers).map(([under, answer]) => [`api repos/${TOOL}/${under}`, answer]));
+
+  return recordTools({
+    gh: {
+      'api user': { stdout: '{"login":"fixture-user"}\n' },
+      [`api repos/${TOOL}`]: { stdout: `${JSON.stringify({ ...getRepo, private: false, default_branch: branch })}\n` },
+      ...underRepo({
+        topics: { stdout: '{"names":["fixture","automation"]}\n' },
+        ...Object.fromEntries(TEMPLATE_PATHS.map((file) => [`contents/${file}`, { status: 1, stderr: 'gh: Not Found (HTTP 404)' }])),
+        ...reads,
+      }),
+      [`api user/starred/${TOOL}`]: {},
+      api: { status: 1, stderr: otherwise },
+    },
+  });
+}
+
+/** The writes sent to one repo, by method, in order. */
+const writesTo = (api, slug) => api.mutations().filter(({ args }) => args[0] === slug).map(({ method }) => method);
+
+/** Everything a run said of a failure: its printed lines, and the error it ends with. */
+const said = (result, lines) => stripVTControlCharacters([...lines, result.error].join('\n'));
+
 function runService(config, { root, api, options = {} } = {}) {
   return service.run({
     brandId: BRAND.id,
@@ -227,7 +317,7 @@ describe('seo', () => {
     const result = await runService(brandConfig({ seo: { enabled: true, github: { content: [item] } } }), { root, api });
 
     assert.strictEqual(result.status, 'success', JSON.stringify(result));
-    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'synced' }]);
+    assert.deepStrictEqual(api.of('getRepo').map(({ args }) => args[0]), [TOOL]);
     assert.deepStrictEqual(api.mutations(), []);
   });
 
@@ -240,7 +330,8 @@ describe('seo', () => {
     const result = await runService(config, { root, api, options: { dryRun: true } });
 
     assert.strictEqual(result.status, 'success', JSON.stringify(result));
-    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'omegajs-dev/omega-playground-seo-demo', status: 'planned' }]);
+    assert.match(wordsOf(result, 'planned')[0], /omegajs-dev\/omega-playground-seo-demo/);
+    assert.deepStrictEqual([...new Set(api.calls.map(({ args }) => args[0]))], ['omegajs-dev/omega-playground-seo-demo']);
     assert.deepStrictEqual(api.mutations(), []);
   });
 
@@ -253,10 +344,87 @@ describe('seo', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
-    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'synced' }]);
-    // no durable state — the repos ARE the sync target
+    assert.strictEqual(result.changes, undefined);
+    // no durable state: the repos ARE the sync target
     assert.strictEqual(result.state, null);
   });
+
+  // ─── What GitHub refuses, and what it does not answer ────────────────────────
+  for (const [what, { write, drift }] of Object.entries(REFUSALS)) {
+    test(`seo: ${what} refused fails the step with GitHub's reason, nothing else is written in that repo, and the other repo is done`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const { config, api } = twoRepos((converged) => ({ ...drift(converged), [write]: forbidden }));
+
+      const result = await runService(config, { api });
+
+      assertRefusedAlone(result, 'github-repos', /Resource not accessible by personal access token/);
+      assert.deepStrictEqual(writesTo(api, TOOL), [write]);
+      assert.deepStrictEqual(writesTo(api, OTHER), ['starRepo']);
+    });
+  }
+
+  test('seo: a repo whose file list cannot be read is left as it is, and the other repo is done', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const { config, api } = twoRepos(() => ({
+      getRepo: { description: 'old description', homepage: 'https://old.example' },
+      getTree: () => { throw new Error('gh api failed: gh: Server Error (HTTP 502)'); },
+    }));
+
+    const result = await runService(config, { api });
+
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(operationsOf(result.failed), ['github-repos']);
+    assert.match(said(result, lines), /fixture-org\/fixture-tool[^]*HTTP 502/);
+    assert.deepStrictEqual(writesTo(api, TOOL), []);
+    assert.deepStrictEqual(writesTo(api, OTHER), ['starRepo']);
+  });
+
+  test('seo: an old file stays while one of the item\'s new files is refused', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const { config, api } = twoRepos(({ getTree, getContents }) => ({
+      getTree: [...getTree, { path: 'old-script.js', type: 'blob' }],
+      getContents: (slug, path) => (['README.md', 'package.json', 'old-script.js'].includes(path) ? outdated(`sha-${path}`) : getContents(slug, path)),
+      putContents: (slug, path) => (path === 'README.md' ? forbidden() : {}),
+      deleteContents: {},
+    }));
+
+    const result = await runService(config, { api });
+
+    assertRefusedAlone(result, 'github-repos', /Resource not accessible by personal access token/);
+    assert.deepStrictEqual(writesTo(api, TOOL), ['putContents', 'putContents'], 'the other new file is made, and the old one is let be');
+  });
+
+  test('seo: a repo with files of its own on a branch that is not `main` is written nothing', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const tree = Array.from({ length: 20 }, (_, index) => ({ path: `src/own-${index}.js`, type: 'blob' }));
+    const { env, calls } = standInGitHub({
+      branch: 'trunk',
+      reads: { 'git/trees/trunk?recursive=1': { stdout: `${JSON.stringify({ tree, truncated: false })}\n` } },
+      otherwise: 'gh: Not Found (HTTP 404)',
+    });
+
+    const result = await runService(brandConfig(), { options: { env } });
+
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(calls().filter(({ args }) => args.some((word) => ['PUT', 'PATCH', 'DELETE'].includes(word))).map(({ args }) => args.join(' ')), []);
+  });
+
+  // The service's own client over a stand-in `gh`: GitHub answers all of the repo but its file list, which is `stderr`
+  for (const [what, stderr, isWritten] of [
+    ['a server that fails', 'gh: Server Error (HTTP 502)', false],
+    ['a repo with no commit yet', 'gh: Git Repository is empty. (HTTP 409)', true],
+    ['a repo with no branch yet', 'gh: Not Found (HTTP 404)', true],
+  ]) {
+    test(`seo: ${what} ${isWritten ? 'has no files, so they are written' : 'is no empty repo, so nothing is written'}`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const { env, calls } = standInGitHub({ otherwise: stderr });
+
+      await runService(brandConfig(), { options: { env } });
+
+      const written = calls().filter(({ args }) => args.includes('PUT') && args[1].includes('/contents/')).map(({ args }) => args[1]);
+      assert.strictEqual(written.length, isWritten ? TEMPLATE_PATHS.length : 0, written.join('\n'));
+    });
+  }
 
   // ─── Creation ────────────────────────────────────────────────────────────────
   test('seo: a missing repo is created and the full template is pushed', async () => {
@@ -281,7 +449,7 @@ describe('seo', () => {
     const result = await runService(brandConfig(), { api });
 
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'created' }]);
+    assert.deepStrictEqual([...new Set(ended(result))], ['made']);
 
     // createRepo carried the description
     assert.deepStrictEqual(api.of('createRepo')[0].args, ['fixture-org/fixture-tool', 'automates fixture things', null]);
@@ -304,13 +472,14 @@ describe('seo', () => {
     assert.strictEqual(api.of('starRepo').length, 1);
   });
 
-  test('seo: a repo that never appears after creation errors with owner guidance', async () => {
+  test('seo: a repo that never appears after creation errors with owner guidance', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const api = fakeSeo({ getRepo: null, createRepo: {} });
 
     const result = await runService(brandConfig(), { api });
 
     assert.strictEqual(result.status, 'error');
-    assert.match(result.output.githubRepos.repos[0].error, /is "fixture-org" an org/);
+    assert.match(said(result, lines), /is "fixture-org" an org/);
   });
 
   // ─── Updates ─────────────────────────────────────────────────────────────────
@@ -334,7 +503,7 @@ describe('seo', () => {
     const result = await runService(brandConfig(), { api });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.githubRepos.repos[0].status, 'updated');
+    assert.deepStrictEqual([...new Set(ended(result))], ['made']);
 
     // Exactly ONE file rewritten (the drifted README, with its sha)
     const puts = api.of('putContents');
@@ -351,7 +520,8 @@ describe('seo', () => {
   });
 
   // ─── Collision guardrail ─────────────────────────────────────────────────────
-  test('seo: a suspected real repo (too many stale files) is refused untouched, other items still run', async () => {
+  test('seo: a suspected real repo (too many stale files) is refused untouched, other items still run', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const collider = contentItem({ name: 'free-proxy-list' });
     const safe = contentItem();
     const bigTree = Array.from({ length: 11 }, (_, i) => ({ path: `data/real-file-${i}.json`, type: 'blob' }));
@@ -373,11 +543,11 @@ describe('seo', () => {
     // The collision is a LOUD service error (omega-manager reported success)
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /fixture-org\/free-proxy-list/);
-    assert.match(result.output.githubRepos.repos[0].error, /refusing to manage: 11 non-template files exceed cap of 10/);
+    assert.match(said(result, lines), /refusing to manage: 11 non-template files exceed cap of 10/);
 
     // NOTHING was modified on either repo; the safe item still reconciled
     assert.deepStrictEqual(api.mutations(), []);
-    assert.strictEqual(result.output.githubRepos.repos[1].status, 'synced');
+    assert.deepStrictEqual(api.of('isStarred').map(({ args }) => args[0]), [TOOL]);
   });
 
   // ─── Author identity ─────────────────────────────────────────────────────────
@@ -402,7 +572,7 @@ describe('seo', () => {
     assert.strictEqual(result.status, 'success');
     // Every API call carried the resolved token
     for (const call of api.calls) {
-      assert.strictEqual(call.args[call.args.length - 1], 'tok-123');
+      assert.ok(call.args.includes('tok-123'), call.method);
     }
     // The commit carried the git identity as author AND committer
     const body = api.of('putContents')[0].args[2];
@@ -410,25 +580,27 @@ describe('seo', () => {
     assert.deepStrictEqual(body.committer, { name: 'sockpuppet', email: 'sock@example.test' });
   });
 
-  test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async () => {
+  test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const item = contentItem({ author: { tokenEnv: 'FIXTURE_MISSING_TOKEN' } });
     const api = fakeSeo(convergedResponses(item));
 
     const result = await runService(brandConfig({ content: [item] }), { api, options: { env: ownEnv(['FIXTURE_MISSING_TOKEN']) } });
 
     assert.strictEqual(result.status, 'error', JSON.stringify(result));
-    assert.ok(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names FIXTURE_MISSING_TOKEN, which is not set in .env'), result.output.githubRepos.repos[0].error);
+    assert.ok(said(result, lines).includes('seo item fixture-tool: author.tokenEnv names FIXTURE_MISSING_TOKEN, which is not set in .env'), said(result, lines));
     assert.deepStrictEqual(api.calls, []);
   });
 
-  test('seo: an empty tokenEnv names no variable, so it fails the item like an unset one, with no API call', async () => {
+  test('seo: an empty tokenEnv names no variable, so it fails the item like an unset one, with no API call', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const item = contentItem({ author: { tokenEnv: '' } });
     const api = fakeSeo(convergedResponses(item));
 
     const result = await runService(brandConfig({ content: [item] }), { api });
 
     assert.strictEqual(result.status, 'error', JSON.stringify(result));
-    assert.ok(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names , which is not set in .env'), result.output.githubRepos.repos[0].error);
+    assert.ok(said(result, lines).includes('seo item fixture-tool: author.tokenEnv names , which is not set in .env'), said(result, lines));
     assert.deepStrictEqual(api.calls, []);
   });
 
@@ -448,34 +620,39 @@ describe('seo', () => {
     const result = await runService(brandConfig({ content: [item] }), { api });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.githubRepos.repos[0].repo, 'default-org/fixture-tool');
+    assert.deepStrictEqual([...new Set(api.calls.map(({ args }) => args[0]))], ['default-org/fixture-tool']);
     // Homepage fell back to brand.url → the empty-homepage repo gets patched
     assert.deepStrictEqual(api.of('patchRepo')[0].args[1], { description: 'automates fixture things', homepage: 'https://fixture-brand.test' });
   });
 
-  test('seo: an item with no owner anywhere errors without touching the API', async () => {
+  test('seo: an item with no owner anywhere errors without touching the API', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const item = contentItem({ owner: undefined });
     const api = fakeSeo();
 
     const result = await runService(brandConfig({ content: [item], repo: null }), { api });
 
     assert.strictEqual(result.status, 'error');
-    assert.match(result.output.githubRepos.repos[0].error, /missing owner or name/);
+    assert.match(said(result, lines), /missing owner or name/);
     assert.deepStrictEqual(api.calls, []);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
-  test('seo: dry run on a missing repo plans the create without creating', async () => {
+  test('seo: dry run on a missing repo plans the create without creating', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const api = fakeSeo({ getRepo: null });
 
     const result = await runService(brandConfig(), { api, options: { dryRun: true } });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
-    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'planned' }]);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.ok(wordsOf(result, 'planned')[0].includes(TOOL), wordsOf(result, 'planned')[0]);
+    assert.deepStrictEqual(unsaid(result, lines), []);
   });
 
-  test('seo: dry run on a fully drifted repo performs zero mutations', async () => {
+  test('seo: dry run on a fully drifted repo performs zero mutations, and each change is one "would" line and one planned entry', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const item = contentItem();
     const contents = templateContents(item);
     const api = fakeSeo({
@@ -490,7 +667,9 @@ describe('seo', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
-    assert.strictEqual(result.output.githubRepos.repos[0].status, 'planned');
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.ok(ended(result).length >= 5, 'the files, the old file, the description, the topics and the star');
+    assert.deepStrictEqual(unsaid(result, lines), []);
     assert.strictEqual(result.state, null);
   });
 });

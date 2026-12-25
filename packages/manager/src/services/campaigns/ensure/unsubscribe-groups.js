@@ -9,8 +9,8 @@
  */
 const chalk = require('chalk').default;
 const { BACKEND_GROUP_KEYS } = require('../../../lib/backend-marketing.js');
+const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 // The recipient-facing group name + description, one row per @omega.js/backend
 // group key. Brand-neutral on purpose: the NAME is the match key, so two
@@ -48,62 +48,41 @@ const GROUP_DEFINITIONS = {
 };
 
 module.exports = async function ensureUnsubscribeGroups(context) {
-  const { sendgridApi: api, options = {} } = context;
+  const { sendgridApi: api } = context;
 
   // A key @omega.js/backend added without a row here would send through a group
-  // this service never provisions — loud, at the top, not at send time.
+  // this service never provisions: loud, at the top, not at send time.
   const undefinedKeys = BACKEND_GROUP_KEYS.filter((key) => !GROUP_DEFINITIONS[key]);
   if (undefinedKeys.length > 0) {
     throw new Error(`@omega.js/backend group key(s) with no name+description row here: ${undefinedKeys.join(', ')}`);
   }
 
   const existing = await api.getUnsubscribeGroups();
-  const existingByName = Object.fromEntries(existing.map((group) => [group.name, group]));
+  const groups = Object.fromEntries(BACKEND_GROUP_KEYS.map((key) => [
+    key,
+    existing.find((group) => group.name === GROUP_DEFINITIONS[key].name),
+  ]));
 
-  const missing = BACKEND_GROUP_KEYS.filter((key) => !existingByName[GROUP_DEFINITIONS[key].name]);
-
-  if (missing.length > 0 && options.dryRun) {
-    return dryRunPlan(
-      `create ${missing.length} unsubscribe group(s): ${missing.map((key) => GROUP_DEFINITIONS[key].name).join(', ')}`,
-      { output: { unsubscribeGroups: { planned: { create: missing.map((key) => GROUP_DEFINITIONS[key].name) } } } },
-    );
-  }
-
-  const ids = {};
-
-  for (const key of BACKEND_GROUP_KEYS) {
-    const { name, description } = GROUP_DEFINITIONS[key];
-    const found = existingByName[name];
-
-    if (found) {
-      ids[key] = found.id;
-      continue;
-    }
-
-    const created = await api.createUnsubscribeGroup(name, description);
-    console.log(`      ${chalk.green('✓')} Created group ${chalk.cyan(`"${name}"`)} ${chalk.dim(`(${created.id})`)}`);
-    ids[key] = created.id;
-  }
-
+  const missing = BACKEND_GROUP_KEYS.filter((key) => !groups[key]);
   if (missing.length === 0) {
     console.log(`      ${chalk.green('✓')} All ${BACKEND_GROUP_KEYS.length} unsubscribe groups exist`);
   }
 
-  // Already-equal ids are skipped by the editor, so a converged brand leaves
-  // omega.json5 byte-identical.
-  const written = writeBrandConfig(context, Object.fromEntries(
-    BACKEND_GROUP_KEYS.map((key) => [`marketing.campaigns.providers.sendgrid.groups.${key}`, ids[key]]),
-  ));
+  for (const key of missing) {
+    const { name, description } = GROUP_DEFINITIONS[key];
+    const made = await change(context, {
+      what: `create the unsubscribe group "${name}"`,
+      write: () => api.createUnsubscribeGroup(name, description),
+    });
+    if (made) groups[key] = made.answer;
+  }
 
-  return {
-    output: {
-      unsubscribeGroups: {
-        total: BACKEND_GROUP_KEYS.length,
-        created: missing.length,
-        written: written.length,
-      },
-    },
-  };
+  // One that was not made holds back none of the other ids. Already-equal ids are
+  // skipped by the editor, so a converged brand leaves omega.json5 byte-identical.
+  writeBrandConfig(context, Object.fromEntries(
+    BACKEND_GROUP_KEYS.filter((key) => groups[key])
+      .map((key) => [`marketing.campaigns.providers.sendgrid.groups.${key}`, groups[key].id]),
+  ));
 };
 
 module.exports.GROUP_DEFINITIONS = GROUP_DEFINITIONS;

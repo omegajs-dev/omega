@@ -1,7 +1,7 @@
 /**
  * The built-output link check:
- * `omega test` reads every internal href/src a built page emits and asks
- * whether the thing on the other end exists.
+ * `omega test` and a deploy read every internal link and picture a built page
+ * emits and ask whether the thing on the other end exists.
  *
  * The dist trees here are written to disk for real — the check's whole job is
  * to resolve URLs against files, so a mocked filesystem would prove nothing
@@ -15,10 +15,13 @@ const jetpack = require('fs-jetpack');
 
 const {
   checkDistLinks,
+  linkFindings,
   loadLinkExceptions,
   EXCEPTIONS_FILE,
 } = require('../../../dist/link-resolver.js');
 const { linkCheckFailures } = require('../../../dist/test/smoke.js');
+const { TEMPLATE_KIT } = require('../../lib/web-target.js');
+const { buildImageHtml } = require(path.join(TEMPLATE_KIT, 'tags', 'media.js'));
 
 /** A target root with a `dist/` written from `{ relativePath: contents }`. */
 function tmpTarget(dist) {
@@ -41,6 +44,24 @@ const CLEAN = {
   'assets/css/site.css': 'body{}',
   'assets/js/app.js': '// app',
 };
+
+/** A page of a site served under `/repo`, as a build with that base path stamps it. */
+const mount = (html) => html.replace('<html>', '<html data-omega-path-prefix="/repo">');
+
+const body = (...markup) => `<html><body>${markup.join('')}</body></html>`;
+
+// What an image shows until the late loader gives it its picture
+const BLANK = 'data:image/gif;base64,R0lGOD';
+const late = (value) => `<img data-lazy="${value}" src="${BLANK}" alt="">`;
+
+// One picture as omega's own picture tag writes it, and the eight files the build makes of it
+const COVER = buildImageHtml('/assets/images/cover.png', { alt: 'The cover' });
+const COVER_FILES = Object.fromEntries(['cover-320px', 'cover-640px', 'cover-1024px', 'cover']
+  .flatMap((name) => [`assets/images/${name}.png`, `assets/images/${name}.webp`])
+  .map((file) => [file, 'pixels']));
+
+/** What the check names in a dist written from `{ relativePath: contents }`. */
+const offendersOf = (dist, exceptions = {}) => checkDistLinks({ distDir: tmpTarget(dist).out, exceptions }).offenders;
 
 describe('link-resolver', () => {
   test('a dead internal link in the built dist fails the check', () => {
@@ -209,21 +230,18 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(loadLinkExceptions(root), { 'blog/tags.html': ['/blog/tags/a-and-r'] });
   });
 
-  test('`omega test` surfaces the check as smoke-check failures', () => {
-    const { root, out } = tmpTarget({ ...CLEAN, 'index.html': page('/', '/spotify') });
+  test('`omega test` surfaces a dead link and an out-of-date exception as smoke-check failures, and a deploy reads the two apart', () => {
+    const { root, out } = tmpTarget({ ...CLEAN, 'index.html': page('/', '/about', '/spotify') });
+    const read = { distDir: out, targetRoot: root };
+    const dead = 'dead internal link: /spotify (linked from index.html); add the page or the file, or fix the link';
+    const stale = `stale link exception in ${EXCEPTIONS_FILE}: index.html → /about resolves now; drop it`;
 
-    assert.deepStrictEqual(linkCheckFailures({ distDir: out, targetRoot: root }), [
-      'dead internal link: /spotify (linked from index.html); add the page or fix the link',
-    ]);
-
-    // Declared, and the declaration is itself checked.
-    jetpack.write(path.join(root, EXCEPTIONS_FILE), { 'index.html': ['/spotify', '/about'] });
-    assert.deepStrictEqual(linkCheckFailures({ distDir: out, targetRoot: root }), [
-      `stale link exception in ${EXCEPTIONS_FILE}: index.html → /about resolves now; drop it`,
-    ]);
+    jetpack.write(path.join(root, EXCEPTIONS_FILE), { 'index.html': ['/about'] });
+    assert.deepStrictEqual(linkFindings(read), { dead: [dead], stale: [stale] });
+    assert.deepStrictEqual(linkCheckFailures(read), [dead, stale]);
 
     jetpack.write(path.join(root, EXCEPTIONS_FILE), { 'index.html': ['/spotify'] });
-    assert.deepStrictEqual(linkCheckFailures({ distDir: out, targetRoot: root }), []);
+    assert.deepStrictEqual(linkCheckFailures(read), []);
   });
 
   test('the check is unaffected by where the OS puts a temp dir', () => {
@@ -239,7 +257,6 @@ describe('link-resolver', () => {
     // A project site (brand.url carrying a path) ships every root-relative URL
     // under the mount point, while dist paths stay site-relative. Read raw, every
     // internal link on every page resolves against the wrong file and reads dead.
-    const mount = (html) => html.replace('<html>', '<html data-omega-path-prefix="/repo">');
     const { out } = tmpTarget({
       'index.html': mount(page('/repo/', '/repo/about', '/repo/blog', 'https://example.com')),
       'about.html': mount(`<html><head><link href="/repo/assets/css/site.css"></head><body>${page('/repo/')}</body></html>`),
@@ -255,5 +272,157 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(result.offenders, ['/spotify (linked from gaps.html)']);
     assert.deepStrictEqual(result.stale, []);
     assert.strictEqual(result.pageCount, 4, 'every html page was read: an empty walk would pass vacuously');
+  });
+
+  // ─── Pictures ────────────────────────────────────────────────────────────────
+  test('a late picture with no file is named with its page', () => {
+    assert.deepStrictEqual(offendersOf({ 'index.html': body(late('@src /assets/images/gone.jpg')) }), [
+      '/assets/images/gone.jpg (linked from index.html)',
+    ]);
+  });
+
+  test('a missing picture is named in a srcset, a late srcset, a late background and a poster', () => {
+    const offenders = offendersOf({
+      'index.html': body(
+        '<img srcset="/assets/images/there.jpg 1x, /assets/images/gone-srcset.jpg 2x" alt="">',
+        late('@srcset /assets/images/there.jpg 1x, /assets/images/gone-late.jpg 2x'),
+        '<div data-lazy="@bg /assets/images/gone-background.jpg"></div>',
+        '<video poster="/assets/images/gone-poster.jpg"></video>',
+      ),
+      'assets/images/there.jpg': 'pixels',
+    });
+
+    assert.deepStrictEqual(offenders, [
+      '/assets/images/gone-background.jpg (linked from index.html)',
+      '/assets/images/gone-late.jpg (linked from index.html)',
+      '/assets/images/gone-poster.jpg (linked from index.html)',
+      '/assets/images/gone-srcset.jpg (linked from index.html)',
+    ]);
+  });
+
+  test("a picture of omega's own tag with no file is one line, by its own address", () => {
+    assert.deepStrictEqual(offendersOf({ 'index.html': body(COVER) }), ['/assets/images/cover.png (linked from index.html)']);
+  });
+
+  test('that picture with all its sizes is named nowhere', () => {
+    assert.deepStrictEqual(offendersOf({ 'index.html': body(COVER), ...COVER_FILES }), []);
+  });
+
+  test('that picture lacking one size is named by that size, since a browser that picks it falls back to no other', () => {
+    const { 'assets/images/cover-640px.webp': lacking, ...others } = COVER_FILES;
+
+    assert.deepStrictEqual(offendersOf({ 'index.html': body(COVER), ...others }), ['/assets/images/cover-640px.webp (linked from index.html)']);
+  });
+
+  test('one exception excuses a missing picture, sizes and all, and is out of date once its files are there', () => {
+    const exceptions = { 'index.html': ['/assets/images/cover.png'] };
+    const read = (dist) => {
+      const { offenders, stale } = checkDistLinks({ distDir: tmpTarget(dist).out, exceptions });
+      return { offenders, stale };
+    };
+
+    assert.deepStrictEqual(read({ 'index.html': body(COVER) }), { offenders: [], stale: [] });
+    assert.deepStrictEqual(read({ 'index.html': body(COVER), ...COVER_FILES }), { offenders: [], stale: ['index.html → /assets/images/cover.png'] });
+  });
+
+  test('an exception for a picture on one page leaves it named on the other', () => {
+    const dist = { 'index.html': body(COVER), 'about.html': body(COVER) };
+
+    assert.deepStrictEqual(offendersOf(dist, { 'index.html': ['/assets/images/cover.png'] }), ['/assets/images/cover.png (linked from about.html)']);
+  });
+
+  test('a picture is found by its real name, whatever code its address writes for it', () => {
+    const names = [
+      ['our team.jpg', 'our%20team.jpg'],
+      ['café.jpg', 'caf%C3%A9.jpg'],
+      // A % that begins no code is a character of the name
+      ['100%.jpg', '100%.jpg'],
+      // Windows allows no | in a file name
+      ...(process.platform === 'win32' ? [] : [['before|after.jpg', 'before%7Cafter.jpg']]),
+    ];
+
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body(...names.map(([, address]) => `<img src="/assets/images/${address}" alt="">`)),
+      ...Object.fromEntries(names.map(([file]) => [`assets/images/${file}`, 'pixels'])),
+    }), []);
+  });
+
+  test('a page that writes an & as &amp;, as a translated page does, has its picture and its link found', () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body('<a href="/r&amp;d">x</a>', late('@src /assets/images/R&amp;D%20team.jpg')),
+      'r&d.html': body(),
+      'assets/images/R&D team.jpg': 'pixels',
+    }), []);
+  });
+
+  test("an address whose capitals are not the file's is named, on a disk that reads the two as one too", () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body('<a href="/About">x</a>', late('@src /assets/images/Photo.jpg')),
+      'about.html': body(),
+      'assets/images/photo.jpg': 'pixels',
+    }), [
+      '/About (linked from index.html)',
+      '/assets/images/Photo.jpg (linked from index.html)',
+    ]);
+  });
+
+  test("a picture's tag inside a script is code, and the script's own file is still checked", () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body('<script>document.body.innerHTML = \'<img src="/made/\' + id + \'.jpg" alt="">\';</script>', '<script src="/assets/js/gone.js"></script>'),
+    }), ['/assets/js/gone.js (linked from index.html)']);
+  });
+
+  test('a picture on another site, a data: one, an empty address and a late class are left alone', () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body(
+        late('@src https://cdn.example.com/a.jpg'),
+        late('@srcset https://cdn.example.com/a.jpg 1x, //cdn.example.com/b.jpg 2x'),
+        late(`@src ${BLANK}`),
+        `<img srcset="${BLANK} 1x" alt="">`,
+        late('@src '),
+        '<img src="" srcset="" alt="">',
+        '<video poster=""></video>',
+        late('@class arrived'),
+      ),
+    }), []);
+  });
+
+  // What a build under a base path writes is test/images/built-tags.test.js's; a browser asks for an address without it at the wrong place.
+  test('on a site served under a base path, an address without it is named though its file is there', () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': mount(body('<a href="/repo/about">x</a><a href="/about">x</a>', late('@src /repo/assets/images/there.jpg'), late('@src /assets/images/there.jpg'))),
+      'about.html': mount(body()),
+      'assets/images/there.jpg': 'pixels',
+    }), [
+      '/about (linked from index.html)',
+      '/assets/images/there.jpg (linked from index.html)',
+    ]);
+  });
+
+  test('a tag shown as code, in a sentence or in a block, is text: its addresses are not read', () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body(
+        '<p>Write <code>&lt;img src="/logo.png"&gt;</code> where the logo goes.</p>',
+        '<pre><code>&lt;a href="/nowhere"&gt;Nowhere&lt;/a&gt;</code></pre>',
+        '<a href="/gone">x</a>',
+      ),
+    }), ['/gone (linked from index.html)']);
+  });
+
+  test('the text of a script in an attribute hides no dead link after it', () => {
+    assert.deepStrictEqual(offendersOf({
+      'index.html': body(
+        '<button data-copy=\'<script src="https://cdn.example.com/widget.js">\'>Copy</button>',
+        '<a href="/gone">x</a>',
+        '<script>start();</script>',
+      ),
+    }), ['/gone (linked from index.html)']);
+  });
+
+  test('two missing files of one name with two endings, both excused, are both still in date', () => {
+    const { out } = tmpTarget({ 'index.html': body(late('@src /assets/images/cover.jpg'), late('@src /assets/images/cover.png')) });
+    const { offenders, stale } = checkDistLinks({ distDir: out, exceptions: { 'index.html': ['/assets/images/cover.jpg', '/assets/images/cover.png'] } });
+
+    assert.deepStrictEqual({ offenders, stale }, { offenders: [], stale: [] });
   });
 });

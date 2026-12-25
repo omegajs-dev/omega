@@ -10,8 +10,9 @@ const chalk = require('chalk').default;
 const psl = require('psl');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
-const { isWhitelistError } = require('../lib/namecheap-api.js');
+const { change } = require('../../../lib/change.js');
+const { canPrompt } = require('../../../lib/run-gates.js');
+const { API_ACCESS_URL, isWhitelistError } = require('../lib/namecheap-api.js');
 const { walkWhitelist } = require('../lib/whitelist-walkthrough.js');
 const { DOMAIN_PROVIDERS } = require('../lib/providers.js');
 
@@ -39,7 +40,7 @@ function warnUnreadable(message) {
 }
 
 module.exports = async function ensureNameservers(context) {
-  const { cloudflareApi, registrarApi, domain, provider, options = {} } = context;
+  const { cloudflareApi, domain, provider, options = {} } = context;
 
   // Nameservers live at the REGISTRABLE domain — for subdomain projects
   // (playground.omegajs.dev) that's the parent (omegajs.dev): the zone the
@@ -74,7 +75,7 @@ module.exports = async function ensureNameservers(context) {
   console.log(`      ${chalk.dim('→')} Cloudflare nameservers: ${required.map((ns) => chalk.cyan(ns)).join(', ')}`);
 
   if (DOMAIN_PROVIDERS.registrar[provider]?.api) {
-    return await ensureRegistrarNameservers(zoneName, required, registrarApi, options);
+    return await ensureRegistrarNameservers(context, zoneName, required);
   }
 
   // === Manual registrars — no read API, but the zone status is proof enough:
@@ -123,7 +124,17 @@ async function waitForAssignedNameservers(api, zoneName, zone, { env } = {}) {
   return result.success && assigned ? assigned : zone;
 }
 
-async function ensureRegistrarNameservers(domain, required, api, options) {
+/**
+ * Point a domain at Cloudflare through the registrar's API.
+ *
+ * @param {object} context - Handler context
+ * @param {string} domain - The registrable domain
+ * @param {string[]} required - Cloudflare's nameservers, sorted
+ * @returns {Promise<object|undefined>} The step's warned return when they cannot be read,
+ *   the proof when they stand already, or nothing: the change answers for itself
+ */
+async function ensureRegistrarNameservers(context, domain, required) {
+  const { registrarApi: api, options = {} } = context;
   const { sld, tld } = psl.parse(domain);
 
   // Read current nameservers. Fails for domains not in the Namecheap account
@@ -162,16 +173,11 @@ async function ensureRegistrarNameservers(domain, required, api, options) {
 
   console.log(`      ${chalk.dim('→')} Current: ${currentNs.join(', ') || '(default/none)'}`);
 
-  // === WRITE ===
-  if (options.dryRun) {
-    return dryRunPlan('set Cloudflare nameservers at Namecheap', { output: { nameservers: { planned: 'update', current: currentNs, required } } });
-  }
-
-  console.log(`      ${chalk.dim('→')} Setting Cloudflare nameservers at Namecheap...`);
-
-  await api.setCustomNameservers(sld, tld, required);
-
-  console.log(`      ${chalk.green('✓')} Nameservers updated at Namecheap → Cloudflare`);
-
-  return { output: { nameservers: { updated: true, previous: currentNs } } };
+  await change(context, {
+    what: `set Cloudflare's nameservers for ${domain} at Namecheap (${required.join(', ')})`,
+    write: () => api.setCustomNameservers(sld, tld, required),
+    known: (error) => (isWhitelistError(error)
+      ? `Namecheap does not allow this computer: add its address under "Whitelisted IPs" at ${API_ACCESS_URL}, then rerun`
+      : undefined),
+  });
 }

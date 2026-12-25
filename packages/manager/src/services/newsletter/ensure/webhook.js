@@ -10,9 +10,10 @@
  * description is patched with the minimum diff.
  */
 const chalk = require('chalk').default;
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
 const { FORWARD_PATH, resolveParentHost } = require('../../../lib/company-webhook.js');
 const { requireGeneratedKey } = require('../../../lib/env-secret.js');
+const { hidingKey } = require('../../../lib/webhook-key.js');
 
 // Subscription events @omega.js/backend's consent pipeline consumes (they flip
 // consent.marketing.status to 'revoked' and propagate the unsub to SendGrid)
@@ -45,19 +46,19 @@ module.exports = async function ensureWebhook(context) {
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
     console.log(chalk.dim('      ⊘ No publication yet: nothing to configure a webhook on'));
-    return {};
+    return;
   }
 
   // The opt-out, the no-parent refusal and the parent's API address are the
   // shared helper's: the campaigns service's Event Webhook answers them identically.
   const parent = resolveParentHost(context, 'webhook');
   if (parent.skip) {
-    return {};
+    return;
   }
 
   const key = requireGeneratedKey(env, 'OMEGA_WEBHOOK_KEY', 'newsletter');
-  const { parentApi } = parent;
-  const desiredUrl = `${parentApi}${FORWARD_PATH}?provider=beehiiv&key=${key}`;
+  const address = `${parent.parentApi}${FORWARD_PATH}`;
+  const desiredUrl = `${address}?provider=beehiiv&key=${key}`;
 
   const webhooks = await api.listWebhooks(publicationId);
 
@@ -67,8 +68,8 @@ module.exports = async function ensureWebhook(context) {
     || webhooks.find((wh) => wh.url === desiredUrl)
     || webhooks.find(isForwarder);
 
+  const patch = {};
   if (existing) {
-    const patch = {};
     if (existing.url !== desiredUrl) {
       patch.url = desiredUrl;
     }
@@ -87,30 +88,20 @@ module.exports = async function ensureWebhook(context) {
 
     if (Object.keys(patch).length === 0) {
       console.log(`      ${chalk.green('✓')} Webhook up to date ${chalk.dim(`(${existing.id})`)}`);
-      return { output: { webhook: { id: existing.id, url: 'converged' } } };
+      return;
     }
-
-    if (options.dryRun) {
-      return dryRunPlan(`patch: ${Object.keys(patch).join(', ')}`, { output: { webhook: { planned: Object.keys(patch) } } });
-    }
-
-    await api.updateWebhook(publicationId, existing.id, patch);
-    console.log(`      ${chalk.green('✓')} Webhook updated ${chalk.dim(`(${existing.id})`)}`);
-    return { output: { webhook: { id: existing.id, updated: Object.keys(patch) } } };
   }
 
-  if (options.dryRun) {
-    return dryRunPlan('create the consent-pipeline webhook', { output: { webhook: { planned: ['create'] } } });
-  }
-
-  const created = await api.createWebhook(publicationId, {
-    url: desiredUrl,
-    event_types: DESIRED_EVENT_TYPES,
-    description: WEBHOOK_DESCRIPTION,
+  await change(context, {
+    what: existing
+      ? `set ${Object.keys(patch).join(', ')} of the webhook at ${address}`
+      : `create the webhook at ${address}`,
+    write: () => hidingKey(desiredUrl, () => (existing
+      ? api.updateWebhook(publicationId, existing.id, patch)
+      : api.createWebhook(publicationId, {
+        url: desiredUrl,
+        event_types: DESIRED_EVENT_TYPES,
+        description: WEBHOOK_DESCRIPTION,
+      }))),
   });
-  const newId = created?.data?.id || created?.id || '(unknown id)';
-  console.log(`      ${chalk.green('✓')} Webhook created ${chalk.dim(`(${newId})`)}`);
-  console.log(`      ${chalk.dim('→')} ${chalk.dim(`${parentApi}${FORWARD_PATH}`)}`);
-
-  return { output: { webhook: { id: newId, created: true } } };
 };

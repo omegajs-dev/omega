@@ -74,7 +74,7 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
   test('upload: every colliding asset, installer and feed alike, is deleted BEFORE its re-upload', step(async () => {
     const finalizeRelease = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'finalize-release.js'));
     const targetDir = stageBrand({
-      brand: { id: 'acme' },
+      brand: { id: 'acme', name: 'Acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { desktop: { type: 'desktop', releases: {} } },
     });
@@ -137,7 +137,7 @@ describe('finalize-release with releases off', () => {
   for (const [call, options] of [['--signed-dir release/signed', { signedDir: 'release/signed' }], ['--publish', { publish: true }]]) {
     test(`${call} ends with no version and no token, asks GitHub nothing, and says releases are off`, async (t) => {
       const targetDir = stageBrand({
-        brand: { id: 'acme' },
+        brand: { id: 'acme', name: 'Acme' },
         repo: { provider: 'github', owner: 'Acme-Org' },
         targets: { desktop: { type: 'desktop', releases: false } },
       });

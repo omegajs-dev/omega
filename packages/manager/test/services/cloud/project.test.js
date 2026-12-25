@@ -2,9 +2,9 @@
  * Firebase service tests: the 14 operations against a method-level recording
  * fake of the FirebaseAPI surface (plus a Cloudflare fake for hosting's DNS
  * writes). Proves skip/shared semantics, the converged-project zero-mutation
- * no-op, per-operation drift writes, the de-ITW'd billing guidance, warned
- * manual flows (Google sign-in, VAPID), the omega.json5 cloud.config drift
- * check, and the dry-run guarantee.
+ * no-op, per-operation drift writes, what a write Google refuses does to the
+ * run, warned manual flows (Google sign-in, VAPID), the omega.json5
+ * cloud.config drift check, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
@@ -15,11 +15,16 @@ const jetpack = require('fs-jetpack');
 
 const opener = require('@omega.js/devkit/open');
 const { openTtyPrompt } = require('../../lib/interactive.js');
-const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
+const { DOWN_ARROW, waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const {
   DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, ACT_AS_ROLE, ALL_SERVICES, EXPECTED_SDK,
   tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
+  googleError, denied, unavailable, needsBilling,
 } = require('../../lib/cloud-fixture.js');
+const { OPERATIONS } = require('../../../src/config.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { apiError, forbidden } = require('../../lib/edge-fixture.js');
 
 // Tests must never see real credentials from the shell environment
 applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined });
@@ -55,11 +60,76 @@ function handlerContext(config, firebase, extra = {}) {
     targets: [],
     serviceData: {},
     options: {},
+    // The runner's list for the one step
+    changes: [],
     ...extra,
   };
 }
 
+/** The service with one step alone, over the answers of `firebase`: what a run reads of that step. */
+const runOnly = (step, firebase, { config = brandConfig(), ...run } = {}) => runService(config, {
+  firebase, operations: OPERATIONS.cloud.filter(({ name }) => name === step), ...run,
+});
+
+/** The whole service over a project converged in every way but what `drift` answers. */
+async function walkDrifted(drift, { cloud = {}, cloudflare = convergedCf(), brandRoot = stagedRoot() } = {}) {
+  const config = brandConfig({ cloud, sdkConfig: { ...EXPECTED_SDK } });
+  config.cloud.oauthRedirectsConfigured = true;
+  config.cloud.messaging = { vapidKey: 'B'.repeat(87) };
+  const firebase = fakeFirebase({ ...convergedResponses(), ...drift });
+
+  const result = await runService(config, { firebase, cloudflare, brandRoot, options: { env: ownEnv({ VAPID_PRIVATE_KEY: 'p'.repeat(43) }) } });
+
+  return { firebase, result };
+}
+
+/** The converged project's policy with no binding for `role`, or for any role of the member `email`. */
+const policyWithout = ({ role, email }) => () => ({
+  bindings: convergedResponses().getIamPolicy().bindings
+    .filter((binding) => binding.role !== role && !binding.members.includes(`serviceAccount:${email}`)),
+});
+
+const NO_RECOVERY = { locationId: 'nam5', pointInTimeRecoveryEnablement: 'POINT_IN_TIME_RECOVERY_DISABLED' };
+const WITHOUT_FCM = ALL_SERVICES.filter((name) => name !== 'fcm.googleapis.com');
+const NO_EMAIL_SIGN_IN = { ...convergedResponses().getIdentityConfig, signIn: { email: { enabled: false, passwordRequired: true } } };
+
+/**
+ * What Google may refuse: the step it fails, how the project differs, and the
+ * call that builds on the refused one, which is never sent.
+ */
+const REFUSALS = {
+  'the project\'s name': { step: 'project-settings', drift: { getGcpProject: { displayName: 'Old Name' }, updateProjectName: denied } },
+  'an API': { step: 'services', drift: { listEnabledServices: WITHOUT_FCM, enableServices: denied, enableService: denied } },
+  'a role of the compute account': { step: 'services', drift: { getIamPolicy: policyWithout({ email: COMPUTE_SA }), setIamPolicy: denied } },
+  'a role of the deploy account': { step: 'service-account', drift: { getIamPolicy: policyWithout({ role: SCHEDULER_ROLE }), setIamPolicy: denied } },
+  'a sign-in setting': { step: 'authentication', drift: { getIdentityConfig: NO_EMAIL_SIGN_IN, updateIdentityConfig: denied } },
+  'the recovery of the database': { step: 'firestore', drift: { getFirestoreDatabase: NO_RECOVERY, enableFirestorePITR: denied } },
+  'the database': { step: 'firestore', drift: { getFirestoreDatabase: null, createFirestoreDatabase: denied }, unsent: 'enableFirestorePITR' },
+  'the realtime database': { step: 'database', drift: { listRealtimeDatabases: [], createRealtimeDatabase: denied } },
+  'the bucket': { step: 'storage', drift: { getStorageBucket: null, createDefaultStorageBucket: denied } },
+  'the consent screen': { step: 'oauth-consent', drift: { listBrands: [], getAuthenticatedEmail: 'owner@example.com', createBrand: denied } },
+  'the paid plan': {
+    step: 'billing', drift: { getProjectBillingInfo: { billingEnabled: false }, linkBillingAccount: denied }, cloud: { billingAccount: 'billingAccounts/MY-OWN' },
+  },
+};
+
+/** The steps that build on a thing they make first: a word of each change a new project gets, in the order a run makes them. */
+const BUILT_ON = {
+  'service-account': ['create the service account', 'IAM roles', APPSPOT_SA, COMPUTE_SA, 'account key'],
+  // Firebase names its own records once it holds the domain, so the alias is the one record known ahead
+  hosting: ['hosting site', `domain api.${DOMAIN}`, `CNAME api.${DOMAIN}`],
+  firestore: ['Firestore database', 'PITR'],
+  authentication: ['Identity Platform', 'Email/password', 'Email privacy', 'auto-delete', 'Password policy', 'Authorized domains'],
+};
+
 // ─── Hosting: TLS coverage → proxy eligibility ────────────────
+
+/** What a read may end on that says nothing about the zone. */
+const NO_ANSWER = {
+  429: apiError([{ code: 971, message: 'Please wait and consider throttling your request speed' }], 429),
+  500: apiError([{ code: 10001, message: 'Internal server error' }], 500),
+  nothing: new TypeError('fetch failed'),
+};
 
 /** Direct-handler context for a subdomain project (api.play.{DOMAIN}). */
 function deepProjectContext(firebase, cloudflare) {
@@ -73,6 +143,7 @@ function deepProjectContext(firebase, cloudflare) {
     isSubdomainProject: true,
     options: {},
     serviceData: {},
+    changes: [],
   };
 }
 
@@ -95,7 +166,11 @@ function actAsPolicy(members) {
 
 const ensureOAuthConsent = require('../../../src/services/cloud/ensure/oauth-consent.js');
 const cloudService = require('../../../src/services/cloud/index.js');
+const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
 const { GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
+
+/** The real Google client, the one that reads Google's answers: only its requests stand in. */
+const clientOver = (request) => Object.assign(new FirebaseAPI({ clientId: 'x', clientSecret: 'y' }), { request });
 
 // ─── OAuth consent: an Internal audience is a manage-time STOPPER ─────
 
@@ -134,7 +209,102 @@ function projectFlowContext(brandRoot) {
       brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
       cloud: { organizationId: '123456789' },
     },
+    // The runner's list for the setup
+    changes: [],
   };
+}
+
+// The same brand with no word of an organization, and one its person belongs to
+const NO_ORGANIZATION = PROJECT_FLOW_CONFIG.replace('organizationId: "123456789"', '');
+const ORGANIZATION = { name: 'organizations/999888777', displayName: 'fixture-brand.test' };
+
+/**
+ * Google while a project is made, behind the real client's one seam, its `request`: it keeps
+ * each project it was asked for, and which of them hold Firebase.
+ * @param {object} [world]
+ * @param {object[]} [world.organizations] - The ones the person belongs to
+ * @param {function(string): void} [world.refuse] - Asked about each write by its address, and refuses it by throwing
+ * @returns {{ api: FirebaseAPI, refuse: function, projects: object[], onFirebase: string[] }} `projects`: each as its request named it
+ */
+function projectGoogle({ organizations = [], refuse = () => {} } = {}) {
+  const api = new FirebaseAPI({ clientId: 'x', clientSecret: 'y' });
+  const google = { api, refuse, projects: [], onFirebase: [] };
+
+  const wait = api.waitForOperation.bind(api);
+  api.waitForOperation = (name, base, options) => wait(name, base, { ...options, delayMs: 0 });
+
+  api.request = async (url, { method = 'GET', body } = {}) => {
+    const { pathname } = new URL(url);
+    const id = pathname.match(/\/projects\/([^/:]+)/)?.[1];
+    if (pathname.endsWith('/organizations:search')) return { organizations };
+    if (pathname.includes('/operations/')) return { done: true, response: {} };
+
+    if (method === 'GET' && !id) return { results: google.onFirebase.map((projectId) => ({ projectId, displayName: projectId })) };
+    // Google does not tell a project that is not there from one it does not show
+    if (method === 'GET') return google.projects.find(({ projectId }) => projectId === id) ?? denied();
+
+    google.refuse(pathname);
+    if (pathname.endsWith(':addFirebase')) {
+      google.onFirebase.push(id);
+    } else {
+      const project = JSON.parse(body);
+      if (google.projects.some(({ projectId }) => projectId === project.projectId)) throw googleError('Requested entity already exists', 'ALREADY_EXISTS');
+      google.projects.push(project);
+    }
+    return { name: 'operations/op.1' };
+  };
+
+  return google;
+}
+
+/** A person's answers on the way to a new project: the default id and name, then `organization`'s keys where it is asked for. */
+async function answerNewProject(tty, organization) {
+  await tty.answer('Set up now?', '\r');
+  await tty.answer('Select Firebase project:', '\r'); // "+ Create new" is the only choice
+  await tty.answer('Enter project ID', '\r');
+  await tty.answer('Enter display name', '\r');
+  if (organization) await tty.answer('Create the project inside a Google Cloud organization?', organization);
+}
+
+/** A person makes the brand's project in `google`: the id the flow answers, and the context it ran in. */
+async function makeProject(google, brandRoot, { organization } = {}) {
+  const context = projectFlowContext(brandRoot);
+  if (organization) delete context.brandConfig.cloud.organizationId;
+
+  const tty = openTtyPrompt();
+  try {
+    const run = resolveFirebaseProject(context, google.api);
+    await answerNewProject(tty, organization);
+    return { projectId: await run, context };
+  } finally {
+    tty.close();
+  }
+}
+
+// ─── A project the sign-in in use has no role on ─────────────────────────────
+
+/**
+ * One step of the brand over a converged project that Google shuts to the account omega signed in
+ * with, until a second account signed in to `gcloud`, a stand-in, gives it a role.
+ * @param {{ refuses?: boolean, options?: object }} [run] - `refuses`: that account can give none
+ * @returns {Promise<{ result: object, firebase: object, grants: Array<string[]> }>} `grants`: each role asked for, as gcloud's words
+ */
+async function runShutOut({ refuses = false, options = {} } = {}) {
+  const { env, calls } = recordTools({
+    gcloud: {
+      auth: { stdout: JSON.stringify([{ account: 'second@example.com' }]) },
+      projects: refuses ? { status: 1, stderr: 'ERROR: (gcloud.projects.add-iam-policy-binding) second@example.com cannot grant\n' } : {},
+    },
+  });
+  const grants = () => calls().map(({ args }) => args).filter(([group]) => group === 'projects');
+  const firebase = Object.assign(fakeFirebase(convergedResponses()), {
+    probeProjectAccess: async () => { if (refuses || grants().length === 0) denied(); },
+    auth: { getAccountEmail: async () => 'owner@example.com' },
+  });
+
+  const result = await runOnly('project-settings', firebase, { options: { env, ...options } });
+
+  return { result, firebase, grants: grants() };
 }
 
 describe('cloud', () => {
@@ -323,9 +493,10 @@ describe('cloud', () => {
     assert.strictEqual(activePost.body.proxied, true);
   });
 
-  test('hosting: TLS-coverage lookups failing falls back to DNS-only', async () => {
+  test('hosting: a zone Cloudflare refuses both TLS-coverage reads for has none, and a deep api domain gets a DNS-only record', async () => {
     const handler = require('../../../src/services/cloud/ensure/hosting.js');
-    const cf = fakeCf({ totalTls: new Error('boom'), certPacks: new Error('boom') });
+    // `fakeCf` refuses Total TLS by itself, as a free zone does
+    const cf = fakeCf({ certPacks: apiError([{ code: 9109, message: 'Unauthorized to access requested resource' }], 403) });
 
     const result = await handler(deepProjectContext(verifiedDomainFirebase(), cf));
 
@@ -333,6 +504,21 @@ describe('cloud', () => {
     const post = cf.mutations().find((c) => c.method === 'POST');
     assert.strictEqual(post.body.proxied, false);
   });
+
+  for (const [what, read] of Object.entries({ 'Total TLS': 'totalTls', 'the certificate packs': 'certPacks' })) {
+    for (const [answer, error] of Object.entries(NO_ANSWER)) {
+      test(`hosting: the read of ${what} answered with ${answer} stops the step, and the proxied record of a deep api domain stays as it is`, async () => {
+        const handler = require('../../../src/services/cloud/ensure/hosting.js');
+        const cf = fakeCf({
+          [read]: error,
+          records: [{ id: 'c9', type: 'CNAME', name: `api.play.${DOMAIN}`, content: `${PROJECT}.web.app`, proxied: true }],
+        });
+
+        await assert.rejects(handler(deepProjectContext(verifiedDomainFirebase(), cf)), { message: error.message });
+        assert.deepStrictEqual(cf.mutations(), []);
+      });
+    }
+  }
 
   test('hosting: no Cloudflare client — verified domain reports without DNS writes', async () => {
     const handler = require('../../../src/services/cloud/ensure/hosting.js');
@@ -357,8 +543,7 @@ describe('cloud', () => {
 
   test('billing: an unreadable billing API says "could not check", never announces Spark', async (t) => {
     const handler = require('../../../src/services/cloud/ensure/billing.js');
-    // getProjectBillingInfo() swallows every read failure into null (the live
-    // run's auth attempt timed out), so the step knows nothing about the plan.
+    // Null is a read Google refused, so the step knows nothing about the plan
     const api = fakeFirebase({ getProjectBillingInfo: null });
     const lines = captureConsole(t);
 
@@ -484,11 +669,10 @@ describe('cloud', () => {
       updateProjectName: {},
     });
 
-    const result = await handler(handlerContext(brandConfig(), api));
+    await handler(handlerContext(brandConfig(), api));
 
-    assert.strictEqual(api.callsTo('updateProjectName').length, 1);
+    assert.deepStrictEqual(api.callsTo('updateProjectName').map(({ args }) => args), [[PROJECT, 'Fixture Brand']]);
     assert.strictEqual(api.callsTo('updateWebAppDisplayName').length, 0);
-    assert.strictEqual(result.state.settings.projectName, 'Fixture Brand');
   });
 
   // ─── Service account key lifecycle ───────────────────────────────────────────
@@ -514,6 +698,24 @@ describe('cloud', () => {
     // No per-target copy: dist/ staging pulls from .omega/secrets at build time
     assert.strictEqual(jetpack.exists(path.join(backendPath, 'functions', 'service-account.json')), false);
     assert.strictEqual(jetpack.exists(path.join(backendPath, 'service-account.json')), false);
+  });
+
+  test('service-account: a list of accounts Google does not answer stops the step, and no account, role or key is made', async () => {
+    const sent = [];
+    const firebase = clientOver(async (url, { method = 'GET' } = {}) => {
+      if (method !== 'GET') sent.push(url);
+      return url.endsWith('/serviceAccounts') && method === 'GET' ? unavailable() : {};
+    });
+    const brandRoot = tmpRoot(); // no key staged
+
+    const result = await runOnly('service-account', firebase, { brandRoot });
+
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(operationsOf(result.failed), ['service-account']);
+    assert.match(result.failed[0].reason, /The service is currently unavailable/);
+    assert.ok(!result.goOn, 'a read that fails stops the run');
+    assert.deepStrictEqual(sent, []);
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets', 'service-account.json')), false);
   });
 
   test('service-account: a missing cloudscheduler.admin is granted on the PROJECT policy', async () => {
@@ -580,67 +782,95 @@ describe('cloud', () => {
       ...convergedResponses(),
       getServiceAccountIamPolicy: () => ({ bindings: [] }),
     });
-    const lines = captureConsole(t);
+    captureConsole(t);
+    const context = handlerContext(brandConfig(), api, { brandRoot: stagedRoot(), options: { dryRun: true } });
 
-    await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot(), options: { dryRun: true } }));
+    await handler(context);
 
     assert.deepStrictEqual(api.mutations(), [], 'a dry run grants nothing');
-    assert.match(lines.join('\n'), /Dry run: would grant roles\/iam\.serviceAccountUser on the default service accounts/);
+    assert.ok(context.changes.length > 0);
+    for (const { status, what } of context.changes) {
+      assert.strictEqual(status, 'planned');
+      assert.ok(what.includes(ACT_AS_ROLE), what);
+    }
   });
 
-  test('service-account: a refused actAs grant warns LOUDLY with the by-hand command', async (t) => {
-    const handler = require('../../../src/services/cloud/ensure/service-account.js');
+  test('service-account: a refused actAs grant fails the step, names the role and prints the by-hand command', async (t) => {
     const api = fakeFirebase({
       ...convergedResponses(),
       getServiceAccountIamPolicy: () => ({ bindings: [] }),
-      setServiceAccountIamPolicy: () => { throw new Error('Permission denied (403)'); },
+      setServiceAccountIamPolicy: denied,
     });
-    const lines = captureConsole(t);
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
 
-    const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
+    const result = await runOnly('service-account', api, { brandRoot: stagedRoot() });
 
-    // The run summary names the operation by this reason
-    assert.strictEqual(result.status, 'warned');
-    assert.match(result.reason, /roles\/iam\.serviceAccountUser/);
-    assert.match(result.reason, new RegExp(escapeRegex(APPSPOT_SA)));
+    assertRefusedAlone(result, 'service-account', /The caller does not have permission/);
+    const refused = wordsOf(result, 'failed');
+    assert.ok(refused.length > 0);
+    for (const what of refused) assert.ok(what.includes(ACT_AS_ROLE), what);
     assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL, 'the key the rest of the run needs still travels');
     assert.match(lines.join('\n'), new RegExp(escapeRegex(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${SA_EMAIL}" --role="${ACT_AS_ROLE}"`)));
   });
 
   test('service-account: a failed project number lookup is blamed on the LOOKUP, not on an account', async (t) => {
-    const handler = require('../../../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
       getProjectNumber: () => { throw new Error('caller lacks resourcemanager.projects.get'); },
     });
-    const lines = captureConsole(t);
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
 
-    const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
+    const result = await runOnly('service-account', api, { brandRoot: stagedRoot() });
 
-    assert.strictEqual(result.status, 'warned');
-    assert.match(result.reason, /the project number lookup failed/);
-    assert.doesNotMatch(result.reason, new RegExp(escapeRegex(APPSPOT_SA)), 'no account is named for a failure that happened before any account was read');
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(operationsOf(result.failed), ['service-account']);
+    assert.ok(!result.goOn, 'a read that fails stops the run');
+    assert.match(result.failed[0].reason, /resourcemanager\.projects\.get/);
+    assert.doesNotMatch(result.failed[0].reason, new RegExp(escapeRegex(APPSPOT_SA)), 'no account is named for a failure that happened before any account was read');
     assert.strictEqual(api.callsTo('setServiceAccountIamPolicy').length, 0, 'nothing was granted');
-    assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL, 'the key the rest of the run needs still travels');
-    assert.match(lines.join('\n'), /Could not resolve the project number for the deploy role grant/);
     assert.doesNotMatch(lines.join('\n'), /add-iam-policy-binding/, 'no by-hand command, because there is no account to paste into one');
   });
 
+  for (const account of [APPSPOT_SA, COMPUTE_SA]) {
+    /** The step over a project whose policy on `account` is read as `read` answers, the other account's being right. */
+    const readingAccount = async (read) => {
+      const api = fakeFirebase({
+        ...convergedResponses(),
+        getServiceAccountIamPolicy: (projectId, email) => (email === account ? read() : actAsPolicy([`serviceAccount:${SA_EMAIL}`])),
+      });
+      return { api, result: await runOnly('service-account', api, { brandRoot: stagedRoot() }) };
+    };
+
+    test(`service-account: who may act as ${account} not readable stops the step, and nothing is granted`, async () => {
+      const { api, result } = await readingAccount(denied);
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(operationsOf(result.failed), ['service-account']);
+      assert.match(result.failed[0].reason, /The caller does not have permission/);
+      assert.ok(!result.goOn, 'a read that fails stops the run');
+      assert.deepStrictEqual(api.mutations(), []);
+    });
+
+    test(`service-account: ${account} not made by Google yet is a warning, and nothing is granted`, async () => {
+      const { api, result } = await readingAccount(() => { throw googleError('Unknown service account', 'NOT_FOUND'); });
+
+      assert.strictEqual(result.status, 'warned');
+      assert.strictEqual(result.failed, undefined);
+      assert.deepStrictEqual(operationsOf(result.warned), ['service-account']);
+      assert.deepStrictEqual(api.mutations(), []);
+    });
+  }
+
   // ─── Authentication (manual flows → warned, config diffs → PATCH) ────────────
   test('authentication: disabled email sign-in is enabled; missing Google sign-in warns', async () => {
-    const handler = require('../../../src/services/cloud/ensure/authentication.js');
-    const converged = convergedResponses();
-    const identityConfig = structuredClone(converged.getIdentityConfig);
-    identityConfig.signIn.email.enabled = false;
-
     const api = fakeFirebase({
-      ...converged,
-      getIdentityConfig: identityConfig,
+      ...convergedResponses(),
+      getIdentityConfig: NO_EMAIL_SIGN_IN,
       getIdpConfig: null, // Google sign-in not set up
       updateIdentityConfig: {},
     });
 
-    const result = await handler(handlerContext(brandConfig(), api));
+    const result = await runOnly('authentication', api);
 
     assert.strictEqual(result.status, 'warned'); // Google sign-in needs the console
     const patches = api.callsTo('updateIdentityConfig');
@@ -650,17 +880,29 @@ describe('cloud', () => {
   });
 
   test('authentication: wrong-project OAuth client is flagged, credentials not saved', async () => {
-    const handler = require('../../../src/services/cloud/ensure/authentication.js');
     const api = fakeFirebase({
       ...convergedResponses(),
       getIdpConfig: { enabled: true, clientId: '999999-other.apps.googleusercontent.com', clientSecret: 's' },
     });
+    const brandRoot = tmpRoot();
 
-    const context = handlerContext(brandConfig(), api);
-    const result = await handler(context);
+    const result = await runOnly('authentication', api, { brandRoot });
 
     assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(jetpack.exists(path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
+  });
+
+  test('authentication: a project number that cannot be read stops the step, and no credentials are saved', async () => {
+    const api = fakeFirebase({ ...convergedResponses(), getProjectNumber: denied });
+    const brandRoot = tmpRoot();
+
+    const result = await runOnly('authentication', api, { brandRoot });
+
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(operationsOf(result.failed), ['authentication']);
+    assert.match(result.failed[0].reason, /The caller does not have permission/);
+    assert.ok(!result.goOn, 'a read that fails stops the run');
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
   });
 
   test('authentication: an unchanged google-oauth.json is NOT rewritten on the next run', async () => {
@@ -712,8 +954,7 @@ describe('cloud', () => {
       await tty.answer('Origins + redirect URIs configured in the OAuth client?', 'y\r');
       const result = await run;
 
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(result.output.authentication.oauthRedirectsConfigured, true);
+      assert.notStrictEqual(result?.status, 'warned');
       assert.match(readConfigSource(context.brandRoot), /oauthRedirectsConfigured: true/);
       assert.strictEqual(opened.length, 1, 'Enter opened the OAuth client settings');
     } finally {
@@ -799,7 +1040,6 @@ describe('cloud', () => {
 
   // ─── Hosting (one-pass converge) ─────────────────────────────────────────────
   test('hosting: missing domain is created, ownership TXT + unproxied CNAME written, warned pending', async () => {
-    const handler = require('../../../src/services/cloud/ensure/hosting.js');
     let created = false;
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -822,7 +1062,7 @@ describe('cloud', () => {
     });
     const cf = fakeCf();
 
-    const result = await handler(handlerContext(brandConfig(), api, { cloudflareApi: cf }));
+    const result = await runOnly('hosting', api, { cloudflare: cf });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.state.hosting.domains[0].status, 'pending');
@@ -847,7 +1087,6 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(config, api));
 
-    assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(result.state.hosting.domains, [{ domain: `api.${DOMAIN}`, status: 'verified' }]);
 
     // A config still carrying `brand.subdomains` adds no domain: nothing reads it
@@ -862,16 +1101,111 @@ describe('cloud', () => {
     const api = fakeFirebase({});
     const config = brandConfig({ cloud: { apiSubdomain: false } });
 
-    const result = await handler(handlerContext(config, api));
+    await handler(handlerContext(config, api));
 
-    assert.deepStrictEqual(result, {});
     assert.strictEqual(api.calls.length, 0);
   });
 
+  // ─── What Google refuses ─────────────────────────────────────────────────────
+  for (const [what, { step, drift, cloud, unsent }] of Object.entries(REFUSALS)) {
+    test(`${step}: ${what} refused fails the step with Google's reason, and the later steps run`, async () => {
+      const { firebase, result } = await walkDrifted(drift, { cloud });
+
+      assertRefusedAlone(result, step, /The caller does not have permission/);
+      assert.ok(firebase.callsTo('getWebAppConfig').length > 0, 'the last step ran');
+      if (unsent) assert.deepStrictEqual(firebase.callsTo(unsent), [], `${unsent} builds on it`);
+    });
+  }
+
+  test('hosting: the record of the API address refused fails the step with Cloudflare\'s reason, and the later steps run', async () => {
+    const { firebase, result } = await walkDrifted({}, { cloudflare: fakeCf({ refuse: forbidden }) });
+
+    assertRefusedAlone(result, 'hosting', /Authentication error/);
+    assert.ok(firebase.callsTo('getWebAppConfig').length > 0, 'the last step ran');
+  });
+
+  for (const [step, drift] of Object.entries({
+    firestore: {
+      getFirestoreDatabase: null,
+      createFirestoreDatabase: () => { throw googleError('Database already exists. Please use another database_id', 'ALREADY_EXISTS'); },
+      enableFirestorePITR: {},
+    },
+    database: {
+      listRealtimeDatabases: [],
+      createRealtimeDatabase: () => { throw googleError('Requested entity already exists', 'ALREADY_EXISTS'); },
+    },
+  })) {
+    test(`${step}: a thing Google says is there already counts as made, and the run ends well`, async () => {
+      const { result } = await walkDrifted(drift);
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual([...new Set(ended(result, step))], ['made']);
+    });
+  }
+
+  test('cloud: a brand on the free plan gets a warning that names the plan for each part Google refuses it for want of billing, and no failure', async () => {
+    const { firebase, result } = await walkDrifted({
+      getProjectBillingInfo: { billingEnabled: false },
+      listEnabledServices: WITHOUT_FCM,
+      enableServices: () => {
+        throw googleError(
+          `Billing account for project '${PROJECT_NUMBER}' is not found. Billing must be enabled for activation of service(s) 'fcm.googleapis.com' to proceed.`,
+          'FAILED_PRECONDITION',
+          [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_PROJECT_BILLING_NOT_FOUND', domain: 'serviceusage.googleapis.com' }],
+        );
+      },
+      enableService: needsBilling,
+      getFirestoreDatabase: NO_RECOVERY,
+      enableFirestorePITR: needsBilling,
+      getIdentityConfig: null,
+      initializeIdentityPlatform: needsBilling,
+      getStorageBucket: null,
+      createDefaultStorageBucket: needsBilling,
+    }, { cloud: { billingAccount: false } });
+
+    assert.strictEqual(result.status, 'warned', 'so the command ends with 0');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['services', 'firestore', 'authentication', 'storage']);
+    for (const { operation, reason } of result.warned) assert.match(reason, /Blaze/, operation);
+    assert.deepStrictEqual(firebase.callsTo('updateIdentityConfig'), [], 'a setting builds on the sign-in setup');
+  });
+
+  test('storage: a refused bucket fails the step on a project whose id holds 409, the number Google answers for a thing there already', async () => {
+    const projectId = 'fixture-409';
+    const firebase = clientOver(async (url, { method = 'GET' } = {}) => {
+      if (!url.endsWith('/defaultBucket')) return {};
+      if (method === 'GET') throw googleError('Requested entity was not found.', 'NOT_FOUND');
+      throw googleError(`Permission 'firebasestorage.defaultBucket.create' denied on resource '//firebasestorage.googleapis.com/projects/${projectId}' (or it may not exist).`, 'PERMISSION_DENIED');
+    });
+
+    const result = await runOnly('storage', firebase, { config: brandConfig({ cloud: { config: { projectId } } }) });
+
+    assertRefusedAlone(result, 'storage', /Permission 'firebasestorage\.defaultBucket\.create' denied/);
+  });
+
+  test('service-account: an organization that allows no keys is a warning that says so, and no failure', async () => {
+    const { result } = await walkDrifted({
+      createServiceAccountKey: () => {
+        throw googleError('Key creation is not allowed on this service account.', 'FAILED_PRECONDITION', [{
+          '@type': 'type.googleapis.com/google.rpc.PreconditionFailure',
+          violations: [{ type: 'constraints/iam.disableServiceAccountKeyCreation', description: 'Key creation is not allowed on this service account.' }],
+        }]);
+      },
+    }, { brandRoot: tmpRoot() });
+
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['service-account']);
+    assert.match(result.warned[0].reason, /organization/i);
+  });
+
   // ─── Dry run: drifted everywhere, zero mutations ─────────────────────────────
-  test('cloud: dry-run on a fully drifted project performs zero mutations', async () => {
+  test('cloud: dry-run on a fully drifted project performs zero mutations, and each change is one "would" line and one planned entry', async (t) => {
+    const lines = captureConsole(t);
     const config = brandConfig({ cloud: { billingAccount: 'billingAccounts/MY-OWN' } });
+    // A read with no answer here is one of a thing still to make: asked for, it fails its step
     const api = fakeFirebase({
+      getAuthenticatedEmail: 'owner@example.com',
       getProjectBillingInfo: { billingEnabled: false },
       listEnabledServices: [],
       getProjectNumber: PROJECT_NUMBER,
@@ -880,6 +1214,7 @@ describe('cloud', () => {
       listWebApps: [],
       listBrands: [],
       listServiceAccounts: [],
+      getServiceAccountIamPolicy: () => ({ bindings: [] }),
       listHostingSites: [],
       getFirestoreDatabase: null,
       listRealtimeDatabases: [],
@@ -900,6 +1235,18 @@ describe('cloud', () => {
     assert.notStrictEqual(result.status, 'error');
     assert.deepStrictEqual(api.mutations(), []);
     assert.deepStrictEqual(cf.mutations(), []);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    const planned = new Set(operationsOf(result.changes));
+    for (const step of ['billing', 'services', 'project-settings', 'oauth-consent', 'service-account', 'hosting', 'firestore', 'database', 'authentication', 'storage', 'cloud-messaging']) {
+      assert.ok(planned.has(step), `${step} plans a change`);
+    }
+    for (const [step, words] of Object.entries(BUILT_ON)) {
+      const plans = result.changes.filter(({ operation }) => operation === step).map(({ what }) => what);
+      assert.strictEqual(plans.length, words.length, `${step}: ${plans.join('; ')}`);
+      words.forEach((word, index) => assert.ok(plans[index].includes(word), `${step}: ${word} in ${plans[index]}`));
+    }
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    assert.deepStrictEqual(['serviceAccount', 'hosting', 'firestore'].filter((key) => key in (result.state ?? {})), [], 'no later step is handed a thing that is not there');
     // No key file or secrets materialized either
     assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets')), false);
   });
@@ -911,7 +1258,7 @@ describe('cloud', () => {
       createBrand: (projectId, title, email) => ({ name: 'projects/123/brands/b9', applicationTitle: title, supportEmail: email }),
     });
 
-    const result = await ensureOAuthConsent({ firebaseApi: api, brandConfig: brandConfig(), projectId: PROJECT, domain: DOMAIN });
+    const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
 
     assert.deepStrictEqual(api.callsTo('createBrand')[0].args, [PROJECT, 'Fixture Brand', 'owner@example.com']);
     assert.strictEqual(result.state.oauthConsent.supportEmail, 'owner@example.com');
@@ -922,12 +1269,7 @@ describe('cloud', () => {
       listBrands: [],
       createBrand: (projectId, title, email) => ({ name: 'b', applicationTitle: title, supportEmail: email }),
     });
-    await ensureOAuthConsent({
-      firebaseApi: grp,
-      brandConfig: brandConfig({ cloud: { supportEmail: 'team@groups.example.com' } }),
-      projectId: PROJECT,
-      domain: DOMAIN,
-    });
+    await ensureOAuthConsent(handlerContext(brandConfig({ cloud: { supportEmail: 'team@groups.example.com' } }), grp));
     assert.deepStrictEqual(grp.callsTo('createBrand')[0].args, [PROJECT, 'Fixture Brand', 'team@groups.example.com']);
     assert.strictEqual(grp.callsTo('getAuthenticatedEmail').length, 0, 'config wins — no lookup');
 
@@ -997,6 +1339,30 @@ describe('cloud', () => {
       assert.strictEqual(result.status, undefined, 'the flip landed — nothing to warn about');
       assert.strictEqual(reads, 2, 'the initial read plus the poll re-read');
       assert.deepStrictEqual(api.mutations(), [], 'no write exists to attempt');
+    } finally {
+      tty.close();
+    }
+  });
+
+  test('oauth-consent: a look at the audience Google does not answer never ends the wait, and the next one sees the flip', async (t) => {
+    let looks = 0;
+    const firebase = clientOver(async () => {
+      looks += 1;
+      if (looks === 2) unavailable();
+      return { brands: [{ ...INTERNAL_BRAND, orgInternalOnly: looks === 1 }] };
+    });
+    t.mock.method(opener, 'openExternal', async () => true);
+    const tty = openTtyPrompt();
+
+    try {
+      const run = ensureOAuthConsent(handlerContext(brandConfig(), firebase));
+      await tty.answer('Set up now?', '\r'); // Yes
+      await tty.answer('Press Enter to open the consent audience page', '\r');
+      await tty.answer('(enter)=check now, (s)=skip', '\r');
+      const result = await run;
+
+      assert.strictEqual(result.state.oauthConsent.audience, 'External');
+      assert.strictEqual(looks, 3, 'the first read, the look that failed and the one after it');
     } finally {
       tty.close();
     }
@@ -1096,32 +1462,35 @@ describe('cloud', () => {
     const api = fakeFirebase({
       listBrands: () => (listed++ === 0 ? [] : [{ ...INTERNAL_BRAND, orgInternalOnly: false }]),
       getAuthenticatedEmail: 'owner@example.com',
-      createBrand: () => { throw new Error('Requested entity already exists'); },
+      createBrand: () => { throw googleError('Requested entity already exists', 'ALREADY_EXISTS'); },
     });
+    const context = handlerContext(brandConfig(), api);
 
-    const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
+    const result = await ensureOAuthConsent(context);
 
+    assert.deepStrictEqual(ended(context), ['made']);
     assert.strictEqual(result.state.oauthConsent.audience, 'External');
     assert.strictEqual(result.state.oauthConsent.supportEmail, INTERNAL_BRAND.supportEmail);
   });
 
-  test('oauth-consent: an org-less project names the cause, never the generic could-not-create line', async (t) => {
+  test('oauth-consent: an org-less project is a warning that names the cause, and no failure', async (t) => {
     // Brand creation is org-only: an org-less project answers 400 "Project
     // must belong to an organization"
     const api = fakeFirebase({
       listBrands: [],
       getAuthenticatedEmail: 'owner@example.com',
-      createBrand: () => { throw new Error('Google API Error: Project must belong to an organization.'); },
+      createBrand: () => { throw googleError('Project must belong to an organization.', 'INVALID_ARGUMENT'); },
     });
-    const lines = captureConsole(t);
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
 
-    const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
+    const result = await runOnly('oauth-consent', api);
 
     const printed = lines.join('\n');
     assert.strictEqual(result.status, 'warned');
-    assert.match(result.reason, /belongs to no organization/);
+    assert.strictEqual(result.failed, undefined);
+    assert.match(result.warned[0].reason, /belongs to no organization/);
     assert.match(printed, /belongs to no organization/);
-    assert.ok(!printed.includes('Could not create OAuth consent screen'), 'a known cause never gets the generic line');
+    assert.doesNotMatch(printed, /Could not create/, 'a known cause never reads as a failure');
   });
 
   test('oauth-consent: the walk NAMES the console branding page: Google gives no API for it', async (t) => {
@@ -1181,109 +1550,160 @@ describe('cloud', () => {
   });
 
   test('project-flow: create-new prompts id + name and creates inside the configured organization', async () => {
-    const created = [];
-    const api = {
-      listProjects: async () => [], // also drives the quota print (0/30)
-      createProject: async (projectId, displayName, organizationId) => {
-        created.push({ projectId, displayName, organizationId });
-        return { projectId, displayName };
-      },
-    };
+    const google = projectGoogle();
     const brandRoot = makeBrandRoot(PROJECT_FLOW_CONFIG);
-    const context = projectFlowContext(brandRoot);
-    const tty = openTtyPrompt();
 
-    try {
-      const run = resolveFirebaseProject(context, api);
-      await tty.answer('Set up now?', '\r');
-      await tty.answer('Select Firebase project:', '\r'); // "+ Create new" is the only choice
-      await tty.answer('Enter project ID', '\r');   // accept the default (brand id)
-      await tty.answer('Enter display name', '\r'); // accept the default (brand name)
-      const projectId = await run;
+    const { projectId, context } = await makeProject(google, brandRoot);
 
-      assert.strictEqual(projectId, 'fixture-brand');
-      assert.deepStrictEqual(created, [{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: '123456789' }]);
-      assert.ok(readConfigSource(brandRoot).includes('projectId: "fixture-brand"'));
-    } finally {
-      tty.close();
-    }
+    assert.strictEqual(projectId, 'fixture-brand');
+    assert.deepStrictEqual(google.projects, [{ projectId: 'fixture-brand', name: 'Fixture Brand', parent: { type: 'organization', id: '123456789' } }]);
+    assert.deepStrictEqual(google.onFirebase, ['fixture-brand']);
+    assert.deepStrictEqual(ended(context), ['made', 'made'], 'the Google project, then Firebase on it');
+    assert.ok(readConfigSource(brandRoot).includes('projectId: "fixture-brand"'));
   });
 
-  test('project-flow: create-new with no org configured asks — the picked org lands in omega.json5 and createProject', async () => {
-    const created = [];
-    const api = {
-      listProjects: async () => [],
-      listOrganizations: async () => [
-        { name: 'organizations/999888777', displayName: 'fixture-brand.test' },
-      ],
-      createProject: async (projectId, displayName, organizationId) => {
-        created.push({ projectId, displayName, organizationId });
-        return { projectId, displayName };
-      },
-    };
-    const brandRoot = makeBrandRoot(PROJECT_FLOW_CONFIG);
-    const context = projectFlowContext(brandRoot);
-    delete context.brandConfig.cloud.organizationId; // unset → tri-state asks
+  test('project-flow: a project Google refuses to make fails the service under `setup`: nothing is saved, no step runs, and the run may go on', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    // `shared` is answered, so the project is the one thing asked for
+    const source = `{ brand: { id: 'fixture-brand' }, cloud: { shared: false, organizationId: "123456789" } }\n`;
+    const brandRoot = makeBrandRoot(source);
+    const config = brandConfig({ cloud: { shared: false, organizationId: '123456789' } });
+    config.cloud.config.projectId = null;
+    const google = projectGoogle({ refuse: denied });
     const tty = openTtyPrompt();
+    t.after(() => tty.close());
 
-    try {
-      const run = resolveFirebaseProject(context, api);
-      await tty.answer('Set up now?', '\r');
-      await tty.answer('Select Firebase project:', '\r'); // "+ Create new" is the only choice
-      await tty.answer('Enter project ID', '\r');
-      await tty.answer('Enter display name', '\r');
-      // Org question — cursor on the only real org, ENTER picks it
-      await tty.answer('Create the project inside a Google Cloud organization?', '\r');
-      const projectId = await run;
+    const run = runService(config, { firebase: google.api, brandRoot });
+    await answerNewProject(tty);
+    const result = await run;
 
-      assert.strictEqual(projectId, 'fixture-brand');
-      assert.deepStrictEqual(created, [{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: '999888777' }]);
-      assert.ok(readConfigSource(brandRoot).includes('organizationId: "999888777"'));
-    } finally {
-      tty.close();
-    }
+    assertRefusedAlone(result, 'setup', /The caller does not have permission/);
+    assert.strictEqual(readConfigSource(brandRoot), source);
+    assert.deepStrictEqual(operationsOf(result.changes), ['setup'], 'no step ran');
+    assert.deepStrictEqual(google.onFirebase, []);
+  });
+
+  test('project-flow: Firebase refused on a project Google just made is a failure that saves no id, and the next run adds Firebase to that same project', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const google = projectGoogle({ refuse: (address) => address.endsWith(':addFirebase') && denied() });
+    const brandRoot = makeBrandRoot(PROJECT_FLOW_CONFIG);
+
+    const first = await makeProject(google, brandRoot);
+
+    assert.strictEqual(first.projectId, null);
+    assert.deepStrictEqual(ended(first.context), ['made', 'failed']);
+    assert.strictEqual(readConfigSource(brandRoot), PROJECT_FLOW_CONFIG);
+
+    google.refuse = () => {};
+    const second = await makeProject(google, brandRoot);
+
+    assert.strictEqual(second.projectId, 'fixture-brand');
+    assert.deepStrictEqual(ended(second.context), ['made'], 'Firebase alone');
+    assert.strictEqual(google.projects.length, 1, 'no second project is asked for');
+    assert.deepStrictEqual(google.onFirebase, ['fixture-brand']);
+    assert.ok(readConfigSource(brandRoot).includes('projectId: "fixture-brand"'));
+  });
+
+  // ─── A role for the account omega signed in with ─────────────────────────────
+  test('cloud: a project omega\'s account has no role on gets one from a second `gcloud` account, as one made change under `setup`, and the steps run', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, firebase, grants } = await runShutOut();
+
+    assert.strictEqual(result.status, 'success', result.error);
+    assert.deepStrictEqual(ended(result, 'setup'), ['made']);
+    assert.strictEqual(grants.length, 1);
+    assert.ok(firebase.callsTo('getGcpProject').length > 0, 'the step ran');
+  });
+
+  test('cloud: a dry run on a project omega\'s account has no role on gives none: it plans the one change, and the service steps aside', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, firebase, grants } = await runShutOut({ options: { dryRun: true } });
+
+    assert.strictEqual(result.status, 'skipped');
+    assert.deepStrictEqual(grants, []);
+    assert.deepStrictEqual(ended(result, 'setup'), ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    assert.deepStrictEqual(firebase.calls, [], 'no step ran');
+  });
+
+  test('cloud: a project no `gcloud` account can give a role on fails the service with Google\'s refusal, no step runs, and the run may go on', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, firebase, grants } = await runShutOut({ refuses: true });
+
+    assertRefusedAlone(result, 'setup', /The caller does not have permission/);
+    assert.ok(grants.length > 0);
+    assert.deepStrictEqual(firebase.calls, [], 'no step ran');
+  });
+
+  test('project-flow: create-new with no org configured asks: the picked org is saved in omega.json5 and holds the project', async () => {
+    const google = projectGoogle({ organizations: [ORGANIZATION] });
+    const brandRoot = makeBrandRoot(NO_ORGANIZATION);
+
+    // The cursor is on the only real org, so ENTER picks it
+    const { projectId } = await makeProject(google, brandRoot, { organization: '\r' });
+
+    assert.strictEqual(projectId, 'fixture-brand');
+    assert.deepStrictEqual(google.projects.map(({ parent }) => parent), [{ type: 'organization', id: '999888777' }]);
+    assert.ok(readConfigSource(brandRoot).includes('organizationId: "999888777"'));
   });
 
   test('project-flow: org opt-out creates the project standalone and lands cloud.organizationId: false', async () => {
-    const created = [];
-    const api = {
-      listProjects: async () => [],
-      listOrganizations: async () => [
-        { name: 'organizations/999888777', displayName: 'fixture-brand.test' },
-      ],
-      createProject: async (projectId, displayName, organizationId) => {
-        created.push({ projectId, displayName, organizationId });
-        return { projectId, displayName };
+    const google = projectGoogle({ organizations: [ORGANIZATION] });
+    const brandRoot = makeBrandRoot(NO_ORGANIZATION);
+
+    // DOWN past the org to "No organization: create it standalone"
+    const { projectId, context } = await makeProject(google, brandRoot, { organization: `${DOWN_ARROW}\r` });
+
+    assert.strictEqual(projectId, 'fixture-brand');
+    // The config-flow suite pins that the landed false short-circuits every later ask
+    assert.deepStrictEqual(google.projects.map(({ parent }) => parent), [undefined]);
+    assert.ok(readConfigSource(brandRoot).includes('organizationId: false'));
+    assert.strictEqual(context.brandConfig.cloud.organizationId, false);
+  });
+
+  test('project-flow: an org picked for a project Google then refuses is not saved, and the next run asks for it again', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const google = projectGoogle({ organizations: [ORGANIZATION], refuse: denied });
+    const brandRoot = makeBrandRoot(NO_ORGANIZATION);
+
+    const refused = await makeProject(google, brandRoot, { organization: '\r' });
+
+    assert.strictEqual(refused.projectId, null);
+    assert.strictEqual(readConfigSource(brandRoot), NO_ORGANIZATION);
+
+    // Answered with the other choice, so what is saved is this run's own pick
+    google.refuse = () => {};
+    await makeProject(google, brandRoot, { organization: `${DOWN_ARROW}\r` });
+    assert.ok(readConfigSource(brandRoot).includes('organizationId: false'));
+  });
+
+  // ─── Hosting: interactive verification poll ──────────────────────────────────
+  test('hosting: a refused record ends the wait before it starts, since Firebase can never see what Cloudflare refused', async () => {
+    const api = fakeFirebase({
+      ...convergedResponses(),
+      checkDomainStatus: {
+        verified: false, exists: true, ownershipState: 'OWNERSHIP_PENDING', hostState: 'HOST_UNHOSTED',
+        requiredDnsUpdates: [{ domainName: `api.${DOMAIN}`, desired: { records: [{ type: 'TXT', rdata: `hosting-site=${PROJECT}` }] } }],
       },
-    };
-    const brandRoot = makeBrandRoot(PROJECT_FLOW_CONFIG);
-    const context = projectFlowContext(brandRoot);
-    delete context.brandConfig.cloud.organizationId;
+    });
     const tty = openTtyPrompt();
 
     try {
-      const run = resolveFirebaseProject(context, api);
-      await tty.answer('Set up now?', '\r');
-      await tty.answer('Select Firebase project:', '\r');
-      await tty.answer('Enter project ID', '\r');
-      await tty.answer('Enter display name', '\r');
-      // DOWN past the org to "No organization — create it standalone"
-      await tty.answer('Create the project inside a Google Cloud organization?', `${DOWN_ARROW}\r`);
-      const projectId = await run;
+      const run = runOnly('hosting', api, { brandRoot: stagedRoot('{ cloud: { shared: false } }'), cloudflare: fakeCf({ refuse: forbidden }) });
+      // A wait renders before the run could settle, so whichever comes first says whether it waited
+      const waited = await Promise.race([run.then(() => false), waitForOutput(tty.streams, 'check now').then(() => true)]);
+      if (waited) await tty.answer('check now', 's'); // release it, then fail
 
-      assert.strictEqual(projectId, 'fixture-brand');
-      // Opt-out → createProject standalone; the config-flow suite pins that the
-      // landed false short-circuits every later ask (tri-state round-trip)
-      assert.deepStrictEqual(created, [{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: null }]);
-      const written = readConfigSource(brandRoot);
-      assert.ok(written.includes('organizationId: false'));
-      assert.strictEqual(context.brandConfig.cloud.organizationId, false);
+      assertRefusedAlone(await run, 'hosting', /Authentication error/);
+      assert.strictEqual(waited, false);
     } finally {
       tty.close();
     }
   });
 
-  // ─── Hosting: interactive verification poll ──────────────────────────────────
   test('hosting: interactive run polls until verified, writing the mid-poll ACME record and proxying the CNAME', async () => {
     const handler = require('../../../src/services/cloud/ensure/hosting.js');
     const OWNERSHIP = { type: 'TXT', rdata: `hosting-site=${PROJECT}` };
@@ -1319,7 +1739,7 @@ describe('cloud', () => {
         clearInterval(nudge);
       }
 
-      assert.strictEqual(result.status, 'success');
+      assert.notStrictEqual(result.status, 'warned');
       assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
       assert.ok(checks >= 4);
 

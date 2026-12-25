@@ -11,7 +11,6 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const JSON5 = require('json5');
 const yaml = require('js-yaml');
-const markdownIt = require('markdown-it');
 const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
 const { filters: { CACHE_TIMESTAMP }, jekyllCompat: { jekyllFilter } } = require('@omega.js/template-kit');
 const { toSiteGlobal } = require('@omega.js/config/site-global');
@@ -22,7 +21,8 @@ const { KEYLESS_STAMP } = require('@omega.js/devkit/license');
 const buildJsonKit = require('@omega.js/devkit/build-json');
 const { createFrontmatterResolver } = require('./frontmatter-liquid.js');
 const { collectLayered, activeThemeOf, frameworkDirs, layerDirs } = require('./layers.js');
-const { applyMarkdownImages } = require('./markdown-images.js');
+const { registerMarkdown } = require('./markdown-images.js');
+const { siteHasSizes } = require('./imagemin.js');
 const { permalinkOf } = require('./consumer-scan.js');
 const { pageUrlFromPath } = require('./page-url.js');
 const { createDecisions } = require('./decisions.js');
@@ -254,15 +254,9 @@ function buildConfig(eleventyConfig, options) {
 
 
   // ---- template-kit on Eleventy's own Liquid instance. This markdown-it backs
-  // template-kit's `markdown` filter; Eleventy keeps its own for .md templates. BOTH get
-  // the image renderer and the typographer, so markdown is the same markup wherever it
-  // renders. The typographer is a hard default, no consumer knob (docs/web/index.md).
-  const md = markdownIt({ html: true, typographer: true });
-  applyMarkdownImages(md);
-  eleventyConfig.amendLibrary('md', (mdLib) => {
-    mdLib.set({ typographer: true });
-    applyMarkdownImages(mdLib);
-  });
+  // template-kit's `markdown` filter; Eleventy keeps its own for .md templates.
+  const hasSizes = siteHasSizes(config);
+  const md = registerMarkdown(eleventyConfig, { hasSizes });
   const collectionsHolder = new Map();
 
   // site.<name> is a Jekyll site collection, the built-ins and the brand's own alike,
@@ -314,12 +308,13 @@ function buildConfig(eleventyConfig, options) {
     registerSectionTags(engine, { baseDirs: sectionBases });
     registerLiquid(engine, {
       // template-kit's `site` slot is the CONFIG it reads (url, baseurl,
-      // icons.style, translation) — `omega_relative_url`/`omega_absolute_url` and every
+      // translation): `omega_relative_url`/`omega_absolute_url` and every
       // tag's ctx.site.config. The build-fact global is not its business.
       site: config,
       getCollection: (name) => collectionsHolder.get(name) || [],
       getCollectionNames: () => [...collectionsHolder.keys()],
       fileExists: (file) => fs.existsSync(path.join(options.consumerDir, file)),
+      hasSizes,
       markdown: (content) => md.render(content),
       logos: { dir: path.join(coreDir, 'logos') },
     });

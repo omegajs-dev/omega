@@ -172,23 +172,23 @@ describe('tags', () => {
   });
 
   test('omega_image builds the picture element (webp sources, max_width, webp=false, external)', async () => {
-    const render = rendererOf({ img: '/assets/pic.png' });
+    const render = rendererOf({ img: '/assets/images/pic.png' });
 
-    const full = await render('{% omega_image "/assets/pic.png", alt="Hero", class="img-fluid" %}');
+    const full = await render('{% omega_image "/assets/images/pic.png", alt="Hero", class="img-fluid" %}');
     assert.ok(full.startsWith('<picture>'));
-    assert.ok(full.includes('data-lazy="@srcset /assets/pic-320px.webp" media="(max-width: 320px)" type="image/webp"'));
-    assert.ok(full.includes('data-lazy="@srcset /assets/pic.webp" type="image/webp"'));
-    assert.ok(full.includes('data-lazy="@srcset /assets/pic-1024px.png" media="(max-width: 1024px)"'));
+    assert.ok(full.includes('data-lazy="@srcset /assets/images/pic-320px.webp" media="(max-width: 320px)" type="image/webp"'));
+    assert.ok(full.includes('data-lazy="@srcset /assets/images/pic.webp" type="image/webp"'));
+    assert.ok(full.includes('data-lazy="@srcset /assets/images/pic-1024px.png" media="(max-width: 1024px)"'));
     assert.ok(full.includes('alt="Hero"'));
     assert.ok(full.includes('class="img-fluid"'));
-    assert.ok(full.includes('data-lazy="@src /assets/pic.png"'));
+    assert.ok(full.includes('data-lazy="@src /assets/images/pic.png"'));
 
-    const capped = await render('{% omega_image "/assets/pic.png", max_width="640" %}');
+    const capped = await render('{% omega_image "/assets/images/pic.png", max_width="640" %}');
     assert.ok(capped.includes('-640px.webp" type="image/webp"'));
     assert.ok(!capped.includes('-1024px'));
 
-    const noWebp = await render('{% omega_image "/assets/pic.png", webp="false" %}');
-    assert.ok(noWebp.includes('data-lazy="@src /assets/pic.png"'));
+    const noWebp = await render('{% omega_image "/assets/images/pic.png", webp="false" %}');
+    assert.ok(noWebp.includes('data-lazy="@src /assets/images/pic.png"'));
     assert.ok(!noWebp.includes('.webp'));
 
     const external = await render('{% omega_image "https://cdn.com/pic.png", alt="X" %}');
@@ -197,25 +197,23 @@ describe('tags', () => {
     assert.ok(external.includes('loading="lazy"'));
 
     // variable src
-    assert.ok((await render('{% omega_image img %}')).includes('data-lazy="@src /assets/pic.png"'));
+    assert.ok((await render('{% omega_image img %}')).includes('data-lazy="@src /assets/images/pic.png"'));
     assert.strictEqual(await render('{% omega_image %}'), '');
   });
 
   test('omega_video builds video element with flag attributes and mime types', async () => {
     const render = rendererOf();
+    const flags = (html) => html.match(/<video[^>]*>/)[0].match(/\b(?:autoplay|loop|muted|controls)\b/g);
 
     const local = await render('{% omega_video "/assets/demo.mp4", autoplay="true", muted="true" %}');
     assert.ok(local.startsWith('<div class="lazy-loading" data-lazy-load-container>'));
-    assert.ok(local.includes('autoplay\n'));
-    assert.ok(local.includes('muted\n'));
-    assert.ok(local.includes('controls\n')); // default on
+    assert.deepStrictEqual(flags(local).sort(), ['autoplay', 'controls', 'muted'], 'controls are on by default');
     assert.ok(local.includes('preload="metadata"'));
     assert.ok(local.includes('type="video/mp4"'));
-    assert.ok(local.includes('-640px.mp4" media="(max-width: 640px)"'));
 
+    // No build makes sizes of a video, so a cap picks none either
     const capped = await render('{% omega_video "/assets/demo.mp4", max_width="640" %}');
-    assert.ok(capped.includes('-640px.mp4"'));
-    assert.ok(!capped.includes('-1024px'));
+    assert.deepStrictEqual(capped.match(/\/assets\/[^\s"]+/g), ['/assets/demo.mp4']);
 
     const noControls = await render('{% omega_video "/a.webm", controls="false" %}');
     assert.ok(!noControls.includes('controls'));
@@ -355,7 +353,7 @@ describe('tags', () => {
 
   // ─── Option parsing and escaping ───
   test('omega_image: bare literal options resolve to values, so max_width=640 and webp=false work unquoted', async () => {
-    const html = await rendererOf()('{% omega_image "/assets/img/hero.png", max_width=640, webp=false %}');
+    const html = await rendererOf()('{% omega_image "/assets/images/hero.png", max_width=640, webp=false %}');
 
     // webp=false → no webp sources at all
     assert.ok(!html.includes('.webp'), 'webp sources should be suppressed');

@@ -14,16 +14,11 @@ const { tagLinks } = require('../utm.js');
 const { validate } = require('../validation.js');
 const prepare = require('../prepare.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const { providerModule } = require('../providers/index.js');
-const { EMAIL_PROVIDERS, emailProviderForRole } = require('@omega.js/config/email-providers');
-const { emailRoleOn } = require('@omega.js/config/env-when');
 const { mapStrings } = require('@omega.js/config/map-strings');
-const { envReader, instanceEnv } = require('../../env.js');
+const { ROLES, roleOff, roleOn, rolesOff, roleProvider } = require('./roles.js');
+const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
 const discountCodes = require('../../payment/discount-codes.js');
-
-// The role words (campaigns, newsletter), one per provider row
-const ROLES = Object.values(EMAIL_PROVIDERS).map((row) => row.role);
 
 function Marketing(ctx) {
   const self = this;
@@ -35,52 +30,6 @@ function Marketing(ctx) {
   self.providers = Object.fromEntries(ROLES.map((role) => [role, roleOn(self.omega.config, role, { env: instanceEnv(self.omega) })]));
 
   return self;
-}
-
-/**
- * Why a role is off, in the words of a log: the config line that turned it off
- * (config's emailRoleOn), else the missing env key on its provider's row.
- *
- * @param {object} config - omega.config
- * @param {string} role - The role word (`campaigns`, `newsletter`)
- * @param {object} [options]
- * @param {object} [options.env] - The env object the key is read from (default `process.env`)
- * @returns {string|null} Null while the role is on
- */
-function roleOff(config, role, { env } = {}) {
-  const configOn = emailRoleOn(role);
-
-  if (!configOn(config)) {
-    return configOn.offLine(config);
-  }
-
-  const { envKey } = emailProviderForRole(role);
-
-  return envReader({ env }).has(envKey) ? null : `no ${envKey}`;
-}
-
-/**
- * Whether a role is on: nothing in roleOff() turns it off.
- *
- * @param {object} config - omega.config
- * @param {string} role - The role word (`campaigns`, `newsletter`)
- * @param {object} [options] - roleOff()'s
- * @returns {boolean}
- */
-function roleOn(config, role, options) {
-  return roleOff(config, role, options) === null;
-}
-
-/**
- * The provider module serving a role, from the registry (providers/index.js)
- * by its row id. Callers read its functions at call time, so the module stays
- * one object.
- *
- * @param {string} role - The role word (`campaigns`, `newsletter`)
- * @returns {object} The provider module
- */
-function roleProvider(role) {
-  return providerModule(emailProviderForRole(role).id);
 }
 
 // ============================================================
@@ -161,6 +110,7 @@ Marketing.readUserByEmail = readUserByEmail;
 Marketing.providerFailure = providerFailure;
 Marketing.roleOff = roleOff;
 Marketing.roleOn = roleOn;
+Marketing.rolesOff = rolesOff;
 Marketing.roleProvider = roleProvider;
 
 Marketing.prototype.add = async function (options) {
@@ -429,21 +379,31 @@ function summarizeResults(results) {
  * @param {object} settings - name, subject, preheader, template, data, sender,
  *   segments/excludeSegments (keys), lists, all, sendAt ('now', a time prepare.normalizeSendAt()
  *   reads, or none for a draft), group, categories, test, and providers (the roles to send through)
- * @returns {{ campaigns?: object, newsletter?: object }}
+ * @returns {{ campaigns?: object, newsletter?: object }} Per role sent through, or per role asked while all are off
  */
 Marketing.prototype.sendCampaign = async function (settings) {
   const self = this;
   const omega = self.omega;
   const ctx = self.ctx;
 
-  const roles = (settings.providers || ROLES).filter((role) => self.providers[role]);
-  const notRoles = (settings.providers || []).filter((word) => !ROLES.includes(word));
+  const asked = settings.providers || ROLES;
+  const roles = asked.filter((role) => self.providers[role]);
+  const notRoles = asked.filter((word) => !ROLES.includes(word));
 
   // A word that is no role would quietly narrow the send, so nothing is sent
   if (notRoles.length) {
     const fault = providerFailure(errorWithCode(`Campaign "${settings.name}": ${notRoles.join(', ')} is not a role (${ROLES.join(', ')})`, 400));
     ctx.log('Marketing.sendCampaign() results:', fault.error);
     return Object.fromEntries(notRoles.map((word) => [word, fault]));
+  }
+
+  // Every role off: each one's result says why. No code, since a role turned back on heals it
+  const env = instanceEnv(omega);
+  const off = rolesOff(omega.config, asked, { env });
+
+  if (off) {
+    ctx.log('Marketing.sendCampaign() results:', off);
+    return Object.fromEntries(asked.map((role) => [role, { success: false, error: rolesOff(omega.config, [role], { env }) }]));
   }
 
   // --- 1. Resolve template variables ---

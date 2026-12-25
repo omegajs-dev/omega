@@ -12,6 +12,7 @@ const { levelFile } = require('@omega.js/config');
 const { PROCESSING_RULES } = require('../lib/assets-config.js');
 const { logoVariantFiles } = require('../lib/derived.js');
 const { convertSvgToBlack } = require('../lib/svg-to-black.js');
+const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { isStale } = require('../../../lib/stale.js');
 
 module.exports = async function writeProcess(context) {
@@ -84,8 +85,7 @@ module.exports = async function writeProcess(context) {
   }
 
   if (dryRun && planned.length > 0) {
-    console.log(`      ${chalk.yellow('[DRY RUN]')} Would generate ${chalk.cyan(planned.length)} logo files`);
-    return { output: { process: { planned: planned.length } } };
+    return dryRunPlan(`generate ${planned.length} logo files`, { output: { process: { planned: planned.length } } });
   }
 
   if (generated === 0) {

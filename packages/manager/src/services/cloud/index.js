@@ -92,14 +92,15 @@ module.exports.run = createServiceRunner({
     // Access self-heals HERE, before any op runs: a manage identity with no role
     // on the project gets one through a local gcloud account that can grant it.
     // An accessible project is one probe and done.
-    const access = await ensureProjectAccess({
+    const access = await ensureProjectAccess(context, {
       firebaseApi,
       projectId,
       env,
       ...(context.gcloudExec ? { exec: context.gcloudExec, delayMs: 0 } : {}),
     });
-    if (access.healed) {
-      console.log(`    ${chalk.green('✓')} Access healed: ${chalk.cyan(access.grantor)} granted ${chalk.cyan(access.manageEmail)} ${chalk.cyan(access.roles.join(' + '))} on ${chalk.cyan(projectId)}`);
+    // Refused, the runner fails the service whatever is said here
+    if (!access) {
+      return { skip: true, reason: `dry run: omega's Google account has no role on ${projectId} yet, so nothing in it can be read` };
     }
 
     // The schema's `false` default is no answer, so a brand is asked once when neither

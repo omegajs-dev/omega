@@ -11,7 +11,7 @@
 const path = require('path');
 const EventEmitter = require('events');
 const firebaseAdmin = require('firebase-admin');
-const { hasOmegaConfig, loadConfig, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
+const { hasOmegaConfig, loadConfig, schemaDefaults, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const environment = require('@omega.js/config/environment');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
 const printAs = require('./helpers/print-as.js');
@@ -27,7 +27,7 @@ const Storage = require('./services/storage.js');
 const Email = require('./libraries/email/index.js');
 const AI = require('./libraries/ai/index.js');
 const { watchTestMode } = require('../test/utils/test-mode-file.js');
-const { PACKAGE_JSON, TEMPLATES_DIR } = require('../utils/package-root.js');
+const { PACKAGE_JSON } = require('../utils/package-root.js');
 
 const EVENTS_DIR = path.resolve(__dirname, './events');
 const CRON_DIR = path.resolve(EVENTS_DIR, './cron');
@@ -179,15 +179,13 @@ class Omega extends EventEmitter {
       environment.setEnvironment(envEnvironment({ env }), { env });
     }
 
-    // The consumer's config/omega.json5 over the framework defaults; none means
-    // defaults only, and an advisory env guard below (the framework fixture)
-    const configDefaults = loadConfig(TEMPLATES_DIR, 'backend', { record: false, env }).config;
-    delete configDefaults.targets;
-
+    // The consumer's config/omega.json5, loaded as `omega deploy` loads it: the schema's
+    // defaults, the company, the brand. None means the schema's defaults alone, and an
+    // advisory env guard below (the framework fixture)
     const hasConsumerConfig = hasOmegaConfig(this.cwd);
 
     if (hasConsumerConfig) {
-      const { config, errors } = loadConfig(this.cwd, 'backend', { defaults: configDefaults, record: !isFunctionScan(env), env });
+      const { config, errors } = loadConfig(this.cwd, 'backend', { record: !isFunctionScan(env), env });
       this.config = config;
 
       // Boot warns on schema findings; audit (the target checks) throws
@@ -195,7 +193,7 @@ class Omega extends EventEmitter {
         console.warn(`[@omega.js/backend:index] config/omega.json5 schema warnings:\n${formatErrors(errors)}`);
       }
     } else {
-      this.config = configDefaults;
+      this.config = schemaDefaults('backend');
     }
 
     // How this backend RUNS: Cloud Functions, or the same app on PORT.

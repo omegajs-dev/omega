@@ -9,11 +9,25 @@
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const sharp = require('sharp');
 const assert = require('node:assert/strict');
-const { describe, test, steps } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv } = require('@omega.js/extension/test');
 const { SRC, stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
+const { contrast } = require('../../../dist/vendor/devkit/brand-tokens.js');
+const { createCasePage } = require('../../../dist/vendor/devkit/test/case-page.js');
+
+// A page with a sheet and no script, so no framework's bundle is named
+const casePage = createCasePage({});
 
 const SCAFFOLD_CSS = path.join(SRC, 'defaults', 'src', 'assets', 'css');
+
+// The contrast a control's shape needs to be seen, by WCAG 1.4.11
+const SEEN = 3;
+
+// A checked box, a picked radio button and a box to half check
+const CONTROLS = `<p><input type="checkbox" class="form-check-input" id="box" checked></p>
+<p><input type="radio" class="form-check-input" id="radio" checked></p>
+<p><input type="checkbox" class="form-check-input" id="half"></p>`;
 
 /** A consumer whose css tree is the one the scaffold ships. */
 function stageConsumer(color) {
@@ -33,15 +47,25 @@ function stageConsumer(color) {
  * the fixture until the stream FINISHES: gulp's dest() resolves its output dir
  * when the file is written, not when src() is called.
  */
-function runSassIn(dir) {
+function runSassIn(dir, env) {
   return inProject(dir, ({ sass }) => new Promise((resolve, reject) => {
     sass((error) => (error ? reject(error) : resolve()));
-  }), 'gulp/tasks/sass.js');
+  }), 'gulp/tasks/sass.js', { env });
 }
 
+/** The compiled bundle as the task wrote it. */
+const sheetOf = (dir) => fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', 'main.bundle.css'), 'utf8');
+
 /** The compiled bundle, whitespace-normalized so the formatter cannot matter. */
-function readBundle(dir) {
-  return fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', 'main.bundle.css'), 'utf8').replace(/\s+/g, ' ');
+const readBundle = (dir) => sheetOf(dir).replace(/\s+/g, ' ');
+
+/** The contrast of the lightest and the darkest paint in the middle of a control, its fill and its mark: 1 where only one is there. */
+async function contrastIn(page, control) {
+  const { x, y, width, height } = await (await page.$(control)).boundingBox();
+  const clip = { x: x + (width / 4), y: y + (height / 4), width: width / 2, height: height / 2 };
+  const { channels: [r, g, b] } = await sharp(await page.screenshot({ clip })).stats();
+
+  return contrast(...['min', 'max'].map((end) => ({ r: r[end], g: g[end], b: b[end] })));
 }
 
 describe('brand scss: brand.color drives $primary and the runtime accent ramp', () => {
@@ -68,14 +92,13 @@ describe('brand scss: brand.color drives $primary and the runtime accent ramp', 
     assert.strictEqual(css.lastIndexOf('--omega-accent: #ff0066') > css.lastIndexOf('--omega-accent: #2563eb'), true);
 
     // The dark variant rides the same stamps as the token sheet.
-    // (the minifier drops the space after the colon in the query)
     assert.strictEqual(/@media \(prefers-color-scheme: ?dark\)[\s\S]*?--omega-accent: #ff3385/.test(css), true);
     assert.strictEqual(/\[data-bs-theme=["']?dark["']?\][\s\S]*?--omega-accent: #ff3385/.test(css), true);
 
-    // The channels an opacity of the accent is mixed from come with it, in both modes
-    // (the minifier drops the spaces between them)...
-    assert.ok(css.lastIndexOf('--omega-accent-rgb: 255,0,102') > css.lastIndexOf('--omega-accent-rgb: 37,99,235'), 'the brand\'s light channels come after the token sheet\'s');
-    assert.ok(css.lastIndexOf('--omega-accent-rgb: 255,51,133') > css.lastIndexOf('--omega-accent-rgb: 84,132,239'), 'and so do the dark ones');
+    // The channels an opacity of the accent is mixed from come with it, in both modes.
+    const setLast = (channels) => css.lastIndexOf(`--omega-accent-rgb: ${channels}`);
+    assert.ok(setLast('255, 0, 102') > setLast('37, 99, 235'), 'the brand\'s light channels come after the token sheet\'s');
+    assert.ok(setLast('255, 51, 133') > setLast('84, 132, 239'), 'and so do the dark ones');
   }));
 
   test('a brand.color too pale for a light page is drawn darker, and fills a shape as it is', step(async () => {
@@ -105,4 +128,29 @@ describe('brand scss: brand.color drives $primary and the runtime accent ramp', 
     assert.strictEqual(css.includes('--bs-primary: #2563eb'), true);
     assert.strictEqual(css.includes('--omega-accent: #2563eb'), true);
   }));
+});
+
+// Last in the file: once no Chrome is found, every case after it skips too.
+describe('brand scss: what Chrome keeps of the written sheet', () => {
+  test('a check mark, a dot and a dash are seen on a pale brand.color in dark mode, from the small sheet of a production build and from the long one', async () => {
+    const dir = stageConsumer('#FFD600');
+    const sheets = {};
+    for (const [form, building] of [['small', 'true'], ['long', undefined]]) {
+      await runSassIn(dir, ownEnv({ OMEGA_BUILD_MODE: building }));
+      sheets[form] = sheetOf(dir);
+    }
+    assert.ok(sheets.small.length < sheets.long.length, 'a production build writes the smaller sheet');
+
+    for (const [form, css] of Object.entries(sheets)) {
+      const { call, page } = await casePage({ html: `<html data-bs-theme="dark"><head><style>${css}</style></head><body>${CONTROLS}</body></html>` });
+      // Sharp enough that a thin stroke is whole pixels
+      await page.setViewport({ width: 400, height: 300, deviceScaleFactor: 4 });
+      await call(() => { document.querySelector('#half').indeterminate = true; });
+
+      for (const control of ['#box', '#radio', '#half']) {
+        const ratio = await contrastIn(page, control);
+        assert.ok(ratio >= SEEN, `the mark of ${control} in the ${form} sheet is ${ratio.toFixed(2)} to 1 on its fill`);
+      }
+    }
+  });
 });

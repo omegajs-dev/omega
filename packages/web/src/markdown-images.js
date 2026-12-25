@@ -8,23 +8,41 @@
  * (/assets/images/blog/post-<post.id>/<file>). OFF a post it FAILS the build,
  * because a warning would ship a literal `@post/…` src to production.
  */
-const { buildImageHtml, buildExternalImage } = require('@omega.js/template-kit/tags/media');
+const markdownIt = require('markdown-it');
+const { buildImageHtml } = require('@omega.js/template-kit/tags/media');
+const { postPictureFolder } = require('@omega.js/devkit/post-picture');
 
 const POST_PREFIX = '@post/';
 
-// imagemin only derives the responsive ladder (-320px.webp, …) for raster
-// sources (its own extension gate), so a <picture> for anything else points
-// at files that never exist — and a 404'd <source> does NOT fall back to the
-// <img>. Non-raster local sources take the plain lazy-<img> lane instead.
-const RASTER_RE = /\.(jpe?g|png)$/i;
+/**
+ * A site's two markdown-it instances, made alike: Eleventy's own for `.md`
+ * templates, and the one answered here for template-kit's `markdown` filter. BOTH
+ * get the image renderer and the typographer, so markdown is the same markup
+ * wherever it renders. The typographer is a hard default, no consumer knob
+ * (docs/web/index.md).
+ * @param {object} eleventyConfig
+ * @param {object} options - as `applyMarkdownImages` takes them
+ * @returns {object} the filter's markdown-it instance
+ */
+function registerMarkdown(eleventyConfig, options) {
+  const md = markdownIt({ html: true, typographer: true });
+  applyMarkdownImages(md, options);
+  eleventyConfig.amendLibrary('md', (mdLib) => {
+    mdLib.set({ typographer: true });
+    applyMarkdownImages(mdLib, options);
+  });
+
+  return md;
+}
 
 /**
  * Install the optimized-image renderer on a markdown-it instance. Idempotent:
  * the rule is REPLACED, never wrapped (Eleventy re-runs library amendments
  * whenever it re-initializes an engine).
  * @param {object} md - a markdown-it instance
+ * @param {object} [options] - `hasSizes`, the site's answer on sizes, as the tags get it
  */
-function applyMarkdownImages(md) {
+function applyMarkdownImages(md, { hasSizes } = {}) {
   md.renderer.rules.image = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
     const src = resolveSource(token.attrGet('src') || '', env);
@@ -37,9 +55,7 @@ function applyMarkdownImages(md) {
       title: token.attrGet('title') || '',
     };
 
-    const isLocal = !/^https?:\/\//i.test(src);
-    if (isLocal && !RASTER_RE.test(src)) return buildExternalImage(src, imageOptions);
-    return buildImageHtml(src, imageOptions);
+    return buildImageHtml(src, imageOptions, hasSizes);
   };
 }
 
@@ -61,11 +77,11 @@ function resolveSource(src, env) {
     );
   }
 
-  return `/assets/images/blog/post-${postId}/${src.slice(POST_PREFIX.length)}`;
+  return `${postPictureFolder(postId)}${src.slice(POST_PREFIX.length)}`;
 }
 
 function inputPathOf(env) {
   return (env && env.page && env.page.inputPath) || 'unknown markdown file';
 }
 
-module.exports = { applyMarkdownImages };
+module.exports = { registerMarkdown, applyMarkdownImages };

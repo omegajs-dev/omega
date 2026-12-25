@@ -8,22 +8,22 @@
  * set, and a branding with no CNAME behind it can never validate.
  */
 const chalk = require('chalk').default;
-const { pollWithSpinner } = require('@omega.js/devkit/flows');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
-const { syncDnsRecords, manualRecordList } = require('../lib/dns-sync.js');
+const { change } = require('../../../lib/change.js');
+const { listAll } = require('../../edge/lib/cloudflare-api.js');
+const { ensureSendGridEntry } = require('../lib/dns-sync.js');
 
 // MUST match the name the edge record set builds (`emailurl.<domain>` in
-// services/edge/lib/dns-records-helpers.js) — the branding SendGrid validates
+// services/edge/lib/dns-records-helpers.js): the branding SendGrid validates
 // and the CNAME Cloudflare serves are the same host or neither works.
 const SUBDOMAIN = 'emailurl';
 
 // The record set SendGrid returns for a branded link
-const DNS_KEYS = ['domain_cname', 'owner_cname'];
+const RECORD_KEYS = ['domain_cname', 'owner_cname'];
 
 module.exports = async function ensureLinkBranding(context) {
-  const { sendgridApi: api, cloudflareApi, domain, apexDomain, isSubdomainProject, options = {} } = context;
+  const { sendgridApi: api, cloudflareApi, domain, apexDomain, isSubdomainProject } = context;
 
-  // A subdomain project owns no apex records — the parent brand's walk does,
+  // A subdomain project owns no apex records: the parent brand's walk does,
   // which is why the edge service skips the whole SendGrid set for one. A
   // branding created here would wait forever on CNAMEs this brand never writes.
   if (isSubdomainProject) {
@@ -34,123 +34,76 @@ module.exports = async function ensureLinkBranding(context) {
   const host = `${SUBDOMAIN}.${domain}`;
 
   // === READ: is the host already branded and valid? ===
-  const links = await api.getBrandedLinks();
-  let branding = findBranding(links, host);
+  const found = findBranding(await api.getBrandedLinks(), host);
 
-  if (branding?.valid) {
+  if (found?.valid) {
     console.log(`      ${chalk.green('✓')} Link branding ${chalk.cyan(host)} validated`);
-    // Catch-up flip only: a branding THIS run did not validate is the edge
-    // service's to reconcile (its live read already desired the record
-    // proxied), so a grey record here is a raced walk, not a pending step —
-    // patch it when Cloudflare is reachable, and never warn about it.
+    // A catch-up alone, which never warns: a branding THIS run did not validate is
+    // the edge service's to reconcile, so a grey record here is a raced walk.
     if (cloudflareApi) {
-      await proxyRecord(cloudflareApi, apexDomain, host);
+      await proxyRecord(context, host);
     }
-    return { output: { linkBranding: { id: branding.id, valid: true } } };
+    return { output: { linkBranding: { id: found.id, valid: true } } };
   }
 
-  if (options.dryRun) {
-    const planned = branding ? ['dns-records', 'validate', 'proxy-record'] : ['brand-links', 'dns-records', 'validate', 'proxy-record'];
-    return dryRunPlan(`${planned.join(' → ')}`, { output: { linkBranding: { planned } } });
-  }
+  const linkBranding = await ensureSendGridEntry(context, {
+    found,
+    make: () => change(context, {
+      what: `brand the links of ${host} at SendGrid`,
+      write: () => api.createBrandedLink(domain, SUBDOMAIN),
+    }),
+    recordKeys: RECORD_KEYS,
+    validate: (id) => api.validateBrandedLink(id),
+    isValid: (answer) => answer?.valid === true,
+  });
+  if (!linkBranding) return;
 
-  // === Create the branding when missing ===
-  if (!branding) {
-    branding = await api.createBrandedLink(domain, SUBDOMAIN);
-    console.log(`      ${chalk.green('✓')} Created link branding for ${chalk.cyan(host)}`);
-  } else {
-    console.log(`      ${chalk.yellow('↻')} Link branding ${chalk.cyan(host)} exists but is not validated: reconciling DNS`);
-  }
-
-  const records = DNS_KEYS
-    .map((key) => ({ key, record: branding.dns?.[key] }))
-    .filter(({ record }) => record);
-
-  if (records.length === 0) {
-    throw new Error('SendGrid returned no DNS records for the link branding');
-  }
-
-  // === DNS via Cloudflare (or manual guidance) ===
-  // Written UNPROXIED, which is the only state SendGrid can validate: it
-  // resolves the host as a plain CNAME to sendgrid.net, and a proxied record
-  // answers with Cloudflare's own addresses instead.
-  const synced = await syncDnsRecords(cloudflareApi, apexDomain, records);
-
-  // === Validate — DNS may need a minute; interactive runs wait it out ===
-  const isValid = (validation) => validation?.valid === true;
-
-  let valid = isValid(await api.validateBrandedLink(branding.id));
-
-  if (!valid && canPrompt(options)) {
-    const result = await pollWithSpinner({
-      check: async () => {
-        try {
-          return isValid(await api.validateBrandedLink(branding.id)) ? { done: true } : { done: false };
-        } catch {
-          return { done: false };
-        }
-      },
-      intervalMs: 10000,
-      message: `Validating link branding (waiting for SendGrid to resolve ${host})`,
-      indent: '      ',
-      env: options.env,
-    });
-    valid = result.success;
-  }
-
-  if (!valid) {
-    console.log(`      ${chalk.yellow('⚠')} Validation pending: DNS is likely still propagating, rerun in a few minutes`);
-    return {
-      status: 'warned',
-      reason: 'link branding validation pending: the emailurl CNAME stays unproxied',
-      output: { linkBranding: { id: branding.id, valid: false, ...(synced ? {} : { manualRecords: manualRecordList(records) }) } },
-    };
+  if (!linkBranding.valid) {
+    return { status: 'warned', reason: 'link branding validation pending: the emailurl CNAME stays unproxied', output: { linkBranding } };
   }
 
   console.log(`      ${chalk.green('✓')} Link branding ${chalk.cyan(host)} validated`);
 
   // === The flip: a validated branding may ride Cloudflare's proxy ===
-  // Edge stays the reconciler — its next live read sees `valid: true` and
+  // Edge stays the reconciler: its next live read sees `valid: true` and
   // DESIRES the record proxied, so both services agree on the same state and
   // the rerun is a no-op either way.
-  const proxied = await proxyRecord(cloudflareApi, apexDomain, host);
+  const proxied = await proxyRecord(context, host);
 
-  if (!proxied) {
-    return {
-      status: 'warned',
-      reason: 'link branding validated but the emailurl CNAME could not be proxied',
-      output: { linkBranding: { id: branding.id, valid: true, proxied: false } },
-    };
-  }
-
-  return { output: { linkBranding: { id: branding.id, valid: true, proxied: true } } };
+  return {
+    ...(proxied ? {} : { status: 'warned', reason: 'link branding validated but the emailurl CNAME could not be proxied' }),
+    output: { linkBranding: { ...linkBranding, proxied } },
+  };
 };
 
 /** The account's branding entry for this host (ids are account-scoped). */
 function findBranding(links, host) {
-  return (links || []).find((link) => `${link.subdomain}.${link.domain}`.toLowerCase() === host.toLowerCase()) || null;
+  return (links || []).find((link) => `${link.subdomain}.${link.domain}`.toLowerCase() === host.toLowerCase());
 }
 
 /**
- * Patch the branded-link CNAME to proxied.
+ * Turn the proxy on for the branded-link CNAME.
  *
- * @returns {boolean} - true when the record rides the proxy, false when the
- *   manual line was printed instead
+ * @param {object} context - Handler context
+ * @param {string} host - The branded host
+ * @returns {Promise<boolean>} Whether the record rides the proxy now
  */
-async function proxyRecord(cloudflareApi, apexDomain, host) {
-  if (!cloudflareApi) {
+async function proxyRecord(context, host) {
+  const { cloudflareApi: api, apexDomain } = context;
+
+  if (!api) {
     logManualFlip('No CLOUDFLARE_TOKEN', host);
     return false;
   }
 
-  const zone = await cloudflareApi.getZoneByName(apexDomain);
+  const zone = await api.getZoneByName(apexDomain);
   if (!zone) {
     logManualFlip(`No Cloudflare zone for ${apexDomain}`, host);
     return false;
   }
 
-  const existing = await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records?type=CNAME&per_page=100`, { method: 'GET' });
-  const match = (existing.result || []).find((r) => r.type === 'CNAME' && r.name === host);
+  const records = await listAll(api, `/zones/${zone.id}/dns_records?per_page=5000`);
+  const match = records.find((r) => r.type === 'CNAME' && r.name === host);
 
   // The DNS sync above writes this record, so reaching here means the zone
   // answered without it (a hand-deleted record, or a read that raced a write).
@@ -164,12 +117,14 @@ async function proxyRecord(cloudflareApi, apexDomain, host) {
     return true;
   }
 
-  await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records/${match.id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ type: 'CNAME', name: host, content: match.content, ttl: 1, proxied: true, comment: match.comment }),
+  const flipped = await change(context, {
+    what: `turn the proxy on for CNAME ${host}, so emailed links land on HTTPS`,
+    write: () => api.makeRequest(`/zones/${zone.id}/dns_records/${match.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ type: 'CNAME', name: host, content: match.content, ttl: 1, proxied: true, comment: match.comment }),
+    }),
   });
-  console.log(`      ${chalk.green('✓')} Proxied ${chalk.cyan(host)}: emailed links now land on HTTPS`);
-  return true;
+  return Boolean(flipped);
 }
 
 function logManualFlip(why, host) {

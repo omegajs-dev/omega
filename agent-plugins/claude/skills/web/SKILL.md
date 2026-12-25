@@ -25,5 +25,6 @@ This skill routes; the docs are the source of truth. Read the guide BEFORE touch
 - **Every page obeys the page paint contract** — static content paints immediately, user data arrives through bindings with skeletons, an answer the visitor acts on resolves ONCE, every wait has a deadline and a named fallback, and a form's submit control is gated until its answers land: `docs/web/page-contract.md`.
 - **Consumer page frontmatter is meta-only** and content keys are stripped with a build warning. Content belongs in sections.
 - **Compose, never hand-roll HTML.** `/test/sections` (dev builds only) is the auto-generated gallery of every RESOLVED section and component: the entry page carries the args contract and embeds each demo variant as its own frame page. Read it before writing markup for a page — `docs/web/sections.md` §9.
+- **Content gets no test, written or run**: posts, team members, pictures, saved translations, and what omega makes from them, such as the blog's pages (`docs/shared/testing.md` § What needs no test in a brand).
 - **Secrets never enter `config/omega.json5`** — `.env` only; the config validator hard-fails secret-shaped keys.
 - **Nothing generated is committed** — `dist/` and `.omega/` are artifacts. The translation cache is the one deliberate exception.

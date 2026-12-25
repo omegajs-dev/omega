@@ -1,10 +1,11 @@
 /**
  * Plain template — looks like a regular email from a person.
- * No logo, no card, no branding. Full-width MJML body so it doesn't center in a narrow column.
+ * No logo, no card, no button: only its links take the brand's color. Full-width MJML
+ * body so it doesn't center in a narrow column.
  */
 const { escape, safeUrl } = require('./shared-campaign.js');
 
-function build({ data }) {
+function build({ data, theme }) {
   const brand = data?.brand || {};
   const brandName = brand.name || '';
   const brandUrl = brand.url || '#';
@@ -27,7 +28,7 @@ function build({ data }) {
 
   // Optional link
   const link = content.link?.url
-    ? `<p><a href="${safeUrl(content.link.url)}" style="color: #1a73e8;">${escape(content.link.text || content.link.url)}</a></p>`
+    ? `<p><a href="${safeUrl(content.link.url)}" style="color: ${theme.primaryColor};">${escape(content.link.text || content.link.url)}</a></p>`
     : '';
 
   // Signoff
@@ -53,6 +54,7 @@ function build({ data }) {
       <mj-text font-size="14px" line-height="1.6" color="#222222" padding="0" />
       <mj-section padding="0" />
     </mj-attributes>
+    <mj-style>a { color: ${theme.primaryColor}; }</mj-style>
   </mj-head>
   <mj-body background-color="#ffffff" width="100%">
 
@@ -76,7 +78,7 @@ function build({ data }) {
 
 const meta = {
   name: 'plain',
-  description: 'Plain personal email — no branding, just text + required footer',
+  description: 'Plain personal email: just text, its links in the brand\'s color, and the required footer',
 };
 
 module.exports = { build, meta };

@@ -83,6 +83,36 @@ const PARENT_SOURCE = {
 
 const PARENT_SOURCES = /^https:\/\/api\.acme\.test\/newsletter-sources\?/;
 
+const listed = (...names) => Object.fromEntries(names.map((name) => [name, null]));
+
+// The fields of a post, as https://developers.beehiiv.com/api-reference/posts/create lists them.
+// Read that page to change one, never the code that sends it; null is a field whose inside is not checked.
+const POST_AUDIENCE = listed('tier_ids', 'include_segment_ids', 'exclude_segment_ids');
+const POST_FIELDS = {
+  ...listed(
+    'title', 'subtitle', 'blocks', 'body_content', 'post_template_id', 'thumbnail_image_url', 'content_tags', 'custom_fields',
+    'status', 'scheduled_at', 'override_scheduled_at', 'newsletter_list_id', 'guest_author_ids', 'team_author_ids',
+    'custom_link_tracking_enabled', 'email_capture_type_override', 'social_share', 'headers', 'header_custom_css',
+    'reusable_header_block_id', 'reusable_footer_block_id', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_params_enabled',
+  ),
+  recipients: { web: POST_AUDIENCE, email: POST_AUDIENCE },
+  email_settings: listed(
+    'from_address', 'reply_to_address', 'sender_name', 'custom_live_url', 'email_subject_line', 'email_preview_text',
+    'display_title_in_email', 'display_byline_in_email', 'display_subtitle_in_email', 'email_header_engagement_buttons', 'email_header_social_share',
+  ),
+  web_settings: listed('slug', 'hide_from_feed', 'display_title_on_web', 'display_subtitle_on_web', 'display_thumbnail_on_web', 'paywall_id', 'paywall_break_price_id'),
+  seo_settings: listed('default_title', 'default_description', 'og_title', 'og_description', 'twitter_title', 'twitter_description'),
+};
+
+/** The path of each field in `post` that Beehiiv's page does not list. */
+function unlistedFields(post, fields = POST_FIELDS, parent = '') {
+  return Object.entries(post).flatMap(([name, value]) => {
+    if (!Object.hasOwn(fields, name)) return [`${parent}${name}`];
+
+    return fields[name] && value ? unlistedFields(value, fields[name], `${parent}${name}.`) : [];
+  });
+}
+
 /**
  * A fake of the clouds a campaign reaches. `sendgridSegments` is the account's
  * segment list, `{ key: { id, query } }` (a null query is a segment with no
@@ -90,8 +120,9 @@ const PARENT_SOURCES = /^https:\/\/api\.acme\.test\/newsletter-sources\?/;
  * the publication's, `{ key: id }`. A null list is a listing outage, a 503, and a
  * deleted entry is listed no more. `verifiedSenders` is the account's sender list,
  * the row-built one unless given. `subscriptionPage(n)` answers the nth page of the
- * publication's subscriptions. Each listing of the parent's sources has a new url, so
- * a newsletter run twice has one to write from both times. `github` is a githubDouble()
+ * publication's subscriptions. A post with a field Beehiiv's page does not list is refused,
+ * a 400, and has no `response` in `beehiivPosts()`. Each listing of the parent's sources has a new
+ * url, so a newsletter run twice has one to write from both times. `github` is a githubDouble()
  * unless given: a live case hands in inPlaceOf()'s, the real one (_live-repo.js).
  */
 function fakeProviderApi({
@@ -149,7 +180,13 @@ function fakeProviderApi({
       data: entries.map(([name, id]) => ({ id, name })),
     }))],
     ['GET', SUBSCRIPTIONS, () => subscriptionPage(to('GET', SUBSCRIPTIONS).length)],
-    ['POST', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/posts$/, () => ({ data: { id: `post_${++nextId}` } })],
+    ['POST', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/posts$/, (url, match, { body }) => {
+      const unlisted = unlistedFields(body);
+
+      if (unlisted.length === 0) return { data: { id: `post_${++nextId}` } };
+
+      return Response.json({ status: 400, statusText: 'Bad Request', errors: [{ message: `Beehiiv lists no such field: ${unlisted.join(', ')}`, code: 'UNLISTED_FIELD' }] }, { status: 400 });
+    }],
     ['GET', PARENT_SOURCES, () => ({ sources: [{ ...PARENT_SOURCE, url: `${PARENT_SOURCE.url}?listing=${++nextId}` }] })],
   ];
 

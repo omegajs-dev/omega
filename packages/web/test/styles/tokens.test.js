@@ -35,6 +35,23 @@ const READ = 4.5;
 // The brand color that is hard to see on each mode's page: a yellow too pale, a blue too deep
 const HARD_TO_SEE = [['light', '#FFD600'], ['dark', '#0000FF']];
 
+// The page's checked box, picked radio button and half-checked box, and its switch that is on
+const MARKED = ['#box-page', '#radio', '#half'];
+const SWITCH_ON = '#switch-page';
+
+// What `face` reads of a control: a box's core, since the frame of a round button stands in the
+// corners of a wider part, and each half of a switch
+const CORE = { from: 0.4, to: 0.6 };
+const NEAR = { to: 0.5 };
+const FAR = { from: 0.5 };
+
+// Every mark of the page, with the part of its control it stands in
+const MARKS = [...MARKED.map((control) => [control, CORE]), [SWITCH_ON, FAR]];
+
+// Each theme, with a shape filled with the brand's color that has words on it. Newsflash and
+// neobrutalism fill their primary button from a color of the theme's own, so a badge stands in.
+const FILLED = [['classy', '#primary'], ['newsflash', '#badge'], ['neobrutalism', '#badge']];
+
 /** One sheet compiled on its own, its warnings unheard. */
 const compiled = (...file) => sass.compile(path.join(...file), { quietDeps: true, logger: { warn: () => {}, debug: () => {} } }).css;
 
@@ -68,6 +85,67 @@ function assertSeen(paint, behind, what, enough = SEEN) {
   assert.ok(paint, `${what} is painted`);
   const ratio = contrast(paint, behind);
   assert.ok(ratio >= enough, `${what}, ${paint} on ${behind}, is ${ratio.toFixed(2)} to 1`);
+}
+
+/** Every shade `shadesOf` names in a mode's ramp of a `brand.color`, beside the grounds it lies on, that is not seen on one of them. */
+function unseenShades(shadesOf) {
+  const grounds = { light: groundsOf('light'), dark: groundsOf('dark') };
+  const unseen = [];
+
+  // Every three-digit hex: each hue, at each strength and lightness
+  for (let digits = 0; digits <= 0xfff; digits += 1) {
+    const color = `#${digits.toString(16).padStart(3, '0')}`;
+    const { dark, ...light } = composeBrandTokens(color);
+
+    for (const [mode, ramp] of Object.entries({ light, dark })) {
+      for (const [shade, under] of shadesOf(ramp, grounds[mode])) {
+        for (const ground of under) {
+          if (contrast(channelsOf(shade), ground) < SEEN) unseen.push(`${color} is ${shade} on ${ground} (${mode})`);
+        }
+      }
+    }
+  }
+
+  return unseen;
+}
+
+/** One color to the eye: what is painted can be a step off what a style computes to. */
+const sameColor = (one, other) => one.every((channel, index) => Math.abs(channel - other[index]) <= 2);
+
+/** The page of controls with its half-checked box half checked, which no markup can say. */
+async function controlsPage(options) {
+  const shown = await builtPage('/controls', options);
+  await shown.call(() => { document.querySelector('#half').indeterminate = true; });
+  return shown;
+}
+
+/** Put the page in the system's light high contrast palette, which puppeteer's own call for a media feature refuses. */
+async function useHighContrast({ call, page }) {
+  const session = await page.createCDPSession();
+  await session.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-color-scheme', value: 'light' }],
+  });
+  assert.ok(await call(() => matchMedia('(forced-colors: active)').matches), 'the palette is in force');
+}
+
+/** A control's own fill, and the color of the mark painted on it in one part, undefined where that shows none. */
+async function markOn(shown, control, part) {
+  const [{ ground: fill }] = await shown.colors(control);
+  const painted = await shown.face(control, part);
+  assert.ok(painted.some((paint) => sameColor(paint, fill)), `${control} shows its own fill, ${fill}, and not only ${painted[0]}`);
+
+  return { fill, mark: painted.find((paint) => !sameColor(paint, fill)) };
+}
+
+/** Every mark of the page has the color of the words on a shape filled with the brand's color, which is the answer. */
+async function assertMarksLikeWords(shown, filled) {
+  const [{ word }] = await shown.colors(filled);
+
+  for (const [control, part] of MARKS) {
+    const { mark } = await markOn(shown, control, part);
+    assert.ok(mark && sameColor(mark, word), `the mark of ${control} is ${mark}, and the words of ${filled} are ${word}`);
+  }
+  return word;
 }
 
 /** Wait until a slider says how much of it is filled. A pixel of its handle's place is far under a hundredth. */
@@ -149,22 +227,16 @@ describe('tokens', () => {
   });
 
   test('any brand.color, from black to white, is drawn so that it is seen on the sheet\'s page and card, and a moved one on its well', () => {
-    const grounds = { light: groundsOf('light'), dark: groundsOf('dark') };
-    const unseen = [];
+    // A color seen on the page and on a card is not moved, and may sink a little into the well
+    const unseen = unseenShades(({ accent, accentFill }, [page, card, well]) => [
+      [accent, accent === accentFill ? [page, card] : [page, card, well]],
+    ]);
 
-    // Every three-digit hex: each hue, at each strength and lightness
-    for (let digits = 0; digits <= 0xfff; digits += 1) {
-      const color = `#${digits.toString(16).padStart(3, '0')}`;
-      const { dark, ...light } = composeBrandTokens(color);
+    assert.strictEqual(unseen.length, 0, `${unseen.length} cannot be seen, such as ${unseen.slice(0, 5).join('; ')}`);
+  });
 
-      for (const [mode, { accent, accentFill }] of Object.entries({ light, dark })) {
-        // A color seen on the page and on a card is not moved, and may sink a little into the well
-        const [page, card, well] = grounds[mode];
-        for (const ground of accent === accentFill ? [page, card] : [page, card, well]) {
-          if (contrast(channelsOf(accent), ground) < SEEN) unseen.push(`${color} is ${accent} on ${ground} (${mode})`);
-        }
-      }
-    }
+  test('under the pointer and pressed, any brand.color is seen on the sheet\'s page, card and well', () => {
+    const unseen = unseenShades(({ accentHover, accentActive }, grounds) => [[accentHover, grounds], [accentActive, grounds]]);
 
     assert.strictEqual(unseen.length, 0, `${unseen.length} cannot be seen, such as ${unseen.slice(0, 5).join('; ')}`);
   });
@@ -282,8 +354,7 @@ describe('controls', () => {
     });
 
     test(`brand.color paints the slider, a half-checked box, an active list item and bg-primary (${mode})`, async () => {
-      const shown = await builtPage('/controls', { mode, color: '#c2410c' });
-      await shown.call(() => { document.querySelector('#half').indeterminate = true; });
+      const shown = await controlsPage({ mode, color: '#c2410c' });
 
       const controls = ['#half', '#listed', '#solid'];
       const [{ ground: accent }, ...painted] = await shown.colors('#accent', ...controls);
@@ -346,15 +417,17 @@ describe('controls', () => {
     });
 
     test(`a half-checked box and its mark are seen on the page (${mode}, ${color})`, async () => {
-      const shown = await builtPage('/controls', { mode, color });
-      await shown.call(() => { document.querySelector('#half').indeterminate = true; });
+      const shown = await controlsPage({ mode, color });
 
       const [{ ground: page }] = await shown.colors('#ground');
       const [fill, mark] = await shown.face('#half');
       assertSeen(fill, page, 'the half-checked box');
       assertSeen(mark, fill, 'its mark');
     });
+  }
 
+  // The last is seen at rest on a dark page, and a darker shade of it is not
+  for (const [mode, color] of [...HARD_TO_SEE, ['dark', '#1e40af']]) {
     test(`a link under the pointer changes color and is still seen (${mode}, ${color})`, async () => {
       const { colors, page } = await builtPage('/controls', { mode, color });
 
@@ -364,6 +437,74 @@ describe('controls', () => {
         const [{ word, ground }] = await colors(link);
         assert.notDeepStrictEqual(word, rest, `${link} answers the pointer`);
         assertSeen(word, ground, `${link} under the pointer`);
+      }
+    });
+  }
+
+  for (const [theme, filled] of FILLED) {
+    test(`a check mark, a radio button's dot and a dash are seen on a pale brand.color in dark mode (${theme})`, async () => {
+      const shown = await controlsPage({ theme, mode: 'dark', color: '#FFD600' });
+
+      for (const control of MARKED) {
+        const { fill, mark } = await markOn(shown, control, CORE);
+        assertSeen(mark, fill, `the mark of ${control}`);
+      }
+    });
+
+    test(`the knob of a switch that is on is seen on a pale brand.color in dark mode (${theme})`, async () => {
+      const shown = await builtPage('/controls', { theme, mode: 'dark', color: '#FFD600' });
+      const { fill, mark } = await markOn(shown, SWITCH_ON, FAR);
+
+      assertSeen(mark, fill, 'the knob');
+    });
+
+    for (const color of ['#FFD600', undefined]) {
+      test(`every mark has the color of the words on the brand's fill, in both modes (${theme}, ${color ?? 'no brand.color'})`, async () => {
+        for (const mode of MODES) await assertMarksLikeWords(await controlsPage({ theme, mode, color }), filled);
+      });
+    }
+
+    test(`every mark is white on a deep blue brand.color in dark mode, as the words are (${theme})`, async () => {
+      const word = await assertMarksLikeWords(await controlsPage({ theme, mode: 'dark', color: '#0000FF' }), filled);
+
+      assert.deepStrictEqual(word, [255, 255, 255]);
+    });
+
+    test(`an empty box, an empty radio button and a group with none picked show no mark (${theme})`, async () => {
+      for (const mode of MODES) {
+        const shown = await builtPage('/controls', { theme, mode });
+
+        for (const control of ['#box-empty', '#radio-empty', '#radio-none', '#radio-none-either']) {
+          const { mark } = await markOn(shown, control, CORE);
+          assert.strictEqual(mark, undefined, `${control} is empty (${mode})`);
+        }
+      }
+    });
+
+    test(`the knob of a switch is at the far end when on, alone on its track, and gray at the near end when off (${theme})`, async () => {
+      for (const mode of MODES) {
+        const shown = await builtPage('/controls', { theme, mode });
+        const [{ word }] = await shown.colors(filled);
+
+        const { fill: accent, mark: knob } = await markOn(shown, SWITCH_ON, FAR);
+        assert.ok(knob, `the knob of a switch that is on is at its far end (${mode})`);
+        assert.strictEqual((await markOn(shown, SWITCH_ON, NEAR)).mark, undefined, `and nothing else is on its track (${mode})`);
+
+        const { mark: gray } = await markOn(shown, '#switch-off', NEAR);
+        assert.ok(gray, `the knob of one that is off is at its near end (${mode})`);
+        assert.strictEqual((await markOn(shown, '#switch-off', FAR)).mark, undefined, `and there alone (${mode})`);
+        assert.ok(!sameColor(gray, word) && !sameColor(gray, accent), `it is gray, in no color of the brand's: ${gray} (${mode})`);
+      }
+    });
+
+    test(`every mark is seen in a light high contrast palette (${theme})`, async () => {
+      const shown = await controlsPage({ theme });
+      await useHighContrast(shown);
+
+      // The system colors the fill too, so both are read off the screen
+      for (const [control, part] of MARKS) {
+        const [fill, mark] = await shown.face(control, part);
+        assertSeen(mark, fill, `the mark of ${control}`);
       }
     });
   }

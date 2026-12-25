@@ -3,7 +3,7 @@
  * recording fakes for both APIs (Cloudflare zone lookup + Namecheap DNS).
  * Proves skip semantics, the converged zero-mutation no-op, drift updates,
  * the psl SLD/TLD split (multi-part TLDs), manual-registrar handling, the
- * IP-whitelist walkthrough, and the dry-run guarantee.
+ * IP-whitelist walkthrough, a write the registrar refuses, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -15,6 +15,7 @@ const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/domain/index.js');
 const { NamecheapAPI, API_ACCESS_URL, isWhitelistError } = require('../../../src/services/domain/lib/namecheap-api.js');
 const { brandRun } = require('../../lib/brand-run.js');
+const { ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -75,9 +76,9 @@ function whitelistRejection() {
 /**
  * Recording fake NamecheapAPI. Records every call; getDns can be made to
  * throw (domain not in the account), or to refuse the first `rejections`
- * reads with the IP-whitelist rejection.
+ * reads with the IP-whitelist rejection. `setDnsError` refuses the write.
  */
-function fakeNamecheap({ current = [], getDnsError = null, rejections = 0 } = {}) {
+function fakeNamecheap({ current = [], getDnsError = null, setDnsError = null, rejections = 0 } = {}) {
   const api = { calls: [] };
   let refused = 0;
 
@@ -95,6 +96,7 @@ function fakeNamecheap({ current = [], getDnsError = null, rejections = 0 } = {}
 
   api.setCustomNameservers = async (sld, tld, nameservers) => {
     api.calls.push({ method: 'setCustomNameservers', sld, tld, nameservers });
+    if (setDnsError) throw new Error(setDnsError);
   };
 
   api.mutations = () => api.calls.filter((c) => c.method === 'setCustomNameservers');
@@ -260,7 +262,7 @@ describe('domain', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.nameservers.alreadySet, true);
+    assert.strictEqual(result.changes, undefined);
     assert.strictEqual(namecheap.mutations().length, 0);
   });
 
@@ -294,12 +296,41 @@ describe('domain', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.nameservers.updated, true);
-    assert.deepStrictEqual(result.output.nameservers.previous, ['dns1.registrar-servers.com', 'dns2.registrar-servers.com']);
+    assert.deepStrictEqual(ended(result, 'nameservers'), ['made']);
 
     const set = namecheap.mutations();
     assert.strictEqual(set.length, 1);
     assert.deepStrictEqual(set[0], { method: 'setCustomNameservers', sld: 'fixture-brand', tld: 'test', nameservers: CF_NS_SORTED });
+  });
+
+  test('nameservers: a refused write fails the step with Namecheap\'s reason, and the run may go on', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
+    const namecheap = fakeNamecheap({ current: ['dns1.registrar-servers.com'], setDnsError: 'Namecheap API error: Edit permission for domain is not supported' });
+
+    const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
+
+    assertRefusedAlone(result, 'nameservers', /Edit permission for domain is not supported/);
+    assert.strictEqual(namecheap.mutations().length, 1);
+  });
+
+  test('nameservers: an answer of Namecheap that says nothing was updated fails the step', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const answer = (inner) => `<?xml version="1.0" encoding="utf-8"?><ApiResponse Status="OK"><Errors /><CommandResponse>${inner}</CommandResponse></ApiResponse>`;
+    t.mock.method(global, 'fetch', async (url) => {
+      if (String(url).includes('ipify')) return { json: async () => ({ ip: CLIENT_IP }) };
+      const xml = new URL(url).searchParams.get('Command') === 'namecheap.domains.dns.getList'
+        ? answer(`<DomainDNSGetListResult Domain="${DOMAIN}" IsUsingOurDNS="true"><Nameserver>dns1.registrar-servers.com</Nameserver></DomainDNSGetListResult>`)
+        : answer(`<DomainDNSSetCustomResult Domain="${DOMAIN}" Updated="false" />`);
+      return { text: async () => xml };
+    });
+    const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
+
+    const result = await runService(brandConfig(), {
+      cloudflare: fakeCloudflare(zone), namecheap: new NamecheapAPI({ username: 'fixture-user', apiKey: 'fixture-key' }),
+    });
+
+    assertRefusedAlone(result, 'nameservers', /\S/);
   });
 
   test('domain: multi-part TLDs split correctly via psl (omega-manager popped one label)', async () => {
@@ -456,7 +487,8 @@ describe('domain', () => {
     }
   });
 
-  test('domain: dry-run reports the planned update with zero mutations', async () => {
+  test('domain: dry-run reports the planned update with zero mutations', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ current: ['dns1.registrar-servers.com'] });
 
@@ -467,8 +499,10 @@ describe('domain', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.nameservers.planned, 'update');
-    assert.deepStrictEqual(result.output.nameservers.required, CF_NS_SORTED);
+    assert.deepStrictEqual(ended(result), ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    const printed = lines.join('\n');
+    assert.deepStrictEqual(CF_NS.filter((nameserver) => !printed.includes(nameserver)), [], printed);
     assert.strictEqual(namecheap.mutations().length, 0);
   });
 
@@ -481,10 +515,10 @@ describe('domain', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.nameservers.alreadySet, true);
   });
 
-  test('domain: manual provider with a pending zone warns with the values to set', async () => {
+  test('domain: manual provider with a pending zone warns with the values to set', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
 
     const result = await runService(brandConfig({ provider: 'squarespace' }), {
@@ -492,9 +526,9 @@ describe('domain', () => {
     });
 
     assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.output.nameservers.manual, true);
-    assert.strictEqual(result.output.nameservers.provider, 'squarespace');
-    assert.deepStrictEqual(result.output.nameservers.required, CF_NS_SORTED);
+    assert.strictEqual(result.failed, undefined);
+    const printed = lines.join('\n');
+    assert.deepStrictEqual(CF_NS.filter((nameserver) => !printed.includes(nameserver)), [], printed);
   });
 
   // ─── Zone edge cases ─────────────────────────────────────────────────────────

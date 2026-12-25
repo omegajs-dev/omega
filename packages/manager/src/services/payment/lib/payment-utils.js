@@ -1,14 +1,18 @@
 /**
- * Shared helpers for the payment operations — the paid-product filter, the
- * provider-facing product identity (display name + image), the backend
- * webhook URL, and the event-set diff. omega-manager duplicated these across
- * the stripe/paypal/chargebee handlers (and hardcoded the company CDN for
- * product images — the image is brand.images.brandmark config now).
+ * What the steps of the three providers share: the paid products and how one is named and
+ * pictured, the address of the webhook, and the two loops every provider goes through.
+ *
+ * ensureProducts() takes each product from finding it to its prices, and ensureWebhook()
+ * leaves one working webhook on the brand's API. Each provider has its own model of a price,
+ * so the logic of a price stays in that provider's step.
  */
 const chalk = require('chalk').default;
 const { apiAddress } = require('@omega.js/config');
 const { absoluteBrandImage } = require('../../../lib/brand.js');
+const { change, firstLine } = require('../../../lib/change.js');
+const { writeBrandConfig, requireWritable } = require('../../../lib/config-write.js');
 const { requireGeneratedKey } = require('../../../lib/env-secret.js');
+const { redactWebhookUrl, hidingKey } = require('../../../lib/webhook-key.js');
 
 /**
  * Products the providers manage: priced and not archived. Free tiers have
@@ -34,7 +38,7 @@ function productDisplayName(brandConfig, product) {
 }
 
 /**
- * The product image URL — brand.images.brandmark when configured, else null
+ * The product image URL: brand.images.brandmark when configured, else null
  * (providers keep whatever image they have; the diff skips images entirely).
  *
  * @param {Object} brandConfig - Merged brand config
@@ -42,6 +46,92 @@ function productDisplayName(brandConfig, product) {
  */
 function productImage(brandConfig) {
   return absoluteBrandImage(brandConfig, 'brandmark');
+}
+
+/**
+ * What a refused price or plan means, for the `help` of its change. It prints whichever call was
+ * refused, and an old price that could not be taken off is still sold, so it says "may".
+ *
+ * @param {string} what - What it is the price of, e.g. `"Acme - Plus" (monthly)`
+ * @returns {string}
+ */
+function notOnSale(what) {
+  return `${what} may not be on sale until a run makes the new one`;
+}
+
+// Where a product keeps the id a provider gave it
+const idPath = (product, provider) => `payment.products[id=${product.id}].${provider}.productId`;
+
+/**
+ * Refuse a product whose id could not be saved once it is made. A writeback never adds a row to
+ * a list, and a product its company names has none in the brand's own file.
+ *
+ * @param {Object} context - Handler context
+ * @param {string} provider - The key of payment.products[] that holds the id
+ * @throws {Error} With the writer's reason and the rows to add, before anything is made
+ */
+function requireSavableIds(context, provider) {
+  const unsavable = [];
+
+  for (const product of paidProducts(context.brandConfig).filter((each) => !each[provider]?.productId)) {
+    try {
+      requireWritable(context, idPath(product, provider), 'id');
+    } catch (error) {
+      unsavable.push({ product, reason: firstLine(error) });
+    }
+  }
+  if (unsavable.length === 0) return;
+
+  throw new Error([
+    `nothing is made: the ${provider} id of ${unsavable.map(({ product }) => product.id).join(', ')} could not be saved in config/omega.json5 (${unsavable[0].reason})`,
+    'Add each of these rows to payment.products of that file. A list there replaces the one of the company, so it names every product the brand sells:',
+    ...unsavable.map(({ product }) => JSON.stringify(product)),
+  ].join('\n        '));
+}
+
+/**
+ * Make the provider hold each paid product as config has it: the product first, then its
+ * prices, so a product that was not made gets none. Its id is saved at once, before anything
+ * later can be refused or break. A dry run lists the prices of a product still to be made.
+ *
+ * @param {Object} context - Handler context
+ * @param {string} [spec.provider] - The key of payment.products[] that holds the id; none for a provider that takes omega's own ids
+ * @param {Function} spec.find - (product) => `{ id, updates }`, `updates` the fields to correct or null; null when there is none
+ * @param {Function} spec.make - (product) => the call that makes it, answering with its `id`
+ * @param {Function} spec.correct - (id, updates) => the call that corrects it
+ * @param {Function} spec.prices - (product, id) => its prices; the id is null on a dry run that would make it
+ */
+async function ensureProducts(context, { provider, find, make, correct, prices }) {
+  const { brandConfig, options } = context;
+  if (provider) requireSavableIds(context, provider);
+
+  for (const product of paidProducts(brandConfig)) {
+    console.log(`      ${chalk.bold(product.name)} (${product.id}):`);
+    const label = `the product "${productDisplayName(brandConfig, product)}"`;
+
+    const found = await find(product);
+    let id = found?.id ?? null;
+
+    if (found) {
+      console.log(`        ${chalk.green('✓')} Product exists: ${chalk.dim(id)}`);
+      if (found.updates) {
+        await change(context, {
+          what: `correct ${Object.keys(found.updates).join(', ')} of ${label}`,
+          write: () => correct(id, found.updates),
+        });
+      }
+    } else {
+      const made = await change(context, { what: `create ${label}`, write: () => make(product) });
+      if (!made && !options?.dryRun) continue;
+      id = made?.answer.id ?? null;
+    }
+
+    if (provider && id && id !== product[provider]?.productId) {
+      writeBrandConfig(context, { [idPath(product, provider)]: id });
+    }
+
+    await prices(product, id);
+  }
 }
 
 /**
@@ -91,61 +181,80 @@ function resolveWebhookUrl(context, provider, brandId) {
 }
 
 /**
- * Webhook URL with the key query param redacted — the ONLY form safe to print
- * (campaigns/newsletter build the same URL and never print it at all).
+ * Every webhook on the brand's API but the one to keep: a second one at the same address, or
+ * one with an old key or an old form of it. A webhook on another host belongs to whatever
+ * else the account runs and is never touched.
  *
- * @param {string} url - A buildWebhookUrl() result
- * @returns {string} URL with key=***
+ * @param {Array} webhooks - The provider's webhooks, each carrying `id` and `url`
+ * @param {string} wantedUrl - A buildWebhookUrl() result
+ * @param {string|undefined} keptId - The id of the one to keep, undefined when it is still to be made
+ * @returns {Array} The others, in list order
  */
-function redactWebhookUrl(url) {
-  return url.replace(/([?&]key=)[^&]*/, '$1***');
-}
+function otherWebhooks(webhooks, wantedUrl, keptId) {
+  const wanted = new URL(wantedUrl);
 
-/**
- * The endpoints on the brand's OWN webhook host that are NOT the desired URL —
- * legacy twins (omega-manager's `?processor=` form, an old key) that keep
- * receiving every event and answering 400. Exactly one endpoint per host
- * survives a manage run; endpoints on other hosts belong to whatever else the
- * account runs and are never touched.
- *
- * @param {Array} endpoints - Provider webhook objects carrying a `url`
- * @param {string} desiredUrl - A buildWebhookUrl() result
- * @returns {Array} The stale endpoints, in list order
- */
-function staleWebhookEndpoints(endpoints, desiredUrl) {
-  const desired = new URL(desiredUrl);
+  return webhooks.filter((webhook) => {
+    const url = webhook.id !== keptId && webhook.url ? URL.parse(webhook.url) : null;
 
-  return endpoints.filter((endpoint) => {
-    if (!endpoint.url || endpoint.url === desiredUrl) {
-      return false;
-    }
-
-    const url = URL.parse(endpoint.url);
-
-    return !!url && url.host === desired.host && url.pathname === desired.pathname;
+    return !!url && url.host === wanted.host && url.pathname === wanted.pathname;
   });
 }
 
 /**
- * Delete every stale endpoint on the brand's API host, one line each; a dry
- * run names each and deletes nothing.
+ * Leave one webhook on the brand's API: the wanted one is made, or turned on and corrected, and
+ * the others go once it works. While it does not they stay: a brand is never left with none.
  *
- * @param {Object} params
- * @param {Array} params.webhooks - The provider's endpoints, each carrying `id` and `url`
- * @param {string} params.desiredUrl - A buildWebhookUrl() result
- * @param {(id: string) => Promise<*>} params.remove - The provider's own delete call
- * @param {boolean} [params.dryRun]
+ * @param {Object} context - Handler context
+ * @param {string} spec.url - A buildWebhookUrl() result
+ * @param {Array} spec.webhooks - The provider's webhooks, each carrying `id` and `url`
+ * @param {Object} [spec.current] - The one to keep: `{ id, off, drift }`, `drift` a diffEventSets() result
+ * @param {Function} spec.create - () => the call, and `spec.remove`, `spec.enable`: (id) => the call
+ * @param {Function} [spec.setEvents] - (id) => the call; none for a provider that does not show the events
+ * @returns {Promise<string|null>} The id of the webhook in place, null when there is none
  */
-async function deleteStaleWebhooks({ webhooks, desiredUrl, remove, dryRun }) {
-  for (const stale of staleWebhookEndpoints(webhooks, desiredUrl)) {
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('-')} Would delete stale webhook ${chalk.dim(redactWebhookUrl(stale.url))} ${chalk.yellow('[DRY RUN]')}`);
+async function ensureWebhook(context, { url, webhooks, current, create, remove, enable, setEvents }) {
+  const { options } = context;
+  const address = redactWebhookUrl(url);
+  let id = current?.id ?? null;
+  let works = Boolean(current);
+
+  if (!current) {
+    const made = await change(context, { what: `create the webhook ${address}`, write: () => hidingKey(url, create) });
+    id = made?.answer.id ?? null;
+    works = Boolean(made);
+  } else if (current.off) {
+    works = Boolean(await change(context, {
+      what: `turn the webhook ${id} on again at ${address}`,
+      write: () => hidingKey(url, () => enable(id)),
+    }));
+  } else if (!current.drift) {
+    console.log(`      ${chalk.green('✓')} Webhook up to date ${chalk.dim(`(${id}) ${address}`)}`);
+  }
+
+  if (current?.drift && setEvents) {
+    const { missing, extra } = current.drift;
+    if (missing.length > 0) console.log(`      Adding events: ${chalk.cyan(missing.join(', '))}`);
+    if (extra.length > 0) console.log(`      Removing events: ${chalk.dim(extra.join(', '))}`);
+
+    const corrected = await change(context, {
+      what: `correct the events of the webhook ${id}`,
+      write: () => hidingKey(url, () => setEvents(id)),
+    });
+    works = works && Boolean(corrected);
+  }
+
+  for (const old of otherWebhooks(webhooks, url, current?.id)) {
+    if (!works && !options?.dryRun) {
+      console.log(`      ${chalk.dim(`⊘ The old webhook ${old.id} stays until the new one works`)}`);
       continue;
     }
-
-    await remove(stale.id);
-    console.log(`      ${chalk.yellow('⚠')} Deleted stale webhook ${chalk.dim(`(${stale.id})`)} ${redactWebhookUrl(stale.url)}`);
+    await change(context, {
+      what: `delete the old webhook ${old.id} at ${redactWebhookUrl(old.url)}`,
+      write: () => hidingKey(old.url, () => remove(old.id)),
+    });
   }
+
+  return id;
 }
 
 /**
@@ -171,8 +280,9 @@ module.exports = {
   paidProducts,
   productDisplayName,
   productImage,
+  ensureProducts,
+  notOnSale,
   resolveWebhookUrl,
-  redactWebhookUrl,
-  deleteStaleWebhooks,
+  ensureWebhook,
   diffEventSets,
 };

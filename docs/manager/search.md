@@ -10,9 +10,11 @@ association points at).
 
 - **`property`**: an existing property is converged proof, nothing else to check. A missing
   one is created in ONE pass: fetch the DNS_TXT verification token (idempotent: Google returns
-  the same token until it is used), add the TXT record via Cloudflare, then verify. Interactive
-  runs poll until DNS propagates; non-interactive and dry runs attempt verification once,
-  report warned, and the rerun converges.
+  the same token until it is used), add the TXT record via Cloudflare, verify, then add the
+  property, each only when the one before was made. An interactive run polls until DNS
+  propagates; any other attempts verification once, warns, and the rerun converges.
+  - Only Google's bad request counts as a record still spreading. Any other refusal of the check fails the step.
+  - A dry run writes nothing. It reads the verification token and the DNS zone, so it can name each change.
   - It deletes no record: another `google-site-verification` record at the same name proves the domain to another Google account, so it stays.
 - **`ga-link`** — the Search Console ↔ GA4 association. There is NO API on either side, so it
   is instructions plus an interactive confirm, warned until confirmed; the confirmation lands
@@ -20,7 +22,7 @@ association points at).
   ([#434](https://github.com/omegajs-dev/omega/issues/434)) so the next run believes it.
 - **`sitemaps`** — submits only what is MISSING. Legacy omega-manager resubmitted every
   sitemap on every run, which made a converged brand mutate forever; Google re-crawls
-  submitted sitemaps on its own.
+  submitted sitemaps on its own. One Google refuses fails the step and holds back no other.
 
 ## Config
 

@@ -1,6 +1,7 @@
-// Audit: fail-fast schema + filesystem checks for the consumer's
-// config/omega.json5, before electron-builder sees it (its error messages are
-// useless).
+// Audit: fail-fast checks before electron-builder runs (its error messages are
+// useless), on what the config check cannot know: the files a build needs, an
+// address for the releases repo, and the warnings. `build.getConfig()` has
+// already refused a config the schema check finds fault with.
 //
 // Every problem is collected into ONE thrown Error with a numbered list, so the
 // consumer fixes them all in one pass instead of fix-rebuild-fix.
@@ -9,7 +10,7 @@ const path    = require('path');
 const jetpack = require('fs-jetpack');
 const build = require('../../build.js');
 const { shownPath } = require('@omega.js/devkit/typed-path');
-const { validateConfig, releasesRepo, releasesOn, repoMissing, hasOmegaConfig, loadConfig } = require('@omega.js/config');
+const { formatErrors, releasesRepo, releasesOn, repoMissing, hasOmegaConfig, loadConfig } = require('@omega.js/config');
 
 const logger = build.logger('audit');
 
@@ -25,15 +26,9 @@ module.exports = function audit(done) {
     if (!jetpack.exists(abs)) errors.push(`${label} not found at ${shownPath(rel)}`);
   }
 
-  // 1. Schema-driven config validation. Single source of truth in @omega.js/config
-  // (shared schema + the desktop target refinements).
-  // build.getConfig() attaches `environment`, a build fact: the config is decorated
-  const { errors: schemaErrors } = validateConfig(config, { target: 'desktop', decorated: true });
-  errors.push(...schemaErrors);
-
-  // ...and the load's WARNINGS (an undeclared key is an ERROR, above). They
-  // come off the LOAD, the resolution `build.getConfig()` runs, which judges
-  // what the brand AUTHORED before the build attaches its own facts.
+  // 1. The load's WARNINGS, which `build.getConfig()` hands nobody. They come off
+  // the same LOAD, which judges what the brand AUTHORED before the build
+  // attaches its own facts.
   const { warnings: configWarnings } = hasOmegaConfig(cwd)
     ? loadConfig(cwd, 'desktop', { environment: build.getEnvironment() })
     : { warnings: [] };
@@ -71,8 +66,7 @@ module.exports = function audit(done) {
   }
 
   if (errors.length > 0) {
-    const numbered = errors.map((e, i) => `  ${i + 1}. ${e}`).join('\n');
-    return done(new Error(`audit failed — fix the following before continuing:\n${numbered}`));
+    return done(new Error(`audit failed — fix the following before continuing:\n${formatErrors(errors)}`));
   }
 
   logger.log(`audit ok (${warnings.length} warning${warnings.length === 1 ? '' : 's'})`);

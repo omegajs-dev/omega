@@ -5,7 +5,8 @@
 Validation runs in two places:
 
 1. **`omega.initialize()` (boot, main)**: hard-fails the app at boot if any required field is missing or any present field is invalid. So a misconfigured app never reaches the "white window of confusion" phase: it tells you exactly which field is broken.
-2. **`gulp audit` (build)**: same schema, plus build-pipeline-specific extras (file-existence for icons, an addressable releases repo in publish mode, etc.).
+2. **`build.getConfig()` (every command that reads the config)**: a bad one stops the command there, before anything is bundled, signed or sent, with [the text every target prints](../shared/config.md#validation).
+   - That is `dev`, `build`, `package`, `publish`, `deploy`, `release`, `finalize-release`, `sign-windows`, `validate-certs`, and the `omega cdp` commands that look up the app's name.
 
 ## Schema entry shape
 
@@ -71,7 +72,7 @@ A non-empty credential value enables a feature — there is no separate `enabled
 When you add a new config knob anywhere in @omega.js/desktop:
 
 1. Add an entry to `TARGET_SCHEMAS.desktop` in `@omega.js/config` (`packages/config/src/schema.js` in the Omega monorepo) — or to `SHARED_SCHEMA` if the field is genuinely cross-framework.
-2. If it has a default, set it in [`src/defaults/config/omega.json5`](../../packages/desktop/src/defaults/config/omega.json5) (under `targets.desktop` for desktop-scoped fields).
+2. If it has a default, write it on that entry, as `default:`. omega writes no default into a brand's file ([config.md § Defaults](../shared/config.md#defaults)).
 3. That's it. No separate validation logic to add elsewhere — the schema entry is the validation.
 
 ## What's NOT in the schema

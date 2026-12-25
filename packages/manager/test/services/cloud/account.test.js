@@ -1,14 +1,16 @@
 /**
  * Account service tests: the users operation against real Auth and Firestore
  * emulators, each case in a project of its own, the password channels, the
- * owner's hook files and the custom-token signing real. The brand's deployed
- * backend is a server on this machine that takes the two calls the service makes
- * as a user. The emulator cases fail without the firebase CLI or a JVM.
+ * owner's hook files and the custom-token signing real, and what a refused change
+ * holds back. The brand's deployed backend is a server on this machine that takes
+ * the two calls the service makes as a user. The emulator cases fail without the
+ * firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, captureConsole, needs } = require('@omega.js/devkit/test');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const { generateKeyPairSync, createVerify } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
@@ -19,7 +21,8 @@ const { passwordEnvVar } = require('../../../src/services/account/lib/resolve-pa
 const { createAuthAdmin, CUSTOM_TOKEN_AUD } = require('../../../src/lib/auth-admin.js');
 const { writeEnvValue } = require('../../../src/lib/env-secret.js');
 const service = require('../../../src/services/account/index.js');
-const { startProjects } = require('../../lib/emulator-projects.js');
+const { ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { startProjects, DENIED, UNAVAILABLE } = require('../../lib/emulator-projects.js');
 const { liveSite } = require('../../lib/live-site.js');
 
 const SEED = 'fixture-seed';
@@ -34,6 +37,23 @@ const ADMIN_DOC = { roles: { admin: true }, subscription: { product: { id: 'pro'
 
 const SIGNUP = `https://api.${DOMAIN}/omega/user/signup`;
 const CONTACT = `https://api.${DOMAIN}/omega/marketing/contact`;
+
+// What the user document of a new account holds, on a brand whose highest plan is Pro
+const NEW_ADMIN = { roles: { admin: true }, subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active' } };
+
+// Google's answer to an account whose password its project's policy does not take
+const WEAK_PASSWORD = { code: 400, message: 'PASSWORD_DOES_NOT_MEET_REQUIREMENTS : Missing password requirements: [Password must contain a numeric character]' };
+
+// To a wrong password in a project that hides which addresses it knows: omega turns that on, the emulator's projects have it off
+const WRONG_LOGIN = { code: 400, message: 'INVALID_LOGIN_CREDENTIALS' };
+
+// To a web key that works on the brand's website alone
+const WEBSITE_KEY = { code: 403, message: 'Requests from referer <empty> are blocked.', status: 'PERMISSION_DENIED' };
+
+// To any write in a project whose Firestore was never made
+const NO_DATABASE = { code: 404, message: 'The database (default) does not exist for project fixture-project.', status: 'NOT_FOUND' };
+
+const CHECK = 'accounts:signInWithPassword';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -155,7 +175,7 @@ describe('account', () => {
   test('env-secret: writeEnvValue appends to a fresh .env and replaces in place on rerun', () => {
     const root = stageBrand();
 
-    // Writes converge onto the marker sections (env-order.test.js owns the
+    // Writes converge onto the marker sections (env/order.test.js owns the
     // layout contract): this test pins the value semantics only
     writeEnvValue({ brandRoot: root }, 'FIXTURE_SECRET', 'first');
     assert.match(jetpack.read(join(root, '.env')), /^FIXTURE_SECRET="first"$/m);
@@ -236,14 +256,14 @@ describe('account', () => {
     /**
      * The case's project and the brand's backend. The project holds the one admin, converged but
      * for the `password` and `doc` given (a null `password`: no account, a null `doc`: no document),
-     * and the backend answers its signup call `signup`.
+     * and the backend answers its signup call `signup` and its marketing call `contact`.
      */
-    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, signup = 200 } = {}) {
+    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, signup = 200, contact = 200 } = {}) {
       const project = google.project();
       if (password) await project.addUser({ uid: UID, email: EMAIL, password, google: true });
       if (doc) await project.seed(USER_PATH, doc);
 
-      const backend = await liveSite(t, { [SIGNUP]: signup, [CONTACT]: 200 });
+      const backend = await liveSite(t, { [SIGNUP]: signup, [CONTACT]: contact });
       google.site = backend;
       t.after(() => { google.site = null; });
       return { project, backend };
@@ -274,8 +294,7 @@ describe('account', () => {
       const result = await runService(brandConfig(), { root, project, seed: null, vars: { [passwordEnvVar(EMAIL)]: 'EnvPinned1!' } });
 
       assert.strictEqual(result.status, 'success');
-      assert.strictEqual(result.output.users.ok, 1, 'the account already had the pinned password');
-      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(project.writes(), [], 'the account already had the pinned password');
       // Fully env-covered → the lazy seed channel never materializes
       assert.strictEqual(jetpack.exists(join(root, '.env')), false);
     });
@@ -361,9 +380,7 @@ describe('account', () => {
       assert.deepStrictEqual(backend.calls, [CONTACT]);
       assert.strictEqual(backend.requests[0].method, 'PUT');
       assert.deepStrictEqual(calledAs(backend.requests[0]), [UID, UID]);
-      assert.deepStrictEqual(result.output.users, {
-        ok: 1, created: 0, updated: 0, adminUpdated: 0, planned: 0, marketingSynced: 1,
-      });
+      assert.deepStrictEqual(ended(result), ['made']);
     });
 
     test('account: the admin audit judges the documents that hold roles.admin, and no other', async (t) => {
@@ -386,7 +403,6 @@ describe('account', () => {
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(await project.signIn(EMAIL, PASSWORD), UID);
       assert.strictEqual(await project.signIn(EMAIL, DRIFTED), null, 'and the old one is refused');
-      assert.strictEqual(result.output.users.updated, 1);
     });
 
     test('account: a missing account is created, gets admin + plan, and completes signup', async (t) => {
@@ -397,17 +413,12 @@ describe('account', () => {
       assert.strictEqual(result.status, 'success');
       const uid = await project.signIn(EMAIL, PASSWORD);
       assert.ok(uid, 'the new account has the derived password');
-      assert.deepStrictEqual(await project.read(`users/${uid}`), {
-        roles: { admin: true },
-        subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active' },
-      });
+      assert.deepStrictEqual(await project.read(`users/${uid}`), NEW_ADMIN);
       // Fresh creates rely on signup for marketing inference: no direct sync
       assert.deepStrictEqual(backend.calls, [SIGNUP]);
       assert.strictEqual(backend.requests[0].method, 'POST');
       assert.deepStrictEqual(calledAs(backend.requests[0]), [uid, uid]);
-      assert.deepStrictEqual(result.output.users, {
-        ok: 0, created: 1, updated: 0, adminUpdated: 1, planned: 0, marketingSynced: 0,
-      });
+      assert.deepStrictEqual([...new Set(ended(result))], ['made']);
     });
 
     test('account: creation without a Firebase API key warns and skips the signup call', async (t) => {
@@ -418,29 +429,141 @@ describe('account', () => {
 
       assert.strictEqual(result.status, 'warned');
       assert.deepStrictEqual(backend.calls, []);
-      assert.strictEqual(result.output.users.created, 1);
       assert.ok(await project.signIn(EMAIL, PASSWORD), 'the account is there');
     });
 
-    test('account: a failed signup call downgrades to warned and the run continues', async (t) => {
-      const { project, backend } = await stage(t, { password: null, doc: null, signup: 503 });
+    // ─── What is refused ─────────────────────────────────────────────────────────
+    test('account: one refused account of three gets no role, no plan and no signup call; the other two are done, the look for admins runs last, and no password is told', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null });
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const emails = ['first', 'refused', 'third'].map((name) => `${name}@${DOMAIN}`);
+      const passwords = emails.map((email) => derivePassword(SEED, email, DOMAIN));
+      project.refuse = ({ call, body }) => call === 'accounts' && body.email === emails[1] && WEAK_PASSWORD;
+
+      const result = await runService(brandConfig({ admins: emails.map((email) => ({ email, account: true, marketing: true })) }), { project });
+
+      const [first, refused, third] = await Promise.all(emails.map((email, index) => project.signIn(email, passwords[index])));
+      assert.strictEqual(refused, null);
+      assert.ok(first && third, 'the other two accounts are there');
+      assert.deepStrictEqual([...new Set(project.writes().filter((path) => path.startsWith('users/')))], [`users/${first}`, `users/${third}`]);
+      assert.deepStrictEqual([await project.read(`users/${first}`), await project.read(`users/${third}`)], [NEW_ADMIN, NEW_ADMIN]);
+      assert.deepStrictEqual(backend.requests.map(calledAs), [[first, first], [third, third]]);
+      assert.deepStrictEqual(backend.calls, [SIGNUP, SIGNUP]);
+
+      const calls = project.calls.map(({ call }) => call);
+      assert.ok(calls.indexOf('runQuery') > calls.lastIndexOf('PATCH'), calls.join(' '));
+
+      assertRefusedAlone(result, 'users', /PASSWORD_DOES_NOT_MEET_REQUIREMENTS/);
+      const failures = wordsOf(result, 'failed');
+      assert.strictEqual(failures.length, 1);
+      assert.ok(failures[0].includes(emails[1]), failures[0]);
+
+      const told = [...lines, JSON.stringify(result)].join('\n');
+      assert.deepStrictEqual(passwords.filter((password) => told.includes(password)), []);
+    });
+
+    for (const [what, refusal, reason] of [
+      ['refused', DENIED, /Missing or insufficient permissions/],
+      ['answered with 404, as for a project with no database,', NO_DATABASE, /does not exist/],
+    ]) {
+      test(`account: the role of a new account ${what} fails the step and leaves its signup uncalled`, async (t) => {
+        const { project, backend } = await stage(t, { password: null, doc: null });
+        project.refuse = ({ write, path }) => write && path.startsWith('users/') && refusal;
+
+        const result = await runService(brandConfig(), { project });
+
+        assert.ok(await project.signIn(EMAIL, PASSWORD), 'the account is there');
+        assert.deepStrictEqual(backend.calls, []);
+        assertRefusedAlone(result, 'users', reason);
+      });
+    }
+
+    test('account: the document of an account just made is not read, so no failed read loses its role or its signup', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null });
+      project.refuse = ({ call, path }) => call === 'GET' && path.startsWith('users/') && UNAVAILABLE;
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(`users/${await project.signIn(EMAIL, PASSWORD)}`), NEW_ADMIN);
+      assert.deepStrictEqual(backend.calls, [SIGNUP]);
+    });
+
+    // ─── The check of a password ─────────────────────────────────────────────────
+    test('account: a password check that gets no answer stops the step, and the password is not written', async (t) => {
+      const { project } = await stage(t, { password: DRIFTED });
+      project.refuse = ({ call }) => { if (call === CHECK) throw new TypeError('fetch failed'); };
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'error');
+      assert.ok(!result.goOn, 'a read that failed, so the run stops there');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.strictEqual(await project.signIn(EMAIL, DRIFTED), UID);
+    });
+
+    test('account: a password check Google refuses for another reason is a warning with its words, the password is not written, and the step goes on', async (t) => {
+      const { project, backend } = await stage(t, { password: DRIFTED, doc: {} });
+      project.refuse = ({ call }) => call === CHECK && WEBSITE_KEY;
 
       const result = await runService(brandConfig(), { project });
 
       assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(backend.calls, [SIGNUP]);
-      assert.strictEqual(result.output.users.created, 1);
-      assert.ok(project.reads().includes('runQuery'), 'the audit still ran');
+      assert.match(result.warned[0].reason, /Requests from referer <empty> are blocked/);
+      assert.deepStrictEqual(project.writes(), [USER_PATH], 'the role, and no password');
+      assert.strictEqual(await project.signIn(EMAIL, DRIFTED), UID);
+      assert.deepStrictEqual(backend.calls, [CONTACT]);
+      assert.ok(project.reads().includes('runQuery'), 'the look for admins ran');
     });
 
+    test('account: with no Firebase key a line says the password was not checked, and it is not written', async (t) => {
+      const { project } = await stage(t, { password: DRIFTED });
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+      const result = await runService(brandConfig({ cloud: { shared: false } }), { project });
+
+      assert.notStrictEqual(result.status, 'error');
+      const told = lines.map(stripVTControlCharacters).filter((line) => /password/i.test(line) && /not checked/i.test(line));
+      assert.strictEqual(told.length, 1, lines.join('\n'));
+      assert.deepStrictEqual(project.writes(), []);
+      assert.strictEqual(await project.signIn(EMAIL, DRIFTED), UID);
+    });
+
+    test('account: a password Google calls wrong without saying whether the address exists is written', async (t) => {
+      const { project } = await stage(t, { password: DRIFTED });
+      project.refuse = ({ call }) => call === CHECK && WRONG_LOGIN;
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(await project.signIn(EMAIL, PASSWORD), UID);
+    });
+
+    // Signup is called for an account just made, marketing on every run: only the first is lost
+    for (const [what, staged, url, lost] of [
+      ['signup', { password: null, doc: null, signup: 503 }, SIGNUP, true],
+      ['marketing', { contact: 503 }, CONTACT, false],
+    ]) {
+      test(`account: a refused ${what} call fails the step, and ${lost ? 'says that no later run repeats it' : 'is not said to be lost'}`, async (t) => {
+        const { project, backend } = await stage(t, staged);
+        const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+        const result = await runService(brandConfig(), { project });
+
+        assert.deepStrictEqual(backend.calls, [url]);
+        assertRefusedAlone(result, 'users', /503/);
+        assert.strictEqual(/no later run/i.test(stripVTControlCharacters(lines.join('\n'))), lost);
+      });
+    }
+
     test('account: {domain} templates resolve in admin emails, tolerant of spaces', async (t) => {
-      const { project } = await stage(t);
+      const { project, backend } = await stage(t);
       const config = brandConfig({
         admins: [{ email: 'support@{ domain }', account: true, marketing: true }],
       });
-      const result = await runService(config, { project });
+      await runService(config, { project });
 
-      assert.strictEqual(result.output.users.ok, 1, 'the account at the resolved address was the one checked');
+      assert.deepStrictEqual(backend.requests.map(calledAs), [[UID, UID]], 'the account at the resolved address was the one found');
       assert.deepStrictEqual(project.writes(), []);
     });
 
@@ -456,7 +579,6 @@ describe('account', () => {
         roles: { admin: true, betaTester: true },
         subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active', trial: { days: 14 } },
       });
-      assert.strictEqual(result.output.users.adminUpdated, 1);
     });
 
     test('account: no payment products manages only the role: no write when converged', async (t) => {
@@ -488,7 +610,6 @@ describe('account', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(backend.calls, []);
       assert.deepStrictEqual(project.writes(), []);
-      assert.deepStrictEqual(result.output.users.marketingSynced, 0);
     });
 
     // ─── Admin audit ─────────────────────────────────────────────────────────────
@@ -503,6 +624,18 @@ describe('account', () => {
       assert.match(result.error, /Unauthorized admin accounts found: evil@example\.com \(uid-evil\)$/);
     });
 
+    test('account: an unauthorized admin beside a refused change still fails the service and stops the run', async (t) => {
+      const { project } = await stage(t, { contact: 503 });
+      await project.addUser({ uid: 'uid-evil', email: 'evil@example.com', password: DRIFTED });
+      await project.seed('users/uid-evil', { roles: { admin: true } });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /Unauthorized admin accounts found: evil@example\.com \(uid-evil\)/);
+      assert.ok(!result.goOn, 'a refused change alone would let the run go on');
+    });
+
     test('account: an admin doc with no auth record is unauthorized', async (t) => {
       const { project } = await stage(t);
       await project.seed('users/uid-ghost', { roles: { admin: true } });
@@ -514,8 +647,9 @@ describe('account', () => {
     });
 
     // ─── Dry run ─────────────────────────────────────────────────────────────────
-    test('account: dry run plans a missing account without touching anything', async (t) => {
+    test('account: dry run plans a missing account without touching anything, each change one "would" line and one planned entry', async (t) => {
       const { project, backend } = await stage(t, { password: null, doc: null });
+      const lines = captureConsole(t);
 
       const result = await runService(brandConfig(), { project, options: { dryRun: true } });
 
@@ -523,12 +657,14 @@ describe('account', () => {
       assert.deepStrictEqual(project.writes(), []);
       assert.strictEqual(await project.signIn(EMAIL, PASSWORD), null);
       assert.deepStrictEqual(backend.calls, []);
-      assert.strictEqual(result.output.users.planned, 1);
+      assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+      assert.deepStrictEqual(unsaid(result, lines), []);
       assert.ok(project.reads().includes('runQuery'), 'the audit is read-only and still runs');
     });
 
     test('account: dry run plans password + admin + marketing on a drifted account, zero mutations', async (t) => {
       const { project, backend } = await stage(t, { password: DRIFTED, doc: {} });
+      const lines = captureConsole(t);
 
       const result = await runService(brandConfig(), { project, options: { dryRun: true } });
 
@@ -536,7 +672,8 @@ describe('account', () => {
       assert.deepStrictEqual(project.writes(), []);
       assert.strictEqual(await project.signIn(EMAIL, DRIFTED), UID, 'the account keeps its password');
       assert.deepStrictEqual(backend.calls, []);
-      assert.strictEqual(result.output.users.planned, 3);
+      assert.deepStrictEqual(ended(result), ['planned', 'planned', 'planned']);
+      assert.deepStrictEqual(unsaid(result, lines), []);
     });
 
     test('account: dry run without a seed plans passwords and never writes .env', async (t) => {
@@ -548,8 +685,7 @@ describe('account', () => {
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(jetpack.exists(join(root, '.env')), false);
       assert.deepStrictEqual(project.writes(), []);
-      // No seed, so nothing to verify against: password pending + marketing sync
-      assert.deepStrictEqual(result.output.users, { ok: 0, created: 0, updated: 0, adminUpdated: 0, planned: 2, marketingSynced: 0 });
+      assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
     });
   });
 });

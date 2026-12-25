@@ -1,24 +1,30 @@
 /**
  * Ensure the domain property (`sc-domain:{domain}`) exists in Search Console.
  *
- * An existing property is converged proof — nothing else to check. A missing
- * one is created in one pass: fetch the DNS_TXT verification token (idempotent:
+ * An existing property is converged proof: nothing else to check. A missing
+ * one is made in one pass: fetch the DNS_TXT verification token (idempotent:
  * Google returns the same token until it's used), add the TXT record via
  * Cloudflare (other google-site-verification records at the same name stay,
- * since each proves the domain to some account), then verify. Interactive runs
- * poll until DNS propagates; non-interactive/dry runs attempt verification
- * ONCE, report warned, and the rerun converges.
+ * since each proves the domain to some account), verify, then add the property,
+ * each only when the one before was made. A terminal run waits until DNS
+ * propagates; any other asks Google ONCE and warns, and the rerun converges.
  */
 const chalk = require('chalk').default;
-const { pollWithSpinner } = require('@omega.js/devkit/flows');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
+const { writeWhenReady } = require('../../../lib/write-when-ready.js');
+const { alreadyThere } = require('../../cloud/lib/refusals.js');
+const { listAll } = require('../../edge/lib/cloudflare-api.js');
 
 // Google answers this when the domain was verified by an earlier attempt
 const isAlreadyVerified = (error) => error.message.includes('already verified')
   || error.message.includes('already been verified');
 
+// Google's bad request while it cannot find the token in the domain's DNS. It answers a
+// domain verified before with a bad request too
+const isSpreading = (error) => !isAlreadyVerified(error) && [400, 'INVALID_ARGUMENT'].includes(error.status);
+
 module.exports = async function ensureProperty(context) {
-  const { searchConsoleApi: api, cloudflareApi, domain, apexDomain, propertyUrl, options = {} } = context;
+  const { searchConsoleApi: api, domain, propertyUrl, options = {} } = context;
 
   // === READ: does the domain property already exist? ===
   const sites = await api.listSites();
@@ -26,106 +32,89 @@ module.exports = async function ensureProperty(context) {
 
   if (existing) {
     console.log(`      ${chalk.green('✓')} Domain property exists (${chalk.cyan(existing.permissionLevel)})`);
-    return { state: { propertyUrl, permissionLevel: existing.permissionLevel } };
+    return { state: { propertyUrl } };
   }
 
   console.log(`      ${chalk.dim('→')} Domain property ${chalk.cyan(propertyUrl)} does not exist yet`);
 
-  if (options.dryRun) {
-    return dryRunPlan('verify the domain (DNS TXT) and add the property', { output: { property: { planned: 'verify-and-add' } } });
-  }
-
   // === Verification token (same token returned until verification succeeds) ===
-  const tokenResponse = await api.getVerificationToken(domain, 'DNS_TXT', 'INET_DOMAIN');
-  if (!tokenResponse.token) {
+  const { token } = await api.getVerificationToken(domain, 'DNS_TXT', 'INET_DOMAIN');
+  if (!token) {
     throw new Error('No verification token received from Google Site Verification');
   }
-  const token = tokenResponse.token;
 
-  // === TXT record via Cloudflare ===
-  // The record lives at the property's own name (apex '@', or the subdomain
-  // label for subdomain brands) in the APEX zone
-  const recordName = domain === apexDomain ? '@' : domain.replace(`.${apexDomain}`, '');
-  const recordFqdn = domain;
+  const { warning, stands } = await ensureTokenRecord(context, token);
+  if (warning) return warning;
+  if (!stands && !options.dryRun) return;
+
+  const verified = await change(context, {
+    what: `verify ${domain} at Google`,
+    write: () => writeWhenReady(() => api.verifySite(domain, 'DNS_TXT', 'INET_DOMAIN'), {
+      options,
+      waits: isSpreading,
+      message: 'Waiting for DNS propagation',
+    }),
+    known: (error) => isAlreadyVerified(error)
+      || (isSpreading(error) ? 'the verification record is likely still spreading: rerun in a few minutes' : undefined),
+  });
+  if (!verified && !options.dryRun) return;
+
+  const added = await change(context, {
+    what: `add the property ${propertyUrl} to Search Console`,
+    write: () => api.addSite(propertyUrl),
+    known: alreadyThere,
+  });
+  if (!added) return;
+
+  console.log(`      ${chalk.dim('→')} Dashboard: https://search.google.com/search-console?resource_id=${encodeURIComponent(propertyUrl)}`);
+  return { state: { propertyUrl } };
+};
+
+/**
+ * Put Google's token in the domain's DNS. The record lives at the property's own name
+ * (apex '@', or the subdomain label for subdomain brands) in the APEX zone.
+ *
+ * @param {object} context - Handler context
+ * @param {string} token - Google's verification token
+ * @returns {Promise<{ stands: boolean, warning?: object }>} Whether the record is there, or
+ *   the step's warned return when there is no zone to write it in
+ */
+async function ensureTokenRecord(context, token) {
+  const { cloudflareApi, domain, apexDomain } = context;
 
   if (!cloudflareApi) {
     console.log(`      ${chalk.yellow('⚠')} No CLOUDFLARE_TOKEN: add this TXT record manually, then rerun:`);
-    console.log(`        ${chalk.cyan(recordFqdn)}  TXT  ${chalk.cyan(`"${token}"`)}`);
-    return { status: 'warned', reason: 'no CLOUDFLARE_TOKEN: add the verification TXT record by hand', output: { property: { manualRecord: { name: recordFqdn, type: 'TXT', content: token } } } };
+    console.log(`        ${chalk.cyan(domain)}  TXT  ${chalk.cyan(`"${token}"`)}`);
+    return { stands: false, warning: { status: 'warned', reason: 'no CLOUDFLARE_TOKEN: add the verification TXT record by hand', output: { property: { manualRecord: { name: domain, type: 'TXT', content: token } } } } };
   }
 
   const zone = await cloudflareApi.getZoneByName(apexDomain);
   if (!zone) {
     console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)}: rerun once the cloudflare service creates it`);
-    return { status: 'warned', reason: 'no Cloudflare zone yet', output: { property: { note: 'no Cloudflare zone yet' } } };
+    return { stands: false, warning: { status: 'warned', reason: 'no Cloudflare zone yet', output: { property: { note: 'no Cloudflare zone yet' } } } };
   }
 
-  const records = await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records?type=TXT&per_page=100`, { method: 'GET' });
-  const atName = (records.result || []).filter((r) => r.type === 'TXT' && r.name === recordFqdn);
-  const tokenRecord = atName.find((r) => r.content === token || r.content === `"${token}"`);
+  const records = await listAll(cloudflareApi, `/zones/${zone.id}/dns_records?type=TXT&per_page=100`);
+  const held = records.some((r) => r.type === 'TXT' && r.name === domain
+    && (r.content === token || r.content === `"${token}"`));
 
-  if (tokenRecord) {
+  if (held) {
     console.log(`      ${chalk.dim('→')} Verification TXT record already in place`);
-  } else {
-    await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
+    return { stands: true };
+  }
+
+  const added = await change(context, {
+    what: `add the verification TXT record of ${domain}`,
+    write: () => cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
       method: 'POST',
       body: JSON.stringify({
         type: 'TXT',
-        name: recordName,
+        name: domain === apexDomain ? '@' : domain.replace(`.${apexDomain}`, ''),
         content: `"${token}"`,
         ttl: 60,
         comment: 'Google domain verification',
       }),
-    });
-    console.log(`      ${chalk.green('✓')} Verification TXT record added`);
-  }
-
-  // === Verify — DNS may need a minute; interactive runs wait it out ===
-  let verified = false;
-  let lastError = null;
-  try {
-    await api.verifySite(domain, 'DNS_TXT', 'INET_DOMAIN');
-    verified = true;
-  } catch (error) {
-    verified = isAlreadyVerified(error);
-    lastError = error.message;
-  }
-
-  if (!verified && canPrompt(options)) {
-    const result = await pollWithSpinner({
-      check: async () => {
-        try {
-          await api.verifySite(domain, 'DNS_TXT', 'INET_DOMAIN');
-          return { done: true };
-        } catch (error) {
-          // Anything else = DNS still propagating; keep polling
-          return isAlreadyVerified(error) ? { done: true } : { done: false };
-        }
-      },
-      intervalMs: 5000,
-      message: 'Waiting for DNS propagation',
-      indent: '        ',
-      env: options.env,
-    });
-    verified = result.success;
-  }
-
-  if (!verified) {
-    console.log(`      ${chalk.yellow('⚠')} Verification pending${lastError ? chalk.dim(` (${lastError})`) : ''}: DNS is likely still propagating, rerun in a few minutes`);
-    return { status: 'warned', reason: 'domain verification pending: DNS is still propagating', output: { property: { pendingVerification: true } } };
-  }
-  console.log(`      ${chalk.green('✓')} Domain verified`);
-
-  // === Add the property ===
-  try {
-    await api.addSite(propertyUrl);
-    console.log(`      ${chalk.green('✓')} Domain property added to Search Console`);
-  } catch (error) {
-    if (!error.message.includes('already exists')) {
-      throw error;
-    }
-  }
-  console.log(`      ${chalk.dim('→')} Dashboard: https://search.google.com/search-console?resource_id=${encodeURIComponent(propertyUrl)}`);
-
-  return { state: { propertyUrl, verificationMethod: 'DNS_TXT' } };
-};
+    }),
+  });
+  return { stands: Boolean(added) };
+}

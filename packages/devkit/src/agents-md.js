@@ -1,6 +1,6 @@
 /**
  * The ONE builder of a project-root AGENTS.md, a brand root and a framework
- * used alone alike, written through the one marker engine: the Default section
+ * used alone alike, written through the one marked-file writer: the Default section
  * imports the installed manager's AGENTS.md (which imports the omega map from
  * the docs the manager ships), the Custom section holds the project's own
  * notes, verbatim. An unmarked file converges once, every line but the import
@@ -8,7 +8,8 @@
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
-const { mergeLineBasedFiles, hasSectionMarkers, getCustomSection, sectionMarkers } = require('./merge-line-files');
+const { ensureMarkedFile } = require('./marked-file');
+const { hasSectionMarkers, getCustomSection, sectionMarkers } = require('./merge-line-files');
 
 const FILE_NAME = 'AGENTS.md';
 const GUIDE_SUBPATH = 'node_modules/@omega.js/manager/AGENTS.md';
@@ -97,22 +98,7 @@ function consumerNotes(content) {
  * @returns {'present'|'created'|'healed'|'converged'} - What happened
  */
 function ensureAgentsMd(root, { dryRun = false } = {}) {
-  const file = join(root, FILE_NAME);
-  const template = renderAgentsMd(resolveImportLine(root));
-  const existing = jetpack.read(file);
-
-  if (existing === undefined) {
-    if (!dryRun) jetpack.write(file, template);
-    return 'created';
-  }
-
-  const marked = hasSectionMarkers(existing, FILE_NAME);
-  const next = mergeLineBasedFiles(marked ? existing : consumerNotes(existing), template, FILE_NAME);
-  if (next === existing) {
-    return 'present';
-  }
-  if (!dryRun) jetpack.write(file, next);
-  return marked ? 'healed' : 'converged';
+  return ensureMarkedFile(root, FILE_NAME, renderAgentsMd(resolveImportLine(root)), { dryRun, converge: consumerNotes });
 }
 
 /**

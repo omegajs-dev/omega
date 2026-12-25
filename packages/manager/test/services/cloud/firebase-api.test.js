@@ -2,8 +2,9 @@
  * FirebaseAPI tests: the poller's two endings, a terminal failure (the
  * operation reported an error, or the caller has no notion of "still running")
  * and a KNOWN-PENDING state (a hosting custom-domain claim runs until DNS
- * verification lands, which is normal), then the two organization calls: where
- * a project sits, and the move into another organization.
+ * verification lands, which is normal), then what each read takes for "not
+ * there", then the two organization calls: where a project sits, and the move
+ * into another organization.
  *
  * Every test drives the real class with a stubbed `request` (the one seam
  * that would touch the network).
@@ -12,6 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
+const { googleError } = require('../../lib/cloud-fixture.js');
 
 const OP_NAME = 'projects/fixture-proj/sites/fixture-proj/operations/op-1';
 
@@ -28,6 +30,36 @@ function stubbedApi(responder) {
 
 const ORGANIZATION = '123456789';
 const RESOURCE_MANAGER = 'https://cloudresourcemanager.googleapis.com';
+
+/** Each read of a thing that may not be there: what it answers then, and what it is asked beside the project. */
+const READS = {
+  getProject: { absent: null },
+  listOrganizations: { absent: [] },
+  getGcpProject: { absent: null },
+  isServiceEnabled: { absent: false, asked: ['fcm.googleapis.com'] },
+  listServiceAccounts: { absent: [] },
+  getProjectBillingInfo: { absent: null },
+  listBrands: { absent: [] },
+  getAuthenticatedEmail: { absent: null },
+  getIdentityConfig: { absent: null },
+  getIdpConfig: { absent: null, asked: ['google.com'] },
+  getFirestoreDatabase: { absent: null },
+  listRealtimeDatabases: { absent: [] },
+  getStorageBucket: { absent: null },
+  getCustomDomain: { absent: null, asked: ['fixture-proj', 'api.fixture.test'] },
+};
+
+const REFUSED = [
+  googleError('Requested entity was not found.', 'NOT_FOUND'),
+  googleError('The caller does not have permission', 'PERMISSION_DENIED'),
+];
+
+// What a request may end on that says nothing of the thing asked for
+const NO_ANSWER = [
+  googleError('Internal error encountered.', 'INTERNAL'),
+  googleError('Quota exceeded for quota metric \'Read requests\'.', 'RESOURCE_EXHAUSTED'),
+  new TypeError('fetch failed'),
+];
 
 /** getAncestry's answer: the project first, then each `[type, id]` above it, nearest first. */
 const ancestry = (...above) => ({ ancestor: [['project', 'fixture-proj'], ...above].map(([type, id]) => ({ resourceId: { type, id } })) });
@@ -148,6 +180,20 @@ describe('firebase-api', () => {
     await assert.rejects(api.enableFirestorePITR('fixture-proj'), { message: /Operation failed: update rejected/ });
     assert.strictEqual(api.calls.length, 1, 'the failure comes from the PATCH response itself, never a poll');
   });
+
+  // ─── A read of what may not be there ─────────────────────────────────────────
+  for (const [read, { absent, asked = [] }] of Object.entries(READS)) {
+    test(`${read}: a read Google refuses says the thing is not there, and one it does not answer throws`, async () => {
+      const ending = (error) => stubbedApi((url) => {
+        // The Service Usage API is asked by the project's number, a read of its own
+        if (url === `${RESOURCE_MANAGER}/v1/projects/fixture-proj`) return { projectNumber: '1' };
+        throw error;
+      })[read]('fixture-proj', ...asked);
+
+      for (const error of REFUSED) assert.deepStrictEqual(await ending(error), absent, error.message);
+      for (const error of NO_ANSWER) await assert.rejects(ending(error), { message: error.message });
+    });
+  }
 
   // ─── Where a project sits, and the move ──────────────────────────────────────
   test('getProjectOrganization: the organization a project sits in, straight or through folders, and null for a project in none', async () => {

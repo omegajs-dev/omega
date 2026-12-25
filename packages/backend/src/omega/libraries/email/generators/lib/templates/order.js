@@ -22,7 +22,7 @@ function build({ data, theme: themeIn, templateName }) {
   const order = data?.content || {};
   const event = order.event || 'confirmation';
 
-  return skeleton({ subject: email.subject, preview: email.preview, categories: email.categories }, `
+  return skeleton({ theme, subject: email.subject, preview: email.preview, categories: email.categories }, `
     ${logo(brand, theme)}
     ${cardWrapper(`
         ${_header(event, order, data)}
@@ -340,7 +340,7 @@ function _ctaButton(event, brand, order) {
 
   const v = variants[event] || variants['confirmation'];
 
-  return `<mj-button href="${safeUrl(v.url)}" background-color="#1A202C" color="#ffffff" border-radius="4px" font-size="16px" font-weight="normal" inner-padding="10px 20px" padding="24px 0 0 0">${v.text}</mj-button>`;
+  return `<mj-button href="${safeUrl(v.url)}">${v.text}</mj-button>`;
 }
 
 function _helpText(brand) {

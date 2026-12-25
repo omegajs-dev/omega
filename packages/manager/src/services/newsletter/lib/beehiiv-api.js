@@ -30,8 +30,10 @@ class BeehiivAPI {
     const data = await response.json();
 
     if (!response.ok) {
-      const message = data.message || data.error || response.statusText;
-      throw new Error(`Beehiiv API error (${response.status}): ${message}`);
+      const reasons = (data.errors || []).map(({ message }) => message).join('; ');
+      const error = new Error(`Beehiiv API error (${response.status}): ${reasons || response.statusText}`);
+      error.status = response.status;
+      throw error;
     }
 
     return data;
@@ -62,7 +64,7 @@ class BeehiivAPI {
       const data = await this.makeRequest(`/publications/${publicationId}`);
       return data.data;
     } catch (error) {
-      if (error.message.includes('404') || error.message.includes('not found')) {
+      if (error.status === 404) {
         return null;
       }
       throw error;

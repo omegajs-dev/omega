@@ -12,6 +12,7 @@ const COMMANDS = path.join(__dirname, '..', '..', '..', 'dist', 'commands');
 
 // A signing strategy no signer ships for, so the run stops once it has printed its folders.
 const CONFIG = JSON.stringify({
+  brand: { id: 'acme', name: 'Acme' },
   targets: { desktop: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud', cloud: { provider: 'azure' } } } } } },
 });
 

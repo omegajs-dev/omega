@@ -81,7 +81,7 @@ function getMode({ env = process.env } = {}) {
 // two derived defaults: app.appId and app.productName. `brand: { id, name, url }`
 // is enough for both; the BRAND owns the identity, never a hardcoded company.
 function getConfig({ env = process.env } = {}) {
-  const { hasOmegaConfig, loadConfig, composeBundleId, deriveBundleIdPrefix } = require('@omega.js/config');
+  const { hasOmegaConfig, loadConfig, assertValidConfig, composeBundleId, deriveBundleIdPrefix } = require('@omega.js/config');
 
   // WHICH environment overlay composes: the word set once at the top of this
   // file, so the overlay that composes and the environment the artifact records
@@ -89,9 +89,16 @@ function getConfig({ env = process.env } = {}) {
   const environment = getEnvironment({ env });
 
   // No config at all (fresh dir, non-consumer cwd) → seeded empty shape below; the
-  // schema validation in audit/boot reports what's actually missing.
+  // app's own boot check reports what's actually missing.
   const cwd = process.cwd();
-  const config = hasOmegaConfig(cwd) ? loadConfig(cwd, 'desktop', { environment, env }).config : {};
+  const { config, errors } = hasOmegaConfig(cwd)
+    ? loadConfig(cwd, 'desktop', { environment, env })
+    : { config: {}, errors: [] };
+
+  // Any finding stops the caller, on EVERY call, never once per process, or the
+  // later calls would build, sign or publish on the bad config in silence.
+  // Same refusal in @omega.js/extension's getConfig.
+  assertValidConfig(errors);
 
   // The environment rides ON the resolved config as the build fact every OMEGA
   // surface spells the same way, so a dev boot loading config off disk hands main the same key a packaged

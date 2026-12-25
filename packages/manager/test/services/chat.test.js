@@ -2,23 +2,25 @@
  * Chat service tests: both operations against real Firestore and Auth emulators,
  * each case in a project of its own. Holds the skips, the no-op on a converged
  * brand, the baseline knowledge, config/chatsy.md, the managed agent fields and
- * the ones Chatsy owns, the owner's plan, the minted agent, and a dry run that
- * writes nothing. The emulator cases fail without the firebase CLI or a JVM; the
- * prompts run over test streams, since they wait for a person at a keyboard.
+ * the ones Chatsy owns, the owner's plan, the minted agent, what a refused write
+ * does, and a dry run that writes nothing. The emulator cases fail without the
+ * firebase CLI or a JVM; the prompts run over test streams, since they wait for a person.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
-const { mkdirSync, writeFileSync } = fs;
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs, captureConsole } = require('@omega.js/devkit/test');
+const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
+const JSON5 = require('json5');
 
 const opener = require('@omega.js/devkit/open');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { getBaselineKnowledge } = require('../../src/services/chat/lib/baseline-knowledge.js');
 const service = require('../../src/services/chat/index.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
-const { startProjects } = require('../lib/emulator-projects.js');
+const { startProjects, DENIED } = require('../lib/emulator-projects.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
+const { reversedKeys } = require('../lib/reversed-keys.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 const BRAND_NAME = 'Fixture Brand';
@@ -102,23 +104,33 @@ const WRITEBACK_CONFIG = `{
 }
 `;
 
+// ─── A brand with no agent yet, and a donor to shape one from ─────────────────
+
+const CONTACT = 'support@fixture-brand.test';
+const PASSWORD = 'fixture-password-123';
+const DONOR = { name: 'Donor Agent', owner: 'uid_donor', settings: { welcomeMessage: 'hi' } };
+const MINT_CONFIG = `{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  inbound: { chat: { providers: { chatsy: { enabled: true, templateAgentId: "tmplAgent1" } } } },
+}
+`;
+
+function mintConfig() {
+  const config = brandConfig({ chatsy: { agentId: null, templateAgentId: 'tmplAgent1' } });
+  config.brand.contact = { email: CONTACT };
+  return config;
+}
+
+/** The run that makes the brand's own agent in `project`, which holds the donor alone. */
+const runMint = (project, brandRoot, options = {}) => runService(mintConfig(), {
+  project, brandRoot, options, vars: { OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: PASSWORD },
+});
+
 describe('chat', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('chat: registered after forms with the chat + user operations', () => {
     assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('forms') + 1], 'chat');
     assert.deepStrictEqual(OPERATIONS.chat.map((o) => o.name), ['chat', 'user']);
-  });
-
-  // ONE chatsy home. The dotted path pinned here is the SAME string
-  // @omega.js/client reads (pinned on that side in packages/web's
-  // test/config/key-paths.test.js): rename one without the other and both break.
-  test('chat: the agent id lands at inbound.chat.providers.chatsy.agentId, the path the client reads', () => {
-    const source = fs.readFileSync(require.resolve('../../src/services/chat/index.js'), 'utf8');
-
-    assert.ok(source.includes("landValue(context, 'inbound.chat.providers.chatsy.agentId'"), 'the mint writeback lands the ONE path');
-    assert.ok(source.includes("path: 'inbound.chat.providers.chatsy.agentId'"), 'the interactive flow lands the ONE path');
-    assert.ok(source.includes('disablePath: SERVICE_SWITCHES.chat.path'), 'Disable writes the service switch, the path its REQUIRES row reads');
-    assert.ok(!/'chatsy\.agentId'/.test(source), 'no bare chatsy.* path survives');
   });
 
   test('chat: the widget settings share the provisioning home, schema-declared, one place', () => {
@@ -246,6 +258,13 @@ describe('chat', () => {
       return project;
     }
 
+    /** The case's project, holding the donor agent alone. */
+    async function projectWithDonor() {
+      const project = google.project();
+      await project.seed('agents/tmplAgent1', DONOR);
+      return project;
+    }
+
     // The gate is by TYPE: a brand may name its web target anything
     test('chat: a web target named `site` runs the service, key spelling is not the gate', async () => {
       const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
@@ -264,11 +283,36 @@ describe('chat', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(project.reads(), [AGENT_PATH, AGENT_PATH, USER_PATH]);
-      assert.strictEqual(result.state.agentId, AGENT_ID);
-      assert.strictEqual(result.state.accountId, OWNER_UID);
-      assert.strictEqual(result.output.chat.synced, true);
-      assert.strictEqual(result.output.user.synced, true);
+      assert.strictEqual(result.changes, undefined);
     });
+
+    test('chat: an agent and an owner that hold the wanted values in another key order are no drift', async () => {
+      const config = brandConfig();
+      const project = await projectFor(config, { agent: reversedKeys(desiredAgentDoc(config)), user: reversedKeys({ subscription: subscription() }) });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+    });
+
+    // ─── What Chatsy's database refuses ──────────────────────────────────────────
+    for (const [step, refused] of [['chat', AGENT_PATH], ['user', USER_PATH]]) {
+      test(`${step}: its refused write fails the step with the reason and leaves the document, and the other step's is made`, async (t) => {
+        captureConsole(t, ['log', 'warn', 'error']);
+        const config = brandConfig();
+        const documents = { [AGENT_PATH]: { ...desiredAgentDoc(config), name: 'Old Name' }, [USER_PATH]: { subscription: subscription('pro', 'Pro') } };
+        const project = await projectFor(config, { agent: documents[AGENT_PATH], user: documents[USER_PATH] });
+        project.refuse = ({ write, path }) => write && path === refused && DENIED;
+
+        const result = await runService(config, { project });
+
+        assertRefusedAlone(result, step, /Missing or insufficient permissions/);
+        assert.deepStrictEqual(await project.read(refused), documents[refused]);
+        assert.deepStrictEqual(project.writes(), [AGENT_PATH, USER_PATH]);
+        assert.deepStrictEqual(ended(result).toSorted(), ['failed', 'made']);
+      });
+    }
 
     test('chat: Chatsy-owned agent fields (owner, id, metadata) do not count as drift', async () => {
       const config = brandConfig();
@@ -303,7 +347,7 @@ describe('chat', () => {
         },
       });
       assert.deepStrictEqual(project.writes(), [AGENT_PATH]);
-      assert.strictEqual(result.output.chat.updated, true);
+      assert.deepStrictEqual(ended(result), ['made']);
     });
 
     test('chat: without a brandmark the agent image is not managed at all', async () => {
@@ -379,8 +423,7 @@ describe('chat', () => {
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(await project.read(USER_PATH), { email: 'owner@fixture-brand.test', subscription: { ...subscription(), trial: { days: 14 } } });
       assert.deepStrictEqual(project.writes(), [USER_PATH]);
-      assert.strictEqual(result.output.user.updated, true);
-      assert.strictEqual(result.state.accountId, OWNER_UID);
+      assert.deepStrictEqual(ended(result, 'user'), ['made']);
     });
 
     test('chat: chatsy.plan overrides the default tier', async () => {
@@ -391,7 +434,6 @@ describe('chat', () => {
 
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual((await project.read(USER_PATH)).subscription.product, { id: 'pro', name: 'Pro' });
-      assert.strictEqual(result.output.user.plan, 'pro');
     });
 
     test('chat: an agent without an owner field errors the user operation', async () => {
@@ -404,11 +446,12 @@ describe('chat', () => {
 
       assert.strictEqual(result.status, 'error');
       assert.deepStrictEqual(project.writes(), []);
-      assert.strictEqual(result.output.chat.synced, true); // the chat op itself passed
+      assert.deepStrictEqual(operationsOf(result.failed), ['user']); // the chat op itself passed
     });
 
     // ─── Dry run ─────────────────────────────────────────────────────────────────
-    test('chat: dry run on a fully drifted brand performs zero mutations', async () => {
+    test('chat: dry run on a fully drifted brand performs zero mutations, and each change is one "would" line and one planned entry', async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
       const config = brandConfig();
       const agent = { name: 'Old Name', owner: OWNER_UID, settings: {} };
       const project = await projectFor(config, { agent, user: null });
@@ -419,10 +462,8 @@ describe('chat', () => {
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(await project.read(AGENT_PATH), agent);
       assert.strictEqual(await project.read(USER_PATH), null);
-      assert.strictEqual(result.output.chat.planned, 'update');
-      assert.strictEqual(result.output.user.planned, 'max');
-      // no durable state lands in a dry run
-      assert.strictEqual(result.state, null);
+      assert.deepStrictEqual([ended(result, 'chat'), ended(result, 'user')], [['planned'], ['planned']]);
+      assert.deepStrictEqual(unsaid(result, lines), []);
     });
 
     test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async (t) => {
@@ -437,9 +478,9 @@ describe('chat', () => {
         const run = runService(config, { project, brandRoot });
         await tty.answer('Set up now?', '\r'); // Yes
         await tty.answer('Chatsy agent ID:', `${AGENT_ID}\r`);
-        const result = await run;
+        assert.strictEqual((await run).status, 'success');
 
-        assert.strictEqual(result.state.agentId, AGENT_ID); // the landed id drove the run
+        assert.deepStrictEqual(project.reads(), [AGENT_PATH, AGENT_PATH, USER_PATH], 'the landed id drove the run');
         assert.deepStrictEqual(opened, ['https://chatsy.ai']);
         const written = readConfigSource(brandRoot);
         assert.ok(written.includes(`agentId: "${AGENT_ID}"`));
@@ -451,28 +492,48 @@ describe('chat', () => {
 
     // ─── 2b create-on-missing (operator SA mints the brand's own agent) ──────────
     test('chat 2b: missing agentId + SA + template donor mints the brand-owned agent', async () => {
-      const project = google.project();
-      await project.seed('agents/tmplAgent1', { name: 'Donor Agent', owner: 'uid_donor', settings: { welcomeMessage: 'hi' } });
-      const config = brandConfig({ chatsy: { agentId: null, templateAgentId: 'tmplAgent1' } });
-      config.brand.contact = { email: 'support@fixture-brand.test' };
-      const brandRoot = makeBrandRoot(`{
-  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
-  inbound: { chat: { providers: { chatsy: { enabled: true, templateAgentId: "tmplAgent1" } } } },
-}
-`);
+      const project = await projectWithDonor();
+      const brandRoot = makeBrandRoot(MINT_CONFIG);
 
-      const result = await runService(config, { project, brandRoot, vars: { OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: 'fixture-password-123' } });
+      const result = await runMint(project, brandRoot);
 
       assert.strictEqual(result.status, 'success');
-      const uid = await project.signIn('support@fixture-brand.test', 'fixture-password-123');
+      assert.deepStrictEqual([...new Set(ended(result, 'setup'))], ['made']);
+      const uid = await project.signIn(CONTACT, PASSWORD);
       assert.ok(uid, 'created with the pinned password');
-      const agentId = result.state.agentId;
-      assert.match(agentId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
-      assert.deepStrictEqual(await project.read(`agents/${agentId}`), { ...desiredAgentDoc(config), owner: uid }, 'minted agent owned by the new user, and converged in the same run');
+      const { agentId } = JSON5.parse(readConfigSource(brandRoot)).inbound.chat.providers.chatsy;
+      assert.match(agentId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention, and written back');
+      assert.deepStrictEqual(await project.read(`agents/${agentId}`), { ...desiredAgentDoc(mintConfig()), owner: uid }, 'minted agent owned by the new user, and converged in the same run');
       const user = await project.read(`users/${uid}`);
       assert.match(user.api.privateKey, /^[A-Za-z0-9]{43}$/, 'real api key generated');
       assert.strictEqual(user.subscription.product.id, 'max', 'and on the configured plan');
-      assert.ok(readConfigSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back');
+    });
+
+    test('chat 2b: a dry run plans the agent and its account under `setup`, writes nothing, and the service steps aside', async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const project = await projectWithDonor();
+      const brandRoot = makeBrandRoot(MINT_CONFIG);
+
+      const result = await runMint(project, brandRoot, { dryRun: true });
+
+      assert.strictEqual(result.status, 'skipped');
+      assert.deepStrictEqual([...new Set(ended(result, 'setup'))], ['planned']);
+      assert.deepStrictEqual(unsaid(result, lines), []);
+      assert.deepStrictEqual(project.writes(), []);
+      assert.strictEqual(readConfigSource(brandRoot), MINT_CONFIG);
+    });
+
+    test('chat 2b: a refused agent fails the service under `setup`: none is saved, no step runs, and the run may go on', async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const project = await projectWithDonor();
+      project.refuse = ({ write, path }) => write && path.startsWith('agents/') && DENIED;
+      const brandRoot = makeBrandRoot(MINT_CONFIG);
+
+      const result = await runMint(project, brandRoot);
+
+      assertRefusedAlone(result, 'setup', /Missing or insufficient permissions/);
+      assert.strictEqual(readConfigSource(brandRoot), MINT_CONFIG);
+      assert.deepStrictEqual([...new Set(operationsOf(result.changes))], ['setup'], 'no step ran');
     });
   });
 });

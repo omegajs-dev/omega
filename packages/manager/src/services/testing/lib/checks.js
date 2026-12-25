@@ -17,6 +17,8 @@ const { sourceRepo, targetUrl, levelFile, BRANDMARK_SOURCE, BRANDMARK_PNG_DEST, 
 const { recordDeploy, readDeployRecord } = require('@omega.js/devkit/deploy-record');
 const { resolvePackageRealDir } = require('@omega.js/devkit/local');
 
+const { dryRunPlan } = require('../../../lib/run-gates.js');
+
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 1000;
 const MAX_FILES_SHOWN = 10;
@@ -67,7 +69,7 @@ function createRecorder() {
     },
     // Display-only dry-run line for a skipped remote action
     would(action) {
-      console.log(`      ${chalk.yellow('⊘')} would ${action} ${chalk.dim('[DRY RUN]')}`);
+      dryRunPlan(action);
     },
     results() {
       return { passed, warned, failed };

@@ -65,7 +65,7 @@ async function provisionReleaseRepos({ log, warn, dryRun, env }) {
 const STEPS = [
   {
     name: 'framework-freshness',
-    run: ({ projectDir, log, warn, env }) => updateManager({ projectDir, package, log, error: warn, env }),
+    run: ({ projectDir, log, warn, dryRun, env }) => updateManager({ projectDir, package, log, error: warn, dryRun, env }),
   },
   {
     // STRICT, and fatal: a deploy is how a signed release ships, so signing

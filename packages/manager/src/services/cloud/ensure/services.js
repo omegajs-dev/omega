@@ -1,17 +1,16 @@
 /**
  * Ensure required Google Cloud APIs are enabled + the compute service account
- * carries the roles Cloud Functions deploys need.
- *
- * omega-manager batch-enabled the full list on every run; this reads the
- * enabled set first and only enables what's missing, so a converged project
- * is a zero-mutation no-op. The IAM grant was already diff-based — kept.
+ * carries the roles Cloud Functions deploys need. Each missing API is one change,
+ * and so is the grant.
  */
 const chalk = require('chalk').default;
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change, firstLine } = require('../../../lib/change.js');
+const { withRoles } = require('../lib/iam-policy.js');
+const { needsBlaze } = require('../lib/refusals.js');
 const { computeDefaultAccount } = require('../lib/runtime-accounts.js');
 
 const REQUIRED_SERVICES = [
-  'serviceusage.googleapis.com', // Must be first — Firebase CLI v15.20.0+ pre-flight checks require it
+  'serviceusage.googleapis.com', // Must be first: the Firebase CLI's pre-flight checks require it
   'firebase.googleapis.com',
   'firestore.googleapis.com',
   'firebasestorage.googleapis.com',
@@ -35,70 +34,53 @@ const COMPUTE_ROLES = [
 ];
 
 module.exports = async function ensureServices(context) {
-  const { firebaseApi: api, projectId, options = {} } = context;
+  await enableMissing(context);
+  await grantComputeRoles(context);
+};
 
-  // === READ ===
+/** Enable each required API the project lacks. */
+async function enableMissing(context) {
+  const { firebaseApi: api, projectId } = context;
+
   const enabledServices = await api.listEnabledServices(projectId);
   const missing = REQUIRED_SERVICES.filter((s) => !enabledServices.includes(s));
 
-  // === WRITE: enable missing APIs ===
   if (missing.length === 0) {
     console.log(`      ${chalk.green('✓')} All ${chalk.bold(REQUIRED_SERVICES.length)} required APIs enabled`);
-  } else if (options.dryRun) {
-    dryRunPlan(`enable ${missing.length} API(s): ${missing.join(', ')}`);
-  } else {
-    console.log(`      Enabling ${chalk.bold(missing.length)} missing API(s)...`);
-    try {
-      await api.enableServices(projectId, missing);
-      console.log(`      ${chalk.green('✓')} Enabled ${chalk.bold(missing.length)} APIs`);
-    } catch (error) {
-      // Batch can fail on partially-restricted projects — fall back per-service
-      console.log(`      ${chalk.yellow('⚠')} Batch enable failed, trying individually...`);
-
-      for (const service of missing) {
-        try {
-          await api.enableService(projectId, service);
-        } catch (err) {
-          console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(service)}${chalk.dim(`: ${err.message}`)}`);
-        }
-      }
-    }
+    return;
   }
 
-  // === WRITE: compute service account roles (diff-based) ===
-  try {
-    const projectNumber = await api.getProjectNumber(projectId);
-    const member = `serviceAccount:${computeDefaultAccount(projectNumber)}`;
-
-    const policy = await api.getIamPolicy(projectId);
-    let changed = false;
-
-    for (const role of COMPUTE_ROLES) {
-      const binding = policy.bindings?.find((b) => b.role === role);
-      if (binding) {
-        if (!binding.members?.includes(member)) {
-          binding.members.push(member);
-          changed = true;
-        }
-      } else {
-        policy.bindings = policy.bindings || [];
-        policy.bindings.push({ role, members: [member] });
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      if (options.dryRun) {
-        dryRunPlan('grant compute service account deploy roles');
-      } else {
-        await api.setIamPolicy(projectId, policy);
-        console.log(`      ${chalk.green('✓')} Granted compute service account deploy roles`);
-      }
-    }
-  } catch (error) {
-    // Non-fatal — the account may already have the roles or the project structure differs
-    console.log(`      ${chalk.yellow('⚠')} Could not verify compute roles${chalk.dim(`: ${error.message}`)}`);
+  // One call enables them all, and Google refuses the whole list over one API: each is
+  // then asked for alone, so only the refused one is named
+  let together;
+  for (const service of missing) {
+    await change(context, {
+      what: `enable ${service}`,
+      write: async () => {
+        together ??= api.enableServices(projectId, missing).then(() => true, () => {
+          console.log(`      ${chalk.dim('→')} Google refused the list as one: asking for each API alone`);
+          return false;
+        });
+        if (!await together) await api.enableService(projectId, service);
+      },
+      known: needsBlaze,
+    });
   }
+}
 
-  return { output: { services: { required: REQUIRED_SERVICES.length, enabled: missing.length } } };
-};
+/** Grant the default compute service account the roles a functions deploy needs. */
+async function grantComputeRoles(context) {
+  const { firebaseApi: api, projectId } = context;
+
+  const account = computeDefaultAccount(await api.getProjectNumber(projectId));
+  const policy = withRoles(await api.getIamPolicy(projectId), `serviceAccount:${account}`, COMPUTE_ROLES);
+  if (!policy) return;
+
+  await change(context, {
+    what: 'grant the compute service account its deploy roles',
+    write: () => api.setIamPolicy(projectId, policy),
+    known: (error) => (/does not exist/.test(firstLine(error))
+      ? `${account} is not in the project yet: Google makes it with the APIs of the paid Blaze plan`
+      : undefined),
+  });
+}

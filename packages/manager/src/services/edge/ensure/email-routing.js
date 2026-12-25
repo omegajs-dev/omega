@@ -6,19 +6,24 @@
  * other rule is removed and a catch-all config does not ask for is turned
  * off. `false` is none; an empty list is asked for, and removes nothing.
  *
- * Unverified destination addresses: a verification email is sent; interactive
- * runs open the dashboard and retry the rule write until the address verifies;
- * non-interactive/dry runs return warned with the dashboard URL, rerun after.
+ * A rule to an inbox that has not confirmed waits for it: the inbox is sent an
+ * email, and a run in a terminal writes the rule again until it has confirmed.
  */
 const chalk = require('chalk').default;
-const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
+const { pressEnterToOpen } = require('@omega.js/devkit/prompt');
+const { change } = require('../../../lib/change.js');
+const { writeWhenReady } = require('../../../lib/write-when-ready.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
+const { isNotFound, listAll } = require('../lib/cloudflare-api.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
-const { getZoneId, zoneGate, refuseTwice } = require('../lib/ruleset-helper.js');
+const { getZoneId, hasZone, refuseTwice } = require('../lib/ruleset-helper.js');
 const { printRemoved } = require('../../../lib/removed.js');
 const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/providers.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+
+// Cloudflare's own link to the page that lists the inboxes, which finds the account itself
+const INBOXES_URL = 'https://dash.cloudflare.com/?to=/:account/email-service/routing';
+const VERIFY_HELP = `Verify at: ${chalk.cyan(INBOXES_URL)}, then rerun`;
 
 // The names omega gives the rules it writes; they decide nothing about what goes
 const CATCH_ALL_NAME = 'Catch-all';
@@ -48,65 +53,74 @@ function isUnverifiedError(error) {
   return error.message.includes('2054') || error.message.toLowerCase().includes('not verified');
 }
 
-/**
- * Send a verification email for the destination; interactive runs then open
- * the dashboard and retry the rule write until the address verifies.
- *
- * @returns {boolean} - true when the rule landed after verification
- */
-async function handleUnverified(context, destination, retryWrite) {
-  const { cloudflareApi: api, options = {} } = context;
-  console.log(`      ${chalk.yellow('⚠')} Destination ${chalk.cyan(destination)} is not verified in Cloudflare`);
+// What a rule waits for while its inbox has not confirmed, nothing for any other refusal
+const awaits = (inbox) => (error) => (isUnverifiedError(error) ? `${inbox} has not confirmed yet that it takes forwarded email` : undefined);
 
+/** Ask an inbox to confirm, answering null when Cloudflare refused to send it the email. */
+async function askInbox(context, inbox) {
+  const { cloudflareApi: api } = context;
   const accountId = await resolveAccountId(context);
-  try {
-    await api.makeRequest(`/accounts/${accountId}/email/routing/addresses`, {
+
+  return change(context, {
+    what: `ask ${inbox} to confirm that it takes forwarded email`,
+    write: () => api.makeRequest(`/accounts/${accountId}/email/routing/addresses`, {
       method: 'POST',
-      body: JSON.stringify({ email: destination }),
-    });
-    console.log(`      ${chalk.dim('→')} Verification email sent to ${chalk.cyan(destination)}`);
-  } catch (verifyError) {
-    if (verifyError.message.includes('already exists')) {
-      console.log(`      ${chalk.dim('→')} Verification already pending for ${chalk.cyan(destination)}`);
-    } else {
-      console.log(`      ${chalk.yellow('⚠')} Could not send verification email${chalk.dim(`: ${verifyError.message}`)}`);
+      body: JSON.stringify({ email: inbox }),
+    }),
+    known: (error) => error.message.includes('already exists'),
+  });
+}
+
+/**
+ * Write a rule that forwards to `inbox`. Cloudflare refuses one until its inbox has
+ * confirmed, so its first refusal asks the inbox to, and a run in a terminal opens the
+ * dashboard and writes the rule again until Cloudflare takes it.
+ *
+ * @param {Object} context - Handler context
+ * @param {string} inbox - The address the rule forwards to
+ * @param {Function} call - The write of the rule
+ * @returns {Promise<*>} What `call` gave
+ * @throws {Error} Cloudflare's last refusal of the rule
+ */
+function writeConfirmed(context, inbox, call) {
+  const { options = {} } = context;
+  let asked;
+
+  const write = async () => {
+    try {
+      return await call();
+    } catch (error) {
+      if (isUnverifiedError(error) && asked === undefined) asked = await askInbox(context, inbox);
+      throw error;
     }
+  };
+
+  return writeWhenReady(write, {
+    options,
+    // An inbox that was never asked cannot confirm, so nobody waits for it
+    waits: (error) => isUnverifiedError(error) && asked !== null,
+    message: 'Checking verification',
+    beforeWait: async () => {
+      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(inbox)} has to confirm: open the email Cloudflare sent it`);
+      await pressEnterToOpen(INBOXES_URL, 'the Email Routing page', { env: options.env });
+    },
+  });
+}
+
+// Print a warning, and answer the return that makes the step one
+function warn(reason) {
+  console.log(`      ${chalk.yellow('⚠')} ${reason}`);
+  return { status: 'warned', reason };
+}
+
+// The zone's Email Routing settings, or null for a zone Cloudflare holds none for
+async function readRouting(api, zoneId) {
+  try {
+    return (await api.makeRequest(`/zones/${zoneId}/email/routing`)).result;
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+    return null;
   }
-
-  const dashboardUrl = `https://dash.cloudflare.com/${accountId}/email-routing/destination-addresses`;
-
-  if (canPrompt(options)) {
-    const result = await openBrowserAndPoll({
-      url: dashboardUrl,
-      label: 'the Cloudflare destination-addresses page',
-      promptMessage: `Verify ${chalk.cyan(destination)} in Cloudflare Email Routing (check the inbox).`,
-      waitMessage: 'Checking verification',
-      indent: '      ',
-      env: options.env,
-      check: async () => {
-        try {
-          await retryWrite();
-          return { done: true };
-        } catch (error) {
-          if (isUnverifiedError(error)) {
-            return { done: false };
-          }
-          return { done: true, error: error.message };
-        }
-      },
-    });
-
-    if (result.success) {
-      console.log(`      ${chalk.green('✓')} Verified: rule created`);
-      return true;
-    }
-    if (result.error) {
-      console.log(`      ${chalk.yellow('⚠')} Rule write failed${chalk.dim(`: ${result.error}`)}`);
-    }
-  }
-
-  console.log(`      ${chalk.dim(`Verify at: ${dashboardUrl}, then rerun`)}`);
-  return false;
 }
 
 /**
@@ -135,9 +149,9 @@ async function askEmailForwarding(context) {
 module.exports = async function ensureEmailRouting(context) {
   const { cloudflareApi: api, brandRoot, domain, brandConfig, options = {} } = context;
   await askEmailForwarding(context);
+  if (!hasZone(context)) return;
+
   const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'emailRouting');
-  if (gated) return gated;
   const emailConfig = brandConfig.domain?.email;
 
   if (!DOMAIN_PROVIDERS.mailbox[resolveEmailProvider(brandConfig)]?.routing) {
@@ -149,24 +163,28 @@ module.exports = async function ensureEmailRouting(context) {
   refuseTwice((emailConfig.forwarding || []).map((rule) => rule.from), 'forwarding rule', 'address');
 
   // === READ: routing status ===
-  let routing = null;
-  try {
-    const resp = await api.makeRequest(`/zones/${zoneId}/email/routing`);
-    routing = resp.result;
-  } catch {
-    if (options.dryRun) {
-      return dryRunPlan('enable email routing', { status: 'success', output: { emailRouting: { planned: 'enable' } } });
+  let routing = await readRouting(api, zoneId);
+
+  if (!routing?.enabled) {
+    // Cloudflare refuses to turn it on then (its error 2008)
+    const { foreignMx } = context.serviceData || {};
+    if (foreignMx) {
+      return warn(`Email routing stays off: Cloudflare refuses it beside another mail server, here ${foreignMx.join(', ')}. To keep that server, set domain.email.providers to false; else delete it, in the zone and in dns.records`);
     }
-    console.log(`      ${chalk.dim('→')} Enabling email routing...`);
-    await api.makeRequest(`/zones/${zoneId}/email/routing/enable`, { method: 'POST' });
-    const resp = await api.makeRequest(`/zones/${zoneId}/email/routing`);
-    routing = resp.result;
+
+    const enabled = await change(context, {
+      what: 'enable email routing',
+      write: () => api.makeRequest(`/zones/${zoneId}/email/routing/enable`, { method: 'POST' }),
+    });
+    if (!enabled && !options.dryRun) return;
+    if (enabled) routing = await readRouting(api, zoneId);
   }
 
+  let stillOff;
   if (routing?.enabled) {
     console.log(`      ${chalk.green('✓')} Email routing enabled`);
-  } else {
-    console.log(`      ${chalk.yellow('⚠')} Email routing not yet active (may need DNS propagation)`);
+  } else if (!options.dryRun) {
+    stillOff = warn('Email routing is still off after it was turned on: Cloudflare may need its DNS records first, so rerun');
   }
 
   // `false` is none, so every rule goes; an empty list is a question not yet
@@ -174,7 +192,7 @@ module.exports = async function ensureEmailRouting(context) {
   const forwarding = emailConfig.forwarding;
   if (forwarding !== false && !forwarding?.length) {
     console.log(`      ${chalk.dim('→')} No forwarding rules configured`);
-    return { output: { emailRouting: { enabled: true, rules: 0 } } };
+    return stillOff;
   }
   const desiredRules = forwarding || [];
 
@@ -182,8 +200,7 @@ module.exports = async function ensureEmailRouting(context) {
   const desiredCatchAll = desiredRules.find((r) => r.from === '*');
   const desiredRegular = desiredRules.filter((r) => r.from !== '*');
 
-  const existingResp = await api.makeRequest(`/zones/${zoneId}/email/routing/rules`);
-  const existingRules = existingResp.result || [];
+  const existingRules = await listAll(api, `/zones/${zoneId}/email/routing/rules`);
   const catchAllResp = await api.makeRequest(`/zones/${zoneId}/email/routing/rules/catch_all`);
   const currentCatchAll = catchAllResp.result;
   cacheRead(brandRoot, 'email-routing', { routing, rules: existingRules });
@@ -202,125 +219,96 @@ module.exports = async function ensureEmailRouting(context) {
     ...(disableCatchAll ? ['catch-all'] : []),
   ]);
 
-  let created = 0;
-  let updated = 0;
-  let skipped = 0;
-  let deleted = 0;
-  let unverified = 0;
-  let planned = 0;
+  // The addresses, `*` for the catch-all, whose new rule was refused or waits for its inbox
+  const unmade = new Set();
 
   // --- Catch-all rule (separate API endpoint) ---
   if (desiredCatchAll) {
+    const inbox = desiredCatchAll.to;
     const currentAction = currentCatchAll?.actions?.[0];
     const alreadyCorrect = currentCatchAll?.enabled
       && currentAction?.type === 'forward'
-      && currentAction?.value?.[0] === desiredCatchAll.to;
+      && currentAction?.value?.[0] === inbox;
 
     if (alreadyCorrect) {
-      console.log(`      ${chalk.green('✓')} ${chalk.cyan('*')} → ${chalk.dim(desiredCatchAll.to)}`);
-      skipped++;
-    } else if (options.dryRun) {
-      dryRunPlan(`set catch-all → ${desiredCatchAll.to}`);
-      planned++;
+      console.log(`      ${chalk.green('✓')} ${chalk.cyan('*')} → ${chalk.dim(inbox)}`);
     } else {
-      console.log(`      ${chalk.dim('→')} Updating catch-all: ${chalk.cyan('*')} → ${chalk.dim(desiredCatchAll.to)}`);
-      const putCatchAll = () => api.makeRequest(`/zones/${zoneId}/email/routing/rules/catch_all`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          matchers: [{ type: 'all' }],
-          actions: [{ type: 'forward', value: [desiredCatchAll.to] }],
-          enabled: true,
-          name: CATCH_ALL_NAME,
-        }),
+      const made = await change(context, {
+        what: `forward every other address to ${inbox}`,
+        write: () => writeConfirmed(context, inbox, () => api.makeRequest(`/zones/${zoneId}/email/routing/rules/catch_all`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            matchers: [{ type: 'all' }],
+            actions: [{ type: 'forward', value: [inbox] }],
+            enabled: true,
+            name: CATCH_ALL_NAME,
+          }),
+        })),
+        known: awaits(inbox),
+        help: VERIFY_HELP,
       });
-      try {
-        await putCatchAll();
-        console.log(`      ${chalk.green('✓')} Updated`);
-        updated++;
-      } catch (error) {
-        if (!isUnverifiedError(error)) throw error;
-        const resolved = await handleUnverified(context, desiredCatchAll.to, putCatchAll);
-        if (resolved) {
-          updated++;
-        } else {
-          unverified++;
-        }
-      }
+      if (!made && !options.dryRun) unmade.add('*');
     }
   }
 
   // --- Regular rules ---
   for (const desired of desiredRegular) {
-    const matcherValue = `${desired.from}@${domain}`;
+    const { to: inbox } = desired;
+    const address = `${desired.from}@${domain}`;
 
     if (keptRules.some((rule) => forwardsConfigured(rule, desired, domain))) {
-      console.log(`      ${chalk.green('✓')} ${chalk.cyan(matcherValue)} → ${chalk.dim(desired.to)}`);
-      skipped++;
+      console.log(`      ${chalk.green('✓')} ${chalk.cyan(address)} → ${chalk.dim(inbox)}`);
       continue;
     }
 
-    if (options.dryRun) {
-      dryRunPlan(`create ${matcherValue} → ${desired.to}`);
-      planned++;
-      continue;
-    }
-
-    console.log(`      ${chalk.dim('→')} Creating rule: ${chalk.cyan(matcherValue)} → ${chalk.dim(desired.to)}`);
-
-    const postRule = () => api.makeRequest(`/zones/${zoneId}/email/routing/rules`, {
-      method: 'POST',
-      body: JSON.stringify({
-        matchers: [{ type: 'literal', field: 'to', value: matcherValue }],
-        actions: [{ type: 'forward', value: [desired.to] }],
-        enabled: true,
-        name: forwardName(matcherValue),
-      }),
+    const made = await change(context, {
+      what: `forward ${address} to ${inbox}`,
+      write: () => writeConfirmed(context, inbox, () => api.makeRequest(`/zones/${zoneId}/email/routing/rules`, {
+        method: 'POST',
+        body: JSON.stringify({
+          matchers: [{ type: 'literal', field: 'to', value: address }],
+          actions: [{ type: 'forward', value: [inbox] }],
+          enabled: true,
+          name: forwardName(address),
+        }),
+      })),
+      known: awaits(inbox),
+      help: VERIFY_HELP,
     });
-
-    try {
-      await postRule();
-      console.log(`      ${chalk.green('✓')} Created`);
-      created++;
-    } catch (error) {
-      if (!isUnverifiedError(error)) throw error;
-      const resolved = await handleUnverified(context, desired.to, postRule);
-      if (resolved) {
-        created++;
-      } else {
-        unverified++;
-      }
-    }
+    if (!made && !options.dryRun) unmade.add(address);
   }
 
-  // Every regular rule config does not keep goes, then a catch-all config does not ask for is turned off
+  // Every regular rule config does not keep goes, but for one whose replacement was not made:
+  // the new rule of its address, or the catch-all for an address config names no more
+  const listed = new Set(desiredRegular.map((d) => `${d.from}@${domain}`));
   for (const rule of rulesToDelete) {
-    if (options.dryRun) {
-      planned++;
+    const address = rule.matchers?.[0]?.value;
+    if (unmade.has(listed.has(address) ? address : '*')) {
+      console.log(`      ${chalk.dim(`⊘ ${ruleLabel(rule)} stays until its new rule is made`)}`);
       continue;
     }
-    await api.makeRequest(`/zones/${zoneId}/email/routing/rules/${rule.tag}`, { method: 'DELETE' });
-    deleted++;
+    await change(context, {
+      what: `remove the forwarding rule ${ruleLabel(rule)}`,
+      write: () => api.makeRequest(`/zones/${zoneId}/email/routing/rules/${rule.tag}`, { method: 'DELETE' }),
+    });
   }
 
-  if (disableCatchAll) {
-    if (options.dryRun) {
-      planned++;
-    } else {
-      await api.makeRequest(`/zones/${zoneId}/email/routing/rules/catch_all`, {
+  // A catch-all config does not ask for takes the mail of each address whose rule is not made yet
+  if (disableCatchAll && unmade.size > 0) {
+    console.log(`      ${chalk.dim(`⊘ The catch-all stays on until the rule of ${[...unmade].join(', ')} is made`)}`);
+  } else if (disableCatchAll) {
+    await change(context, {
+      what: 'turn off the catch-all',
+      write: () => api.makeRequest(`/zones/${zoneId}/email/routing/rules/catch_all`, {
         method: 'PUT',
         body: JSON.stringify({
           matchers: [{ type: 'all' }],
           actions: [{ type: 'drop' }],
           enabled: false,
         }),
-      });
-      deleted++;
-    }
+      }),
+    });
   }
 
-  return {
-    status: unverified > 0 ? 'warned' : 'success',
-    ...(unverified > 0 ? { reason: `${unverified} destination address(es) unverified` } : {}),
-    output: { emailRouting: { enabled: true, created, updated, skipped, deleted, unverified, ...(planned > 0 && { planned }) } },
-  };
+  return stillOff;
 };

@@ -3,58 +3,33 @@
  * ({projectId}-default-rtdb in us-central1).
  */
 const chalk = require('chalk').default;
-const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { change } = require('../../../lib/change.js');
+const { alreadyThere, needsBlaze } = require('../lib/refusals.js');
 
 module.exports = async function ensureDatabase(context) {
-  const { firebaseApi: api, projectId, options = {} } = context;
+  const { firebaseApi: api, projectId } = context;
 
   // === READ ===
-  const existing = await api.listRealtimeDatabases(projectId);
+  let [database] = await api.listRealtimeDatabases(projectId);
 
-  if (existing.length > 0) {
-    const db = existing[0];
+  if (database) {
     console.log(`      ${chalk.green('✓')} Realtime Database exists`);
-    return {
-      state: {
-        database: {
-          databaseURL: db.databaseUrl,
-          name: db.name,
-        },
+  } else {
+    const made = await change(context, {
+      what: 'create the Realtime Database',
+      write: () => api.createRealtimeDatabase(projectId, 'us-central1'),
+      known: (error) => alreadyThere(error) || needsBlaze(error),
+    });
+    if (!made) return;
+    database = made.answer;
+  }
+
+  return {
+    state: {
+      database: {
+        databaseURL: database?.databaseUrl || `https://${projectId}-default-rtdb.firebaseio.com`,
+        ...(database?.name ? { name: database.name } : {}),
       },
-    };
-  }
-
-  // === WRITE ===
-  if (options.dryRun) {
-    return dryRunPlan('create the Realtime Database', { output: { database: { planned: 'create' } } });
-  }
-
-  console.log('      Creating Realtime Database...');
-  try {
-    const result = await api.createRealtimeDatabase(projectId, 'us-central1');
-    console.log(`      ${chalk.green('✓')} Created Realtime Database`);
-
-    return {
-      state: {
-        database: {
-          databaseURL: result.databaseUrl || `https://${projectId}-default-rtdb.firebaseio.com`,
-          name: result.name,
-        },
-      },
-    };
-  } catch (error) {
-    if (error.message?.includes('already exists')) {
-      console.log(`      ${chalk.green('✓')} Realtime Database exists`);
-      return {
-        state: {
-          database: {
-            databaseURL: `https://${projectId}-default-rtdb.firebaseio.com`,
-          },
-        },
-      };
-    }
-
-    console.log(`      ${chalk.yellow('⚠')} Could not create database${chalk.dim(`: ${error.message}`)}`);
-    return { status: 'warned', reason: 'could not create the Realtime Database', output: { database: { error: error.message } } };
-  }
+    },
+  };
 };

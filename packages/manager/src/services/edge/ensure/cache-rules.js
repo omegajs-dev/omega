@@ -1,39 +1,19 @@
 /**
- * Ensure cache rules match `edge.providers.cloudflare.cacheRules`.
- *
- * 1. Reads the http_request_cache_settings entrypoint ruleset (or notes it needs creating).
- * 2. Diffs each configured rule by description: creates missing, updates stale, removes
- *    every rule config does not name (an empty list removes them all).
- * 3. POSTs a new ruleset if missing; PUTs the merged ruleset if updating.
+ * Ensure cache rules match `edge.providers.cloudflare.cacheRules`, through the one logic of
+ * the rule steps (lib/ruleset-helper.js).
  */
-const chalk = require('chalk').default;
-const { cacheRead } = require('../lib/read-cache.js');
-const { fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
+const { ensureRules, baseRule, baseDiffers } = require('../lib/ruleset-helper.js');
 
 module.exports = async function ensureCacheRules(context) {
-  const { cloudflareApi: api, brandRoot, brandConfig, options = {} } = context;
-  const zoneId = getZoneId(context);
-  const gated = zoneGate(context, 'cacheRules');
-  if (gated) return gated;
-
-  // === READ ===
-  const { ruleset, needsCreate } = await fetchRuleset(api, zoneId, 'http_request_cache_settings');
-  const readCount = ruleset?.rules?.length || 0;
-  console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${readCount} items)`)}`);
-  cacheRead(brandRoot, 'cache-rules', { count: readCount, ruleset, needsCreate });
-
-  // === DIFF ===
-  const cacheRulesConfig = brandConfig?.edge?.providers?.cloudflare?.cacheRules ?? [];
-  const modifiedRules = ruleset?.rules ? [...ruleset.rules] : [];
-  let hasChanges = false;
-
-  for (const configRule of cacheRulesConfig) {
-    const ruleName = configRule.name;
-    const ruleIndex = modifiedRules.findIndex((rule) => rule.description === ruleName);
-    const currentRule = ruleIndex >= 0 ? modifiedRules[ruleIndex] : null;
-
-    const expectedRule = {
-      ...currentRule,
+  return ensureRules(context, {
+    key: 'cache-rules',
+    phase: 'http_request_cache_settings',
+    label: 'cache rules',
+    name: 'Cache Rules',
+    description: 'Cache rules managed by Omega Manager',
+    rules: context.brandConfig?.edge?.providers?.cloudflare?.cacheRules ?? [],
+    expected: (configRule, currentRule) => ({
+      ...baseRule(configRule, currentRule),
       action: 'set_cache_settings',
       action_parameters: {
         cache: true,
@@ -41,52 +21,9 @@ module.exports = async function ensureCacheRules(context) {
         edge_ttl: { mode: 'override_origin', default: configRule.edgeTtl ?? 31536000 },
         browser_ttl: { mode: 'override_origin', default: configRule.browserTtl ?? 14400 },
       },
-      expression: configRule.expression || currentRule?.expression,
-      description: ruleName,
-      enabled: configRule.enabled !== undefined ? configRule.enabled : (currentRule?.enabled ?? true),
-    };
-
-    if (!currentRule) {
-      console.log(`      ${chalk.dim('·')} create ${chalk.cyan(`"${ruleName}"`)}`);
-      modifiedRules.push(expectedRule);
-      hasChanges = true;
-      continue;
-    }
-
-    const currentEdgeTtl = currentRule.action_parameters?.edge_ttl?.default;
-    const currentBrowserTtl = currentRule.action_parameters?.browser_ttl?.default;
-    const needsUpdate =
-      currentEdgeTtl !== expectedRule.action_parameters.edge_ttl.default
-      || currentBrowserTtl !== expectedRule.action_parameters.browser_ttl.default
-      || currentRule.enabled !== expectedRule.enabled
-      || currentRule.expression !== expectedRule.expression;
-
-    if (needsUpdate) {
-      console.log(`      ${chalk.dim('·')} update ${chalk.cyan(`"${ruleName}"`)}`);
-      modifiedRules[ruleIndex] = expectedRule;
-      hasChanges = true;
-    }
-  }
-
-  const pruned = pruneRules(modifiedRules, cacheRulesConfig.map((r) => r.name));
-  hasChanges = hasChanges || pruned.removedAny;
-
-  if (!hasChanges) {
-    console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-    return;
-  }
-
-  // === WRITE ===
-  const output = await applyRuleset(api, zoneId, {
-    ruleset,
-    needsCreate,
-    rules: pruned.rules,
-    phase: 'http_request_cache_settings',
-    name: 'Cache Rules',
-    description: 'Cache rules managed by Omega Manager',
-    label: 'Cache rules',
-    dryRun: options.dryRun,
+    }),
+    differs: (current, expected) => baseDiffers(current, expected)
+      || current.action_parameters?.edge_ttl?.default !== expected.action_parameters.edge_ttl.default
+      || current.action_parameters?.browser_ttl?.default !== expected.action_parameters.browser_ttl.default,
   });
-
-  return { output: { cacheRules: output } };
 };

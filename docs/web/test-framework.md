@@ -25,6 +25,8 @@ A feature is not done when it works. It is done when every surface it exposes is
 
 **Skipping a layer is the exception, not the default.** A layer may be skipped ONLY when the feature genuinely has no surface there: a pure build-time utility has no rendered output; a CSS-token change has no logic to call. Convenience is never a reason. "The unit test already covers it" does NOT excuse the build test: unit tests prove the logic, build tests prove the wiring (a section can come unhooked while every unit test stays green). When in doubt, write the test.
 
+- **Content gets no test, and neither does what omega makes from it**, such as the blog's pages: [what needs no test in a brand](../shared/testing.md#what-needs-no-test-in-a-brand).
+
 ## Running tests
 
 ```bash
@@ -76,16 +78,28 @@ smokeCases();
 | `the build wrote pages` | the build produced at least one HTML page in `dist/` |
 | `404.html renders through the theme root layout` | `dist/404.html` exists (the guaranteed default page; consumers own their home page) **and** carries `data-theme-id` |
 | `the manifest's js.main bundle exists` | the asset manifest names a `js.main` bundle and the file is on disk in `dist/` |
-| `every internal link resolves` | the [internal link check](#the-internal-link-check) ([#430](https://github.com/omegajs-dev/omega/issues/430)) |
+| `every internal link resolves` | the [internal link check](#the-internal-link-check), pictures included ([#430](https://github.com/omegajs-dev/omega/issues/430)) |
 | `the built output audits clean` | the [four audit checks](#the-built-output-audit-checks): page meta, anchor fragments, image `alt`, sitemap orphans ([#468](https://github.com/omegajs-dev/omega/issues/468)), stale exceptions included |
 
 A failing case's message lists every offender. A failed case stops no other case, and your suites still run: one run names every break.
 
 ### The internal link check
 
-Every `href`/`src` in `dist/**/*.html` must land on something the same build wrote ([src/link-resolver.js](../../packages/web/src/link-resolver.js)). Nothing else in a build reads a link and asks whether the far end exists, so a nav pointing at pages that stopped being generated used to ship green.
-
-Resolution is omega's flat, extensionless URL contract: `/foo` is served by `dist/foo.html` or `dist/foo/index.html`, an asset path is the file itself, a relative value resolves against its emitting page's directory, and a trailing slash is the same page. A mounted project site (a build stamped with a path prefix) is read at its own base path, and a dead link is reported by its SITE url, the form the exception file is written in ([#755](https://github.com/omegajs-dev/omega/issues/755)). A directory is **not** a page: `/blog` needs `blog.html` or `blog/index.html`, never just `dist/blog/`. Anything with a scheme (`https:`, `mailto:`, `tel:`, `data:`, a brand's own app protocol), a protocol-relative host, or a bare `#fragment` leaves the site and is skipped. Code DISPLAY is skipped too ([#521](https://github.com/omegajs-dev/omega/issues/521)): a `<pre>` block prints escaped source, so an `href=` inside it is characters on the page (a docs snippet, or the section gallery's copyable args block), never a link the page emits.
+- **Every link and picture of a built page must land on something the same build wrote** ([src/link-resolver.js](../../packages/web/src/link-resolver.js)). `npx omega test` runs the check and fails on what it finds. A website's deploy runs it right before it publishes, and only warns ([deploys.md](../shared/deploys.md#the-verb--omega-deploy-on-every-target)).
+- **It reads** `href`, `src`, `poster`, each address in a `srcset`, and the ones in `data-lazy`, where what loads late has its address: `@src`, `@srcset` and `@bg`.
+- **An address resolves** by omega's flat, extensionless URL contract: `/foo` is served by `dist/foo.html` or `dist/foo/index.html`, an asset path is the file itself, a relative value resolves against its emitting page's directory, and a trailing slash is the same page.
+  - A directory is **not** a page: `/blog` needs `blog.html` or `blog/index.html`, never just `dist/blog/`.
+  - Names are compared letter by letter, capitals too, so a Mac answers as GitHub's runner does: `IMG_1.JPG` is not `IMG_1.jpg`.
+  - A code such as `%20` or `&amp;` is read as the character it stands for, and an exception is written with the character `&`.
+  - A mounted project site (a build stamped with a path prefix) is read at its own base path. An address of the site without that path is dead, and a dead one is reported by its SITE url, the form the exception file is written in ([#755](https://github.com/omegajs-dev/omega/issues/755)).
+- **What leaves the site is skipped**: anything with a scheme (`https:`, `mailto:`, `tel:`, `data:`, a brand's own app protocol), a protocol-relative host, or a bare `#fragment`.
+- **What a page only shows is no link** ([#521](https://github.com/omegajs-dev/omega/issues/521)): an address counts where it stands in a tag. Code in a `<pre>` or in a sentence, a comment and the text of a `<script>` are not read.
+- **A picture is one line and one exception.** omega writes eight addresses for one: four sizes, each in its own format and as `.webp`. A picture that is gone is named by its own address. One that lacks a size is named by that size, since a browser that picks it does not fall back.
+- **Not read**: a picture that a script or a stylesheet asks for, and the one a shared link shows (`og:image`). A post's is the same file as on its page.
+- **To put a post's main picture right**, one of three:
+  - put the file in the post's folder ([which file omega takes](template-kit.md#pictures-and-videos));
+  - name the file that is there: `post.image: "/assets/images/blog/post-12/cover.png"`;
+  - say it has none: `post.image: false`. The post then gets omega's panel for a post with no picture.
 
 **Exceptions are a last resort, declared per SOURCE PAGE** in `config/link-exceptions.json5` at the target root. No file at all is the state a brand should be in:
 
@@ -96,14 +110,15 @@ Resolution is omega's flat, extensionless URL contract: `/foo` is served by `dis
 }
 ```
 
-- The key is the dist-relative page emitting the link; the values are the site-absolute URLs it may leave unresolved. **Any other page linking at the same URL still fails**, so a brand page never rides on a declared gap.
-- **A declared exception that has started resolving is itself a failure.** An exception standing over a fixed link is a mask over the next regression at that URL, so the list has to shrink when the break is fixed.
+- The key is the dist-relative page emitting the link; the values are the site-absolute URLs it may leave unresolved, a picture's own address among them. **Any other page linking at the same URL still fails**, so a brand page never rides on a declared gap.
+  - A post's main picture also stands on the blog's lists, so a line in the post is shorter than its exceptions.
+- **A declared exception that has started resolving is itself a failure.** An exception standing over a fixed link is a mask over the next regression at that URL, so the list has to shrink when the break is fixed. It fails `npx omega test`, and a deploy does not name it.
 - The file is json5 ([#490](https://github.com/omegajs-dev/omega/issues/490)) because an exception has to carry the reason it exists **beside it**, in a comment. A rationale kept in a worksheet somewhere never travels with the list.
 - A malformed file is a hard error, never a silently empty map. A missing `config/link-exceptions.json5` is no exceptions; no other name is read.
 
 ### The built-output audit checks
 
-Four more static scans of the same `dist/`, siblings of the link check in every way: same walk, same exception file, same "a declaration that has started passing is itself a failure" rule ([src/dist-audit.js](../../packages/web/src/dist-audit.js)). They are cheap and programmatic on purpose: the heavy audits (Lighthouse, HTML validation, spelling, page speed) cost minutes per run and stay out of this tier.
+Four more static scans of the same `dist/`, siblings of the link check in every way but one, since a deploy does not run them: same walk, same reading of a page's tags, same exception file, same "a declaration that has started passing is itself a failure" rule ([src/dist-audit.js](../../packages/web/src/dist-audit.js)). They are cheap and programmatic on purpose: the heavy audits (Lighthouse, HTML validation, spelling, page speed) cost minutes per run and stay out of this tier.
 
 | Check | What must hold | Read off the build |
 |---|---|---|

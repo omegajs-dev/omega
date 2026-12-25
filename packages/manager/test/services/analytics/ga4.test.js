@@ -1,10 +1,10 @@
 /**
  * Analytics service tests: GA4 streams and the Firebase link against a
  * method-level recording fake of the Analytics Admin API, plus the Meta and
- * TikTok pixel provisioning and token checks.
+ * TikTok pixel provisioning and token checks, and what a refused write does.
  */
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/analytics/index.js');
@@ -13,13 +13,21 @@ const { TikTokBusinessAPI } = require('../../../src/services/analytics/lib/tikto
 const { resolveGoogleProperty } = require('../../../src/services/analytics/lib/property-flow.js');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
+const JSON5 = require('json5');
 
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { denied } = require('../../lib/cloud-fixture.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 /** The brand .env the analytics service writes each stream secret into. */
 const readEnv = (brandRoot) => jetpack.read(join(brandRoot, '.env')) || '';
+
+/** The measurement id of each target that has one in the brand's omega.json5, by the target's name. */
+const measurementIds = (brandRoot) => Object.fromEntries(Object.entries(JSON5.parse(readConfigSource(brandRoot)).targets)
+  .map(([name, target]) => [name, target.analytics?.providers?.google?.id])
+  .filter(([, id]) => id));
 
 // Tests must never see real credentials from the shell environment, nor a stream
 // secret: the handler seeds its fallback from the env it is handed
@@ -131,7 +139,7 @@ const READ_METHODS = [
   'listMeasurementProtocolSecrets', 'listFirebaseLinks', 'listAccounts', 'listProperties',
 ];
 const MUTATING_METHODS = [
-  'createWebDataStream', 'updateDataStream', 'updateEnhancedMeasurementSettings',
+  'createProperty', 'createWebDataStream', 'updateDataStream', 'updateEnhancedMeasurementSettings',
   'createMeasurementProtocolSecret', 'deleteMeasurementProtocolSecret',
   'createFirebaseLink', 'deleteFirebaseLink',
 ];
@@ -217,6 +225,43 @@ function fakePixelApi(responses = {}) {
   return api;
 }
 
+// ─── What a provider refuses ──────────────────────────────────────────
+
+// The stream Firebase makes when it links, before omega names it
+const AUTO_STREAM = {
+  name: `properties/${PROPERTY}/dataStreams/103`,
+  type: 'WEB_DATA_STREAM',
+  displayName: 'Web App',
+  webStreamData: { measurementId: 'G-FIREBASE1' },
+};
+
+/** What Google may refuse: the step it fails, and how the property differs. */
+const REFUSALS = {
+  'a stream': { step: 'google-streams', drift: { listDataStreams: [BACKEND_STREAM, FIREBASE_STREAM], createWebDataStream: denied } },
+  'the name of a stream': {
+    step: 'google-streams',
+    drift: { listDataStreams: [{ ...WEB_STREAM, displayName: 'Old Stream Name' }, BACKEND_STREAM, FIREBASE_STREAM], updateDataStream: denied },
+  },
+  'the settings of a stream': {
+    step: 'google-streams',
+    drift: { getEnhancedMeasurementSettings: { ...ENHANCED_ALL, scrollsEnabled: false }, updateEnhancedMeasurementSettings: denied },
+  },
+  'an API secret': { step: 'google-streams', drift: { listMeasurementProtocolSecrets: [], createMeasurementProtocolSecret: denied } },
+  'the link to the Firebase project': {
+    step: 'google-firebase-link',
+    drift: { listFirebaseLinks: [], listAccounts: [], listProperties: [], createFirebaseLink: denied },
+  },
+  'the name of the stream Firebase made': {
+    step: 'google-firebase-link',
+    drift: { listDataStreams: [WEB_STREAM, BACKEND_STREAM, AUTO_STREAM], updateDataStream: denied },
+  },
+};
+
+// Google's answer until the owner accepts its data terms on the property's own page
+function termsNotAccepted() {
+  throw new Error('HTTP 403: User Data Collection Acknowledgement required.');
+}
+
 // ─── Near-zero-input Meta pass ─────────────────────────────────────────
 // The run acquires what it needs instead of demanding it in config first: the
 // token via the Enter-gated walk to the page that mints it, the ad account from
@@ -299,13 +344,59 @@ describe('analytics', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.mutations().length, 0);
+    assert.strictEqual(result.changes, undefined);
 
-    assert.strictEqual(result.output.streams.resolved.web.measurementId, 'G-WEB1');
-    assert.strictEqual(result.output.streams.resolved.backend.streamId, '102');
-    assert.strictEqual(result.output.firebaseLink.linked, true);
     assert.strictEqual(result.output.meta.tokenConfigured, true);
     assert.strictEqual(result.output.tiktok.tokenConfigured, true);
   });
+
+  // ─── What a provider refuses ─────────────────────────────────────────────────
+  for (const [what, { step, drift }] of Object.entries(REFUSALS)) {
+    test(`${step}: ${what} refused fails the step with Google's reason, and the later steps run`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const meta = fakePixelApi({ listPixels: [{ id: 'PX-EXISTING', name: 'Fixture Brand' }] });
+
+      const result = await runService(brandConfig({ metaAccount: '1234567890' }), {
+        analytics: fakeAnalytics({ ...convergedResponses(), ...drift }), meta, metaToken: 'meta-token',
+      });
+
+      assertRefusedAlone(result, step, /The caller does not have permission/);
+      assert.strictEqual(meta.callsTo('listPixels').length, 1, 'the step after both ran');
+    });
+  }
+
+  test('google-streams: one target\'s stream refused leaves the other\'s made, and nothing is asked for the one that is not there', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    const api = fakeAnalytics({
+      ...convergedResponses(),
+      listDataStreams: [FIREBASE_STREAM],
+      createWebDataStream: (propertyId, { defaultUri }) => (defaultUri === `https://${DOMAIN}` ? denied() : BACKEND_STREAM),
+    });
+
+    const result = await runService(brandConfig(), { analytics: api, brandRoot });
+
+    assertRefusedAlone(result, 'google-streams', /The caller does not have permission/);
+    assert.deepStrictEqual(ended(result, 'google-streams').toSorted(), ['failed', 'made']);
+    assert.deepStrictEqual(measurementIds(brandRoot), { backend: 'G-BACK1' });
+    assert.deepStrictEqual(api.callsTo('listMeasurementProtocolSecrets').map(({ args }) => args[1]), ['102']);
+  });
+
+  for (const [provider, account, reason] of [
+    ['meta', { metaAccount: '1234567890' }, 'Meta API error (400): (#200) Requires ads_management permission'],
+    ['tiktok', { tiktokAccount: '7000000000000000001', metaDisabled: true }, 'TikTok API error (40002): Advertiser not authorized'],
+  ]) {
+    test(`${provider}-pixel: a refused pixel fails the step with the platform's reason, and nothing is saved`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+      const pixels = fakePixelApi({ listPixels: [], createPixel: () => { throw new Error(reason); } });
+
+      const result = await runService(brandConfig({ google: false, ...account }), { [provider]: pixels, [`${provider}Token`]: 'fixture-token', brandRoot });
+
+      assertRefusedAlone(result, `${provider}-pixel`, new RegExp(escapeRegex(reason)));
+      assert.strictEqual(readConfigSource(brandRoot), FIXTURE_CONFIG);
+    });
+  }
 
   // ─── Stream reconciliation ───────────────────────────────────────────────────
   test('analytics: missing streams are created with the per-target URI and display name', async () => {
@@ -323,15 +414,16 @@ describe('analytics', () => {
       }),
     });
 
-    const result = await runService(brandConfig(), { analytics: api });
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    const result = await runService(brandConfig(), { analytics: api, brandRoot });
 
     const creates = api.callsTo('createWebDataStream');
     assert.strictEqual(creates.length, 2);
     assert.deepStrictEqual(creates[0].args[1], { defaultUri: `https://${DOMAIN}`, displayName: 'Fixture Brand - Website' });
     assert.deepStrictEqual(creates[1].args[1], { defaultUri: `https://api.${DOMAIN}`, displayName: 'Fixture Brand - Backend' });
 
-    assert.strictEqual(result.output.streams.resolved.web.measurementId, 'G-NEW201');
-    assert.strictEqual(result.output.streams.resolved.backend.measurementId, 'G-NEW202');
+    assert.deepStrictEqual(ended(result), ['made', 'made']);
+    assert.deepStrictEqual(measurementIds(brandRoot), { web: 'G-NEW201', backend: 'G-NEW202' });
     // Correctly-named creations need no rename
     assert.strictEqual(api.callsTo('updateDataStream').length, 0);
   });
@@ -357,7 +449,8 @@ describe('analytics', () => {
         api: { type: 'backend' },
       },
     });
-    const result = await runService(config, { analytics: api });
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    await runService(config, { analytics: api, brandRoot });
 
     const creates = api.callsTo('createWebDataStream').map((call) => call.args[1]);
     assert.deepStrictEqual(creates, [
@@ -370,7 +463,7 @@ describe('analytics', () => {
     ]);
 
     // Everything downstream is keyed by the NAME the brand declared
-    assert.deepStrictEqual(Object.keys(result.output.streams.resolved), ['web', 'community', 'api']);
+    assert.deepStrictEqual(measurementIds(brandRoot), { web: 'G-NEW301', community: 'G-NEW302', api: 'G-NEW303' });
   });
 
   test('analytics: a brand on a default Pages host streams its website and its Cloud Functions API, and no other target', async () => {
@@ -391,13 +484,14 @@ describe('analytics', () => {
       url: 'https://dreamr-design.github.io/dreamr-web',
       targets: { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } },
     });
-    const result = await runService(config, { analytics: api });
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    await runService(config, { analytics: api, brandRoot });
 
     assert.deepStrictEqual(api.callsTo('createWebDataStream').map((call) => call.args[1]), [
       { defaultUri: 'https://dreamr-design.github.io/dreamr-web', displayName: 'Fixture Brand - Website' },
       { defaultUri: `https://us-central1-${PROJECT}.cloudfunctions.net/omega_api`, displayName: 'Fixture Brand - Backend' },
     ]);
-    assert.deepStrictEqual(Object.keys(result.output.streams.resolved), ['web', 'backend'], 'a desktop has no address on a Pages host');
+    assert.deepStrictEqual(Object.keys(measurementIds(brandRoot)), ['web', 'backend'], 'a desktop has no address on a Pages host');
   });
 
   // ─── Measurement id → config ──────────────────────────────────────────
@@ -507,21 +601,23 @@ describe('analytics', () => {
     assert.ok(!readConfigSource(brandRoot).includes('finallyclean'));
   });
 
-  test('analytics: the data-collection acknowledgement gate warns instead of failing', async () => {
+  test('analytics: the data-collection acknowledgement gate warns with its name instead of failing', async () => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
-      listMeasurementProtocolSecrets: () => {
-        throw new Error('HTTP 403: User Data Collection Acknowledgement required.');
-      },
+      listMeasurementProtocolSecrets: termsNotAccepted,
+      createMeasurementProtocolSecret: termsNotAccepted,
     });
 
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
 
     assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined);
+    assert.deepStrictEqual(operationsOf(result.warned), ['google-streams']);
+    assert.match(result.warned[0].reason, /acknowledg|terms|data[- ]collection/i);
     assert.strictEqual(readEnv(brandRoot), ''); // no secret resolved, nothing written
-    assert.strictEqual(api.mutations().length, 0);
+    assert.ok(!ended(result).includes('made'), 'none is said to be made');
   });
 
   test('analytics: interactive acknowledgement: Enter-gated open, retry poll lands the secret in ONE run', async (t) => {
@@ -530,13 +626,9 @@ describe('analytics', () => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
-      listMeasurementProtocolSecrets: () => {
-        throw new Error('HTTP 403: User Data Collection Acknowledgement required.');
-      },
+      listMeasurementProtocolSecrets: termsNotAccepted,
       createMeasurementProtocolSecret: () => {
-        if (!acked) {
-          throw new Error('HTTP 403: User Data Collection Acknowledgement required.');
-        }
+        if (!acked) termsNotAccepted();
         return { name: `properties/${PROPERTY}/dataStreams/101/measurementProtocolSecrets/s9`, displayName: 'Secret', secretValue: 'freshcleansecret' };
       },
     });
@@ -587,7 +679,8 @@ describe('analytics', () => {
     });
 
     assert.strictEqual(result.status, 'warned');
-    assert.match(result.output.streams.error, /not found/);
+    assert.ok(operationsOf(result.warned).includes('google-streams'));
+    assert.strictEqual(api.mutations().length, 0);
   });
 
   test('analytics: firebase measurementId missing from the property warns of a cross-link', async () => {
@@ -629,7 +722,25 @@ describe('analytics', () => {
     const creates = api.callsTo('createFirebaseLink');
     assert.strictEqual(creates.length, 1);
     assert.deepStrictEqual(creates[0].args, [PROPERTY, PROJECT]);
-    assert.strictEqual(result.output.firebaseLink.linked, true);
+    assert.strictEqual(result.status, 'success');
+  });
+
+  test('analytics: a link Google will not remove from the wrong property fails the step, and none is made on the right one', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const api = fakeAnalytics({
+      ...convergedResponses(),
+      listFirebaseLinks: (propertyId) => (propertyId === '777'
+        ? [{ name: 'properties/777/firebaseLinks/fl9', project: `projects/${PROJECT_NUMBER}` }]
+        : []),
+      listAccounts: [{ name: `accounts/${ACCOUNT}`, displayName: 'Fixture Account' }],
+      listProperties: [{ name: 'properties/777', displayName: 'Wrong Property' }],
+      deleteFirebaseLink: denied,
+    });
+
+    const result = await runService(brandConfig(), { analytics: api });
+
+    assertRefusedAlone(result, 'google-firebase-link', /The caller does not have permission/);
+    assert.deepStrictEqual(api.callsTo('createFirebaseLink'), []);
   });
 
   // the delete and the create are ONE walk's work. GA holds a
@@ -662,8 +773,7 @@ describe('analytics', () => {
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
 
-      assert.strictEqual(result.status, 'success', 'the link landed in this walk — nothing owed to a rerun');
-      assert.strictEqual(result.output.firebaseLink.linked, true);
+      assert.strictEqual(result.status, 'success', 'the link landed in this walk: nothing is owed to a rerun');
       assert.strictEqual(api.callsTo('createFirebaseLink').length, 3, 'the create was retried on a later tick, not abandoned');
     } finally {
       tty.close();
@@ -693,7 +803,9 @@ describe('analytics', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(result.warned, [{ operation: 'google-firebase-link', reason: 'the Firebase link is not ready yet: rerun in a minute' }]);
+      assert.strictEqual(result.failed, undefined);
+      assert.deepStrictEqual(operationsOf(result.warned), ['google-firebase-link']);
+      assert.match(result.warned[0].reason, /link/i);
     } finally {
       tty.close();
     }
@@ -711,21 +823,15 @@ describe('analytics', () => {
     });
 
     assert.strictEqual(result.status, 'warned');
-    assert.match(result.output.firebaseLink.error, /different project/);
-    assert.strictEqual(api.callsTo('deleteFirebaseLink').length, 0);
+    assert.deepStrictEqual(operationsOf(result.warned), ['google-firebase-link']);
+    assert.match(result.warned[0].reason, /project/);
+    assert.strictEqual(api.mutations().length, 0);
   });
 
   test('analytics: the Firebase auto-stream ("Web App", no URI) is normalized after link check', async () => {
-    const autoStream = {
-      name: `properties/${PROPERTY}/dataStreams/103`,
-      type: 'WEB_DATA_STREAM',
-      displayName: 'Web App',
-      webStreamData: { measurementId: 'G-FIREBASE1' },
-    };
-
     const api = fakeAnalytics({
       ...convergedResponses(),
-      listDataStreams: [WEB_STREAM, autoStream],
+      listDataStreams: [WEB_STREAM, AUTO_STREAM],
       updateDataStream: {},
     });
 
@@ -740,7 +846,7 @@ describe('analytics', () => {
       webStreamData: { defaultUri: `https://${PROJECT}.firebaseapp.com` },
     });
     assert.deepStrictEqual(updates[0].args[3], ['displayName', 'webStreamData.defaultUri']);
-    assert.strictEqual(result.output.firebaseLink.streamUpdated.updated, true);
+    assert.deepStrictEqual(ended(result, 'google-firebase-link'), ['made']);
   });
 
   // ─── Pixel tokens ────────────────────────────────────────────────────────────
@@ -870,7 +976,8 @@ describe('analytics', () => {
     assert.strictEqual(readConfigSource(brandRoot), before, 'nothing lands in config');
   });
 
-  test('analytics: dry-run plans the pixel create and writes nothing', async () => {
+  test('analytics: dry-run plans the pixel create and writes nothing', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const meta = fakePixelApi({ listPixels: [] }); // createPixel would throw
@@ -881,7 +988,8 @@ describe('analytics', () => {
     );
 
     assert.strictEqual(meta.callsTo('createPixel').length, 0);
-    assert.deepStrictEqual(result.output.meta, { planned: 'create', name: 'Fixture Brand' });
+    assert.deepStrictEqual(ended(result, 'meta-pixel'), ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
@@ -1101,7 +1209,8 @@ describe('analytics', () => {
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('analytics: dry-run on a fully drifted brand performs zero mutations', async () => {
+  test('analytics: dry-run on a fully drifted brand performs zero mutations, and each change is one "would" line and one planned entry', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
     const api = fakeAnalytics({
       getProperty: { name: `properties/${PROPERTY}` },
       listDataStreams: [], // no streams → both would be created
@@ -1118,11 +1227,11 @@ describe('analytics', () => {
     });
 
     assert.strictEqual(api.mutations().length, 0);
-    assert.strictEqual(result.output.streams.planned.length, 2);
-    assert.deepStrictEqual(result.output.firebaseLink.planned, [
-      'unlink from property 777',
-      `link to property ${PROPERTY}`,
-    ]);
+    assert.strictEqual(result.failed, undefined);
+    assert.ok(ended(result, 'google-streams').length >= 2, 'a stream for each target');
+    assert.deepStrictEqual([...new Set(operationsOf(result.changes))], ['google-streams', 'google-firebase-link']);
+    assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
+    assert.deepStrictEqual(unsaid(result, lines), []);
   });
 
   // ─── Interactive account + property flow (config-landing) ────────────────────
@@ -1171,6 +1280,8 @@ describe('analytics', () => {
         brand: { id: 'fixture-brand', name: 'Fixture Brand', url: `https://${DOMAIN}` },
         analytics: { providers: { google: { accountId: ACCOUNT, propertyId: null, timeZone: 'America/Los_Angeles', currency: 'USD' } } },
       },
+      // The runner's list for the setup
+      changes: [],
     };
     const tty = openTtyPrompt();
 
@@ -1186,10 +1297,58 @@ describe('analytics', () => {
         accountId: ACCOUNT,
         body: { displayName: `Fixture Brand (${DOMAIN})`, timeZone: 'America/Los_Angeles', currencyCode: 'USD' },
       }]);
+      assert.deepStrictEqual(ended(context), ['made']);
       assert.ok(readConfigSource(brandRoot).includes('propertyId: "424242"'));
     } finally {
       tty.close();
     }
+  });
+
+  test('property-flow: a property Google refuses to make fails the service under `setup`: nothing is saved, no step runs, and the run may go on', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const config = brandConfig({ google: false, metaDisabled: true, tiktokId: 'TT456' });
+    config.analytics.providers.google.accountId = ACCOUNT;
+    const api = fakeAnalytics({ listProperties: [], createProperty: denied });
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runService(config, { analytics: api, tiktokToken: 'tiktok-token', brandRoot });
+    await tty.answer('Set up now?', '\r');
+    await tty.answer('Select GA4 property:', '\r'); // "+ Create new property" is the only choice
+    const result = await run;
+
+    assertRefusedAlone(result, 'setup', /The caller does not have permission/);
+    assert.deepStrictEqual(api.mutations().map(({ method }) => method), ['createProperty']);
+    assert.strictEqual(result.output?.tiktok, undefined, 'no step ran');
+    assert.strictEqual(readConfigSource(brandRoot), FIXTURE_CONFIG);
+  });
+
+  test('property-flow: an account picked for a property Google then refuses is not saved, and the next run asks for it again', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    const responses = { ...convergedResponses(), listAccounts: [{ name: `accounts/${ACCOUNT}`, displayName: 'Fixture Account' }], listProperties: [] };
+
+    /** One run at a terminal, whose person picks the account and asks for a new property. */
+    const pickAndMake = async (createProperty) => {
+      const tty = openTtyPrompt();
+      try {
+        const run = runService(brandConfig({ google: false, metaDisabled: true }), { analytics: fakeAnalytics({ ...responses, createProperty }), brandRoot });
+        await tty.answer('Set up now?', '\r');
+        await tty.answer('Select Google Analytics account:', '\r');
+        await tty.answer('Select GA4 property:', '\r'); // "+ Create new property" is the only choice
+        return await run;
+      } finally {
+        tty.close();
+      }
+    };
+
+    assertRefusedAlone(await pickAndMake(denied), 'setup', /The caller does not have permission/);
+    assert.strictEqual(readConfigSource(brandRoot), FIXTURE_CONFIG);
+
+    assert.strictEqual((await pickAndMake({ name: `properties/${PROPERTY}` })).status, 'success');
+    const { accountId, propertyId } = JSON5.parse(readConfigSource(brandRoot)).analytics.providers.google;
+    assert.deepStrictEqual([accountId, propertyId], [ACCOUNT, PROPERTY]);
   });
 
   test('property-flow: company-inherited account resolves with the company-default note, no prompt', async (t) => {

@@ -17,7 +17,7 @@ const { input } = require('@omega.js/devkit/prompt');
 const { withSpinner } = require('@omega.js/devkit/flows');
 const { resolveLogoAuth, generateBrandmark, MRLOGO_URL } = require('./lib/brandmark-api.js');
 const { resolveResetKinds, resetAssetsCache } = require('./lib/reset.js');
-const { canPrompt } = require('../../lib/run-gates.js');
+const { canPrompt, dryRunPlan } = require('../../lib/run-gates.js');
 const { MINT_ROOT, BRANDMARK_SOURCE, levelFile } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
@@ -36,13 +36,7 @@ module.exports.run = createServiceRunner({
     if (!brandmark) {
       if (!context.options?.dryRun) {
         try {
-          const auth = await resolveLogoAuth({
-            brandConfig: context.brandConfig,
-            brandRoot,
-            companyRoot,
-            log: (line) => console.log(`    ${line}`),
-            env,
-          });
+          const auth = await resolveLogoAuth(context);
 
           if (auth) {
             const direction = canPrompt(context.options)
@@ -72,11 +66,13 @@ module.exports.run = createServiceRunner({
     if (resetKinds.length > 0) {
       const dryRun = context.options?.dryRun || false;
       const { removed } = resetAssetsCache({ outDir, kinds: resetKinds, dryRun });
-      const what = `${chalk.bold(resetKinds.join(' + '))} ${chalk.dim(`(${removed.length} path${removed.length === 1 ? '' : 's'} under ${MINT_ROOT}/)`)}`;
+      const what = `${resetKinds.join(' + ')} (${removed.length} path${removed.length === 1 ? '' : 's'} under ${MINT_ROOT}/)`;
 
-      console.log(dryRun
-        ? `    ${chalk.yellow('[DRY RUN]')} Would reset ${what}`
-        : `    ${chalk.yellow('↺')} Reset ${what}; regenerating below`);
+      if (dryRun) {
+        dryRunPlan(`reset ${what}`);
+      } else {
+        console.log(`    ${chalk.yellow('↺')} Reset ${what}; regenerating below`);
+      }
     }
 
     return {

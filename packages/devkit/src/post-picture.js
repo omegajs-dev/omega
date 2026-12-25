@@ -1,0 +1,72 @@
+/**
+ * The pictures of a website: where a post's is, and which ones the build makes
+ * sizes of. Whether a file is there is the caller's question, through
+ * `hasFile(address)`: the build asks its disk, the backend asks a listing from
+ * GitHub.
+ */
+
+// Where a page finds the pictures, the one folder the build makes sizes in
+const PICTURES = '/assets/images/';
+
+// In this order: the first one with a file is the picture
+const SIZED_ENDINGS = ['.jpg', '.jpeg', '.png'];
+
+// The folders whose pictures stay as they are: the head links the favicon set by
+// its exact names, and omega's own core pictures are small already
+const WHOLE_FOLDERS = ['favicon', 'core'];
+
+/**
+ * Does a build make sizes of this picture (`-640px`, and each as `.webp`)? The
+ * build asks it of each file, a tag of the address it writes, so a page names no
+ * size that is never made.
+ * @param {string} address - the picture's address on a page, a query or not
+ * @returns {boolean}
+ */
+function hasSizes(address) {
+  const [file] = String(address).split(/[?#]/);
+  if (!file.startsWith(PICTURES)) return false;
+
+  const [folder] = file.slice(PICTURES.length).split('/');
+  return !WHOLE_FOLDERS.includes(folder) && SIZED_ENDINGS.some((ending) => file.toLowerCase().endsWith(ending));
+}
+
+/**
+ * The folder of a post's pictures, as a page addresses it. Its source lies at
+ * the same path under the website's `src/`.
+ * @param {string|number} id - `post.id`
+ * @returns {string}
+ */
+function postPictureFolder(id) {
+  return `${PICTURES}blog/post-${id}/`;
+}
+
+/**
+ * The picture at an address that names no ending.
+ * @param {string} base - the address, without its ending
+ * @param {function(string): boolean} hasFile - is there a file at this address?
+ * @returns {string} `base` with the first ending whose file is there, else with `.jpg`
+ */
+function pictureAt(base, hasFile) {
+  const ending = SIZED_ENDINGS.find((candidate) => hasFile(`${base}${candidate}`)) || SIZED_ENDINGS[0];
+  return `${base}${ending}`;
+}
+
+/**
+ * A post's main picture: the one it names, none for `image: false`, else the
+ * file of its own name in its own folder. A post with no id has its name there.
+ * @param {object} post
+ * @param {string|false} [post.image] - `post.image`
+ * @param {string|number} [post.id] - `post.id`
+ * @param {string} post.slug - the post's name, a date in front or not
+ * @param {function(string): boolean} hasFile - is there a file at this address?
+ * @returns {string} '' for a post with no picture
+ */
+function postPicture({ image, id, slug }, hasFile) {
+  if (image) return image;
+  if (image === false) return '';
+
+  const name = slug.replace(/^\d{4}-\d{2}-\d{2}-/, '');
+  return pictureAt(`${postPictureFolder(id || slug)}${name}`, hasFile);
+}
+
+module.exports = { PICTURES, SIZED_ENDINGS, hasSizes, postPictureFolder, pictureAt, postPicture };
