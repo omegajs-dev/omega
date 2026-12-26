@@ -2,10 +2,69 @@
 // to main). Keys take dot-notation ('window.main.bounds') natively. The API and where the
 // file lives: docs/desktop/storage.md.
 
+const { SAVED_KEY } = require('@omega.js/account/saved-account');
+const { SIGN_IN_KEY } = require('@omega.js/client/modules/sign-in.js');
 const LoggerLite = require('./logger-lite.js');
 const ipc = require('./ipc.js');
+const { refuseForeign, tellOwnPages } = require('./_own-page.js');
 
 const logger = new LoggerLite('storage');
+
+// What stands in a part of the store while a key is asked about: every step into it stays on it
+const MARK = new Proxy({}, { get: () => MARK });
+
+/**
+ * electron-store, able to say where a key leads. Its own get() walks the key, so no spelling
+ * (`\auth`, `auth[0]`) is read here in another way than when the value itself is asked for.
+ * @param {Function} ElectronStore - the class, which is loaded at the start
+ * @returns {Function} the class with `leadsInto(key, names)`: whether a key ends in one of these parts
+ */
+function askable(ElectronStore) {
+  return class extends ElectronStore {
+    // What get() walks in place of the file, while a key is asked about
+    _standIn = null;
+
+    // Read by the constructor of the class itself too, before the field is there
+    get store() {
+      return this._standIn ?? super.store;
+    }
+
+    set store(value) {
+      super.store = value;
+    }
+
+    leadsInto(key, names) {
+      this._standIn = Object.fromEntries(names.map((name) => [name, MARK]));
+
+      try {
+        return this.get(key) === MARK;
+      } finally {
+        this._standIn = null;
+      }
+    }
+  };
+}
+
+// What main keeps for itself: the copy of the person signed in (lib/auth.js), and the one-time
+// value that makes the app take the answer of a sign-in (lib/_sign-in.js). No page can read,
+// change or hear of either: the app's own and the website's reach the rest of this store, and
+// a page of another site nothing of it.
+const MAINS_OWN = [SAVED_KEY, SIGN_IN_KEY];
+
+// Whether a key leads to one of them
+function isMainsOwn(key) {
+  // One that is no text does: the store answers it with everything it holds, and takes an
+  // object as many keys at once
+  return typeof key !== 'string' || storage._store.leadsInto(key, MAINS_OWN);
+}
+
+// The key a page changes, or a throw that says why it may not
+function changeable(key) {
+  if (isMainsOwn(key)) {
+    throw new Error(`storage: ${JSON.stringify(key)} is not a key a window can change`);
+  }
+  return key;
+}
 
 const storage = {
   _initialized: false,
@@ -28,7 +87,7 @@ const storage = {
       // unbundled (the framework's own harness), Node resolves it from the package's
       // node_modules. Pinned by test/boot/storage-bundled.test.js.
       const mod = await import('electron-store');
-      ElectronStore = mod.default || mod;
+      ElectronStore = askable(mod.default || mod);
     } catch (e) {
       logger.warn(`electron-store not available — storage running as no-op. (${e.message})`);
       storage._initialized = true;
@@ -64,11 +123,16 @@ const storage = {
       return;
     }
 
-    ipc.handle('desktop:storage:get',    ({ key, def }) => storage.get(key, def));
-    ipc.handle('desktop:storage:set',    ({ key, val }) => { storage.set(key, val); return true; });
-    ipc.handle('desktop:storage:delete', ({ key })      => { storage.delete(key); return true; });
-    ipc.handle('desktop:storage:has',    ({ key })      => storage.has(key));
-    ipc.handle('desktop:storage:clear',  ()             => { storage.clear(); return true; });
+    const serve = (verb, answer) => ipc.handle(`desktop:storage:${verb}`, (payload, event) => {
+      refuseForeign(storage._omega, event, 'use the store');
+      return answer(payload);
+    });
+
+    serve('get',    ({ key, def }) => (isMainsOwn(key) ? def : storage.get(key, def)));
+    serve('set',    ({ key, val }) => { storage.set(changeable(key), val); return true; });
+    serve('delete', ({ key })      => { storage.delete(changeable(key)); return true; });
+    serve('has',    ({ key })      => !isMainsOwn(key) && storage.has(key));
+    serve('clear',  ()             => { storage._clearForWindow(); return true; });
 
     storage._ipcRegistered = true;
   },
@@ -101,7 +165,7 @@ const storage = {
       });
     }
 
-    // Broadcast change to all renderers so renderer caches can invalidate.
+    // Tell the renderers of the change so their caches can invalidate.
     storage._broadcast(key, value, previous);
   },
 
@@ -141,6 +205,14 @@ const storage = {
     storage._broadcast('*', undefined, undefined);
   },
 
+  // A window's clear() leaves what main keeps for itself. One write, so it is never gone.
+  _clearForWindow() {
+    const kept = MAINS_OWN.filter((key) => storage._store.has(key)).map((key) => [key, storage._store.get(key)]);
+
+    storage._store.store = Object.fromEntries(kept);
+    storage._broadcast('*', undefined, undefined);
+  },
+
   // Subscribe to changes for a specific key. Returns an unsubscribe function.
   onChange(key, fn) {
     if (!storage._changeSubs[key]) {
@@ -160,8 +232,8 @@ const storage = {
   },
 
   _broadcast(key, value, previous) {
-    if (!ipc._initialized) return;
-    ipc.broadcast('desktop:storage:change', { key, value, previous });
+    if (!ipc._initialized || isMainsOwn(key)) return;
+    tellOwnPages(storage._omega, 'desktop:storage:change', { key, value, previous });
   },
 
   // Expose the on-disk path (handy for debugging)

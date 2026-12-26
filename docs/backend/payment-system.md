@@ -15,8 +15,9 @@ The payment system follows a linear pipeline: **Intent → Webhook → On-Write 
 2. **Webhook** (`POST /payments/webhook?provider=X&key=Y`): Provider sends event data. @omega.js/backend parses and categorizes the event (`subscription` or `one-time`), extracts the UID, and saves to `payments-webhooks/{eventId}` with `status: 'pending'`.
 
 3. **On-Write** (Firestore trigger on `payments-webhooks/{eventId}`): Fetches the resource from the provider API — [the only trusted source](#a-lookup-the-provider-cannot-answer-never-processes-the-payload), never the object the webhook body carried — transforms it into a unified object, detects state transitions, dispatches handlers, tracks analytics, and writes to `users/{uid}.subscription` (subscriptions) and `payments-orders/{orderId}`.
+   - An event is taken from `pending` to `processing` in one transaction (`libraries/take-job.js`), so two deliveries of it run once. The sign-up jobs and the dispute alerts are taken the same way.
 
-4. **Transitions** (fire-and-forget): Handler files run asynchronously after detection. Failures never block webhook processing. Skipped during tests unless `TEST_EXTENDED_MODE` is set.
+4. **Transitions**: the handler of a detected transition sends the order's mail. The function [waits for it](#transition-handlers), and one that fails undoes no payment. Skipped during tests unless `TEST_EXTENDED_MODE` is set.
 
 ### A lookup the provider cannot answer never processes the payload
 
@@ -82,7 +83,7 @@ A miss **falls back, never refuses**: the scan covers only the last 25 hosted pa
 
 ### The writes are one batch
 
-The three writes an event produces — `users/{uid}.subscription` (subscriptions only), `payments-orders/{orderId}`, and `payments-intents/{orderId}` — land in **ONE Firestore batch**. As separate awaits, anything that threw between them left the state split: a user who paid with no order behind it, or an order whose intent still said `pending`. The batch makes it all-or-nothing. Transition dispatch and analytics stay **outside** the batch — they are fire-and-forget and must never gate the writes.
+The three writes an event produces (`users/{uid}.subscription` (subscriptions only), `payments-orders/{orderId}`, and `payments-intents/{orderId}`) land in **ONE Firestore batch**. As separate awaits, anything that threw between them left the state split: a user who paid with no order behind it, or an order whose intent still said `pending`. The batch makes it all-or-nothing. The order's mail, the ad platforms and the lists stay **outside** it ([below](#transition-handlers)) and never gate it.
 
 ### A refund merges into the purchase
 
@@ -148,7 +149,7 @@ A user doc is born at **signup**, behind a real Firebase auth user. A payment ev
 
 The seam is real, not theoretical: a QA checkout run locally against the emulator with real test-mode keys has its webhooks delivered to the **deployed** backend (the emulator has no webhook path), and `customer.subscription.created` for an emulator-only uid used to mint a LIVE `users/{uid}` holding nothing but a subscription block. Residue that predates the guards is cleaned up by the users migration, which flags exactly this shape as an orphan.
 
-The opposite direction is healed rather than refused: a real account whose user doc went missing gets it recreated when it next authenticates ([common-operations.md](common-operations.md#a-missing-user-doc-heals-here)), so a genuine customer never arrives at the checkout guard above without a doc.
+- The opposite direction is mended rather than refused: a real account whose record is missing gets it with its next request ([common-operations.md](common-operations.md#an-account-always-has-its-record)), so a genuine customer never arrives at the checkout guard above without a doc.
 
 ## 3-Layer Architecture
 
@@ -158,7 +159,7 @@ The payment system is cleanly separated into three independent layers:
 |-------|---------|-------|
 | **Provider input** (Stripe, PayPal, Chargebee, Coinbase Commerce, Test) | Parse raw webhooks + transform to unified shape | Helper tests per provider (`payment/stripe/to-unified-subscription.js`, `payment/paypal/to-unified-one-time.js`, `payment/coinbase/parse-webhook.js`, etc.) |
 | **Unified pipeline** (provider-agnostic) | Transition detection, Firestore writes, analytics | Journey tests (`journey-payments-*.js`) |
-| **Transition handlers** (fire-and-forget) | Emails, notifications, side effects | Skipped during tests unless `TEST_EXTENDED_MODE` |
+| **Transition handlers** (waited for, never fatal) | Emails, notifications, side effects | Skipped during tests unless `TEST_EXTENDED_MODE` |
 
 Each provider transforms its raw data into the **same unified shape**. Once data enters the pipeline, the code doesn't know or care which provider it came from. This means:
 - Adding a new provider = implement the provider interface (below). The pipeline handles the rest.
@@ -271,6 +272,10 @@ A route reads the caller as `user`, already a `User`. Framework code that holds 
 
 The getters never reach `toJSON()`, so a Firestore write or an API response carries the stored document alone. The browser's `omega.auth.user` is the same class, so both sides read the same answer.
 
+- **On the backend the getters go by `status`, never by `expires`**: a renewal can reach the record hours after the date.
+- One place reads the date for the plan: a page or an app that cannot read the account. There a paid plan counts until the later of `expires` and the end of a claimed trial, and with no date at all until the next good read ([client/modules.md](../client/modules.md#an-account-that-cannot-be-read)). So every renewal has to write `expires` anew, which each provider's rebuild of the subscription does.
+- Every other reader wants the date itself and not the plan: the job that ends a cancelled PayPal plan ([below](#paypal-cancellation-expiry)), the trial checks, the admin's numbers, the emails and the billing card of the account page.
+
 **Use the getters instead of manual access checks.** They centralize all the derivation logic in one place:
 
 ```javascript
@@ -283,9 +288,12 @@ if (user.subscription.status === 'active' && user.subscription.product.id !== 'b
 
 ## Transition Handlers
 
-When a webhook changes a subscription or processes a one-time payment, @omega.js/backend detects the state transition and dispatches to a handler file. Handlers are fire-and-forget (non-blocking) — they run after the transition is detected but before or during the Firestore writes. Handler failures never block webhook processing.
+When a webhook changes a subscription or processes a one-time payment, @omega.js/backend detects the state transition and dispatches to a handler file.
 
-Handlers are skipped during tests unless `TEST_EXTENDED_MODE` is set.
+- A handler starts as its transition is detected. One that fails is logged, and the payment stands.
+- **The function waits for what it started**: the order's mail, the ad platforms and the lists, after the event is written `completed` and before the claim is `done`. It has 300 seconds. A function that has ended may send nothing more.
+  - A run that failed waits for them first, and only then writes the event `failed` and gives the claim back, so a retry never meets a claim that is still held.
+- Handlers are skipped during tests unless `TEST_EXTENDED_MODE` is set.
 
 ### Transition Detection
 
@@ -357,7 +365,8 @@ Which leaves `subscription_cancel` for the cancellations a trial does not explai
 
 `subscription-winback` sends the customer the same order confirmation a first subscription does — same template, same computed totals — by calling `new-subscription.js` rather than keeping a second copy of it. Analytics fires a **purchase** (`reason: 'winback-purchase'`, non-recurring, at what the customer actually paid) instead of the renewal the payment event would otherwise have been read as.
 
-All email-sending transition handlers send via `template: 'order'` + `data.order.event: '<event>'`. The single `order.js` template handles all 9 event types — no per-event template files. See [docs/backend/email-system.md](email-system.md) for the full template system reference.
+- All email-sending transition handlers send via `template: 'order'` + `data.content.event: '<event>'`, through one helper, `sendOrderEmail()` in `transitions/send-email.js`. The abandoned cart cron sends its reminders through it too.
+- The single `order.js` template handles every event type. There are no per-event template files. See [docs/backend/email-system.md](email-system.md) for the full template system reference.
 
 Note: Trials are NOT a separate transition. The `new-subscription` handler checks `after.trial.claimed` to determine if the subscription started with a trial.
 
@@ -397,6 +406,7 @@ export default async function ({ ctx, before, after, order, uid, userDoc, refund
 1. Add detection logic in `transitions/index.js` (in priority order)
 2. Create handler file in `transitions/{category}/{name}.js`
 3. Handler receives full context: use `ctx.log()` for logging, `omega.getApiUrl()` for API calls
+4. Return the promise of what the handler sends (`return sendOrderEmail({ ... })`), since the function waits for the handler
 
 ## Subscription Management Routes
 
@@ -814,9 +824,14 @@ Two fields on the event doc carry the retry ladder:
 
 **A REFUSED event that could not record its own refusal writes nothing else.** If the refusal stamp's own Firestore write throws, the doc is marked `failed` (so the sweep below re-pends it and the next pass re-decides and re-stamps) and the failure path stops there: it does NOT fall back to resolving an orderId out of the payload and marking `payments-intents/{orderId}` failed. That was the one doc a refused forgery could still reach, named entirely by the caller ([#535](https://github.com/omegajs-dev/omega/issues/535)). Failures that are not refusals still close their intent out, exactly as before.
 
-The webhook route answers the provider `200` the moment the event is stored, so a doc the trigger marked `failed` is never delivered again — a transient fault (a provider API blip, a lost Firestore write) would drop the payment silently. The frequent cron `events/cron/frequent/retry-failed-webhooks.js` closes that: it re-flips `failed` docs back to `pending` (which is exactly what the trigger picks up) under a ceiling of **5** attempts, then stamps `deadLetter: true` **once, loudly**, and leaves the doc alone — something permanent is wrong with it and it needs a human, not another pass.
+The webhook route answers the provider `200` the moment the event is stored, so nobody delivers a stopped event again. The frequent cron `events/cron/frequent/sweep-jobs.js` starts each `failed`, `pending` or `processing` event of the last 7 days again, by putting it back to `pending`, which is what the trigger picks up:
 
-Reprocessing is safe by construction: the trigger's staleness guard and its `previouslyCompleted` guard make a second pass a no-op rather than a second charge or a second email.
+- A `pending` or a `processing` one only once nothing has touched it for 30 minutes. Its run was lost, which counts as a try.
+- One log line counts the events that came in longer ago, which stay as they are.
+- After **5** tries the event gets `deadLetter: true`, once and with a loud line, and is left alone: something permanent is wrong with it and it needs a human, not another pass.
+- The same sweep serves the jobs of new accounts, `users-signups` ([the steps of a sign-up](auth-hooks.md#the-steps-of-a-sign-up)). One helper holds the rule, `events/cron/helpers/job-sweep.js`.
+
+Reprocessing never books a payment twice: the trigger's staleness guard and its `previouslyCompleted` guard make a second pass of a finished event a no-op. A run that died between its email and its end can send that email again.
 
 **The escape hatch is a redelivery.** The webhook route's claim transaction treats `failed` as the one reclaimable state, and its write replaces the doc — so a provider redelivering the event resets the ladder (`retryCount` and `deadLetter` both go), and the dead-lettered doc gets a fresh set of attempts. That is the documented way back for an event that was dead-lettered for a fixable reason ([#220](https://github.com/omegajs-dev/omega/issues/220)).
 
@@ -824,7 +839,7 @@ Reprocessing is safe by construction: the trigger's staleness guard and its `pre
 
 | Job | Cadence | What it does |
 |---|---|---|
-| `cron/frequent/retry-failed-webhooks.js` | Frequent (10 min) | Re-flips failed webhook events to `pending` under the retry ceiling, then dead-letters ([above](#payments-webhooks-retry-state)) |
+| `cron/frequent/sweep-jobs.js` | Frequent (10 min) | Puts failed and lost webhook events back to `pending` under the retry ceiling, then dead-letters ([above](#payments-webhooks-retry-state)) |
 | `cron/frequent/abandoned-carts.js` | Frequent (10 min) | Mails the escalating cart reminders, and defers the ones whose checkout is still live ([below](#abandoned-cart-reminders)) |
 | `cron/daily/trial-lapse-sweep.js` | Daily | Confirms expired trials with the provider and lapses the abandoned ones |
 | `cron/daily/expire-paypal-cancellations.js` | Daily | Closes out PayPal pending cancellations whose term has ended |
@@ -849,9 +864,13 @@ Reprocessing is safe by construction: the trigger's staleness guard and its `pre
   - **update** either writes none of the four reminder fields (a product refresh), or restarts a cart whose stored `status` is `completed` as a new cart;
   - the browser has no delete, so a second create of the same uid is an update.
 
-**A cart with checkout activity inside its window is not abandoned** ([#655](https://github.com/omegajs-dev/omega/issues/655)). The reminder clock used to be set ONCE, when the page loaded, and nothing ever moved it — so a shopper who spent 20 minutes on the checkout was mailed "Complete your checkout" two minutes before their purchase went through. `POST /payments/intent` now stamps `lastActivityAt` on the cart (fire-and-forget, an `update` so a checkout reached without a cart tracker never creates one), and the sweep restarts the CURRENT reminder's own delay from that touch: the reminder is deferred, never spent, so the shopper still gets reminder #1 if this checkout goes nowhere. A cart nobody ever took to a checkout carries no activity and reads exactly as it did.
+**A cart with checkout activity inside its window is not abandoned** ([#655](https://github.com/omegajs-dev/omega/issues/655)). The reminder clock used to be set ONCE, when the page loaded, and nothing ever moved it, so a shopper who spent 20 minutes on the checkout was mailed "Complete your checkout" two minutes before their purchase went through. `POST /payments/intent` now stamps `lastActivityAt` on the cart before it answers (an `update`, so a checkout reached without a cart tracker never creates one), and the sweep restarts the CURRENT reminder's own delay from that touch: the reminder is deferred, never spent, so the shopper still gets reminder #1 if this checkout goes nowhere. A cart nobody ever took to a checkout carries no activity and reads exactly as it did.
 
+- **What a reminder shows**: the brand, the product as the config names it, and its price for the cart's term. A term the product has no price for shows no price. It has no "Order #" line, since a cart is no order, and promises no discount.
+  - Its button opens `/payment/checkout` with that product and that term.
+  - The first, the ones in between and the last each have words of their own.
 - **A reminder is sent once.** The cart moves to its next reminder, or to `exhausted` after the last one, BEFORE the email is sent.
+  - A reminder whose send fails goes out with the next run, for an hour after it was due. Then it is left out.
   - A write that fails sends nothing for that cart in that run, and a run that dies between the two costs one reminder, never a repeat.
 
 ### Trial lapse sweep
@@ -865,7 +884,7 @@ So the sweep **asks the provider**. It never infers a lapse from dates:
 3. **Fetch the live subscription** — the provider's answer is the only thing this sweep acts on, so a fetch that cannot answer waits for the next run instead of fabricating a cancellation. Only "no such subscription" counts as gone (the same `notFound` classification the webhook pipeline refuses on). A miss on a lookup behind it, such as a PayPal plan, is not the subscription gone: that candidate counts as failed and nothing is written for it.
 4. **Decide.** Provider says active → the trial `converted`: stamp `trial.outcome` and touch nothing else. Gone or cancelled → the trial `lapsed`: the same end state the cancel route writes (status `cancelled`, back on `basic`, nothing pending) plus the stamp. Anything else (a suspended subscription still in dunning) → neither outcome is true yet, nothing is stamped, and the next run asks again.
 5. **Re-read and write in ONE transaction**, so a webhook that landed since the query is never clobbered. Both halves of that guard matter and both were wrong once ([#212](https://github.com/omegajs-dev/omega/issues/212)): a bare read followed by a separate `set` left a window where a webhook committing between the two was overwritten anyway (the guard proved freshness at a moment that had already passed), and the comparison against the run's read stamp was a strict `>` — but both numbers are whole SECONDS, so a webhook writing inside the sweep's own second read as OLDER, which is exactly the write the guard exists to protect. Equal now counts as newer; the cost of being wrong is one candidate re-examined next run.
-6. **Report the outcome** — `trial_convert` or `trial_lapse`, through the same `deliverConversion` path the payment webhook uses.
+6. **Report the outcome**: `trial_convert` or `trial_lapse`, through the same `deliverConversion` path the payment webhook uses. The tracking answer is the one on the trial's order. The person's own counts only where there is no order.
 
 No email is sent from here — the sweep is state correction.
 
@@ -921,7 +940,7 @@ The test provider's remaining share is the **payload it fabricates**, carrying t
 
 - Both coupon lookups ask `isAlreadyGone()` (`libraries/payment/provider-errors.js`) whether the coupon is missing, the way every other lookup does: Stripe's `resource_missing` or Chargebee's own 404 creates the coupon, and any other failure (a `StripeConnectionError`, a `Chargebee API 503`) fails the checkout with that error and creates nothing.
 
-**A `validate()` result OMITS the shape a code does not have**: it never carries `amount: undefined`, because the result is not just read, it is WRITTEN: `POST /payments/intent` persists it as `payments-intents/{orderId}.discount`, and firebase-admin refuses a document containing an undefined value, throwing synchronously and failing the checkout before any provider session is created. Readers branch with `discountCodes.promoShape(discount)` → `'percent' | 'amount' | null`. The `null` arm is not defensive padding: a discount read back off an order written before the amount field existed is `valid` with neither shape, and the confirmation-email transitions are dispatched fire-and-forget, so reading a missing shape there costs the customer their receipt silently.
+**A `validate()` result OMITS the shape a code does not have**: it never carries `amount: undefined`, because the result is not just read, it is WRITTEN: `POST /payments/intent` persists it as `payments-intents/{orderId}.discount`, and firebase-admin refuses a document containing an undefined value, throwing synchronously and failing the checkout before any provider session is created. Readers branch with `discountCodes.promoShape(discount)` → `'percent' | 'amount' | null`. The `null` arm is not defensive padding: a discount read back off an order written before the amount field existed is `valid` with neither shape, and an order mail that throws on a missing shape is logged, never sent again, so it costs the customer their receipt.
 
 The order email quotes the shape it was given: `promoPercent` renders "15% off", `promoAmount` renders "$10.00 off", `promoSavings` is what the code actually took off (floored at the charge — a $10 code against a $4.99 charge saves $4.99, not $10), and a shapeless discount renders no promo line at all while the totals stand at full price.
 

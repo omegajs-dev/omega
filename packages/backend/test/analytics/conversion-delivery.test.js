@@ -623,7 +623,7 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
       ctx,
       omega,
       event: 'sign_up',
-      params: { method: 'email', user_id: UID },
+      params: { method: 'email' },
       providers: ['meta', 'tiktok'],
     });
 
@@ -637,7 +637,7 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
     }
 
     // Unrestricted stays unrestricted: the seam is opt-in per fire.
-    const everyProvider = deliver({ ctx, omega, event: 'sign_up', params: { method: 'email', user_id: UID } });
+    const everyProvider = deliver({ ctx, omega, event: 'sign_up', params: { method: 'email' } });
 
     assert.strictEqual(outcomeFor(everyProvider, 'google').startsWith('skipped (not selected)'), false, 'a fire that names no providers reaches every mapped one');
   });

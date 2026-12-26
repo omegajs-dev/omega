@@ -16,6 +16,7 @@ const {
 
 const { resolveWebsitePort, websiteWantedPort, devPortsOption, devWebsiteOrigin } = require('../../../dist/commands/dev.js');
 const { writePortsFile, readPortsFile } = require('../../../dist/vendor/config/index.js');
+const { EleventyDevServer, wrapResponse, DEV_SERVER_SKIP } = require('../../lib/_dev-server.js');
 const { buildWith, readBuildJson, runBuildJs, miniData } = require('../../lib/build.js');
 
 function occupy(port) {
@@ -83,7 +84,6 @@ function navigate(port, urlPath) {
 /** A dev server over `outDir`, wired exactly as the dev loop wires it. */
 function devServer(name, outDir, port, dev) {
   const { devServerOptions } = require('../../../dist/commands/dev.js');
-  const EleventyDevServer = require('@11ty/eleventy-dev-server');
   const server = new EleventyDevServer(name, outDir, {
     ...devServerOptions(outDir, () => dev().ports.auth, dev),
     logger: { info: () => {}, log: () => {}, error: () => {} },
@@ -236,7 +236,7 @@ describe('dev-ports', () => {
     assert.deepStrictEqual(buildChrome(second).ports, { ...CLASSIC_PORTS, auth: 9200, firestore: 8181, hosting: 5103, website: 4001 });
   });
 
-  test('boot order website-then-backend: the SERVED /build.js carries the backend map, no rebuild in between', async (t) => {
+  test('boot order website-then-backend: the SERVED /build.js carries the backend map, no rebuild in between', { skip: DEV_SERVER_SKIP }, async (t) => {
     const { CLASSIC_PORTS } = require('../../../dist/vendor/config/index.js');
     const { website, publish } = bumpedBrand(null);
     const port = 42850;
@@ -278,7 +278,7 @@ describe('dev-ports', () => {
     assert.deepStrictEqual(servedChrome(fs.readFileSync(buildJs, 'utf8')).ports, { ...CLASSIC_PORTS, website: port });
   });
 
-  test('the serve-time rewrite is /build.js only: no asset, no page', async (t) => {
+  test('the serve-time rewrite is /build.js only: no asset, no page', { skip: DEV_SERVER_SKIP }, async (t) => {
     const { website } = bumpedBrand({ auth: 9100 });
     const port = 42860;
     const dev = devPortsOption(website, port);
@@ -389,7 +389,7 @@ describe('dev-ports', () => {
     assert.strictEqual(rewritten('/%E0%A4%A'), '/%E0%A4%A', 'malformed percent-escape falls through instead of throwing URIError');
   });
 
-  test('devAuthEmulator middleware: the emulator surface answers on the SITE origin, everything else falls through', async () => {
+  test('devAuthEmulator middleware: the emulator surface answers on the SITE origin, everything else falls through', { skip: DEV_SERVER_SKIP }, async () => {
     const { devServerOptions } = require('../../../dist/commands/dev.js');
 
     // A real stand-in emulator on a real socket: the proxy is plumbing, and
@@ -407,7 +407,6 @@ describe('dev-ports', () => {
     // text/html writeHead into a replay queue to inject live-reload. Proxying with
     // writeHead + pipe crashes the dev server on that replay (ERR_HTTP_HEADERS_SENT),
     // which a bare http server never sees: the wrapper is this middleware's contract.
-    const wrapResponse = require('@11ty/eleventy-dev-server/server/wrapResponse.js');
     const middleware = devServerOptions('/tmp/site-out', emulatorPort).middleware[0];
     const site = http.createServer((req, res) => middleware(req, wrapResponse(res, (html) => `${html}<!--livereload-->`), () => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });

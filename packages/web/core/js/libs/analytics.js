@@ -12,14 +12,8 @@
 import omega from '@omega.js/web/runtime';
 
 import { analytics } from '@omega.js/client/modules/analytics.js';
-import { campaignParams } from '@omega.js/client/modules/attribution.js';
+import { campaignParams, readPlatformCookies } from '@omega.js/client/modules/attribution.js';
 import { getTrackingConsent } from '__main_assets__/js/libs/tracking-consent.js';
-
-// The ad platforms' own cookies, and the attribution key each rides under. Read
-// FRESH at fire time and never persisted: a stale `_fbc` would match the wrong
-// click. The browser only ever sends real cookies; building one from a click id
-// is the server's half (@omega.js/backend's match-data.js).
-export const PLATFORM_COOKIES = { _fbc: 'fbc', _fbp: 'fbp', _ttp: 'ttp' };
 
 let configured = false;
 
@@ -257,36 +251,6 @@ function buildAttributionContext() {
   };
 
   return compact(context);
-}
-
-/**
- * The platform cookies present on this document right now.
- *
- * Exported because the checkout's intent payload needs the same read at the
- * same moment — one reader, so a separator quirk cannot be fixed on one path
- * and left on the other.
- *
- * @returns {object} `{ fbc?, fbp?, ttp? }` — only the cookies that are set.
- */
-export function readPlatformCookies() {
-  const cookies = {};
-
-  (document.cookie || '').split(';').forEach((entry) => {
-    const separator = entry.indexOf('=');
-
-    if (separator === -1) {
-      return;
-    }
-
-    const key = PLATFORM_COOKIES[entry.slice(0, separator).trim()];
-    const value = entry.slice(separator + 1).trim();
-
-    if (key && value) {
-      cookies[key] = value;
-    }
-  });
-
-  return cookies;
 }
 
 /**

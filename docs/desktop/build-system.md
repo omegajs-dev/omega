@@ -36,7 +36,7 @@ Auto-loads tasks from `<@omega.js/desktop>/dist/gulp/tasks/*.js` via `<@omega.js
 | `distribute` | real | Stage consumer `src/` + @omega.js/desktop `dist/` into `.desktop-build/` |
 | `bundle` | real | Three parallel bundles — main / preload / renderer, through @omega.js/devkit's `bundle()` wrapper. Named `webpack` until [#737](https://github.com/omegajs-dev/omega/issues/737) |
 | `sass` | real | SCSS → `dist/assets/css/*` |
-| `html` | real | `src/views/**/index.html` → `dist/views/*` |
+| `html` | real | `src/views/**/index.html` → `dist/views/*`, and in a development build the [DEV panel](dev-palette.md)'s page |
 | `build-config` | real | Materialize `dist/electron-builder.yml` from source + mode-dependent injections (`LSUIElement` for hidden mode) |
 | `package` | real | Run `electron-builder build --config dist/electron-builder.yml` (full DMG/zip/universal-mac, NSIS-win, deb+AppImage-linux) |
 | `package-quick` | real | Quick-package for host platform/arch only — `--dir` mode, no DMG/zip/universal/notarize. ~30s vs ~3min for full `package`. Output: `release/<platform>-<arch>/<ProductName>.app` (or `.exe`-folder/linux-unpacked) — directly launchable. Used for smoke-testing packaged-mode behavior locally. `--quick` trims the electron-builder phase and NOTHING else: the build ahead of it is full and cold (#737). |
@@ -89,6 +89,8 @@ Every bundle goes through @omega.js/devkit's ONE `bundle()` wrapper ([docs/devki
 | `preload` | `src/preload.js` | `dist/preload.bundle.js` | `node` / `cjs` | electron — `platform: 'node'` already leaves every built-in external, same as main, so electron is the only name worth stating |
 | `renderer` | `src/assets/js/components/<view>/index.js` | `dist/assets/js/components/<view>.bundle.js` | `browser` / `iife` | none — Node built-ins resolve to an empty module (see below) |
 
+- A development build makes a fourth, `dist/assets/js/components/dev-palette.bundle.js`, built as `renderer` is: the [DEV panel](dev-palette.md)'s page, with the brand's `src/integrations/dev-palette/index.js` in front.
+
 ### Syntax floor — the pinned Electron answers it
 
 webpack encoded the runtime as `target: 'electron-main' | 'electron-preload' | 'web'`. esbuild splits it into `platform` (above) and `target` (the syntax floor), and the floor is READ from the Electron binary the consumer pinned: [src/utils/electron-targets.js](../../packages/desktop/src/utils/electron-targets.js) runs it once per build with `ELECTRON_RUN_AS_NODE` (no window, no focus) and takes `process.versions.node` → `node<version>` for main/preload and `process.versions.chrome` → `chrome<major>` for the renderer. The binary is resolved from the FRAMEWORK's module context — the same lookup `build-config` pins `electronVersion` with, so the bundles compile for the Electron that will actually run them. A binary that can't be run (a CI job with `ELECTRON_SKIP_BINARY_DOWNLOAD`) warns and drops the floor; it never invents a version. The config's `node.toolchain` plays no part here: it is the Node the build itself runs on.
@@ -104,7 +106,7 @@ The wrapper is the ONE shape every OMEGA browser surface carries, `{ config, pac
 - `composeBuildJson()` → main and preload, as an esbuild `define` (the bare identifier becomes the literal at compile time) plus a `banner` that assigns it to `globalThis`. Its `config` is the WHOLE resolved config, because the main process boots from it in a packaged app, and both bundles are Node rather than a public surface. `process.env.NODE_ENV` is defined the same way: webpack derived it from its `mode`, esbuild has no modes, so the build states it.
 - `composeClientBuildJson()` → the renderer, written ONCE as `dist/build.js` through `@omega.js/devkit/build-json` ([#743](https://github.com/omegajs-dev/omega/issues/743)). Its `config` is `clientConfig(resolved)` from `@omega.js/config`, the browser-safe subset every OMEGA browser surface carries: a renderer is readable from DevTools, so the GCP account facts, the signing certificates and the account admins stay out of it. The page template loads the file with `<script src="../../build.js">` as the view's FIRST script, ahead of the view bundle (`dist/views/<view>/` → `dist/`, resolved inside a packaged asar exactly as the bundle tag beside it is), and the renderer bundle carries no define and no banner of its own.
 
-The build facts ride on both: `runtime: 'electron'` ([#896](https://github.com/omegajs-dev/omega/issues/896), the fact @omega.js/client cannot sniff from inside a renderer), `environment`, `version`, `buildTime`, `target`, and the resolved `dev` map on non-production builds.
+The build facts ride on both: `runtime: 'electron'` ([#896](https://github.com/omegajs-dev/omega/issues/896), the fact @omega.js/client cannot sniff from inside a renderer), `environment`, `version`, `buildTime`, `target`, `backend` (whether the brand declares a backend target), and the resolved `dev` map on non-production builds.
 
 Pinned by `test/build/bundle/build-json-bake.test.js`.
 
@@ -125,8 +127,10 @@ Pinned by `test/build/bundle/build-json-bake.test.js`.
   - The publish block is CONFIG-ONLY and fully derived ([#883](https://github.com/omegajs-dev/omega/issues/883)): `<brand.id>-releases` under `repo.owner`, through @omega.js/config's `releasesRepo`. No git-remote discovery and no typed repo name, since a brand-monorepo target's remote is the repo it is nested in.
   - The key is always written. It is `publish: null`, electron-builder's own word for "publish nowhere", with [releases off](releasing.md#with-releases-off), and also with releases on and no address (a real publish still refuses in the audit). With the key missing, electron-builder guesses a repo from the token and the git remote.
   - With `publish: null` the built app holds no update feed file.
-- Optional passthrough: `fileAssociations`, `protocols`
+- `protocols`, the link types of every package, always written: the app's own `brand.id` first, then each one the brand adds ([installer-options.md](installer-options.md#file-associations--custom-protocols-uncommon))
+- Optional passthrough: `fileAssociations`
 - The `files` list: everything under the target root except source maps, `.env` files, `logs/`, and the scratch and state dirs `.omega/`, `.claude/`, `.temp/`, `.cache/`, `.gh-runners/` and `test/` ([#866](https://github.com/omegajs-dev/omega/issues/866): the boot runner stages `.omega/test-app` with symlinks into the target, and the packager followed them). `src/` ships, because the runtime reads `src/integrations/*` from the app root; `config/` (the build resources dir) and `release/` are excluded by electron-builder itself
+  - Nothing of the [DEV panel](dev-palette.md) ships either: the brand's own sections (`src/integrations/dev-palette/`), and the page and script a development build left in `dist/`. Nor does `dist/electron-builder.yml`, which only the packager reads.
 
 The full per-target reference (every config knob, default value, and what it produces in YAML) lives in **[installer-options.md](installer-options.md)**.
 

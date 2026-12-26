@@ -26,9 +26,18 @@ const INTENT = 'POST /omega/payments/intent';
 const DISCOUNT = 'GET /omega/payments/discount';
 // The provider's hosted checkout, which is what the page redirects to.
 const PROVIDER_CHECKOUT = 'https://provider.test/checkout/abc';
-// Firestore's, where the page reads a signed-in buyer's abandoned cart, then writes it.
-const CART_READ = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
-const CART_WRITE = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Write/channel';
+// Firestore's, where the page reads a signed-in buyer's abandoned cart, then writes it. Never
+// answered: a refused read or write is sent again and again.
+const CART_ROUTES = {
+  'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel': () => new Promise(() => {}),
+  'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Write/channel': () => new Promise(() => {}),
+  ...NETWORK_CHECK,
+};
+// The wallets' marks
+const WALLET_ROUTES = {
+  'https://www.paypalobjects.com/webstatic/mktg/Logo/pp-logo-200px.png': { abort: true },
+  'https://www.gstatic.com/instantbuy/svg/dark_gpay.svg': { abort: true },
+};
 
 /** The brand's catalog as build config hands it over: $100/yr, also monthly, trial on offer. */
 const SUBSCRIPTION = {
@@ -69,13 +78,7 @@ async function sessionOf(firebase) {
     const kept = keptSession({ uid: 'u1', email: 'buyer@brand.test' });
 
     return {
-      routes: {
-        ...kept.routes,
-        // Never answered: a refused read or write is sent again and again
-        [CART_READ]: () => new Promise(() => {}),
-        [CART_WRITE]: () => new Promise(() => {}),
-        ...NETWORK_CHECK,
-      },
+      routes: { ...kept.routes, ...CART_ROUTES },
       config: { environment: 'production', cloud: CLOUD },
       keep: kept.keep,
       settle: kept.settle,
@@ -116,9 +119,7 @@ async function bootCheckout(t, {
       [INTENT]: { json: { url: PROVIDER_CHECKOUT } },
       'GET /omega/health': { json: {} },
       [`GET ${PROVIDER_CHECKOUT}`]: { abort: true },
-      // The wallets' marks
-      'https://www.paypalobjects.com/webstatic/mktg/Logo/pp-logo-200px.png': { abort: true },
-      'https://www.gstatic.com/instantbuy/svg/dark_gpay.svg': { abort: true },
+      ...WALLET_ROUTES,
       ...routes,
     },
   });
@@ -215,4 +216,4 @@ async function checkoutModules({ search = '', config = {} } = {}) {
   };
 }
 
-module.exports = { bootCheckout, checkoutModules, SUBSCRIPTION, ELIGIBILITY, DISCOUNT };
+module.exports = { bootCheckout, checkoutModules, SUBSCRIPTION, ELIGIBILITY, DISCOUNT, CART_ROUTES, WALLET_ROUTES };

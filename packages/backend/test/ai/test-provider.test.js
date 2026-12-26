@@ -136,7 +136,7 @@ describe('AI test provider (scripted sequences)', () => {
       messages: [{ role: 'user', content: '[[reply:your order has shipped]]' }],
     });
 
-    await assert.rejects(request, { message: 'test sent no readable JSON: no object or array in it. The reply starts: "your order has shipped"' });
+    await assert.rejects(request, { message: 'test sent no readable JSON: no object or array in it' });
   });
 
   test('scripted-tool-call-with-unreadable-arguments-fails-naming-the-provider-and-the-tool', async () => {

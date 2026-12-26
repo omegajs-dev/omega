@@ -12,7 +12,7 @@ Exactly the codes listed in `translation.languages` — there is no fixed set. U
 
 [src/gulp/tasks/translate.js](../../packages/extension/src/gulp/tasks/translate.js):
 
-1. Reads `config/messages.json` (source of truth: author all your strings here).
+1. Reads `config/messages.json` (source of truth: author all your strings here). One that does not parse fails the build, which names the file and the place. One that is not there is skipped.
 2. For each configured language, loads the committed cache at `translations/<lang>/messages.json` (source-string hash → translated message).
 3. Sends ONLY the uncached strings to the translation provider (per-key incremental).
 4. Saves the results back into the cache, then composes `dist/_locales/<lang>/messages.json` from source + cache: a miss falls back to English so the file is always complete.

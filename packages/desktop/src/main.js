@@ -5,6 +5,7 @@
 const LoggerLite = require('./lib/logger-lite.js');
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
 const { createRequest } = require('@omega.js/client/modules/request.js');
+const { shownLink } = require('@omega.js/client/modules/shown-link.js');
 const environment = require('./lib/_environment-mixin.js');
 const lifecycle = require('./lib/_lifecycle-mixin.js');
 
@@ -16,7 +17,6 @@ const fontawesome  = require('./lib/fontawesome.js');
 const sentry       = require('@omega.js/monitoring');
 const protocol     = require('./lib/protocol.js');
 const deepLink     = require('./lib/deep-link.js');
-const authFlow     = require('./lib/auth-flow.js');
 const appState     = require('./lib/app-state.js');
 const ipc          = require('./lib/ipc.js');
 const autoUpdater  = require('./lib/auto-updater.js');
@@ -34,7 +34,8 @@ const analytics      = require('./lib/analytics.js');
 const restartManager = require('./lib/restart-manager/index.js');
 const { createBootGuard } = require('./lib/_boot-guard.js');
 
-// At load, so the framework hears second-instance ahead of every brand listener
+// At load, so no link that opens the app comes too early, and the framework hears
+// second-instance ahead of every brand listener
 deepLink.listenFirst();
 
 /**
@@ -60,7 +61,6 @@ class Omega {
     this.sentry      = sentry;
     this.protocol    = protocol;
     this.deepLink    = deepLink;
-    this.authFlow    = authFlow;
     this.appState    = appState;
     this.ipc         = ipc;
     this.autoUpdater = autoUpdater;
@@ -77,11 +77,16 @@ class Omega {
     this.analytics      = analytics;
     this.restartManager = restartManager;
 
+    /* @dev-only:start */
+    this.devPalette     = require('./lib/dev-palette.js');
+    /* @dev-only:end */
+
     // The harmonized API fetch (omega.request), the client base's shape: a
     // fresh Bearer token from main's session when signed in
     this._request = createRequest({
       getApiUrl: () => this.getApiUrl(),
       getIdToken: (force) => this.auth.getIdToken(force),
+      hasBackend: () => this.config.backend,
     });
 
     // Settled by initialize(): resolves with the instance, rejects with the
@@ -102,13 +107,6 @@ class Omega {
     // The one boot guard: a boot that has not reached the auth step within the
     // fixed limit writes its last step to runtime.log and exits non-zero
     this._bootGuard = createBootGuard();
-  }
-
-  // Open the sign-in round trip in the user's default browser (lib/auth-flow.js).
-  // Resolves once launched; completion arrives via the auth/token deep-link route →
-  // auth.handleToken → the desktop:auth:sign-in-with-token broadcast.
-  openAuthFlow(options) {
-    return authFlow.open(options);
   }
 
   // Make an API request: `omega.request('/omega/user/token', { method: 'POST', body: {} })`,
@@ -180,7 +178,7 @@ class Omega {
       LoggerLite.setSingleInstanceOff(this.protocol.singleInstanceOff(this.config));
     }
 
-    this.logger.log(`Initializing @omega.js/desktop (main)... pid=${process.pid} platform=${process.platform} arch=${process.arch} packaged=${require('electron').app.isPackaged} argv=${JSON.stringify(process.argv.slice(1))}`);
+    this.logger.log(`Initializing @omega.js/desktop (main)... pid=${process.pid} platform=${process.platform} arch=${process.arch} packaged=${require('electron').app.isPackaged} argv=${JSON.stringify(process.argv.slice(1).map((arg) => shownLink(arg)))}`);
 
     require('./utils/signing-status.js')(this.logger);
 
@@ -214,7 +212,7 @@ class Omega {
     app.on('render-process-gone', (_e, webContents, details) => this.logger.warn(`app event: render-process-gone reason=${details.reason} exitCode=${details.exitCode}`));
     app.on('child-process-gone', (_e, details) => this.logger.warn(`app event: child-process-gone type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`));
     app.on('activate', () => this.logger.log('app event: activate (macOS: dock click or app re-launch)'));
-    app.on('open-url', (_e, url) => this.logger.log(`app event: open-url url=${url}`));
+    app.on('open-url', (_e, url) => this.logger.log(`app event: open-url url=${shownLink(url)}`));
     app.on('open-file', (_e, p) => this.logger.log(`app event: open-file path=${p}`));
 
     // Process-level signals that bypass Electron's app events. Catches uncaught exceptions
@@ -342,15 +340,10 @@ class Omega {
       return new Promise(() => {});
     }
 
-    // 6. Deep links (parse cold-start argv, wire open-url, register the built-in
-    //    routes; the second-instance listener was prepended at module load)
+    // 6. Deep links: register omega's own routes. The roads are open since the module
+    //    load, and what they brought is held until step 14.
     this._bootGuard.step('deep-link');
     this.deepLink.initialize(this);
-
-    // 6b. Auth flow (the getAuthUrl sign-in round trip: external browser always;
-    //     dev/test return via a loopback listener since the scheme isn't OS-registered)
-    this._bootGuard.step('auth-flow');
-    this.authFlow.initialize(this);
 
     // 7. App state (first-launch / crash / startup-context flags)
     this._bootGuard.step('app-state');
@@ -413,16 +406,21 @@ class Omega {
     // docs/desktop/restart-manager.md § Bail conditions.
     this.restartManager.initialize(this);
 
+    /* @dev-only:start */
+    // 12f. The DEV panel: what its page asks of main. The windows lib puts it on `main`.
+    this.devPalette.initialize(this);
+    /* @dev-only:end */
+
     // 13. The windows lib registers app-level handlers but does NOT create any window: the
     //     consumer's main.js calls `omega.windows.create('main')` when it wants UI.
     this.windows.initialize(this);
 
     this._initialized = true;
 
-    // 14. Release deep-link dispatch: cold-start URLs (and any early open-url)
-    // were queued so handlers like auth/token never fire before auth
-    // has Firebase up. Everything they touch exists now.
-    this.deepLink.markOmegaReady();
+    // 14. Let the links out that came in during the start, once the account is here: a route
+    // finds the person signed in, with their plan. Nothing else waits for it. They go behind
+    // initialize().then() in any case, where a brand adds its routes and makes its windows.
+    this.deepLink.ready(this.auth.settled);
 
     this.logger.log('@omega.js/desktop (main) initialized.');
 

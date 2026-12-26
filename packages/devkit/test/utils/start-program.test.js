@@ -10,7 +10,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, needs, start, alive, endTree, pidIn, mkTmp, writeTree, verbEnv, askUntilEnded, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { isPortFree } = require('@omega.js/config');
-const { readProcessTable, readProcessStart, descendantsOf } = require('../../src/process-tree.js');
+const { readProcessTable, descendantsOf } = require('../../src/process-tree.js');
 
 const START_PROGRAM = require.resolve('../../src/start-program.js');
 const GUARD = require.resolve('../../src/guard-process.js');
@@ -64,12 +64,14 @@ ${then}`;
 /** What the processes of a case heard, one line for each signal, sorted. */
 const heardIn = (dir) => fs.readFileSync(path.join(dir, 'heard'), 'utf8').trim().split('\n').sort();
 
-/** The PATH on which `ps` fails for the arguments that hold `asked`, and answers every other read. */
-function pathWithoutPs(asked) {
-  const dir = writeTree({ ps: `#!/bin/sh\ncase "$*" in *"${asked}"*) echo 'ps is out of order' >&2; exit 2;; esac\nPATH="\${PATH#*:}"\nexec ps "$@"\n` }, 'stand-in-ps-');
+/** The PATH on which `ps` runs `instead` for the arguments that hold `asked`, and answers every other read. */
+function pathWithPs(asked, instead) {
+  const dir = writeTree({ ps: `#!/bin/sh\ncase "$*" in *"${asked}"*) ${instead};; esac\nPATH="\${PATH#*:}"\nexec ps "$@"\n` }, 'stand-in-ps-');
   fs.chmodSync(path.join(dir, 'ps'), 0o755);
   return `${dir}${path.delimiter}${process.env.PATH}`;
 }
+
+const pathWithoutPs = (asked) => pathWithPs(asked, "echo 'ps is out of order' >&2; exit 2");
 
 /** Force each of `pids` that still runs: a case's cleanup. */
 const endAlive = (pids) => pids.filter((pid) => pid > 0 && alive(pid)).forEach((pid) => endTree(pid, 'SIGKILL'));
@@ -154,6 +156,22 @@ describe('a command that started a program', { skip: process.platform === 'win32
     assert.strictEqual(status, 143, run.output());
     assert.deepStrictEqual([...pids, ...guards].filter(alive), [], 'gone by the time the command exits');
     assert.strictEqual(await isPortFree(port), true, `port ${port} is still held`);
+  });
+
+  test('that gives up on it ends it all, hears its own reason, and goes on', async (t) => {
+    const givingUp = `const controller = new AbortController();
+const look = setInterval(() => { if (fs.existsSync('give-up')) { clearInterval(look); controller.abort(new Error('no longer wanted')); } }, 20);
+node(${JSON.stringify(program())}, { signal: controller.signal }).closed
+  .then(() => console.log('ended well'), (error) => console.log(error.message))
+  .then(() => console.log('going on'));`;
+    const { run, dir, pids, port } = await startCommand(t, command(givingUp));
+
+    fs.writeFileSync(path.join(dir, 'give-up'), '');
+    const { status, timedOut } = await run.done;
+
+    assert.deepStrictEqual({ status, timedOut }, { status: 0, timedOut: false }, run.output());
+    assert.strictEqual(run.stdout(), 'no longer wanted\ngoing on\n');
+    await allGone(t, pids, port);
   });
 
   test('asked to stop ends a holder that keeps its ended program\'s output open, and signals no pid its program gave back', async (t) => {
@@ -245,24 +263,35 @@ process.once('SIGINT', () => { fs.writeFileSync('go', ''); setInterval(() => { i
   });
 });
 
+// These cases change what `ps` answers about one process
+const BY_PS = process.platform === 'linux' && 'Linux reads a start without ps';
+
 describe('the helper of a command that is gone', { skip: process.platform === 'win32' && 'no helper starts on Windows' }, () => {
-  test('ends a listed program, and leaves alone a listed id that another start time holds now', async (t) => {
+  test('ends a listed program, and leaves alone a listed id that another start time holds now', { skip: BY_PS }, async (t) => {
     const [listed, reused] = ['', ''].map(() => start(process.execPath, ['-e', 'setInterval(() => {}, 1000)']));
     t.after(() => Promise.all([listed, reused].map((each) => each.end('SIGKILL'))));
-    const lines = `+ ${listed.pid} ${readProcessStart(listed.pid)}\n+ ${reused.pid} ${readProcessStart(process.pid)} before\n`;
+    // The second read of that id answers the start of a later process
+    const PATH = pathWithPs(`-p ${reused.pid}`, "[ -e \"${0%/*}/asked\" ] && echo 'S    Thu Jan  1 00:00:00 2099' && exit 0; : > \"${0%/*}/asked\"");
 
     // Its stdin ends with the list, as the pipe of a command that is gone does
-    const { status } = await start(process.execPath, [GUARD], { input: lines }).done;
+    const { status } = await start(process.execPath, [GUARD], { input: `+ ${listed.pid}\n+ ${reused.pid}\n`, env: verbEnv({ PATH }) }).done;
 
     assert.strictEqual(status, 0);
     assert.strictEqual(alive(listed.pid), false, 'the listed program ended');
     assert.strictEqual(alive(reused.pid), true, 'the id another process has now was signalled');
   });
 
+  test('ends the program of a command that went while the program\'s start was still being read', { skip: BY_PS }, async (t) => {
+    const { run, pids, port } = await startCommand(t, command(`node(${JSON.stringify(program())});`), { PATH: pathWithPs('lstart=', 'sleep 2') });
+
+    run.child.kill('SIGKILL');
+    await run.done;
+
+    await allGone(t, pids, port);
+  });
+
   test('ends its program though no process table can be read, and says why on the command\'s stderr', async (t) => {
-    const { run, pids } = await startCommand(t, command(`node(${JSON.stringify(program())}); console.log('listed');`), { PATH: pathWithoutPs('-A') });
-    // A program is up before the read that lists it is done
-    await t.waitFor(() => assert.match(run.stdout(), /listed/), { timeout: SPAWN_TIMEOUT });
+    const { run, pids } = await startCommand(t, command(`node(${JSON.stringify(program())});`), { PATH: pathWithoutPs('-A') });
 
     run.child.kill('SIGKILL');
     await run.done;
@@ -271,10 +300,10 @@ describe('the helper of a command that is gone', { skip: process.platform === 'w
     assert.match(run.stderr(), /process table could not be read[^]*ps is out of order/);
   });
 
-  test('ends its other programs when one of them cannot be read', { skip: process.platform === 'linux' && 'Linux reads a start without ps' }, async (t) => {
+  test('ends its other programs when one of them cannot be read', { skip: BY_PS }, async (t) => {
     const [unread, listed] = ['', ''].map(() => start(process.execPath, ['-e', 'setInterval(() => {}, 1000)']));
     t.after(() => Promise.all([unread, listed].map((each) => each.end('SIGKILL'))));
-    const input = [unread, listed].map(({ pid }) => `+ ${pid} ${readProcessStart(pid)}\n`).join('');
+    const input = [unread, listed].map(({ pid }) => `+ ${pid}\n`).join('');
 
     const helper = start(process.execPath, [GUARD], { input, env: verbEnv({ PATH: pathWithoutPs(`-p ${unread.pid}`) }) });
     const { status } = await helper.done;

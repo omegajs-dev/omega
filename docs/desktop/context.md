@@ -66,6 +66,8 @@ const snap = await window.desktop.context.get();
 console.log(snap.session.deviceId);
 ```
 
+- `window.desktop.context.get()` is refused to a page that is neither the app's own nor the website's, since the answer holds the device's id and network address ([ipc.md](ipc.md#zero-trust-payloads)).
+
 ## Why the @omega.js/backend shape
 
 Sister projects (@omega.js/backend, @omega.js/client, UJM) all reference paths like `assistant.request.geolocation.country` and `assistant.request.client.userAgent`. @omega.js/desktop matches the leaf names so consumer code can write logic that works across all four runtimes:

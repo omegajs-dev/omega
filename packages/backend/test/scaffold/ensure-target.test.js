@@ -49,6 +49,13 @@ const SHIPPED_RULES = jetpack.read(path.join(__dirname, '..', '..', 'templates',
 
 // omega's block in a brand's rules file, its two marker lines with it
 const RULES_BLOCK = /\/\/ =+ OMEGA Rules \(v[\d.]+\) =+[\s\S]*\/\/ =+ End OMEGA Rules =+/;
+const TODAYS_BLOCK = SHIPPED_RULES.match(RULES_BLOCK)[0];
+
+/** A brand's rules file: omega's block, with rules of the brand's own before and after it. */
+const rulesFile = ({ block = TODAYS_BLOCK, before = '', after = '' }) => `{\n  "rules": {\n    ${before}\n    ${block}\n    ${after}\n  }\n}\n`;
+
+/** What omega says of a name that stands in its block and outside it. */
+const heldTwice = (name) => `database.rules.json holds "${name}" twice, in omega's block and outside it, and Firebase refuses such a file: take your own out, or give it another name`;
 
 /** The target manifest, parsed. */
 function manifestOf(dir) {
@@ -61,6 +68,16 @@ async function run(dir) {
   const warnings = [];
   const { result, peers } = await ensureTargetOffline({ projectDir: dir, log: (message) => lines.push(message), warn: (message) => warnings.push(message) });
   return { ...result, lines, warnings, peers };
+}
+
+/** `run` over a target with these Realtime rules: the file after it, and the warnings that name the file. */
+async function runWithRules(contents) {
+  const dir = seedTarget();
+  const file = path.join(dir, 'database.rules.json');
+  jetpack.write(file, contents);
+
+  const { warnings } = await run(dir);
+  return { rules: jetpack.read(file), warned: warnings.filter((line) => line.includes('database.rules.json')) };
 }
 
 /** runEnsureTarget as a verb runs it, every line it prints captured. */
@@ -276,7 +293,7 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
 
     const first = await run(dir);
 
-    assert.strictEqual(jetpack.read(file), brandFile(SHIPPED_RULES.match(RULES_BLOCK)[0]), 'the block is the shipped one, and the rest is byte for byte as before');
+    assert.strictEqual(jetpack.read(file), brandFile(TODAYS_BLOCK), 'the block is the shipped one, and the rest is byte for byte as before');
     assert.ok(first.changed.some((line) => line.includes('database.rules.json')), `the run names the file, got ${JSON.stringify(first.changed)}`);
 
     const stamp = fs.statSync(file).mtimeMs;
@@ -296,6 +313,52 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
     assert.strictEqual(jetpack.read(path.join(dir, 'database.rules.json')), contents, 'the file is byte for byte as before');
     assert.deepStrictEqual([...written, ...changed].filter((line) => line.includes('database.rules.json')), [], 'the run claims no change to it');
     assert.strictEqual(warnings.filter((line) => line.includes('database.rules.json')).length, 1, 'and one warning names it, since a deploy ships it as it stands');
+  });
+
+  test('a-rule-of-the-brands-own-under-a-name-of-omegas-block-is-left-alone-and-said', async () => {
+    const contents = rulesFile({ after: '"gatherings": { ".read": false }' });
+
+    const { rules, warned } = await runWithRules(contents);
+
+    assert.strictEqual(warned.length, 1, `one warning, got ${JSON.stringify(warned)}`);
+    assert.ok(warned[0].includes(heldTwice('gatherings')), `it names the rule, got ${warned[0]}`);
+    assert.strictEqual(rules, contents, 'the file is byte for byte as before');
+  });
+
+  test('both-names-of-omegas-block-are-said-when-both-stand-twice-on-either-side-of-it', async () => {
+    // The lone \" ends no string: read as one that does, it turns every quote after it the wrong way round
+    const { warned } = await runWithRules(rulesFile({
+      before: `"notes": { ".validate": "!newData.val().contains('\\"')" },\n    "sessions": { ".read": false },`,
+      after: '"gatherings": { ".read": false }',
+    }));
+    const said = warned.join('\n');
+
+    assert.ok(said.includes(heldTwice('sessions')), `the one before the block, got ${said}`);
+    assert.ok(said.includes(heldTwice('gatherings')), `the one after it, got ${said}`);
+  });
+
+  test('a-name-of-omegas-block-that-is-no-second-rule-beside-it-is-not-said', async () => {
+    for (const [what, after] of [
+      ['a rule under another name', '"clubs": { ".read": true }'],
+      ['the name deeper down', '"clubs": { "gatherings": { ".read": true } }'],
+      ['the name in a comment', '// "gatherings": { ".read": true },\n    /* "gatherings": { ".read": true } */'],
+      ['the name in a string with a \\" before it', '".validate": "newData.child(auth.uid == \\"\\" ? \\"gatherings\\" : \\"clubs\\").exists()"'],
+      ['the name deeper down, after a string that quotes a bracket', '"clubs": { ".validate": "newData.val() != \\"}\\"", "gatherings": { ".read": true } }'],
+    ]) {
+      const { warned } = await runWithRules(rulesFile({ after }));
+
+      assert.deepStrictEqual(warned, [], what);
+    }
+  });
+
+  test('a-block-brought-up-to-date-over-a-rule-of-the-brands-own-is-said-by-the-same-run', async () => {
+    const after = '"gatherings": { ".read": false }';
+    const older = '// ========== OMEGA Rules (v1.0.0) ==========\n    "sessions": { ".write": true },\n    // ========== End OMEGA Rules ==========';
+
+    const { rules, warned } = await runWithRules(rulesFile({ block: older, after }));
+
+    assert.strictEqual(rules, rulesFile({ after }), 'the block is today\'s, and the brand\'s own rule stays beside it');
+    assert.ok(warned.join('\n').includes(heldTwice('gatherings')), `the run names the rule that now stands twice, got ${JSON.stringify(warned)}`);
   });
 
   test('the-standard-scripts-sync-to-their-defaults-on-every-run', async () => {
@@ -635,7 +698,7 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
       }));
       const roster = getTests({ main: { firebaseProjectPath: dir } }).map((test) => test.constructor.name);
 
-      assert.strictEqual(roster.includes('OmegaBackendTest'), true, 'the roster is read: the framework version check stays');
+      assert.ok(roster.length > 0, 'the roster is read');
       assert.strictEqual(roster.includes('FirebaseAdminTest'), false, 'no `using updated firebase-admin` check');
       assert.strictEqual(roster.includes('FirebaseFunctionsTest'), false, 'no `using updated firebase-functions` check');
     } finally {

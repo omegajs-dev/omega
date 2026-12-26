@@ -13,8 +13,12 @@
 const assert = require('node:assert/strict');
 const { describe, test, after, applyEnv, stubModule } = require('@omega.js/backend/test');
 
-// A stale value the Twitch identity call must never read: its credentials ride the context.
-applyEnv({ CONNECTIONS_TWITCH_CLIENT_ID: 'never-read-793' });
+applyEnv({
+  // A stale value the Twitch identity call must never read: its credentials ride the context
+  CONNECTIONS_TWITCH_CLIENT_ID: 'never-read-793',
+  // Without its client id the service is refused before the exchange a case makes fail
+  CONNECTIONS_FAILING_EXCHANGE_CLIENT_ID: 'client-id-793',
+});
 
 // Stand wonderful-fetch in BEFORE the lane is required: `_grant.js` and the
 // packaged providers reach it at module load. Restored after the file.

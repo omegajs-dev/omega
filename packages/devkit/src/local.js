@@ -5,7 +5,7 @@
  * - linking: linkLocalPackages() and its inverse, restoreRegistrySpecs()
  * - watching: the monorepo's src→dist watch, its lock and vendor propagation
  * - freshness: ensureFreshLocalDist() / freshnessBoot(), the dist check at CLI boot
- *
+ *   over dist-freshness.js, and the lock two runs take turns by
  * Contract: docs/shared/local-dev.md.
  */
 
@@ -14,15 +14,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { createRequire } = require('module');
-const { safeInstall } = require('./safe-install');
 const { startProgram } = require('./start-program');
 const { stopError } = require('./stop-signals');
-const { isInside } = require('./typed-path');
+const { isGone } = require('./process-tree');
+const { FRESHNESS_VENDORABLES, readPackageManifest, buildOf, distStaleReason, isDistFresh } = require('./dist-freshness');
 const { isReadOnlyVerb } = require('./verbs');
 const Logger = require('./logger');
 const { writeJson } = require('./write-json');
+const { readableTargets, specFlip } = require('./spec-flip');
 const { isMonorepoRoot } = require('./monorepo-root');
+const { resolvePackageDir, resolvePackageRealDir } = require('./installed-package');
 
 // Constants
 const SCOPE = '@omega.js/';
@@ -198,21 +199,6 @@ function isLinkedTo(dir, name, targetDir) {
 }
 
 /**
- * Rewrite one dependency's spec in a manifest, preserving its dev/prod
- * placement (the same in-place rewrite npm does on --save).
- * @param {string} targetDir - Directory holding the package.json.
- * @param {string} name - Dependency name.
- * @param {boolean} dev - Whether the entry lives in devDependencies.
- * @param {string} spec - New spec value.
- */
-function setDependencySpec(targetDir, name, dev, spec) {
-  const manifestPath = path.join(targetDir, 'package.json');
-  const pkg = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  pkg[dev ? 'devDependencies' : 'dependencies'][name] = spec;
-  writeJson(manifestPath, pkg);
-}
-
-/**
  * file: spec path — relative to the declaring manifest, forward slashes.
  * Computed from REAL paths on both ends: symlinks resolve physically, so a
  * spec relativized through an aliased view (macOS /var → /private/var, a
@@ -287,14 +273,6 @@ function brandLockfileStale(installRoot) {
 }
 
 /**
- * The one install a flip of the specs ends in.
- * @param {string} installRoot - The brand root (or standalone target).
- * @param {object} env - The environment npm runs in and is found on.
- * @returns {Promise<string>} As safeInstall answers.
- */
-const installFlippedSpecs = (installRoot, env) => safeInstall('npm install', { log: true, config: { cwd: installRoot }, env });
-
-/**
  * file:-install a brand's @omega.js dependencies from the local monorepo, idempotent.
  * Tree-wide: npm resolves the WHOLE workspace tree on any install, so a SIBLING
  * target's unpublished registry spec would 404 before anything links. Every spec
@@ -311,20 +289,10 @@ async function linkLocalPackages(options) {
   const actions = [];
 
   const installRoot = findInstallRoot(dir);
+  const flip = specFlip(installRoot, { logger, env });
   let installNeeded = false;
 
-  // Manifest snapshots for rollback: every spec flips BEFORE the single
-  // install, so an install failure must restore the originals — a
-  // half-flipped tree is a quiet git-dirty diff someone could commit.
-  const manifestBackups = new Map();
-  const backupManifest = (targetDir) => {
-    const manifestPath = path.join(targetDir, 'package.json');
-    if (!manifestBackups.has(manifestPath)) {
-      manifestBackups.set(manifestPath, fs.readFileSync(manifestPath, 'utf8'));
-    }
-  };
-
-  for (const targetDir of discoverTargets(installRoot)) {
+  for (const targetDir of readableTargets(discoverTargets(installRoot))) {
     for (const entry of frameworkPackagesOf(targetDir)) {
       const target = packageDir(monorepoRoot, entry.name);
 
@@ -353,23 +321,12 @@ async function linkLocalPackages(options) {
       actions.push({ name: entry.name, dir: entry.dir, target, action: 'link' });
       logger && logger.log(`${entry.name}: linking → ${target}`);
       installNeeded = true;
-      if (!dryRun) {
-        backupManifest(entry.dir);
-        setDependencySpec(entry.dir, entry.name, entry.dev, spec);
-      }
+      if (!dryRun) flip.set(entry, spec);
     }
   }
 
   if (installNeeded && !dryRun) {
-    try {
-      await installFlippedSpecs(installRoot, env);
-    } catch (error) {
-      for (const [manifestPath, contents] of manifestBackups) {
-        fs.writeFileSync(manifestPath, contents);
-      }
-      logger && logger.warn(`install failed — restored ${manifestBackups.size} manifest(s) to their pre-link specs`);
-      throw error;
-    }
+    await flip.install();
 
     // Outside the rollback: the install succeeded, so the manifests and the
     // tree already agree, and restoring the manifests now would split them.
@@ -384,7 +341,7 @@ async function linkLocalPackages(options) {
  * The inverse of linkLocalPackages(): flip a brand tree's @omega.js `file:` specs
  * to the EXACT version of the linked copy, then ONE `npm install`. Never a caret:
  * the family ships lockstep, and one target floating ahead would put two copies of
- * @omega.js/client in one brand. A failed install restores the manifests.
+ * @omega.js/client in one brand.
  * @param {object} options - `logger`, `dryRun` and `env`, as linkLocalPackages takes them, and:
  * @param {string} options.dir - Any directory inside the brand.
  * @param {string} [options.range] - Explicit spec for every flipped entry, used verbatim (e.g. '0.1.0').
@@ -395,17 +352,10 @@ async function restoreRegistrySpecs(options) {
   const actions = [];
 
   const installRoot = findInstallRoot(dir);
+  const flip = specFlip(installRoot, { logger, env });
   let installNeeded = false;
 
-  const manifestBackups = new Map();
-  const backupManifest = (targetDir) => {
-    const manifestPath = path.join(targetDir, 'package.json');
-    if (!manifestBackups.has(manifestPath)) {
-      manifestBackups.set(manifestPath, fs.readFileSync(manifestPath, 'utf8'));
-    }
-  };
-
-  for (const targetDir of discoverTargets(installRoot)) {
+  for (const targetDir of readableTargets(discoverTargets(installRoot))) {
     for (const entry of frameworkPackagesOf(targetDir)) {
       if (!entry.spec.startsWith('file:')) {
         actions.push({ name: entry.name, dir: entry.dir, spec: entry.spec, action: 'skip' });
@@ -427,34 +377,20 @@ async function restoreRegistrySpecs(options) {
       actions.push({ name: entry.name, dir: entry.dir, spec, action: 'flip' });
       logger && logger.log(`${entry.name}: ${entry.spec} → ${spec}`);
       installNeeded = true;
-      if (!dryRun) {
-        backupManifest(entry.dir);
-        setDependencySpec(entry.dir, entry.name, entry.dev, spec);
-      }
+      if (!dryRun) flip.set(entry, spec);
     }
   }
 
   if (dryRun) return actions;
 
   if (installNeeded) {
-    // The prune below rewrites the lock, so a failed install puts it back too.
-    const lockPath = path.join(installRoot, 'package-lock.json');
-    const lockBackup = fs.existsSync(lockPath) ? fs.readFileSync(lockPath, 'utf8') : null;
-
-    try {
-      // BEFORE the install: npm keeps a locked link whose checkout
-      // satisfies the flipped spec, in the lock and in node_modules' hidden lock.
-      pruneBrandLockfile(installRoot, logger);
+    // BEFORE the install: npm keeps a locked link whose checkout satisfies the
+    // flipped spec, in node_modules' hidden lock and in the brand's own. The prune
+    // comes last, so a removal that fails leaves the brand's lock unwritten.
+    await flip.install(() => {
       fs.rmSync(path.join(installRoot, 'node_modules', '.package-lock.json'), { force: true });
-      await installFlippedSpecs(installRoot, env);
-    } catch (error) {
-      for (const [manifestPath, contents] of manifestBackups) {
-        fs.writeFileSync(manifestPath, contents);
-      }
-      if (lockBackup !== null) fs.writeFileSync(lockPath, lockBackup);
-      logger && logger.warn(`install failed — restored ${manifestBackups.size} manifest(s) to their file: specs`);
-      throw error;
-    }
+      pruneBrandLockfile(installRoot, logger);
+    });
 
     // Outside the rollback, as in linkLocalPackages: the flipped manifests and
     // the installed tree agree, so only the lock is left to heal.
@@ -474,29 +410,29 @@ async function restoreRegistrySpecs(options) {
 }
 
 /**
- * Read a pid-stamped lock file and return the live owner pid — clearing the
- * file when its process is gone. Signal 0 delivers nothing; it only asks
- * whether the pid is still there.
+ * Who took a lock or a marker, and whether that process is gone.
+ * @param {string} file - Absolute path of the JSON holding `pid` and `startedAt`.
+ * @returns {{pid: number, gone: boolean}|null} Null for a file that is not there, or does not read.
+ */
+function readOwner(file) {
+  try {
+    const owner = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { pid: owner.pid, gone: isGone(owner) };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Read a pid-stamped lock file and return the live owner pid, clearing the
+ * file when its process is gone.
  * @param {string} lockPath - Absolute path of the lock file.
  * @returns {number|null} Live pid, or null when unlocked (or stale).
  */
 function readLivePid(lockPath) {
-  let pid;
-
-  try {
-    pid = JSON.parse(fs.readFileSync(lockPath, 'utf8')).pid;
-  } catch (e) {
-    return null;
-  }
-
-  try {
-    process.kill(pid, 0);
-    return pid;
-  } catch (e) {
-    // Stale lock — the owning process is gone
-    fs.rmSync(lockPath, { force: true });
-    return null;
-  }
+  const owner = readOwner(lockPath);
+  if (owner?.gone) fs.rmSync(lockPath, { force: true });
+  return owner && !owner.gone ? owner.pid : null;
 }
 
 /**
@@ -982,32 +918,12 @@ function startVendorPropagation(options) {
   };
 }
 
-// The vendorable private packages folded into framework dists. Hardcoded here
-// because this module must stay stdlib-only — tools/vendor.js
-// VENDORABLE_PACKAGES is the SSOT (a devkit test pins the two lists equal).
-const FRESHNESS_VENDORABLES = ['devkit', 'config', 'account', 'template-kit', 'analytics', 'monitoring'];
-
-// Directory names the freshness scan never descends into.
-const FRESHNESS_SKIP_DIRS = new Set(['node_modules', '.temp', 'dist']);
-
-// Dist paths prepare generates with no src counterpart, so their presence is never
-// "a src file was deleted": the vendor hook's copies (dist/vendor/**) and nothing
-// else, so a dist/docs or dist/package.json IS a leftover. A host's declared
-// `omega.vendorAssets` destinations join per package (see allowedDistExtras).
-const DIST_EXTRAS = ['vendor'];
-
-// The one dist subtree the orphan scan skips entirely: a package's self-tests SEED
-// runtime state into it (backend's fixture project). Nothing in it can shadow a
-// consumer require, and the exemption survives a crashed run where a teardown would
-// not. Files there WITH a src counterpart still age.
-const DIST_FIXTURE_STATE = 'test/fixtures/';
-
-// The per-package heal mutex (mkdir-as-mutex, owner pid inside) — .omega/ is
-// gitignored monorepo-wide, so the lock never dirties a package.
+// The heal mutex of a package, and of a brand's root while its files are staged
+// (mkdir-as-mutex, owner pid inside). `.omega/` is gitignored in both.
 const HEAL_LOCK = path.join('.omega', 'heal.lock');
-// A prepare legitimately holds the lock for minutes, so the loser waits long
-// and only ever proceeds unlocked as a last resort — a heal must never fail
-// over its own bookkeeping.
+// A prepare legitimately holds the lock for minutes, so the loser waits long. A
+// heal goes on unlocked past this, since it must never fail over its own
+// bookkeeping; a run that must hold the lock (`mustHold`) waits on.
 const HEAL_LOCK_WAIT_MS = 120000;
 const HEAL_LOCK_POLL_MS = 50;
 // Grace for the window between mkdir and the owner file landing: a lock with no
@@ -1019,207 +935,6 @@ const WATCH_GRACE_MS = 2000;
 const WATCH_POLL_MS = 100;
 
 /**
- * Newest mtime (ms) of any file or directory under dir, recursive — skipping
- * node_modules/.temp/dist and never following symlinks. Directory mtimes are
- * counted too, so a deletion (which touches only the parent dir) still reads
- * as a change. Missing dir → 0.
- * @param {string} dir - Directory to scan.
- * @returns {number} Newest mtimeMs, or 0 when nothing exists.
- */
-function newestMtimeUnder(dir) {
-  let newest = 0;
-  const queue = [dir];
-
-  while (queue.length > 0) {
-    const current = queue.pop();
-    let entries;
-    try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
-      newest = Math.max(newest, fs.statSync(current).mtimeMs);
-    } catch (e) {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const abs = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        if (!FRESHNESS_SKIP_DIRS.has(entry.name)) {
-          queue.push(abs);
-        }
-        continue;
-      }
-      if (entry.isFile()) {
-        try {
-          newest = Math.max(newest, fs.statSync(abs).mtimeMs);
-        } catch (e) {
-          // Raced deletion — skip
-        }
-      }
-    }
-  }
-
-  return newest;
-}
-
-/**
- * Newest mtime (ms) of a path that may be a FILE or a directory — a declared
- * `omega.vendorAssets` entry names either shape. Missing path → 0.
- * @param {string} target - File or directory to measure.
- * @returns {number} Newest mtimeMs, or 0 when nothing exists.
- */
-function newestMtimeOf(target) {
-  let stat;
-  try {
-    stat = fs.statSync(target);
-  } catch (e) {
-    return 0;
-  }
-
-  return stat.isDirectory() ? newestMtimeUnder(target) : stat.mtimeMs;
-}
-
-/**
- * Every file under dir, keyed by its dir-relative POSIX path — skipping
- * node_modules/.temp/dist and never following symlinks (a framework dist can
- * carry a circular self-link fixture). Missing dir → empty map.
- * @param {string} dir - Directory to scan.
- * @returns {Map<string, number>} relative path → mtimeMs.
- */
-function filesUnder(dir) {
-  const files = new Map();
-  const queue = [''];
-
-  while (queue.length > 0) {
-    const relative = queue.pop();
-    let entries;
-    try {
-      entries = fs.readdirSync(path.join(dir, relative), { withFileTypes: true });
-    } catch (e) {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const child = relative ? `${relative}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (!FRESHNESS_SKIP_DIRS.has(entry.name)) {
-          queue.push(child);
-        }
-        continue;
-      }
-      if (entry.isFile()) {
-        try {
-          files.set(child, fs.statSync(path.join(dir, child)).mtimeMs);
-        } catch (e) {
-          // Raced deletion — skip
-        }
-      }
-    }
-  }
-
-  return files;
-}
-
-/**
- * The dist paths a prepare of THIS package generates without a src counterpart:
- * the standing set (`dist/vendor/**`) plus every `omega.vendorAssets`
- * destination the host declares (each is a dist-relative file or directory the
- * vendor hook copies from another package).
- * @param {object|null} pkg - The package's manifest.
- * @returns {string[]} Dist-relative POSIX paths (files or directory roots).
- */
-function allowedDistExtras(pkg) {
-  const declared = ((pkg && pkg.omega && pkg.omega.vendorAssets) || [])
-    .map((entry) => entry && entry.to)
-    .filter(Boolean)
-    .map((to) => to.split(path.sep).join('/').replace(/^\.\//, '').replace(/\/+$/, ''));
-
-  return DIST_EXTRAS.concat(declared);
-}
-
-/**
- * Per-file staleness evidence for a locally-linked package's dist. Never a
- * whole-tree newest-mtime compare: prepare's after-hook writes into dist too, so one
- * such write would read "fresh" over stale files.
- * @param {object} options
- * @param {string} options.srcDir - The package's src directory.
- * @param {string} options.distDir - The package's dist directory.
- * @param {object|null} options.pkg - The package's manifest.
- * @param {string} options.monorepoRoot - Monorepo root (only read when inMonorepo).
- * @param {boolean} options.inMonorepo - Whether the package lives in the monorepo.
- * @returns {string|null} The first piece of evidence, or null when fresh.
- */
-function distStaleReason(options) {
-  const { srcDir, distDir, pkg, monorepoRoot, inMonorepo } = options;
-
-  if (!fs.existsSync(distDir)) {
-    return 'dist/ is missing';
-  }
-
-  const srcFiles = filesUnder(srcDir);
-  const distFiles = filesUnder(distDir);
-
-  for (const [relative, mtime] of srcFiles) {
-    const distMtime = distFiles.get(relative);
-    if (distMtime === undefined) {
-      return `dist/${relative} is missing`;
-    }
-    if (mtime > distMtime) {
-      return `dist/${relative} is older than src/${relative}`;
-    }
-  }
-
-  const expected = [DIST_FIXTURE_STATE, ...allowedDistExtras(pkg)];
-  for (const relative of distFiles.keys()) {
-    if (!srcFiles.has(relative) && !expected.some((dir) => isInside(dir, relative))) {
-      return `dist/${relative} has no src counterpart (deleted source)`;
-    }
-  }
-
-  if (inMonorepo) {
-    for (const name of FRESHNESS_VENDORABLES) {
-      const vendorDir = path.join(distDir, 'vendor', name);
-      if (fs.existsSync(vendorDir)
-        && newestMtimeUnder(path.join(monorepoRoot, 'packages', name, 'src')) > newestMtimeUnder(vendorDir)) {
-        return `dist/vendor/${name} is older than packages/${name}/src`;
-      }
-    }
-
-    // The declared assets the orphan scan above exempts need their own freshness
-    // question, or an edit to web's core/ or themes/ would never make desktop or
-    // extension stale. Only in the monorepo: a published install has no sibling
-    // package to compare against.
-    for (const entry of (pkg && pkg.omega && pkg.omega.vendorAssets) || []) {
-      if (!entry || !entry.package || !entry.from || !entry.to) {
-        continue; // Malformed — the vendor hook is the one that fails on it
-      }
-      if (!entry.package.startsWith('@omega.js/')) {
-        continue; // Foreign scope — the short-name → packages/<name> mapping below only holds for ours
-      }
-      const sourceMtime = newestMtimeOf(path.join(monorepoRoot, 'packages', entry.package.split('/').pop(), entry.from));
-      if (sourceMtime === 0) {
-        // A wrong `from` (rename/typo) lands here too and stays silent — the
-        // vendor hook's warning owns that mistake; returning stale instead
-        // would loop a full prepare on every boot with nothing to fix it
-        continue;
-      }
-      const destination = path.join(distDir, entry.to);
-      if (!fs.existsSync(destination)) {
-        return `dist/${entry.to} was never vendored from ${entry.package}'s ${entry.from}`;
-      }
-      if (sourceMtime > newestMtimeOf(destination)) {
-        return `dist/${entry.to} is older than ${entry.package}'s ${entry.from}`;
-      }
-    }
-  }
-
-  return null;
-}
-
-/**
  * Whether a held heal lock can be stolen: its owner process is gone, or the
  * lock has no readable owner and is older than the mkdir→write grace (the
  * holder died mid-acquire).
@@ -1227,40 +942,13 @@ function distStaleReason(options) {
  * @returns {boolean}
  */
 function healLockAbandoned(lockDir) {
-  let pid;
-  try {
-    pid = JSON.parse(fs.readFileSync(path.join(lockDir, 'owner.json'), 'utf8')).pid;
-  } catch (e) {
-    try {
-      return Date.now() - fs.statSync(lockDir).mtimeMs > HEAL_LOCK_ORPHAN_MS;
-    } catch (statError) {
-      return false; // Lock vanished — the caller's next mkdir wins it
-    }
-  }
+  const owner = readOwner(path.join(lockDir, 'owner.json'));
+  if (owner) return owner.gone;
 
   try {
-    process.kill(pid, 0);
-    return false;
+    return Date.now() - fs.statSync(lockDir).mtimeMs > HEAL_LOCK_ORPHAN_MS;
   } catch (e) {
-    // Only "no such process" means gone: EPERM is a LIVE process this user may
-    // not signal, and stealing its lock would double the build it is running
-    return e.code === 'ESRCH';
-  }
-}
-
-/**
- * Make the lock's parent (`<package>/.omega`) — the one piece of bookkeeping
- * that must exist before any mkdir-as-mutex attempt.
- * @param {string} lockDir - The lock directory.
- * @returns {boolean} False when the dir is unmakeable (read-only fs, full
- *   disk) — the caller then proceeds unlocked rather than failing the heal.
- */
-function ensureHealLockParent(lockDir) {
-  try {
-    fs.mkdirSync(path.dirname(lockDir), { recursive: true });
-    return true;
-  } catch (e) {
-    return false;
+    return false; // The lock vanished: the caller's next mkdir wins it
   }
 }
 
@@ -1268,60 +956,67 @@ function ensureHealLockParent(lockDir) {
  * ONE attempt at the mkdir-as-mutex, stealing an abandoned lock and retrying
  * once. Never throws: a heal must not fail over its own bookkeeping.
  * @param {string} lockDir - The lock directory.
- * @returns {boolean} Whether this process now holds the lock.
+ * @returns {function|null} Its release, or null while another run holds it. Where no lock can be
+ *   made at all (a read-only folder) the release does nothing: no build or staging lands there either.
  */
 function tryHealLock(lockDir) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      fs.mkdirSync(path.dirname(lockDir), { recursive: true });
       fs.mkdirSync(lockDir);
     } catch (e) {
+      if (e.code !== 'EEXIST') return () => {};
       if (attempt === 0 && healLockAbandoned(lockDir)) {
         fs.rmSync(lockDir, { recursive: true, force: true });
         continue;
       }
-      return false;
+      return null;
     }
     try {
+      // Neither git nor `npm pack` ever takes the lock along with the folder it holds
+      fs.writeFileSync(path.join(lockDir, '.gitignore'), '*\n');
       writeJson(path.join(lockDir, 'owner.json'), { pid: process.pid, startedAt: new Date().toISOString() });
     } catch (e) {
-      // The owner file is liveness evidence, not the mutex itself — a lock
+      // The owner file is liveness evidence, not the mutex itself: a lock
       // nobody can read is only abandoned after the orphan grace, which is
       // exactly the right answer for a holder that could not write it
     }
-    return true;
+    return healLockReleaser(lockDir);
   }
 
-  return false;
+  return null;
 }
 
 /**
- * Release a held heal lock. Idempotent — a spawn that emits both 'error' and
- * 'exit' must never delete a lock a LATER process has since won.
+ * Release a held heal lock, by its caller or at the exit of a process that unwound nothing (a second
+ * Ctrl+C). Idempotent: a spawn that emits both 'error' and 'exit' must never delete a lock a LATER
+ * process has since won.
  * @param {string} lockDir - The lock directory.
  * @returns {function} The release function.
  */
 function healLockReleaser(lockDir) {
   let released = false;
-  return () => {
-    if (released) {
-      return;
-    }
+  const release = () => {
+    if (released) return;
     released = true;
+    process.off('exit', release);
     fs.rmSync(lockDir, { recursive: true, force: true });
   };
+  process.prependListener('exit', release);
+  return release;
 }
 
 /**
- * Run fn under the package's cross-process heal lock, so two CLIs booting on
- * the same stale link produce ONE build. The loser waits for the winner (a
- * prepare can run for minutes), an abandoned lock is stolen, and a wait that
- * outlives the deadline proceeds unlocked rather than failing the boot.
- * @param {string} realDir - The package directory.
+ * Run fn under a folder's cross-process heal lock, so two CLIs booting on the
+ * same stale link produce ONE build, and two runs take turns on a package they
+ * pack and on a brand they stage. An abandoned lock is stolen.
+ * @param {string} realDir - The package directory, or a brand's root.
  * @param {function(): Promise<*>} fn - Critical section.
+ * @param {object} [options] - As acquireHealLock takes them.
  * @returns {Promise<*>} fn's result.
  */
-async function withHealLock(realDir, fn) {
-  const release = await acquireHealLock(realDir);
+async function withHealLock(realDir, fn, options) {
+  const release = await acquireHealLock(realDir, options);
   try {
     return await fn();
   } finally {
@@ -1332,76 +1027,27 @@ async function withHealLock(realDir, fn) {
 /**
  * Take the heal lock WITHOUT blocking: the watch process takes it around its
  * own `npm run prepare`, and must keep serving its other watchers while a
- * peer's prepare finishes.
- * @param {string} realDir - The package directory.
- * @returns {Promise<function>} Resolves to a release function — always safe to
- *   call, including when the wait timed out and the caller proceeds unlocked.
+ * peer's prepare finishes (minutes, at times).
+ * @param {string} realDir - The package directory, or a brand's root.
+ * @param {object} [options]
+ * @param {boolean} [options.mustHold] - Wait as long as the lock is held. Else a wait past the deadline goes on unlocked.
+ * @param {object} [options.stop] - The run's hearStop: an ask ends the wait.
+ * @param {Function} [options.log] - Told once that a `mustHold` run waits (silent by default).
+ * @returns {Promise<function>} Resolves to a release function, always safe to call.
  */
-function acquireHealLock(realDir) {
+async function acquireHealLock(realDir, { mustHold = false, stop, log = () => {} } = {}) {
   const lockDir = path.join(realDir, HEAL_LOCK);
-  const unlocked = () => {};
-  if (!ensureHealLockParent(lockDir)) {
-    return Promise.resolve(unlocked);
-  }
-
   const deadline = Date.now() + HEAL_LOCK_WAIT_MS;
-  return new Promise((resolve) => {
-    const attempt = () => {
-      if (tryHealLock(lockDir)) {
-        resolve(healLockReleaser(lockDir));
-        return;
-      }
-      if (Date.now() >= deadline) {
-        resolve(unlocked);
-        return;
-      }
-      setTimeout(attempt, HEAL_LOCK_POLL_MS);
-    };
-    attempt();
-  });
-}
+  let release = tryHealLock(lockDir);
+  if (!release && mustHold) log(`Waiting for the omega run that holds ${lockDir}...`);
 
-/**
- * The ONE node_modules walk: the first `node_modules/<name>` holding a
- * package.json, climbing from fromDir (Node's own order, so a hoisted copy is
- * found from a nested target). The entry as installed: a link stays a link,
- * for the callers that ask whether the install IS one.
- * @param {string} packageName - Package name (e.g. '@omega.js/web').
- * @param {string} fromDir - Directory to resolve from.
- * @returns {string|null} The installed package directory, or null when nothing is installed.
- */
-function resolvePackageDir(packageName, fromDir) {
-  for (let dir = path.resolve(fromDir); ; dir = path.dirname(dir)) {
-    const candidate = path.join(dir, 'node_modules', packageName);
-    if (fs.existsSync(path.join(candidate, 'package.json'))) {
-      return candidate;
-    }
-    if (path.dirname(dir) === dir) {
-      return null;
-    }
+  while (!release) {
+    if (!mustHold && Date.now() >= deadline) return () => {};
+    if (stop) await stop.throwIfAsked();
+    await delay(HEAL_LOCK_POLL_MS);
+    release = tryHealLock(lockDir);
   }
-}
-
-/**
- * Resolve a package's REAL on-disk directory as seen from fromDir, mirroring
- * Node resolution. require.resolve of '<name>/package.json' first (works when
- * the exports map exposes './package.json', as the backend's does), then the
- * resolvePackageDir walk (most framework maps expose no './package.json',
- * and a missing dist makes the '.' entry unresolvable: the stale case this exists for).
- * @param {string} packageName - Package name (e.g. '@omega.js/web').
- * @param {string} fromDir - Directory to resolve from.
- * @returns {string|null} Real package directory, or null when unresolvable.
- */
-function resolvePackageRealDir(packageName, fromDir) {
-  try {
-    const req = createRequire(path.join(fromDir, 'package.json'));
-    return fs.realpathSync(path.dirname(req.resolve(`${packageName}/package.json`)));
-  } catch (e) {
-    // Fall through to the manual walk
-  }
-
-  const installed = resolvePackageDir(packageName, fromDir);
-  return installed && fs.realpathSync(installed);
+  return release;
 }
 
 /**
@@ -1413,19 +1059,6 @@ function resolvePackageRealDir(packageName, fromDir) {
  */
 function isLocalCheckout(realDir) {
   return Boolean(realDir) && !realDir.split(path.sep).includes('node_modules');
-}
-
-/**
- * Read a package's manifest.
- * @param {string} realDir - The package directory.
- * @returns {object|null} The manifest, or null when it is unreadable.
- */
-function readPackageManifest(realDir) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(realDir, 'package.json'), 'utf8'));
-  } catch (e) {
-    return null;
-  }
 }
 
 // One watch-down warning per process, however many packages get checked.
@@ -1535,15 +1168,12 @@ async function ensureFreshLocalDist(options) {
     return { status: 'registry', packageName, dir: realDir || undefined };
   }
 
-  const pkg = readPackageManifest(realDir);
-  const srcDir = path.join(realDir, 'src');
-  if (!fs.existsSync(srcDir) || !(pkg && pkg.scripts && pkg.scripts.prepare)) {
+  const build = buildOf(realDir);
+  if (!build) {
     return { status: 'not-buildable', packageName, dir: realDir };
   }
 
-  const distDir = path.join(realDir, 'dist');
-  const monorepoRoot = path.dirname(path.dirname(realDir));
-  const inMonorepo = isMonorepoRoot(monorepoRoot);
+  const { monorepoRoot, inMonorepo } = build;
   const watchPid = inMonorepo ? readLiveWatchPid(monorepoRoot) : null;
 
   // Liveness: a monorepo-linked CLI booting with no watch running still heals
@@ -1553,7 +1183,7 @@ async function ensureFreshLocalDist(options) {
     warnWatchDown(monorepoRoot);
   }
 
-  const staleness = () => distStaleReason({ srcDir, distDir, pkg, monorepoRoot, inMonorepo });
+  const staleness = () => distStaleReason(build);
   let reason = staleness();
   if (!reason) {
     return { status: 'fresh', packageName, dir: realDir };
@@ -1796,7 +1426,7 @@ module.exports = {
   WATCH_LOCK,
   WATCH_LOG,
   VENDOR_PROPAGATION_LOCK,
-  HEAL_LOCK,
+  HEAL_LOCK, withHealLock,
   isMonorepoRoot,
   resolveMonorepoRoot,
   packageDir,
@@ -1817,7 +1447,7 @@ module.exports = {
   readLiveWatchPid,
   acquireWatchLock,
   releaseWatchLock,
-  FRESHNESS_VENDORABLES,
+  FRESHNESS_VENDORABLES, isDistFresh,
   ensureFreshLocalDist,
   freshnessCheckList,
   freshnessBoot,

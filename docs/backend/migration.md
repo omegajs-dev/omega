@@ -34,7 +34,7 @@ Convert old config formats (runtime config / nested JSON) into individual top-le
 5. **Write/update `functions/.env`**: each mapped key as a top-level variable.
 6. **Delete source files**: remove `functions/.runtimeconfig.json` if it existed.
 7. **Convert `functions/backend-manager-config.json` to `functions/config/omega.json5`** (shared sections top-level, backend settings under `targets.backend`, see CHANGELOG for the mapping), then: remove the deprecated `mailchimp` key entirely; update `brand` to the nested structure `{ name, url, contact: { email }, images: { brandmark, wordmark, combomark } }`; declare the repo owner once at the top level, `repo: { provider: 'github', owner: 'itw-creative-works' }` ([#883](https://github.com/omegajs-dev/omega/issues/883): the content repo derives as `<brand.id>-omega` under it, and the retired `github.user` / per-target `github` keys fail validation).
-8. Delete `functions/.nvmrc`, and `engines.node` from `functions/package.json`. The config's `node` section holds both versions: `node.toolchain` (default 24) for every machine, and `targets.backend.node.runtime` (default 22) for Google's runtime. Set the second only if this backend runs on another version.
+8. Delete `functions/.nvmrc`, and `engines.node` from `functions/package.json`. The config's `node` section holds both versions: `node.toolchain` (default 24) for every machine, and `targets.backend.node.runtime` (default 24) for Google's runtime. Set the second only if this backend runs on another version.
 9. Clean up `functions/.gitignore` duplicates.
 
 ## Part 2: Legacy Code Migration
@@ -62,6 +62,8 @@ The old patterns below are the legacy text this migration matches, as a ported p
 | `Manager.config.backend_manager.namespace` | `process.env.OMEGA_NAMESPACE` |
 
 The consumer entry, the handler arguments and every other runtime shape a ported project rewrites (`Manager` to `omega`, `settings` to `data`, `libraries.admin` to `omega.firebase.admin`) are the by-hand steps of the breaking-changes register: [one runtime shape](../shared/breaking-changes.md#2026-09-25-one-runtime-shape-on-every-package-945).
+
+- A function the project declares itself is on Cloud Functions v1 and moves to v2: [the table of old and new forms](../shared/breaking-changes.md#2026-12-25-every-backend-function-runs-on-cloud-functions-v2-1533). A v1 function of the older framework has another name and may stay beside omega's until the brand has moved.
 
 ## Part 3: Route/Schema Migration
 

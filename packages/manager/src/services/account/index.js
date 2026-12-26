@@ -1,8 +1,8 @@
 /**
  * Account service: the `account.admins` exist in the brand's Firebase Auth with
  * the expected passwords, carry the admin role + highest plan, and no one else
- * holds the admin role. It runs after update because the signup and marketing
- * calls hit the live brand backend.
+ * holds the admin role. It runs after update because a new account and the marketing
+ * sync go through the live brand backend.
  *
  * A company's admin list replaces the default one whole. The password channels:
  * docs/manager/account.md.
@@ -64,7 +64,8 @@ module.exports.run = createServiceRunner({
     const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, { brandRoot: context.brandRoot, companyRoot: null });
     const authAdmin = createAuthAdmin(serviceAccount);
     const firestore = new FirestoreREST(serviceAccount);
-    const accountBackend = createBackendClient({ authAdmin, apiKey, apiBaseUrl });
+    const { env = process.env } = context.options || {};
+    const accountBackend = createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey: env.OMEGA_ADMIN_KEY });
 
     // Lazy channels: nothing (hook load, seed generation) happens until an
     // account actually needs a password — a skipped or fully env/hook-covered
@@ -75,7 +76,7 @@ module.exports.run = createServiceRunner({
       domain,
       brand: context.brandConfig.brand,
       dryRun,
-      env: context.options?.env,
+      env,
     });
 
     return { authAdmin, firestore, accountBackend, admins, domain, apiKey, resolvePassword };

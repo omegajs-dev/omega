@@ -12,6 +12,7 @@
 const path = require('path');
 const { titleCase } = require('@omega.js/client/modules/text-case.js');
 const { envReader } = require('./env.js');
+const { keyNames, redactTextForLog } = require('../helpers/log-redaction.js');
 
 const PROMPT_PATH = path.join(__dirname, 'prompts', 'infer-contact.md');
 
@@ -32,9 +33,11 @@ async function inferContact(email, ctx, { env } = {}) {
     if (aiResult) {
       return aiResult;
     }
-    ctx?.log(`inferContact: AI returned null for ${email} — falling back to empty result`);
+    ctx?.log('inferContact: AI returned null, falling back to empty result');
+    ctx?.debug('inferContact: AI returned null for:', email);
   } else {
-    ctx?.log(`inferContact: OPENAI_API_KEY not set — skipping AI inference for ${email}`);
+    ctx?.log('inferContact: OPENAI_API_KEY not set, skipping AI inference');
+    ctx?.debug('inferContact: OPENAI_API_KEY not set, skipped:', email);
   }
 
   return { firstName: '', lastName: '', company: '', confidence: 0, method: 'none' };
@@ -75,14 +78,18 @@ async function inferContactWithAI(email, ctx, apiKey) {
         method: 'ai',
       };
       if (!inferred.firstName && !inferred.lastName && !inferred.company) {
-        ctx?.log(`inferContactWithAI: AI parsed response had ALL fields empty for ${email}. Raw:`, parsed);
+        ctx?.log('inferContactWithAI: AI parsed response had ALL fields empty');
+        ctx?.debug(`inferContactWithAI: AI parsed response had ALL fields empty for ${email}. Raw:`, parsed);
       }
       return inferred;
     }
 
-    ctx?.log(`inferContactWithAI: AI response missing firstName for ${email}. Raw result:`, result);
+    ctx?.log(`inferContactWithAI: AI response missing firstName, its fields: ${keyNames(parsed)}`);
+    ctx?.debug(`inferContactWithAI: AI response missing firstName for ${email}. Raw result:`, result);
   } catch (e) {
-    ctx?.error('inferContactWithAI: Failed:', e);
+    ctx?.error('inferContactWithAI: Failed:', redactTextForLog(e));
+    // An unreadable reply is on its error, whose print leaves it out
+    ctx?.debug(`inferContactWithAI: Failed for ${email}. Raw:`, e.reply || e);
   }
 
   return null;

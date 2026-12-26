@@ -413,7 +413,7 @@ describe('vendor', () => {
   test('throws when the host is missing a runtime dep the vendored modules need', (t) => {
     const root = makeFixture('vendor-missing-dep', {
       packageJSON: { name: 'fixture-missing', version: '1.0.0', dependencies: { chalk: '*' } }, // no node-powertools
-      files: { 'dist/a.js': `module.exports = require('@omega.js/devkit/safe-install');` },
+      files: { 'dist/a.js': `module.exports = require('@omega.js/devkit/tokens');` },
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -421,7 +421,7 @@ describe('vendor', () => {
 
     // Transactional: the after-hook runner can't block prepare, so a guard
     // failure must leave ZERO half-state — dist JS unrewritten, vendor dir gone
-    assert.strictEqual(fs.readFileSync(path.join(root, 'dist', 'a.js'), 'utf8'), `module.exports = require('@omega.js/devkit/safe-install');`, 'dist stays exactly as prepare wrote it');
+    assert.strictEqual(fs.readFileSync(path.join(root, 'dist', 'a.js'), 'utf8'), `module.exports = require('@omega.js/devkit/tokens');`, 'dist stays exactly as prepare wrote it');
     assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor')), 'no orphaned vendor dir');
   });
 
@@ -450,9 +450,9 @@ describe('vendor', () => {
     assert.ok(fs.existsSync(resolved));
   });
 
-  test('vendors selectively: a safe-install-only host ships its own chain, the helper started by path too, and needs only its deps', (t) => {
+  test('vendors selectively: a safe-install-only host ships its own chain, the helper started by path too, and needs no dep of its own', (t) => {
     const root = makeFixture('vendor-selective', {
-      packageJSON: { name: 'fixture-selective', version: '1.0.0', dependencies: { 'node-powertools': '*' } }, // no chalk!
+      packageJSON: { name: 'fixture-selective', version: '1.0.0' },
       files: { 'dist/a.js': `module.exports = require('@omega.js/devkit/safe-install');` },
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

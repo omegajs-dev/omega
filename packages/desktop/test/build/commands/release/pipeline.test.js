@@ -101,8 +101,8 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
   }));
 
   for (const [state, read, planned] of [
-    ['is missing', MISSING, /DRY RUN, planned: create Acme-Org\/acme-releases/],
-    ['has another description', holding('Typed by hand on GitHub'), /DRY RUN, planned: Acme-Org\/acme-releases: description -> /],
+    ['is missing', MISSING, /⊘ Dry run: would update the releases repo: create Acme-Org\/acme-releases/],
+    ['has another description', holding('Typed by hand on GitHub'), /⊘ Dry run: would update the releases repo: Acme-Org\/acme-releases: description -> /],
   ]) {
     test(`deploy-precheck: a dry run over a releases repo that ${state} prints the plan and writes nothing`, { skip: NO_RECORDED_TOOLS }, step(async () => {
       const { ran, said } = await provisionOver(read, { dryRun: true });

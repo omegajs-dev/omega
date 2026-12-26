@@ -13,6 +13,7 @@ const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emu
 const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { clientConfig } = require('../../../dist/vendor/config/index.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
 
@@ -34,7 +35,7 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
     // The stat counts the whole users collection, so each case holds a project of its own
     const firebase = await startFirebase({ projectId: `demo-omega-web-admin-dashboard-${projects}`, prefix: 'omega-web-admin-dashboard-', rules: frameworkRules() });
     t.after(() => firebase.stop());
-    const admin = await firebase.account({ doc: { roles: { admin: true } } });
+    const admin = await firebase.account({ doc: settledDoc({ roles: { admin: true } }) });
     let seeded = 0;
 
     for (const [plan, count] of Object.entries(subscribers)) {

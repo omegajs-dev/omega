@@ -29,7 +29,7 @@ place; "Consumer themes" below has the one caveat and the lighter alternative.
    (behaviors). Restyle Bootstrap's own classes (`.btn`, `.card`, `.navbar`,
    `.form-control`) so the shared layouts pick up your look with no HTML edits.
    - The accent of links, checked boxes, sliders and focus rings is the `--omega-accent` tokens. `css/base/_root.scss` fills them from this theme's `$primary`, and a brand's `brand.color` wins over it.
-   - A shape with words on it (a primary button, `.bg-primary`, an active item) reads `--omega-accent-fill`, with the words in `--omega-accent-ink`. The fill is the accent until a brand sets `brand.color`, so a theme never sets it.
+   - A shape with words on it (a primary button, `.bg-primary`, an active item) reads `--omega-accent-fill`, with the words in `--omega-accent-ink`. The fill is the accent until a brand sets `brand.color`, so a theme sets no fill of its own. The one exception is its shades under the mouse and pressed, when the words cannot be read on the accent's own two, as classy does for dark mode.
    - Re-value the whole family together, `--omega-accent-rgb` with it, when dark mode wants a shade of its own.
    - What a theme with its own `.bg-primary` or `$component-active-bg` adds: `docs/shared/theming.md`, the part on `brand.color`.
 4. **Layouts, includes, and section JSON are inherited automatically — zero

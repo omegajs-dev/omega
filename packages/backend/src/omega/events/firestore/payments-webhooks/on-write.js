@@ -8,6 +8,8 @@ import loadProvider from '../../../libraries/load-provider.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
 import { instanceEnv } from '../../../libraries/env.js';
+import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
+import { takeJob } from '../../../libraries/take-job.js';
 import account from '../../../helpers/account.js';
 import { closeOpenCart } from './close-cart.js';
 
@@ -23,10 +25,8 @@ export default async ({ ctx, context, change }) => {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
 
-  const dataAfter = change.after.data();
-
   // Short-circuit: deleted doc or non-pending status
-  if (!dataAfter || dataAfter.status !== 'pending') {
+  if (change.after.data()?.status !== 'pending') {
     return;
   }
 
@@ -38,8 +38,13 @@ export default async ({ ctx, context, change }) => {
   // event type alone must not dispatch their email a second time.
   const previouslyCompleted = change.before.data()?.status === 'completed';
 
-  // Set status to processing
-  await webhookRef.set({ status: 'processing' }, { merge: true });
+  // The event as it stands once this run has it: the sweep may have counted a try meanwhile
+  const dataAfter = await takeJob(admin, webhookRef);
+
+  if (!dataAfter) {
+    ctx.log(`Webhook ${eventId}: another run has it`);
+    return;
+  }
 
   // Hoisted so orderId is available in catch block for audit trail
   let orderId = null;
@@ -55,6 +60,11 @@ export default async ({ ctx, context, change }) => {
   // it. Settled at the end of the run: 'done', or 'failed' beside the webhook doc's own
   // failure stamp, so the cron's retry of this event id can retake it.
   const claimTicket = { orderId: null, transitionName: null };
+
+  // What this run started to send, none of which ever rejects: the order email, the
+  // analytics, the lists. A function that ended may send nothing more, so both ends of the
+  // run wait for them, a good one once its outcome is written: none of them undoes a payment.
+  const underway = [];
 
   try {
     const provider = dataAfter.provider;
@@ -142,7 +152,7 @@ export default async ({ ctx, context, change }) => {
 
       // Unreachable is not "gone": the answer exists and this attempt could not read
       // it, so the event DEFERS — the throw marks the doc failed and the retry sweep
-      // (events/cron/frequent/retry-failed-webhooks.js) is the reconciliation path.
+      // (events/cron/frequent/sweep-jobs.js) is the reconciliation path.
       if (!e.notFound) {
         throw e;
       }
@@ -240,9 +250,9 @@ export default async ({ ctx, context, change }) => {
     // Backfill: if UID was resolved from pass_thru_content, set meta_data on the subscription
     // so future webhooks (renewals, cancellations) can resolve the UID directly
     if (resolvedFromPassThru && resourceType === 'subscription' && library.setMetaData) {
-      library.setMetaData(resource, { uid, orderId: passThruOrderId }, { env: instanceEnv(omega) })
+      underway.push(library.setMetaData(resource, { uid, orderId: passThruOrderId }, { env: instanceEnv(omega) })
         .then(() => ctx.log(`Backfilled meta_data on subscription ${resourceId} + customer: uid=${uid}, orderId=${passThruOrderId}`))
-        .catch((e) => ctx.error(`Failed to backfill meta_data on ${resourceType} ${resourceId}: ${e.message}`));
+        .catch((e) => ctx.error(`Failed to backfill meta_data on ${resourceType} ${resourceId}: ${e.message}`)));
     }
 
     const now = stamp();
@@ -257,7 +267,7 @@ export default async ({ ctx, context, change }) => {
       throw new Error(`Unknown event category: ${category}`);
     }
 
-    const { transition, refusal } = await processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket });
+    const { transition, refusal } = await processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket, underway });
 
     // Mark webhook as completed (include transition name + any refusal for auditing/testing).
     // Both are written on EVERY pass, so a reprocess that now finds its order clears
@@ -275,13 +285,18 @@ export default async ({ ctx, context, change }) => {
 
     ctx.log(`Webhook ${eventId} completed`);
 
-    // The transition is finished: its handler, its analytics fire and its marketing
-    // sync are all away. Last, so a throw anywhere above still settles as `failed`.
+    await Promise.all(underway);
+
+    // Last, so a throw anywhere above still settles as `failed`
     await transitions.settleClaim({ admin, claim: claimTicket, status: 'done' });
   } catch (e) {
     ctx.error(`Webhook ${eventId} failed: ${e.message}`, e);
 
-    // Count the attempt: the retry sweep (retry-failed-webhooks.js) flips a failed doc
+    // Ahead of the stamp: the sweep retries a `failed` event at once, and a retry that met
+    // this run's claim would finish the payment with no mail and no lists
+    await Promise.all(underway);
+
+    // Count the attempt: the retry sweep (sweep-jobs.js) flips a failed doc
     // back to pending until this count reaches its ceiling. A PERMANENT failure (a
     // malformed envelope) is dead-lettered at once, since no retry can fix it.
     await webhookRef.set({
@@ -415,15 +430,15 @@ function resolveOrderIdAfterFailure({ dataAfter, library, ctx }) {
 }
 
 /**
- * Process a payment event (subscription or one-time): transform the resource, dispatch
- * the transition handlers and the analytics (non-blocking), then write the user doc,
- * the order and the intent in ONE batch.
+ * Process a payment event (subscription or one-time): transform the resource, start the
+ * transition's handler and the analytics, then write the user doc, the order and the
+ * intent in ONE batch. It waits for no send: each goes on `underway`, for the caller.
  *
  * @returns {Promise<{ transition: string|null, refusal: object|null }>} What the
  *   caller stamps back on the event doc: the transition detected, and the refusal
  *   when the pipeline declined to act on the event at all.
  */
-async function processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket }) {
+async function processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket, underway }) {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
   const isSubscription = category === 'subscription';
@@ -463,7 +478,8 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   const userData = userDoc.exists ? userDoc.data() : {};
   const before = isSubscription ? (userData.subscription || null) : null;
 
-  ctx.log(`User doc for ${uid}: exists=${userDoc.exists}, email=${userData?.auth?.email || 'null'}, name=${userData?.personal?.name?.first || 'null'}, subscription=${userData?.subscription?.product?.id || 'null'}`);
+  ctx.log(`User doc for ${uid}: exists=${userDoc.exists}, subscription=${userData?.subscription?.product?.id || 'null'}`);
+  ctx.debug(`User doc for ${uid}: email=${userData?.auth?.email || 'null'}, name=${userData?.personal?.name?.first || 'null'}`);
 
   // A user doc is born at SIGNUP, never at a payment event. A uid with no auth user is not
   // this project's customer: a QA checkout on the emulator with real test-mode keys
@@ -503,7 +519,8 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
       await admin.firestore().doc(`users/${uid}`).set({
         personal: { name: customerName },
       }, { merge: true });
-      ctx.log(`Auto-filled user name from ${resourceType}: ${customerName.first} ${customerName.last || ''}`);
+      ctx.log(`Auto-filled the name of ${uid} from ${resourceType}`);
+      ctx.debug(`Auto-filled the name of ${uid} from ${resourceType}:`, customerName);
     }
   }
 
@@ -557,7 +574,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     },
   };
 
-  // Detect and dispatch transition (non-blocking)
+  // Detect and dispatch transition
   const shouldRunHandlers = !isCapturing(ctx);
   const transitionName = transitions.detectTransition(category, before, unified, eventType, { previouslyCompleted });
 
@@ -591,19 +608,18 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
       claimTicket.transitionName = transitionName;
 
       if (shouldRunHandlers) {
-        transitions.dispatch(transitionName, category, {
+        underway.push(transitions.dispatch(transitionName, category, {
           before, after: unified, order, uid, userDoc: userData, ctx, refundDetails,
-        });
+        }));
       } else {
         ctx.log(`Transition handler skipped (testing mode): ${category}/${transitionName}`);
       }
     }
   }
 
-  // Track payment analytics (non-blocking), with or without a transition: a renewal has
-  // none. A run that lost the claim tracks NOTHING, or GA4 counts the conversion twice.
-  // Never null its transition instead: the resolver would read the duplicate as a
-  // RENEWAL.
+  // Track payment analytics, with or without a transition: a renewal has none. A run that
+  // lost the claim tracks NOTHING, or GA4 counts the conversion twice. Never null its
+  // transition instead: the resolver would read the duplicate as a RENEWAL.
   if (suppressedBy) {
     ctx.log(`Payment analytics suppressed (claimed by ${suppressedBy}): ${category}/${transitionName} was already tracked`);
   } else {
@@ -612,7 +628,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     const firstCharge = await resolveFirstCharge({ library, category, transitionName, eventType, unified, before, resource, chargeId, records, provider, ctx });
 
     if (shouldRunHandlers) {
-      trackPayment({ category, transitionName, eventType, unified, order, userDoc: userData, refundDetails, before, uid, provider, chargeId, firstCharge, ctx });
+      underway.push(trackPayment({ category, transitionName, eventType, unified, order, userDoc: userData, refundDetails, before, uid, provider, chargeId, firstCharge, ctx }));
     } else {
       ctx.log(`Payment analytics skipped (testing mode): ${category}/${transitionName || 'no transition'}`);
     }
@@ -699,18 +715,20 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   if (isSubscription) {
     ctx.log(`Updated users/${uid}.subscription: status=${unified.status}, product=${unified.product.id}`);
 
-    // Sync marketing contact with updated subscription data (non-blocking).
-    // Suppressed on a lost claim for the same reason the analytics fire is: the
-    // winner syncs this exact subscription state, so the duplicate would only re-send
-    // the same contact.
+    // Sync marketing contact with updated subscription data. Suppressed on a lost claim
+    // for the same reason the analytics fire is: the winner syncs this exact subscription
+    // state, so the duplicate would only re-send the same contact.
     if (suppressedBy) {
       ctx.log(`Marketing sync suppressed (claimed by ${suppressedBy}): the subscription was already synced`);
     } else if (shouldRunHandlers) {
       const email = ctx.email;
       const updatedUserDoc = { ...userData, subscription: unified };
-      email.sync(updatedUserDoc)
-        .then((r) => ctx.log('Marketing sync after payment:', r))
-        .catch((e) => ctx.error('Marketing sync after payment failed:', e));
+      underway.push(email.sync(updatedUserDoc)
+        .then((r) => {
+          ctx.log(`Marketing sync after payment of ${uid}: ${summarizeResults(r)}`);
+          ctx.debug(`Marketing sync after payment of ${uid}:`, r);
+        })
+        .catch((e) => ctx.error('Marketing sync after payment failed:', e)));
     } else {
       ctx.log('Marketing sync skipped (testing mode)');
     }

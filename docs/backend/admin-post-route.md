@@ -48,13 +48,13 @@ The repo is still never part of the request: it is the brand's SOURCE monorepo, 
 
 ## Image resize
 
-Sources from guest-post submissions can be enormous (16384×10576 has been seen in the wild — ~520MB raw RGB). Sources that large stall downstream Jekyll/imagemin pipelines on the consumer site, and can OOM a 256MB Cloud Function when sharp decompresses them (a 5184×3456 JPEG decodes to ~71MB raw pixels).
+Sources from guest-post submissions can be enormous (16384×10576 has been seen in the wild, ~520MB of raw RGB). Sources that large stall downstream Jekyll/imagemin pipelines on the consumer site, and can OOM a 512 MB function when sharp decompresses them (a 5184×3456 JPEG decodes to ~71MB raw pixels).
 
 Two defenses:
 
 1. **CDN pre-scale** — `applyImageCDNParams(src)` adds server-side resize params to supported CDN URLs *before* downloading. Currently supports Unsplash (`images.unsplash.com`, Imgix-style `?w=&q=` params) and Pexels (`images.pexels.com`, `?w=&auto=compress`). The CDN delivers a pre-scaled image (e.g. ~314KB instead of 3.8MB for a 2048px cap), so sharp never sees the massive original. Params are only added if not already present on the URL.
 
-2. **Local sharp resize** — after download, `resizeImage()` checks the long edge against `IMAGE_MAX_DIMENSION` and re-encodes as progressive JPEG at `IMAGE_JPEG_QUALITY` if it exceeds the limit. Images already within the limit pass through untouched. `sharp.cache(false)` is set so decoded pixel buffers are freed immediately between images — without this, processing several images serially can OOM even at 256MB.
+2. **Local sharp resize**: after download, `resizeImage()` checks the long edge against `IMAGE_MAX_DIMENSION` and re-encodes as progressive JPEG at `IMAGE_JPEG_QUALITY` if it exceeds the limit. Images already within the limit pass through untouched. `sharp.cache(false)` is set so decoded pixel buffers are freed immediately between images: without this, processing several images serially can OOM even at 512 MB.
 
 The resize happens in `downloadImage()` (after the `.jpg` extension check, before returning to the caller), so:
 - The base64 content that gets committed to GitHub is the resized version

@@ -1,7 +1,8 @@
 /**
  * Client info — one reader over the request headers for everything we know
- * about the caller: geolocation (Cloudflare/App Engine header vocabulary) and
- * client traits (user agent, language, platform, mobile, origin URL).
+ * about the caller: geolocation (Cloudflare's headers, else Hosting's) and
+ * client traits (user agent, language, platform, mobile, origin URL). Google sets
+ * no `x-appengine-*` header, so one that arrives is the caller's own word.
  *
  * init() splits getClient()'s result into request.geolocation + request.client.
  */
@@ -16,7 +17,6 @@ function getClient(headers, req) {
       || headers['fastly-temp-xff']
 
       // these are present for non-cloudflare requests (11/21/2020)
-      || headers['x-appengine-user-ip']
       || headers['x-forwarded-for']
     ),
 
@@ -25,30 +25,15 @@ function getClient(headers, req) {
     country: first(
       headers['cf-ipcountry']
       || headers['x-country-code']
-      || headers['x-appengine-country']
     ),
 
-    region: first(
-      headers['cf-region']
-      || headers['x-appengine-region']
-    ),
+    region: first(headers['cf-region']),
 
-    city: first(
-      headers['cf-ipcity']
-      || headers['x-appengine-city']
-    ),
+    city: first(headers['cf-ipcity']),
 
-    latitude: parseFloat((
-      headers['cf-iplatitude']
-      || (headers['x-appengine-citylatlong'] || '').split(',')[0]
-      || '0'
-    ).split(',')[0].trim()),
+    latitude: parseFloat(first(headers['cf-iplatitude'] || '0')),
 
-    longitude: parseFloat((
-      headers['cf-iplongitude']
-      || (headers['x-appengine-citylatlong'] || '').split(',')[1]
-      || '0'
-    ).split(',')[0].trim()),
+    longitude: parseFloat(first(headers['cf-iplongitude'] || '0')),
 
     userAgent: trimmed(headers['user-agent']),
 

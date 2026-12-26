@@ -48,4 +48,4 @@ function collectManifests(dir, pkg) {
   return manifests;
 }
 
-module.exports = { workspaceGlobs, collectManifests };
+module.exports = { collectManifests };

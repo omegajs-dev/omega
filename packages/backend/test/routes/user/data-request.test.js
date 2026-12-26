@@ -1,34 +1,118 @@
 /**
- * Test: POST /user/data-request stamps its record with one whole second, so a
- * request's `created` never reads later than its `updated`.
+ * Test: /user/data-request. A new request stamps its record with one whole second, so its
+ * `created` never reads later than its `updated`. Each of the three requests answers once
+ * its mail is out, a mail that fails refuses none of them, and no text the person wrote is
+ * a link in it: the mail goes to an address nobody has proved to be theirs.
  *
- * The real route on a real instance, over a project of the case's own on the
- * emulator. Its confirmation email is captured, as every testing send is.
+ * The real routes on a real instance, over a project of the case's own on the emulator.
+ * Each mail runs the real mailer up to the capture every testing send ends at.
  */
-const path = require('node:path');
+const cheerio = require('cheerio');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
-const post = loadHandler(require.resolve('../../../dist/omega/routes/user/data-request/post.js'));
+const [post, get, remove] = ['post', 'get', 'delete'].map((method) => loadHandler(require.resolve(`../../../dist/omega/routes/user/data-request/${method}.js`)));
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
-const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { ownMailer } = require('../../lib/_own-omega.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
 
-const USER = { auth: { uid: '_test-data-request', email: 'data-request@test.dev' } };
+const UID = '_test-data-request';
+
+/** The person, with this first name on their record. */
+const person = (first = null) => ({ auth: { uid: UID, email: 'data-request@test.dev' }, personal: { name: { first, last: null } } });
+
+/** A request of theirs, as it is stored. */
+const stored = (status) => ({ [`data-requests/${status}`]: { status, reason: '', downloads: 0, owner: UID, metadata: { created: stamp(), updated: stamp(), completed: { timestamp: null, timestampUNIX: 0 } } } });
+
+// Each request that mails: what it is asked, over which records
+const REQUESTS = {
+  'a new request': { handler: post, data: { confirmed: true }, docs: {} },
+  'a download': { handler: get, data: { action: 'download' }, docs: stored('completed') },
+  'a cancelled request': { handler: remove, data: {}, docs: stored('pending') },
+};
+
+/**
+ * One request of the person's.
+ * @param {object} request - `handler`, `data` and `docs`, and `send`, in place of the real mailer's
+ * @param {object} [user] - Their record
+ * @returns {Promise<object>} `own`, the project, `sent`, the answer, and `out`, the mails that were out by then
+ */
+async function ask({ handler, data, docs, send }, user = person()) {
+  const own = await ownFirestore({ docs: { [`users/${UID}`]: user, ...docs }, authUids: [UID] });
+  const res = recordingResponse();
+  const { omega, ctx, logs, mails } = ownMailer({ admin: own.admin, exchange: { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, user });
+  const out = [];
+  const real = ctx.email.send;
+
+  ctx.email.send = async (settings) => {
+    const result = await (send || real)(settings);
+
+    out.push(result);
+    return result;
+  };
+  await handler({ ctx, omega, user: ctx.user, data });
+
+  return { own, sent: res.sent, logs, out: [...out], mails };
+}
+
+/** The words of a mail's page, and the address of each of its links and pictures. */
+function read({ content: [{ value }] }) {
+  const $ = cheerio.load(value);
+
+  return {
+    text: $('body').text().replace(/\s+/g, ' '),
+    addresses: $('[href], [src]').toArray().map(({ attribs }) => attribs.href || attribs.src),
+  };
+}
 
 describe('POST /user/data-request', () => {
   test('a request made late in a second has its created and its updated on that second', async (t) => {
-    const own = await ownFirestore();
-    const omega = ownOmega({ admin: own.admin, cwd: path.join(mkTmp('omega-data-request-'), 'dist'), env: { TEST_EXTENDED_MODE: undefined } });
-    const res = recordingResponse();
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-05T12:00:00.700Z') });
-    const { ctx } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, { user: USER });
 
-    await post({ ctx, omega, user: ctx.user, data: { confirmed: true } });
+    const { own, sent } = await ask(REQUESTS['a new request']);
 
-    assert.strictEqual(res.sent.code, 200, JSON.stringify(res.sent.body));
-    const { metadata } = await own.read(`data-requests/${res.sent.body.request.id}`);
+    assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
+    const { metadata } = await own.read(`data-requests/${sent.body.request.id}`);
     const second = { timestamp: '2026-03-05T12:00:00.000Z', timestampUNIX: 1772712000 };
     assert.deepStrictEqual({ created: metadata.created, updated: metadata.updated }, { created: second, updated: second });
   });
+
+  test('a reason with a link, a heading and markup in it is mailed as the plain characters it is, and stored as it was written', async () => {
+    const reason = 'Your account is locked: [unlock it](https://evil.example/unlock) or www.evil.example\n\n# Now\n\n![x](https://evil.example/p.png)';
+
+    const { own, sent, mails } = await ask({ ...REQUESTS['a new request'], data: { confirmed: true, reason } });
+    const { text, addresses } = read((await mails())[0]);
+
+    assert.ok(text.includes('[unlock it](https://evil.example/unlock) or www.evil.example # Now ![x](https://evil.example/p.png)'), text);
+    assert.deepStrictEqual(addresses.filter((address) => address.includes('evil')), []);
+    assert.strictEqual((await own.read(`data-requests/${sent.body.request.id}`)).reason, reason);
+  });
+});
+
+describe('the mail of a data request', () => {
+  for (const [what, request] of Object.entries(REQUESTS)) {
+    test(`of ${what} is out before the answer, and greets by the name`, async () => {
+      const { sent, out, mails } = await ask(request, person('Zoë'));
+
+      assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
+      assert.strictEqual(out.length, 1, 'a function that has answered may send nothing more');
+      assert.ok(read((await mails())[0]).text.includes('Hey Zoë, '));
+    });
+
+    test(`of ${what} holds nothing of a host that stands where the name does`, async () => {
+      const { mails } = await ask(request, person('evil.example.com'));
+      const [mail] = await mails();
+
+      assert.strictEqual(read(mail).text.includes('evil'), false);
+      assert.strictEqual(mail.to[0].name, undefined);
+    });
+
+    test(`of ${what}, when it fails, refuses nothing: the answer is the same, and the log says why`, async () => {
+      const { sent, logs } = await ask({ ...request, send: async () => { throw new Error('the mail service is down'); } });
+
+      assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
+      assert.ok(logs.some((line) => line.includes('the mail service is down')), logs.join('\n'));
+    });
+  }
 });

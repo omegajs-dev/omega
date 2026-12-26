@@ -3,7 +3,7 @@
  * Admin-only endpoint to synchronize user records
  */
 import { mergeValue } from '@omega.js/config/merge';
-import { buildUserDoc } from '../../../../libraries/user-doc.js';
+import { ensureUserDoc, buildUserDoc } from '../../../../libraries/user-doc.js';
 
 // metadata.tag of every doc this route writes
 const SYNC_TAG = 'admin/users/sync';
@@ -37,39 +37,16 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // List firebase auth users
   await omega.utilities.iterateUsers(
     async (batch, index) => {
-      // Process user function
-      async function processUser(authUser, i) {
-        const uid = authUser.uid;
-        const isAnonymous = authUser.providerData.length === 0;
-
-        // Skip anonymous users
-        if (isAnonymous) {
-          return;
-        }
-
-        // Get existing user data
-        const userDoc = await admin.firestore().doc(`users/${uid}`).get().catch(() => null);
-        const userData = userDoc?.data() || {};
-
-        // A new doc ← the stored one (real values win) ← this write's own stamp
-        const newUser = buildUserDoc({ ctx, user: authUser, tag: SYNC_TAG });
-        const finalData = mergeValue(mergeValue(newUser, userData), { metadata: ctx.metadata({ tag: SYNC_TAG }) });
-
-        // Save to database
-        await admin.firestore().doc(`users/${uid}`)
-          .set(finalData, { merge: true })
-          .then(() => {
-            ctx.log(`Synched user: ${uid}`);
-            processedUsers++;
-          })
-          .catch(e => {
-            ctx.error(`Failed to sync user: ${uid}`, e);
-          });
-      }
-
       // Process each user in batch
-      for (let i = 0; i < batch.users.length; i++) {
-        await processUser(batch.users[i], i);
+      for (const authUser of batch.users) {
+        try {
+          if (await syncUser({ ctx, admin, authUser })) {
+            ctx.log(`Synched user: ${authUser.uid}`);
+            processedUsers++;
+          }
+        } catch (e) {
+          ctx.error(`Failed to sync user: ${authUser.uid}`, e);
+        }
       }
 
       // Save pageToken for resume
@@ -98,3 +75,41 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   return ctx.respond({ processed: processedUsers });
 };
+
+/**
+ * Make the record of an account that has none, or fill in what a stored one lacks. Every
+ * stored value wins, in a transaction, so a write that lands meanwhile is kept too.
+ *
+ * @returns {Promise<boolean>} Whether the account has a record: an anonymous one gets none
+ */
+async function syncUser({ ctx, admin, authUser }) {
+  const { uid } = authUser;
+  const { doc, wrote } = await ensureUserDoc({ ctx, admin, uid, user: authUser, tag: SYNC_TAG });
+
+  if (!doc || wrote) {
+    return wrote;
+  }
+
+  const ref = admin.firestore().doc(`users/${uid}`);
+  const base = buildUserDoc({ ctx, user: authUser, tag: SYNC_TAG });
+
+  return admin.firestore().runTransaction(async (transaction) => {
+    const stored = (await transaction.get(ref)).data();
+
+    if (!stored) {
+      return false;
+    }
+
+    // A record from before there was a consent record says nothing about the terms, and the
+    // users migration fills in only such a one: a "not agreed" from here would be nobody's answer
+    const { consent, ...rest } = base;
+    const lacked = stored.consent?.legal?.status ? base : rest;
+
+    // A new doc ← the stored one (real values win) ← this write's own stamp
+    transaction.set(ref, mergeValue(mergeValue(lacked, stored), {
+      metadata: { updated: base.metadata.updated, tag: base.metadata.tag },
+    }));
+
+    return true;
+  });
+}

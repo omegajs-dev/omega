@@ -14,7 +14,7 @@ const { LANE_ACCOUNTS } = require('./lane-accounts.js');
  * Static test accounts, always created with fixed properties; the backend and
  * consuming projects both rely on them. Shape: { id, uid, email, palette,
  * properties }. `email` may carry the {domain} placeholder (resolved at runtime);
- * `properties` merges into the user doc after auth:on-create.
+ * `properties` merges into the user doc once the persona has signed up.
  * `palette` is the label the dev palette's account switcher offers the persona
  * under: this seed is the ONE owner of that roster (routes/test/roster hands it
  * over), so a human-facing persona carries a label and machinery (the fixtures

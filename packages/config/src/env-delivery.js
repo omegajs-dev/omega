@@ -1,14 +1,14 @@
 /**
  * The one delivery renderer: every workflow secrets block, bake list and
  * push-secrets set, derived from the env schema's `delivery` field (the three
- * modes: docs/shared/config.md § The env schema). Lists carry the DELIVERED
- * name (`deliverAs`), and `machineLocal` keys never appear in one.
- * Keys the schema cannot name (a `match` family member, a consumer's own key)
- * come from the target's composed production `values`; a custom key travels
- * in the target's file mode. Every list comes out of one primitive,
- * `deliveredKeys`, so a workflow, push-secrets and the backend's `.env` writer
- * never disagree. No `values` means the schema half alone. Every function
- * takes an optional `schema` (a test fixture); the default is the real one.
+ * modes: docs/shared/config.md § The env schema). Lists carry the `.env` name,
+ * which GitHub and the run hold; only the bake list carries the name a target's
+ * code reads (`deliveredName`). `machineLocal` keys never appear in one.
+ * Keys the schema cannot name (a `match` family member, a consumer's own key) come from
+ * the target's composed production `values`; a custom key travels in the target's file
+ * mode. Every list comes out of one primitive, `deliveredKeys`, so a workflow, push-secrets
+ * and the backend's `.env` writer never disagree. No `values` means the schema half alone.
+ * Every function takes an optional `schema` (a test fixture); the default is the real one.
  */
 
 const { ENV_SCHEMA, envSchemaEntry } = require('./env-schema.js');
@@ -49,17 +49,30 @@ function customDeliveryMode(target) {
 }
 
 /**
- * The delivered names a target receives in the given modes, sorted and deduplicated.
+ * The name a target's code reads a key under: its `deliverAs`, or else the key itself.
+ * A composed env and a build's env hold a value under this name, never the `.env` one.
+ *
+ * @param {string} key - The key's `.env` name.
+ * @param {object} [options]
+ * @param {object[]} [options.schema] - Env schema entries (default: the real schema).
+ * @returns {string} The env var name.
+ */
+function deliveredName(key, { schema = ENV_SCHEMA } = {}) {
+  return envSchemaEntry(key, schema)?.deliverAs || key;
+}
+
+/**
+ * The keys the schema names for a target in the given modes, sorted and deduplicated.
  * The publicAtRest gate lives here, so EVERY lane that walks a baking entry refuses a
  * `secret: true` key that does not declare it.
  *
  * @param {string} target - Target name ('web', 'backend', 'desktop', …).
  * @param {string[]} modes - The delivery modes to collect.
  * @param {object[]} schema - Env schema entries.
- * @returns {string[]} Delivered env var names.
+ * @returns {string[]} `.env` names.
  * @throws {Error} When a bake carries a secret with no `publicAtRest`.
  */
-function deliveredNames(target, modes, schema) {
+function declaredKeys(target, modes, schema) {
   const names = new Set();
 
   for (const entry of schema) {
@@ -74,7 +87,7 @@ function deliveredNames(target, modes, schema) {
     if (!entry.name) continue;
     if (entry.machineLocal) continue;
 
-    names.add(entry.deliverAs || entry.name);
+    names.add(entry.name);
   }
 
   return [...names].sort();
@@ -93,17 +106,19 @@ const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * @param {object} [options]
  * @param {object[]} [options.schema] - Env schema entries (default: the real schema).
  * @param {Object<string, string>} [options.values] - Composed production values; only names are read.
- * @returns {string[]} Delivered env var names, sorted.
+ * @returns {string[]} `.env` names, sorted.
  * @throws {Error} When a composed name is not one GitHub can hold as a secret.
  */
 function deliveredKeys(target, modes, { schema = ENV_SCHEMA, values = null } = {}) {
-  const names = new Set(deliveredNames(target, modes, schema));
-  if (!values) return [...names].sort();
+  const declared = declaredKeys(target, modes, schema);
+  if (!values) return declared;
 
+  const names = new Set(declared);
+  const composedNames = new Set(declared.map((key) => deliveredName(key, { schema })));
   const customMode = customDeliveryMode(target);
 
   for (const key of Object.keys(values)) {
-    if (names.has(key)) continue;
+    if (composedNames.has(key)) continue;
 
     const entry = envSchemaEntry(key, schema);
 
@@ -142,22 +157,22 @@ function deliveredKeys(target, modes, { schema = ENV_SCHEMA, values = null } = {
  * @param {string} target - Target name.
  * @param {object} [options]
  * @param {object[]} [options.schema] - Env schema entries (default: the real schema).
- * @returns {string[]} Delivered env var names, sorted.
+ * @returns {string[]} `.env` names, sorted.
  */
 function workflowSecretKeys(target, { schema = ENV_SCHEMA, values = null } = {}) {
   return deliveredKeys(target, WORKFLOW_MODES[target] || DEFAULT_WORKFLOW_MODES, { schema, values });
 }
 
 /**
- * The keys a target's RUNTIME reads from the `.env` its artifact ships with:
- * every `env` delivery, and ONLY those. A `ci` key (the deploy credential, the license
- * key) is deliberately not here: the shipped artifact must never carry it.
- * `artifactEnvValues` applies the same rule to the stage's composer.
+ * The keys the workflow writes into the target's `.env`, which the stage composes the
+ * artifact's own from: every `env` delivery, and ONLY those. A `ci` key (the deploy
+ * credential, the license key) is deliberately not here: the shipped artifact must never
+ * carry it. `artifactEnvValues` applies the same rule to the stage's composer.
  *
  * @param {string} target - Target name.
  * @param {object} [options]
  * @param {object[]} [options.schema] - Env schema entries.
- * @returns {string[]} Delivered env var names, sorted.
+ * @returns {string[]} `.env` names, sorted.
  */
 function envFileKeys(target, { schema = ENV_SCHEMA, values = null } = {}) {
   return deliveredKeys(target, ['env'], { schema, values });
@@ -176,7 +191,7 @@ function envFileKeys(target, { schema = ENV_SCHEMA, values = null } = {}) {
  * @returns {Object<string, string>} A new map, runner-only keys removed.
  */
 function artifactEnvValues(target, values, { schema = ENV_SCHEMA } = {}) {
-  const runnerOnly = new Set(deliveredKeys(target, ['ci'], { schema }));
+  const runnerOnly = new Set(deliveredKeys(target, ['ci'], { schema }).map((key) => deliveredName(key, { schema })));
   const shipped = {};
 
   for (const [key, value] of Object.entries(values)) {
@@ -194,10 +209,10 @@ function artifactEnvValues(target, values, { schema = ENV_SCHEMA } = {}) {
  * @param {string} target - Target name.
  * @param {object} [options]
  * @param {object[]} [options.schema] - Env schema entries.
- * @returns {string[]} Delivered env var names, sorted.
+ * @returns {string[]} The names the bundled code reads them under, sorted.
  */
 function bakeKeys(target, { schema = ENV_SCHEMA } = {}) {
-  return deliveredKeys(target, ['bake'], { schema });
+  return deliveredKeys(target, ['bake'], { schema }).map((key) => deliveredName(key, { schema })).sort();
 }
 
 /**
@@ -210,7 +225,7 @@ function bakeKeys(target, { schema = ENV_SCHEMA } = {}) {
  * @param {string} target - Target name.
  * @param {object} [options]
  * @param {object[]} [options.schema] - Env schema entries.
- * @returns {string[]} Delivered env var names, sorted.
+ * @returns {string[]} `.env` names, sorted.
  */
 function publishSecretKeys(target, options) {
   return workflowSecretKeys(target, options);
@@ -253,6 +268,7 @@ function renderEnvFileKeys(target, { schema = ENV_SCHEMA, values = null } = {}) 
 
 module.exports = {
   WORKFLOW_OWNED_KEYS,
+  deliveredName,
   deliveredKeys,
   workflowSecretKeys,
   envFileKeys,

@@ -44,6 +44,7 @@ module.exports.run = createServiceRunner({
     return {
       searchConsoleApi: context.searchConsoleApi || new GoogleSearchConsoleAPI({
         tokenStorePath: googleTokenStorePath(context),
+        brandRoot: context.brandRoot,
         companyRoot: context.companyRoot,
         env,
       }),

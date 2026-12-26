@@ -8,17 +8,16 @@
  * keep syncing. remove() is always safe and stays ungated.
  */
 const _ = require('lodash');
-const { template } = require('node-powertools');
 
-const { tagLinks } = require('../utm.js');
 const { validate } = require('../validation.js');
 const prepare = require('../prepare.js');
+const { mailName } = require('../constants.js');
+const { resolveTemplateVars } = require('../template-vars.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const { mapStrings } = require('@omega.js/config/map-strings');
 const { ROLES, roleOff, roleOn, rolesOff, roleProvider } = require('./roles.js');
+const { summarizeResults } = require('./summarize-results.js');
 const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
-const discountCodes = require('../../payment/discount-codes.js');
 
 function Marketing(ctx) {
   const self = this;
@@ -116,7 +115,10 @@ Marketing.roleProvider = roleProvider;
 Marketing.prototype.add = async function (options) {
   const self = this;
   const ctx = self.ctx;
-  const { email, firstName, lastName, company, source, customFields } = options;
+  const { email, company, source, customFields } = options;
+  // A campaign may greet by them
+  const firstName = mailName(options.firstName);
+  const lastName = mailName(options.lastName);
 
   if (!email) {
     ctx.warn('Marketing.add(): No email provided, skipping');
@@ -195,13 +197,10 @@ Marketing.prototype.sync = async function (userDocOrUid) {
   let userDoc;
 
   if (typeof userDocOrUid === 'string') {
-    const snap = await self.admin.firestore().doc(`users/${userDocOrUid}`).get()
-      .catch((e) => {
-        ctx.error('Marketing.sync(): Failed to fetch user doc:', e);
-        return null;
-      });
+    // A read that failed is thrown: `{}` would tell the caller there was nobody to add
+    const snap = await self.admin.firestore().doc(`users/${userDocOrUid}`).get();
 
-    if (!snap || !snap.exists) {
+    if (!snap.exists) {
       ctx.warn(`Marketing.sync(): User ${userDocOrUid} not found, skipping`);
       return {};
     }
@@ -242,8 +241,9 @@ Marketing.prototype.sync = async function (userDocOrUid) {
   ctx.log(`Marketing.sync(): ${enabledProviders(self).join(', ') || 'no providers enabled'}`);
   ctx.debug('Marketing.sync():', { email });
 
-  const firstName = _.get(userDoc, 'personal.name.first');
-  const lastName = _.get(userDoc, 'personal.name.last');
+  // A campaign may greet by them
+  const firstName = mailName(_.get(userDoc, 'personal.name.first'));
+  const lastName = mailName(_.get(userDoc, 'personal.name.last'));
   const source = _.get(userDoc, 'attribution.last.tags.utm_source');
   const results = {};
   const promises = [];
@@ -349,22 +349,6 @@ function enabledProviders(self) {
   return Object.keys(self.providers).filter((provider) => self.providers[provider]);
 }
 
-/**
- * A results object as one line: which provider answered, and how.
- *
- * @param {object} results - Provider key → that provider's own result payload.
- * @returns {string} e.g. `campaigns=ok newsletter=failed`.
- */
-function summarizeResults(results) {
-  const entries = Object.entries(results);
-
-  if (!entries.length) {
-    return 'no providers enabled';
-  }
-
-  return entries.map(([provider, result]) => `${provider}=${result?.success ? 'ok' : 'failed'}`).join(' ');
-}
-
 // ============================================================
 // Campaign management
 // ============================================================
@@ -408,11 +392,10 @@ Marketing.prototype.sendCampaign = async function (settings) {
 
   // --- 1. Resolve template variables ---
   const brand = omega.config?.brand;
-  const templateContext = buildTemplateContext(brand, settings);
   // Every role reads one send time: none is a draft, else 'now' or the UTC instant it is due
   const dueAt = prepare.normalizeSendAt(settings.sendAt);
   const sendAt = settings.sendAt && (dueAt === null ? 'now' : new Date(dueAt * 1000).toISOString());
-  let resolved = { ...resolveTemplateVars(settings, templateContext), sendAt };
+  let resolved = { ...resolveTemplateVars(settings, brand), sendAt };
 
   // No testing run mails a real subscriber: a send through the campaigns role is
   // always a test one, extended mode included (a newsletter post is a draft there)
@@ -435,16 +418,7 @@ Marketing.prototype.sendCampaign = async function (settings) {
   const callerContent = resolved.data?.content || {};
   const contentHtml = resolved.contentHtml
     || callerContent.html
-    || prepare.renderContent(
-      { content: callerContent.message },
-      {
-        brandUrl: brand?.url,
-        brandId: brand?.id,
-        campaign: resolved.name,
-        type: 'marketing',
-        utm: resolved.utm,
-      },
-    );
+    || prepare.renderContent({ content: callerContent.message }, utmOptions(brand, resolved));
 
   ctx.log('Marketing.sendCampaign():', {
     name: resolved.name,
@@ -531,6 +505,22 @@ function providerFailure(error) {
 Marketing.campaignSucceeded = (results) => Object.values(results).some((result) => result.success || result.sent > 0 || result.captured > 0);
 
 /**
+ * What a campaign's links are tagged with, the ones in its text and the template's own alike.
+ *
+ * @param {object} brand
+ * @param {object} settings - Resolved campaign settings
+ * @returns {{ brandId: string, campaign: string, type: string, utm?: object }} tagLinks()'s options
+ */
+function utmOptions(brand, settings) {
+  return {
+    brandId: brand?.id,
+    campaign: settings.name || settings.template || 'campaign',
+    type: 'marketing',
+    utm: settings.utm,
+  };
+}
+
+/**
  * The campaigns role: prepare → render → create Single Send → schedule.
  *
  * @param {object} ctx - The Marketing instance's ctx (its `omega` resolves the brand)
@@ -572,7 +562,7 @@ async function sendCampaignsEmail(ctx, settings, contentHtml, audience) {
     brand,
     template: settings.template || 'card',
     data: templateData,
-    utm: { campaign: settings.name || settings.template || 'campaign', type: 'marketing' },
+    utmOptions: utmOptions(brand, settings),
   });
 
   // --- Create Single Send ---
@@ -730,61 +720,5 @@ const ROLE_LEGS = {
   campaigns: { audience: campaignsAudience, send: sendCampaignsEmail },
   newsletter: { audience: newsletterAudience, send: sendNewsletterPost },
 };
-
-// ============================================================
-// Campaign template variable resolution
-// ============================================================
-
-const SEASONS = {
-  0: 'Winter', 1: 'Winter', 2: 'Spring', 3: 'Spring', 4: 'Spring', 5: 'Summer',
-  6: 'Summer', 7: 'Summer', 8: 'Fall', 9: 'Fall', 10: 'Fall', 11: 'Winter',
-};
-
-const HOLIDAYS = {
-  0: 'New Year', 1: 'Valentine\'s Day', 2: 'Spring', 3: 'Spring',
-  4: 'Memorial Day', 5: 'Summer', 6: 'Independence Day', 7: 'Back to School',
-  8: 'Labor Day', 9: 'Halloween', 10: 'Black Friday', 11: 'Christmas',
-};
-
-const MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-function buildTemplateContext(brand, settings) {
-  const now = new Date();
-  const month = now.getMonth();
-
-  const discountCode = settings?.data?.content?.discountCode || settings?.discountCode;
-  const discount = discountCode
-    ? discountCodes.validate(discountCode)
-    : { code: '', percent: '' };
-
-  return {
-    brand: brand || {},
-    season: { name: SEASONS[month] },
-    holiday: { name: HOLIDAYS[month] },
-    date: {
-      month: MONTH_NAMES[month],
-      year: String(now.getFullYear()),
-      full: now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
-    },
-    discount: {
-      code: discount.code || '',
-      percent: discount.percent || '',
-    },
-  };
-}
-
-function resolveTemplateVars(obj, context) {
-  return mapStrings(obj, (text) => {
-    if (!text.includes('{')) {
-      return text;
-    }
-
-    const resolved = template(text, context);
-    return resolved.replace(/\bnull\b|\bundefined\b/g, '').replace(/[^\S\n]{2,}/g, ' ').trim();
-  });
-}
 
 module.exports = Marketing;

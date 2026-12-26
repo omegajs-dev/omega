@@ -2,6 +2,7 @@
 import * as profileSection from './sections/profile.js';
 import * as notificationsSection from './sections/notifications.js';
 import * as securitySection from './sections/security.js';
+import * as confirmAddressSection from './sections/confirm-address.js';
 import * as billingSection from './sections/billing.js';
 import * as teamSection from './sections/team.js';
 import * as referralsSection from './sections/referrals.js';
@@ -51,6 +52,7 @@ const sectionModules = {
   profile: profileSection,
   notifications: notificationsSection,
   security: securitySection,
+  'confirm-address': confirmAddressSection,
   billing: billingSection,
   team: teamSection,
   referrals: referralsSection,
@@ -92,13 +94,23 @@ async function initializeAccount() {
     }
   });
 
+  let isShown = false;
+
   // Setup auth listener. The page carries NO dev control of its own: to test a
   // subscription state, sign in as a seeded emulator persona from the dev
   // palette. What it shows is what the backend seeded.
   omega.auth.listen({}, async (state) => {
     console.log('Auth state with account data:', state);
 
+    // Each change of the account draws every section anew
     loadAllSectionData(state);
+
+    // The page itself opens once, and stays where the person has gone since
+    if (isShown) {
+      return;
+    }
+
+    isShown = true;
 
     // Hide loading section and show the appropriate section
     hideLoadingSection();
@@ -125,6 +137,9 @@ function loadAllSectionData(authState) {
   if (sectionModules.security.loadData) {
     sectionModules.security.loadData(account);
   }
+
+  // A row of the security section, on its own
+  sectionModules['confirm-address'].loadData(account);
 
   if (sectionModules.billing.loadData) {
     sectionModules.billing.loadData(account, paymentConfig);
@@ -333,11 +348,10 @@ function showSection(sectionId) {
 
   // Update nav active state
   $navLinks.forEach(link => {
-    if (link.dataset.section === sectionId) {
-      link.classList.add('active');
-    } else {
-      link.classList.remove('active');
-    }
+    const isOpen = link.dataset.section === sectionId;
+    link.classList.toggle('active', isOpen);
+    // Said by a screen reader too: "false" is the same as none
+    link.setAttribute('aria-current', isOpen);
   });
 
   // Update mobile dropdown to match

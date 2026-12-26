@@ -6,13 +6,24 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { titleCase } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
+import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
+import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+import { endSessions, otherSessions } from '../modules/sessions.js';
 
 const logger = createLogger('account:security');
+
+// Firebase's id of the one provider that has a row here
+const GOOGLE = 'google.com';
 
 let firebaseAuth = null;
 const signinMethodForms = new Map(); // Store FormManager instances for signin methods
 let signoutAllFormManager = null; // FormManager instance for sign out all sessions
+
+// Whose account the section shows, and what its list of sessions says until they are in:
+// the page's own markup
+let shownFor = null;
+let sessionsLoading = null;
 
 // Check query string for popup parameter
 const url = new URL(window.location.href);
@@ -32,6 +43,13 @@ export function loadData(account) {
   }
 
   logger.log('security.js - loadData() called with account:', account);
+
+  // Nothing of the person before stays: neither their sessions nor a link that signs in as them
+  if (shownFor !== account.uid) {
+    shownFor = account.uid;
+    clearSessions();
+    clearSigninLink();
+  }
 
   // CRITICAL: Update signin methods BEFORE initializing FormManagers
   // This ensures FormManager stores the correct button state from the start
@@ -68,13 +86,13 @@ async function checkRedirectResult() {
     const result = await getRedirectResult(firebaseAuth);
 
     if (result && result.user) {
-      omega.utilities.showNotification('Google account connected successfully', 'success');
+      omega.utilities.showNotification(`${providerName(GOOGLE)} account connected successfully`, 'success');
       updateSigninMethods();
     }
   } catch (error) {
     if (error.code && error.code !== 'auth/no-auth-event') {
       console.error('Redirect result error:', error);
-      omega.utilities.showNotification('Failed to connect Google account', 'danger');
+      omega.utilities.showNotification(`Failed to connect ${providerName(GOOGLE)} account`, 'danger');
     }
   }
 }
@@ -124,7 +142,7 @@ async function updateSigninMethods() {
 
   if ($googleEmail && $connectButton && $disconnectButton) {
     // Check if user has Google provider using firebaseUser for most up-to-date data
-    const googleProvider = firebaseUser.providerData?.find(provider => provider.providerId === 'google.com');
+    const googleProvider = firebaseUser.providerData?.find(provider => provider.providerId === GOOGLE);
 
     logger.log('security.js - googleProvider:', googleProvider);
     logger.log('security.js - googleProvider found:', !!googleProvider);
@@ -171,6 +189,16 @@ function update2FAStatus(twoFactorData) {
   }
 }
 
+// Put the list of sessions back to what the page says while it loads
+function clearSessions() {
+  const $sessionsList = document.getElementById('active-sessions-list');
+
+  if ($sessionsList) {
+    sessionsLoading ??= $sessionsList.innerHTML;
+    $sessionsList.innerHTML = sessionsLoading;
+  }
+}
+
 // Update active sessions
 async function updateActiveSessions(account) {
   const $sessionsList = document.getElementById('active-sessions-list');
@@ -193,54 +221,18 @@ async function updateActiveSessions(account) {
       city: account.activity.geolocation?.city,
       region: account.activity.geolocation?.region,
       country: account.activity.geolocation?.country,
-      timestamp: account.activity.created?.timestamp,
-      timestampUNIX: account.activity.created?.timestampUNIX,
+      timestamp: account.metadata.updated.timestamp,
+      timestampUNIX: account.metadata.updated.timestampUNIX,
     };
     sessions.push(currentSession);
   }
 
-  // Fetch other active sessions from server
-  try {
-    const serverApiURL = `${omega.getApiUrl()}/omega/user/sessions`;
+  // Add the other active sessions
+  sessions.push(...await otherSessions(account.uid));
 
-    const data = await omega.request(serverApiURL, {
-      method: 'GET',
-      timeout: 60000,
-      tries: 2,
-    });
-
-    // Process sessions from server response
-    const sessionData = data || {};
-
-    if (sessionData && typeof sessionData === 'object') {
-      // Convert sessions object to array and process each session
-      Object.keys(sessionData).forEach(sessionId => {
-        const session = sessionData[sessionId];
-
-        // Skip if this is the current session (already added)
-        if (session._current) {
-          return;
-        }
-
-        // Create session object from server data
-        const sessionObj = {
-          isCurrent: false,
-          sessionId: sessionId,
-          platform: session.platform,
-          ip: session.ip,
-          timestamp: session.timestamp,
-          timestampUNIX: session.timestampUNIX,
-          // We don't have user agent data for other sessions, so use platform for device name
-          device: getPlatformName(session.platform),
-          browser: 'App • Desktop', // All sessions show as App • Desktop
-          mobile: undefined, // Not available in session data
-        };
-
-        sessions.push(sessionObj);
-      });
-    }
-  } catch (error) {
-    console.error('Failed to get active sessions:', error);
+  // Somebody else has come to the page since: the answer is not theirs to see
+  if (shownFor !== account.uid) {
+    return;
   }
 
   // Add last activity session if different from current (fallback)
@@ -384,7 +376,15 @@ function initializeSignoutAllForm() {
         throw new Error('Sign out cancelled.');
       }
 
-      // Sign out of all sessions
+      // This browser's own last: its sign-in is what asks to end the others
+      const askedFor = shownFor;
+      await endSessions();
+
+      // Somebody else has come to the page since: the session here is theirs now
+      if (shownFor !== askedFor) {
+        return;
+      }
+
       await omega.auth.signOut();
 
       // Show success message
@@ -408,21 +408,12 @@ function initializeSigninLinkGenerator() {
   const $phrase = document.getElementById('signin-link-confirm-phrase');
   const $input = document.getElementById('signin-link-confirm-input');
   const $generateBtn = document.getElementById('signin-link-generate-btn');
-  const $warningView = document.getElementById('generate-signin-link-warning');
-  const $resultView = document.getElementById('generate-signin-link-result');
-  const $output = document.getElementById('signin-link-output');
 
   const expectedPhrase = $phrase.textContent.trim();
 
   // Reset modal state every time it opens. The custom token is never persisted
-  // outside the input — closing the modal must drop it from the DOM.
-  $modal.addEventListener('show.bs.modal', () => {
-    $input.value = '';
-    $output.value = '';
-    $generateBtn.disabled = true;
-    $warningView.classList.remove('d-none');
-    $resultView.classList.add('d-none');
-  });
+  // outside its input.
+  $modal.addEventListener('show.bs.modal', clearSigninLink);
 
   // Enable Generate only when the typed phrase matches exactly.
   $input.addEventListener('input', () => {
@@ -437,12 +428,12 @@ function initializeSigninLinkGenerator() {
     }
 
     const originalText = $generateBtn.querySelector('.button-text').textContent;
+    const askedFor = shownFor;
     $generateBtn.disabled = true;
     $generateBtn.querySelector('.button-text').textContent = 'Generating...';
 
     try {
-      const tokenURL = `${omega.getApiUrl()}/omega/user/token`;
-      const data = await omega.request(tokenURL, {
+      const data = await omega.request('/omega/user/token', {
         method: 'POST',
         timeout: 60000,
         tries: 2,
@@ -453,12 +444,18 @@ function initializeSigninLinkGenerator() {
         throw new Error('No token returned from server');
       }
 
-      const signinURL = new URL('/signin', window.location.origin);
-      signinURL.searchParams.set('authCustomToken', token);
+      // Somebody else has come to the page since: the link would sign them in as the one before
+      if (shownFor !== askedFor) {
+        return;
+      }
 
-      $output.value = signinURL.toString();
-      $warningView.classList.add('d-none');
-      $resultView.classList.remove('d-none');
+      const signinURL = new URL(siteUrl('/signin'), window.location.origin);
+      signinURL.searchParams.set('authCustomToken', token);
+      signinURL.searchParams.set('returnUrl', '/dashboard/account');
+
+      document.getElementById('signin-link-output').value = signinURL.toString();
+      document.getElementById('generate-signin-link-warning').classList.add('d-none');
+      document.getElementById('generate-signin-link-result').classList.remove('d-none');
     } catch (error) {
       logger.error('Failed to generate signin link:', error);
       omega.utilities.showNotification(
@@ -472,6 +469,19 @@ function initializeSigninLinkGenerator() {
   });
 }
 
+// Put the sign-in link's dialog back to its question, with no link left in it
+function clearSigninLink() {
+  if (!document.getElementById('generate-signin-link-modal')) {
+    return;
+  }
+
+  document.getElementById('signin-link-confirm-input').value = '';
+  document.getElementById('signin-link-output').value = '';
+  document.getElementById('signin-link-generate-btn').disabled = true;
+  document.getElementById('generate-signin-link-warning').classList.remove('d-none');
+  document.getElementById('generate-signin-link-result').classList.add('d-none');
+}
+
 // Connect Google provider
 async function connectGoogleProvider() {
   // Dynamic import of Firebase auth methods
@@ -483,7 +493,7 @@ async function connectGoogleProvider() {
   if (useAuthPopup) {
     try {
       const result = await linkWithPopup(firebaseAuth.currentUser, provider);
-      omega.utilities.showNotification('Google account connected successfully', 'success');
+      omega.utilities.showNotification(`${providerName(GOOGLE)} account connected successfully`, 'success');
 
       // Force refresh of the current user to get updated provider data
       await firebaseAuth.currentUser.reload();
@@ -501,7 +511,7 @@ async function connectGoogleProvider() {
         await linkWithRedirect(firebaseAuth.currentUser, provider);
         // This will redirect the page, so no immediate result
       } else if (error.code === 'auth/credential-already-in-use') {
-        throw new Error('This Google account is already linked to another user');
+        throw new Error(`This ${providerName(GOOGLE)} account is already linked to another user`);
       } else {
         throw error;
       }
@@ -520,7 +530,7 @@ async function disconnectGoogleProvider() {
   await new Promise(resolve => setTimeout(resolve, 1));
 
   // Confirm disconnection
-  if (!confirm('Are you sure you want to disconnect your Google account?')) {
+  if (!confirm(`Are you sure you want to disconnect your ${providerName(GOOGLE)} account?`)) {
     throw new Error('Disconnection cancelled.');
   }
 
@@ -531,15 +541,15 @@ async function disconnectGoogleProvider() {
 
   // Check if user has another sign-in method
   if (user.providerData.length <= 1) {
-    throw new Error('Cannot disconnect Google. You need at least one sign-in method.');
+    throw new Error(`Cannot disconnect ${providerName(GOOGLE)}. You need at least one sign-in method.`);
   }
 
   try {
-    await unlink(user, 'google.com');
-    omega.utilities.showNotification('Google account disconnected successfully', 'success');
+    await unlink(user, GOOGLE);
+    omega.utilities.showNotification(`${providerName(GOOGLE)} account disconnected successfully`, 'success');
   } catch (error) {
     if (error.code === 'auth/no-such-provider') {
-      throw new Error('Google account is not connected');
+      throw new Error(`${providerName(GOOGLE)} account is not connected`);
     } else {
       throw error;
     }
@@ -618,26 +628,6 @@ function getBrowserFromUserAgent(userAgent) {
   if (ua.includes('brave/')) return 'Brave';
 
   return 'Unknown Browser';
-}
-
-// A stored login record's platform, as a label. The record carries the words
-// `omega.utilities.getPlatform()` wrote, so this is a lookup of those words, never
-// a second copy of the detector.
-const PLATFORM_LABELS = {
-  mac: 'macOS',
-  windows: 'Windows',
-  linux: 'Linux',
-  ios: 'iOS',
-  android: 'Android',
-  chromeos: 'Chromebook',
-};
-
-function getPlatformName(platform) {
-  if (!platform) {
-    return 'Unknown Device';
-  }
-
-  return PLATFORM_LABELS[String(platform).toLowerCase()] || 'Unknown';
 }
 
 // Get device icon based on device type. The map carries the FULL Font Awesome

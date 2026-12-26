@@ -3,7 +3,7 @@
  * OMEGA target BUNDLES (where esbuild turns `import.meta` into `{}`);
  * @omega.js/backend never bundles (`stage-functions` copies `src/**` into
  * `dist/**` 1:1), so its half of the promise is the plain one: the CommonJS
- * functions tree can depend on a package that ships ESM ONLY, because Node 22
+ * functions tree can depend on a package that ships ESM ONLY, because Node
  * requires an ES module synchronously. The dependency is the ONE fixture every
  * target proves this with, installed into a staged tree the way npm installs one.
  *

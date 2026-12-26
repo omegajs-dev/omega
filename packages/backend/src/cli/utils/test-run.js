@@ -18,7 +18,7 @@ const HttpClient = require('../../test/utils/http-client.js');
 const rulesClient = require('../../test/utils/firestore-rules-client.js');
 const { bootRunnerHost } = require('../../test/runner-host.js');
 const { seed, frameworkFirst } = require('../../test/seed.js');
-const { ON_CREATE_NEVER_COMPLETED, AUTH_CLEAR_REFUSED } = require('../../test/test-accounts.js');
+const { ON_CREATE_NEVER_COMPLETED, SIGNUP_NEVER_COMPLETED, AUTH_CLEAR_REFUSED } = require('../../test/test-accounts.js');
 const { emulatorHostsEnv } = require('./emulator-hosts.js');
 
 const logger = new Logger('test-run');
@@ -103,7 +103,7 @@ async function seedAccounts(admin, config, hooks) {
   try {
     seeded = await seed({ admin, domain: config.domain, config, hooks });
   } catch (error) {
-    if (![ON_CREATE_NEVER_COMPLETED, AUTH_CLEAR_REFUSED].includes(error.code)) throw error;
+    if (![ON_CREATE_NEVER_COMPLETED, SIGNUP_NEVER_COMPLETED, AUTH_CLEAR_REFUSED].includes(error.code)) throw error;
     throw new PreflightError('accounts', error.message);
   }
   if (!seeded.accounts) {

@@ -109,7 +109,7 @@ Errors are numbered so you can fix everything in one pass instead of fix-rebuild
 
 ## Adding payment fields (@omega.js/backend-shaped)
 
-@omega.js/desktop's schema mirrors [@omega.js/backend's `manager-config.example.json`](https://github.com/itw-creative-works/backend-manager) shape for payment so the same product catalog reads identically on backend, web, and desktop:
+The `payment` section is one shared section of the brand's config ([docs/shared/config.md](../shared/config.md)), so the same product catalog reads identically on backend, web, and desktop:
 
 ```js
 {
@@ -119,7 +119,7 @@ Errors are numbered so you can fix everything in one pass instead of fix-rebuild
       paypal: { clientId: '...' },
     },
     products: [
-      { id: 'basic', name: 'Basic', type: 'subscription', limits: { credits: 100 } },
+      { id: 'basic', name: 'Basic', type: 'subscription', features: { credits: 100 } }, // `credits` is defined in the top-level `features`
     ],
   },
 }

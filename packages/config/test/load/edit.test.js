@@ -266,8 +266,15 @@ describe('edit', () => {
     assert.throws(() => applyConfigEdits(source, { 'payment.products.1.id': 'x' }), { message: /expected a \[0\] position or \[key=value\] matcher, got '1'/ });
   });
 
-  test('unparseable input throws before any editing', () => {
+  test('unparseable input throws before any editing, and an editor of a file names it', () => {
     assert.throws(() => applyConfigEdits('{ brand: }', { 'brand.id': 'x' }), { message: /JSON5/i });
+
+    const root = writeTree({ 'config/omega.json5': '{ brand: }' }, 'omega-config-write-broken-');
+    const file = path.join(root, 'config', 'omega.json5');
+    const named = { message: `Failed to parse ${file}: JSON5: invalid character '}' at 1:10` };
+    assert.throws(() => writeConfigFileValues(file, { 'brand.id': 'x' }), named);
+    assert.throws(() => removeConfigFileValues(file, ['brand.id']), named);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), '{ brand: }');
   });
 
   // ─── writeConfigValues (file-level) ───

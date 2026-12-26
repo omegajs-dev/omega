@@ -7,8 +7,8 @@
  *     every @omega.js entry the deploy gate would refuse is dropped first;
  *   - npm honors a STALE path entry (a folder the lock names that is not on disk)
  *     and re-creates the links it declares, so those go first too.
- *
- * Transactional: a failed npm run writes the lock back byte for byte.
+ * A failed npm run puts the lock back, unless somebody saved one meanwhile. `inheritLock` starts the
+ * lock of a folder that has none, out of the one above it; `movedVersions` tells what npm changed.
  */
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +16,9 @@ const jetpack = require('fs-jetpack');
 
 const { safeInstall } = require('./safe-install.js');
 const { writeJson } = require('./write-json.js');
-const { brandLockfileDrift, staleLockPaths } = require('./brand-version.js');
+const { putBackFile, textOf } = require('./put-back.js');
+const { brandLockfileDrift, readLock, staleLockPaths } = require('./brand-version.js');
+const { askedBy, isManifest, packageFrom, partOf } = require('./lock-layout.js');
 const { isInside } = require('./typed-path.js');
 
 /** A lock path equal to base, or nested beneath it: a lock spells both from its root, not the cwd. */
@@ -99,6 +101,76 @@ function pruneLockfile({ root, log }) {
   if (log && dropped.length) log(`Dropped the stale lock entries of ${dropped.join(', ')} so npm resolves them from the manifests`);
 }
 
+/** A folder below another as that one's lock spells it. */
+const lockPathOf = (from, root) => path.relative(from, root).split(path.sep).join('/');
+
+/**
+ * Write `root`'s package-lock.json as its part of the lock in `from`, a folder above it
+ * (`lock-layout.js`): what `root/package.json` depends on, each at the version the lock names.
+ * A link is left out: it leads out of the folder. No lock in `from` writes nothing.
+ *
+ * @param {object} options
+ * @param {string} options.root - The folder that gets a lock.
+ * @param {string} options.from - The folder whose lock names the versions.
+ * @returns {void}
+ */
+function inheritLock({ root, from }) {
+  const { lock } = readLock(from);
+  if (!lock?.packages) return;
+
+  const { lockfileVersion, packages } = lock;
+  const { name, version, dependencies, optionalDependencies } = jetpack.read(path.join(root, 'package.json'), 'json');
+  const manifest = { name, version, dependencies, optionalDependencies };
+  const part = partOf({ packages, at: lockPathOf(from, root), needs: askedBy(manifest).needs });
+
+  writeJson(path.join(root, 'package-lock.json'), {
+    name,
+    version,
+    lockfileVersion,
+    requires: true,
+    packages: Object.fromEntries([...part].map(([place, key]) => [place, place ? packages[key] : manifest])),
+  });
+}
+
+/**
+ * Where `root`'s lock and the one it started from part: each package that finds another version of
+ * something than it finds in the older lock, from what `root` and each workspace member of it needs down.
+ * A package the older lock does not name is new, and a packed one is another by its nature: neither is
+ * part of the answer.
+ *
+ * @param {object} options
+ * @param {string} options.root - The folder whose lock npm wrote.
+ * @param {string} options.from - The folder whose lock it started from: one above it, or `root` itself.
+ * @param {object|null} [options.lock] - The older lock, where the one in `from` is written over by now.
+ * @returns {Array<{ name: string, locked: string, picked: string }>} Each move once.
+ */
+function movedVersions({ root, from, lock = readLock(from).lock }) {
+  const before = lock?.packages || {};
+  const after = readLock(root).lock?.packages || {};
+  const at = lockPathOf(from, root);
+  const moved = new Map();
+  const pairs = new Map(Object.keys(after).filter(isManifest)
+    .map((place) => [place, { place, key: [at, place].filter(Boolean).join('/') }]));
+
+  for (const { place, key } of pairs.values()) {
+    // An install takes the dev dependencies of a manifest too, the only entry that has any
+    const { devDependencies, dependencies, ...entry } = after[place];
+    const { needs, peers } = askedBy({ ...entry, dependencies: { ...devDependencies, ...dependencies } });
+
+    for (const name of [...needs, ...peers.filter((peer) => !peer.optional).map((peer) => peer.name)]) {
+      const now = packageFrom(after, place, name);
+      const then = packageFrom(before, key, name);
+      if (!now || !then) continue;
+
+      const [locked, picked] = [before[then].version, after[now].version];
+      if (locked === picked) pairs.set(`${now} ${then}`, { place: now, key: then });
+      else if (!after[now].resolved?.startsWith('file:')) moved.set(`${name} ${locked} ${picked}`, { name, locked, picked });
+    }
+  }
+
+  return [...moved.values()];
+}
+
 /**
  * Regenerate `root`'s package-lock.json from its manifests, lock-only: no
  * scripts, no node_modules writes. A version the lock names stays.
@@ -112,9 +184,10 @@ function pruneLockfile({ root, log }) {
  */
 async function regenerateLockfile({ root, log, stop, env = process.env }) {
   const lockPath = path.join(root, 'package-lock.json');
-  const original = jetpack.exists(lockPath) === 'file' ? jetpack.read(lockPath) : null;
+  const original = textOf(lockPath);
 
   pruneLockfile({ root, log });
+  const pruned = textOf(lockPath);
 
   if (log) log(`Regenerating ${path.basename(root)}/package-lock.json...`);
 
@@ -129,9 +202,11 @@ async function regenerateLockfile({ root, log, stop, env = process.env }) {
       { log: false, config: { cwd: prefix, stop }, env },
     );
   } catch (error) {
-    if (original !== null) jetpack.write(lockPath, original);
+    // npm writes a lock last of all, so a text that is neither of the two is somebody's own
+    const isBack = putBackFile(lockPath, { original, isOurs: (held) => held === pruned });
+    if (!isBack && log) log(`${path.basename(root)}/package-lock.json was saved while npm ran, so it stays as it is now.`);
     throw error;
   }
 }
 
-module.exports = { pruneLockfile, regenerateLockfile };
+module.exports = { inheritLock, movedVersions, pruneLockfile, regenerateLockfile };

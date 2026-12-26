@@ -1,18 +1,27 @@
 /**
- * auth state tests: `omega.auth.user` and the one `{ user, denied }` each auth
+ * auth state tests: `omega.auth.user` and the one `{ user, denied, stale }` each auth
  * change lands, over the real Firebase SDK signed in on emulators of the suite's
  * own. A case holds an account read back where the order of two answers is its
- * subject, and takes the network away where a failed read is.
+ * subject, and takes the network away where a failed read is. What a change of the
+ * record does while a page is open is follow.test.js's, and what a page keeps of an
+ * account it cannot read is stale.test.js's.
  */
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const { describe, test, before, after, needs, clientPage, PAGE_CONFIG } = require('../lib/door.js');
-const { handOn, LOOKUP, LISTEN } = require('@omega.js/devkit/test/firebase-emulator');
-const { startFirebase } = require('../lib/emulator.js');
-
-const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
+const { LISTEN } = require('@omega.js/devkit/test/firebase-emulator');
+const { settledDoc } = require('@omega.js/devkit/test/settled-doc');
+const { startFirebase, AUTH_MODULES: modules } = require('../lib/emulator.js');
+const { paintIdentity } = require('../../src/modules/identity-paint.js');
 
 const planDoc = (id) => ({ subscription: { product: { id }, status: 'active' } });
+
+// A name and a picture of a person's own, as an account is signed up with them.
+const ADA = { displayName: 'Ada Lovelace', photoUrl: 'https://img.brand.test/ada.png' };
+
+/** What the browser keeps of an account signed up as ADA: what a page shows, and once the record was read what it `may` use. */
+const copyOf = ({ uid, email }, may = {}) => ({
+  user: { authenticated: true, uid, email, profile: { displayName: ADA.displayName, photoURL: ADA.photoUrl }, ...may },
+});
 
 describe('auth', () => {
   test('Auth Module: the User state > should enrich a missing displayName and photoURL from the provider entries', async () => {
@@ -43,25 +52,31 @@ describe('auth', () => {
     assert.deepStrictEqual(await call(({ omega }, asked) => asked.filter((name) => typeof omega.auth[name] === 'function'), names), names.slice(0, 4));
   });
 
-  test('Auth Module > should hold a signed-out User with Firebase disabled, before any listen and in what a listener is handed', async () => {
-    const { call } = await clientPage({ modules, config: PAGE_CONFIG });
-    const seen = await call(({ omega, auth }) => {
-      const user = auth.told(omega, { user: omega.auth.user, denied: false });
-      const [state] = auth.record(omega);
-      return { user, keys: Object.keys(state), state: auth.told(omega, state) };
-    });
+  for (const [named, config] of [
+    ['no Firebase config', PAGE_CONFIG],
+    ['a Firebase config with an empty apiKey', { ...PAGE_CONFIG, cloud: { config: { apiKey: '', projectId: '' } } }],
+  ]) {
+    test(`Auth Module > should hold a signed-out User with ${named}, before any listen and in what a listener is handed`, async () => {
+      const { call } = await clientPage({ modules, config });
+      const seen = await call(async ({ omega, auth }) => {
+        const user = auth.told(omega, { user: omega.auth.user, denied: false, stale: false });
+        const states = auth.record(omega);
+        await auth.until(() => states.length > 0);
+        return { user, keys: Object.keys(states[0]).sort(), state: auth.told(omega, states[0]) };
+      });
 
-    assert.deepStrictEqual(seen.keys, ['user', 'denied']);
-    for (const { isUser, denied, authenticated, plan } of [seen.user, seen.state]) {
-      assert.deepStrictEqual({ isUser, denied, authenticated, plan }, { isUser: true, denied: false, authenticated: false, plan: 'basic' });
-    }
-  });
+      assert.deepStrictEqual(seen.keys, ['denied', 'stale', 'termsRequired', 'user']);
+      for (const { isUser, denied, stale, authenticated, plan } of [seen.user, seen.state]) {
+        assert.deepStrictEqual({ isUser, denied, stale, authenticated, plan }, { isUser: true, denied: false, stale: false, authenticated: false, plan: 'basic' });
+      }
+    });
+  }
 
   test('Auth Module: reload() waits for the session restore > should resolve signed out and fetch nothing with no Firebase auth', async () => {
     const { call } = await clientPage({ modules, config: PAGE_CONFIG });
     const seen = await call(async ({ omega, auth }) => {
-      const reads = auth.callsOf(omega.auth, '_getAccountData');
-      return { state: auth.told(omega, await omega.auth.reload()), reads: reads.length };
+      const follows = auth.callsOf(omega.auth, '_followAccount');
+      return { state: auth.told(omega, await omega.auth.reload()), reads: follows.length };
     });
     assert.strictEqual(seen.state.isUser, true);
     assert.strictEqual(seen.state.authenticated, false);
@@ -75,19 +90,10 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
   before(async () => { firebase = await startFirebase('auth-state'); });
   after(() => firebase?.stop());
 
-  /** The document a visitor comes back to with <account>'s session saved, its client loaded and not booted. */
-  async function returning(account, options) {
-    const opened = await firebase.page({ modules, ...options });
-    await opened.call(({ omega, auth }, given) => auth.signIn(omega, given), account);
-    await opened.page.reload();
-    await opened.load(modules);
-    return opened;
-  }
-
   // `omega.auth.user` is a User built from the account document plus the
   // sign-in's identity, replaced before any callback runs, and the bindings read
   // it live under the one `auth.user` root.
-  test('Auth Module: the User state > should deliver a User of the account document and the identity, as auth.user, in the bindings and in storage', async () => {
+  test('Auth Module: the User state > should deliver a User of the account document and the identity, as auth.user and in the bindings', async () => {
     const account = await firebase.account({ doc: { ...planDoc('pro'), notes: { created: 3 } }, displayName: 'Test User' });
     const { call } = await firebase.page({ modules, html: '<i data-omega-bind="auth.user.plan"></i><i data-omega-bind="auth.user.email"></i>' });
     const seen = await call(async ({ omega, auth }, given) => {
@@ -98,25 +104,18 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
         profile: omega.auth.user.profile,
         notes: omega.auth.user.notes,
         bound: Array.from(document.querySelectorAll('i'), ({ textContent }) => textContent),
-        stored: omega.storage.get('auth'),
       };
     }, account);
 
     assert.strictEqual(seen.states.length, 2, 'the signed-out page, then the account');
     assert.strictEqual(seen.states[0].authenticated, false);
     assert.deepStrictEqual(seen.states[1], {
-      isUser: true, held: true, denied: false, authenticated: true, uid: account.uid, email: account.email, plan: 'pro', active: true,
+      isUser: true, held: true, denied: false, stale: false, authenticated: true, uid: account.uid, email: account.email, plan: 'pro', active: true,
     });
     assert.strictEqual(seen.profile.displayName, 'Test User');
     assert.strictEqual(seen.profile.emailVerified, true);
     assert.deepStrictEqual(seen.notes, { created: 3 }, 'a brand\'s own key rides beside the framework\'s');
     assert.deepStrictEqual(seen.bound, ['pro', account.email]);
-
-    // Storage serializes the User to its stored document, so the persisted
-    // identity sits under the document's `auth` branch (what sentry reads)
-    assert.strictEqual(seen.stored.user.auth.uid, account.uid);
-    assert.strictEqual(seen.stored.user.auth.email, account.email);
-    assert.strictEqual(seen.stored.denied, false);
   });
 
   // a signed-in emission awaits the account fetch, a signed-out one fires
@@ -132,27 +131,64 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
 
       await omega.auth.signInWithEmailAndPassword(email, password);
       await auth.until(() => reads.count() === 1);
-      const stale = omega.auth._newestBuild;
-      const held = states.length;
+      const named = auth.saved().user.email === email;
 
-      // Signed-out state change: no fetch, so it delivers immediately
+      // It lands at once, with no fetch, and is no news: nobody heard of the sign-in
       await omega.auth.signOut();
-      await auth.until(() => states.length === 2);
+      await auth.until(() => auth.saved() === null);
 
       reads.release();
-      const landed = await stale;
+      await auth.turn();
       return {
-        held, landed,
+        named,
         states: states.map(({ user }) => user.authenticated),
         user: omega.auth.user.authenticated,
         bound: document.querySelector('i').textContent,
-        stored: omega.storage.get('auth.user.auth.uid') ?? null,
+        stored: auth.saved(),
       };
     }, account);
 
     assert.deepStrictEqual(seen, {
-      held: 1, landed: false, states: [false, false], user: false, bound: 'basic', stored: null,
-    }, 'the dropped emission reached no listener, no auth.user, no binding and no storage');
+      named: true, states: [false], user: false, bound: 'basic', stored: null,
+    }, 'the dropped emission reached no listener, no auth.user and no binding, and the saved copy stays empty');
+  });
+
+  // Firebase drops the person, then has the browser forget them, and only then tells anybody. A
+  // record asked for in between is asked for by nobody. The case holds the two steps apart: no
+  // browser gives that moment on demand.
+  test('Auth Module, auth state emission ordering > should land nothing and report nothing for a record asked for in the middle of a sign-out', async () => {
+    const account = await firebase.account({ doc: planDoc('premium') });
+    const { call } = await firebase.page({ modules });
+    const seen = await call(async ({ omega, auth }, { email, password }) => {
+      const gate = () => {
+        let open;
+        return { opened: new Promise((resolve) => { open = resolve; }), open: () => open() };
+      };
+      const [codeComes, sessionGoes] = [gate(), gate()];
+      const reported = auth.callsOf(omega.sentry, 'captureException');
+      const states = auth.record(omega);
+      await auth.until(() => states.length === 1);
+
+      const load = omega.loadFirebaseFirestore;
+      const kept = omega.firebaseAuth.persistenceManager;
+      const forget = kept.removeCurrentUser;
+      omega.loadFirebaseFirestore = async () => { await codeComes.opened; return load.call(omega); };
+      kept.removeCurrentUser = async () => { await sessionGoes.opened; return forget.call(kept); };
+
+      await omega.auth.signInWithEmailAndPassword(email, password);
+      await auth.until(() => auth.saved()?.user.email === email);
+      const leaving = omega.auth.signOut();
+      await auth.until(() => omega.firebaseAuth.currentUser === null);
+      codeComes.open();
+      await auth.until(() => omega.auth._stopFollowing === null);
+      sessionGoes.open();
+      await leaving;
+      await auth.until(() => auth.saved() === null);
+
+      return { reported: reported.length, states: states.map(({ user, denied }) => ({ uid: user.uid, denied })) };
+    }, account);
+
+    assert.deepStrictEqual(seen, { reported: 0, states: [{ uid: null, denied: false }] });
   });
 
   test('Auth Module, auth state emission ordering > should still deliver a slow signed-in emission when no newer state supersedes it', async () => {
@@ -178,21 +214,19 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
 
   // Checkout boot and the extension auth helpers await exactly this.
   test('Auth Module, auth state emission ordering > should settle a once listener with the NEWEST state when its first build is superseded', async () => {
-    const { call } = await returning(await firebase.account({ doc: planDoc('premium') }));
+    const { call } = await firebase.returning(await firebase.account({ doc: planDoc('premium') }));
     const seen = await call(async ({ omega, auth }, config) => {
       const reads = auth.holdReads(omega);
       await omega.initialize(config);
       // The first state of this page is the saved session's, which blocks on its read
       const states = auth.record(omega, { once: true });
       await auth.until(() => reads.count() === 1);
-      const stale = omega.auth._newestBuild;
       const held = states.length;
 
       // The signed-out change is the first state to land, so it settles the listener
       await omega.auth.signOut();
       await auth.until(() => omega.auth.state);
       reads.release();
-      await stale;
       await auth.turn();
       return { held, states: states.map(({ user }) => user.authenticated) };
     }, firebase.config);
@@ -204,7 +238,7 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
   // and every consumer (persistent listeners, once listeners, `auth.user`, the
   // bindings) holds that same instance.
   test('Auth Module: one state build per change > should fetch the account once and hand every listener the same User', async () => {
-    const { call } = await returning(await firebase.account({ doc: planDoc('pro') }));
+    const { call } = await firebase.returning(await firebase.account({ doc: planDoc('pro') }));
     const seen = await call(async ({ omega, auth }, config) => {
       const reads = auth.holdReads(omega);
       const bound = auth.callsOf(omega.bindings, 'update');
@@ -221,24 +255,24 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
       return {
         reads: reads.count(),
         heard: heard.map((states) => states.map((state) => auth.told(omega, state)).map(({ held, plan }) => ({ held, plan }))),
-        updates: updates.map(([data]) => Object.keys(data.auth).join() === 'user' && data.auth.user === omega.auth.user),
-        writes: stored.filter(([key, value]) => key === 'auth' && value === omega.auth.state).length,
+        updates: updates.map(([data]) => [Object.keys(data.auth).sort(), data.auth.user === omega.auth.user, data.auth.stale]),
+        saves: stored.filter(([key]) => key === 'auth').length,
       };
     }, firebase.config);
 
     assert.deepStrictEqual(seen, {
       reads: 1,
       heard: [[{ held: true, plan: 'pro' }], [{ held: true, plan: 'pro' }], [{ held: true, plan: 'pro' }]],
-      updates: [true],
-      writes: 1,
-    }, 'one read, one User, one bindings update and one storage write, however many listen');
+      updates: [[['stale', 'user'], true, false]],
+      saves: 1,
+    }, 'one read, one User, one bindings update, and one save, since the copy is this person\'s already, however many listen');
   });
 
   test('Auth Module: one state build per change > should catch a late persistent listener up once and asynchronously, and settle a late once listener with the newest', async () => {
     const account = await firebase.account({ doc: planDoc('pro') });
     const { call } = await firebase.page({ modules });
     const seen = await call(async ({ omega, auth }, given) => {
-      const reads = auth.callsOf(omega.auth, '_getAccountData');
+      const reads = auth.callsOf(omega.auth, '_followAccount');
       const early = auth.record(omega, { once: true });
       await auth.signIn(omega, given);
 
@@ -264,7 +298,7 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
   // a page that wrote something the backend lands (a purchase, a cancel)
   // re-reads the account through `omega.auth.reload()`: the same build as an auth
   // state change, so the bindings, the storage and every listener move with it.
-  test('Auth Module: reload() re-reads the account > should rebuild auth.user from a fresh fetch and deliver it to every persistent listener', async () => {
+  test('Auth Module: reload() re-reads the account > should resolve with a change made just before it, though a listener on the record is open, and tell every persistent listener each time', async () => {
     const account = await firebase.account({ doc: {} });
     const { call } = await firebase.page({ modules, html: '<i data-omega-bind="auth.user.plan"></i>' });
     const before = await call(async ({ omega, auth }, given) => {
@@ -274,28 +308,30 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
     }, account);
     assert.deepStrictEqual(before, ['basic', 'basic']);
 
-    // The webhook landed the purchase
-    await firebase.seed(`users/${account.uid}`, planDoc('pro'));
+    // The backend landed a purchase and another email
+    await firebase.seed(`users/${account.uid}`, settledDoc({ ...planDoc('pro'), auth: { uid: account.uid, email: 'moved@brand.test' } }));
     const seen = await call(async ({ omega, auth }) => {
-      const state = await omega.auth.reload();
       const { states } = window;
+      const state = await omega.auth.reload();
+      const first = { state: auth.told(omega, state), isLast: states.at(-1) === state };
+      const heard = states.length;
+      const again = await omega.auth.reload();
       return {
-        state: auth.told(omega, state),
-        heard: states.length,
-        last: states.at(-1) === state,
+        ...first,
+        again: { heard: states.length - heard, isLast: states.at(-1) === again },
         bound: document.querySelector('i').textContent,
-        stored: omega.storage.get('auth.user.subscription.product.id'),
+        stored: auth.saved().user.email,
       };
     });
-    assert.deepStrictEqual([seen.state.held, seen.state.plan, seen.state.denied], [true, 'pro', false]);
-    assert.deepStrictEqual([seen.heard, seen.last], [3, true], 'every persistent listener hears the reload once more');
-    assert.deepStrictEqual([seen.bound, seen.stored], ['pro', 'pro']);
+    assert.deepStrictEqual([seen.state.held, seen.state.plan, seen.state.denied, seen.state.stale, seen.isLast], [true, 'pro', false, false, true]);
+    assert.deepStrictEqual(seen.again, { heard: 1, isLast: true }, 'a reload is heard once, though nothing changed since the last');
+    assert.deepStrictEqual([seen.bound, seen.stored], ['pro', 'moved@brand.test']);
   });
 
   test('Auth Module: reload() re-reads the account > should land a signed-out User when no Firebase user is signed in', async () => {
     const { call } = await firebase.page({ modules });
     const seen = await call(async ({ omega, auth }) => {
-      const reads = auth.callsOf(omega.auth, '_getAccountData');
+      const reads = auth.callsOf(omega.auth, '_followAccount');
       const states = auth.record(omega);
       await auth.until(() => states.length === 1);
       const state = await omega.auth.reload();
@@ -343,13 +379,11 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
       const reloading = omega.auth.reload();
       reloading.then(() => { settled = true; });
       await auth.until(() => reads.count() === 1);
-      const superseded = omega.auth._newestBuild;
       // Another account signs in and starts its own fetch before the reload's returns
       await omega.auth.signInWithEmailAndPassword(two.email, two.password);
       await auth.until(() => reads.count() === 2);
 
       reads.release(0);
-      await superseded;
       await auth.turn();
       const waited = !settled;
       reads.release(1);
@@ -365,24 +399,18 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
   // Right after a page load Firebase is still restoring the saved session, so
   // `currentUser` reads null until `authStateReady()` resolves; a reload() called
   // then must wait for the restored user, never land a signed-out state.
-  test('Auth Module: reload() waits for the session restore > should land nothing until the restore settles, then resolve with the restored user', async () => {
+  test('Auth Module: reload() waits for the session restore > should land nothing until the restore settles, then resolve with the restored user', async (t) => {
     const account = await firebase.account({ doc: planDoc('pro') });
-    // The restore asks the Auth server about the saved session, and the case holds that answer
-    let gate = Promise.resolve();
-    const { call } = await returning(account, { routes: { [LOOKUP]: async (request) => { await gate; return handOn(request); } } });
-    let answer;
-    gate = new Promise((resolve) => { answer = resolve; });
+    const { call, answer } = await firebase.restoring(t, account);
 
-    const pending = await call(async ({ omega, auth }, config) => {
-      await omega.initialize(config);
-      window.reads = auth.callsOf(omega.auth, '_getAccountData');
+    const pending = await call(async ({ omega, auth }) => {
       window.states = auth.record(omega);
       window.reloading = omega.auth.reload();
       window.settled = false;
       window.reloading.then(() => { window.settled = true; });
-      await new Promise((resolve) => { setTimeout(resolve, 200); });
+      await auth.turn();
       return { settled: window.settled, heard: window.states.length, state: omega.auth.state };
-    }, firebase.config);
+    });
     assert.deepStrictEqual(pending, { settled: false, heard: 0, state: null }, 'no state lands while the restore is pending');
 
     answer();
@@ -394,39 +422,38 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
   // rules permission-denied on the account read is a real failure. Consumers
   // branch on `state.denied`, never on an empty account, or a fresh signup would
   // be signed out.
-  test('Auth Module, pending vs denied account reads > should return an empty document for one not written yet, and the raw stored one as it is', async () => {
-    const unwritten = await firebase.account();
-    const written = await firebase.account({ doc: planDoc('premium') });
+  test('Auth Module, pending vs denied account reads > should read an empty document for one not written yet, and the raw stored one as it is', async () => {
+    const stored = settledDoc(planDoc('premium'));
+    const unwritten = await firebase.account({ doc: null });
+    const written = await firebase.account({ doc: stored });
     const { call } = await firebase.page({ modules });
     const read = (account) => call(async ({ omega, auth }, given) => {
+      const reads = auth.readsOf(omega);
       await auth.signIn(omega, given);
-      return { document: await omega.auth._getAccountData(given.uid), denied: omega.auth.state.denied };
+      return { read: reads.at(-1), denied: omega.auth.state.denied };
     }, account);
 
-    assert.deepStrictEqual(await read(unwritten), { document: {}, denied: false }, 'a missing doc is pending, not a failure: the User resolves it to the empty shape');
-    assert.deepStrictEqual(await read(written), { document: planDoc('premium'), denied: false });
+    assert.deepStrictEqual(await read(unwritten), { read: { document: {} }, denied: false }, 'a missing doc is pending, not a failure: the User resolves it to the empty shape');
+    assert.deepStrictEqual(await read(written), { read: { document: stored }, denied: false });
   });
 
-  test('Auth Module, pending vs denied account reads > should rethrow a permission-denied read and deliver denied, with a signed-in User still built', async () => {
+  test('Auth Module, pending vs denied account reads > should deliver denied for a read the rules refuse, report it, and still build a signed-in User', async () => {
     const account = await firebase.account({ doc: planDoc('premium'), refused: true });
     const { call } = await firebase.page({ modules });
     const seen = await call(async ({ omega, auth }, given) => {
       const captured = auth.callsOf(omega.sentry, 'captureException');
       const states = auth.record(omega);
       await auth.signIn(omega, given);
-      const reported = captured.length;
-      const code = await omega.auth._getAccountData(given.uid).then(() => null, (error) => error.code);
-      return { code, reported, state: auth.told(omega, states.at(-1)) };
+      return { reported: captured.length, state: auth.told(omega, states.at(-1)) };
     }, account);
 
-    assert.strictEqual(seen.code, 'permission-denied');
     assert.strictEqual(seen.reported, 1, 'and it still reaches monitoring');
     assert.deepStrictEqual(seen.state, {
-      isUser: true, held: true, denied: true, authenticated: true, uid: account.uid, email: account.email, plan: 'basic', active: false,
+      isUser: true, held: true, denied: true, stale: false, authenticated: true, uid: account.uid, email: account.email, plan: 'basic', active: false,
     }, 'the identity still lands, so nothing downstream null-checks');
   });
 
-  test('Auth Module, pending vs denied account reads > should degrade a non-permission failure to the empty account with denied false', async () => {
+  test('Auth Module, pending vs denied account reads > should land the sign-in alone, stale and not denied, where there is no connection from the start and nothing was saved, which is no error', async () => {
     const account = await firebase.account({ doc: planDoc('premium') });
     const { call } = await firebase.page({ modules, routes: { [LISTEN]: { abort: true } } });
     const seen = await call(async ({ omega, auth }, given) => {
@@ -435,7 +462,78 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
       return { reported: captured.length, state: auth.told(omega, omega.auth.state) };
     }, account);
 
-    assert.strictEqual(seen.reported, 1);
-    assert.deepStrictEqual([seen.state.uid, seen.state.plan, seen.state.denied], [account.uid, 'basic', false], 'a transient failure is not a denial');
+    assert.strictEqual(seen.reported, 0);
+    assert.deepStrictEqual([seen.state.uid, seen.state.plan, seen.state.denied, seen.state.stale], [account.uid, 'basic', false, true], 'a transient failure is not a denial, and its plan is no answer');
+  });
+
+  // The browser keeps what the next page shows before its main script runs, and what it falls back on when it cannot read.
+  test('Auth Module: the saved copy > should hold what a page shows of the person and what they may use, and neither the API key nor a token', async () => {
+    const KEY = 'the-key-of-the-case';
+    const account = await firebase.account({
+      doc: { ...planDoc('pro'), roles: { editor: true }, usage: { credits: { monthly: 7 } }, api: { clientId: 'client-1', privateKey: KEY } }, ...ADA,
+    });
+    const { call } = await firebase.page({ modules });
+    const seen = await call(async ({ omega, auth }, given) => {
+      await auth.signIn(omega, given);
+      const { subscription, roles, usage, api } = omega.auth.user.toJSON();
+      const { refreshToken } = omega.firebaseAuth.currentUser;
+      const secrets = { key: api.privateKey, idToken: await omega.auth.getIdToken(), refreshToken };
+      const text = localStorage.getItem('_manager');
+      return {
+        may: { subscription, roles, usage },
+        key: api.privateKey,
+        saved: auth.saved(),
+        leaked: Object.keys(secrets).filter((name) => !secrets[name] || text.includes(secrets[name])),
+      };
+    }, account);
+
+    assert.strictEqual(seen.key, KEY, 'the premise: the page read the whole record');
+    assert.deepStrictEqual([seen.may.subscription.product.id, seen.may.roles.editor, seen.may.usage.credits.monthly], ['pro', true, 7]);
+    assert.deepStrictEqual(seen.saved, copyOf(account, seen.may));
+    assert.deepStrictEqual(seen.leaked, []);
+  });
+
+  test('Auth Module: the saved copy > should name a person before their record has been read', async () => {
+    const account = await firebase.account(ADA);
+    const { call } = await firebase.page({ modules });
+    const seen = await call(async ({ omega, auth }, { email, password }) => {
+      const reads = auth.holdReads(omega);
+      await omega.auth.signInWithEmailAndPassword(email, password);
+      await auth.until(() => reads.count() === 1);
+      return { landed: omega.auth.user.authenticated, saved: auth.saved() };
+    }, account);
+
+    assert.deepStrictEqual(seen, { landed: false, saved: copyOf(account) });
+  });
+
+  test('Auth Module: the saved copy > should show the second person on the next page when the first was left before their record was read', async () => {
+    const first = await firebase.account(ADA);
+    const second = await firebase.account({ displayName: 'Grace Hopper', photoUrl: 'https://img.brand.test/grace.png' });
+    const { call, page } = await firebase.page({
+      modules,
+      html: `<script>(${paintIdentity})(window);</script><i data-omega-bind="@text auth.user.profile.displayName">User</i><i data-omega-bind="@text auth.user.email">email@example.com</i>`,
+    });
+    await call(async ({ omega, auth }, one, { email, password }) => {
+      await auth.signIn(omega, one);
+      const reads = auth.holdReads(omega);
+      await omega.auth.signInWithEmailAndPassword(email, password);
+      await auth.until(() => reads.count() === 1);
+    }, first, second);
+
+    // The next page has its early script alone: the case loads no client on it
+    await page.reload();
+    assert.deepStrictEqual(await page.$$eval('i', ($parts) => $parts.map(({ textContent }) => textContent)), ['Grace Hopper', second.email]);
+  });
+
+  test('Auth Module: the saved copy > should take the email of the record once it lands', async () => {
+    const account = await firebase.account({ doc: { auth: { email: 'record@brand.test' } } });
+    const { call } = await firebase.page({ modules });
+    const seen = await call(async ({ omega, auth }, { email, password }) => {
+      await omega.auth.signInWithEmailAndPassword(email, password);
+      await auth.until(() => omega.auth.user.authenticated);
+      return auth.saved().user.email;
+    }, account);
+
+    assert.strictEqual(seen, 'record@brand.test');
   });
 });

@@ -1,14 +1,41 @@
 // URL-parameter session behaviors: ?authSignout=true, ?authCustomToken=…,
-// ?authPrivateKey=…, and returnUrl propagation into the page's auth links.
+// ?authPrivateKey=…, and the move to the host a brand pins its sign-in to. The two
+// credentials are out of the address by now (libs/auth/address-credentials.js).
 
 // Libraries
 import { resolvedBrandHost } from '@omega.js/client/modules/brand-host.js';
+import { isSitePath } from '@omega.js/client/modules/site-path.js';
 import omega from '@omega.js/web/runtime';
+import { takeCredential } from '__main_assets__/js/libs/auth/address-credentials.js';
+import { retryOrphanCleanup } from '__main_assets__/js/libs/auth/orphan.js';
+import { followReturnUrl, readReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { trackLogin } from '__main_assets__/js/libs/auth/tracking.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
 const logger = createLogger('auth:session-params');
+
+/**
+ * After a sign-in by address that failed, its parameter already out of the address:
+ * give the page back to the core/auth.js listener. That one passed over every account
+ * state so far and Firebase tells none twice, so the state is landed again. Somebody
+ * still signed in is sent on by it, and a sign-out it waited for is over.
+ * Resolves true when the page is leaving.
+ */
+async function giveBackPage() {
+  window.__OMEGA_CUSTOM_TOKEN_SIGNIN = false;
+
+  return isSentOn(await omega.auth.reload());
+}
+
+/**
+ * Whether the core/auth.js listener leads this person on from the page. It signs out one
+ * whose account was refused, and one left over from a reversed signup (libs/auth/orphan.js):
+ * both need the form.
+ */
+async function isSentOn(state) {
+  return state.user.authenticated && !state.denied && !await retryOrphanCleanup(state);
+}
 
 /**
  * ?authSignout=true — sign out, then strip the param so reloads don't loop.
@@ -51,8 +78,7 @@ export async function handleAuthSignout() {
  * Returns true when a token was handled (the page is navigating away).
  */
 export async function handleCustomTokenSignin() {
-  const url = new URL(window.location.href);
-  const customToken = url.searchParams.get('authCustomToken');
+  const customToken = takeCredential('authCustomToken');
 
   if (!customToken) {
     return false;
@@ -61,10 +87,9 @@ export async function handleCustomTokenSignin() {
   try {
     logger.log('Signing in with custom token');
 
-    // This handler owns the post-signin navigation. Without the flag, the
-    // core/auth.js listener can win the same state change with its default
-    // redirect ('/' instead of returnUrl). No clear on success: the page
-    // navigates away.
+    // This handler leaves the page itself, once the NEW sign-in is done. Without the
+    // flag, the core/auth.js listener leaves for whoever was signed in already. No
+    // clear on success: the page navigates away.
     window.__OMEGA_CUSTOM_TOKEN_SIGNIN = true;
 
     const { getAuth, signInWithCustomToken } = await import('@firebase/auth');
@@ -73,31 +98,19 @@ export async function handleCustomTokenSignin() {
     const userCredential = await signInWithCustomToken(auth, customToken);
     logger.log('Custom token sign-in successful:', userCredential.user.email || userCredential.user.uid);
 
-    trackLogin('custom-token', userCredential.user);
+    trackLogin('custom-token');
 
-    const returnUrl = url.searchParams.get('returnUrl');
-    const redirectTo = returnUrl && omega.isValidRedirectUrl(returnUrl)
-      ? returnUrl
-      : siteUrl('/dashboard/account');
-
-    window.location.href = redirectTo;
+    followReturnUrl();
     return true;
   } catch (error) {
-    // Failed sign-in: hand navigation control back to the core listener
-    window.__OMEGA_CUSTOM_TOKEN_SIGNIN = false;
-
     omega.sentry.captureException(new Error('Custom token sign-in error', { cause: error }));
     logger.error('Custom token sign-in failed:', error);
-
-    const cleanUrl = new URL(window.location.href);
-    cleanUrl.searchParams.delete('authCustomToken');
-    window.history.replaceState({}, document.title, cleanUrl.toString());
 
     omega.utilities.showNotification(
       `Custom token sign-in failed: ${error.message || 'Invalid or expired token'}`,
       { type: 'danger', timeout: 8000 }
     );
-    return false;
+    return giveBackPage();
   }
 }
 
@@ -109,8 +122,7 @@ export async function handleCustomTokenSignin() {
  * Returns true when a key was handled (the page is navigating away).
  */
 export async function handlePrivateKeySignin() {
-  const url = new URL(window.location.href);
-  const privateKey = url.searchParams.get('authPrivateKey');
+  const privateKey = takeCredential('authPrivateKey');
 
   if (!privateKey) {
     return false;
@@ -146,28 +158,11 @@ export async function handlePrivateKeySignin() {
     const userCredential = await signInWithCustomToken(auth, customToken);
     logger.log('Private key sign-in successful:', userCredential.user.email || userCredential.user.uid);
 
-    trackLogin('private-key', userCredential.user);
+    trackLogin('private-key');
 
-    // Stripped BEFORE the navigation, unlike the custom-token lane: this url is
-    // durable by design, so the key must not ride along into history or a referer.
-    stripPrivateKey();
-
-    const returnUrl = url.searchParams.get('returnUrl');
-    const redirectTo = returnUrl && omega.isValidRedirectUrl(returnUrl)
-      ? returnUrl
-      : siteUrl('/dashboard/account');
-
-    window.location.href = redirectTo;
+    followReturnUrl();
     return true;
   } catch (error) {
-    // FIRST, before anything that reports: Sentry's httpContext integration
-    // reads window.location.href at capture time, so a key still in the address
-    // bar when captureException runs is a key inside the event.
-    stripPrivateKey();
-
-    // Failed sign-in: hand navigation control back to the core listener
-    window.__OMEGA_CUSTOM_TOKEN_SIGNIN = false;
-
     omega.sentry.captureException(new Error('Private key sign-in error', { cause: error }));
     logger.error('Private key sign-in failed:', error);
 
@@ -175,51 +170,32 @@ export async function handlePrivateKeySignin() {
       `Private key sign-in failed: ${error.message || 'Invalid or expired key'}`,
       { type: 'danger', timeout: 8000 }
     );
-    return false;
+    return giveBackPage();
   }
-}
-
-/** Drop ?authPrivateKey from the address bar, without navigating. */
-function stripPrivateKey() {
-  const cleanUrl = new URL(window.location.href);
-  cleanUrl.searchParams.delete('authPrivateKey');
-  window.history.replaceState({}, document.title, cleanUrl.toString());
 }
 
 /**
- * Propagate ?returnUrl into every auth-related link on the page so the
- * signin ↔ signup ↔ reset hops keep the destination.
+ * An address to come back to, as the brand's own host reads it: one on the host
+ * being left moves there, as the page itself does. A path names no host.
  */
-export function updateReturnUrl() {
-  const url = new URL(window.location.href);
-  const returnUrl = url.searchParams.get('returnUrl');
+function onBrandHost(address, brandHost) {
+  const url = new URL(siteUrl(address), window.location.origin);
 
-  // Quit if no returnUrl is provided
-  if (!returnUrl) {
-    logger.warn('No returnUrl provided in URL parameters.');
-    return;
+  if (isSitePath(address) || url.host !== window.location.host) {
+    return address;
   }
 
-  // Update all relevant URLs
-  document.querySelectorAll('a[href]').forEach((link) => {
-    // Only update auth-related links
-    if (!link.href.includes('/signin') && !link.href.includes('/signup') && !link.href.includes('/reset')) {
-      return;
-    }
-
-    // Update href to include returnUrl
-    const href = new URL(link.href, window.location.origin);
-    href.searchParams.set('returnUrl', returnUrl);
-    link.href = href.toString();
-  });
+  url.hostname = brandHost;
+  return url.href;
 }
 
 /**
  * Brands can pin auth to their own host (auth.config.allowSubdomainAuth:
  * false): a page on a subdomain of the brand's host is sent to that host, path
- * and query kept. Returns true when redirecting.
+ * and query kept, and the address to come back to with it, since the tab's
+ * storage does not cross to another host. Resolves true when redirecting.
  */
-export function checkSubdomainAuth() {
+export async function checkSubdomainAuth() {
   // Get the allowSubdomainAuth config value (defaults to true if not set)
   const allowSubdomainAuth = omega.config.auth?.config?.allowSubdomainAuth ?? true;
 
@@ -242,12 +218,23 @@ export function checkSubdomainAuth() {
     return false;
   }
 
+  // The page before is kept once the first account state lands
+  const state = await new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
+  if (await isSentOn(state)) {
+    return true;
+  }
+
   // Redirect to the brand's host
   const currentUrl = new URL(window.location.href);
+  const returnUrl = readReturnUrl();
   currentUrl.hostname = brandHost;
 
-  // Log
-  logger.log('Redirecting to the brand host for authentication:', currentUrl.href);
+  if (returnUrl) {
+    currentUrl.searchParams.set('returnUrl', onBrandHost(returnUrl, brandHost));
+  }
+
+  // Log the page alone, never the address it carries
+  logger.log('Redirecting to the brand host for authentication:', `${currentUrl.origin}${currentUrl.pathname}`);
 
   // Perform the redirect
   window.location.href = currentUrl.href;

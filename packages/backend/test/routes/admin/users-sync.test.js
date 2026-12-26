@@ -50,6 +50,7 @@ describe('routes/admin/users/sync', () => {
     assert.strictEqual(doc.metadata.tag, 'admin/users/sync');
     assert.deepStrictEqual([doc.auth.uid, doc.auth.email], ['uid-new', 'uid-new@example.com']);
     assert.strictEqual(doc.subscription.product.id, 'basic', 'the whole account shape is there');
+    assert.deepStrictEqual([doc.consent.legal.status, doc.flags.signupProcessed], ['revoked', true], 'nobody agreed for them, and an account this old is no new sign-up');
     assert.strictEqual(await read(`users/${ANONYMOUS}`), undefined, 'an anonymous account gets no doc');
   });
 
@@ -58,7 +59,7 @@ describe('routes/admin/users/sync', () => {
       auth: { uid: 'uid-old', email: 'kept@example.com' },
       affiliate: { code: 'KEPT123' },
       roles: { admin: true },
-      metadata: { created: { timestamp: '2020-05-05T05:05:05.000Z', timestampUNIX: 1588655105 }, updated: CREATED, tag: 'user/signup' },
+      metadata: { created: { timestamp: '2020-05-05T05:05:05.000Z', timestampUNIX: 1588655105 }, updated: CREATED, tag: 'user/activity' },
     };
     const { read } = await runSync({ docs: { 'users/uid-old': stored }, uids: ['uid-old'] });
     const doc = await read('users/uid-old');
@@ -68,5 +69,15 @@ describe('routes/admin/users/sync', () => {
     assert.ok(doc.metadata.updated.timestampUNIX > CREATED.timestampUNIX, 'and as of now');
     assert.deepStrictEqual([doc.auth.email, doc.affiliate.code, doc.roles.admin], ['kept@example.com', 'KEPT123', true]);
     assert.strictEqual(doc.subscription.product.id, 'basic', 'a field it lacked is filled in');
+  });
+
+  test('a-doc-that-says-nothing-about-the-terms-or-the-mails-still-says-nothing', async () => {
+    const stored = { auth: { uid: 'uid-silent', email: 'uid-silent@example.com' }, subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active' } };
+    const { answer, read } = await runSync({ docs: { 'users/uid-silent': stored }, uids: ['uid-silent'] });
+    const { consent } = await read('users/uid-silent');
+
+    assert.deepStrictEqual(answer.body, { processed: 1 });
+    // An answer nobody gave would stay for good: the users migration writes over none
+    assert.deepStrictEqual([consent?.legal?.status ?? null, consent?.marketing?.status ?? null], [null, null]);
   });
 });

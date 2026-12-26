@@ -36,17 +36,13 @@ function initialize(omega) {
   omega.ipc.handle('notes:count', async () => ({ count: readCount(omega) }));
   omega.ipc.on('notes:report', report);
 
-  // Only a real sign-out clears the count. listen() also catches up with the
-  // current state, and at boot main is signed out until a renderer pushes the
-  // account, so a plain "signed out" is not a sign-out.
-  let signedIn = false;
+  // Nobody's notes are counted while nobody is signed in. listen() says so only
+  // once main knows it, never while the saved session is still being restored.
   const stopAuth = omega.auth.listen(({ user }) => {
-    if (signedIn && !user.authenticated) {
+    if (!user.authenticated) {
       omega.storage.delete(COUNT_KEY);
       omega.tray.refresh();
     }
-
-    signedIn = user.authenticated;
   });
 
   // <brand.id>://notes brings the notes window forward

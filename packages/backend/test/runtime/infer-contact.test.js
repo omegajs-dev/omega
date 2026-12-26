@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, ownEnv } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { assertNoneHolds } = require('../lib/_request-lines.js');
 
 describe('Infer contact from email', () => {
   // ─── inferContact: returns empty without AI key ───
@@ -61,4 +62,25 @@ describe('Infer contact from email', () => {
     assert.ok(Object.hasOwn(result, 'lastName'), 'Should have lastName');
     assert.strictEqual(typeof result.confidence, 'number', 'Confidence should be a number');
   });
+
+  // ─── What a guess that fails logs ───
+  const NAMELESS_ANSWERS = {
+    'with no key': { env: ['OPENAI_API_KEY'] },
+    'from an answer with every field empty': { content: { firstName: '', lastName: '', company: '' } },
+    'from an answer that lacks the first name': { content: { lastName: 'featherstone' } },
+  };
+
+  for (const [what, { content, env = { OPENAI_API_KEY: 'openai-key-fixture' } }] of Object.entries(NAMELESS_ANSWERS)) {
+    test(`no name ${what}: no line holds the address or a name, and a debug line holds the address`, async () => {
+      const { ctx, calls, logs } = ownContext(ownOmega());
+
+      // The model is a cloud
+      ctx.ai.request = async () => ({ content });
+
+      await inferContact('quentin.featherstone@example.com', ctx, { env: ownEnv(env) });
+
+      assertNoneHolds(logs, ['quentin', 'featherstone']);
+      assert.ok(calls.some(({ level, line }) => level === 'debug' && line.includes('quentin.featherstone@example.com')), 'a debug line holds the address');
+    });
+  }
 });

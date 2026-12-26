@@ -1,5 +1,6 @@
 import fetch from 'wonderful-fetch';
 import env from '../../libraries/env.js';
+import { escapeMarkdown, mailName } from '../../libraries/email/constants.js';
 
 /**
  * DELETE /user - Delete user account
@@ -80,31 +81,34 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(`Failed to delete user: ${e}`, { code: 500 });
   }
 
-  ctx.log(`Account deleted: ${uid}${reason ? `, reason: ${reason}` : ''}`);
+  // The reason is the person's own words, which can hold an address: a debug line alone
+  ctx.log(`Account deleted: ${uid}`);
+  ctx.debug(`Account deleted: the reason of ${uid}:`, reason);
 
-  // Send confirmation email (fire-and-forget). No testing-mode gate: the mailer's
-  // own seam captures a testing send instead of delivering it.
+  // Before the answer: a function that has answered may send nothing more. No testing-mode
+  // gate: the mailer's own seam captures a testing send instead of delivering it.
   if (email) {
-    sendConfirmationEmail(ctx, email, uid, reason, userData?.personal?.name?.first);
+    await sendConfirmationEmail(ctx, email, uid, reason, userData?.personal?.name?.first);
   }
 
   return ctx.respond({ success: true });
 };
 
 /**
- * Send account deletion confirmation email (fire-and-forget)
+ * Send account deletion confirmation email. It never rejects: the account is gone without its mail.
  */
-function sendConfirmationEmail(ctx, email, uid, reason, firstName) {
+function sendConfirmationEmail(ctx, email, uid, reason, storedName) {
   const omega = ctx.omega;
   const brandName = omega.config.brand.name;
   const mailer = ctx.email;
+  const firstName = mailName(storedName);
   const greeting = firstName ? `Hey ${firstName}, your` : 'Your';
   const reasonLine = reason
-    ? `\n\n**Reason provided:** ${reason}`
+    ? `\n\n**Reason provided:** ${escapeMarkdown(reason)}`
     : '';
   const deletionDate = new Date().toUTCString();
 
-  mailer.send({
+  return mailer.send({
     to: email,
     sender: 'account',
     categories: ['account/delete'],

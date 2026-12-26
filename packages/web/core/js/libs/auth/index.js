@@ -7,7 +7,7 @@
 import omega from '@omega.js/web/runtime';
 import { initializeSigninForm, initializeSignupForm, initializeResetForm } from '__main_assets__/js/libs/auth/forms.js';
 import { handleRedirectResult, shouldUseAuthPopup } from '__main_assets__/js/libs/auth/oauth.js';
-import { handleAuthSignout, handleCustomTokenSignin, handlePrivateKeySignin, updateReturnUrl, checkSubdomainAuth } from '__main_assets__/js/libs/auth/session-params.js';
+import { handleAuthSignout, handleCustomTokenSignin, handlePrivateKeySignin, checkSubdomainAuth } from '__main_assets__/js/libs/auth/session-params.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
@@ -20,11 +20,13 @@ const logger = createLogger('auth:pages');
 
 // Module
 export default function () {
-  // Shared flow context: the active FormManager (set by forms.js) and the
-  // popup-vs-redirect choice, passed explicitly to every flow that needs it.
+  // Shared flow context: the active FormManager (set by forms.js), the
+  // popup-vs-redirect choice, and the provider that waits for a password to be
+  // connected with (set by oauth.js), passed explicitly to every flow that needs it.
   const ctx = {
     formManager: null,
     useAuthPopup: shouldUseAuthPopup(),
+    pending: null,
   };
 
   // Handle DOM ready
@@ -87,15 +89,12 @@ export default function () {
     }
 
     // Check subdomain auth restrictions and redirect if needed
-    if (checkSubdomainAuth()) {
+    if (await checkSubdomainAuth()) {
       return;
     }
 
     // No redirect pending - enable the form
     ctx.formManager.ready();
-
-    // Update auth return URL in all auth-related links
-    updateReturnUrl();
   });
 
   /* @dev-only:start */

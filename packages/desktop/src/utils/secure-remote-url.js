@@ -8,7 +8,7 @@
  * @param {string} url - The resolved fetch URL.
  * @returns {boolean} True when the URL is safe to fetch remote content from.
  */
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const { isLoopback } = require('@omega.js/client/modules/loopback.js');
 
 function isSecureRemoteUrl(url) {
   let parsed;
@@ -19,7 +19,7 @@ function isSecureRemoteUrl(url) {
   }
 
   if (parsed.protocol === 'https:') return true;
-  return parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname);
+  return parsed.protocol === 'http:' && isLoopback(parsed);
 }
 
 module.exports = { isSecureRemoteUrl };

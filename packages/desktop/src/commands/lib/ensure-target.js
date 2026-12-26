@@ -5,8 +5,8 @@
  *
  * The manifest edits go first, so they land before anything that can throw.
  *
- * What needs the remote side is NOT here: certs, repos, secrets and the
- * framework freshness check are `omega deploy` prechecks (deploy-precheck.js).
+ * What needs the remote side is NOT here: certs, repos, secrets and the look for a
+ * newer omega are `omega deploy` prechecks (deploy-precheck.js).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

@@ -8,6 +8,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, runOk, describeRun, ownEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
+const { plainNpmPath } = require('@omega.js/devkit/test/recorded-tools');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -89,8 +90,8 @@ function writeConsumer(dir, packageDir) {
 }
 
 /**
- * Run a real npm command in a directory. Offline: the only dependency is a
- * local file: path, so nothing is fetched.
+ * Run a real npm command in a directory, npm's own and no wrapper of the machine's.
+ * Offline: the only dependency is a local file: path, so nothing is fetched.
  * @param {string[]} args - npm arguments (add --foreground-scripts to SEE the
  *   lifecycle output — npm buffers it away from a plain install, so the guard's
  *   notice lands on that channel; the flag changes nothing else).
@@ -98,7 +99,7 @@ function writeConsumer(dir, packageDir) {
  * @returns {{status: number, stdout: string, stderr: string}}
  */
 function npm(args, cwd) {
-  return run('npm', [...args, '--offline', '--no-audit', '--no-fund'], { cwd });
+  return run('npm', [...args, '--offline', '--no-audit', '--no-fund'], { cwd, env: ownEnv({ PATH: plainNpmPath() }) });
 }
 
 /** How many times the scratch package's prepare has built. */

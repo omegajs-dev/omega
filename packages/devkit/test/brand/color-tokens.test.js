@@ -16,8 +16,9 @@ const HEX = /^#[0-9a-f]{6}$/;
 // What a color is drawn on: the page, a card and the gray well of the default theme
 const GROUNDS = { light: ['#f5f5f4', '#ffffff', '#ececeb'], dark: ['#0d0d0e', '#151516', '#1d1d1f'] };
 
-// The contrast a shape needs to be seen, by WCAG 1.4.11
+// The contrast a shape needs to be seen, by WCAG 1.4.11, and a word on a filled shape to be read, by 1.4.3
 const SEEN = 3;
+const READ = 4.5;
 
 // Brand colors too pale for a light page, each with the shade it is drawn in there
 const DRAWN = {
@@ -28,7 +29,8 @@ const DRAWN = {
   '#F97316': '#e05f06',
 };
 
-// Whole ramps of a blue that is seen in all its shades and of a yellow that is moved on a light page
+// Whole ramps: omega's own blue, whose fill gets lighter on dark for its words, a yellow that is moved on
+// a light page, and a deep blue whose drawn shades alone move on a dark one
 const WHOLE = {
   '#2563EB': {
     accent: '#2563eb', accentRgb: '37, 99, 235', accentHover: '#1451d8', accentActive: '#124ac6',
@@ -37,7 +39,7 @@ const WHOLE = {
     dark: {
       accent: '#5484ef', accentRgb: '84, 132, 239', accentHover: '#336dec', accentActive: '#2060eb',
       accentSubtle: 'rgba(84, 132, 239, 0.16)', accentInk: '#111213', accentRing: 'rgba(84, 132, 239, 0.35)',
-      accentFill: '#5484ef', accentFillRgb: '84, 132, 239', accentFillHover: '#336dec', accentFillActive: '#2060eb',
+      accentFill: '#5484ef', accentFillRgb: '84, 132, 239', accentFillHover: '#749cf2', accentFillActive: '#87a9f4',
     },
   },
   '#FFD600': {
@@ -50,7 +52,21 @@ const WHOLE = {
       accentFill: '#ffde33', accentFillRgb: '255, 222, 51', accentFillHover: '#ffd80f', accentFillActive: '#fad200',
     },
   },
+  '#1e40af': {
+    accent: '#1e40af', accentRgb: '30, 64, 175', accentHover: '#193591', accentActive: '#162e7f',
+    accentSubtle: 'rgba(30, 64, 175, 0.12)', accentInk: '#ffffff', accentRing: 'rgba(30, 64, 175, 0.35)',
+    accentFill: '#1e40af', accentFillRgb: '30, 64, 175', accentFillHover: '#193591', accentFillActive: '#162e7f',
+    dark: {
+      accent: '#3b61dd', accentRgb: '59, 97, 221', accentHover: '#5a7ae3', accentActive: '#6b88e6',
+      accentSubtle: 'rgba(59, 97, 221, 0.16)', accentInk: '#ffffff', accentRing: 'rgba(59, 97, 221, 0.35)',
+      accentFill: '#3b61dd', accentFillRgb: '59, 97, 221', accentFillHover: '#244cd1', accentFillActive: '#2146c0',
+    },
+  },
 };
+
+/** The light and the dark half of the ramp of every three-digit hex: each hue, at each strength and lightness. */
+const everyHalf = () => Array.from({ length: 0x1000 }, (_, digits) => composeBrandTokens(digits.toString(16).padStart(3, '0')))
+  .flatMap(({ dark, ...light }) => [light, dark]);
 
 /** The contrast of two hex colors. */
 const contrastOf = (one, other) => contrast(parseHex(one), parseHex(other));
@@ -121,17 +137,31 @@ describe('brand-tokens', () => {
 
     const worse = [];
 
-    // Every three-digit hex: each hue, at each strength and lightness
-    for (let digits = 0; digits <= 0xfff; digits += 1) {
-      const { dark, ...light } = composeBrandTokens(digits.toString(16).padStart(3, '0'));
-
-      for (const { accentFill, accentInk } of [light, dark]) {
-        const other = accentInk === '#ffffff' ? '#111213' : '#ffffff';
-        if (contrastOf(accentInk, accentFill) < contrastOf(other, accentFill)) worse.push(`${accentInk} on ${accentFill}`);
-      }
+    for (const { accentFill, accentInk } of everyHalf()) {
+      const other = accentInk === '#ffffff' ? '#111213' : '#ffffff';
+      if (contrastOf(accentInk, accentFill) < contrastOf(other, accentFill)) worse.push(`${accentInk} on ${accentFill}`);
     }
 
     assert.strictEqual(worse.length, 0, `${worse.length} have the ink that reads worse, such as ${worse.slice(0, 5).join(', ')}`);
+  });
+
+  test('composeBrandTokens: under the pointer and pressed, every fill changes and its words are read', () => {
+    const lost = [];
+
+    for (const { accentFill, accentFillHover, accentFillActive, accentInk } of everyHalf()) {
+      for (const shade of [accentFillHover, accentFillActive]) {
+        if (shade === accentFill || contrastOf(accentInk, shade) < READ) lost.push(`${accentInk} on ${shade}, from ${accentFill}`);
+      }
+    }
+
+    assert.strictEqual(lost.length, 0, `${lost.length} stay as they are or lose their words, such as ${lost.slice(0, 5).join('; ')}`);
+  });
+
+  test('composeBrandTokens: where the words are lost on the pressed shade of a fill alone, it alone gets lighter', () => {
+    const { accentFill, accentFillHover, accentFillActive } = composeBrandTokens('#33aabb');
+
+    assert.strictEqual(accentFillHover, '#2b909f', 'under the pointer the words are read, and the darker shade stays');
+    assert.ok(relativeLuminance(parseHex(accentFillActive)) > relativeLuminance(parseHex(accentFill)), `pressed it is ${accentFillActive}`);
   });
 
   test('composeBrandTokens: 3-digit and bare hex parse; garbage → null', () => {
@@ -177,16 +207,16 @@ describe('brand-tokens', () => {
   });
 
   test('composeBrandTokens: a color that can be read, or is just over the line, is one color in all it paints', () => {
-    for (const color of ['#2563EB', '#16a34a']) {
-      const ramp = composeBrandTokens(color);
+    // Each with the one mode where its words are read on the shades it is drawn in too, so the fill takes them
+    for (const [color, shared] of [['#2563EB', 'light'], ['#16a34a', 'dark']]) {
+      const { dark, ...light } = composeBrandTokens(color);
 
-      assert.strictEqual(ramp.accent, color.toLowerCase(), 'drawn in the brand\'s own color');
-      for (const [mode, half] of [['light', ramp], ['dark', ramp.dark]]) {
-        assert.deepStrictEqual(
-          [half.accentFill, half.accentFillRgb, half.accentFillHover, half.accentFillActive],
-          [half.accent, half.accentRgb, half.accentHover, half.accentActive],
-          `${color} fills in what it draws in (${mode})`,
-        );
+      assert.strictEqual(light.accent, color.toLowerCase(), 'drawn in the brand\'s own color');
+      for (const [mode, half] of Object.entries({ light, dark })) {
+        const parts = mode === shared ? ['', 'Rgb', 'Hover', 'Active'] : ['', 'Rgb'];
+        const [fill, drawn] = ['accentFill', 'accent'].map((name) => parts.map((part) => half[`${name}${part}`]));
+
+        assert.deepStrictEqual(fill, drawn, `${color} fills in what it draws in (${mode})`);
       }
     }
   });
@@ -207,23 +237,11 @@ describe('brand-tokens', () => {
     assert.strictEqual(dark.accentHover, '#0066f5', 'the shade under the pointer is seen, and stays');
   });
 
-  test('composeBrandTokens: a color whose shades are all seen keeps every value, in both modes', () => {
-    for (const [color, ramp] of Object.entries(WHOLE)) assert.deepStrictEqual(composeBrandTokens(color), ramp, color);
-  });
-
-  test('composeBrandTokens: a color whose shades move keeps its color at rest, its ring, its tint and its fill', () => {
-    const { dark, ...light } = composeBrandTokens('#1e40af');
-    const kept = ({ accentHover, accentActive, ...rest }) => rest;
-
-    assert.deepStrictEqual(kept(light), {
-      accent: '#1e40af', accentRgb: '30, 64, 175', accentSubtle: 'rgba(30, 64, 175, 0.12)', accentInk: '#ffffff', accentRing: 'rgba(30, 64, 175, 0.35)',
-      accentFill: '#1e40af', accentFillRgb: '30, 64, 175', accentFillHover: '#193591', accentFillActive: '#162e7f',
-    }, 'light');
-    assert.deepStrictEqual(kept(dark), {
-      accent: '#3b61dd', accentRgb: '59, 97, 221', accentSubtle: 'rgba(59, 97, 221, 0.16)', accentInk: '#ffffff', accentRing: 'rgba(59, 97, 221, 0.35)',
-      accentFill: '#3b61dd', accentFillRgb: '59, 97, 221', accentFillHover: '#244cd1', accentFillActive: '#2146c0',
-    }, 'dark');
-  });
+  for (const [color, ramp] of Object.entries(WHOLE)) {
+    test(`composeBrandTokens: no value of ${color} moves but the shades that cannot be seen or read, in both modes`, () => {
+      assert.deepStrictEqual(composeBrandTokens(color), ramp);
+    });
+  }
 
   // ─── The generated partial ───────────────────────────────────────────────────
   test('renderBrandScss: $primary plus the light and dark ramp blocks, for one hex', () => {
@@ -239,8 +257,8 @@ describe('brand-tokens', () => {
       '--omega-accent-active': '#c70050',
       '--omega-accent-fill': '#ff0066',
       '--omega-accent-fill-rgb': '255, 0, 102',
-      '--omega-accent-fill-hover': '#db0058',
-      '--omega-accent-fill-active': '#c70050',
+      '--omega-accent-fill-hover': '#ff247b',
+      '--omega-accent-fill-active': '#ff3888',
       '--omega-accent-subtle': 'rgba(255, 0, 102, 0.12)',
       '--omega-accent-ink': '#111213',
       '--omega-accent-ring': 'rgba(255, 0, 102, 0.35)',

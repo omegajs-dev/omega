@@ -79,7 +79,6 @@
   },
   "dependencies": {
     "@11ty/eleventy": "^3.1.6",
-    "@11ty/eleventy-dev-server": "^2.0.8",
     "@fortawesome/fontawesome-free": "^7.3.1",
     "@minify-html/node": "^0.18.1",
     "@omega.js/client": "0.57.0",
@@ -109,6 +108,7 @@
     "workkit-core": "^0.119.0"
   },
   "devDependencies": {
+    "@11ty/eleventy-dev-server": "^2.0.8",
     "@anthropic-ai/claude-agent-sdk": "^0.2.138",
     "@omega.js/config": "*",
     "@omega.js/devkit": "*",

@@ -1,7 +1,7 @@
 # CLI Output Styling (`src/cli/utils/ui.js`)
 
 @omega.js/backend's CLI shares a single styling module so every command renders with the same
-look as the **OMEGA Manager** (`omega-manager`): `🚀` banner, 70-char `━`
+look as the **OMEGA Manager** (`@omega.js/manager`): `🚀` banner, 70-char `━`
 dividers, indented tree output, dimmed labels, timestamps, and a consistent set
 of status symbols. This is the **SSOT for console output** — commands should pull
 helpers from here instead of hand-rolling `chalk` + `console.log`.
@@ -118,7 +118,7 @@ lines) to surface a compact version in the summary block — see
 which lists the `config/omega.json5` schema errors.
 
 - `--continue` records a check whose `fix()` failed and keeps going instead of halting.
-- It never goes past a check that returns an `Error`: that one has no fix, so the run halts with or without the flag. A `database.rules.json` with no omega block is one.
+- It never goes past a check that returns an `Error`: that one has no fix, so the run halts with or without the flag. A `database.rules.json` with no omega block is one, and so is one that holds a name twice.
 
 > **No more `UnhandledPromiseRejection`.** Hard failures exit cleanly via
 > `haltSetup()` / `process.exit(1)`, and `bin/omega` wraps the run in a

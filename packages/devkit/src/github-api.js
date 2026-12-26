@@ -1,11 +1,12 @@
 /**
  * github-api: how devkit talks to GitHub's REST API over fetch. The base, the
- * headers, the text of a failure, the git data call shape and the short sha, in a
- * leaf file every deploy module can import. The repo settings go through the `gh`
- * CLI instead (`github-repo.js`).
+ * headers, the fetch a stop ends, the text of a failure, the git data call shape and
+ * the short sha, in a leaf file every deploy module can import. The repo settings go
+ * through the `gh` CLI instead (`github-repo.js`).
  */
 
 const { scrubToken } = require('./git-auth.js');
+const { stopError } = require('./stop-signals.js');
 
 const API_BASE = 'https://api.github.com';
 // The one line for a run that needs a GitHub token and has none.
@@ -18,6 +19,30 @@ function ghHeaders(token) {
     Authorization: `Bearer ${token}`,
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'omega-deploy',
+  };
+}
+
+/**
+ * The fetch of a run that can be asked to stop: an ask ends every call under way, answered or
+ * not, and no other starts.
+ * @param {object} [stop] - The run's hearStop; without one the fetch is answered as it is.
+ * @param {Function} [fetchFn] - Injectable fetch (tests).
+ * @returns {Function} A fetch that throws stopError's for a stop.
+ */
+function fetchUntilStop(stop, fetchFn = fetch) {
+  if (!stop) return fetchFn;
+
+  const end = new AbortController();
+  const stopped = stop.asked.then(({ signal }) => {
+    end.abort(stopError(signal));
+    throw end.signal.reason;
+  });
+  // A run may hold no call at the ask
+  stopped.catch(() => {});
+
+  return async (url, init) => {
+    await stop.throwIfAsked();
+    return Promise.race([fetchFn(url, { ...init, signal: end.signal }), stopped]);
   };
 }
 
@@ -77,4 +102,4 @@ function shortSha(sha) {
   return String(sha).slice(0, 7);
 }
 
-module.exports = { API_BASE, NO_TOKEN, ghHeaders, failureDetail, gitData, shortSha };
+module.exports = { API_BASE, NO_TOKEN, ghHeaders, fetchUntilStop, failureDetail, gitData, shortSha };

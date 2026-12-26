@@ -1,12 +1,32 @@
 /**
  * Test: POST /admin/firestore/query
- * Tests the admin Firestore query endpoint
+ * Tests the admin Firestore query endpoint, and what a query logs
  * Requires admin authentication
  */
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { ADMIN, ownBackend, assertNoneHolds, assertOneHolds } = require('../../lib/_request-lines.js');
 const TEST_COLLECTION = '_test_query';
+
+describe('An admin who looks a person up by name and address', () => {
+  test('a-line-holds-the-collection-and-the-fields-and-none-the-values-looked-for', async (t) => {
+    const person = { auth: { uid: 'user-1', email: 'quentin.featherstone@example.com' }, personal: { name: { first: 'Quentin', last: 'Featherstone' } } };
+    const { ask } = await ownBackend(t, { docs: { ...ADMIN.docs, 'users/user-1': person } });
+    const query = {
+      collection: 'users',
+      where: [{ field: 'personal.name.first', operator: '==', value: 'Quentin' }],
+      filter: [{ field: 'auth.email', matches: '/^quentin\\.featherstone@/i' }],
+    };
+
+    const { status, text, lines } = await ask({ path: '/omega/admin/firestore/query', method: 'POST', body: { queries: [query] }, key: ADMIN.key });
+
+    assert.strictEqual(status, 200, text);
+    assert.deepStrictEqual(JSON.parse(text), [{ path: 'users/user-1', data: person }], 'the person is found');
+    assertOneHolds(lines, ['users by personal.name.first, auth.email']);
+    assertNoneHolds(lines, ['quentin', 'featherstone', ...ADMIN.named]);
+  });
+});
 
 describe('Admin Firestore query operation', () => {
   const state = {};

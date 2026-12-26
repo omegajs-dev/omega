@@ -72,7 +72,7 @@ describe('Cross-platform CLI internals — the shell, the trigger script, the hi
     const java = MACHINE_TOOLS.backend.find((tool) => tool.name === 'java').install;
     assert.strictEqual(java.darwin, 'brew install openjdk');
     assert.strictEqual(java.win32.split('.')[0], 'winget install Microsoft', 'windows opens with winget');
-    assert.strictEqual(java.linux, 'sudo apt install default-jdk');
+    assert.strictEqual(java.linux, 'sudo apt install openjdk-25-jdk');
     assert.strictEqual(/choco install openjdk/.test(java.win32), true, 'chocolatey is still named');
 
     for (const tool of Object.values(MACHINE_TOOLS).flat()) {

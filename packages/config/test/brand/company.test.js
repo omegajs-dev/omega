@@ -6,16 +6,16 @@
  * inheritance rule is `file(relPath)`: a brand-level file the child lacks
  * resolves from the parent's `company/` at the same relative path.
  *
- * WHERE the parent is comes from the machine registry every loadConfig()
- * refreshes its own line in, so every fixture's own env names its own temp
- * home: a test must never read or write the developer's real registry.
+ * WHERE the parent is comes from the machine registry a loadConfig() keeps its
+ * own brand's line in, so every fixture's own env names its own temp home: a
+ * test must never read or write the developer's real registry.
  */
 const assert = require('node:assert/strict');
 const { describe, test, start, captureConsole, changedEnvNames, writeTree, describeRun } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { resolveCompany, recordBrand, readRegistry, registryFile, loadConfig, composeTargetConfig, validateConfig, levelFile, COMPANY_RESOLVED_FILE, COMPANY_RESOLVED_DIR } = require('../../src/index.js');
+const { resolveCompany, recordBrand, readRegistry, registryFile, loadConfig, loadEnv, composeTargetConfig, validateConfig, levelFile, COMPANY_RESOLVED_FILE, COMPANY_RESOLVED_DIR } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A fixture tree and the machine home inside it, the `where` ownHome takes.
@@ -64,6 +64,43 @@ function seedRegistry(lines, env) {
   fs.mkdirSync(env.OMEGA_HOME, { recursive: true });
   fs.writeFileSync(registryFile({ env }), `${JSON.stringify(lines, null, 2)}\n`);
 }
+
+/** The brand `acme` in the folder its own run recorded, and a copy of that folder no run has been in. */
+function copiedBrand(name) {
+  const { root, env } = ownHome(homeFixture(name, {
+    'listed/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' } }`,
+  }));
+  const [listed, copy] = ['listed', 'copy'].map((folder) => path.join(root, folder));
+  loadConfig(listed, undefined, { env });
+  fs.cpSync(listed, copy, { recursive: true });
+  return { root, env, listed, copy };
+}
+
+/** The brand list of <env> as its file holds it. */
+const listText = (env) => fs.readFileSync(registryFile({ env }), 'utf8');
+
+/** Fails unless <warnings> is the one line that names both folders of `acme`. */
+function assertToldOfBoth(warnings, { listed, copy }) {
+  assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+  assert.ok(warnings[0].endsWith(`Brand acme is in two folders on this machine. brands.json keeps ${listed}; this run is in ${copy}. To use this one, delete or rename the other, then run any omega verb here.`), warnings[0]);
+}
+
+/**
+ * A brand of the company <id>, whose line names a folder holding <files>, or one that is gone with none.
+ * Each case has an id of its own: a company is warned about once in a process.
+ */
+function departedCompany(id, files = {}) {
+  const { root, env } = ownHome(homeFixture('company-departed', {
+    'brand/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, company: { id: '${id}' } }`,
+    ...Object.fromEntries(Object.entries(files).map(([relPath, text]) => [`old-place/${relPath}`, text])),
+  }));
+  const companyRoot = path.join(root, 'old-place');
+  seedRegistry({ [id]: { root: companyRoot, name: 'Departed Co', url: 'https://departed.test' } }, env);
+  return { env, companyRoot, brandRoot: path.join(root, 'brand') };
+}
+
+/** What a run prints of a company that is not where its line says. */
+const noLongerAt = (id, root) => `Company ${id} is no longer at ${root}: its config and keys can be missing. Run any omega verb inside it once, where it is now.`;
 
 describe('company', () => {
   // ─── The resolver ───
@@ -147,8 +184,60 @@ describe('company', () => {
     assert.deepStrictEqual(warnings, ['Company ghost-co is not on this machine: inheritance off. Clone it and run any omega verb inside it once.']);
   });
 
+  // ─── A company that is not where its line says ───
+  test('a company whose folder is gone: one warning names both, and the line\'s name and url stand in', (t) => {
+    const { env, companyRoot, brandRoot } = departedCompany('gone-co');
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    const first = resolveCompany(brandRoot, undefined, { env });
+    resolveCompany(brandRoot, undefined, { env });
+
+    assert.deepStrictEqual(warnings, [noLongerAt('gone-co', companyRoot)]);
+    assert.deepStrictEqual({ name: first.name, url: first.url, root: first.root, dir: first.dir }, { name: 'Departed Co', url: 'https://departed.test', root: null, dir: null });
+  });
+
+  test('a company folder with no config left is told the same way, once, and never as one that does not load', (t) => {
+    const { env, companyRoot, brandRoot } = departedCompany('emptied-co', { 'README.md': 'The repo moved.\n' });
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    resolveCompany(brandRoot, undefined, { env });
+    resolveCompany(brandRoot, undefined, { env });
+
+    assert.deepStrictEqual(warnings, [noLongerAt('emptied-co', companyRoot)]);
+  });
+
+  test('a company folder with no config left still gives the files of its company/', (t) => {
+    const { env, companyRoot, brandRoot } = departedCompany('tree-only-co', { 'company/.env': 'SENDGRID_API_KEY=company\n' });
+    captureConsole(t, ['warn', 'error']);
+
+    assert.strictEqual(resolveCompany(brandRoot, undefined, { env }).file('.env'), path.join(companyRoot, 'company', '.env'));
+  });
+
+  test('a company config that is there and does not parse is one that does not load, never one that moved', (t) => {
+    const { env, companyRoot, brandRoot } = departedCompany('half-edited-co', { 'config/omega.json5': `{ brand: { id: 'half-edited-co', name: ` });
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    resolveCompany(brandRoot, undefined, { env });
+
+    assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+    assert.ok(warnings[0].includes(`Company half-edited-co at ${companyRoot} does not load`), warnings[0]);
+  });
+
+  test('a company whose folder is gone goes unsaid where the facts a deploy carries stand in', (t) => {
+    const { env, brandRoot } = departedCompany('carried-co');
+    fs.writeFileSync(path.join(brandRoot, COMPANY_RESOLVED_FILE), JSON.stringify({
+      config: {},
+      company: { id: 'carried-co', name: 'Carried Co', url: 'https://carried.test', images: {} },
+    }));
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    resolveCompany(brandRoot, undefined, { env });
+
+    assert.deepStrictEqual(warnings, []);
+  });
+
   // ─── The machine registry ───
-  test('recordBrand: writes a line, and writes nothing the second time', () => {
+  test('recordBrand: writes a line, and writes nothing the second time', (t) => {
     const { root, env } = ownHome(homeFixture('company-registry', {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
     }));
@@ -159,10 +248,119 @@ describe('company', () => {
     assert.deepStrictEqual(Object.keys(readRegistry({ env })), ['acme']);
     assert.strictEqual(readRegistry({ env }).acme.root, brandRoot);
 
-    // A moved brand refreshes its own line.
-    fs.mkdirSync(path.join(root, 'moved'), { recursive: true });
+    // A moved brand refreshes its own line, and is told nothing.
+    const warnings = captureConsole(t, ['warn', 'error']);
+    fs.renameSync(brandRoot, path.join(root, 'moved'));
     assert.strictEqual(recordBrand({ id: 'acme', root: path.join(root, 'moved'), name: 'Acme', url: 'https://acme.test' }, { env }), true);
     assert.strictEqual(readRegistry({ env }).acme.root, path.join(root, 'moved'));
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  // ─── A copied brand folder ───
+  test('a run in a copy leaves the brand list as it is, and says once which two folders hold the brand', (t) => {
+    const { env, listed, copy } = copiedBrand('company-copy');
+    const before = listText(env);
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    loadConfig(copy, undefined, { env });
+    assert.strictEqual(listText(env), before);
+    assertToldOfBoth(warnings, { listed, copy });
+
+    loadConfig(copy, undefined, { env });
+    assertToldOfBoth(warnings, { listed, copy });
+  });
+
+  test('a copy with another name and web address gives neither to the line', (t) => {
+    const { env, listed, copy } = copiedBrand('company-copy-facts');
+    captureConsole(t, ['warn', 'error']);
+    fs.writeFileSync(path.join(copy, 'config', 'omega.json5'), `{ brand: { id: 'acme', name: 'Acme Copy', url: 'https://copy.acme.test' } }`);
+
+    loadConfig(copy, undefined, { env });
+
+    const { root, name, url } = readRegistry({ env }).acme;
+    assert.deepStrictEqual({ root, name, url }, { root: listed, name: 'Acme', url: 'https://acme.test' });
+  });
+
+  test('a listed folder that no longer holds the brand gives its line up: its config is gone, or is another brand\'s', (t) => {
+    const configOf = (folder) => path.join(folder, 'config', 'omega.json5');
+    const gaveUp = {
+      'no config': (listed) => fs.rmSync(configOf(listed)),
+      'another brand': (listed) => fs.writeFileSync(configOf(listed), `{ brand: { id: 'other-brand', name: 'Other Brand' } }`),
+    };
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    for (const [state, leave] of Object.entries(gaveUp)) {
+      const { env, listed, copy } = copiedBrand('company-copy-gave-up');
+      leave(listed);
+
+      loadConfig(copy, undefined, { env });
+
+      assert.strictEqual(readRegistry({ env }).acme.root, copy, state);
+      assert.deepStrictEqual(warnings, [], state);
+    }
+  });
+
+  test('a listed folder whose config does not parse keeps its line, so a typing mistake never hands it to a copy', (t) => {
+    const { env, listed, copy } = copiedBrand('company-copy-torn');
+    fs.writeFileSync(path.join(listed, 'config', 'omega.json5'), `{ brand: { id: 'acme', name: `);
+    const before = listText(env);
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    loadConfig(copy, undefined, { env });
+
+    assert.strictEqual(listText(env), before);
+    assertToldOfBoth(warnings, { listed, copy });
+  });
+
+  test('a line that names a link to the folder of the run is that same folder: nothing is warned', (t) => {
+    const { root, env, listed } = copiedBrand('company-copy-link');
+    const link = path.join(root, 'link');
+    fs.symlinkSync(listed, link);
+    seedRegistry({ acme: { root: link, name: 'Acme', url: 'https://acme.test' } }, env);
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    loadConfig(listed, undefined, { env });
+
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  test('a copy of the company brand takes no brand of it along: each still reads the real company\'s folder and keys', (t) => {
+    const { root, parentRoot, childRoot, env } = ownHome(makeCompanyFixture('company-copy-parent'), { SENDGRID_API_KEY: undefined });
+    const copy = path.join(root, 'parent-copy');
+    fs.cpSync(parentRoot, copy, { recursive: true });
+    fs.rmSync(path.join(copy, 'company', '.env'));
+    captureConsole(t, ['warn', 'error']);
+
+    loadConfig(copy, undefined, { env });
+    loadEnv(childRoot, { env });
+
+    assert.strictEqual(resolveCompany(childRoot, undefined, { env }).dir, path.join(parentRoot, 'company'));
+    assert.strictEqual(env.SENDGRID_API_KEY, 'company');
+  });
+
+  test('a copy of a sub-brand reads its own config, over the company the list names', (t) => {
+    const { root, parentRoot, childRoot, env } = ownHome(makeCompanyFixture('company-copy-child'));
+    const copy = path.join(root, 'child-copy');
+    loadConfig(childRoot, undefined, { env });
+    fs.cpSync(childRoot, copy, { recursive: true });
+    fs.writeFileSync(path.join(copy, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground Copy' }, company: { id: 'itw-creative-works' } }`);
+    captureConsole(t, ['warn', 'error']);
+
+    const { config, files } = loadConfig(copy, undefined, { env });
+
+    assert.strictEqual(config.brand.name, 'Playground Copy');
+    assert.strictEqual(files.company, path.join(parentRoot, 'company', 'config', 'omega.json5'));
+  });
+
+  test('a copy of the company brand itself reads the company/ inside the copy', (t) => {
+    const { root, parentRoot, env } = ownHome(makeCompanyFixture('company-copy-self'));
+    const copy = path.join(root, 'parent-copy');
+    fs.cpSync(parentRoot, copy, { recursive: true });
+    captureConsole(t, ['warn', 'error']);
+
+    loadConfig(copy, undefined, { env });
+
+    assert.strictEqual(resolveCompany(copy, undefined, { env }).dir, path.join(copy, 'company'));
   });
 
   test('recordBrand: a line whose root is gone is pruned on the next write', () => {

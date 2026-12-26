@@ -83,7 +83,7 @@ function webhookDoc(eventId, eventType, overrides = {}) {
  * @param {object} options.seed - Extra documents the run starts from
  * @param {function} [options.shouldFail] - The write that fails, to fail a run AFTER it claimed
  * @returns {Promise<{ store: Map, logs: string[], run: function, own: object }>} `run` re-enters the
- *   trigger on this same project, which is how a retry is played
+ *   trigger on this same project, which is how a retry is played once the doc waits as pending again
  */
 async function runTriggers({ events, seed = {}, shouldFail = null }) {
   const webhooks = Object.fromEntries(events.map((event) => [`payments-webhooks/${event.id}`, event]));
@@ -281,6 +281,7 @@ describe('Payment transitions: one claim per order per transition name gates the
     // The sweep flips the failed doc back to pending, and the trigger sees the
     // same event id a second time, with the fault cleared.
     faulty.writes = false;
+    await own.admin.firestore().doc(`payments-webhooks/${CREATED_EVENT}`).update({ status: 'pending' });
     const mark = logs.length;
     await run(webhookDoc(CREATED_EVENT, 'customer.subscription.created'));
     const retryLogs = logs.slice(mark);

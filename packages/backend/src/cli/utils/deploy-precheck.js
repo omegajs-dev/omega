@@ -1,6 +1,6 @@
 /**
  * deploy-precheck: backend's STEPS for the network half of `omega deploy`; the
- * loop is `@omega.js/devkit/deploy-precheck`. `--no-secrets` skips both steps.
+ * loop is `@omega.js/devkit/deploy-precheck`. `--no-secrets` skips them all.
  *
  *   verify-deploy-roles  soft: predicts the runner's own IAM failure
  *   push-secrets         FATAL: the composed target env plus the service-account
@@ -40,7 +40,7 @@ const STEPS = [
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */
 function deployPrecheck({ projectDir, options, logger, dryRun, env = process.env }) {
-  return runDeployPrecheck({ projectDir, options, logger, steps: STEPS, dryRun, env });
+  return runDeployPrecheck({ projectDir, framework: '@omega.js/backend', options, logger, steps: STEPS, dryRun, env });
 }
 
 module.exports = { deployPrecheck };

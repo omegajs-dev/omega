@@ -6,7 +6,7 @@
  * Each is an ES module with one default export, a function (a class is one) or,
  * for a connection provider, an object. Node's require() loads one natively, and
  * devkit's one read of a default export answers it; a CommonJS file is refused
- * by name, never read a second way.
+ * by name, never read a second way. A route may also say one thing of itself.
  */
 const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 
@@ -24,4 +24,18 @@ function loadHandler(filePath, kind = 'function') {
   return defaultExport(filePath, require(filePath), kind);
 }
 
-module.exports = { loadHandler };
+/**
+ * Load a route file: its handler, and what it says of itself beside it.
+ *
+ * `export const privateBody = true` says that its body is somebody else's words about a
+ * person (a service's event, a mail), so the pipeline's lines print its field names alone.
+ *
+ * @param {string} filePath - Absolute path of the file
+ * @returns {{ handler: Function, privateBody: boolean }}
+ * @throws {Error} As loadHandler()
+ */
+function loadRoute(filePath) {
+  return { handler: loadHandler(filePath), privateBody: Boolean(require(filePath).privateBody) };
+}
+
+module.exports = { loadHandler, loadRoute };

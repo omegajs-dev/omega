@@ -8,6 +8,7 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { readCodes } = require('@omega.js/devkit/read-codes');
 
 const { TEMP_DIR_NAME } = require('./test-mode-file.js');
 
@@ -59,10 +60,9 @@ function resolveProjectDir(omega) {
 /**
  * Reduce rendered email HTML to the visible text a test asserts against.
  *
- * Drops <style>/<head> content, strips tags, decodes the entities the templates
- * emit (`&#128512;`, `&amp;`, `&ndash;`, …) and collapses whitespace — so the
- * product name a template printed as `<strong>Brand Premium</strong>` reads back as
- * `Brand Premium`.
+ * Drops <style>/<head> content, strips tags, reads the character codes (`&#128512;`,
+ * `&amp;`) and collapses whitespace, so the product name a template printed as
+ * `<strong>Brand Premium</strong>` reads back as `Brand Premium`.
  *
  * @param {string} html - The rendered email body
  * @returns {string} Collapsed visible text, capped at SUMMARY_LIMIT
@@ -72,25 +72,15 @@ function summarize(html) {
     return '';
   }
 
-  const text = html
+  const shown = html
     .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&#(\d+);/g, (match, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (match, code) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&ndash;/g, '–')
-    .replace(/&mdash;/g, '—')
-    .replace(/&minus;/g, '−')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&apos;/g, '\'')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/<[^>]+>/g, ' ');
 
-  return text.slice(0, SUMMARY_LIMIT);
+  return readCodes(shown)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, SUMMARY_LIMIT);
 }
 
 /**

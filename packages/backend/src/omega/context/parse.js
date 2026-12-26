@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pipeline } = require('stream/promises');
 const busboy = require('busboy');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
@@ -52,10 +53,31 @@ function tryUrl(self, req) {
   }
 }
 
+/**
+ * Save one uploaded file in the request's own folder.
+ * @param {string} folder - The request's folder. os.tmpdir() is an in-memory file system
+ *   on GCF, so what is in it must fit in the instance's memory.
+ * @param {Readable} file - The parser's stream of the file.
+ * @param {string} filename - Its name, as sent.
+ * @returns {Promise<string>} Its path, once it is written.
+ */
+async function saveUpload(folder, file, filename) {
+  // The parser ends the file of a broken body with its own error, which it reports itself.
+  // Unheard here, it would end the process when the lines below never reach pipeline()
+  file.on('error', () => {});
+
+  const filepath = path.join(folder, filename);
+  jetpack.dir(folder);
+  await pipeline(file, fs.createWriteStream(filepath));
+
+  return filepath;
+}
+
 const methods = {
   /**
    * Parses a 'multipart/form-data' upload request
    * https://cloud.google.com/functions/docs/writing/http#multipart_data
+   * Rejects on a body that is cut off or broken, and on a file that cannot be written.
    */
   parseMultipart(options) {
     const self = this;
@@ -87,61 +109,57 @@ const methods = {
       // This object will accumulate all the fields, keyed by their name
       const fields = {};
 
-      // This object will accumulate all the uploaded files, keyed by their name.
-      const uploads = {};
+      // Each uploaded file as its write ends: [the field's name, the file's path]
+      const fileWrites = [];
 
       // This code will process each non-file field in the form.
       bb.on('field', (fieldname, val) => {
         fields[fieldname] = val;
       });
 
-      const fileWrites = [];
-
       // This code will process each file uploaded.
+      // Note: GCF may not persist saved files across invocations.
+      // Persistent files must be kept in other locations
+      // (such as Cloud Storage buckets).
       bb.on('file', (fieldname, file, info) => {
-        // Note: os.tmpdir() points to an in-memory file system on GCF
-        // Thus, any files in it must fit in the instance's memory.
-        jetpack.dir(self.tmpdir);
+        const write = saveUpload(self.tmpdir, file, info.filename).then((filepath) => [fieldname, filepath]);
 
-        const filename = info.filename;
-        const filepath = path.join(self.tmpdir, filename);
-        uploads[fieldname] = filepath;
-        const writeStream = fs.createWriteStream(filepath);
-        file.pipe(writeStream);
-
-        // File was processed by Busboy; wait for it to be written.
-        // Note: GCF may not persist saved files across invocations.
-        // Persistent files must be kept in other locations
-        // (such as Cloud Storage buckets).
-        const promise = new Promise((resolve, reject) => {
-          file.on('end', () => {
-            writeStream.end();
-          });
-          writeStream.on('finish', resolve);
-          writeStream.on('error', reject);
-        });
-        fileWrites.push(promise);
+        // The parser waits until each file is read, so one that cannot be written has to stop it
+        write.catch((error) => bb.destroy(error));
+        fileWrites.push(write);
       });
+
+      // Every failure ends here, once each file's write has ended: their folder goes
+      // with the answer. One that nobody hears ends the process.
+      bb.on('error', (error) => Promise.allSettled(fileWrites).then(() => reject(error)));
 
       // Triggered once all uploaded files are processed by Busboy.
       // We still need to wait for the disk writes (saves) to complete.
-      bb.on('finish', async () => {
-        await Promise.all(fileWrites);
-
+      bb.on('finish', () => Promise.all(fileWrites).then((files) => {
         self.request.multipart = {
           fields: fields,
-          files: uploads,
+          files: Object.fromEntries(files),
         };
 
-        return resolve(self.request.multipart);
-      });
+        resolve(self.request.multipart);
+      }, reject));
 
       // rawBody is present on GCF/Firebase requests; piping covers custom servers
       if (req.rawBody) {
         return bb.end(req.rawBody);
-      } else {
-        return req.pipe(bb);
       }
+
+      // The parser stops reading at its error, and a caller still sending would never get the answer
+      bb.on('error', () => req.resume());
+
+      // A caller who hangs up mid-way never ends the body, so the parser is told
+      req.once('close', () => {
+        if (!req.complete) {
+          bb.destroy();
+        }
+      });
+
+      return req.pipe(bb);
     });
   },
 };

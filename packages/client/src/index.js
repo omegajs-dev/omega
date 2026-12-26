@@ -25,6 +25,7 @@ import { getEnvironment, isDevelopment, isProduction, isTesting } from '@omega.j
 import { devFactMissing } from '@omega.js/config/dev-facts';
 import { mergeValue } from '@omega.js/config/merge';
 import { requiredPort, localApiUrl, localFunctionsUrl, localAuthEmulatorUrl } from './modules/dev-ports.js';
+import { isLoopback } from './modules/loopback.js';
 
 const firebaseLogger = createLogger('firebase');
 const analyticsLogger = createLogger('analytics');
@@ -110,9 +111,8 @@ class Omega {
     // omega-properties processed on every response (server usage → bindings)
     this._request = createRequest({
       getApiUrl: () => this.getApiUrl(),
-      getIdToken: (force) => this._firebaseAuth?.currentUser
-        ? this.auth.getIdToken(force)
-        : null,
+      getIdToken: (force) => this.auth.getIdToken(force),
+      hasBackend: () => this.config.backend,
       onProperties: (properties) => mergeUsageIntoBindings(this.bindings, properties),
       // A 401 is the third moment of doubt: the backend refused this
       // token, so the client asks the Auth server whether the session is still
@@ -121,10 +121,10 @@ class Omega {
     });
   }
 
-  // Make an API request: `omega.request('/omega/user/token', { method: 'POST', body: {} })`.
-  // Route-relative paths resolve through getApiUrl(); pass `auth: false` for public routes,
-  // `output: 'complete'` for { status, ok, headers, data, properties }, and
-  // `wakeup: true` for a fire-and-forget ping that warms a cold backend.
+  // Make an API request: a route-relative path resolves through getApiUrl(). `auth: false` is
+  // for a public route, `freshToken: false` sends the token at hand, `output: 'complete'` answers
+  // { status, ok, headers, data, properties }, and `wakeup: true` only warms a cold backend, so a
+  // brand that has none sends no such ping.
   request(url, options) {
     return this._request(url, options);
   }
@@ -201,7 +201,7 @@ class Omega {
       this.auth.setupEventListeners();
 
       // Set up push notifications
-      if (this.config.pushNotifications?.enabled) {
+      if (this.notifications.isOn()) {
         this.notifications.initialize(this.config.pushNotifications.config);
       }
 
@@ -487,6 +487,10 @@ class Omega {
   async _initializeFirebase() {
     const firebaseConfig = this._resolveFirebaseConfig();
 
+    // Asked before Firebase makes anything: with a port missing this throws, and no saved
+    // session is restored against the live project
+    const authEmulatorUrl = this._localStack() ? this._authEmulatorUrl() : null;
+
     // Dynamically import Firebase v12
     const { initializeApp } = await import('firebase/app');
     const { getAuth, onAuthStateChanged } = await import('firebase/auth');
@@ -510,8 +514,7 @@ class Omega {
     // port map) talks to the emulators, never live Firebase; production never
     // connects. Auth connects here, at creation; Firestore connects inside its
     // loader, before any read. Ports come from the resolved dev map only.
-    if (this._localStack()) {
-      const authEmulatorUrl = this._authEmulatorUrl();
+    if (authEmulatorUrl) {
       firebaseLogger.log(`Connecting the auth emulator (${authEmulatorUrl})`);
       const { connectAuthEmulator } = await import('firebase/auth');
       // No warnings banner: its DOM overlay gets in the way of automated flows
@@ -552,10 +555,10 @@ class Omega {
       }
     });
 
-    // Firebase checks the saved session only at page load and the hourly refresh,
-    // so a revoked account would keep this tab signed in until a reload. Re-ask
-    // when the tab or the network comes back; a 401 is the third moment
-    // (onUnauthorized). No timer: it would cost a request per open tab.
+    // Firebase checks the saved session only at page load and the hourly refresh, and an
+    // error ends the listener on the account for good, so both are looked at when the tab or
+    // the network comes back. A 401 is the session's third moment (onUnauthorized). No timer:
+    // it would cost a request per open tab.
     if (!this._sessionProbeMomentsWired) {
       this._sessionProbeMomentsWired = true;
 
@@ -564,13 +567,13 @@ class Omega {
       // null), and a headless host may have no window either.
       this.doc?.addEventListener('visibilitychange', () => {
         if (this.doc.visibilityState === 'visible') {
-          this.auth.probeSession().catch(() => {});
+          this.auth.resume().catch(() => {});
         }
       });
 
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('online', () => {
-          this.auth.probeSession().catch(() => {});
+          this.auth.resume().catch(() => {});
         });
       }
     }
@@ -722,30 +725,37 @@ class Omega {
     return address;
   }
 
+  /**
+   * Whether a page may send a visitor to this address: a web address on this
+   * host or on one in `validRedirectHosts`, the brand's own app (`<brand.id>:`),
+   * or a loopback one in development. Judged as the browser opens it, with no
+   * decoding: decoded text can name another host than the one it goes to.
+   * @param {string} url - a path on this site, or a whole address
+   * @returns {boolean}
+   */
   isValidRedirectUrl(url) {
     try {
-      const currentUrlObject = new URL(window.location.href);
-      const decoded = decodeURIComponent(url);
-
       // A path ('/pricing') resolves against the page origin. Anything without a
       // leading '/' must parse as an absolute URL on its own, so garbage still
       // fails. A protocol-relative '//evil.com' resolves to its own host, which
       // the same-host check below rejects.
-      const returnUrlObject = decoded.startsWith('/')
-        ? new URL(decoded, currentUrlObject.origin)
-        : new URL(decoded);
+      const target = url.startsWith('/') ? new URL(url, window.location.origin) : new URL(url);
 
-      // Loopback returns (RFC 8252 §7.3) are valid while the SITE runs in development:
-      // native apps (Electron desktop) can't OS-register their custom scheme in dev, so
-      // their sign-in flow returns to an ephemeral 127.0.0.1 listener instead. Any port —
-      // the app binds it at flow start. Production sites never match this branch.
-      if (this.isDevelopment() && ['127.0.0.1', '[::1]', 'localhost'].includes(returnUrlObject.hostname)) {
+      if (this.config.brand?.id && target.protocol === `${this.config.brand.id}:`) {
         return true;
       }
 
-      return returnUrlObject.host === currentUrlObject.host
-        || returnUrlObject.protocol === `${this.config.brand?.id}:`
-        || (this.config.validRedirectHosts || []).includes(returnUrlObject.host);
+      // Every other scheme carries a host of its own: `javascript://<this host>/`
+      // would pass a check of the host alone.
+      if (!['http:', 'https:'].includes(target.protocol)) {
+        return false;
+      }
+
+      // Loopback counts while the SITE runs in development: a desktop app cannot
+      // OS-register its scheme there, so its sign-in returns to a listener of its own.
+      return target.host === window.location.host
+        || (this.config.validRedirectHosts || []).includes(target.host)
+        || (isLoopback(target) && this.isDevelopment());
     } catch (e) {
       return false;
     }

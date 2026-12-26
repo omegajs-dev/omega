@@ -227,18 +227,21 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     });
   }));
 
-  test('pipeline failures re-throw instead of finishing green (malformed locale)', step(async () => {
-    // compileLocales: a locale that is not JSON5 makes the parse throw, and
-    // the task fails rather than logging and returning green.
-    const localeTmp = stageProject({
-      files: { 'dist/_locales/en/messages.json': '{ not: valid json5 ][' },
-    });
-    await inProject(localeTmp, async (task) => {
-      let thrown = null;
-      await task.compileLocales(path.join(localeTmp, 'out')).catch((e) => { thrown = e; });
-      assert.ok(thrown instanceof Error);
-    });
-  }));
+  // A typo makes the parse throw: the task fails naming the file, rather than logging and returning green
+  const COMPILES = {
+    'the manifest': { file: 'dist/manifest.json', compile: (task, outputDir) => task.compileManifest(outputDir, 'chrome') },
+    'a locale': { file: 'dist/_locales/en/messages.json', compile: (task, outputDir) => task.compileLocales(outputDir) },
+  };
+  for (const [what, { file, compile }] of Object.entries(COMPILES)) {
+    test(`pipeline failures re-throw instead of finishing green (malformed: ${what}), naming the file and the reason`, step(async () => {
+      const tmp = stageProject({ files: { [file]: '{ "name": Test }' } });
+      await inProject(tmp, async (task) => {
+        await assert.rejects(compile(task, path.join(tmp, 'out')), {
+          message: `Failed to parse ${path.join(process.cwd(), file)}: JSON5: invalid character 'T' at 1:11`,
+        });
+      });
+    }));
+  }
 
   test('externally_connectable: an explicitly EMPTY consumer array ships NO origins', step(async () => {
     const tmp = stageProject({

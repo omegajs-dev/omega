@@ -110,13 +110,15 @@ async function handleEvent({ omega, ctx, parsed }) {
   const startTime = ctx.meta.startTime;
   const eventUNIX = typeof timestamp === 'number' ? timestamp : startTime.timestampUNIX;
 
+  ctx.debug(`beehiiv webhook: The address of event ${eventId}:`, email);
+
   // Look up the user by email
   const snapshot = await admin.firestore().collection('users')
     .where('auth.email', '==', email)
     .limit(1)
     .get()
     .catch((e) => {
-      ctx.error(`beehiiv webhook: user lookup failed for ${email}:`, e);
+      ctx.error(`beehiiv webhook: user lookup failed for event ${eventId}:`, e);
       return null;
     });
 
@@ -124,7 +126,7 @@ async function handleEvent({ omega, ctx, parsed }) {
     // Silent skip — this email may not map to a customer of THIS brand even if
     // the publication matched (legitimate for shared-devbeans where 6 brands
     // process every event but only one has the user).
-    ctx.log(`beehiiv webhook: no user found for ${email}, skipping doc update`);
+    ctx.log(`beehiiv webhook: no user found for event ${eventId}, skipping doc update`);
     return { handled: false, reason: 'user-not-found', email };
   }
 
@@ -147,7 +149,7 @@ async function handleEvent({ omega, ctx, parsed }) {
     metadata: ctx.metadata({ tag: 'marketing/webhook:beehiiv' }),
   }, { merge: true });
 
-  ctx.log(`beehiiv webhook: revoked consent.marketing for ${uid} (${email}) — eventType=${eventType}`);
+  ctx.log(`beehiiv webhook: revoked consent.marketing for ${uid}: event=${eventId}, eventType=${eventType}`);
 
   // Cross-provider sync: also remove from SendGrid (best-effort, idempotent on 404)
   const shouldCallExternalAPIs = !isCapturing(ctx);
@@ -156,10 +158,10 @@ async function handleEvent({ omega, ctx, parsed }) {
     try {
       const mailer = ctx.email;
       await mailer.remove(email);
-      ctx.log(`beehiiv webhook: cross-provider sync complete for ${email}`);
+      ctx.log(`beehiiv webhook: cross-provider sync complete for ${uid}: event=${eventId}`);
     } catch (e) {
       // Best-effort — user doc is already updated. Log + continue.
-      ctx.error(`beehiiv webhook: cross-provider sync failed for ${email}:`, e);
+      ctx.error(`beehiiv webhook: cross-provider sync failed for ${uid}, event=${eventId}:`, e);
     }
   } else {
     ctx.log('beehiiv webhook: skipping cross-provider sync (OMEGA_ENVIRONMENT=testing)');

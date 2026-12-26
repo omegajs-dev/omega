@@ -12,13 +12,13 @@
 </p>
 
 ## Table of Contents
-- [Installation](#-installation)
-- [Requirements](#-requirements)
-- [Quick Start](#-quick-start)
-- [Supported Environments](#-supported-environments)
-- [Features](#-features)
-- [Configuration](#-configuration)
-- [API Reference](#-api-reference)
+- [Installation](#installation)
+- [Requirements](#requirements)
+- [Quick Start](#quick-start)
+- [Supported Environments](#supported-environments)
+- [Features](#features)
+- [Configuration](#configuration)
+- [API Reference](#api-reference)
   - [The omega Instance](#the-omega-instance)
   - [Storage API](#storage-api)
   - [Authentication](#authentication)
@@ -29,11 +29,11 @@
   - [Sentry Error Tracking](#sentry-error-tracking)
   - [DOM Utilities](#dom-utilities)
   - [Utility Functions](#utility-functions)
-- [HTML Data Attributes](#-html-data-attributes)
-- [Direct Module Imports](#-direct-module-imports)
-- [Browser Support](#-browser-support)
-- [Projects Using This Library](#-projects-using-this-library)
-- [Support](#-support)
+- [HTML Data Attributes](#html-data-attributes)
+- [Direct Module Imports](#direct-module-imports)
+- [Browser Support](#browser-support)
+- [Projects Using This Library](#projects-using-this-library)
+- [Support](#support)
 
 ## Installation
 ```shell
@@ -114,7 +114,7 @@ OMEGA Client is designed to work in multiple environments:
 
 > **Local stack = local Firebase, zero flags.** When `environment` is `'development'`, or `'testing'` with a resolved `dev.ports` map (the desktop boot lane and the extension's emulator run bake one), the client auto-connects the REAL Auth + Firestore SDKs to the local emulator suite and routes the API to the local ports, never live Firebase. `omega dev` injects development automatically; a testing page with no map stays live; production builds never connect. There is deliberately no live-Firebase opt-out for dev: build production locally if you truly need live.
 >
-> **Dev ports (N7):** the client resolves the port map with precedence `window.__OMEGA_DEV_PORTS__` (runtime channel — set by drivers like the devkit e2e harness after the page was built) → `config.dev.ports` (baked into the chrome by `omega dev`) → classic defaults (auth `:9099`, firestore `:8080`, functions `:5001`, hosting `:5002`). The emulator connects, `getFunctionsUrl()`, and `getApiUrl()` all read it, so bumped ports (a second brand's concurrent stack) reach the browser. Dev `getApiUrl()`: mapped `hosting` → plain `http://127.0.0.1:<port>` (the hosting emulator speaks http), mapped `https` → `mgr serve`'s mkcert proxy, no map → the classic `https://localhost:5002` serve assumption.
+> **Dev ports (N7):** the client reads the port map from `config.dev.ports`, which `omega dev` bakes into the page, with `window.__OMEGA_DEV_PORTS__` under it (a test driver's, for a page that carries none). A port neither names throws, naming the build step that writes the map, before Firebase makes anything: no classic number is assumed. The emulator connects, `getFunctionsUrl()`, and `getApiUrl()` all read it, so bumped ports (a second brand's concurrent stack) reach the browser. Dev `getApiUrl()`: mapped `https` → `omega serve`'s mkcert proxy, `https://localhost:<port>`; else mapped `hosting` → plain `http://127.0.0.1:<port>` (the hosting emulator speaks http).
 
 ### Full Configuration Reference
 
@@ -309,13 +309,13 @@ storage.session.clear();
 
 ### Authentication
 
-Firebase Authentication with one `User` per auth state change:
+Firebase Authentication, and the signed-in account as one `User` that follows the person's record by itself:
 
 ```javascript
 const auth = omega.auth;
 
 // Listen once: waits for auth to settle, fires exactly once
-auth.listen({ once: true }, ({ user, denied }) => {
+auth.listen({ once: true }, ({ user, denied, stale }) => {
   if (user.authenticated) {
     console.log('Logged in:', user.email, 'on plan', user.plan);
   } else {
@@ -323,9 +323,10 @@ auth.listen({ once: true }, ({ user, denied }) => {
   }
 });
 
-// Persistent listener: fires on every auth state change
+// Persistent listener: fires at a sign-in, a sign-out and each change of the account,
+// such as a plan that was just bought in another tab
 const unsubscribe = auth.listen(({ user }) => {
-  console.log('Auth changed:', user.email || 'signed out');
+  console.log('Auth changed:', user.email || 'signed out', user.plan);
 });
 
 // The current user, any time (a signed-out User until auth settles)
@@ -333,7 +334,7 @@ if (auth.user.authenticated) {
   console.log('Logged in as:', auth.user.profile.displayName);
 }
 
-// Re-read the account (after a purchase, say) and land a new state
+// Read the account anew, for a "Try again" button. A purchase or a save needs no call of it
 const { user } = await auth.reload();
 
 // Sign in
@@ -355,11 +356,13 @@ unsubscribe();
 
 **Auth State Design**:
 
-On page load, Firebase Auth takes time to restore the user session. Each auth state change builds ONE state (`{ user, denied }`, one account fetch, one `User`) before anything reads it, and every listener, `auth.user` and the bindings hold that same `User`. `auth.settled` resolves the first time a state lands, so consumers never see an intermediate/unknown state.
+On page load, Firebase Auth takes time to restore the user session. Then the page follows the person's record, and each change of it builds ONE state (`{ user, denied, stale, termsRequired }`) before anything reads it. Every listener, `auth.user` and the bindings hold that same `User`. `auth.settled` resolves the first time a state lands, so consumers never see an intermediate/unknown state.
 
 - `{ once: true }`: Waits for `auth.settled`, calls the callback once with the newest landed state, done. No cleanup needed.
-- `{}` (persistent): Fires on every landed state; registered after a state already landed, it catches up with that state once, asynchronously.
+- `{}` (persistent): Fires at each change of the account, a change of the usage counters alone left out; registered after a state already landed, it catches up with that state once, asynchronously.
+- `stale` is true when the account could not be read, on a lost connection say: `user` is the last one known, and a paid plan in it counts until its renewal date ([docs/client/modules.md](../../docs/client/modules.md#an-account-that-cannot-be-read)).
 - `denied` is true only when Firestore rules refused the account read. An account document not written yet (right after signup) is a normal, empty account.
+- `termsRequired` is true once the backend has said that this person has not agreed to the terms. A website leads them to `/agree`.
 
 **`auth.user` is a `User`** (from `@omega.js/account`, the same class the backend builds as `ctx.user`), never null:
 
@@ -380,11 +383,12 @@ On page load, Firebase Auth takes time to restore the user session. Each auth st
   trialing: false,       // an unexpired trial on an active paid plan
   cancelling: false,     // a cancellation pending on an active paid plan
   everPaid: true,        // a payment start date exists
+  agreed: true,          // agreed to the terms
 
   // From the sign-in, not the stored document
   profile: {
-    displayName: 'John Doe',   // Falls back to the email prefix or 'User'
-    photoURL: 'https://...',   // Falls back to ui-avatars.com
+    displayName: 'John Doe',   // Else a linked provider's, the email prefix, or 'User'
+    photoURL: 'https://...',   // Else a linked provider's, or the initials on one color per person
     emailVerified: true,
   },
 }
@@ -392,8 +396,13 @@ On page load, Firebase Auth takes time to restore the user session. Each auth st
 
 `user.toJSON()` returns the stored document alone, so storing or sending a `User` carries one shape.
 
+- The browser keeps a small copy of the person: uid, email, name, picture, plan, roles and usage, with no token and no key. The next page of a website shows them from its first frame, and a page with no connection still has their plan.
+- After a sign-in and a sign-up the client tells the backend about the person by itself, in one request (`POST /omega/user/activity`). Nothing on the page waits for it. A brand with no backend sends none.
+- An app signs in through the brand's website, a desktop app and an extension alike: `omega.signIn()` opens it. The module behind it, `createSignIn()`, is in [docs/client/modules.md](../../docs/client/modules.md#sign-in-of-an-app-sign-injs).
+
 **HTML Auth Classes**:
-- `.omega-signout` - Sign out button (shows confirmation dialog)
+- `.omega-signout` - Sign out button (shows confirmation dialog). In a desktop window and on an extension page it signs the whole app out
+- `.omega-signin` - Sign in button of a desktop window and an extension page
 
 Usage:
 ```javascript
@@ -417,18 +426,19 @@ auth.listen({ once: true }, ({ user }) => {
 
 **⚠️ Auth State Timing**:
 
-`auth.user` and `auth.getIdToken()` read the current state directly: before auth settles, `auth.user` is the signed-out `User` and `getIdToken()` throws, since there is no Firebase user yet.
+`auth.user` reads the current state directly: before auth settles it is the signed-out `User`. `auth.getIdToken()` and `omega.request()` wait until Firebase has restored the saved session, so both work right after a page load.
 
 ```javascript
-// ❌ May fail on page load - auth state not yet determined
-const token = await auth.getIdToken();
+// ❌ Reads signed out on page load: the account has not landed yet
+if (auth.user.active) { showProTools(); }
 
 // ✅ Wait for auth to settle first
-auth.listen({ once: true }, async ({ user }) => {
-  if (user.authenticated) {
-    const token = await auth.getIdToken(); // Safe
-  }
+auth.listen({ once: true }, ({ user }) => {
+  if (user.active) { showProTools(); }
 });
+
+// ✅ Waits by itself. null with nobody signed in
+const token = await auth.getIdToken();
 ```
 
 ### Data Binding System
@@ -520,7 +530,7 @@ The skeleton automatically:
 | Action | Syntax | Description |
 |--------|--------|-------------|
 | `@text` | `@text path` | Set text content (default) |
-| `@value` | `@value path` | Set input/textarea value |
+| `@value` | `@value path` | Set input/textarea value, and its default, so a form's reset goes back to the bound value. What a person typed stays for that person, typed before the script ran or before they signed in too: another person who signs in never gets it, and a field the browser filled in again after Back or a reload takes the bound value |
 | `@show` | `@show condition` | Show element if truthy |
 | `@hide` | `@hide condition` | Hide element if truthy |
 | `@attr` | `@attr name path` | Set attribute value |
@@ -616,6 +626,7 @@ await notifications.syncSubscription();
 - Tracks device context (platform, runtime, device)
 - Auto-requests after configurable delay post-click
 - Syncs with user authentication state
+- Asks nobody where the brand has them off (`client.pushNotifications.enabled: false`): `subscribe()` answers `{ subscribed: false, token: null }`. `notifications.isOn()` says which it is
 
 ### Service Worker
 
@@ -794,6 +805,8 @@ getContext();
 |--------|------|---------|-------------|
 | `type` | string | `'info'` | `'info'`, `'success'`, `'warning'`, `'danger'` |
 | `timeout` | number | `5000` | Auto-dismiss after ms (0 = never) |
+
+- It returns the element it put on the page, so code can remove one that never goes by itself.
 
 ## HTML Data Attributes
 

@@ -1,5 +1,6 @@
 const fetch = require('wonderful-fetch');
 const { envReader } = require('../env.js');
+const { redactTextForLog, keyNames } = require('../../helpers/log-redaction.js');
 
 // NeverBounce numeric → textcode map. The v4 single/check API returns `result` as a
 // textcode STRING ('valid', 'invalid', ...); numeric codes only appear in other
@@ -50,7 +51,8 @@ async function verify(email, { env } = {}) {
     }
 
     if (data.result == null) {
-      console.error('NeverBounce unexpected response:', data);
+      // By its fields alone: the answer holds the address
+      console.error('NeverBounce unexpected response, its fields:', keyNames(data));
       return { valid: true, error: 'Unexpected response format', provider: 'neverbounce' };
     }
 
@@ -63,7 +65,7 @@ async function verify(email, { env } = {}) {
       provider: 'neverbounce',
     };
   } catch (e) {
-    console.error('NeverBounce validation error:', e);
+    console.error('NeverBounce validation error:', redactTextForLog(e));
     return { valid: true, error: e.message, provider: 'neverbounce' };
   }
 }

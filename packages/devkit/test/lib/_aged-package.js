@@ -1,11 +1,11 @@
 /**
  * What a suite that runs real npm hands the loopback registry: a package whose
- * versions carry publish days counted back from now, with a tarball behind them,
- * and the env of an npm that reads that registry and that user file alone.
+ * versions carry publish days counted back from now, with a tarball behind them.
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { mkTmp, runOk, writeTree } = require('@omega.js/devkit/test');
+const { runOk, writeTree } = require('@omega.js/devkit/test');
+const { npmEnv } = require('@omega.js/devkit/test/loopback-registry');
 
 /**
  * A publish time <daysAgo> whole days before this run.
@@ -14,22 +14,8 @@ const { mkTmp, runOk, writeTree } = require('@omega.js/devkit/test');
  */
 const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
 
-/**
- * The env of an npm that reads <registry>, on a cache and a user file of its own, so
- * no setting of the machine's `~/.npmrc` reaches it.
- * @param {{env: object}} registry - What `startRegistry` answered
- * @param {string} [npmrc] - What the user file holds
- * @returns {object}
- */
-const npmEnv = (registry, npmrc = '') => ({
-  ...registry.env,
-  npm_config_userconfig: path.join(writeTree({ '.npmrc': npmrc }, 'npm-user-'), '.npmrc'),
-  npm_config_cache: mkTmp('npm-cache-'),
-  npm_config_update_notifier: 'false',
-});
-
 /** An npm command that reads no registry, run on a user file of its own; answers its last line. */
-const askNpm = (args, options) => runOk('npm', args, { ...options, env: npmEnv(process) }).trim().split('\n').pop();
+const askNpm = (args, options) => runOk('npm', args, { ...options, env: npmEnv() }).trim().split('\n').pop();
 
 /**
  * A package as `startRegistry` takes one, its last version tagged `latest`. Every version
@@ -67,4 +53,4 @@ function noExcludeList() {
   return (major < 11 || (major === 11 && minor < 17)) && `npm ${version} reads no min-release-age-exclude list`;
 }
 
-module.exports = { day, agedPackage, npmEnv, youngReleases, WAITS_BUT_OWN, noExcludeList };
+module.exports = { day, agedPackage, youngReleases, WAITS_BUT_OWN, noExcludeList };

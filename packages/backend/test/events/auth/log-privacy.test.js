@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { assertNoneHolds } = require('../../lib/_request-lines.js');
 
 const UID = '_test-657-uid';
 const EMAIL = 'leaky.person@omegajs-test.dev';
@@ -44,7 +45,7 @@ const AUTH_CONTEXT = {
   additionalUserInfo: { providerId: 'password', email: EMAIL, isNewUser: true },
 };
 
-// EventContext (1st-gen triggers): no IP, no user agent.
+// EventContext (the two account events): no IP, no user agent.
 const EVENT_CONTEXT = {
   eventId: 'event-657',
   eventType: 'providers/firebase.auth/eventTypes/user.delete',
@@ -81,11 +82,9 @@ async function runBeforeCreate() {
 }
 
 async function runBeforeSignIn() {
-  const { own, omega, ctx, written } = await invocation();
+  const { omega, ctx, written } = await invocation();
 
   await beforeSignIn({ ctx, omega, user: USER, context: AUTH_CONTEXT });
-
-  assert.strictEqual((await own.read(`users/${UID}`)).activity.geolocation.ip, IP, 'the handler ran past its headline: the sign-in is stored');
 
   return written();
 }
@@ -108,8 +107,7 @@ const MARKETING_RESULT = {
 };
 
 // The full run: an existing doc, so the handler goes past its headline into the
-// delete, the marketing removal and the conversion. The marketing removal is
-// fire-and-forget, so the caller drains the microtask queue before reading.
+// delete, the marketing removal and the conversion, and ends after them.
 async function runOnDeleteWithDoc() {
   const { own, omega, ctx, written } = await invocation({ [`users/${UID}`]: { auth: { uid: UID, email: EMAIL } } });
 
@@ -117,7 +115,6 @@ async function runOnDeleteWithDoc() {
   ctx.email.remove = async () => MARKETING_RESULT;
 
   await onDelete({ ctx, omega, user: USER, context: EVENT_CONTEXT });
-  await new Promise((resolve) => setImmediate(resolve));
 
   assert.strictEqual((await own.all()).size, 0, 'the handler ran past its headline: the document is deleted');
 
@@ -159,6 +156,18 @@ describe('auth triggers log the uid only', () => {
 
   test('before-create-never-logs-the-record-or-the-context', async () => {
     assertNothingPrivateRidesTheLog({ calls: await runBeforeCreate(), tag: 'beforeCreate', context: AUTH_CONTEXT });
+  });
+
+  test('before-create-refuses-a-throwaway-address-by-the-uid', async () => {
+    const { omega, ctx, written } = await invocation();
+    const user = { uid: UID, email: 'leaky.person@mailinator.com', displayName: DISPLAY_NAME };
+
+    await assert.rejects(beforeCreate({ ctx, omega, user, context: AUTH_CONTEXT }), { code: 'invalid-argument' });
+
+    const { log, error, debug } = written();
+    assert.ok(error.map(render).some((line) => line.includes(UID)), `the refusal names the uid: ${error.map(render).join(' | ')}`);
+    assertNoneHolds([...log, ...error].map(render), [user.email, DISPLAY_NAME]);
+    assert.ok(debug.map(render).some((line) => line.includes(user.email)), 'a debug line holds the address');
   });
 
   test('before-signin-headline-is-the-uid-alone', async () => {

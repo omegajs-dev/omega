@@ -528,14 +528,14 @@ function spawnDev(brandRoot, { env } = {}) {
  *
  * @param {string} brandRoot - The brand root
  * @param {object} options - `env`, the environment npm runs in and is found on
- * @returns {Promise<boolean>} Whether `npm install` succeeded
+ * @returns {Promise<boolean>} Whether the install succeeded
  */
 async function installDeps(brandRoot, { env }) {
   console.log('');
-  console.log(`${chalk.dim('→')} Installing dependencies ${chalk.dim('(npm install)')}`);
+  console.log(`${chalk.dim('→')} Installing dependencies`);
   const result = await npmInstall(brandRoot, undefined, { env });
   if (!result.success) {
-    console.log(`${chalk.red('✗')} npm install failed ${chalk.dim(`(${result.error}); fix it, then run npm install and npm start`)}`);
+    console.log(`${chalk.red('✗')} The install failed ${chalk.dim(`(${result.error}); fix it, then run npm install and npm start`)}`);
   }
   return result.success;
 }
@@ -569,7 +569,7 @@ async function addTargets(brandRoot, answers, options, interactive) {
   if (added.length > 0) {
     // Each new target also gets the keys a fresh brand would get for it,
     // where the brand (company layer included) has none yet
-    const { config } = loadBrand(brandRoot, { env: options.env });
+    const { config } = loadBrand(brandRoot, { env: options.env, record: !options.dryRun });
     const company = resolveCompany(brandRoot, undefined, { env: options.env });
     writeBrandConfig({ brandRoot, companyRoot: company.dir, options }, {
       ...Object.fromEntries(added.map((entry) => [`targets.${entry.name}`, { type: entry.type }])),
@@ -651,7 +651,7 @@ async function runOnboard(cwd, options = {}) {
   if (existing) {
     brandRoot = existing;
     console.log(`${chalk.dim('→')} Existing brand: ${chalk.cyan(brandRoot)}, filling missing files only`);
-    answers = answersFromBrand(loadBrand(brandRoot, { env }));
+    answers = answersFromBrand(loadBrand(brandRoot, { env, record: !options.dryRun }));
     added = await addTargets(brandRoot, answers, options, interactive);
     answers.targets.push(...added);
     mode = 'resume';
@@ -673,8 +673,6 @@ async function runOnboard(cwd, options = {}) {
   if (mode === 'fresh') saveBundleIdPrefix(brandRoot, answers, options);
 
   if (options.dryRun) {
-    console.log('');
-    console.log(chalk.dim('⊘ Dry run: nothing written'));
     return { brandRoot, mode, firstRun, ...results, valid: true, added, devExitCode: null };
   }
 

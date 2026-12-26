@@ -493,6 +493,17 @@ describe('catalog', () => {
     }
   });
 
+  test('what a person does on the terms page is one custom GA4 event with its action, and no ad platform hears it', () => {
+    const params = { action: 'agree' };
+    const ga = google.resolve('user_terms_action', params);
+
+    assert.strictEqual(ga.name, 'user_terms_action');
+    assert.strictEqual(ga.kind, 'custom', 'GA4 recommends no event for it');
+    assert.deepStrictEqual(ga.payload, params);
+    assert.strictEqual(meta.resolve('user_terms_action', params), null);
+    assert.strictEqual(tiktok.resolve('user_terms_action', params), null);
+  });
+
   test('a plan change carries the plan it came from', () => {
     const entry = entryFor('subscription_plan_change');
 

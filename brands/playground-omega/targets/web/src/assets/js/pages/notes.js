@@ -4,10 +4,10 @@
  *
  * What it consumes, one of each: FormManager for the composer, omega.request()
  * against the backend's /notes routes (GET, POST, DELETE, its own function),
- * omega.auth.listen() to load the list once a user lands, omega.firestore for a
- * live read of the counter the backend's notes/on-create event keeps on the
- * user document (users/{uid}.notes.created), and omega.bindings to publish
- * that counter into the section's data-omega-bind.
+ * omega.auth.listen() to load the list once a user lands and to follow the counter
+ * the backend's notes/on-create event keeps on the user document
+ * (users/{uid}.notes.created), and omega.bindings to publish that counter into
+ * the section's data-omega-bind.
  */
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 
@@ -19,7 +19,8 @@ export default async ({ omega }) => {
     $list: document.getElementById('notes-list'),
     $empty: document.getElementById('notes-empty'),
   };
-  let stopCounter = null;
+  // Whose notes are on the page: null for nobody, undefined before the first state
+  let shownFor;
 
   // One delegated listener serves every delete button the list ever renders
   elements.$list.addEventListener('click', async (event) => {
@@ -49,15 +50,21 @@ export default async ({ omega }) => {
     await loadNotes({ omega, ...elements });
   });
 
-  // Every landed auth state: load this user's notes and follow their counter.
-  // The auth policy already keeps a signed-out visitor off this page, so the
-  // signed-out branch only clears what a sign-out mid-session leaves behind.
+  // Every sign-in, sign-out and change of the account. The counter is a brand key on
+  // the user document, bumped by the on-create trigger a moment after each POST, and
+  // the account is followed live, so it arrives here by itself.
   omega.auth.listen(({ user }) => {
-    if (stopCounter) {
-      stopCounter();
-      stopCounter = null;
+    omega.bindings.update({ notes: { created: user.notes?.created || 0 } });
+
+    // The list is loaded once for each person, not at each change of their account
+    if (user.uid === shownFor) {
+      return;
     }
 
+    shownFor = user.uid;
+
+    // The auth policy already keeps a signed-out visitor off this page, so this
+    // only clears what a sign-out mid-session leaves behind
     if (!user.authenticated) {
       renderNotes({ omega, ...elements, notes: [] });
       return;
@@ -65,12 +72,6 @@ export default async ({ omega }) => {
 
     loadNotes({ omega, ...elements })
       .catch((error) => omega.utilities.showNotification(error.message, { type: 'danger' }));
-
-    // The counter is a brand key on the user document, bumped by the on-create
-    // trigger a moment after each POST, so it is followed live, not read once
-    stopCounter = omega.firestore.doc(`users/${user.uid}`).onSnapshot((snapshot) => {
-      omega.bindings.update({ notes: { created: snapshot.data()?.notes?.created || 0 } });
-    });
   });
 };
 

@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { describe, inApp, fixtureOnly } = require('@omega.js/desktop/test');
 
-const METHODS = ['signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getAuthUrl', 'getVersion'];
+const METHODS = ['signIn', 'signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getVersion'];
 
 describe('the renderer instance in its built view', { skip: fixtureOnly() }, () => {
   inApp('boot', { view: 'main' }, ({ test, waitFor }) => {
@@ -18,7 +18,7 @@ describe('the renderer instance in its built view', { skip: fixtureOnly() }, () 
         ownPageStore: omega.storage !== window.desktop.storage,
         authenticated: omega.auth.user.authenticated,
         document: typeof omega.auth.user.toJSON(),
-        methods: ['signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getAuthUrl', 'getVersion']
+        methods: ['signIn', 'signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getVersion']
           .filter((name) => typeof omega[name] === 'function'),
       };
     }, (value) => assert.deepStrictEqual(value, {

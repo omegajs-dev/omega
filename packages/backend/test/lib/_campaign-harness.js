@@ -17,6 +17,7 @@ const { SENDERS, senderFrom } = require('../../dist/omega/libraries/email/consta
 const { PROVIDER_MODULES } = require('../../dist/omega/libraries/email/providers/index.js');
 const { recurringCampaigns } = require('../../dist/omega/libraries/email/recurring-campaigns.js');
 const newsletterGenerator = require('../../dist/omega/libraries/email/generators/newsletter.js');
+const { readCodes } = require('../../dist/vendor/devkit/read-codes.js');
 const { ownOmega, ownContext } = require('./_own-omega.js');
 const { ownFirestore } = require('./_own-firestore.js');
 const { githubDouble } = require('./_cms-target-harness.js');
@@ -400,14 +401,11 @@ async function onPruneDay(run) {
 
 /** A send's visible text: tags dropped, entities decoded, whitespace collapsed. */
 function visibleText(html) {
-  return String(html)
+  const shown = String(html)
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&#39;|&#x27;|&apos;/g, '\'')
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ');
+    .replace(/<[^>]+>/g, ' ');
+
+  return readCodes(shown).replace(/\s+/g, ' ');
 }
 
 module.exports = {

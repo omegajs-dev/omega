@@ -5,6 +5,7 @@
 const { v5: uuidv5 } = require('uuid');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
+const { stagedSession } = require('../../../dist/vendor/devkit/test/staged-session.js');
 const { ownEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 // The config a fully configured analytics boots on, a fresh copy per case.
@@ -49,15 +50,17 @@ describe('analytics (main)', () => {
       assert.strictEqual(clientId, null);
     });
 
-    test('no measurement ID: disabled with warning, no clientId', step(() => {
+    test('no measurement ID: disabled with warning, and a page that asks is told so', step(async () => {
+      omega.ipc.unhandle('desktop:analytics:status');
       const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, {
         enabled: true,
         providers: { google: { id: '' } },
       });
       try {
-        return omega.analytics._enabled;
+        const { enabled, clientId } = await omega.ipc.invoke('desktop:analytics:status');
+        return { enabled, clientId };
       } finally { restore(); }
-    }), (enabled) => assert.strictEqual(enabled, false));
+    }), (status) => assert.deepStrictEqual(status, { enabled: false, clientId: null }));
 
     test('no API secret: disabled (matches @omega.js/backend env-var convention)', step(() => {
       const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: undefined }, configured());
@@ -291,6 +294,35 @@ describe('analytics (main)', () => {
       assert.strictEqual(signedOut, null);
     });
 
+    // Main signs in with a token whatever button was pressed, so the account itself says how, in the website's words.
+    for (const { how, providerData, sent } of [
+      { how: 'with Google is counted as a Google one', providerData: [{ providerId: 'google.com' }], sent: { method: 'google.com' } },
+      { how: 'with a password is counted as an email one', providerData: [{ providerId: 'password' }], sent: { method: 'email' } },
+      { how: 'of an account that names no way names none', providerData: [], sent: {} },
+    ]) {
+      test(`a sign-in ${how}`, step(() => {
+        const { analytics, auth } = omega;
+        const { _firebaseAuth } = auth;
+        const { _send } = analytics;
+        const person = { uid: 'u-method', email: 'method@brand.test', providerData };
+        const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, configured());
+        const logins = [];
+        analytics._send = ({ provider, name, payload }) => {
+          if (provider === 'google' && name === 'login') logins.push('method' in payload ? { method: payload.method } : {});
+        };
+        auth._firebaseAuth = stagedSession(person);
+        try {
+          auth.begin(person)({ document: {} });
+          return logins;
+        } finally {
+          auth._firebaseAuth = _firebaseAuth;
+          auth.begin(null)({ document: {} });
+          analytics._send = _send;
+          restore();
+        }
+      }), (logins) => assert.deepStrictEqual(logins, [sent]));
+    }
+
     test('setUserProperties merges into _userProperties as { value: ... }', step(() => {
       const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, configured());
       try {
@@ -303,15 +335,17 @@ describe('analytics (main)', () => {
       assert.deepStrictEqual(customFlag, { value: true });
     });
 
-    test('IPC handler desktop:analytics:status returns the JSON snapshot', step(async () => {
+    test('IPC handler desktop:analytics:status returns the JSON snapshot, and refuses a page of another site: it names this install', step(async () => {
       const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, configured());
       try {
         const snap = await omega.ipc.invoke('desktop:analytics:status');
-        return { enabled: snap.enabled, measurementId: snap.measurementId };
+        const byAnother = await thrownBy(async () => omega.ipc._handlers['desktop:analytics:status'](undefined, { senderFrame: { url: 'https://other.test/' } }));
+        return { enabled: snap.enabled, measurementId: snap.measurementId, byAnother };
       } finally { restore(); }
-    }), ({ enabled, measurementId }) => {
+    }), ({ enabled, measurementId, byAnother }) => {
       assert.strictEqual(enabled, true);
       assert.strictEqual(measurementId, 'G-TESTID12');
+      assert.match(byAnother ?? 'answered', /^refused: /);
     });
 
     test('IPC listener desktop:analytics:event routes to analytics.event', step(() => {

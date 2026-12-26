@@ -6,14 +6,14 @@ user-invocable: true
 
 # OMEGA Manager (@omega.js/manager)
 
-`@omega.js/manager` is the orchestration engine for a brand monorepo. `npx omega` at a brand root walks every service in dependency order — workspace, github, cloud, cloudflare, domain, payment, analytics, seo, certificates, disperse, update, and the rest — and reconciles each one to `config/omega.json5`, idempotently: run it twice, get the same result. From a company workspace the same command fans out across every managed brand. It also owns `omega onboard` (create or converge a brand) and the deliberate `omega deploy` / `omega update` fan-outs across a brand's apps.
+`@omega.js/manager` is the orchestration engine for a brand monorepo. `npx omega manage` at a brand root walks every service in dependency order (workspace, repo, edge, domain, cloud, analytics, payment, certificates, update, and the rest) and reconciles each one to `config/omega.json5`, idempotently: run it twice, get the same result. One walk is one brand; a company is a layer a brand inherits from. It also owns `omega onboard` (create or converge a brand) and the deliberate `omega deploy` / `omega update` fan-outs across a brand's apps.
 
 ## Where the knowledge lives
 
 This skill routes; the docs are the source of truth. Read the guide BEFORE touching files.
 
-- **Working in this monorepo** — `packages/manager/README.md` is the package's long-form reference (the wizard, the manage cycle, the three data buckets, every service, company mode, the CLI surface); `docs/manager/index.md` is the short map pointing at it. The brand-monorepo shape and the agent-docs chain are in `docs/shared/agent-docs.md`; cross-framework contracts are in `docs/shared/` (config, deploys, updates, brands, local-dev).
-- **Working in a consumer brand** — the brand root's `AGENTS.md` imports `node_modules/@omega.js/manager/AGENTS.md`, which imports the map (`docs/omega.md`) from the whole `docs/` tree the manager ships. The brand-root guide itself is `node_modules/@omega.js/manager/docs/manager/brand.md`: the app-to-target map, the verbs, and the brand hard rules. Read it first, then the framework guide for whichever app the work is in.
+- **Working in this monorepo**: `packages/manager/README.md` is the long-form reference (the wizard, the manage cycle, where each fact is kept, every service, the company layer, the CLI surface); `docs/manager/index.md` is the short map pointing at it. The brand-monorepo shape and the agent-docs chain are in `docs/shared/agent-docs.md`; cross-framework contracts are in `docs/shared/` (config, deploys, updates, brands, local-dev).
+- **Working in a consumer brand**: the brand root's `AGENTS.md` imports `node_modules/@omega.js/manager/AGENTS.md`, which imports the map (`docs/omega.md`) from the whole `docs/` tree the manager ships. The brand-root guide itself is `node_modules/@omega.js/manager/docs/manager/brand.md`: the app-to-target map, the verbs, and the brand hard rules. Read it first, then the framework guide for whichever app the work is in.
 
 ## Non-negotiables
 

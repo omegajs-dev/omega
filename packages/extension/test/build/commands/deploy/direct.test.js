@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, stubModule } = require('@omega.js/extension/test');
+const { describe, test, steps, mkTmp, stubModule, captureConsole } = require('@omega.js/extension/test');
 const attachLogFile = require('../../../../dist/vendor/devkit/attach-log-file.js');
 const { projectScripts } = require('../../../../dist/vendor/devkit/verb-scripts.js');
 
@@ -115,11 +115,13 @@ describe('deploy --direct: the local build + store publish, on request', () => {
     assert.strictEqual(ran[0].env.OMEGA_IS_PUBLISH, 'true');
   }));
 
-  test('a dry run prints the plan and runs nothing', step(() => {
+  test('a dry run prints the plan and runs nothing', step((t) => {
     const ran = [];
+    const lines = captureConsole(t, ['log', 'info', 'warn']);
     inTempDir(() => deployDirect({ dryRun: true, exec: (command) => ran.push(command) }));
 
     assert.deepStrictEqual(ran, []);
+    assert.strictEqual(lines.filter((line) => /⊘ Dry run: would run .*npm run build.* on this computer/.test(line)).length, 1, lines.join('\n'));
   }));
 
   test('--direct never runs the NETWORK precheck: a local deploy publishes no secrets', step(async () => {

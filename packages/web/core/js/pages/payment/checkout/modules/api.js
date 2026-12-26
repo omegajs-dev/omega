@@ -1,7 +1,8 @@
 // API calls for checkout
 import fetch from 'wonderful-fetch';
 import { getRecaptchaToken } from '../../../../libs/recaptcha.js';
-import { readPlatformCookies } from '__main_assets__/js/libs/analytics.js';
+import { currentAttribution } from '@omega.js/client/modules/attribution.js';
+import { getTrackingConsent } from '__main_assets__/js/libs/tracking-consent.js';
 import omega from '@omega.js/web/runtime';
 import { TRIAL_ELIGIBILITY_UNKNOWN } from './state.js';
 
@@ -60,26 +61,18 @@ export async function createPaymentIntent({ state, provider, formData }) {
   delete supplemental.frequency;
   delete supplemental.discount;
 
-  // The stored attribution plus the platform cookies as they stand right now.
-  // Spread, never mutated: the stored object is the client storage module's own.
-  const storedAttribution = omega.storage.get('attribution', {});
-  const cookies = readPlatformCookies();
-  const attribution = Object.keys(cookies).length
-    ? { ...storedAttribution, cookies }
-    : storedAttribution;
-
   // Build payload
   const payload = {
     provider,
     productId: state.product.id,
     frequency: state.frequency,
     trial: trialForPayload(state),
-    attribution: attribution,
-    // The tracking-consent snapshot rides along verbatim — the intent doc stores it
-    // beside attribution and the order fold copies it, so a conversion knows what
-    // the user agreed to. Its own key, distinct from the legal/marketing consent
-    // the signup form captures; read as a key, never interpreted here.
-    trackingConsent: omega.storage.get('trackingConsent', null),
+    // What the visits stored, plus the platform cookies as they stand right now
+    attribution: currentAttribution(omega.storage),
+    // The tracking consent in effect: the intent doc stores it beside attribution and the
+    // order fold copies it, so a conversion knows what the user agreed to. Never the stored
+    // answer alone: a visitor who gave none has their region's default, which can be a no.
+    trackingConsent: getTrackingConsent(),
     verification: {
       'g-recaptcha-response': recaptchaToken || '',
     },

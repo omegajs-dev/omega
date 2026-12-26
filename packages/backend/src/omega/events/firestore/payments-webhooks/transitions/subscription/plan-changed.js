@@ -16,7 +16,7 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
 
   ctx.log(`Transition [subscription/plan-changed]: uid=${uid}, ${before.product?.id} → ${after.product?.id} (${direction})`);
 
-  sendOrderEmail({
+  return sendOrderEmail({
     template: 'order',
     subject: `Your plan has been updated #${order?.id || ''}`,
     categories: ['order/plan-changed'],

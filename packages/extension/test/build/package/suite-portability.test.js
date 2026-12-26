@@ -7,8 +7,9 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/extension/test');
 const { portabilityBreaks } = require('../../../dist/vendor/devkit/test/suite-portability.js');
 
-// It runs the package's own verb on the monorepo's root node_modules by design, and skips where that is absent.
-const MONOREPO_ONLY = ['build/commands/test/own-home.test.js'];
+// By design one runs the package's own verb on the monorepo's root node_modules, and the other loads
+// sharp for the suites that read a picture: each skips where what it needs is absent.
+const MONOREPO_ONLY = ['build/commands/test/own-home.test.js', 'lib/_sharp.js'];
 
 describe('the shipped test suite resolves inside the published package', () => {
   test('every require and path the shipped suite reaches ships with the package', () => {

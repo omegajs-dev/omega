@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 const JSON5 = require('json5');
 
-const { resolveConfigPath, FILE_NAME } = require('./load.js');
+const { resolveConfigPath, readConfigFile, FILE_NAME } = require('./load.js');
 const { keyPath, itemPath, parsePath, getAtPath } = require('./paths.js');
 
 const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -495,8 +495,8 @@ function writeConfigValues(projectDir, edits, options) {
  * @returns {{ path: string, changed: boolean, applied: string[] }}
  */
 function writeConfigFileValues(configPath, edits, { dryRun = false } = {}) {
+  const applied = pendingEdits(readConfigFile(configPath), edits).map(([path]) => path);
   const source = fs.readFileSync(configPath, 'utf8');
-  const applied = pendingEdits(JSON5.parse(source), edits).map(([path]) => path);
   // Every writeback also normalizes top-level key order (comments travel
   // with their keys) — lazy require: order.js depends on this module
   const { applyCanonicalOrder } = require('./order.js');
@@ -670,8 +670,8 @@ function removeConfigValues(projectDir, paths, options) {
  * @returns {{ path: string, changed: boolean, removed: string[] }}
  */
 function removeConfigFileValues(configPath, paths, { dryRun = false } = {}) {
+  const parsed = readConfigFile(configPath);
   const source = fs.readFileSync(configPath, 'utf8');
-  const parsed = JSON5.parse(source);
   const removed = paths.filter((path) => getAtPath(parsed, path) !== undefined);
   const next = applyConfigRemovals(source, paths);
 

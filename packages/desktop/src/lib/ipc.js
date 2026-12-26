@@ -13,6 +13,7 @@ const ipc = {
   _omega:       null,
   _handlers:    {}, // channel -> handler fn
   _listeners:   {}, // channel -> Set<fn>
+  _pages:       new Set(), // the webContents of each page in a view that joined
   _ipcMain:     null,
   _electron:    null,
 
@@ -120,18 +121,28 @@ const ipc = {
     }
   },
 
-  // Broadcast to every BrowserWindow's webContents.
-  broadcast(channel, payload) {
+  // A page in a view hears what every window hears from here on, until it is closed.
+  // Electron's list of windows never names one.
+  addPage(webContents) {
+    ipc._pages.add(webContents);
+    webContents.once('destroyed', () => ipc._pages.delete(webContents));
+  },
+
+  // Broadcast to every BrowserWindow's webContents and every page added, or to those
+  // `isFor({ webContents })` answers true for.
+  broadcast(channel, payload, isFor = () => true) {
     if (!ipc._electron) return;
     const { BrowserWindow } = ipc._electron;
     if (!BrowserWindow) return;
 
-    BrowserWindow.getAllWindows().forEach((win) => {
-      if (win.isDestroyed()) return;
+    const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
+    const pages = Array.from(ipc._pages, (webContents) => ({ webContents }));
+
+    [...windows, ...pages].forEach((listener) => {
       try {
-        win.webContents.send(channel, payload);
+        if (isFor(listener)) listener.webContents.send(channel, payload);
       } catch (e) {
-        // window closing — ignore
+        // closing: ignore
       }
     });
   },

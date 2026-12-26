@@ -9,7 +9,6 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, SPAWN_TIMEOUT } = require('@omega.js/web/test');
-const fs = require('node:fs');
 const path = require('node:path');
 const { resolvedBrandHost } = require('../../dist/vendor/config/index.js');
 const { CORE_DIR } = require('../lib/web-target.js');
@@ -35,6 +34,8 @@ const PERSONAS = [
 ];
 const SEEDED = { json: { personas: PERSONAS } };
 const UNREACHABLE = { abort: true };
+// What the who line says beside the identity then: omega's own words, then the palette's.
+const UNREACHED = '✕ We could not reach the server. Check your connection and try again. Is the backend emulator running? (npm start at the brand root)';
 
 // The playground's, so every case that does not care about the brand host reads
 // the same addresses.
@@ -108,17 +109,20 @@ describe('dev-palette', () => {
     assert.throws(() => registerDevSection('fixture', {}), { message: /dev-sections/ }, 'so is a buildNode');
   });
 
-  test('the persona dropdown draws its own chevron, clear of the right edge', () => {
+  test('the persona dropdown draws its own chevron, clear of the right edge', async () => {
     // The native select arrow hugs the control's edge; every other dropdown on
     // the page draws its own. appearance: none suppresses the OS arrow; the
     // inline chevron sits in from the edge, and the right padding clears it.
-    const source = fs.readFileSync(path.join(PALETTE_DIR, 'dev-palette.js'), 'utf8');
-    const rule = source.match(/\.omega-devbar__select \{[^}]*\}/)[0];
+    const { call } = await boot();
 
-    assert.match(rule, /appearance: none;/, 'the OS arrow is suppressed');
-    assert.match(rule, /background-image: url\("data:image\/svg\+xml/, 'a drawn chevron replaces it');
-    assert.match(rule, /background-position: right 0\.5rem center;/, 'sitting in from the edge');
-    assert.match(rule, /padding: 0\.3125rem 1\.75rem 0\.3125rem 0\.5rem;/, 'with right padding clearing it');
+    const drawn = await call((modules, selector) => {
+      const { appearance, backgroundImage, paddingLeft, paddingRight } = getComputedStyle(document.querySelector(selector));
+      return { appearance, backgroundImage, left: parseFloat(paddingLeft), right: parseFloat(paddingRight) };
+    }, SWITCHER);
+
+    assert.strictEqual(drawn.appearance, 'none', 'the OS arrow is suppressed');
+    assert.match(drawn.backgroundImage, /^url\("data:image\/svg\+xml/, 'a drawn chevron replaces it');
+    assert.ok(drawn.right > drawn.left, `with right padding clearing it: ${drawn.right}px beside ${drawn.left}px`);
   });
 
   test('dev palette: the four billing-journey personas are offered beside the lifecycle ones', async () => {
@@ -193,7 +197,7 @@ describe('dev-palette', () => {
 
     const waiting = await look();
     assert.deepStrictEqual(values(waiting.personas), [''], 'no fallback list: the placeholder stands on its own');
-    assert.strictEqual(waiting.who, 'Checking auth…\n✕ Failed to fetch. Is the backend emulator running? (npm start at the brand root)', 'and the who line carries the same failure every other control reports');
+    assert.strictEqual(waiting.who, `Checking auth…\n${UNREACHED}`, 'and the who line carries the same failure every other control reports');
 
     // Auth settles on its own schedule, and with no emulator up the fetch
     // rejects long before it does. The explanation has to SURVIVE that delivery:
@@ -201,7 +205,7 @@ describe('dev-palette', () => {
     // beside an empty dropdown and no reason.
     await call(({ visit }) => visit.signOut());
 
-    assert.strictEqual((await look()).who, 'Signed out\n✕ Failed to fetch. Is the backend emulator running? (npm start at the brand root)', 'the auth readout lands beside the failure, never on top of it');
+    assert.strictEqual((await look()).who, `Signed out\n${UNREACHED}`, 'the auth readout lands beside the failure, never on top of it');
   });
 
   test('signing in before the roster lands still preselects the persona', async () => {
@@ -225,7 +229,7 @@ describe('dev-palette', () => {
 
     assert.deepStrictEqual(values(before.personas), [''], 'precondition: auth settled with no option to match');
     assert.strictEqual(after.persona, '_test.referrer', 'the roster landing preselects the persona already signed in');
-    assert.strictEqual(after.who, '_test.referrer@playground.omegajs.dev', 'and the readout is just the identity');
+    assert.strictEqual(after.who, '_test.referrer@playground.omegajs.dev · basic', 'and the readout is just the identity, with its plan');
   });
 
   test('an unreachable backend shows a starting indicator and schedules another attempt', async () => {
@@ -239,7 +243,7 @@ describe('dev-palette', () => {
 
     // The explanation stays where every other failure reports itself: the loop
     // says the backend is starting, the who line says how to start it.
-    assert.match(first.who, /\n✕ Failed to fetch\. Is the backend emulator running\? \(npm start at the brand root\)$/, 'the who line keeps carrying the reason during the retry loop');
+    assert.ok(first.who.endsWith(`\n${UNREACHED}`), `the who line keeps carrying the reason during the retry loop: ${first.who}`);
 
     await later(1000);
     assert.strictEqual(requests(ROSTER).length, 1, 'the interval is gentle, not a busy loop');
@@ -268,7 +272,7 @@ describe('dev-palette', () => {
     assert.deepStrictEqual(values(landed.personas).slice(1), PERSONAS.map(({ localpart }) => localpart), 'the retry fills the dropdown exactly as a first attempt that landed would');
     assert.strictEqual(landed.persona, '_test.referrer', 'including the select-sync with whoever is signed in');
     assert.strictEqual(landed.starting, false, 'the indicator is gone');
-    assert.strictEqual(landed.who, '_test.referrer@playground.omegajs.dev', 'and so is the explanation for a failure that is over');
+    assert.strictEqual(landed.who, '_test.referrer@playground.omegajs.dev · basic', 'and so is the explanation for a failure that is over');
 
     await later(10000);
     assert.strictEqual(requests(ROSTER).length, 2, 'nothing is scheduled once the backend answers');

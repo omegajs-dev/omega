@@ -10,7 +10,8 @@
  * `new User()` is the signed-out user: `authenticated` false, `plan` basic.
  */
 const resolveAccount = require('./resolve-account.js');
-const resolveSubscription = require('./subscription.js');
+const { resolveSubscription } = require('./subscription.js');
+const { resolveProfile } = require('./profile.js');
 
 /**
  * An account: the stored document as own fields, identity-derived and
@@ -27,11 +28,20 @@ class User {
   // is cleared too.
   static EMPTY_DISCOUNT = resolveAccount({}).subscription.discount;
 
+  // Private rather than a field: a brand's own key can have any name, and this one never
+  // reaches the stored shape
+  #stale;
+
   /**
    * @param {object} [document] - the stored account document (any partial object)
-   * @param {object|null} [identity] - { uid, email, displayName, photoURL, emailVerified }; a Firebase user satisfies it as-is
+   * @param {object|null} [identity] - { uid, email, displayName, photoURL, emailVerified, providerData }; a Firebase user satisfies it as-is
+   * @param {object} [options]
+   * @param {boolean} [options.stale] - whether this is a kept account, which could not be read:
+   *   a paid plan in it counts until its renewal date
    */
-  constructor(document = {}, identity = null) {
+  constructor(document = {}, identity = null, { stale = false } = {}) {
+    this.#stale = stale;
+
     const account = resolveAccount(document, { generators: User.generators, user: identity });
 
     const shadowed = Object.keys(account).find((key) => USER_PROPERTIES.includes(key));
@@ -44,13 +54,8 @@ class User {
 
     // Non-enumerable so it never reaches toJSON() or Object.keys(): the profile
     // comes from the sign-in, never from the stored document
-    const source = identity || {};
     Object.defineProperty(this, 'profile', {
-      value: {
-        displayName: source.displayName || null,
-        photoURL: source.photoURL || null,
-        emailVerified: source.emailVerified === true,
-      },
+      value: resolveProfile(identity),
       writable: true,
     });
   }
@@ -70,29 +75,39 @@ class User {
     return this.auth.email;
   }
 
+  /** What the subscription comes to at this moment: every getter below reads one part. */
+  get #resolved() {
+    return resolveSubscription(this, { stale: this.#stale });
+  }
+
   /** The plan the user has access to right now ('basic' when cancelled or suspended). */
   get plan() {
-    return resolveSubscription(this).plan;
+    return this.#resolved.plan;
   }
 
   /** True when a paid plan is active (including trialing and cancelling). */
   get active() {
-    return resolveSubscription(this).active;
+    return this.#resolved.active;
   }
 
   /** True while a claimed trial on an active paid plan has not yet expired. */
   get trialing() {
-    return resolveSubscription(this).trialing;
+    return this.#resolved.trialing;
   }
 
   /** True when an active paid plan (not trialing) has a cancellation pending. */
   get cancelling() {
-    return resolveSubscription(this).cancelling;
+    return this.#resolved.cancelling;
   }
 
   /** True when the user has ever paid (a payment start date exists). */
   get everPaid() {
-    return resolveSubscription(this).everPaid;
+    return this.#resolved.everPaid;
+  }
+
+  /** True once the person agreed to the terms, and for a service's account. */
+  get agreed() {
+    return this.consent.legal.status === 'granted';
   }
 
   /** The stored document alone: own enumerable fields, never getters or profile. */

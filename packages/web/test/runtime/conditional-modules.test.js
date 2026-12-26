@@ -26,8 +26,8 @@ const STUBS = { '__theme__/_theme.js': "export { default } from '__main_assets__
 // A development page talks to the local stack it was told of, here the case's routes.
 const DEVELOPMENT = { environment: 'development', dev: { ports: { hosting: 5002 } } };
 
-// What the auth module, the picture loader, the social buttons and the icon audit act on.
-const BODY = '<a href="/signin">Sign in</a><p data-lazy="@class arrived">Lazy</p><div data-social-share></div><i data-omega-icon-missing="solid/no-such-icon"></i>';
+// What the picture loader, the social buttons and the icon audit act on.
+const BODY = '<p data-lazy="@class arrived">Lazy</p><div data-social-share></div><i data-omega-icon-missing="solid/no-such-icon"></i>';
 
 // The modules a config that mentions none of these sections loads.
 const DEFAULT_ON = ['auth.js', 'lazy-loading.js', 'consent.js'];
@@ -79,21 +79,26 @@ async function visit(switches, { development = false, iframed = false, client = 
     window.addEventListener('unhandledrejection', ({ reason }) => errors.push(String(reason)));
     navigation.addEventListener('navigate', ({ destination }) => { if (!destination.sameDocument) sentTo.push(destination.url); });
 
+    // The auth module listens for the account. The dev palette is the one other module here that
+    // does, and only once its tab is on the page.
+    let guarded = false;
+    const { listen } = omega.auth;
+    omega.auth.listen = (...args) => {
+      if (!document.querySelector('.omega-devbar-tab')) guarded = true;
+      return listen.apply(omega.auth, args);
+    };
+
     const $lazy = document.querySelector('[data-lazy]');
-    const $signin = document.querySelector('a[href="/signin"]');
 
     await main.default({ omega, options: { paths: { pagePath: '/' } } });
     // A module waits on the DOM before it draws, which a parsed page settles at once.
     await new Promise((resolve) => { setTimeout(resolve, 0); });
     // Chrome tells a frame's observers in one task, in no set order: by the next task the loader's has heard too.
     await new Promise((resolve) => { new IntersectionObserver(() => setTimeout(resolve, 0)).observe($lazy); });
-    // The auth module makes a sign-in link bring a signed-out visitor back.
-    $signin.addEventListener('click', (event) => event.preventDefault());
-    $signin.click();
 
     return {
       onPage: {
-        'auth.js': new URL($signin.href).searchParams.has('returnUrl'),
+        'auth.js': guarded,
         'lazy-loading.js': $lazy.classList.contains('arrived'),
         'consent.js': document.querySelector('.omega-consent') !== null,
         'exit-popup.js': omega.exitPopup !== null,

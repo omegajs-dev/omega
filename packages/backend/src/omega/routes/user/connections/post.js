@@ -1,5 +1,5 @@
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
-import { buildContext, connectionRecords, resolveConnection, droppedUidError } from './_context.js';
+import { buildContext, connectionRecords, resolveConnection, droppedUidError, missingClientId } from './_context.js';
 import { loadProvider, disabledProviderError, connectionLimitError } from './_providers.js';
 import { decryptState, pkceChallenge, STATE_TTL_MINUTES } from './_state.js';
 import { buildGrantContext, runStep } from './_grant.js';
@@ -102,6 +102,12 @@ async function processTokenize({ ctx, data }) {
 
   if (disabled) {
     return ctx.respond(disabled.message, { code: disabled.code });
+  }
+
+  const noClientId = missingClientId(clientId, stateData.provider);
+
+  if (noClientId) {
+    return ctx.respond(noClientId.message, { code: noClientId.code });
   }
 
   // Retrieve stored CSRF token from user's usage document
@@ -295,6 +301,12 @@ async function processRefresh({ ctx, user, data }) {
 
   if (disabled) {
     return ctx.respond(disabled.message, { code: disabled.code });
+  }
+
+  const noClientId = missingClientId(clientId, data.provider);
+
+  if (noClientId) {
+    return ctx.respond(noClientId.message, { code: noClientId.code });
   }
 
   const connection = resolveConnection(targetUser, data);

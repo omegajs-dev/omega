@@ -5,7 +5,8 @@
  * the browser cannot drift. Here live the three HTTP transports.
  *
  * Delivery is NON-BLOCKING and never throws at its caller: a payment webhook or a
- * user creation must never fail because an ad platform did.
+ * user creation must never fail because an ad platform did. A function that ends with
+ * its fire waits for `delivered(results)`, since one that ended may send nothing more.
  *
  * Contract: docs/shared/analytics.md.
  */
@@ -65,7 +66,7 @@ function resolveTrackingConsent(trackingConsent) {
  * @param {string[]} [options.providers] - The ones THIS half of a `both` event owns; absent = all.
  * @param {string} options.eventId - The platform dedupe id for this fire.
  * @param {object} options.omega - The Omega instance; `options.ctx` is the route/event context.
- * @returns {object[]} One `{ provider, outcome }` per provider, for logs and tests.
+ * @returns {object[]} One `{ provider, outcome }` per provider, `sending` on the ones sent.
  */
 function deliverConversion({ event, params = {}, attribution = {}, identity = {}, trackingConsent = null, providers = null, eventId, ctx, omega }) {
   const granted = resolveTrackingConsent(trackingConsent);
@@ -126,7 +127,11 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
     }
 
     try {
-      results.push({ provider, outcome: SENDERS[provider]({ descriptor, identity, eventId, ctx, omega }), descriptor, match });
+      const sending = SENDERS[provider]({ descriptor, identity, eventId, ctx, omega });
+
+      results.push(typeof sending === 'string'
+        ? { provider, outcome: sending, descriptor, match }
+        : { provider, outcome: 'sent', descriptor, match, sending });
     } catch (e) {
       ctx.error(`deliverConversion [${provider}] failed: ${e.message}`, e);
       results.push({ provider, outcome: 'failed' });
@@ -157,9 +162,7 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
  * https://developers.google.com/analytics/devguides/collection/protocol/ga4
  */
 function sendGoogle({ descriptor, identity, ctx, omega }) {
-  ctx.analytics.forUser(identity.externalId).event(descriptor.name, descriptor.payload);
-
-  return 'sent';
+  return ctx.analytics.forUser(identity.externalId).event(descriptor.name, descriptor.payload).sending;
 }
 
 // ---------------------------------------------------------------------------
@@ -234,11 +237,9 @@ function sendMeta({ descriptor, identity, eventId, ctx, omega }) {
     return 'skipped (not configured)';
   }
 
-  post(`https://graph.facebook.com/${META_API_VERSION}/${pixelId}/events?access_token=${accessToken}`, {
+  return post(`https://graph.facebook.com/${META_API_VERSION}/${pixelId}/events?access_token=${accessToken}`, {
     body: buildMetaBody({ descriptor, identity, eventId }),
   }, { provider: 'Meta', descriptor, ctx });
-
-  return 'sent';
 }
 
 // ---------------------------------------------------------------------------
@@ -318,17 +319,15 @@ function sendTikTok({ descriptor, identity, eventId, ctx, omega }) {
     return 'skipped (not configured)';
   }
 
-  post('https://business-api.tiktok.com/open_api/v1.3/event/track/', {
+  return post('https://business-api.tiktok.com/open_api/v1.3/event/track/', {
     headers: { 'Access-Token': accessToken },
     body: buildTikTokBody({ descriptor, identity, eventId, pixelCode }),
   }, { provider: 'TikTok', descriptor, ctx });
-
-  return 'sent';
 }
 
-// The provider id → its transport: one per row whose `serverSender` is true. A
-// new platform joins here, as an adapter, and as a row in @omega.js/config's
-// analytics-providers; nothing else in the backend changes.
+// The provider id → its transport: one per row whose `serverSender` is true, answering the
+// send's own end, or in words why nothing was sent. A new platform joins here, as an adapter,
+// and as a row in @omega.js/config's analytics-providers; nothing else in the backend changes.
 const SENDERS = {
   google: sendGoogle,
   meta: sendMeta,
@@ -370,11 +369,11 @@ function matchSummary(provider, fire) {
 }
 
 /**
- * Fire-and-forget POST. The conversion is a side effect of work that already
- * succeeded, so a platform being down is a log line, never a rejection.
+ * POST to a platform. The conversion is a side effect of work that already succeeded, so a
+ * platform being down is a log line: the promise ends with its answer and never rejects.
  */
 function post(url, options, { provider, descriptor, ctx }) {
-  fetch(url, {
+  return fetch(url, {
     method: 'post',
     response: 'json',
     timeout: 60000,
@@ -389,8 +388,19 @@ function post(url, options, { provider, descriptor, ctx }) {
     });
 }
 
+/**
+ * Wait until every platform of a fire has answered, or failed to.
+ *
+ * @param {object[]} results - deliverConversion()'s answer
+ * @returns {Promise<void>} Never rejects
+ */
+async function delivered(results) {
+  await Promise.all(results.map(({ sending }) => sending));
+}
+
 module.exports = {
   deliverConversion,
+  delivered,
   // Exported for testing — the payload shapes are the contract with the platforms
   resolveTrackingConsent,
   buildMetaBody,

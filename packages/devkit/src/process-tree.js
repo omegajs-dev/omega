@@ -12,6 +12,7 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const { execFileSync } = require('child_process');
 
 // The four fields of a process a caller needs.
@@ -218,6 +219,16 @@ function isAlive(pid) {
   }
 }
 
+/**
+ * Whether the process that wrote a lock, a marker or a ports file is gone. No process outlives a start of
+ * the computer, so the pid in a file from before the last one is a stranger's by now, alive or not.
+ * @param {{ pid: number, startedAt: string }} owner - What the file says of its writer.
+ * @returns {boolean}
+ */
+function isGone({ pid, startedAt }) {
+  return Date.parse(startedAt) < Date.now() - os.uptime() * 1000 || !isAlive(pid);
+}
+
 function alivePids(pids) {
   return pids.filter(isAlive);
 }
@@ -307,5 +318,6 @@ module.exports = {
   endProcesses,
   killNow,
   isAlive,
+  isGone,
   STOP_GRACE_MS,
 };

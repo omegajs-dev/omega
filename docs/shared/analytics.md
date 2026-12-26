@@ -24,6 +24,7 @@ interop.
 |---|---|
 | `index.js` | The facade — `event()`, `configure()`, and the fire walk |
 | `catalog.js` | The SSOT: one entry per canonical event, with every provider mapping |
+| `payloads.js` | The payload shapers more than one catalog entry maps through (`metaCommerce`, `tiktokCommerce`, ...) |
 | `adapters/resolve.js` | The shared adapter mechanism (catalog lookup → mapping → payload) |
 | `adapters/google.js` · `meta.js` · `tiktok.js` | One file per provider: where attribution attaches |
 | `transports/browser.js` | Executes a descriptor against the page globals, guarded ([#306](https://github.com/omegajs-dev/omega/issues/306)) |
@@ -256,7 +257,7 @@ BOTH.**
 | Placement | Why | Examples |
 |---|---|---|
 | `server` | The browser cannot be trusted for revenue, and the outcome is only known where it happened | `refund`, `trial_convert`, `trial_lapse`, `subscription_cancel`, `subscription_uncancel`, `subscription_plan_change`, `subscription_renew`, `payment_recovered`, `user_delete` |
-| `client` | The event IS the interaction — nothing server-side ever sees it | `view_item`, `add_to_cart`, `begin_checkout`, `add_payment_info`, `page_view`, `file_download`, the exit-popup, consent, notification-permission and account-navigation events |
+| `client` | The event IS the interaction: nothing server-side ever sees it | `view_item`, `add_to_cart`, `begin_checkout`, `add_payment_info`, `page_view`, `file_download`, `user_terms_action` (on `/agree`: `agree`, `sign_out` or `delete`, once it is done), the exit-popup, consent, notification-permission and account-navigation events |
 | `both` | Ad platforms need the browser signal for retargeting AND the server signal for truth | `sign_up`, `purchase`, `trial_start` |
 
 When both halves fire, both must carry the SAME event id so the platform collapses them into
@@ -272,7 +273,7 @@ events split it three different ways:
 
 | Event | The dedupe id | Browser half | Server half |
 |---|---|---|---|
-| `sign_up` | `sign_up.<uid>` — the uid is the only thing both sides hold before either fires | GA4 + Meta + TikTok (`libs/auth/tracking.js`) | Meta + TikTok (`routes/user/signup` → `libraries/analytics/signup.js`, the post-auth request — never the auth trigger, which has no request behind it, [#577](https://github.com/omegajs-dev/omega/issues/577)) |
+| `sign_up` | `sign_up.<uid>`: the uid is the only thing both sides hold before either fires | GA4 + Meta + TikTok (`libs/auth/tracking.js`) | Meta + TikTok (`libraries/analytics/signup.js`, a part of [the sign-up's job](../backend/auth-hooks.md#the-steps-of-a-sign-up)) |
 | `purchase` | `purchase.<order id>` for the ad platforms, and the same `<order id>` as `transaction_id` for GA4 | GA4 + Meta + TikTok (`pages/payment/confirmation/modules/tracking.js`) | GA4 + Meta + TikTok (`events/firestore/payments-webhooks/analytics.js`) |
 | `trial_start` | `trial_start.<order id>` | Meta + TikTok (`pages/payment/confirmation/modules/tracking.js`) — GA4's `trial_start` is a CUSTOM event with no dedupe, so the server keeps it | GA4 + Meta + TikTok (`events/firestore/payments-webhooks/analytics.js`) |
 
@@ -366,13 +367,19 @@ which is what changing what a category COVERS requires.
   consent system and the raw-API recovery lane (which mints orders with no client anywhere
   near them) carry no snapshot at all, and refusing to report their revenue would be a
   silent accounting hole rather than a privacy win.
+  - Two are exceptions, and go out only with an answer:
+    - a sign-up's server half, with the answer on its record ([below](#match-quality--every-parameter-and-where-its-value-comes-from));
+    - `notification_subscribe` and `notification_unsubscribe`, with an answer on the device's record or on the account that owns it. A no on either of the two sends nothing.
+- **No provider runs on `/token`**, whatever the answer: that page can hold a sign-in token in its address, and a provider counts the address. So the page is in no report.
+- **A page opened with a sign-in token or key is counted without it**: the credential leaves the address before a provider loads ([web/libs.md](../web/libs.md#sign-ins-by-address)).
+  - `/connections/callback` and `/portal/email-preferences` are counted without what their link carries: a one-time code, and a reader's address with its signature. Any other page keeps a `code` or an `email` of its own.
 - **Cloudflare Web Analytics sits OUTSIDE this gate.** Its beacon is injected by the edge, not
   loaded by the page, so no consent answer reaches it; it is on or off per zone through
   `edge.providers.cloudflare.webAnalytics.enabled` ([docs/manager/edge.md](../manager/edge.md)).
 
 **The `consent` name is taken.** `consent` in storage and in the signup payload is the
-signup form's LEGAL record (`{ legal, marketing }`, captured by
-`packages/web/core/js/libs/auth/forms.js` and interpreted by the backend signup route).
+record of the terms (`{ source, legal, marketing }`, read off the boxes by
+`packages/web/core/js/libs/auth/terms.js` and written by `POST /omega/user/activity`).
 Tracking consent is `trackingConsent` — key, exports, and payload field — everywhere. Sharing
 one key would read a tracking answer as a revoked terms agreement.
 
@@ -390,6 +397,7 @@ Attribution is captured once and CARRIED; no event assembles its own.
 - **Where it attaches**: the user doc at signup, `payments-intents` at creation, and
   `payments-orders` via the intent fold. The tracking-consent snapshot rides the same
   payloads under `trackingConsent`.
+  - A push subscription's record, `notifications/<token>`, takes both when it is made. It takes the answer about tracking anew when another person becomes its owner.
 - **The reserved slot**: every event carries attribution through the facade's `context`, not
   through its params — `configure({ context })` → `resolve(name, params, context)` → each
   adapter attaches it the way ITS provider wants: GA4 takes campaign fields as flat event
@@ -545,9 +553,12 @@ same auth transition, so a second writer is simply the last writer — and web w
 uid there would leave GA4 holding an id no other surface ever sends. `identify()` therefore
 sets no `user_id`, and `reset()` clears none.
 
-The client also fires `login` / `logout` off auth state — on every runtime EXCEPT web, where
-the auth pages own them, because only the call site knows the method the visitor actually
-used.
+- **No event names the person**: `login` and `sign_up` carry no `user_id`. The one the client has set rides every GA4 event, and a raw uid beside it would count one person twice.
+- **The client also fires `login` / `logout` off auth state**, on every runtime but web, where the auth pages own `login`: only the call site knows the method the visitor used.
+- **Every place names the way of signing in alike**: `method` is `email` for a password, else the provider's id as it is, such as `google.com`.
+  - An app and an extension sign in with a token, so they read it off the account: the first provider it lists. One that names none sends no `method`.
+  - The backend's `sign_up` reads the account the same way, and sends `email` for one that names none.
+  - The website's two [sign-ins by address](../web/libs.md#sign-ins-by-address) send `custom-token` and `private-key`.
 
 ### The device id every `client_id` starts from
 
@@ -629,13 +640,14 @@ account: `personal.location.street` and `personal.location.postalCode` are the a
 optional fields ([#663](https://github.com/omegajs-dev/omega/issues/663)). The account's own
 `personal.location` wins over the request's geolocation, which stays the fallback.
 
-**Where the signup's match data comes from.** The server half of `sign_up` fires from the
-post-auth request (`routes/user/signup`, via `libraries/analytics/signup.js`), NOT from the
-auth trigger: a trigger has no HTTP request behind it, so it could see no IP, no user agent,
-no platform cookies and no attribution the browser had not posted yet. The browser posts the
-cookies under `attribution.cookies` — the shape the checkout intent already sends — and the
-route's own `flags.signupProcessed` gate keeps it to one fire per account. The dedupe id is
-`sign_up.<uid>` on both halves, as before.
+**Where the signup's match data comes from.** The server half of `sign_up` is a part of the
+sign-up's job (`libraries/analytics/signup.js`), which runs once per account, after the
+browser's request `POST /omega/user/activity` has filled the record. So it reads the IP, the
+user agent, the platform cookies (`attribution.cookies`, the shape the checkout intent sends)
+and the attribution off that record. The dedupe id is `sign_up.<uid>` on both halves.
+
+- **It needs the person's own tracking answer.** A website always sends the one in effect, so a record without one was finished where nobody asked (an app, code, a test's seed), and nothing is sent.
+- **A trial's outcome takes the answer on the trial's order**, and the person's own only where there is no order. An order without an answer is no denial ([§ Consent](#consent)).
 
 **Reading it back.** Two dev surfaces answer the two halves of "did this match?":
 

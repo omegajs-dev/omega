@@ -14,6 +14,7 @@ const path = require('node:path');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveDeployLane, dispatchRepo, resolveToken, deliverLane } = require('@omega.js/devkit/deploy');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { shortSha } = require('@omega.js/devkit/github-api');
 const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
 const { loadConfig, assertValidConfig } = require('@omega.js/config');
@@ -60,11 +61,12 @@ function refusedTarget(selected, { env }) {
  * @param {object} options - Options.
  * @param {string} options.brandRoot - The brand root being deployed.
  * @param {string} options.dir - A selected target's dir, where the lane resolution starts.
+ * @param {object} options.stop - The run's hearStop.
  * @param {object} options.env - The run's environment.
  * @returns {Promise<{ lane: object, sha: string|null }>} The lane taken, and the
  *   snapshot's sha (null when the brand has no repo to snapshot).
  */
-async function deliverRunLane({ brandRoot, dir, env }) {
+async function deliverRunLane({ brandRoot, dir, stop, env }) {
   const lane = resolveDeployLane({ dir, env });
   const logger = { log: (line) => console.log(chalk.dim(`  ${line}`)) };
 
@@ -80,6 +82,7 @@ async function deliverRunLane({ brandRoot, dir, env }) {
     repo,
     ref: lane.ref,
     token: snapshot ? resolveToken({ env }) : undefined,
+    stop,
     logger,
     env,
   });
@@ -185,13 +188,20 @@ module.exports = async (options = {}) => {
     }
   }
 
+  // One stop for the delivery and every target's deploy: each ends, or finishes what it is publishing, and no other starts
+  const stop = hearStop();
+  const stopCode = () => (stop.ask() === null ? null : signalExitCode(stop.ask().signal));
+
   // ─── The run's ONE delivery, before any target ─────────────────────────
   // A dry run and a --direct run both deliver nothing: the first promises to
   // send nothing at all, and the second publishes from this machine without
   // ever dispatching, so neither has code to carry to GitHub for the targets.
   const runDelivery = dryRun || options.direct
     ? { lane: null, sha: null }
-    : await deliverRunLane({ brandRoot, dir: selected[0].path, env });
+    : await deliverRunLane({ brandRoot, dir: selected[0].path, stop, env }).catch((error) => {
+      stop.unhear();
+      throw error;
+    });
 
   const targetFlags = [...forwarded];
   if (runDelivery.sha) {
@@ -204,9 +214,6 @@ module.exports = async (options = {}) => {
   // ─── Execute: backend alone, then the rest together ────────────────────
   const summary = [];
   let failed = false;
-  // One stop for every target's deploy: each ends, or finishes what it is publishing, and no other starts
-  const stop = hearStop();
-  const stopCode = () => (stop.ask() === null ? null : signalExitCode(stop.ask().signal));
 
   /**
    * Run one target's deploy and report what it did. A prefixed run pipes the
@@ -230,7 +237,7 @@ module.exports = async (options = {}) => {
 
     // Its script cannot be handed --dry-run, so the dry run stops at the plan
     if (run.kind === 'plan') {
-      console.log(chalk.dim(`\n⊘ ${label}: dry run: ${run.detail}`));
+      console.log(chalk.dim(`\n⊘ ${label}: ${dryRunLine(run.what)}`));
       return { name: entry.name, ok: true, skipped: true, detail: run.detail };
     }
 

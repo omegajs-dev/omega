@@ -1,15 +1,20 @@
 # Windows
 
-**Lazy named-window registry.** @omega.js/desktop does NOT auto-create any window. Your `main.js` calls `omega.windows.create('main', { show: !startup.isLaunchHidden() })` from inside `omega.initialize().then(() => { ... })`. Always create `main`: its presence in the registry is what lets @omega.js/desktop's `app.on('activate')` (macOS dock click) and `app.on('second-instance')` (win/linux re-launch) handlers surface UI when the user double-clicks the running app. In hidden launches, pass `show: false` to keep the window invisible until something explicitly calls `windows.show('main')`. Use the registry for the common case (named, persistent, integrated windows). For one-off windows (a toast, a print preview), use `new BrowserWindow()` directly, `window-manager` doesn't get in the way.
+- **Lazy named-window registry.** @omega.js/desktop does NOT auto-create any window. Your `main.js` calls `omega.windows.create('main', { show: !startup.isLaunchHidden() })` from inside `omega.initialize().then(() => { ... })`.
+- Always create `main`: its presence in the registry is what lets omega bring it up when the user asks for the app (below). In hidden launches, pass `show: false` to keep the window invisible until then.
+- Use the registry for the common case (named, persistent, integrated windows). For one-off windows (a toast, a print preview), use `new BrowserWindow()` directly, `window-manager` doesn't get in the way.
 
 ## Re-surface on user re-launch
 
-When the user double-clicks a running app (or clicks its dock icon on macOS), @omega.js/desktop transparently shows the main window — no consumer wiring needed.
+- When the user asks for the running app, omega brings `main` up, with nothing to wire. A dock click on macOS (`activate`), a second launch on Windows and Linux (`second-instance`) and a link of the app on every system ([deep-link.md](deep-link.md#the-main-window)) all go through one call:
 
-- **macOS** → `app.on('activate')` calls `windows.show('main')` if `main` is in the registry.
-- **Windows / Linux** → `app.on('second-instance')` does the same. (The OS spawns a duplicate process, the single-instance lock kills it, and the original instance receives the activation.)
+```js
+omega.windows.surfaceMain('my reason');   // the reason is for the log
+```
 
-Both handlers are no-ops if `main` isn't in the registry. So consumers who genuinely never want a window can omit `windows.create('main', ...)`. Otherwise, the canonical pattern (`windows.create('main', { show: !isLaunchHidden() })`) gives CleanMyMac-style behavior: tray-only at login, full window when the user manually opens the app.
+- It shows and focuses `main`, from hidden or minimized. It never makes the window. One that has not drawn its page yet comes up once it has.
+- With no `main` in the registry it logs one line and does nothing, so consumers who genuinely never want a window can omit `windows.create('main', ...)`.
+- The canonical pattern (`windows.create('main', { show: !isLaunchHidden() })`) gives CleanMyMac-style behavior: tray-only at login, full window when the user manually opens the app.
 
 ## API
 
@@ -18,6 +23,7 @@ await omega.windows.create('main', overrides?)        // canonical entry point
 await omega.windows.createNamed('main', mgr, opts?)   // identical; .create() is sugar
 omega.windows.get('main')                              // BrowserWindow | null
 omega.windows.show('main')                             // show + focus + auto app.dock.show()
+omega.windows.surfaceMain(reason)                      // the user asked for the app: bring main up, minimized too
 omega.windows.hide('main')
 omega.windows.close('main')                            // force-close (bypasses hideOnClose)
 omega.windows.list()                                   // string[] of currently-open names
@@ -153,6 +159,8 @@ Every window created via `omega.windows.create()` is automatically wired up with
   - `window.open` and a `target="_blank"` link open no app window; an `http`/`https` address goes to the system browser.
   - A plain outside link leaves the window on its own view and sends the address to the system browser.
   - A `mailto:` link, either way, goes to the mail app; any other address opens nothing.
+- **A window that shows the brand's website may move on within it.** A link there to another site opens in the system browser, and so does a redirect of the website's server to another site.
+  - The window follows the app's session: a sign-in or a sign-out in the app reaches the website in it ([auth.md](auth.md#a-window-that-shows-the-website)).
 - A window you create directly with `new BrowserWindow()`, or a `WebContentsView`, gets no guard. The rule lives in [index.md](index.md#file-conventions) (the outside-link bullet).
 
 ## Testing mode: stealth surfacing

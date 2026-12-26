@@ -2,11 +2,14 @@
  * Email template: download-app-link
  * Sends a download link for the app
  */
+const { mailName } = require('../../../../../libraries/email/constants.js');
+
 module.exports = function (payload, config) {
   const brandName = config.brand.name || '';
   const brandUrl = config.brand.url || '';
   const downloadUrl = `${brandUrl}/download`;
-  const name = payload.name || '';
+  // Anybody may ask for this mail, for anybody's address
+  const name = mailName(payload.name);
 
   return {
     // Optional here: spamFilter: { ip: 3, email: 3 }, and delay: 30000 (ms)

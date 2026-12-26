@@ -5,12 +5,24 @@
  * and never a piece of a reply that was cut off.
  */
 const assert = require('node:assert/strict');
+const { inspect } = require('node:util');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
 
 const SCORES = { scores: [{ id: 'src_1', fit: 9 }] };
 const JSON_TEXT = '{"scores":[{"id":"src_1","fit":9}]}';
+
+/** The error `reply` is refused with. */
+function refusalOf(reply) {
+  try {
+    parseJsonReply(reply, 'anthropic');
+  } catch (e) {
+    return e;
+  }
+
+  return assert.fail('the reply was read');
+}
 
 describe('parseJsonReply: what it reads', () => {
   test('a bare object and a bare array are answered as they are', () => {
@@ -35,13 +47,19 @@ describe('parseJsonReply: what it reads', () => {
 });
 
 describe('parseJsonReply: what it refuses', () => {
-  test('text with no JSON throws, naming the provider and quoting its first 200 characters', () => {
-    const start = 'a'.repeat(200);
+  // A reply can name a person, and whoever catches the error prints it
+  for (const [what, reply, reason] of [
+    ['text with no JSON', 'Her name is Ann Lee.', 'no object or array in it'],
+    ['a reply cut off midway', '{"firstName":"Ann","lastName":"Lee","company":"Cogs', 'JSON5: invalid end of input at 1:52'],
+  ]) {
+    test(`${what} throws, naming the provider and the fault: the reply is on the error, and in no print of it`, () => {
+      const error = refusalOf(reply);
 
-    assert.throws(() => parseJsonReply(`${start}bcd`, 'anthropic'), {
-      message: `anthropic sent no readable JSON: no object or array in it. The reply starts: "${start}"`,
+      assert.strictEqual(error.message, `anthropic sent no readable JSON: ${reason}`);
+      assert.strictEqual(error.reply, reply);
+      assert.doesNotMatch(inspect(error), /Ann|Lee|Cogs/);
     });
-  });
+  }
 
   test('an empty reply and an undefined one throw saying the reply is empty', () => {
     for (const reply of ['', undefined]) {

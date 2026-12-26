@@ -93,7 +93,8 @@ function composedConfig(brandRoot, { config, env }) {
   const { loadConfig } = require('@omega.js/config');
 
   try {
-    return loadConfig(brandRoot, undefined, { env }).config;
+    // The verb's own load writes the machine's brand list, and a dry run's writes nothing
+    return loadConfig(brandRoot, undefined, { record: false, env }).config;
   } catch (e) {
     return null;
   }

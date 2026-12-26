@@ -7,14 +7,16 @@
  * configured raster. "When the build ships one" is a BUILD-TIME fact, resolved the way the
  * favicon links resolve theirs: the static lane reports what it is about to
  * ship, the build records it on the asset manifest, and the template reads
- * `assetManifest.brandmarkSvg`.
+ * `assetManifest.brandmarkSvg`. A brand with neither has its name there instead.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const cheerio = require('cheerio');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 const jetpack = require('fs-jetpack');
 
 const { resolveStaticDirs, brandmarkSvgUrl } = require('../../dist/static-assets.js');
+const { brandSite } = require('../lib/brand-site.js');
 const { buildSite, buildWith, miniData, MINI } = require('../lib/build.js');
 const { ownSite } = require('../lib/own-site.js');
 
@@ -73,11 +75,10 @@ function checkoutLogo(html) {
   return match[1];
 }
 
-/** A download-page brandmark url — lazy-mounted like the footer's, so it rides `data-lazy`. */
-function downloadLogo(html) {
-  const match = html.match(/data-lazy="@src ([^"]+)" class="brandmark"/);
-  assert.ok(match, 'the download page renders a brand image');
-  return match[1];
+/** Each address the brand pictures inside a page's drawings take, once, an empty one too: lazy-mounted like the footer's, they ride `data-lazy`. */
+function drawnLogos(html) {
+  const addresses = html.matchAll(/data-lazy="@src ([^"]*)" class="(?:extension-(?:toolbar-)?)?brandmark"/g);
+  return [...new Set([...addresses].map(([, address]) => address))];
 }
 
 /** The redirect chrome's brand mark (core/_layouts/modules/utilities/redirect.html). */
@@ -97,6 +98,33 @@ async function home(brandmarkSvg, name, siteData = rasterData) {
   const pages = await sitePages(brandmarkSvg, name, siteData);
 
   return pages.get('/');
+}
+
+// The pages that show the logo alone (`/careers` is one of the redirect pages), and those with the brand's name beside it.
+const LOGO_ALONE = ['/signin', '/signup', '/reset', '/token', '/agree', '/connections/callback', '/portal/email-preferences', '/careers'];
+const NAME_BESIDE = ['/app', '/payment/checkout', '/download', '/extension/installed'];
+
+/** Every page of a website whose brand is `Acme`, with this logo or with none. */
+const acmeSite = (images) => brandSite({ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test', images }, targets: { web: { type: 'web' } } });
+
+/** The address a picture shows: the one it swaps in when it is lazy, else its own, empty when there is none. */
+function addressOf($img) {
+  const lazy = $img.attr('data-lazy');
+  return (lazy === undefined ? $img.attr('src') ?? '' : lazy.replace(/^@src\s*/, '')).split('?')[0];
+}
+
+/** Each address the pictures of Acme's logo in a page's main part show, once. */
+function logosOf(html) {
+  const $ = cheerio.load(html);
+  const logos = $('main img').toArray().map((img) => $(img)).filter(($img) => /^Acme( logo)?$/i.test($img.attr('alt')));
+  return [...new Set(logos.map(addressOf))];
+}
+
+/** How often the words of a page's main part name Acme. */
+function named(html) {
+  const $ = cheerio.load(html);
+  $('style, script').remove();
+  return $('main').text().split('Acme').length - 1;
 }
 
 describe('brandmark-svg', () => {
@@ -184,16 +212,41 @@ describe('brandmark-svg', () => {
 
     assert.strictEqual(authLogo(pages.get('/signin')), SVG_URL, 'the auth card is the vector');
     assert.strictEqual(checkoutLogo(pages.get('/payment/checkout')), SVG_URL, 'the checkout head is the vector');
-    assert.strictEqual(downloadLogo(pages.get('/download')), SVG_URL, 'the download cards are the vector');
+    assert.deepStrictEqual(drawnLogos(pages.get('/download')), [SVG_URL], 'every picture of the download page is the vector');
+    assert.deepStrictEqual(drawnLogos(pages.get('/extension/installed')), [SVG_URL], 'and so is every one of the installed page');
     assert.strictEqual(redirectLogo(pages.get('/careers')), SVG_URL, 'the redirect chrome mark is the vector');
   });
 
-  test('and every one of them falls back to the configured raster', async () => {
-    const pages = await sitePages(null, 'brandmark-svg-lockups-absent');
+  test('and every page that shows the logo falls back to the configured raster', async () => {
+    const pages = await acmeSite({ brandmark: PNG_URL });
 
-    assert.strictEqual(authLogo(pages.get('/signin')), PNG_URL, 'the auth card is the configured raster');
-    assert.strictEqual(checkoutLogo(pages.get('/payment/checkout')), PNG_URL, 'the checkout head is the configured raster');
-    assert.strictEqual(downloadLogo(pages.get('/download')), PNG_URL, 'the download cards are the configured raster');
-    assert.strictEqual(redirectLogo(pages.get('/careers')), PNG_URL, 'the redirect chrome mark is the configured raster');
+    for (const at of [...LOGO_ALONE, ...NAME_BESIDE]) assert.deepStrictEqual(logosOf(pages.get(at)), [PNG_URL], at);
+  });
+
+  // ─── A brand with no logo ────────────────────────────────────────────────────
+  test('with no logo, a page that shows it alone has the brand\'s name in its place', async () => {
+    const without = await acmeSite();
+    const withLogo = await acmeSite({ brandmark: PNG_URL });
+
+    for (const at of LOGO_ALONE) {
+      assert.deepStrictEqual(logosOf(without.get(at)), [], `${at} shows no picture`);
+      assert.strictEqual(named(without.get(at)), named(withLogo.get(at)) + 1, `${at} names the brand once more`);
+    }
+  });
+
+  test('with no logo, no page has a picture with an empty address, and those with the name beside it leave the picture out', async () => {
+    const pages = await acmeSite();
+
+    const broken = [...pages].filter(([, html]) => {
+      if (!/^\s*<!doctype html/i.test(html)) return false;
+      const $ = cheerio.load(html);
+      return $('img').toArray().some((img) => addressOf($(img)) === '');
+    }).map(([at]) => at);
+    assert.deepStrictEqual(broken, []);
+
+    for (const at of NAME_BESIDE) {
+      assert.deepStrictEqual(logosOf(pages.get(at)), [], `${at} shows no picture`);
+      assert.ok(named(pages.get(at)) > 0, `${at} still names the brand`);
+    }
   });
 });

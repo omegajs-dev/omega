@@ -69,6 +69,19 @@
   --bs-tertiary-bg-rgb: 21, 21, 22;
 }
 
+// The accent fill under the mouse and pressed, with no `brand.color`. In dark mode its words
+// are dark, so it gets lighter than the accent's own two shades: the values
+// composeBrandTokens() (packages/devkit/src/brand-tokens.js) gives for omega's blue.
+@mixin light-fill {
+  --omega-accent-fill-hover: var(--omega-accent-hover);
+  --omega-accent-fill-active: var(--omega-accent-active);
+}
+
+@mixin dark-fill {
+  --omega-accent-fill-hover: #749cf2;
+  --omega-accent-fill-active: #87a9f4;
+}
+
 :root {
   @include light-rgb;
 }
@@ -76,15 +89,18 @@
 @media (prefers-color-scheme: dark) {
   :root {
     @include dark-rgb;
+    @include dark-fill;
   }
 }
 
 :root[data-bs-theme='dark'] {
   @include dark-rgb;
+  @include dark-fill;
 }
 
 :root[data-bs-theme='light'] {
   @include light-rgb;
+  @include light-fill;
 }
 
 // Component surfaces ride the tokens too.

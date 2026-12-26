@@ -1,8 +1,8 @@
 /**
  * The helper guard.js starts beside a command: `node guard-process.js omega-guard`.
- * Its stdin is the command's pipe, one line per program: `+ <pid> <start>` lists one,
- * `- <pid> <start>` takes it off. At the pipe's end the command is gone, and what is
- * still listed is asked to end, with everything under it, then forced.
+ * Its stdin is the command's pipe, one line per program: `+ <pid>` lists one with the
+ * start it reads for it, `- <pid>` takes it off. At the pipe's end the command is gone,
+ * and what is still listed is asked to end, with everything under it, then forced.
  */
 
 const readline = require('node:readline');
@@ -15,7 +15,7 @@ function startOf(pid) {
   try {
     return readProcessStart(pid);
   } catch (error) {
-    console.error(`omega: ${error.message}\nomega: it may be left running.`);
+    console.error(`omega: ${error.message}\nomega: a force end of its command may leave it running.`);
     return null;
   }
 }
@@ -54,8 +54,14 @@ process.stderr.on('error', () => {});
 const listed = new Map();
 readline.createInterface({ input: process.stdin })
   .on('line', (line) => {
-    const [, sign, pid, start] = /^([+-]) (\d+) (.+)$/.exec(line);
-    if (sign === '+') listed.set(`${pid} ${start}`, { pid: Number(pid), start });
-    else listed.delete(`${pid} ${start}`);
+    const [, sign, digits] = /^([+-]) (\d+)$/.exec(line);
+    const pid = Number(digits);
+    if (sign === '-') {
+      listed.delete(pid);
+      return;
+    }
+
+    const start = startOf(pid);
+    if (start !== null) listed.set(pid, { pid, start });
   })
   .on('close', () => endListed([...listed.values()]));

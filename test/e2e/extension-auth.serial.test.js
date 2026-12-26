@@ -1,28 +1,32 @@
 /**
  * Root e2e: the extension sign-in in a REAL Chrome.
- * The emulator boots and seeds its personas, then the playground extension
- * builds as a TESTING build (after the boot, so the live ports are baked in).
- * This lane's own persona (scripts/roster-persona.js) is minted a custom token;
- * a brand-host tab carrying `?authToken=` signs the background SW in; the
- * popup's `omega:syncAuth` gets a FRESH token for the same uid; a popup opened
- * afterwards renders signed in. Then the worker saves a note, Chrome stops it,
- * and a `notes:count` from a document with no omega context wakes it: the
- * restored session counts the note. Last, a page that crashes mid-ask fails the ask at
- * once. Offline: the brand host maps to 127.0.0.1. CI, OMEGA_SKIP_E2E=1 or no Chrome skips.
+ * The emulator and the site boot, then the playground extension builds as a TESTING build
+ * (after the boot, so the live ports and the local site are baked in). A page of that site with
+ * a token nobody asked for signs nobody in. The popup presses "Sign in", and this lane's own
+ * persona (scripts/roster-persona.js) presses "Allow" in the tab that opened: that alone
+ * signs the background SW in, `omega:syncAuth` gets a FRESH token for the uid, and a popup
+ * opened afterwards renders signed in. Then Chrome stops the worker, and a `notes:count`
+ * from a document with no omega context wakes it signed in. Last, a page that crashes
+ * mid-ask fails the ask at once. Offline. CI, OMEGA_SKIP_E2E=1 or no Chrome skips.
  */
 const assert = require('node:assert/strict');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const {
-  describe, test, after, steps, applyEnv, mkTmp, SPAWN_TIMEOUT,
+  describe, test, after, steps, applyEnv, mkTmp, suiteTimeout, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { stopChild } = require('@omega.js/devkit/test/boot-child');
 const { writeRunFacts, RUN_FACTS_ENV } = require('@omega.js/devkit/test/run-facts');
 
 const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, EMULATOR_CASE_TIMEOUT } = require('./_emulator');
-const { mintPersonaToken } = require('../../scripts/roster-persona');
-const { e2eSkipReason, E2E_BUILD_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { startPlaygroundWebsite, signInToQuestion, unaskedToken, press, WEBSITE_CASE_TIMEOUT } = require('./_website');
+const { fetchRosterPersona, signInPersona } = require('../../scripts/roster-persona');
+const { e2eSkipReason, E2E_BUILD_TIMEOUT, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+
+// A cold emulator, site and gulp build can pass the kit's 10 minutes for a file.
+suiteTimeout(1_200_000);
 
 const ROOT = path.join(__dirname, '..', '..');
 const EXTENSION_DIST = path.join(ROOT, 'packages', 'extension', 'dist');
@@ -38,6 +42,7 @@ const { readBakedBuildJson } = require(path.join(ROOT, 'packages', 'extension', 
 const { whileLive } = require('@omega.js/devkit/cdp-live');
 const { callPage } = require('@omega.js/devkit/test/page-call');
 const { chromeMissing } = require('@omega.js/devkit/test/browser');
+const { OFFLINE_ARGS } = require('@omega.js/devkit/test/offline-args');
 
 // This lane's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.extension-auth-e2e';
@@ -161,12 +166,16 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     return live;
   }
 
-  // A page for the running case, its console kept in page.log under `label`.
-  async function loggedPage(label) {
-    const { page } = await extension();
-    const tab = await page();
+  // Keep a tab's console in page.log under `label`.
+  function logged(tab, label) {
     tab.on('console', (message) => state.pageConsole.push(`[${label}:${message.type()}] ${message.text()}`));
     return tab;
+  }
+
+  // A page for the running case, its console kept.
+  async function loggedPage(label) {
+    const { page } = await extension();
+    return logged(await page(), label);
   }
 
   // An extension-origin page that boots no omega context: the manifest opened as a page.
@@ -178,7 +187,8 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
   }
 
   after(async () => {
-    const { emulator, swConsole, pageConsole } = state;
+    const { emulator, website, swConsole, pageConsole } = state;
+    await stopChild(website?.child);
     await stopPlaygroundEmulator(emulator);
     fs.mkdirSync(LOG_DIR, { recursive: true });
     fs.writeFileSync(path.join(LOG_DIR, 'sw.log'), `${swConsole.join('\n')}\n`);
@@ -195,8 +205,13 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     t.diagnostic(`hosting :${ports.hosting}, auth :${ports.auth}`);
   }));
 
-  // The build runs AFTER the boot on purpose: the bundle task bakes the
-  // sibling backend's resolved ports into the snapshot's `dev.ports`, the
+  test('the playground website serves through the real `omega dev`', { timeout: WEBSITE_CASE_TIMEOUT }, step(async (t) => {
+    state.website = await startPlaygroundWebsite({ logDir: LOG_DIR });
+    t.diagnostic(state.website.siteUrl);
+  }));
+
+  // The build runs AFTER the boot on purpose: the bundle task bakes the sibling
+  // backend's resolved ports and the website's origin into the snapshot's `dev`, the
   // ONLY channel the extension contexts have, so a bumped stack reaches the SW.
   test('the playground extension builds as a TESTING build', { timeout: E2E_BUILD_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
     const { ports } = state;
@@ -216,7 +231,9 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     // hosting (getApiUrl) and auth (background.js) must be the live stack.
     const baked = buildConfig.dev?.ports || {};
     assert.deepStrictEqual({ hosting: baked.hosting, auth: baked.auth }, { hosting: ports.hosting, auth: ports.auth }, 'the build baked the live emulator ports');
-    t.diagnostic(`brand ${buildConfig.brand.url}, baked hosting :${baked.hosting}, auth :${baked.auth}`);
+    // The site a local run opens and hears of (getWebsiteUrl), never the live brand.url
+    assert.strictEqual(buildConfig.dev.origin, state.website.siteUrl, 'the build baked the live website\'s origin');
+    t.diagnostic(`site ${buildConfig.dev.origin}, baked hosting :${baked.hosting}, auth :${baked.auth}`);
   }));
 
   test('the built extension is staged with the `tabs` permission', step((t) => {
@@ -229,22 +246,21 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     writeJson(manifestPath, manifest);
     assert.ok(manifest.action?.default_popup, 'the built manifest declares no action.default_popup: no context to sync from');
 
-    // `extension()` loads the staged copy the facts name. Offline by construction:
-    // the brand host is the local hosting emulator, loopback is itself, everything
-    // else does not resolve. The wildcard also catches the 127.0.0.1 literal, so it
-    // is excluded by name.
-    state.brandHost = new URL(state.buildConfig.brand.url).hostname;
-    const args = [`--host-resolver-rules=MAP ${state.brandHost} 127.0.0.1,MAP localhost 127.0.0.1,EXCLUDE 127.0.0.1,MAP * ~NOTFOUND`];
-    writeRunFacts(FACTS_DIR, { boot: { dir: EXTENSION_DIR, manifestPath, args } });
+    // `extension()` loads the staged copy the facts name. Offline by construction: nothing
+    // but this machine resolves, so an extension that opened `brand.url` would find no page.
+    writeRunFacts(FACTS_DIR, { boot: { dir: EXTENSION_DIR, manifestPath, args: OFFLINE_ARGS } });
     t.diagnostic(path.relative(ROOT, EXTENSION_DIR));
   }));
 
-  test('the roster\'s persona signs in with the test password and the backend mints its custom token', step(async (t) => {
+  test('the roster offers the persona, which signs in with the test password', step(async (t) => {
     const { ports, buildConfig } = state;
+    const lane = { apiBase: `http://127.0.0.1:${ports.hosting}`, localpart: PERSONA_LOCALPART };
     const firebaseConfig = { apiKey: buildConfig.cloud.config.apiKey, projectId: playgroundProjectId() };
-    const apiBase = `http://127.0.0.1:${ports.hosting}`;
-    state.signIn = await mintPersonaToken({ apiBase, authPort: ports.auth, firebaseConfig, localpart: PERSONA_LOCALPART });
-    t.diagnostic(`${state.signIn.email}, uid ${state.signIn.uid}`);
+    state.persona = await fetchRosterPersona(lane);
+    const user = await signInPersona({ ...lane, authPort: ports.auth, firebaseConfig });
+    state.uid = user.uid;
+    state.unasked = await unaskedToken(lane.apiBase, user);
+    t.diagnostic(`${state.persona.email}, uid ${state.uid}`);
   }));
 
   test('Chrome loads the built extension and its service worker comes up', step(async (t) => {
@@ -263,23 +279,62 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     const popup = await loggedPage('popup');
     await popup.goto(popupUrl, { waitUntil: 'domcontentloaded' });
 
-    // An answered syncAuth means initialize() ran to completion, including
-    // the tab watcher the sign-in case below depends on.
+    // An answered syncAuth means initialize() ran to completion, so the
+    // worker the sign-in case below depends on is ready for a link.
     await t.waitFor(async () => {
       const response = await askSyncAuth(popup);
       assert.ok(response && !response.error, 'the background service worker never answered omega:syncAuth');
     }, { timeout: WORKER_ATTACH_TIMEOUT, interval: 1000 });
   }));
 
-  test('the background SW signs itself in from the brand-site auth tab', step(async () => {
-    // The REAL sign-in path: the brand site lands with ?authToken=, the SW's
-    // tab watcher picks it up, signs in with signInWithCustomToken against
-    // the auth emulator, and closes the tab.
+  // The token is a real one that Firebase would take. The page is served here: the site's own
+  // /token takes a token that is left on it off its address before background could read it.
+  test('a page of the local website with a token nobody asked for signs nobody in, and its tab stays', step(async (t) => {
     await watchWorker();
-    const tab = await loggedPage('auth-tab');
-    const authUrl = `http://${state.brandHost}:${state.ports.hosting}/?authToken=${state.signIn.token}`;
-    // The SW closes this tab on success, which rejects the in-flight goto.
-    await tab.goto(authUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    const sender = await senderPage();
+    const tab = await loggedPage('unasked-tab');
+    await tab.setBypassServiceWorker(true);
+    await tab.setRequestInterception(true);
+    tab.on('request', (request) => (request.isNavigationRequest()
+      ? request.respond({ status: 200, contentType: 'text/html', body: '<!doctype html>' })
+      : request.abort()));
+
+    const place = new URL('/token', state.website.siteUrl).href;
+    await tab.goto(`${place}?authToken=${state.unasked}`);
+    await t.waitFor(() => assert.ok(state.swConsole.some((line) => line.includes(place)), 'background never took the page in'), { timeout: SPAWN_TIMEOUT });
+
+    const asked = await askBackground(sender, 'omega:syncAuth', { uid: null });
+    assert.ok(!asked.needsSync, `background is signed in by a token nobody asked for (it says ${JSON.stringify(asked)})`);
+    assert.strictEqual(tab.isClosed(), false);
+  }));
+
+  test('the popup\'s "Sign in" opens the local website, and background signs itself in once the person presses "Allow" there, and not before', { timeout: E2E_CASE_TIMEOUT }, step(async (t) => {
+    await watchWorker();
+    const { popupUrl } = await extension();
+    const popup = await loggedPage('popup');
+    await popup.goto(popupUrl, { waitUntil: 'domcontentloaded' });
+    await popup.waitForSelector('#popup-signed-out .omega-signin', { visible: true, timeout: SPAWN_TIMEOUT });
+
+    // The button shows a moment before the page listens to it, so one with no tab is pressed again
+    const signInTab = () => popup.browser().targets().find((target) => target.type() === 'page' && target.url().startsWith(`${state.website.siteUrl}/signin?`));
+    await t.waitFor(async () => {
+      if (!signInTab()) await press(popup, '#popup-signed-out .omega-signin');
+      assert.ok(signInTab(), 'the button opened no page of the website');
+    }, { timeout: SPAWN_TIMEOUT, interval: 1000 });
+    const tab = logged(await signInTab().page(), 'auth-tab');
+    // The browser closes a popup as the tab opens, and a page behind another runs no wait
+    await popup.close();
+    const sender = await senderPage();
+    await tab.bringToFront();
+    await signInToQuestion(tab, state.persona);
+
+    const asked = await askBackground(sender, 'omega:syncAuth', { uid: null });
+    assert.ok(!asked.needsSync, `background is signed in before the answer (it says ${JSON.stringify(asked)})`);
+
+    // Background reads the token off the tab's address, signs in against the auth
+    // emulator and closes the tab, which can reject the press still in flight.
+    await press(tab, '#token-allow').catch(() => {});
+    await t.waitFor(() => assert.ok(tab.isClosed(), 'background never closed the tab'), { timeout: SPAWN_TIMEOUT });
   }));
 
   test('syncAuth round-trips a FRESH backend token into the extension context', step(async (t) => {
@@ -313,11 +368,11 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
       return { synced: false, last };
-    }, state.signIn.uid);
+    }, state.uid);
 
     assert.ok(result.synced, `background never handed a custom token back (last response: ${JSON.stringify(result.last)})`);
-    assert.strictEqual(result.backgroundUid, state.signIn.uid, 'the background SW should be signed in as the persona');
-    assert.strictEqual(result.tokenUid, state.signIn.uid, 'the token the backend minted should carry the persona uid');
+    assert.strictEqual(result.backgroundUid, state.uid, 'the background SW should be signed in as the persona');
+    assert.strictEqual(result.tokenUid, state.uid, 'the token the backend minted should carry the persona uid');
     assert.ok(result.uidMatches, 'the extension context asserted the uid round trip');
     t.diagnostic(`uid ${result.tokenUid}`);
   }));

@@ -9,68 +9,80 @@ import omega from '@omega.js/web/runtime';
 
 let formManager = null;
 
+// Whose profile the form holds
+let filledFor = null;
+
 // Initialize profile section
 export function init() {
   setupProfileForm();
 }
 
-// Load profile data
+// Load profile data: at the first account, and at each change of it
 export function loadData(account) {
   if (!account.authenticated) {
     return;
   }
 
-  // Format birthday if it exists
-  let birthdayValue = '';
-  if (account.personal?.birthday?.timestamp && account.personal.birthday.timestampUNIX > 0) {
-    const date = new Date(account.personal.birthday.timestamp);
-    // Format as YYYY-MM-DD for HTML date input
-    birthdayValue = date.toISOString().split('T')[0];
+  // What a person has typed stays until it is saved, and is never somebody else's
+  if (filledFor !== account.uid || !formManager.isDirty()) {
+    filledFor = account.uid;
+    formManager.setData({
+      auth: {
+        email: account.email || '',
+        uid: account.uid,
+      },
+      personal: personalFields(account.personal),
+    });
+    formManager.setDirty(false);
   }
 
-  // Format phone country code
-  let phoneCountryCode = '+1'; // Default to US/Canada
-  if (account.personal?.telephone?.countryCode) {
-    phoneCountryCode = `+${account.personal.telephone.countryCode}`;
+  // Set form to ready state now that data is loaded, and never out of a save that is running
+  if (formManager.state === 'initializing') {
+    formManager.ready();
   }
-
-  // Build nested data structure matching our form field names
-  const formData = {
-    auth: {
-      email: account.email || '',
-      uid: account.uid,
-    },
-    personal: {
-      name: {
-        first: account.personal?.name?.first || '',
-        last: account.personal?.name?.last || '',
-      },
-      birthday: birthdayValue,
-      gender: account.personal?.gender || '',
-      location: {
-        country: account.personal?.location?.country || '',
-        region: account.personal?.location?.region || '',
-        city: account.personal?.location?.city || '',
-        street: account.personal?.location?.street || '',
-        postalCode: account.personal?.location?.postalCode || '',
-      },
-      telephone: {
-        countryCode: phoneCountryCode,
-        national: account.personal?.telephone?.national?.toString() || '',
-      },
-    },
-  };
-
-  formManager.setData(formData);
-
-  // Set form to ready state now that data is loaded
-  formManager.ready();
 
   // Update join date
   updateJoinDate();
 
   // Update role badges
   updateRoleBadges(account);
+}
+
+// The stored `personal` part as the form's fields hold it, in their nested names
+function personalFields(personal) {
+  // Format birthday if it exists
+  let birthdayValue = '';
+  if (personal?.birthday?.timestamp && personal.birthday.timestampUNIX > 0) {
+    const date = new Date(personal.birthday.timestamp);
+    // Format as YYYY-MM-DD for HTML date input
+    birthdayValue = date.toISOString().split('T')[0];
+  }
+
+  // Format phone country code
+  let phoneCountryCode = '+1'; // Default to US/Canada
+  if (personal?.telephone?.countryCode) {
+    phoneCountryCode = `+${personal.telephone.countryCode}`;
+  }
+
+  return {
+    name: {
+      first: personal?.name?.first || '',
+      last: personal?.name?.last || '',
+    },
+    birthday: birthdayValue,
+    gender: personal?.gender || '',
+    location: {
+      country: personal?.location?.country || '',
+      region: personal?.location?.region || '',
+      city: personal?.location?.city || '',
+      street: personal?.location?.street || '',
+      postalCode: personal?.location?.postalCode || '',
+    },
+    telephone: {
+      countryCode: phoneCountryCode,
+      national: personal?.telephone?.national?.toString() || '',
+    },
+  };
 }
 
 // Setup profile form
@@ -83,6 +95,10 @@ function setupProfileForm() {
   formManager.on('submit', async ({ data }) => {
     // Update user profile
     await updateUserProfile(data);
+
+    // The fields show what was saved, a phone number without its spaces. The rest of the
+    // page has it already: the account is followed
+    formManager.setData({ personal: personalFields(data.personal) });
 
     // Show success message
     formManager.showSuccess('Profile updated successfully!');
@@ -120,9 +136,6 @@ async function updateUserProfile(data) {
 
   // Use merge to only update specified fields
   await userDocRef.set(data, { merge: true });
-
-  // Re-read the account so auth.user and every binding show what was just saved
-  await omega.auth.reload();
 
   console.log('Profile successfully updated in Firestore');
 }

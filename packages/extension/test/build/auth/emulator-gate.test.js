@@ -1,72 +1,98 @@
-// The background SW connects Firebase Auth to the local emulator ONLY on a testing
-// build, and its whole signal is the `config.environment` the bundle task BAKED into
-// OMEGA_BUILD_JSON (a service worker has no `process.env`). This drives the real
-// composeBuildJson under each build lane into the real helpers, then pins, by source
-// (lib/background-auth.js), that the emulator call sits behind exactly that check.
+// Which sign-in service the background worker talks to, by what its build is for: the auth emulator
+// in a testing and in a development build, on the port its `config.dev.ports` names, and never in a
+// production build, though the worker is told of that port too. Each is a real build with its real
+// worker in a real Chrome, signed in as a person does. A local server stands in the emulator's
+// place and tells what it was asked; the run's offline switch keeps every build off Google's own.
 
-const path = require('path');
-const fs   = require('fs');
-const { SRC, stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
-
-const helpers   = require(path.join(SRC, 'utils', 'mode-helpers.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, ownEnv } = require('@omega.js/extension/test');
-const BACKGROUND = fs.readFileSync(path.join(SRC, 'background.js'), 'utf8');
-const BACKGROUND_AUTH = fs.readFileSync(path.join(SRC, 'lib', 'background-auth.js'), 'utf8');
+const { describe, test, before, after, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
+const { chromeMissing } = require('../../../dist/vendor/devkit/test/browser.js');
+const { answerOf } = require('../../../dist/vendor/devkit/test/sign-in-trips.js');
+const { omegaExtension } = require('../../lib/_omega-extension.js');
+const { identityServer, startSignIn, signIn, BRAND } = require('../../lib/_identity-server.js');
 
-// Every name a lane states itself by.
-const LANE_NAMES = ['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'NODE_ENV'];
+// Notes each address the worker asks, the Firebase SDK's among them: every call is passed on.
+const NOTES_REQUESTS = `
+globalThis.asked = [];
+const { fetch } = globalThis;
+globalThis.fetch = (address, ...rest) => {
+  asked.push(address.url ?? String(address));
+  return fetch(address, ...rest);
+};
+omega.initialize();
+`;
 
-// Compose a real snapshot under the given build mode and hand back its `config`
-// blob: exactly what the SW reads out of OMEGA_BUILD_JSON.
-async function bakeConfig(mode) {
-  const tmp = stageProject({ pkg: `{ "name": "gate-ext", "version": "1.0.0" }` });
+// The same, but a worker that starts once `isUnnamed` is stored is not told of the emulator's port.
+const LOSES_PORT = NOTES_REQUESTS.replace('omega.initialize();', `
+chrome.storage.local.get('isUnnamed').then(({ isUnnamed }) => {
+  if (isUnnamed) delete omega.config.dev.ports.auth;
+  omega.initialize();
+});`);
 
-  // Each lane the way a real run states it: `omega build` sets OMEGA_BUILD_MODE,
-  // `omega test` names OMEGA_ENVIRONMENT=testing, and a dev boot names nothing.
-  const env = ownEnv(LANE_NAMES);
-  if (mode === 'testing')    env.OMEGA_ENVIRONMENT = 'testing';
-  if (mode === 'production') env.OMEGA_BUILD_MODE  = 'true';
+// Counts the sign-ins the worker is done with, however each one ended: every call is passed on.
+const COUNTS = `
+globalThis.ended = 0;
+const { finishSignIn } = omega.auth;
+omega.auth.finishSignIn = async (address) => {
+  try { return await finishSignIn.call(omega.auth, address); } finally { globalThis.ended += 1; }
+};
+omega.initialize();
+`;
 
-  return inProject(tmp, async (task) => (await task.composeBuildJson()).config, 'gulp/tasks/bundle.js', { env });
-}
+const BUILDS = [
+  { environment: 'testing', emulated: true },
+  { environment: 'development', emulated: true },
+  { environment: 'production', emulated: false },
+];
 
-// The SW's own resolution: an env naming no lane, config-baked signals only.
-function isTestingInServiceWorker(config) {
-  return helpers.isTesting.call({ config }, { env: ownEnv(LANE_NAMES) });
-}
+describe('the auth emulator and the background worker', { skip: chromeMissing(__dirname) }, () => {
+  let identity;
+  before(async () => { identity = await identityServer(); });
+  after(() => identity?.close());
 
-describe('background auth-emulator gate: testing builds only', () => {
-  const step = steps();
+  for (const { environment, emulated } of BUILDS) {
+    test(`a ${environment} build ${emulated ? 'signs in to the emulator, on the port it was told of' : 'never asks the emulator'}`, async (t) => {
+      const token = `a-token-of-${environment}`;
+      const extension = await omegaExtension({ ...BRAND, ports: identity.ports, top: COUNTS, environment });
+      t.after(() => extension.close());
 
-  test('a testing build bakes environment=testing and the SW resolves isTesting() true', step(async () => {
-    const config = await bakeConfig('testing');
-    assert.strictEqual(config.environment, 'testing');
-    assert.strictEqual(isTestingInServiceWorker(config), true);
-  }));
+      await extension.visit(t, answerOf(await startSignIn(t, extension), { token }));
+      await t.waitFor(async () => assert.ok(await extension.inWorker(() => globalThis.ended) > 0, 'the worker never finished the sign-in'), { timeout: SPAWN_TIMEOUT });
 
-  test('a production build never trips the gate', step(async () => {
-    const config = await bakeConfig('production');
-    assert.strictEqual(config.environment, 'production');
-    assert.strictEqual(isTestingInServiceWorker(config), false);
-  }));
+      assert.deepStrictEqual(identity.tokens().filter((asked) => asked === token), emulated ? [token] : []);
+      assert.strictEqual(await extension.inWorker(() => omega.auth.user.authenticated), emulated);
+    });
+  }
 
-  test('a dev build never trips the gate', step(async () => {
-    const config = await bakeConfig('development');
-    assert.strictEqual(config.environment, 'development');
-    assert.strictEqual(isTestingInServiceWorker(config), false);
-  }));
+  test('a development build whose map names no emulator port holds no Firebase sign-in: a custom token is refused, and nothing asks the live project', async (t) => {
+    const { hosting } = identity.ports;
+    const extension = await omegaExtension({ ...BRAND, ports: { hosting }, top: NOTES_REQUESTS, environment: 'development' });
+    t.after(() => extension.close());
 
-  test('the SW calls connectAuthEmulator once, only inside the isTesting() gate', step(() => {
-    const calls = BACKGROUND_AUTH.match(/connectAuthEmulator\(/g) || [];
-    assert.strictEqual(calls.length, 1);
-    assert.strictEqual(BACKGROUND.includes('connectAuthEmulator'), false);
-    assert.strictEqual(/if \(this\.omega\.isTesting\(\)\) \{[\s\S]*?const url = getAuthEmulatorUrl\(this\.omega\);\s*this\.logger\.log\([^\n]*\);\s*connectAuthEmulator\(this\._firebaseAuth, url, /.test(BACKGROUND_AUTH), true);
-    // The baked map is the ONLY source (a SW can't read a bumped
-    // OMEGA_AUTH_PORT, so the bake carries it): no classic 9099 fallback.
-    for (const source of [BACKGROUND, BACKGROUND_AUTH]) {
-      assert.strictEqual(source.includes('AUTH_EMULATOR_PORT'), false);
-      assert.strictEqual(source.includes('9099'), false);
-    }
-  }));
+    const isRefused = await extension.inWorker(() => omega.auth.signInWithCustomToken('a-token').then(() => false, () => true));
+    const { holds, asked } = await extension.inWorker(() => ({ holds: Boolean(omega.auth._firebaseAuth), asked: globalThis.asked }));
+
+    assert.deepStrictEqual({ isRefused, holds, live: asked.filter((address) => address.includes('googleapis.com')) }, { isRefused: true, holds: false, live: [] });
+  });
+
+  // Firebase asks its project about a saved session as it starts
+  test('a development build that has lost its emulator port leaves the session it kept alone: nobody is signed in, and nothing asks the live project about it', async (t) => {
+    const extension = await omegaExtension({ ...BRAND, ports: identity.ports, top: LOSES_PORT, environment: 'development' });
+    t.after(() => extension.close());
+    await signIn(t, extension);
+    await extension.inWorker(async () => { await chrome.storage.local.set({ isUnnamed: true }); });
+    await extension.stopWorker(t);
+
+    // A message wakes the next worker, which waits until it is attached
+    const woken = extension.openPage(t, 'popup').then((popup) => popup.run(async () => {
+      await omega.messenger.send({ destination: 'background', command: 'nobody-answers' });
+    }));
+    await extension.attachWorker();
+    await woken;
+    await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.state !== null), true), { timeout: SPAWN_TIMEOUT });
+
+    const asksLive = async () => assert.ok(await extension.inWorker(() => globalThis.asked.some((address) => address.includes('googleapis.com'))));
+    assert.strictEqual(await happensWithin(t, asksLive, { timeout: 750, interval: 1 }), false);
+    assert.strictEqual(await extension.inWorker(() => omega.auth.user.uid), null);
+  });
 });

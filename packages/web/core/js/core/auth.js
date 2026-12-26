@@ -1,6 +1,11 @@
+import { shownLink } from '@omega.js/client/modules/shown-link.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
-import { identify, readPlatformCookies } from '__main_assets__/js/libs/analytics.js';
+import { identify } from '__main_assets__/js/libs/analytics.js';
+import { holdsSignIn } from '__main_assets__/js/libs/auth/address-credentials.js';
 import { retryOrphanCleanup } from '__main_assets__/js/libs/auth/orphan.js';
+import { followReturnUrl, keepPageBefore, keepReturnUrl, readReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
+import { pageOf } from '__main_assets__/js/libs/auth/routes.js';
+import { claimTicks, isOpenBeforeTerms } from '__main_assets__/js/libs/auth/terms.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
 const logger = createLogger('auth');
@@ -19,6 +24,7 @@ export default function ({ omega }) {
 
   const authenticated = config.redirects.authenticated;
   const unauthenticated = config.redirects.unauthenticated;
+  const pagePath = document.documentElement.getAttribute('data-page-path') || '';
 
   // Log policy
   logger.log('policy:', policy, {
@@ -31,16 +37,34 @@ export default function ({ omega }) {
   // TODO: Remove this call AND the _legacyTranslateAppAuth function when legacy desktop app support is dropped
   _legacyTranslateAppAuth();
 
+  // An auth page keeps the address to come back to for the tab the moment it opens
+  if (policy === 'unauthenticated') {
+    keepReturnUrl();
+  }
+
+  // The pages somebody signs in through, `/token` among them, load again when Back
+  // brings them out of the browser's cache: such a page still holds the account
+  // state it was left with, so it would show its form to somebody signed in since.
+  if (policy === 'unauthenticated' || pageOf(pagePath) === '/token') {
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        window.location.reload();
+      }
+    });
+  }
+
   // Track if we just signed out to avoid redirect loops
   let justSignedOut = false;
 
-  // Setup Auth listener
+  // Who this page has met, `{ uid, isHandled }`, and whether the leftover check below dealt
+  // with them (null until it is asked); null while nobody is signed in
+  let met = null;
+
+  // Setup Auth listener: it runs at every change of the account, in the middle of a visit too
   try {
     omega.auth.listen({}, async (state) => {
       const user = state.user;
       const url = new URL(window.location.href);
-      const returnUrlRaw = url.searchParams.get('returnUrl');
-      const returnUrl = returnUrlRaw && omega.isValidRedirectUrl(returnUrlRaw) ? returnUrlRaw : null;
       const authSignout = url.searchParams.get('authSignout');
 
       // Log
@@ -55,11 +79,19 @@ export default function ({ omega }) {
         return;
       }
 
-      // Same courtesy for custom-token sign-ins (libs/auth/session-params.js):
-      // that handler owns the post-signin navigation (returnUrl), and this
-      // listener's authenticated-default redirect must not race it.
-      if (window.__OMEGA_CUSTOM_TOKEN_SIGNIN) {
-        logger.warn('Skipping state-change processing — custom-token sign-in owns navigation');
+      // Same courtesy for a sign-in by address (libs/auth/session-params.js), which
+      // leaves the page itself: somebody else may be signed in already, and their
+      // state can land before that handler runs, so one still to come is asked for too.
+      // A sign-in that fails lands the state again, so none passed over here is lost.
+      if (window.__OMEGA_CUSTOM_TOKEN_SIGNIN || (policy === 'unauthenticated' && holdsSignIn())) {
+        logger.warn('Skipping state-change processing: a sign-in by address owns navigation');
+        return;
+      }
+
+      // And for a provider being connected to the password account somebody just signed in to
+      // (libs/auth/oauth.js#connectPendingProvider), which leaves the page once it is
+      if (window.__OMEGA_CONNECTING_PROVIDER) {
+        logger.warn('Skipping state-change processing: a provider is being connected');
         return;
       }
 
@@ -108,60 +140,77 @@ export default function ({ omega }) {
           return;
         }
 
-        // The failed-delete backstop (libs/auth/orphan.js): only the browser whose
-        // .delete() failed knows about the orphan, so the retry runs here, on the
-        // marked uid alone. True means the user was deleted or signed out, so
-        // neither the policy nor the signup post below may run.
-        if (await retryOrphanCleanup(state)) {
+        const isNew = met?.uid !== user.uid;
+
+        if (isNew) {
+          met = { uid: user.uid, isHandled: null };
+        }
+
+        // The failed-delete backstop (libs/auth/orphan.js), once for each person, at the first
+        // account that was read. True means the user was deleted or signed out, so the policy
+        // below may not run, for a change that comes while it is on its way either.
+        if (!state.stale) {
+          met.isHandled ??= retryOrphanCleanup(state);
+        }
+
+        if (await met.isHandled) {
           return;
         }
 
-        // Send user signup metadata if account is new. Fire and forget: the
-        // redirect below must not sit behind a server round trip. It never throws,
-        // and its in-flight marker is the failure path: a post that never landed
-        // retries on the next page load.
-        sendUserSignupMetadata(omega, user);
+        // The backend says this person has not agreed to the terms, the one word that counts
+        // (never time, a missing record or a failed read): they agree first, whatever page
+        // this is, and /agree leads back to the whole address
+        if (state.termsRequired && !isOpenBeforeTerms(pagePath)) {
+          redirect('/agree', addressToReturn(url));
+          return;
+        }
 
-        // Prompt for push notification subscription (fire-and-forget)
-        omega.notifications.subscribe().catch((e) => {
-          logger.warn('Notification subscribe failed:', e.message);
-        });
+        // Prompt for push notification subscription (fire-and-forget), once for each person
+        if (isNew) {
+          omega.notifications.subscribe().catch((e) => {
+            logger.warn('Notification subscribe failed:', e.message);
+          });
+        }
 
         // Check if page requires user to be unauthenticated (e.g., signin page)
         if (policy === 'unauthenticated') {
-          // Check for returnUrl first (takes precedence)
-          if (returnUrl) {
-            redirect(returnUrl);
-            return;
+          // The ticks of a sign-up belong to the account that just appeared here, and the
+          // next page sends them (@omega.js/client's modules/activity.js)
+          if (pageOf(pagePath) === '/signup') {
+            claimTicks(user.uid);
           }
 
-          // Otherwise redirect to default authenticated destination
-          redirect(authenticated);
+          followReturnUrl();
           return;
         }
 
-        // Check if page requires specific roles (e.g., admin: true)
-        if (requiredRoles && !hasRequiredRoles(user, requiredRoles)) {
+        // Check if page requires specific roles (e.g., admin: true). An account that could not
+        // be read says nothing about them, and the backend guards the page's data itself
+        if (requiredRoles && !state.stale && !hasRequiredRoles(user, requiredRoles)) {
           logger.warn('User missing required roles:', requiredRoles);
           redirect(authenticated);
           return;
         }
       } else {
         // User is not authenticated
+        met = null;
 
-        // If we just signed out and have returnUrl, stay on the page
-        if (justSignedOut && returnUrl) {
+        // If we just signed out and the ADDRESS has a returnUrl, stay on the page.
+        // The tab's kept one says nothing about this sign-out.
+        if (justSignedOut && url.searchParams.has('returnUrl') && readReturnUrl()) {
           justSignedOut = false; // Reset flag
           return; // Stay on current page to allow re-authentication
         }
 
         // Check if page requires authentication (e.g., account page)
         if (policy === 'authenticated') {
-          redirect(unauthenticated, window.location.href);
+          redirect(unauthenticated, addressToReturn(url));
         }
 
-        // Append returnUrl to all signup/signin links so users return here after auth
-        updateAuthLinks();
+        // A sign-in link that named no page leads back to the one it sits on
+        if (policy === 'unauthenticated') {
+          keepPageBefore();
+        }
       }
     });
   } catch (e) {
@@ -194,201 +243,30 @@ function redirect(url, returnUrl) {
     newURL.searchParams.set('returnUrl', returnUrl);
   }
 
-  // Log
-  logger.log('Redirecting to:', newURL.href);
+  // Log the route alone: the returnUrl is this page's whole address, and an address
+  // can carry a credential in its query
+  logger.log('Redirecting to:', newURL.pathname);
 
   // Redirect to the new URL
   window.location.href = newURL;
 }
 
-// Add returnUrl to all signup/signin links so users return to the current page after auth
-// Uses click handler so the return URL always reflects the *current* location (e.g. after chat ID is added)
-function updateAuthLinks() {
-  // Mounted: a link's pathname carries the site's base path, so the routes
-  // compared against it carry it too
-  const authPaths = ['/signin', '/signup'].map(siteUrl);
-
-  document.querySelectorAll('a[href]').forEach(($link) => {
-    try {
-      const href = new URL($link.href, window.location.origin);
-
-      if (!authPaths.includes(href.pathname)) { return; }
-
-      $link.addEventListener('click', (e) => {
-        const url = new URL($link.href, window.location.origin);
-        const currentUrl = new URL(window.location.href);
-        const existingReturnUrl = currentUrl.searchParams.get('returnUrl');
-
-        if (existingReturnUrl) {
-          url.searchParams.set('returnUrl', existingReturnUrl);
-        } else if (!authPaths.includes(currentUrl.pathname)) {
-          url.searchParams.set('returnUrl', window.location.href);
-        }
-
-        $link.href = url.toString();
-      });
-    } catch (e) {}
-  });
-}
-
-// The in-flight marker for the post-auth signup request. The account doc's flag
-// cannot hold the gate alone: the route writes it late, so every page load before
-// then would post again. The client's storage module wraps every browser access
-// itself, so private mode needs no guard here.
-const SIGNUP_METADATA_MARKER = 'temporary.signupMetadata';
-
-// A marker older than this counts as absent: localStorage outlives the tab, so a
-// crash while the post is in flight would otherwise gate this account for good.
-// Ten minutes is far longer than the route takes to write its flag.
-const SIGNUP_MARKER_TTL_MS = 10 * 60 * 1000;
-
-// The marker is per uid — a shared browser must not let one account's in-flight post
-// silence the next account's. No uid (a signed-out User) means no marker, which is
-// the behaviour that shipped before this gate existed.
-function signupMetadataMarkerKey(user) {
-  const uid = user.uid;
-
-  return uid ? `${SIGNUP_METADATA_MARKER}.${uid}` : null;
-}
-
-// A marker gates only while it is FRESH: an expired one is dropped on read and
-// reads as absent, so the post it was holding back goes out.
-function readSignupMetadataMarker(omega, key) {
-  const marked = omega.storage.get(key, 0);
-
-  if (!marked) {
-    return false;
-  }
-
-  if (Date.now() - marked > SIGNUP_MARKER_TTL_MS) {
-    omega.storage.remove(key);
-
-    return false;
-  }
-
-  return true;
-}
-
 /**
- * Send user metadata to server (affiliate, UTM params, etc.). The SERVER half of
- * `sign_up` fires from this request, the only moment the backend hears from the
- * browser that just registered, so its IP, user agent and the platform cookies
- * below are the whole match quality of every registration. Exported for testing:
- * the payload is a contract with `routes/user/signup`.
- *
- * @param {object} omega - The web runtime instance.
- * @param {User} user - The signed-in User (its `flags.signupProcessed` gates the post).
- * @returns {Promise<void>}
+ * This page's whole address, to come back to. `/token` leaves a sign-in token in its own
+ * for the extension, and that is not handed on: another page's address and its history
+ * would hold it.
+ * @param {URL} url
+ * @returns {string}
  */
-export async function sendUserSignupMetadata(omega, user) {
-  // Declared out here so the catch below can clear it: a post that never landed
-  // must not leave the gate closed behind it.
-  let markerKey = null;
+function addressToReturn(url) {
+  const address = new URL(url);
 
-  try {
-    // Skip on auth pages — the redirect off them fires immediately and would
-    // abort this fire-and-forget request; the destination page sends it instead.
-    const pagePath = document.documentElement.getAttribute('data-page-path');
-    const authPages = ['/signin', '/signup', '/reset'];
-    if (authPages.includes(pagePath)) {
-      return;
-    }
-
-    // The user doc's flags.signupProcessed is the single source of truth. We have the full
-    // account doc on every page load, so gate on it directly — no account-age window, no
-    // client-only localStorage flag. Fire whenever the doc shows signup is unprocessed; the
-    // server is idempotent and rejects if it was already processed.
-    const signupProcessed = user.flags.signupProcessed === true;
-    markerKey = signupMetadataMarkerKey(user);
-
-    /* @dev-only:start */
-    logger.log('signupProcessed:', signupProcessed);
-    /* @dev-only:end */
-
-    // The doc caught up: the marker did its job and is done. A marker that
-    // outlives the flag would silence a retry the doc still needs (the other
-    // place it is cleared is a failed post, in the catch below).
-    if (signupProcessed) {
-      if (markerKey) {
-        omega.storage.remove(markerKey);
-      }
-
-      return;
-    }
-
-    // A post for this uid is already in flight (or landed and the doc has not caught
-    // up yet). A page load in that window that posted again would collect a
-    // "Signup has already been processed" 400.
-    if (markerKey && readSignupMetadataMarker(omega, markerKey)) {
-      logger.log('Skipping user metadata — a signup post is already in flight for this account');
-
-      return;
-    }
-
-    // Attribution from storage, plus the platform cookies read FRESH and never
-    // persisted: a stale `_fbc` would match the wrong click. They ride under
-    // `attribution.cookies`, the shape the checkout intent sends and the
-    // backend's `match-data.js` reads.
-    const storedAttribution = omega.storage.get('attribution', {});
-    const cookies = readPlatformCookies();
-    const attribution = Object.keys(cookies).length
-      ? { ...storedAttribution, cookies }
-      : storedAttribution;
-    const consent = omega.storage.get('consent', {});
-    // The tracking-consent snapshot: its own key and its own payload field, stored
-    // verbatim beside attribution. Distinct from `consent` above, which is the
-    // legal/marketing decision the signup form captures and the route interprets.
-    const trackingConsent = omega.storage.get('trackingConsent', null);
-
-    // Build the payload
-    const payload = {
-      // New structure
-      attribution: attribution,
-      context: omega.utilities.getContext(),
-      consent: consent,
-      trackingConsent: trackingConsent,
-    };
-
-    // Log
-    logger.log('Sending user metadata:', payload);
-
-    // Mark the post in flight BEFORE it goes out: the doc's flag lands seconds
-    // later, and a navigation in between is exactly what re-fired this request.
-    if (markerKey) {
-      omega.storage.set(markerKey, Date.now());
-    }
-
-    // Make API call to send signup metadata (route resolves via getApiUrl;
-    // usage from the omega-properties header syncs into bindings automatically)
-    const response = await omega.request('/omega/user/signup', {
-      method: 'POST',
-      tries: 3,
-      body: payload,
-    });
-
-    // Log — the server set flags.signupProcessed on the doc, so the next page load
-    // that reads it clears the marker above and this never fires again.
-    logger.log('User metadata sent successfully:', response);
-  } catch (error) {
-    logger.error('Error sending user metadata:', error);
-    // Never throw: that would block the signup flow. The server's "already
-    // processed" 400 means the doc's flag is about to land, so the marker stays.
-    // Every other failure processed nothing, so the marker is cleared and the
-    // next page load retries.
-    const alreadyProcessed = error?.code === 400 && `${error.message}`.includes('already been processed');
-    if (markerKey && !alreadyProcessed) {
-      omega.storage.remove(markerKey);
-    }
-
-    /* @dev-only:start */
-    omega.utilities.showNotification(
-      alreadyProcessed
-        ? `[DEV] Signup metadata was already processed. The marker holds until flags.signupProcessed lands.`
-        : `[DEV] Failed to send signup metadata. The in-flight marker was cleared — the next page load retries.`,
-      { type: 'warning', timeout: 1000 }
-    );
-    /* @dev-only:end */
+  // Asked first: a delete writes the query anew, changed or not
+  if (address.searchParams.has('authToken')) {
+    address.searchParams.delete('authToken');
   }
+
+  return address.href;
 }
 
 // LEGACY: Translate older desktop app auth params to this page's format
@@ -421,5 +299,5 @@ function _legacyTranslateAppAuth() {
   url.searchParams.delete('cb');
   window.history.replaceState({}, '', url.toString());
 
-  logger.log('Translated legacy app params:', url.toString());
+  logger.log('Translated legacy app params:', shownLink(url.toString()));
 }

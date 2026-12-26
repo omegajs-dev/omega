@@ -8,7 +8,6 @@
  * and refuses what it has no answer for. Run `npx omega build` first.
  */
 const assert = require('node:assert/strict');
-const build = require('@omega.js/extension/build');
 const { describe, test, extension, callPage, evaluateInWorker } = require('@omega.js/extension/test');
 
 const NOTES = '/notes';
@@ -17,13 +16,14 @@ const NOTES = '/notes';
 const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const TOKEN = `${part({ alg: 'none' })}.${part({ sub: 'uid-1', iat: 0, exp: 4102444800 })}.x`;
 
-// Runs in the worker: what its fetch answers until the next case, by the end of the address.
+// Runs in the worker: what its fetch answers until the next case, by the end of the path, which is
+// the same at Google and at the emulator of a testing build.
 function answerFetch({ token, notes }) {
   const calls = globalThis.notesCalls = [];
   const answers = {
     'accounts:signInWithCustomToken': () => ({ idToken: token, refreshToken: token, expiresIn: '3600' }),
     'accounts:lookup': () => ({ users: [{ localId: 'uid-1', email: 'ada@brand.test' }] }),
-    'securetoken.googleapis.com/v1/token': () => ({ access_token: token, refresh_token: token, expires_in: '3600', user_id: 'uid-1' }),
+    '/v1/token': () => ({ access_token: token, refresh_token: token, expires_in: '3600', user_id: 'uid-1' }),
     '/omega/user': () => ({ user: {} }),
     '/notes': ({ method, body }) => {
       if (method === 'POST') return { note: { id: 'new', text: body.text } };
@@ -33,7 +33,7 @@ function answerFetch({ token, notes }) {
 
   globalThis.fetch = async (address, { method = 'GET', headers = {}, body } = {}) => {
     const { pathname, search } = new URL(address);
-    const key = Object.keys(answers).find((end) => pathname.endsWith(end) || address.endsWith(end));
+    const key = Object.keys(answers).find((end) => pathname.endsWith(end));
     if (!key) throw new TypeError(`no answer for ${pathname}`);
     const asked = { method, body: key === '/notes' && body ? JSON.parse(body) : undefined };
     if (key === '/notes') calls.push({ url: `${pathname}${search}`, ...asked, signed: headers.Authorization === `Bearer ${token}` });
@@ -65,15 +65,27 @@ async function background({ notes = [] } = {}) {
     send,
     calls: () => inWorker(() => globalThis.notesCalls),
     badge: () => inWorker(() => chrome.action.getBadgeText({})),
-    signIn: () => landOnSite(page),
+    signIn: () => signInOnSite({ page, send, inWorker }),
   };
 }
 
+// Runs in the worker: the address of the website's sign-in page that opened in a tab, which closes again.
+async function takeSignInTab() {
+  const tabs = await chrome.tabs.query({});
+  const { id, url, pendingUrl } = tabs.find((tab) => (tab.pendingUrl || tab.url || '').includes('/signin?'));
+  await chrome.tabs.remove(id);
+  return pendingUrl || url;
+}
+
 /**
- * Sign background in the way a user does: the brand's site, served by request interception,
- * lands with a token, and background closes the tab once the account is its own.
+ * Sign background in the way a user does: "Sign in" opens the brand's site, whose answer comes on
+ * its /token page, served by request interception; background closes that tab once the account is its own.
  */
-async function landOnSite(page) {
+async function signInOnSite({ page, send, inWorker }) {
+  await send({ command: 'omega:signIn' });
+  const answer = new URL(new URL(await inWorker(takeSignInTab)).searchParams.get('returnUrl'));
+  answer.searchParams.set('authToken', 'a-custom-token');
+
   const tab = await page();
   const closed = new Promise((resolve) => { tab.once('close', resolve); });
   await tab.setBypassServiceWorker(true);
@@ -82,9 +94,8 @@ async function landOnSite(page) {
     ? request.respond({ status: 200, contentType: 'text/html', body: '<!doctype html>' })
     : request.abort()));
 
-  const address = `${new URL(build.getConfig().brand.url).origin}/?authToken=a-custom-token`;
   // The tab may close before its load is told, which rejects the goto
-  await tab.goto(address).catch((error) => { if (!tab.isClosed()) throw error; });
+  await tab.goto(answer.href).catch((error) => { if (!tab.isClosed()) throw error; });
   await closed;
 }
 
@@ -158,7 +169,7 @@ describe('background notes commands (packaged)', () => {
   test('commands it does not own, and messages addressed elsewhere, are left alone', async () => {
     const { send } = await background();
 
-    assert.deepStrictEqual(await send({ command: 'omega:syncAuth' }), { needsSync: false }, 'the auth lane answers its own');
+    assert.strictEqual((await send({ command: 'omega:syncAuth' })).needsSync, false, 'the auth lane answers its own');
     assert.strictEqual(await send({ command: 'toString' }), null, 'nobody answers');
     assert.strictEqual(await send({ command: 'notes:count', destination: 'popup' }), null);
   });

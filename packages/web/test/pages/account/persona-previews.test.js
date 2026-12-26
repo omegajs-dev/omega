@@ -18,7 +18,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /**
- * A referral as `routes/user/signup` appends it to the referrer's doc: the
+ * A referral as a sign-up's job appends it to the referrer's doc: the
  * referred account's uid and an ISO timestamp, and nothing else.
  */
 function referral(uid, ago) {
@@ -35,7 +35,7 @@ function session(uid, platform, ip, ago) {
 
 /**
  * The attribution an account that CAME IN through a referral carries:
- * `attribution.affiliate`, written by routes/user/signup from the request and
+ * `attribution.affiliate`, written by routes/user/activity from the request and
  * seeded onto the Referred persona (buildInboundReferral). Its timestamp is the
  * same ISO string the referrer's own list entry carries.
  */

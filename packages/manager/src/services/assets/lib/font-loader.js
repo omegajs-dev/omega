@@ -1,12 +1,11 @@
 /**
- * Font loader for wordmark/combomark generation — resolves `brand.font`
- * (a font filename without extension, e.g. `Inter-Bold`) to a parsed
- * opentype.js Font.
+ * Font loader for the generated logos: resolves a font filename without
+ * extension, such as `brand.font`, to a parsed opentype.js Font.
  *
- * Search order: `assets/fonts/` at the strongest level holding the font
- * (the brand's own, else its company tree's), then the system font
- * directories. No font is packaged and there is no default: the brand (or
- * its company) owns the font choice, since a licensed font cannot ship.
+ * Search order: `assets/fonts/` at the strongest level holding the font (the
+ * brand's own, else its company tree's, else omega's), then the system font
+ * directories. omega ships ONE font, STARTER_FONT, and `brand.font` has no
+ * default: the brand or its company owns that choice.
  */
 const { join } = require('node:path');
 const { homedir } = require('node:os');
@@ -14,7 +13,14 @@ const jetpack = require('fs-jetpack');
 const opentype = require('opentype.js');
 const { levelFile } = require('@omega.js/config');
 
+// The letter of a starter brandmark where no `brand.font` is set. The file is Inter 4.1's Latin
+// part, the overlapping parts of a letter merged: `fill-rule="evenodd"` would show each overlap.
+const STARTER_FONT = 'Inter-Bold';
+
 const FONT_EXTENSIONS = ['.otf', '.ttf', '.woff'];
+
+// The folder whose `assets/fonts/` is omega's own level
+const FRAMEWORK_ROOT = join(__dirname, '..', '..', '..');
 
 const SYSTEM_FONT_DIRS = [
   join(homedir(), 'Library', 'Fonts'),
@@ -35,7 +41,7 @@ const SYSTEM_FONT_DIRS = [
 function findFontFile(name, brandRoot, { companyRoot, env = process.env } = {}) {
   const names = FONT_EXTENSIONS.map((ext) => `${name}${ext}`);
 
-  const held = levelFile(names.map((file) => join('assets', 'fonts', file)), { brandRoot, companyRoot, env });
+  const held = levelFile(names.map((file) => join('assets', 'fonts', file)), { brandRoot, companyRoot, frameworkRoot: FRAMEWORK_ROOT, env });
   if (held) {
     return held.path;
   }
@@ -59,12 +65,13 @@ function findFontFile(name, brandRoot, { companyRoot, env = process.env } = {}) 
  * @param {string} name - Font filename without extension
  * @param {string} brandRoot - Brand repo root
  * @param {object} [options] - findFontFile's options
- * @returns {Object|null} `{ font, fontPath }`, or null when no file was found
+ * @returns {Object} `{ font, fontPath }`
+ * @throws {Error} When no file was found: a font that is named and missing is a failed intent
  */
 function loadFont(name, brandRoot, options) {
   const fontPath = findFontFile(name, brandRoot, options);
   if (!fontPath) {
-    return null;
+    throw new Error(`font "${name}" not found: looked in assets/fonts/ of the brand, of its company and of omega itself, then in the system font dirs`);
   }
 
   const buffer = jetpack.read(fontPath, 'buffer');
@@ -73,4 +80,4 @@ function loadFont(name, brandRoot, options) {
   return { font: opentype.parse(arrayBuffer), fontPath };
 }
 
-module.exports = { loadFont, findFontFile };
+module.exports = { STARTER_FONT, loadFont, findFontFile };

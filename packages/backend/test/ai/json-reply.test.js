@@ -8,6 +8,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { REAL_PROVIDERS, askModel } = require('../lib/_model-server.js');
+const { assertNoneHolds } = require('../lib/_request-lines.js');
 
 const ORDER = { orderNumber: '42', status: 'shipped' };
 const JSON_TEXT = '{"orderNumber":"42","status":"shipped"}';
@@ -27,10 +28,12 @@ for (const provider of REAL_PROVIDERS) {
       });
     }
 
-    test('one that holds no JSON fails the request, naming the provider', async (t) => {
-      const { answer } = askModel(t, { provider, response: 'json', turns: ['I cannot find that order.'] });
+    test('one that holds no JSON fails the request, naming the provider, and no line repeats it', async (t) => {
+      const reply = 'I cannot find that order.';
+      const { answer, calls } = askModel(t, { provider, response: 'json', turns: [reply] });
 
-      await assert.rejects(answer, { message: `${provider} sent no readable JSON: no object or array in it. The reply starts: "I cannot find that order."` });
+      await assert.rejects(answer, { message: `${provider} sent no readable JSON: no object or array in it`, reply });
+      assertNoneHolds(calls.map(({ line }) => line), [reply]);
     });
 
     test('a tool-call turn keeps its text as it came', async (t) => {

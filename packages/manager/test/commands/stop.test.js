@@ -56,7 +56,7 @@ const VERBS = {
     argv: ['update'],
     targets: ['web'],
     pins: { '@omega.js/manager': '0.1.0' },
-    files: { ...frameworkTarget('web', ''), 'bin/npu': '#!/bin/sh\nexit 1\n', 'bin/npm': NPM_STAND_IN, 'bin/install.js': PROGRAM },
+    files: { ...frameworkTarget('web', ''), 'bin/npu': NPM_STAND_IN, 'bin/npm': NPM_STAND_IN, 'bin/install.js': PROGRAM },
   },
   deploy: {
     argv: ['deploy', '--direct'],

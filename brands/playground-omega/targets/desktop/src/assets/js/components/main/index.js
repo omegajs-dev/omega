@@ -8,7 +8,7 @@
  * JS), omega.desktop.ipc (answers notes:focus and
  * notes:create from main, reports each count), omega.desktop.storage (the app
  * store, where main keeps the last count), omega.storage (the page store, the
- * settings window's notes.confirmDelete), and omega.auth.reload() after a create.
+ * settings window's notes.confirmDelete), and omega.auth.listen().
  */
 import omega from '@omega.js/desktop/renderer';
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
@@ -46,9 +46,6 @@ omega.initialize()
 
       await omega.request(NOTES_ROUTE, { method: 'POST', body: { text } });
       await load();
-
-      // The one re-read of the account, beside the listen() below
-      await omega.auth.reload();
     };
 
     // FormManager owns the submit lifecycle; a throw here is the error it shows
@@ -87,9 +84,18 @@ omega.initialize()
         .catch((error) => utilities.showNotification(error.message, { type: 'danger' }));
     });
 
-    // Every landed auth state: a signed-in user gets their list; a signed-out
-    // one an empty list (the view's bindings show the sign-in prompt)
+    // Whose list is on the page: null for nobody, undefined before the first state
+    let shownFor;
+
+    // A signed-in user gets their list; a signed-out one an empty list (the view's
+    // bindings show the sign-in prompt). A change of the same account loads nothing.
     omega.auth.listen(({ user }) => {
+      if (user.uid === shownFor) {
+        return;
+      }
+
+      shownFor = user.uid;
+
       if (!user.authenticated) {
         renderNotes({ omega, $list, $empty, notes: [] });
         return;

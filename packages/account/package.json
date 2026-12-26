@@ -6,6 +6,11 @@
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./account-holder": "./src/account-holder.js",
+    "./session-user": "./src/session-user.js",
+    "./saved-account": "./src/saved-account.js",
+    "./fetch-account": "./src/fetch-account.js",
+    "./profile": "./src/profile.js",
     "./schema": "./src/schema.js",
     "./stamp": "./src/stamp.js",
     "./engine": "./src/engine.js",
@@ -24,7 +29,7 @@
     "workkit-core": "^0.119.0"
   },
   "engines": {
-    "node": ">=22.22"
+    "node": ">=24"
   },
   "author": "ITW Creative Works",
   "license": "Elastic-2.0"

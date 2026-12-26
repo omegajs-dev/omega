@@ -1,19 +1,20 @@
 /**
  * `omega update` core: classification, wanted-resolution, the hold npm's own
- * settings put on young releases, file:-spec skipping, install selection, and
- * install-command routing (npu vs npm). Every lookup reads a real registry on a
- * loopback port, set through the env as npm's own is; an install is recorded,
- * but in the cases named for real npm.
+ * settings put on young releases, file:-spec skipping, install selection, the way
+ * an install goes, and the newer omega a deploy names. Every lookup reads a real
+ * registry on a loopback port, set through the env as npm's own is; an install is
+ * recorded, but in the cases named for real npm.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, writeTree } = require('@omega.js/devkit/test');
+const { stripVTControlCharacters } = require('node:util');
+const { describe, test, before, after, mkTmp, writeTree, writeLinkedTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const update = require('../../src/update.js');
-const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
-const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
-const { day, agedPackage, npmEnv, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../lib/_aged-package.js');
+const { startRegistry, npmEnv } = require('@omega.js/devkit/test/loopback-registry');
+const { recordTools, plainNpmPath, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
+const { day, agedPackage, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../lib/_aged-package.js');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -122,9 +123,30 @@ async function runOver(name, spec, flags = {}) {
   const logger = collectLogger();
   const commands = [];
   const { selection } = await update.runUpdate({
-    dir, logger, env, hold: WEEK_HOLD, hasNpu: false, execFn: (command) => commands.push(command), ...flags,
+    dir, logger, env, hold: WEEK_HOLD, route: 'npm', execFn: (command) => commands.push(command), ...flags,
   });
-  return { commands, lines: logger.lines, selection };
+  return { commands, lines: logger.lines.map(stripVTControlCharacters), selection };
+}
+
+// ─── The newer omega ─────────────────────────────────────────────────────────
+
+const FRAMEWORK = '@omega.js/web';
+
+/**
+ * Ask whether a target with omega 1.0.0 is behind, npm set to a registry whose newest omega is `latest`.
+ * @param {object} t - The case
+ * @param {string} latest
+ * @param {{ daysAgo?: number, npmrc?: string, spec?: string, dir?: string }} [world] - How old that release is, what the
+ *   person's own npm settings hold, what the target's manifest does, and another target in its place
+ * @returns {Promise<{ newer: object|null, asked: string[] }>} The answer, and the paths the registry was asked for
+ */
+async function newerThan(t, latest, {
+  daysAgo = 30, npmrc, spec = '1.0.0', dir = stageTarget({ name: 'site', dependencies: { [FRAMEWORK]: spec } }, { [FRAMEWORK]: '1.0.0' }),
+} = {}) {
+  const time = { '1.0.0': day(90), [latest]: day(daysAgo) };
+  const held = await startRegistry({ [FRAMEWORK]: { latest, versions: Object.keys(time), time } });
+  t.after(held.close);
+  return { newer: await update.newerRelease({ dir, name: FRAMEWORK, env: npmEnv(held, npmrc) }), asked: held.requests };
 }
 
 describe('update', () => {
@@ -234,9 +256,9 @@ describe('update', () => {
       'targets/site/package.json': JSON.stringify({ name: 'site', private: true }),
     }, 'devkit-hold-');
 
-    const atRoot = await update.readHold({ dir: brand, hasNpu: false, env });
+    const atRoot = await update.readHold({ dir: brand, route: 'npm', env });
     assert.deepStrictEqual(atRoot.before, new Date('2026-12-01T00:00:00.000Z'));
-    assert.deepStrictEqual(await update.readHold({ dir: path.join(brand, 'targets', 'site'), hasNpu: false, env }), atRoot);
+    assert.deepStrictEqual(await update.readHold({ dir: path.join(brand, 'targets', 'site'), route: 'npm', env }), atRoot);
   });
 
   for (const [where, folder] of [['of its own', 'alone'], ['that is a workspace of a bigger root', 'bigger/brand']]) {
@@ -254,7 +276,7 @@ describe('update', () => {
       // `npm test` names the global file and folder to all it starts, and either name would win over PREFIX
       const typed = Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_(globalconfig|prefix)$/i.test(name)));
 
-      const hold = await update.readHold({ dir: path.join(root, folder, 'targets', 'site'), hasNpu: false, env: { ...typed, PREFIX: path.join(root, 'global') } });
+      const hold = await update.readHold({ dir: path.join(root, folder, 'targets', 'site'), route: 'npm', env: { ...typed, PREFIX: path.join(root, 'global') } });
 
       assert.deepStrictEqual(hold.before, new Date('2026-12-01T00:00:00.000Z'));
     });
@@ -264,7 +286,7 @@ describe('update', () => {
     const answer = 'npm-version=11.17.0\nbefore=Tue Dec 01 2026 00:00:00 GMT+0000 (Coordinated Universal Time)\nmin-release-age=null\nmin-release-age-exclude=\n';
     const { PATH } = recordTools({ npu: { 'npm config get': { stdout: answer } } }).env;
 
-    const hold = await update.readHold({ dir: stageTarget({ name: 'asked' }), hasNpu: true, env: { ...env, PATH } });
+    const hold = await update.readHold({ dir: stageTarget({ name: 'asked' }), route: 'npu', env: { ...env, PATH } });
 
     assert.deepStrictEqual(hold.before, new Date('2026-12-01T00:00:00.000Z'));
   });
@@ -381,16 +403,17 @@ describe('update', () => {
   });
 
   // ─── Install command routing ─────────────────────────────────────────────────
-  test('buildInstallCommands: npu when present, npm otherwise; dev group gets --save-dev', () => {
+  test('buildInstallCommands: each way an install goes opens it in its own words; dev group gets --save-dev', () => {
     const updates = [
       { name: 'a', group: 'prod', spec: '^1.0.0', from: '1.0.0', to: '1.1.0' },
       { name: 'b', group: 'dev', spec: '^2.0.0', from: '2.0.0', to: '2.0.1' },
     ];
-    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: true }), [
-      { command: 'npu install a@1.1.0', group: 'prod' },
-      { command: 'npu install b@2.0.1 --save-dev', group: 'dev' },
-    ]);
-    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false })[0].command, 'npm install a@1.1.0');
+    for (const [route, words] of [['npu', 'npu install'], ['sfw', 'sfw npm install'], ['npm', 'npm install']]) {
+      assert.deepStrictEqual(update.buildInstallCommands(updates, { route }), [
+        { command: `${words} a@1.1.0`, group: 'prod' },
+        { command: `${words} b@2.0.1 --save-dev`, group: 'dev' },
+      ]);
+    }
   });
 
   test('buildInstallCommands: a range keeps its shape: ^ bare, ~ and an exact pin by their own save flag', () => {
@@ -400,7 +423,7 @@ describe('update', () => {
       { name: 'c', group: 'prod', spec: '^1.0.0', from: '1.0.0', to: '1.2.0' },
     ];
 
-    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false }), [
+    assert.deepStrictEqual(update.buildInstallCommands(updates, { route: 'npm' }), [
       { command: 'npm install c@1.2.0', group: 'prod' },
       { command: 'npm install b@1.0.4 --save-prefix="~"', group: 'prod' },
       { command: 'npm install a@1.1.0 --save-exact', group: 'prod' },
@@ -414,32 +437,42 @@ describe('update', () => {
       { name: '@omega.js/manager', group: 'dev', spec: '0.4.0', from: '0.4.0', to: '0.5.0' },
     ];
 
-    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false }), [
+    assert.deepStrictEqual(update.buildInstallCommands(updates, { route: 'npm' }), [
       { command: 'npm install a@1.1.0', group: 'prod' },
       { command: 'npm install @omega.js/web@0.5.0 --save-exact', group: 'prod' },
       { command: 'npm install @omega.js/manager@0.5.0 --save-dev --save-exact', group: 'dev' },
     ]);
   });
 
-  test('runUpdate --dry-run: reports and installs nothing, no exec ever fires', async () => {
-    const dir = stageTarget({ name: 'ro', dependencies: { 'stable-pkg': '^1.2.3' } }, { 'stable-pkg': '1.2.3' });
+  test('runUpdate --dry-run: reports, names each release a bare run installs, and installs nothing, no exec ever fires', async () => {
+    const dir = stageTarget({
+      name: 'ro', dependencies: { 'stable-pkg': '^1.2.3' }, devDependencies: { 'breaking-pkg': '^1.0.0' },
+    }, { 'stable-pkg': '1.2.3', 'breaking-pkg': '1.0.0' });
     const logger = collectLogger();
     const calls = [];
 
     const result = await update.runUpdate({
       dir, logger, env, hold: NO_HOLD, dryRun: true,
       execFn: (cmd) => calls.push(cmd),
-      hasNpu: true,
+      route: 'npu',
     });
 
     assert.strictEqual(calls.length, 0, 'a dry run never installs');
     assert.strictEqual(result.selection, null);
-    assert.ok(logger.lines.some((line) => line.includes('stable-pkg')), 'table row printed');
-    assert.ok(logger.lines.some((line) => line.includes('--dry-run') && line.includes('`omega update` installs')), 'dry-run hint names what a bare run does');
-    assert.ok(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output');
+    const lines = logger.lines.map((line) => stripVTControlCharacters(line).trim());
+    assert.ok(lines.some((line) => /^stable-pkg\s+prod\b/.test(line)), `table row printed\n${lines.join('\n')}`);
+    assert.deepStrictEqual(lines.filter((line) => line.includes('Dry run: would')), ['⊘ Dry run: would install stable-pkg@1.4.2, breaking-pkg@1.9.4']);
+    assert.ok(!lines.some((line) => line.includes('--apply')), 'no retired switch in the output');
   });
 
-  test('runUpdate bare: installs via npu with no age of its own, holds young releases + majors, warns on missing npu', async () => {
+  test('runUpdate --dry-run: with every release held it says what a real run does, and plans no install', async () => {
+    const { lines } = await runOver('day-old-pkg', '^1.0.0', { dryRun: true });
+
+    assert.ok(lines.some((line) => line.includes('Nothing to install.')), lines.join('\n'));
+    assert.deepStrictEqual(lines.filter((line) => line.includes('Dry run: would')), []);
+  });
+
+  test('runUpdate bare: installs via npu with no age of its own, holds young releases + majors', async () => {
     const dir = stageTarget({
       name: 'ap',
       dependencies: { 'stable-pkg': '^1.2.3', 'fresh-pkg': '^2.0.0' },
@@ -449,7 +482,7 @@ describe('update', () => {
     const logger = collectLogger();
     const calls = [];
     const result = await update.runUpdate({
-      dir, logger, env, hold: WEEK_HOLD, hasNpu: true,
+      dir, logger, env, hold: WEEK_HOLD, route: 'npu',
       execFn: (cmd, opts) => calls.push({ cmd, cwd: opts.cwd }),
     });
 
@@ -461,17 +494,24 @@ describe('update', () => {
     assert.ok(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0') && line.includes(WEEK_AGO)), 'the hold is logged with its date');
     assert.ok(logger.lines.some((line) => line.includes('--major to include')), 'major hold logged');
     assert.strictEqual(result.selection.updates.length, 2);
-
-    // npm fallback path warns loudly
-    const logger2 = collectLogger();
-    const calls2 = [];
-    await update.runUpdate({
-      dir, logger: logger2, env, hold: WEEK_HOLD, hasNpu: false,
-      execFn: (cmd) => calls2.push(cmd),
-    });
-    assert.ok(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback');
-    assert.ok(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note');
   });
+
+  // The way is looked up on the env's PATH, and the install really starts, its program a stand-in
+  for (const [who, tools, asks, installs] of [
+    ['npu, where it is there,', INSTALL_TOOLS, 'npu npm config get', 'npu install'],
+    ['npm, behind Socket Firewall where npu is not there,', { sfw: INSTALL_TOOLS.sfw, npm: INSTALL_TOOLS.npm }, 'npm config get', 'sfw npm install'],
+  ]) {
+    test(`runUpdate bare: ${who} is asked what it holds, then installs`, { skip: NO_RECORDED_TOOLS }, async () => {
+      const dir = stageTarget({ name: 'routed', dependencies: { 'stable-pkg': '^1.2.3' } }, { 'stable-pkg': '1.2.3' });
+      const { env: { PATH }, ran } = recordTools(tools, { behind: plainNpmPath() });
+
+      await update.runUpdate({ dir, logger: collectLogger(), env: { ...env, PATH } });
+
+      const [question, ...installed] = ran();
+      assert.ok(question.startsWith(`${asks} `), question);
+      assert.deepStrictEqual(installed, [`${installs} stable-pkg@1.4.2`]);
+    });
+  }
 
   test('runUpdate --force-fresh: a hold holds nothing, and each install tells npm to wait no days', async () => {
     const dir = stageTarget({
@@ -480,7 +520,7 @@ describe('update', () => {
     const calls = [];
     const { selection } = await update.runUpdate({
       dir, logger: collectLogger(), env, hold: WEEK_HOLD,
-      forceFresh: true, hasNpu: true,
+      forceFresh: true, route: 'npu',
       execFn: (cmd) => calls.push(cmd),
     });
     assert.deepStrictEqual(selection.quarantined, []);
@@ -497,7 +537,7 @@ describe('update', () => {
     const refused = { ...env, npm_config_globalconfig: env.npm_config_userconfig };
 
     await assert.rejects(update.runUpdate({
-      dir, logger: collectLogger(), env: refused, hasNpu: false, execFn: (command) => commands.push(command),
+      dir, logger: collectLogger(), env: refused, route: 'npm', execFn: (command) => commands.push(command),
     }), { message: /double-loading config/ });
 
     assert.deepStrictEqual(commands, []);
@@ -521,7 +561,7 @@ describe('update', () => {
     const dir = stageTarget({ name: 'pinned', version: '1.0.0', private: true, dependencies: { 'pinned-pkg': '1.0.0' } });
     const logger = collectLogger();
 
-    await update.runUpdate({ dir, logger, env: npmEnv(own), hasNpu: false });
+    await update.runUpdate({ dir, logger, env: npmEnv(own) });
 
     const { dependencies } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     assert.deepStrictEqual(dependencies, { 'pinned-pkg': '1.0.1' }, logger.lines.join('\n'));
@@ -535,7 +575,7 @@ describe('update', () => {
     }, { own: '1.0.0', dep: '1.0.0' });
     const logger = collectLogger();
 
-    const { selection } = await update.runUpdate({ dir, logger, env: npmEnv(young, WAITS_BUT_OWN), hasNpu: false });
+    const { selection } = await update.runUpdate({ dir, logger, env: npmEnv(young, WAITS_BUT_OWN) });
 
     assert.deepStrictEqual(selection.quarantined.map(({ name, to }) => ({ name, to })), [{ name: 'dep', to: '1.1.0' }]);
     const { dependencies } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
@@ -560,16 +600,63 @@ describe('update', () => {
     assert.ok(lines.some((line) => line.startsWith('WARN held weekly-pkg@0.35.5') && line.includes('installing 0.35.4 instead')), lines.join('\n'));
   });
 
-  test('runUpdate --dry-run: the row of a release too young names the version a run takes, and nothing installs', async () => {
+  test('runUpdate --dry-run: the row and the plan of a release too young name the version a run takes, and nothing installs', async () => {
     const { commands, lines } = await runOver('weekly-pkg', '^0.35.2', { dryRun: true });
 
     assert.deepStrictEqual(commands, []);
     assert.match(lines.join('\n'), /weekly-pkg.*QUARANTINED, takes 0\.35\.4/);
+    assert.ok(lines.some((line) => line.includes('Dry run: would install weekly-pkg@0.35.4')), lines.join('\n'));
   });
 
   test('runUpdate --dry-run: a row reads QUARANTINED when the release in range is the young one, though latest is old', async () => {
     const { lines } = await runOver('patched-pkg', '^0.16.0', { dryRun: true });
     assert.match(lines.join('\n'), /patched-pkg.*QUARANTINED/);
+  });
+
+  // ─── The newer omega ─────────────────────────────────────────────────────────
+  for (const [latest, isBreaking] of [['1.1.0', false], ['2.0.0', true]]) {
+    test(`newerRelease: with ${latest} out, a target at 1.0.0 is told both versions, and that it is ${isBreaking ? '' : 'not '}breaking, for one question to the registry`, async (t) => {
+      const { newer, asked } = await newerThan(t, latest);
+      assert.deepStrictEqual(newer, { installed: '1.0.0', latest, isBreaking });
+      assert.strictEqual(asked.length, 1, asked.join('\n'));
+    });
+  }
+
+  // A written date is a wait every npm holds; one before 11.10 ignores a written age
+  test('newerRelease: a day-old release is nothing to say where the person\'s npm takes none of the last 7 days', async (t) => {
+    const { newer } = await newerThan(t, '1.1.0', { daysAgo: 1, npmrc: `before=${day(7)}\n` });
+    assert.strictEqual(newer, null);
+  });
+
+  test('newerRelease: a current target is nothing to say, nor is one linked from a folder, for which no registry is asked', async (t) => {
+    assert.strictEqual((await newerThan(t, '1.0.0')).newer, null);
+
+    const linked = await newerThan(t, '1.1.0', { spec: 'file:../../../omega/packages/web' });
+    assert.deepStrictEqual(linked, { newer: null, asked: [] });
+  });
+
+  test('newerRelease: the copy the target resolves answers, here the one hoisted to the brand root, never the version its manifest pins', async (t) => {
+    const brand = writeTree({
+      'package.json': JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }),
+      [`node_modules/${FRAMEWORK}/package.json`]: JSON.stringify({ name: FRAMEWORK, version: '1.1.0' }),
+      'targets/site/package.json': JSON.stringify({ name: 'site', private: true, dependencies: { [FRAMEWORK]: '1.0.0' } }),
+    }, 'devkit-hoisted-');
+
+    assert.strictEqual((await newerThan(t, '1.1.0', { dir: path.join(brand, 'targets', 'site') })).newer, null);
+  });
+
+  // The working tree is the version there: no release is newer than what somebody works on
+  test('newerRelease: a copy that is a checkout of omega is nothing to say, whatever the manifest pins, and no registry is asked', async (t) => {
+    const checkout = writeTree({
+      'package.json': JSON.stringify({ name: 'omega', private: true }),
+      'packages/devkit/package.json': JSON.stringify({ name: '@omega.js/devkit' }),
+      'packages/web/package.json': JSON.stringify({ name: FRAMEWORK, version: '1.0.0' }),
+    }, 'devkit-checkout-');
+    const dir = writeLinkedTree({
+      'package.json': JSON.stringify({ name: 'site', private: true, dependencies: { [FRAMEWORK]: '1.0.0' } }),
+    }, 'devkit-linked-', { [FRAMEWORK]: path.join(checkout, 'packages', 'web') });
+
+    assert.deepStrictEqual(await newerThan(t, '1.1.0', { dir }), { newer: null, asked: [] });
   });
 
   test('updateFlags: the three flags of a command line, and nothing else it holds', () => {

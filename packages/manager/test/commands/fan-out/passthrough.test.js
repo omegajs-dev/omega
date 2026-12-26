@@ -7,7 +7,7 @@
  * child_process.spawn is replaced (before run-command.js binds it), so nothing
  * real starts. The last block runs the real CLIs, for the paths they print.
  */
-const { describe, test, mkTmp, writeLinkedTree, run, verbEnv, captureConsole, stubModule, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, run, verbEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -25,12 +25,8 @@ childProcess.spawn = (command, args, options) => {
   return child;
 };
 
-// The manager's own clean fan-out, stubbed before cli.js resolves it, so which
-// door a clean spelling took is observable.
-const cleanCommandCalls = [];
-stubModule(require.resolve('../../../src/commands/clean.js'), async (options) => { cleanCommandCalls.push(options); });
-
 const { parseArgv } = require('@omega.js/devkit/argv');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { VERBS } = require('@omega.js/devkit/verbs');
 const Main = require('../../../src/cli.js');
 const { BOOLEAN_FLAGS } = require('../../../src/cli-run.js');
@@ -49,12 +45,12 @@ function stageBrand() {
   targets: { web: { type: 'web' }, admin: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' }, api: { type: 'custom' } },
 }
 `);
-  const web = { translate: 'omega translate' };
+  const web = { translate: 'omega translate', audit: 'omega audit', purge: 'omega purge' };
   jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web', private: true, dependencies: { '@omega.js/web': '*' }, scripts: web }));
   jetpack.write(path.join(root, 'targets', 'admin', 'package.json'), JSON.stringify({ name: 'admin', private: true, dependencies: { '@omega.js/web': '*' }, scripts: web }));
-  jetpack.write(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' } }));
-  jetpack.write(path.join(root, 'targets', 'desktop', 'package.json'), JSON.stringify({ name: 'desktop', private: true, dependencies: { '@omega.js/desktop': '*' } }));
-  jetpack.write(path.join(root, 'targets', 'api', 'package.json'), JSON.stringify({ name: 'api', private: true, scripts: { translate: 'echo api' } }));
+  jetpack.write(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' }, scripts: { indexes: 'omega indexes' } }));
+  jetpack.write(path.join(root, 'targets', 'desktop', 'package.json'), JSON.stringify({ name: 'desktop', private: true, dependencies: { '@omega.js/desktop': '*' }, scripts: { package: 'omega package' } }));
+  jetpack.write(path.join(root, 'targets', 'api', 'package.json'), JSON.stringify({ name: 'api', private: true, scripts: { translate: 'echo api', purge: 'echo api' } }));
   for (const pkg of ['@omega.js/web', '@omega.js/backend', '@omega.js/desktop']) {
     jetpack.write(path.join(root, 'node_modules', pkg, 'package.json'), JSON.stringify({ name: pkg, bin: { omega: './bin.js' } }));
     jetpack.write(path.join(root, 'node_modules', pkg, 'bin.js'), '#!/usr/bin/env node\n');
@@ -150,11 +146,23 @@ describe('verb-passthrough', () => {
 
   test('--dry-run on a fan-out verb reaches the walk: a brand-owned script plans, the framework\'s own hears the flag', async (t) => {
     const root = stageBrand();
-    const { lines } = await atRoot(t, root, () => runPassThrough('translate', ['translate', '--dry-run']));
+    const { lines } = await atRoot(t, root, () => runPassThrough('purge', ['purge', '--dry-run']));
 
     assert.deepStrictEqual(spawned.map((call) => path.basename(call.cwd)).sort(), ['admin', 'web'], 'only the framework scripts ran');
-    assert.ok(spawned.every((call) => call.args.join(' ') === 'run translate -- --dry-run'));
-    assert.match(lines, /api: dry run: would run npm run translate in targets\/api/, 'the custom target stopped at its plan');
+    assert.ok(spawned.every((call) => call.args.join(' ') === 'run purge -- --dry-run'));
+    assert.ok(lines.includes(`api: ${dryRunLine('run npm run purge in targets/api')}`), lines);
+  });
+
+  test('--dry-run on a fan-out verb whose framework reads no such flag starts nothing: each target prints its plan', async (t) => {
+    const root = stageBrand();
+
+    for (const [verb, dirs] of Object.entries({ translate: ['web', 'admin', 'api'], audit: ['web', 'admin'], package: ['desktop'], indexes: ['backend'] })) {
+      const { lines, exitCode } = await atRoot(t, root, () => runPassThrough(verb, [verb, '--dry-run']));
+
+      assert.deepStrictEqual(spawned.map((call) => call.args), [], verb);
+      for (const dir of dirs) assert.ok(lines.includes(dryRunLine(`run npm run ${verb} in targets/${dir}`)), `${verb} on ${dir}:\n${lines}`);
+      assert.strictEqual(exitCode, undefined, verb);
+    }
   });
 
   test('--dry-run on a single-target command prints the plan and spawns nothing', async (t) => {
@@ -176,38 +184,29 @@ describe('verb-passthrough', () => {
     assert.strictEqual(spawned.length, 0);
   });
 
-  test('the manager\'s ALIASES are the registry\'s, and clean:npm stays the backend\'s pass-through, never the clean fan-out', async (t) => {
+  test('the manager\'s ALIASES are the registry\'s', () => {
     const aliases = Main.config.aliases;
-    const registryAliases = (row) => row.aliases.filter((alias) => !(row.passThrough || []).includes(alias));
     for (const row of VERBS.filter((entry) => entry.owners.includes('@omega.js/manager'))) {
-      assert.deepStrictEqual(aliases[row.name] || [], registryAliases(row), `${row.name}'s aliases are its registry row's`);
+      assert.deepStrictEqual(aliases[row.name] || [], row.aliases, `${row.name}'s aliases are its registry row's`);
     }
     for (const [verb, list] of Object.entries(aliases)) {
       const row = VERBS.find((entry) => entry.name === verb);
       assert.ok(row, `ALIASES carries "${verb}", which has no registry row`);
-      assert.deepStrictEqual(list, registryAliases(row), `${verb}'s aliases are its registry row's`);
+      assert.deepStrictEqual(list, row.aliases, `${verb}'s aliases are its registry row's`);
     }
-
-    const root = stageBrand();
-    jetpack.write(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' }, scripts: { clean: 'omega clean' } }));
-    cleanCommandCalls.length = 0;
-    const args = ['clean:npm', '--target=backend'];
-    t.mock.property(process, 'argv', [process.execPath, 'omega', ...args]);
-    await atRoot(t, root, () => new Main().process(parseArgv(args, { booleans: BOOLEAN_FLAGS })));
-
-    assert.strictEqual(cleanCommandCalls.length, 0, 'clean:npm never reaches the manager\'s clean fan-out');
-    assert.deepStrictEqual(spawned.map((call) => [path.basename(call.cwd), call.command, ...call.args]), [['backend', 'npm', 'run', 'clean']]);
   });
 
   test('a verb no row knows gets the manager\'s unknown-verb answer', async (t) => {
     const root = stageBrand();
-    assert.strictEqual(passThroughRow('notaverb'), null);
     assert.strictEqual(passThroughRow('dev'), null, 'a root row is the manager\'s own command, never passed through');
 
-    const { lines, exitCode } = await atRoot(t, root, () => new Main().process(parseArgv(['notaverb'], { booleans: BOOLEAN_FLAGS })));
-    assert.match(lines, /Unknown command "notaverb"\. Available: /);
-    assert.strictEqual(exitCode, 1);
-    assert.strictEqual(spawned.length, 0);
+    for (const typed of ['notaverb', 'clean:npm']) {
+      assert.strictEqual(passThroughRow(typed), null, typed);
+      const { lines, exitCode } = await atRoot(t, root, () => new Main().process(parseArgv([typed], { booleans: BOOLEAN_FLAGS })));
+      assert.ok(lines.includes(`Unknown command "${typed}". Available: `), lines);
+      assert.strictEqual(exitCode, 1);
+      assert.strictEqual(spawned.length, 0);
+    }
   });
 });
 

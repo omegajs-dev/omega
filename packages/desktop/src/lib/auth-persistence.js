@@ -1,7 +1,7 @@
 // Auth Persistence: pluggable MAIN-process storage for the Firebase auth session. Main is
 // a Node context, where Firebase is in-memory only: without this a restart signs main out,
-// and main then signs out every renderer. The built-in strategies, the strategy interface
-// and how to register one: docs/desktop/auth.md § Session persistence (main).
+// and main then signs out every renderer. The two strategies: docs/desktop/auth.md
+// § Session persistence (main).
 //
 // The firebase adapter mirrors firebase's own getReactNativePersistence(): the internal
 // Persistence surface (_set/_get/_remove) over an AsyncStorage-shaped backend, here the
@@ -110,7 +110,7 @@ const authPersistence = {
     authPersistence._initialized = true;
   },
 
-  // Consumers add custom strategies before omega.initialize().
+  // A suite's own strategy, in place of the keychain's
   register(name, strategy) {
     if (!name || typeof strategy?.getItem !== 'function') {
       throw new Error('auth-persistence.register: strategy must implement getItem/setItem/removeItem/available');

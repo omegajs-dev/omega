@@ -94,6 +94,8 @@ A module that declares neither `urls.authorize` nor `authorize()` — or neither
 
 **2. The two env keys**, in the brand `.env`: `CONNECTIONS_<PROVIDER>_CLIENT_ID` and `CONNECTIONS_<PROVIDER>_CLIENT_SECRET` (the provider name uppercased, dashes as underscores: `sandbox-pkce` → `CONNECTIONS_SANDBOX_PKCE_CLIENT_ID`). The redirect URI to register with the provider is `<websiteUrl>/connections/callback`, for every provider.
 
+- With no client id, `authorize`, `tokenize` and `refresh` answer 500 `Missing client_id for <provider> provider` before the provider is called. The status check and removing a connection work without one.
+
 A **public client** (Twitch registers one; the brand then holds an id and no secret) leaves the secret key out, or empty: the exchange and the refresh bodies omit `client_secret` entirely rather than sending it empty, which a token endpoint reads as a WRONG secret and refuses the grant with ([#785](https://github.com/omegajs-dev/omega/issues/785)). Where the provider supports PKCE, declare `pkce: 'S256'` beside it — for a client with no secret the verifier is what proves the exchange, and the lane already mints one per authorize leg.
 
 (The third thing used to be a config entry carrying the card's `name` and `logo`. It still exists — see the card rule below — but the framework's config defaults carry both for the five packaged providers, so enabling one is one line.)

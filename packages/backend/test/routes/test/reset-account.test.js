@@ -1,6 +1,7 @@
 const uuid = require('uuid');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const capture = require('../../../dist/test/utils/email-capture.js');
 
 /**
  * Test: test/reset-account
@@ -80,6 +81,43 @@ describe('Reset a seeded persona back to its seed (development/testing only)', (
     assert.strictEqual(order.unified.status, 'active', 'Its status mirrors the seeded subscription');
     assert.strictEqual(order.unified.product.id, paidProduct.id, 'It names the paid plan the persona subscribes to');
     assert.strictEqual(await firestore.exists(`payments-orders/${strayOrderId}`), false, 'Orders the journey bought are cleared');
+  });
+
+  // A standing account is a person who signed up, so putting it back is a
+  // sign-up again: the terms, the finished record and its work, done.
+  test('a-standing-account-is-again-what-the-seed-made', async () => {
+    const { http, accounts, firestore } = await emulator();
+    const { uid } = accounts['flows-signin'];
+    // What stays the same from one seed to the next: no keys, codes or times
+    const shapeOf = ({ auth, roles, flags, subscription, personal, consent, _resetProbe }) => ({
+      email: auth.email, roles, flags, subscription, personal, _resetProbe, legal: [consent.legal.status, consent.legal.grantedAt.source], marketing: consent.marketing.status,
+    });
+    const seeded = await firestore.get(`users/${uid}`);
+    await firestore.set(`users/${uid}`, {
+      personal: { name: { first: 'Somebody' } }, roles: { admin: true }, consent: { legal: { status: 'revoked' } }, flags: { signupProcessed: false }, _resetProbe: 'residue',
+    }, { merge: true });
+
+    assertSuccess(await http.as('flows-signin').post('omega/test/reset-account'));
+
+    assert.deepStrictEqual(shapeOf(await firestore.get(`users/${uid}`)), shapeOf(seeded));
+    assert.strictEqual((await firestore.get(`users-signups/${uid}`)).status, 'completed', 'and its work is done');
+  });
+
+  // An extended run delivers what it mails, so a persona's sign-up mails nothing in any run:
+  // here each mail made would be captured, or wait in the queue for a later run of the cron.
+  test('a-standing-account-put-back-is-mailed-nothing-now-or-later', async () => {
+    const { http, accounts, admin, firestore, omega } = await emulator();
+    const { uid, email } = accounts['flows-signin'];
+    // An account put back has a key of its own, so the seed's may be an old one by now
+    const { api: { privateKey } } = await firestore.get(`users/${uid}`);
+    // The store outlives a run
+    capture.clearCaptured(omega);
+
+    assertSuccess(await http.withPrivateKey(privateKey).post('omega/test/reset-account'));
+
+    assert.deepStrictEqual(capture.readCaptured(omega).filter(({ to }) => to.includes(email)).map(({ subject }) => subject), []);
+    const { docs } = await admin.firestore().collection('emails-queue').get();
+    assert.deepStrictEqual(docs.map((doc) => doc.data().settings).filter(({ to }) => [uid, email].includes(to)).map(({ categories }) => categories), []);
   });
 
   // Test 3: An account the seeder does not define is never reset: resetting

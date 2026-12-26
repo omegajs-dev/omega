@@ -33,20 +33,39 @@ export async function init() {
   setupRefundForm();
 }
 
-// Load refund section data
+// Load refund section data: at the first account, and at each change of it
 export async function loadData(account) {
+  if (!account.authenticated) {
+    return;
+  }
+
+  // The purchases of the person before are not this one's to pick, whatever the request says
+  if (currentAccount?.uid !== account.uid) {
+    refundable = [];
+  }
+
   currentAccount = account;
   updateRefundEligibility(account);
 
   // The history decides half the eligibility, so the section re-reads itself
   // once it lands. A failed fetch leaves the subscription half exactly as it was.
   try {
-    refundable = refundableOrders(await fetchOrders());
+    await offerRefundable(account.uid, fetchOrders(account.uid));
   } catch (error) {
     console.error('Failed to load refundable purchases:', error);
+  }
+}
+
+// Offer the purchases of this person's history that can be refunded, once it is in
+async function offerRefundable(uid, history) {
+  const orders = await history;
+
+  // Somebody else has come to the page since: the answer is not theirs to see
+  if (currentAccount.uid !== uid) {
     return;
   }
 
+  refundable = refundableOrders(orders);
   updateRefundEligibility(currentAccount);
 }
 
@@ -108,9 +127,17 @@ function populateSubjects(account) {
     })),
   ];
 
+  const chosen = $subject.value;
+
   $subject.innerHTML = options
     .map((option) => `<option value="${omega.utilities.escapeHTML(option.value)}">${omega.utilities.escapeHTML(option.label)}</option>`)
     .join('');
+
+  // The account can change while the form stands, and the person's choice outlives that:
+  // without it the refund would be of the first subject on the list
+  if (options.some((option) => option.value === chosen)) {
+    $subject.value = chosen;
+  }
 
   if ($picker) {
     $picker.classList.toggle('d-none', options.length < 2);
@@ -207,8 +234,9 @@ function setupRefundForm() {
     // The purchase is refunded now, so it is not refundable: re-read the
     // history rather than leaving a button that the route would refuse.
     if (orderId) {
-      refundable = refundableOrders(await fetchOrders({ refresh: true }).catch(() => []));
-      updateRefundEligibility(currentAccount);
+      const { uid } = currentAccount;
+
+      await offerRefundable(uid, fetchOrders(uid, { refresh: true }).catch(() => []));
     }
   });
 }

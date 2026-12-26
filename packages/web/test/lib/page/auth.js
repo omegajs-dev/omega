@@ -11,8 +11,6 @@ export const watched = {
   sentTo: [],
   // Each sign-out asked of the client, with the in-progress flag the listener reads.
   signOuts: [],
-  // Each route asked of the backend, at the moment it was asked.
-  asked: [],
   // Each error handed to error reporting, with the address reporting would attach.
   reports: [],
   // What any console line said, an error's causes included.
@@ -55,7 +53,6 @@ function watch() {
 
   const { request } = omega;
   omega.request = (url, options) => {
-    watched.asked.push(url);
     const answer = request.call(omega, url, options);
     answers.push(answer.catch(() => {}));
     return answer;
@@ -87,6 +84,10 @@ function landed(wanted) {
   });
 }
 
+// The document of the signed-in account now, and what tells the client that it changed.
+let stored = {};
+let changed = async () => {};
+
 /**
  * Boot the client, its visitor signed in when `account` or `email` is given.
  * @param {object} config - The client's.
@@ -95,19 +96,37 @@ function landed(wanted) {
  * @param {string} [visitor.email] - The address to sign in on, instead of the routes' one account.
  * @param {boolean} [visitor.denied] - Whether the rules refuse the account's read.
  * @param {boolean} [visitor.unread] - Whether that read never comes back.
+ * @param {boolean} [visitor.offline] - Whether the client reads for itself, on a page whose routes let nothing
+ *   through to Firestore: the read fails, until `reconnect()`.
  * @returns {Promise<void>}
  */
-export async function boot(config, { account = null, email = null, denied = false, unread = false } = {}) {
-  answerAccount(async () => {
-    if (unread) await new Promise(() => {});
-    if (denied) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
-    return account ?? {};
-  });
+export async function boot(config, { account = null, email = null, denied = false, unread = false, offline = false } = {}) {
+  stored = account ?? {};
+  if (!offline) {
+    changed = answerAccount(async () => {
+      if (unread) await new Promise(() => {});
+      if (denied) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+      return stored;
+    });
+  }
 
   await omega.initialize(config);
   if (account || email) await signIn(email);
 
   watch();
+}
+
+/** Change the signed-in account's document somewhere else, as the backend does: the open page hears of it. */
+export async function change(document) {
+  stored = document;
+  await changed();
+}
+
+/** Give a page that was `offline` its connection back: it reads the account again, and is answered <document>. */
+export async function reconnect(document) {
+  stored = document;
+  changed = answerAccount(async () => stored);
+  await omega.auth.reload();
 }
 
 /** Sign the visitor in, on `email` when it is given, and wait for the client to hold the account. */
@@ -129,6 +148,12 @@ export async function heard(count) {
   // Never a timer: a page whose clock is paused waits here too.
   while (runs.length < count) await new Promise((resolve) => { told = resolve; });
   await Promise.all(runs);
+}
+
+/** Wait until the client holds nobody, and the page's auth listener has finished with each state it was handed. */
+export async function left() {
+  await landed((user) => !user.authenticated);
+  await heard(runs.length);
 }
 
 /** Wait until every request asked of the backend so far has its answer. */

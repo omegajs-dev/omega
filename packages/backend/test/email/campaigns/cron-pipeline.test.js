@@ -1,5 +1,5 @@
 /**
- * The deployed omega_cronFrequent, triggered on the emulator, processes every due
+ * The deployed omega_cronFrequent, run on the emulator, processes every due
  * campaign: a one-off is finalized, a recurring one writes a history doc and
  * advances to its next FUTURE occurrence (no catch-up burst), a stale lease is
  * reclaimed while a fresh one is left alone, and an unknown type or generator
@@ -12,7 +12,7 @@ const {
 } = require('../../../dist/omega/libraries/email/constants.js');
 const { PROCESSING_LEASE_SECONDS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps } = require('@omega.js/backend/test');
 const { stamp } = require('../../lib/_webhook-harness.js');
 
 const WEEK = 7 * 86400;
@@ -158,33 +158,10 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
     });
   }));
 
-  test('trigger-frequent-cron', step(async (t) => {
-    const { firestore, pubsub } = await emulator();
-    await pubsub.trigger('omega_cronFrequent');
-
-    // Wait for the fast (non-generator) campaigns to reach a terminal
-    // state. The cron processes campaigns in parallel via
-    // Promise.allSettled, but individual Firestore writes land at
-    // different times.
-    await t.waitFor(async () => {
-        const oneoff = await firestore.get('marketing-campaigns/_test-oneoff');
-        const recurring = await firestore.get('marketing-campaigns/_test-recurring');
-        const recurringStale = await firestore.get('marketing-campaigns/_test-recurring-stale');
-        const staleProcessing = await firestore.get('marketing-campaigns/_test-stale-processing');
-        const unknownGenerator = await firestore.get('marketing-campaigns/_test-unknown-generator');
-        const unknownType = await firestore.get('marketing-campaigns/_test-unknown-type');
-
-        // 'sent'/'failed', NOT merely !== 'pending': the claim flips the
-        // doc to 'processing' first, and proceeding on that mid-flight
-        // state races the send (oneoff-campaign-processed then reads
-        // 'processing' and fails).
-        assert.ok(['sent', 'failed'].includes(oneoff?.status)
-          && recurring?.sendAt !== state.pastSendAt
-          && recurringStale?.sendAt !== state.staleSendAt
-          && ['sent', 'failed'].includes(staleProcessing?.status)
-          && unknownGenerator?.status === 'failed'
-          && unknownType?.status === 'failed');
-      }, { timeout: 90000, interval: 1000 });
+  // The run ends when its jobs have, so each case below reads what it left, with no wait
+  test('run-the-frequent-cron', step(async () => {
+    const { cron } = await emulator();
+    await cron.run('omega_cronFrequent');
   }));
 
   test('oneoff-campaign-processed', step(async () => {
@@ -307,8 +284,8 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
 describe('A captured push campaign through the cron', () => {
   test('a-one-off-captured-push-campaign-is-sent', { skip: process.env.TEST_EXTENDED_MODE
     ? 'TEST_EXTENDED_MODE sends for real'
-    : false }, async (t) => {
-    const { firestore, pubsub } = await emulator();
+    : false }, async () => {
+    const { firestore, cron } = await emulator();
     const now = Math.round(Date.now() / 1000);
     const owner = 'campaign-cron-push-owner';
     const token = 'campaign-cron-push-token';
@@ -323,16 +300,19 @@ describe('A captured push campaign through the cron', () => {
       metadata: { created: stamp(now), updated: stamp(now) },
     });
 
-    await pubsub.trigger('omega_cronFrequent');
+    await cron.run('omega_cronFrequent');
 
-    // 'processing' is the claim, so only a final status ends the wait
-    const doc = await t.waitFor(async () => {
-      const current = await firestore.get(campaign);
-      assert.ok(['sent', 'failed'].includes(current.status), `still ${current.status}`);
-      return current;
-    }, { timeout: SPAWN_TIMEOUT });
+    const doc = await firestore.get(campaign);
 
-    assert.strictEqual(doc.results.push.captured, 1, 'The owner\'s one token is captured');
     assert.strictEqual(doc.status, 'sent', 'A captured push campaign is a success');
+    assert.strictEqual(doc.results.push.captured, 1, 'The owner\'s one token is captured');
+  });
+});
+
+describe('A scheduled function nobody declared', () => {
+  test('running-it-rejects-and-names-it', async () => {
+    const { cron } = await emulator();
+
+    await assert.rejects(cron.run('omega_cronNobodyDeclared'), /omega_cronNobodyDeclared/);
   });
 });

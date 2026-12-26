@@ -101,12 +101,11 @@ class Sentry {
           // throws by name here instead of tagging every event `undefined`.
           environment: this.omega.getEnvironment(),
           getUser: () => {
-            // The stored auth state holds the User as its stored document
-            // (User.toJSON), so identity sits under the document's `auth` branch
+            // The saved person (identity-paint.js), there before the account has landed
             const storage = this.omega.storage;
             return {
-              uid: storage.get('auth.user.auth.uid', ''),
-              email: storage.get('auth.user.auth.email', ''),
+              uid: storage.get('auth.user.uid', ''),
+              email: storage.get('auth.user.email', ''),
             };
           },
         });

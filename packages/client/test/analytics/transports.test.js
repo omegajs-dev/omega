@@ -261,12 +261,23 @@ describe('analytics', () => {
   test('Analytics rides the shared catalog > login/logout fire off auth change on the runtimes that own them', async () => {
     const extension = await analyticsPage({ config: EXTENSION });
     await extension.posts();
-    const signIn = (call) => call(({ omega }) => omega.analytics.handleAuthChange({ uid: 'uid-1', providerId: 'google' }));
+    // A Firebase user's own `providerId` is always this word, whatever way they sign in
+    const signIn = (call, providerData = []) => call(({ omega }, given) => omega.analytics.handleAuthChange({ uid: 'uid-1', providerId: 'firebase', providerData: given }), providerData);
 
     await signIn(extension.call);
-    assert.deepStrictEqual(namesOf(await extension.posts()), ['login'], 'signing in fires login');
+    const signedIn = await extension.posts();
+    assert.deepStrictEqual(namesOf(signedIn), ['login'], 'signing in fires login');
+    assert.ok(!JSON.stringify(signedIn).includes('uid-1'), 'the raw uid is nowhere in it: `user_id` is the derived one');
     await signIn(extension.call);
     assert.deepStrictEqual(await extension.posts(), [], 'a repeat callback for the same session fires nothing');
+
+    // How they sign in is the first provider of the account, in the website's words
+    for (const [providers, method] of [[['password', 'google.com'], 'email'], [['google.com'], 'google.com'], [[], undefined]]) {
+      await extension.call(({ omega }) => omega.analytics.handleAuthChange(null));
+      await signIn(extension.call, providers.map((providerId) => ({ providerId })));
+      const [{ events: [{ params }] }] = await extension.posts();
+      assert.strictEqual(params.method, method, `an account with ${providers.join(' and ') || 'no provider'}`);
+    }
 
     // `logout` is in the catalog with NO provider mapping (a logout is not
     // an ad signal, and GA4 reads the session end on its own), so the proof

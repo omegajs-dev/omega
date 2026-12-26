@@ -157,6 +157,17 @@ describe('translation glue (devkit engine consumers)', () => {
     assert.strictEqual(locale.btnTooltip.message, 'Click to open');
   });
 
+  test('a config/messages.json with a typing mistake fails the build, naming the file and the place, and one that is not there is skipped', async (t) => {
+    const broken = stageTranslating({ 'config/messages.json': '{\n  appName: { message: "Staged" \n' });
+    const { failure } = await runTranslate(t, broken, { ci: true });
+    assert.ok(failure, 'the build stops');
+    assert.ok(failure.message.startsWith(`Failed to parse ${path.join(fs.realpathSync(broken), 'config', 'messages.json')}: JSON5: `), failure.message);
+
+    const bare = stageTranslating({});
+    assert.strictEqual((await runTranslate(t, bare, { ci: true })).failure, undefined, 'the build goes on');
+    assert.strictEqual(fs.existsSync(path.join(bare, 'dist', '_locales')), false);
+  });
+
   test('on a runner a cold store description calls no provider and the build passes with a warning naming it', async (t) => {
     const tmp = stageTranslating({
       'config/messages.json': JSON.stringify({ appName: { message: 'Staged', description: 'The name of the extension.' } }),

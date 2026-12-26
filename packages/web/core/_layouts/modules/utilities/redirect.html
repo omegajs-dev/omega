@@ -21,13 +21,16 @@ meta:
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 3rem;
+    min-width: 3rem; /* a square round the logo, and as wide as the name of a brand with none */
     height: 3rem;
+    padding-inline: 0.5rem;
     margin-bottom: 1.25rem;
     background: var(--omega-surface-2);
     border: 1px solid var(--omega-line);
     border-radius: var(--omega-radius-m);
     overflow: hidden;
+    color: var(--omega-ink);
+    text-decoration: none;
   }
 
   .omega-redirect__mark img {
@@ -85,8 +88,7 @@ meta:
   <div class="omega-redirect">
     <!-- Brand mark -->
     <a class="omega-redirect__mark" href="/" aria-label="{{ resolved.config.brand.name }}">
-      {% include core/brandmark-src.html %}
-      <img src="{{ brandmark_src | omega_cachebreak }}" alt="{{ resolved.config.brand.name }}"/>
+      {% include core/brandmark.html %}
     </a>
 
     <!-- Header -->

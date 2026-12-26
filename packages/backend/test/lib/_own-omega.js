@@ -74,13 +74,13 @@ function ownContext(omega, exchange, { user, ...options } = {}) {
  * kept on its way to the real mailer, which builds and renders it, then stops at the
  * capture a testing run has for SendGrid, in a folder of the case's own. Never on the
  * extended lane, which delivers.
- * @param {object} [options] - ownOmega's `config` and `admin`
- * @returns {object} `omega` and ownContext's three, `sent`, what each send was given, and
- *   `statuses()`, how each ended
+ * @param {object} [options] - ownOmega's `config` and `admin`, and ownContext's `exchange` and `user`, for a route
+ * @returns {object} `omega` and ownContext's three, `sent`, what each send was given, `statuses()`,
+ *   how each ended, and `mails()`, each as the mailer built it for SendGrid
  */
-function ownMailer({ config, admin } = {}) {
+function ownMailer({ config, admin, exchange, user } = {}) {
   const omega = ownOmega({ config, admin, cwd: path.join(mkTmp('omega-mail-'), 'dist'), env: { TEST_EXTENDED_MODE: undefined } });
-  const context = ownContext(omega);
+  const context = ownContext(omega, exchange, { user });
   const { email } = context.ctx;
   const send = email.send.bind(email);
   const sent = [];
@@ -93,7 +93,13 @@ function ownMailer({ config, admin } = {}) {
     return answers.at(-1);
   };
 
-  return { omega, ...context, sent, statuses: async () => (await Promise.all(answers)).map(({ status }) => status) };
+  return {
+    omega,
+    ...context,
+    sent,
+    statuses: async () => (await Promise.all(answers)).map(({ status }) => status),
+    mails: async () => (await Promise.all(answers)).map(({ options }) => options),
+  };
 }
 
-module.exports = { ownOmega, ownContext, ownMailer };
+module.exports = { ownOmega, ownContext, ownMailer, render };

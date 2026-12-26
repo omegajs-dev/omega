@@ -7,9 +7,11 @@
  * place the page would be sent is aborted, so it stays to be read.
  */
 const assert = require('node:assert/strict');
-const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
+const { LISTEN, NETWORK_CHECK } = require('../../dist/vendor/devkit/test/firebase-emulator.js');
 const { arrived } = require('../lib/arrived.js');
+const { authSite } = require('../lib/auth-site.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { googleAuth, returnFromProvider, AUTH, CLOUD, REDIRECT_PENDING } = require('../lib/google-auth.js');
 const { CORE_DIR } = require('../lib/web-target.js');
@@ -26,13 +28,13 @@ const MODULES = {
   visit: path.join(__dirname, '..', 'lib', 'page', 'auth.js'),
 };
 
-const SIGNUP = 'POST /omega/user/signup';
+const ACTIVITY = 'POST /omega/user/activity';
 const TOKEN = 'POST /omega/user/token';
 
 // Where the policies below send a visitor.
 const DESTINATIONS = ['/signin', '/pricing', '/dashboard/account', '/dashboard/stream'];
 
-// A signed-up account: past the signup-metadata post, so a test reads as policy only.
+// A signed-up account: its page has nothing to send, so a test reads as policy only.
 const SETTLED_ACCOUNT = {
   flags: { signupProcessed: true },
   consent: { legal: { status: 'granted' } },
@@ -40,7 +42,7 @@ const SETTLED_ACCOUNT = {
 
 // The seconds after a signup: the account doc exists (or resolves empty) but the
 // route has not written flags.signupProcessed yet. The NORMAL state, not a
-// failure: it is what makes the listener post the signup metadata.
+// failure: it is what makes the page send its one request.
 const PENDING_ACCOUNT = { flags: { signupProcessed: false } };
 
 const REDIRECTS = { authenticated: '/dashboard/account', unauthenticated: '/signin' };
@@ -202,8 +204,7 @@ describe('auth-policy', () => {
     // state change, so nothing would ever clear a flag set now.
     const { call, watched } = await boot(t, { ...ON_SIGNIN, href: 'https://brand.test/signin?authSignout=true' });
 
-    const after = await call(async ({ omega, sessionParams }) => {
-      omega.auth._getAccountData = async () => ({ flags: { signupProcessed: true } });
+    const after = await call(async ({ sessionParams }) => {
       await sessionParams.handleAuthSignout();
       return { flagged: '__OMEGA_SIGNOUT_IN_PROGRESS' in window, url: location.href };
     });
@@ -235,6 +236,18 @@ describe('auth-policy', () => {
 
     assert.deepStrictEqual((await watched()).signOuts, [{ flagged: true }], 'a real signout is in flight: the flag guards the stale event');
     assert.strictEqual(await call(() => window.__OMEGA_SIGNOUT_IN_PROGRESS), false, 'and the signed-out state change it was waiting for clears it');
+  });
+
+  // The page itself is in token.test.js, out of Chrome's real cache; a brand's own can stand at `/token/`.
+  test('auth policy: a brand\'s own page at `/token/` loads again when Back brings it out of the browser\'s cache', async (t) => {
+    const { page } = await boot(t, { ...ON_ACCOUNT, href: 'https://brand.test/token/', pagePath: '/token/', account: SETTLED_ACCOUNT });
+
+    await page.evaluate(() => {
+      window.__asLeft = true;
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+
+    await page.waitForFunction(() => !window.__asLeft, { timeout: SPAWN_TIMEOUT });
   });
 
   // An ?authCustomToken expires in an hour, so a DURABLE url (an OBS dock, a
@@ -298,12 +311,13 @@ describe('auth-policy', () => {
   // The answer is true when the page sends the visitor away.
   const NO_SUBDOMAINS = { allowSubdomainAuth: false };
 
-  async function checkSubdomain(t, options) {
+  async function checkSubdomain(t, { kept = null, ...options }) {
     const { call, config, watched } = await openPage(t, { ...ON_SIGNIN, ...options });
-    const sentAway = await call(async ({ visit, sessionParams }, settings) => {
+    const sentAway = await call(async ({ omega, visit, sessionParams }, settings, address) => {
+      if (address) omega.storage.session.set('returnUrl', address);
       await visit.boot(settings);
       return sessionParams.checkSubdomainAuth();
-    }, config);
+    }, config, kept);
     return { sentAway, sentTo: (await watched()).sentTo };
   }
 
@@ -315,16 +329,32 @@ describe('auth-policy', () => {
     assert.deepStrictEqual(seen, { sentAway: false, sentTo: [] });
   });
 
+  // The tab's storage stays on the host it leaves, so an address only the tab holds goes in the link too.
+  for (const [holder, asked] of [
+    ['the address bar', { href: 'https://www.example.co.uk/signin?returnUrl=https%3A%2F%2Fwww.example.co.uk%2Fpricing' }],
+    ['the tab alone', { href: 'https://www.example.co.uk/signin', kept: 'https://www.example.co.uk/pricing' }],
+  ]) {
+    test(`auth policy: a subdomain of the brand's host is sent to that host, the return address in ${holder} moved with it`, async (t) => {
+      const seen = await checkSubdomain(t, {
+        ...asked,
+        brandUrl: 'https://example.co.uk',
+        authConfig: NO_SUBDOMAINS,
+        routes: { 'GET https://example.co.uk/signin': { abort: true } },
+      });
+
+      assert.deepStrictEqual(seen, { sentAway: true, sentTo: ['https://example.co.uk/signin?returnUrl=https%3A%2F%2Fexample.co.uk%2Fpricing'] });
+    });
+  }
+
   test('auth policy: a subdomain of the brand\'s host is sent to that host, path and query kept', async (t) => {
-    const query = '?returnUrl=https%3A%2F%2Fwww.example.co.uk%2Fpricing';
     const seen = await checkSubdomain(t, {
-      href: `https://www.example.co.uk/signin${query}`,
+      href: 'https://www.example.co.uk/signin?utm_source=mail',
       brandUrl: 'https://example.co.uk',
       authConfig: NO_SUBDOMAINS,
       routes: { 'GET https://example.co.uk/signin': { abort: true } },
     });
 
-    assert.deepStrictEqual(seen, { sentAway: true, sentTo: [`https://example.co.uk/signin${query}`] });
+    assert.deepStrictEqual(seen, { sentAway: true, sentTo: ['https://example.co.uk/signin?utm_source=mail'] });
   });
 
   test('auth policy: a brand that lives on a subdomain signs in there, never on the parent site', async (t) => {
@@ -365,11 +395,22 @@ describe('auth-policy', () => {
   });
 
   test('auth policy: policy disabled registers no listener and never navigates', async (t) => {
-    const { call, watched } = await boot(t, { href: 'https://brand.test/vert/iframe', policy: 'disabled' });
+    const { call, watched } = await boot(t, {
+      href: 'https://brand.test/vert/iframe',
+      policy: 'disabled',
+      setUp: ({ omega }) => {
+        const { listen } = omega.auth;
+        window.__listeners = 0;
+        omega.auth.listen = (...args) => {
+          window.__listeners += 1;
+          return listen.apply(omega.auth, args);
+        };
+      },
+    });
 
     const listeners = await call(async ({ omega }) => {
       await omega.auth.settled;
-      return omega.auth._authStateCallbacks.length;
+      return window.__listeners;
     });
 
     assert.strictEqual(listeners, 0, 'no auth listener is set up at all');
@@ -393,28 +434,52 @@ describe('auth-policy', () => {
     assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account']);
   });
 
-  // The listener never AWAITs the signup post (fire-and-forget), so a fresh
+  // An account that cannot be read says nothing of a role, and the backend guards an admin's data by itself.
+  test('auth policy: a page that asks for a role is kept while the account cannot be read, and left once a read says the person has none', async (t) => {
+    const { call, config, watched } = await openPage(t, {
+      href: 'https://brand.test/dashboard/admin',
+      policy: 'authenticated',
+      roles: { admin: true },
+      pagePath: '/dashboard/admin',
+      // Nothing gets through to Firestore, so the client's own read fails
+      routes: { ...NETWORK_CHECK, [LISTEN]: { abort: true }, [ACTIVITY]: { json: { agreed: true } } },
+    });
+    const state = await call(async ({ policy, omega, visit }, settings) => {
+      await visit.boot(settings, { account: {}, offline: true });
+      policy.default({ omega });
+      const { user, stale } = omega.auth.state;
+      return { stale, isAdmin: user.roles.admin };
+    }, config);
+    assert.deepStrictEqual(state, { stale: true, isAdmin: false }, 'the premise: nothing on the page says they are one');
+    assert.strictEqual(await happensWithin(t, async () => assert.ok((await watched()).sentTo.length > 0), { timeout: 750, interval: 1 }), false);
+
+    await call(({ visit }, account) => visit.reconnect(account), SETTLED_ACCOUNT);
+
+    await t.waitFor(async () => assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account']), { timeout: SPAWN_TIMEOUT });
+  });
+
+  // The listener never AWAITs the page's own request (fire-and-forget), so a fresh
   // signup never sits on a loading page for the server round trip. Two states
   // stay apart: a doc not written yet is NORMAL, a rules permission-denied on
   // the account read is a real failure.
-  test('auth policy: the signup post never blocks the rest of the listener', async (t) => {
+  test('auth policy: the page\'s own request never blocks the rest of the listener', async (t) => {
     const { watched, requests } = await boot(t, {
       href: 'https://brand.test/dashboard/admin',
       policy: 'authenticated',
       roles: { admin: true },
       pagePath: '/dashboard/admin',
       account: PENDING_ACCOUNT,
-      // A post that never answers: awaiting it would strand the listener here.
-      routes: { [SIGNUP]: () => new Promise(() => {}) },
+      // One that never answers: awaiting it would strand the listener here.
+      routes: { [ACTIVITY]: () => new Promise(() => {}) },
     });
 
     assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account'], 'the page moves on without it');
-    await t.waitFor(() => assert.strictEqual(requests(SIGNUP).length, 1, 'and the post still goes out'), { timeout: SPAWN_TIMEOUT });
+    await t.waitFor(() => assert.strictEqual(requests(ACTIVITY).length, 1, 'and it still goes out'), { timeout: SPAWN_TIMEOUT });
   });
 
   test('auth policy: a doc that is not written yet keeps the user signed in', async (t) => {
-    const { call, watched } = await boot(t, { ...ON_ACCOUNT, account: PENDING_ACCOUNT, routes: { [SIGNUP]: { json: {} } } });
-    await call(({ visit }) => visit.answered());
+    const { call, watched } = await boot(t, { ...ON_ACCOUNT, account: PENDING_ACCOUNT, routes: { [ACTIVITY]: { json: { agreed: true } } } });
+    await call(({ omega }) => omega.auth.settleTerms());
     const { signOuts, notifications, sentTo } = await watched();
 
     assert.deepStrictEqual(signOuts, [], 'pending is the normal state right after signup');
@@ -430,20 +495,43 @@ describe('auth-policy', () => {
     });
     const { signOuts, sentTo } = await watched();
 
-    assert.deepStrictEqual(signOuts, [], 'the guard is gone: consent is the signup route\'s business');
+    assert.deepStrictEqual(signOuts, [], 'the page it lands on asks for the agreement');
     assert.deepStrictEqual(sentTo, ['https://brand.test/dashboard/account'], 'the user falls through to the policy');
   });
 
-  test('auth policy: a denied account read signs the user out and posts nothing', async (t) => {
+  test('auth policy: a denied account read signs the user out', async (t) => {
     // The one signal that means a real failure: rules refused the read.
-    const { call, watched } = await boot(t, { ...ON_ACCOUNT, account: PENDING_ACCOUNT, denied: true });
+    const { call, watched } = await boot(t, { ...ON_ACCOUNT, account: PENDING_ACCOUNT, denied: true, routes: { [ACTIVITY]: () => new Promise(() => {}) } });
     await call(({ visit }) => visit.heard(2));
-    const { signOuts, notifications, asked, sentTo } = await watched();
+    const { signOuts, notifications, sentTo } = await watched();
 
     assert.strictEqual(signOuts.length, 1);
     assert.deepStrictEqual(notifications, [{ message: 'Couldn\'t load your account. Please sign in again.', danger: true }], 'the user is told, not silently bounced');
-    assert.deepStrictEqual(asked, [], 'a denied read must not post signup metadata');
     assert.deepStrictEqual(sentTo, [SIGNIN_WITH_RETURN], 'the signout state change owns the navigation: one, to signin');
+  });
+
+  // Whether the page may stay is asked at every landing; the person themselves is asked once.
+  test('auth policy: a change of the account does not ask a person about notifications a second time', async (t) => {
+    let plan = 'basic';
+    const { tab } = await authSite(t, {
+      brand: { client: {} },
+      worker: true,
+      account: () => ({ subscription: { product: { id: plan }, status: 'active' } }),
+    });
+    await tab.open('/signin?returnUrl=/pricing');
+    await tab.signIn();
+    await tab.lands('/pricing');
+    const asked = async () => (await tab.pushes()).asked;
+    const first = await t.waitFor(async () => {
+      const times = await asked();
+      assert.ok(times > 0, 'the precondition: this page asks');
+      return times;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    plan = 'premium';
+    assert.strictEqual(await tab.accountChanged(), 'premium', 'the open page has the change');
+
+    assert.strictEqual(await happensWithin(t, async () => assert.ok(await asked() > first), { timeout: 750, interval: 1 }), false);
   });
 
   // The return leg resolves getRedirectResult INSIDE its own try: a server-side

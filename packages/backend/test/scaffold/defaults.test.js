@@ -200,12 +200,10 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     assert.ok(workflow.includes('OMEGA_LICENSE_KEY: ${{ secrets.OMEGA_LICENSE_KEY }}'), 'the runner carries the license key for the check');
     assert.strictEqual(envFileKeys('backend').includes('OMEGA_LICENSE_KEY'), false, 'and the writer never puts it in the artifact .env');
 
-    // The deploy credential becomes a FILE, and both clients authenticate
-    // with it: firebase through the env var, gcloud (the public-invoker
-    // fix) through its own activated account.
+    // The deploy credential becomes a FILE, and the Firebase CLI, the one
+    // client the deploy has, authenticates with it through the env var.
     assert.ok(workflow.includes('> service-account.json'), 'the service-account JSON is written back to disk');
     assert.ok(workflow.includes('GOOGLE_APPLICATION_CREDENTIALS='), 'firebase deploy authenticates through the written key');
-    assert.ok(workflow.includes('gcloud auth activate-service-account --key-file'), 'gcloud ignores GOOGLE_APPLICATION_CREDENTIALS, so the runner activates the account');
     assert.ok(workflow.includes('node "${{ github.workspace }}/node_modules/@omega.js/backend/bin/omega" deploy --direct'), 'the runner runs this framework verb by path, never a second deploy path');
 
     // The install has to carry the DEV dependencies too: a brand's own
@@ -221,6 +219,7 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     const steps = workflow.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
     assert.strictEqual(/\bnpx\b/.test(steps), false, 'a step runs npx, which can reach the registry');
     assert.strictEqual(/\bomega-backend\b/.test(steps), false, 'a step names the removed per-framework bin');
+    assert.strictEqual(/\bgcloud\b/.test(steps), false, 'the deploy runs no gcloud, so the runner signs in to none');
   });
 
   // Two kinds of key the SCHEMA cannot name reach the runner

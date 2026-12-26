@@ -27,7 +27,7 @@ Multiple bindings are **comma-separated**. The parser splits by comma first, the
 | Action | Syntax | Description |
 |--------|--------|-------------|
 | `@text` | `@text path` | Set text content |
-| `@value` | `@value path` | Set input/textarea value |
+| `@value` | `@value path` | Set input/textarea value, and its default, so a form's reset goes back to the bound value. What a person typed stays for that person, typed before the script ran or before they signed in too: another person who signs in never gets it. After Back or a reload, what a field holds as the script starts counts as the browser's, and is written over |
 | `@show` | `@show condition` | Show element if truthy |
 | `@hide` | `@hide condition` | Hide element if truthy |
 | `@attr` | `@attr name path` | Set HTML attribute value |
@@ -89,12 +89,21 @@ auth.user.active                 # Boolean: a paid plan is active (trialing and 
 auth.user.trialing               # Boolean
 auth.user.cancelling             # Boolean
 auth.user.everPaid               # Boolean
+auth.user.agreed                 # Boolean: agreed to the terms
 auth.user.roles.admin            # Boolean (any stored field reads by its path)
 auth.user.roles.betaTester       # Boolean
 auth.user.subscription.status    # The stored subscription fields
 auth.user.profile.displayName    # Display name (from the sign-in)
 auth.user.profile.photoURL       # Avatar URL
 auth.user.profile.emailVerified  # Boolean
+auth.stale                       # Boolean: the account could not be read, and auth.user is the last one known
+```
+
+- The page follows the account, so these fill again at each change of it, with no reload.
+- `auth.stale` is what a note on the page asks. The note goes away by itself once the account can be read again. What it means for a plan: [modules.md § An account that cannot be read](modules.md#an-account-that-cannot-be-read).
+
+```html
+<div data-omega-bind="@show auth.stale" hidden>You are offline. This is the last we know of your account.</div>
 ```
 
 ### Usage paths (server usage — auto-populated by @omega.js/client)
@@ -107,7 +116,7 @@ usage.{feature}.limit                # Plan limit for this feature
 
 Example: `usage.credits.monthly`, `usage.credits.limit`
 
-Seeded on auth settle from `auth.user.usage` + the site's payment plan config. Refreshed after every `omega.request()` call from the `omega-properties` response header: the backend attaches fresh usage counters to every response, so bound elements stay current automatically.
+Filled from `auth.user.usage` + the site's payment plan config, at each change of the account, one of the counters alone included. Refreshed after every `omega.request()` call from the `omega-properties` response header: the backend attaches fresh usage counters to every response, so bound elements stay current automatically.
 
 ### Device paths (local stats — auto-populated on initialize)
 
@@ -216,6 +225,35 @@ omega.bindings.update({
 </span>
 ```
 
+## The early script
+
+- On a website a signed-in person's picture, name and email are on screen from the first frame, before the main script has run. Desktop windows and extension pages have no early script: their bindings fill in when the bundle has run.
+- `@omega.js/web` prints the source of `paintIdentity` (`src/modules/identity-paint.js`) into the head of every page. It reads the small copy of the person the browser keeps ([modules.md § The saved copy](modules.md#the-saved-copy)), and fills each part while the browser reads the page.
+- When the main script lands, the same bindings correct the parts in place.
+- It knows these ten forms and nothing else:
+
+| Written in the page | What it does |
+|---|---|
+| `@show auth.user.authenticated`, `@hide !auth.user.authenticated` | shows the element |
+| `@hide auth.user.authenticated`, `@show !auth.user.authenticated` | hides it |
+| `@text auth.user.email`, `auth.user.email` | writes the email as text |
+| `@text auth.user.profile.displayName`, `auth.user.profile.displayName` | writes the name as text |
+| `@value auth.user.email` | sets the field's `value` attribute, so what a person has typed stays |
+| `@attr src auth.user.profile.photoURL` | sets the picture, when its address starts with `http://` or `https://` |
+
+- Every other binding waits for the main script: the plan, the usage, the roles, and every root but `auth`.
+- An element it has filled loses its skeleton at once. One that is only shown early keeps its skeleton while its value waits for the main script, as in `@show auth.user.authenticated, @text auth.user.plan`.
+- Of two bindings that write the same thing on one element, the last one holds, in the early script as in the main one.
+- With nobody saved, a copy it cannot read or a browser that refuses storage, it does nothing. It also does nothing when it runs after the page has been read, as on a host that holds scripts back.
+
+### An account menu of your own
+
+- A brand's own menu is filled early too, when it keeps to four things:
+  - the part for a signed-in person is `hidden` in the markup, as in the stock menu;
+  - each binding is written as in the table, with single spaces;
+  - the picture has no `data-lazy` and no `loading="lazy"`;
+  - it is in the page's own markup: a part that a script adds later is filled by the main script.
+
 ## Implementation Notes
 
 - Uses the `hidden` attribute for show/hide (`[hidden] { display: none !important; }`)
@@ -240,6 +278,6 @@ A condition is read for the path on its left, so `@show !auth.user.authenticated
 
 ## See also
 
-- [modules.md](modules.md) — quick reference for all nine modules
+- [modules.md](modules.md): the quick reference of every module
 - [architecture.md](architecture.md) — module dependency graph
 - `src/modules/bindings.js` — the implementation

@@ -4,10 +4,11 @@
 // git's own behavior. Only the network is a stand-in (test/lib/_mirror.js).
 
 const {
-  describe, test, mkTmp, run, runOk, start, ownEnv, verbEnv, writeTree, happensWithin, SPAWN_TIMEOUT,
+  describe, test, mkTmp, run, runOk, start, applyEnv, ownEnv, verbEnv, writeTree, happensWithin, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
@@ -18,6 +19,9 @@ const {
 } = require('../../lib/_mirror.js');
 
 const DEPLOY = require.resolve('../../../src/deploy.js');
+
+// Each repo here names its own author, so git reads nobody's name, signing key, hooks folder or credentials
+applyEnv({ HOME: mkTmp('omega-snapshot-home-'), XDG_CONFIG_HOME: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' });
 
 /**
  * A monorepo-shaped fixture: an enclosing repo, a brand folder nested inside
@@ -469,6 +473,19 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(revOf(bare, 'omega-deploy^'), api.created[0], 'its parent is the created root');
     assert.strictEqual(countOf(bare, 'omega-deploy'), '2', 'the ref holds the root and the new snapshot');
     assert.strictEqual(forcedPush(calls), false, 'a push argv carried a force');
+  });
+
+  test('after three snapshots in a row the branch holds the last two, each under its own message', async () => {
+    const { brandRoot, bare } = buildFixture();
+    const messages = ['a', 'b', 'c'].map((digit) => `chore(checks): snapshot ${digit.repeat(40)}`);
+
+    for (const message of messages) {
+      await pushSnapshot({
+        brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-checks', token: TOKEN, message, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn,
+      });
+    }
+
+    assert.deepStrictEqual(runOk('git', ['log', '--format=%s', 'omega-checks'], { cwd: bare }).trim().split('\n'), [messages[2], messages[1]]);
   });
 
   test('no deploy ref on the mirror (a 404, or an empty repo\'s 409): the re-root writes nothing, and the first snapshot is parentless', async () => {

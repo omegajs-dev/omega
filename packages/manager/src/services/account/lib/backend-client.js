@@ -1,13 +1,16 @@
 /**
- * Brand-backend calls made AS a managed user: password verification, plus the
- * signup and marketing-contact endpoints the account service drives.
+ * The calls the account service makes for its accounts: Google's password check, and the
+ * brand backend's own routes, one with the admin key and one AS the user.
  *
- * A custom token minted with the admin credentials is exchanged for an ID token
- * (which needs the web apiKey), then the backend is called as that user.
- * Signup and sync throw on failure, so the change that makes the call is a
- * refused one.
+ * As a user, a custom token minted with the admin credentials is exchanged for an ID token
+ * (which needs the web apiKey). Both backend calls throw on failure, so the change that
+ * makes the call is a refused one.
  */
 const AUTH_API_BASE = 'https://identitytoolkit.googleapis.com/v1';
+
+// The answers of a backend that is up to date and will not make THIS account: what it was
+// asked for is wrong, or the address has an account
+const REFUSED_ACCOUNT = [400, 409];
 
 // Google's words for a wrong password: the first with its email privacy on, the second without
 const WRONG_PASSWORD = ['INVALID_LOGIN_CREDENTIALS', 'INVALID_PASSWORD'];
@@ -20,9 +23,10 @@ const WRONG_PASSWORD = ['INVALID_LOGIN_CREDENTIALS', 'INVALID_PASSWORD'];
  * @param {string|null} deps.apiKey - Firebase web API key; with none the
  *   handler makes no call here
  * @param {string} deps.apiBaseUrl - e.g. 'https://api.mybrand.com'
- * @returns {Object} { verifyPassword, signup, syncMarketingContact }
+ * @param {string} [deps.adminKey] - The backend's OMEGA_ADMIN_KEY
+ * @returns {Object} { verifyPassword, createAccount, syncMarketingContact }
  */
-function createBackendClient({ authAdmin, apiKey, apiBaseUrl }) {
+function createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey }) {
   /**
    * Exchange a custom token for an ID token.
    */
@@ -103,9 +107,41 @@ function createBackendClient({ authAdmin, apiKey, apiBaseUrl }) {
       throw Object.assign(new Error(words), { refused: true });
     },
 
-    /** Complete the signup flow for a freshly created user. */
-    signup(uid) {
-      return callBackend('POST', '/omega/user/signup', uid);
+    /**
+     * Make a person's account through the backend, which writes its whole record with it.
+     *
+     * @param {{ email: string, password: string }} account
+     * @returns {Promise<{ uid: string }>}
+     * @throws {Error} Its own words for an account it refuses; else that it has to be deployed first
+     */
+    async createAccount({ email, password }) {
+      if (!adminKey) {
+        throw new Error('there is no OMEGA_ADMIN_KEY in the .env yet: `npx omega manage` makes it, and the backend is deployed with it');
+      }
+
+      const deployFirst = (why) => new Error(`the backend at ${apiBaseUrl} made no account (${why}): deploy it first, then run this again`);
+
+      const response = await fetch(`${apiBaseUrl}/omega/admin/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'omega-admin-key': adminKey,
+        },
+        body: JSON.stringify({ kind: 'person', email, password }),
+        signal: AbortSignal.timeout(60000),
+      }).catch((error) => {
+        throw deployFirst(`no answer, ${error.message}`);
+      });
+
+      if (REFUSED_ACCOUNT.includes(response.status)) {
+        throw new Error(await response.text());
+      }
+      if (!response.ok) {
+        throw deployFirst(`HTTP ${response.status}`);
+      }
+
+      const { uid } = await response.json();
+      return { uid };
     },
 
     /** Push the user's contact data to all marketing providers. */

@@ -41,6 +41,7 @@ const RESOLVED = () => ({
     chat: { providers: { chatsy: { enabled: true, agentId: 'agent-1', settings: { button: {} }, plan: 'pro' } } },
     email: { providers: { postmark: { serverId: 'srv-1' } } },
   },
+  auth: { providers: { twitter: { enabled: true, id: 'twitter.com', name: 'X', logo: 'x' } }, signup: { maxPerIpPerDay: 2 } },
 
   // build facts every surface composes
   runtime: 'browser-extension',
@@ -48,6 +49,7 @@ const RESOLVED = () => ({
   version: '3.1.4',
   buildTime: 1757000000000,
   target: 'extension',
+  backend: false,
   url: 'https://acme.com',
   dev: { ports: { backend: 5002 }, origin: 'https://localhost:4001' },
 
@@ -149,6 +151,10 @@ describe('client-config', () => {
     });
   });
 
+  test('auth rides its sign-in providers, which a page names them by, never the cap on sign-ups beside them', () => {
+    assert.deepStrictEqual(clientConfig(RESOLVED()).auth, { providers: { twitter: { enabled: true, id: 'twitter.com', name: 'X', logo: 'x' } } });
+  });
+
   test('every build fact rides', () => {
     const resolved = RESOLVED();
     const client = clientConfig(resolved);
@@ -158,6 +164,7 @@ describe('client-config', () => {
     assert.strictEqual(client.version, '3.1.4');
     assert.strictEqual(client.buildTime, 1757000000000);
     assert.strictEqual(client.target, 'extension');
+    assert.strictEqual(client.backend, false, 'that a brand has no backend is a fact too, never a key left out');
     assert.strictEqual(client.url, 'https://acme.com');
     assert.deepStrictEqual(client.dev, resolved.dev);
     // The resolved company is a config section, and the browser reads it

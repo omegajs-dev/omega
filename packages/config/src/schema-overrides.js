@@ -42,7 +42,7 @@ const DESKTOP = [
     path:        'protocols',
     type:        'array',
     required:    false,
-    description: "The URL schemes the packaged app registers for ([{ name, schemes }]), handed to electron-builder's protocols as written.",
+    description: "The URL schemes the app takes beside its own, `<brand.id>://`, which needs no entry ([{ name, schemes }]), handed to electron-builder's protocols as written.",
   },
   {
     path:        'windows',

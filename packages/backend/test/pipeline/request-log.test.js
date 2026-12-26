@@ -7,12 +7,17 @@
  * the payload. Logged raw, each one is a live credential in Cloud Logging.
  *
  * The redaction is pure (a headers/data object in, a copy out), so it runs here directly.
+ * What a route says of its own body is one whole request through the pipeline.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
+const pipeline = require('../../dist/omega/pipeline.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, writeTree } = require('@omega.js/backend/test');
+const { bootOmega } = require('../lib/_boot-omega.js');
+const { serveOnce } = require('../lib/_handler-cases.js');
+const { recordLines, assertNoneHolds } = require('../lib/_request-lines.js');
 
-const { redactHeadersForLog, redactDataForLog } = redaction;
+const { redactHeadersForLog, redactDataForLog, describeBodyForLog } = redaction;
 
 // The credentials, in the shapes the authenticator accepts them.
 const PRIVATE_KEY = 'sk_live_275_private_key_value';
@@ -115,4 +120,102 @@ describe('Pipeline request log redaction — no credential reaches a log line', 
     assert.deepStrictEqual(redactHeadersForLog(undefined), {});
     assert.deepStrictEqual(redactDataForLog(undefined), {});
   });
+});
+
+describe('The request lines name nobody', () => {
+  // A proxy adds the whole address of the request to its headers, where an @ is
+  // `%40`, and `%2540` inside an address that is itself a parameter
+  const ADDRESSES = {
+    'as it was typed': '/omega/admin/users/list?search=ann.lee@site.test',
+    'percent-encoded': '/omega/admin/users/list?search=ann.lee%40site.test',
+    'in an address inside another': '/omega/portal?next=https%3A%2F%2Fsite.test%2F%3Femail%3Dann.lee%2540site.test',
+    'by the name and the phone number': '/omega/portal?first_name=ann.lee&phone=site.test&page=2',
+  };
+
+  for (const [how, address] of Object.entries(ADDRESSES)) {
+    test(`a person in a header's web address, ${how}`, () => {
+      const headers = redactHeadersForLog({ 'x-original-url': address, host: 'api.example.com' });
+
+      assertNoneHolds([serialize(headers)], ['ann.lee', 'site.test']);
+      assert.strictEqual(headers.host, 'api.example.com', 'any other header stays');
+    });
+  }
+
+  test('a long text is cut, and an address that stands across the cut is hidden whole', () => {
+    // The address begins at the 95th character and ends past the 100th, the last one shown
+    const start = `${'x'.repeat(93)} `;
+    const text = `${start}quentin.featherstone@example.com and ${'more '.repeat(100)}`;
+
+    assert.deepStrictEqual(redactDataForLog({ message: text, short: 'hello' }), {
+      message: `${start}***... [truncated ${text.length - 100} chars]`,
+      short: 'hello',
+    });
+  });
+});
+
+describe('A route whose body is somebody else\'s words', () => {
+  // The service names its payer in keys of its own
+  const EVENT = { id: 'evt_7', type: 'order.paid', note: 'for Quentin', payer: { full_name: 'Featherstone' } };
+  const HANDLER = 'export default async ({ ctx }) => ctx.respond({ received: true });\n';
+
+  /** One EVENT sent to a brand's own route `shop/post.js`: the answer's status, every line, and the two that show what was sent. */
+  async function sendEvent(t, { route, path = '/shop' }) {
+    const routesDir = writeTree({ 'shop/post.js': route }, 'omega-request-log-');
+    const schemasDir = writeTree({ 'shop/post.js': 'export default () => ({ note: { type: \'string\' } });\n' }, 'omega-request-log-');
+    const omega = bootOmega();
+    const written = recordLines(t);
+
+    const { status } = await serveOnce(
+      (req, res) => pipeline.run(omega, path.slice(1), req, res, { routesDir, schemasDir, authenticate: false }),
+      { path: `${path}?source=till`, method: 'POST', body: EVENT },
+    );
+    const { lines } = written();
+    const shown = (part) => JSON.parse(lines.find((line) => line.includes(part))?.match(/\{.*\}$/)?.[0] || 'null');
+
+    return { status, lines, request: shown('Middleware.process(): Request'), settings: shown('Resolved settings') };
+  }
+
+  test('one that says so prints its field names, and the event\'s id and type', async (t) => {
+    const { status, lines, request, settings } = await sendEvent(t, { route: `export const privateBody = true;\n${HANDLER}` });
+
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(request, { source: 'till', body: { fields: 'id, type, note, payer', id: 'evt_7', type: 'order.paid' } });
+    assert.deepStrictEqual(settings, { fields: 'note' });
+    assertNoneHolds(lines, ['quentin', 'featherstone']);
+  });
+
+  test('one that says nothing prints what it was sent', async (t) => {
+    const { status, request, settings } = await sendEvent(t, { route: HANDLER });
+
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(request, { ...EVENT, source: 'till' });
+    assert.deepStrictEqual(settings, { note: 'for Quentin' });
+  });
+
+  // A service pointed at a path nobody serves sends its payers there too
+  test('a route that does not exist prints the field names alone', async (t) => {
+    const { status, lines, request } = await sendEvent(t, { route: HANDLER, path: '/shops' });
+
+    assert.strictEqual(status, 404);
+    assert.strictEqual(request.body.fields, 'id, type, note, payer');
+    assertNoneHolds(lines, ['quentin', 'featherstone']);
+  });
+
+  const BODIES = {
+    'an event inside its delivery (Coinbase)': {
+      body: { id: 'delivery-1', event: { id: 'evt_7', type: 'charge:confirmed', data: { name: 'Quentin' } } },
+      printed: { fields: 'id, event', id: 'evt_7', type: 'charge:confirmed' },
+    },
+    'a list of events (SendGrid)': {
+      body: [{ email: 'q@example.com', event: 'open', sg_event_id: 'sg-1' }, { event: 'click', sg_event_id: 'sg-2', reason: 'Quentin' }],
+      printed: { fields: 'email, event, sg_event_id, reason', id: 'sg-1, sg-2', type: 'open, click' },
+    },
+    'bytes nobody could parse': { body: Buffer.from('Quentin'), printed: { fields: '(none)' } },
+  };
+
+  for (const [what, { body, printed }] of Object.entries(BODIES)) {
+    test(`${what} prints as its field names, id and type`, () => {
+      assert.deepStrictEqual(JSON.parse(serialize(describeBodyForLog(body))), printed);
+    });
+  }
 });

@@ -28,19 +28,23 @@ export default async ({ omega, options }) => {
 ├── src/                       # Source code (ES6+)
 │   ├── index.js               # The Omega base class, initialization, Firebase setup
 │   └── modules/               # Feature modules
+│       ├── activity.js        # The one request after a sign-in or a sign-up, and the terms check
 │       ├── analytics.js       # Runtime event tracking (@omega.js/analytics core)
-│       ├── auth.js            # Firebase Auth wrapper: auth.user, listen, reload
+│       ├── auth.js            # Firebase Auth, and the account the page follows: auth.user, listen, reload
 │       ├── bindings.js        # Reactive DOM data binding
+│       ├── deep-link.js       # createDeepLink(): the one listener for links that open an app
 │       ├── device.js          # Local device stats
 │       ├── dom.js             # pageDocument, loadScript, ready, whenParsed (the parse wait), whenSettled (the settle scheduler), replaceChildren
 │       ├── firebase-services.js # The Firestore and messaging loaders (first use, never boot)
 │       ├── firestore.js       # Firestore wrapper with chainable queries
 │       ├── form-manager.js    # FormManager, constructed per form with the instance
 │       ├── icons.js           # omega.icons: the Font Awesome auto-render
+│       ├── identity-paint.js  # The web's early script, which draws the saved copy of the signed-in person
 │       ├── notifications.js   # FCM push notifications
 │       ├── request.js         # omega.request() and createRequest()
 │       ├── sentry.js          # Error tracking integration
 │       ├── service-worker.js  # SW registration and messaging
+│       ├── sign-in.js         # createSignIn(): the one way an app signs in through its website
 │       ├── storage.js         # localStorage/sessionStorage wrapper
 │       ├── triggers.js        # omega.triggers: the click-trigger registry
 │       ├── utilities.js       # Helper functions (clipboard, escape, etc.)
@@ -48,7 +52,9 @@ export default async ({ omega, options }) => {
 │       ├── motion.js          # createMotion(), the factory behind omega.motion
 │       └── …                  # Plain helpers: live-page, vert-document, path-prefix,
 │                              #   logger, icon-core, icon-renderer, features,
-│                              #   reveal-stagger
+│                              #   reveal-stagger, site-page, loopback, page-of,
+│                              #   shown-link, sign-in-method, field-error,
+│                              #   form-focus
 ├── dist/                      # Transpiled ES5 output (generated)
 └── test/                      # Tests
 ```
@@ -58,7 +64,7 @@ export default async ({ omega, options }) => {
 ```
 Omega (index.js)
 ├── Storage (standalone, no deps)
-├── Auth → Omega (bindings, storage, Firebase), User from @omega.js/account
+├── Auth → Omega (bindings, storage, firestore, Firebase), AccountHolder from @omega.js/account, Activity
 ├── Bindings → Omega
 ├── Firestore → Omega (loadFirebaseFirestore)
 ├── Notifications → Omega (storage, firestore, loadFirebaseMessaging)
@@ -82,7 +88,7 @@ Omega (index.js)
 
 | Loader | Resolves | Readers |
 |---|---|---|
-| `omega.loadFirebaseFirestore()` | the one Firestore instance. On a local stack the Firestore emulator is connected inside the loader, before the instance reaches any reader. | the account read after sign-in (`auth.js`), the `omega.firestore` wrapper, @omega.js/web's admin pages |
+| `omega.loadFirebaseFirestore()` | the one Firestore instance. On a local stack the Firestore emulator is connected inside the loader, before the instance reaches any reader. | the `omega.firestore` wrapper, which `auth.js` follows the signed-in account through, and @omega.js/web's admin pages |
 | `omega.loadFirebaseMessaging()` | the one Messaging instance, or `null` where the browser has no service worker or Push API | `notifications.js` (subscribe, unsubscribe, token, foreground messages) |
 
 - Both import their SDK, create the instance and resolve the same promise to every caller, so two callers at once share one import and one instance. The loaders live in `src/modules/firebase-services.js`; the memo is the instance's.

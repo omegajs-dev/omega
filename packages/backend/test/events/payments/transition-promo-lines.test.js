@@ -3,8 +3,8 @@
  * pre-compute in `_computed` for the order email. Three shapes reach them: a
  * percent code, a flat-amount code, and a valid discount carrying NEITHER (an
  * order written before the amount field existed). The third must render no promo
- * line and must not throw: the handlers run fire-and-forget, so a TypeError here
- * silently costs the customer their confirmation email. The totals go through
+ * line and must not throw: a handler's throw is only logged, so a TypeError here
+ * costs the customer their confirmation email. The totals go through
  * applyToAmount() for every shape, so `totalToday` is what was actually charged.
  * The REAL transition modules run on a real instance, and each email through the real
  * mailer, up to the capture a testing run has for SendGrid.
@@ -91,8 +91,8 @@ describe('Order-confirmation transitions: promo line + totals per discount shape
   });
 
   test('a-discount-with-neither-shape-renders-no-promo-line-and-does-not-throw', async () => {
-    // An order written before the amount field existed. The handler is
-    // dispatched fire-and-forget, so a throw here costs the email silently.
+    // An order written before the amount field existed. A throw here is only
+    // logged, so it would cost the email.
     const { computed, errors } = await runSubscription(LEGACY_SHAPELESS_DISCOUNT);
 
     assert.ok(computed, 'The email should still be composed');

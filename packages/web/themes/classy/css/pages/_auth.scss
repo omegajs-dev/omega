@@ -104,6 +104,11 @@
     border: 1px solid var(--omega-line);
     border-radius: var(--omega-radius-xl);
     box-shadow: var(--omega-shadow-1);
+
+    // Words that a script gives the focus, to be read out: they take no key, so they show no ring
+    [tabindex="-1"]:focus {
+      outline: 0;
+    }
   }
 
   .omega-auth__brand {
@@ -134,19 +139,19 @@
     margin-bottom: 1.5rem;
   }
 
-  // Social provider button: neutral ghost with the provider's mark — the
-  // brandmark in its own colors when the frontmatter names `logo:` (omega_logo),
-  // the monochrome Font Awesome glyph otherwise. Either way an inline SVG: the ITW
-  // CDN logo <img> stays retired.
+  // Social provider button: neutral ghost with the provider's mark, an inline SVG, or an img
+  // where the brand's config names a logo by its URL. A mark of several colors (Google's)
+  // keeps them, and a plain one (GitHub's) takes the text's color
   .omega-auth__social {
-    svg {
+    svg,
+    img {
       width: 1.125rem;
       height: 1.125rem;
     }
   }
 
-  // Signup consent group: transparent border reserves the layout space; the
-  // validation JS (libs/auth/forms.js) toggles .is-invalid — same border
+  // The consent group of the sign-up and terms pages: transparent border reserves the
+  // layout space; the validation JS (libs/auth/terms.js) toggles .is-invalid, same border
   // color the email/password fields show when invalid
   .omega-auth__consent {
     border: 1px solid transparent;

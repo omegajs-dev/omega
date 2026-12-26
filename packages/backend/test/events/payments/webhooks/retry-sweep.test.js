@@ -24,7 +24,7 @@ const ORDER_ID = '5150-5150-5150';
 // write overwrites it, so waiting on it gone is waiting on the SECOND pass, not the first
 const REPROCESS_SENTINEL = '_awaiting-reprocess';
 
-// The ceiling the sweep stops re-flipping at (retry-failed-webhooks.js MAX_RETRIES)
+// The ceiling the sweep stops re-flipping at (events/cron/helpers/job-sweep.js)
 const MAX_RETRIES = 5;
 
 describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
@@ -152,13 +152,14 @@ describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
   }));
 
   test('the-sweep-recovers-it', step(async (t) => {
-    const { firestore, pubsub } = await emulator();
+    const { firestore, cron } = await emulator();
     // Heal what made it fail: the owner the payload never carried. This is the
     // transient fault standing in for a provider blip: the next pass succeeds.
     await firestore.set(`payments-webhooks/${state.failedEventId}`, { owner: state.uid }, { merge: true });
 
-    await pubsub.trigger('omega_cronFrequent');
+    await cron.run('omega_cronFrequent');
 
+    // The run puts it back to pending; the document's own trigger then completes it
     await t.waitFor(async () => {
       const doc = await firestore.get(`payments-webhooks/${state.failedEventId}`);
       assert.ok(doc?.status === 'completed');
@@ -171,8 +172,8 @@ describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
     assert.strictEqual(webhookDoc.owner, state.uid, 'It processed as the recovered owner');
   }));
 
-  test('the-ceiling-dead-letters-instead-of-retrying-forever', step(async (t) => {
-    const { firestore, pubsub, payments } = await emulator();
+  test('the-ceiling-dead-letters-instead-of-retrying-forever', step(async () => {
+    const { firestore, cron, payments } = await emulator();
     state.deadEventId = `_test-evt-retry-dead-${Date.now()}`;
 
     // A doc that already burned every retry, seeded failed, so nothing processes
@@ -191,12 +192,7 @@ describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
       },
     });
 
-    await pubsub.trigger('omega_cronFrequent');
-
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`payments-webhooks/${state.deadEventId}`);
-      assert.ok(doc?.deadLetter === true);
-    }, { timeout: 90000, interval: 1000 });
+    await cron.run('omega_cronFrequent');
 
     const webhookDoc = await firestore.get(`payments-webhooks/${state.deadEventId}`);
 

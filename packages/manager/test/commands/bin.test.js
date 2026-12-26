@@ -238,7 +238,8 @@ describe('bin', () => {
 
   test('`omega onboard` typed inside a target is the manager\'s', () => {
     // A fake claude and gh, so the wizard's machine checks never reach the real ones
-    const { env } = ghOnPath(installedMachine().claudeOnPath(ownEnv({ OMEGA_SKIP_FRESHNESS: '1' })));
+    const home = mkTmp('omega-manager-bin-home-');
+    const { env } = ghOnPath(installedMachine().claudeOnPath(ownEnv({ OMEGA_SKIP_FRESHNESS: '1', OMEGA_HOME: home })));
     const { scratch, targetDir } = stageBrandWithTarget('omega-manager-bin-onboard-');
 
     const result = spawnBin('omega', ['onboard', '--dry-run'], targetDir, env);
@@ -247,7 +248,8 @@ describe('bin', () => {
     assert.strictEqual(result.status, 0, `${stdout}\n${describeRun(result)}`);
     assert.doesNotMatch(stdout, /WEB-CLI-RAN/, 'the target\'s framework never ran');
     assert.match(stdout, /Onboarding/, 'the manager\'s wizard answered');
-    assert.match(stdout, /Dry run/, 'and wrote nothing');
+    assert.match(stdout, /⊘ Dry run: would create /, 'and wrote nothing');
+    assert.strictEqual(fs.existsSync(path.join(home, 'brands.json')), false, 'the machine\'s brand list among it');
   });
 
   test('help: every verb the manager owns in the verb table is in its help list', () => {

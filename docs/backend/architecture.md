@@ -15,8 +15,14 @@ module.exports = omega.functions;
 `initialize(options)` is synchronous (Firebase reads a functions entry's exports at module load) and returns the instance. It:
 - loads the `.env` cascade and the composed config (`omega.config`, with `config.resolved`), and resolves the environment once
 - initializes Firebase Admin (`omega.firebase.admin`, `omega.firebase.app`)
-- builds the process services (`omega.storage()`, `omega.email`, `omega.ai`) and the instance's own logger (`omega.logger`)
+- builds `omega.storage()` and the instance's own logger (`omega.logger`)
 - wires the built-in Cloud Functions into `omega.functions` (`omega_api`, the auth and Firestore triggers, the cron schedules), or starts the custom server
+
+- **What is heavy loads late**, since every function boots this file and a slow start can lose a sign-up:
+  - `omega.email` and `omega.ai` are built on their first read, on the instance and on a `ctx`, and the library that draws mails with the first mail.
+  - The request pipeline and the router load with the first request.
+  - A Firestore trigger is declared as `omega.functions` is first read for it. The deploy and the emulator read them all, a running function its own alone.
+  - Keep the top of a brand's own `src/index.js` as light: a library that one handler needs belongs in that handler.
 
 - `omega.utilities` is there before `initialize()`: the instance builds it, so a schema's `omega.utilities.randomId()` works in a process that never boots, such as the stdio MCP server.
 
@@ -59,7 +65,7 @@ config package's own function.
 @omega.js/backend supports two deployment modes, picked by the brand's config —
 `targets.backend.projectType` in `config/omega.json5`, read by `initialize()`, so a
 consumer's `src/index.js` is the same in both. An explicit `projectType` option overrides it.
-- **Firebase Functions** (`projectType: 'firebase'`, the default): Cloud Functions with Firebase triggers
+- **Firebase Functions** (`projectType: 'firebase'`, the default): Cloud Functions v2 with Firebase triggers. What omega sets for each: [routes.md](routes.md#what-omega-sets-for-every-function)
 - **Custom Server** (`projectType: 'custom'`): the same routes, schemas, request pipeline and
   services (the framework's routes under `/omega/`, a consumer's at their own path), served by the Express app on the env's `PORT` (`src/omega/server.js`,
   `omega.server`) for a container host. `firebase-functions` is never loaded

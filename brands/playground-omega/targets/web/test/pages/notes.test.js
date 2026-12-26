@@ -1,8 +1,8 @@
 /**
  * The /notes page module (src/assets/js/pages/notes.js) in a real Chrome page, with
  * the real client, DOM, form and bindings: it draws what GET /notes answers, escaped,
- * the empty state following the list, follows users/{uid} live into notes.created
- * (0 when absent) and stops the follow on sign-out. Two clouds are answered here:
+ * the empty state following the list, and shows the count of the account the client
+ * follows (0 when absent), with no listener of its own. Two clouds are answered here:
  * Google's sign-in by routes, and Firestore by a module holding each document it is
  * asked for (the monorepo's e2e lanes run both on the emulators).
  * Run (from this target): npx omega test test/pages/notes.test.js
@@ -39,15 +39,19 @@ const GOOGLE = {
   'POST https://securetoken.googleapis.com/v1/token': { json: { access_token: TOKEN, refresh_token: TOKEN, expires_in: '3600', user_id: 'uid-1' } },
 };
 
-// Firestore's side of the SDK: no document is written yet, and the case sends each follow its snapshots.
+// What any page tells the backend about the person who signed in on it.
+const ACTIVITY = { 'POST https://api.brand.test/omega/user/activity': { json: { agreed: true } } };
+
+// Firestore's side of the SDK: the case sends each follow of a document its snapshots.
 const FIRESTORE = {
   'firebase/firestore': `
     const follows = globalThis.follows = [];
-    const snapshot = (data) => ({ exists: () => data !== null, data: () => data ?? undefined });
+    const snapshot = (data) => ({ exists: () => true, data: () => data, metadata: { fromCache: false } });
     export const initializeFirestore = () => 'db';
+    export const memoryLocalCache = () => ({});
+    export const memoryEagerGarbageCollector = () => ({});
     export const doc = (db, ...segments) => segments.join('/');
-    export const getDoc = async () => snapshot(null);
-    export const onSnapshot = (docPath, callback) => {
+    export const onSnapshot = (docPath, options, callback) => {
       const follow = { docPath, stopped: false, send: (data) => callback(snapshot(data)) };
       follows.push(follow);
       return () => { follow.stopped = true; };
@@ -60,7 +64,7 @@ function note(id, text) {
 
 /** A page holding the section, its client booted, GET /notes answering `notes`. */
 async function notesPage(notes = []) {
-  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, [LIST]: { json: { notes } } } });
+  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: { json: { notes } } } });
   await opened.load(modules, { stubs: FIRESTORE });
   await opened.call(({ omega }, config) => omega.initialize(config).then(() => {}), CONFIG);
   return opened;
@@ -135,13 +139,14 @@ describe('notes', () => {
     assert.strictEqual(list.emptyHidden, false, 'the empty state shows');
   });
 
-  test('the page binds notes.created from a live follow of users/{uid}, 0 with no notes key', async (t) => {
-    const { call } = await signedInPage(t);
+  test('the page binds notes.created at each change of the account, 0 with no notes key, and loads the list once', async (t) => {
+    const { call, requests } = await signedInPage(t);
 
-    assert.deepStrictEqual(await follows(call), [{ docPath: 'users/uid-1', stopped: false }], 'it follows the user\'s own document');
+    assert.deepStrictEqual(await follows(call), [{ docPath: 'users/uid-1', stopped: false }], 'the client alone follows the user\'s own document');
 
     assert.strictEqual(await counterAfter(call, { notes: { created: 4 } }), '4');
     assert.strictEqual(await counterAfter(call, { auth: { uid: 'uid-1' } }), '0', 'no notes key binds 0');
+    await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1));
   });
 
   test('signing out stops the follow and starts no other', async (t) => {

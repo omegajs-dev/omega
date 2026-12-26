@@ -10,10 +10,11 @@
  * still come from `gh auth token`).
  */
 const path = require('node:path');
-const { execSync, execFileSync } = require('node:child_process');
+const { execSync } = require('node:child_process');
+const jetpack = require('fs-jetpack');
 
-const { findInstallRoot, discoverTargets, frameworkPackagesOf } = require('./local.js');
-const { stageLocalPackages, STAGING_DIR } = require('./pack-local.js');
+const { findInstallRoot, discoverTargets, frameworkPackagesOf, withHealLock } = require('./local.js');
+const { stageLocalPackages, recoverStaged, STAGING_DIR, LOCKFILE } = require('./pack-local.js');
 const { assertBrandLockfile } = require('./brand-version.js');
 const {
   pushSnapshot,
@@ -24,9 +25,13 @@ const {
   waitForWorkflow,
   waitForRef,
 } = require('./deploy-snapshot.js');
+const { askRemote, runGit } = require('./push-folder.js');
+const { hearStop } = require('./stop-signals.js');
+const { collectManifests } = require('./workspaces.js');
+const { dryRunLine } = require('./dry-run.js');
 // NO_TOKEN lives in that leaf, where the push helper reads it too, and is
 // re-exported here beside `resolveToken`.
-const { API_BASE, NO_TOKEN, ghHeaders, shortSha } = require('./github-api.js');
+const { API_BASE, NO_TOKEN, ghHeaders, fetchUntilStop, shortSha } = require('./github-api.js');
 // The remote-url parse lives in the remote boundary, which the boot prelude
 // reads too, and is re-exported here unchanged. The origin gate lives there
 // too, beside the one origin read.
@@ -36,6 +41,11 @@ const { parseRemoteUrl, assertOriginMatches } = require('./git-remote.js');
 // a brand's real history never carries packed tarballs. Exported, so the backend's
 // admin publish never types it.
 const SNAPSHOT_REF = 'omega-deploy';
+// The branch the push checks of a linked brand install omega from. No deploy reads it.
+const CHECKS_REF = 'omega-checks';
+
+/** The message of a check's snapshot. It names the full sha of its commit, and a check takes only its own. */
+const checksMessage = (commit) => `chore(checks): snapshot ${commit}`;
 
 /**
  * The repo a CI dispatch addresses: the brand's SOURCE monorepo, from its config.
@@ -247,21 +257,111 @@ function checkLaneLockfile(lane, steps) {
 }
 
 /**
+ * Refuse while a file an install resolves by is not in the commit as it stands: the snapshot of
+ * a check is named after the commit, so it holds nothing nobody committed.
+ * @param {string} root - The brand root, its own repo's toplevel.
+ * @param {string[]} files - Its manifests and its lockfile, from the root.
+ * @param {object} options - `env`, the environment git runs in.
+ * @throws {Error} Naming the first such file: changed, new, or a target's that is gone.
+ */
+function assertCommitted(root, files, { env }) {
+  const git = (...args) => runGit(args, { cwd: root, env });
+  const names = (...args) => git(...args).split('\0').filter(Boolean);
+
+  const changed = names('diff', '--name-only', '-z', '--relative', 'HEAD', '--', ...files, ':(glob)targets/*/package.json');
+  const held = names('ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...files);
+  const added = files.filter((file) => !held.includes(file) && jetpack.exists(path.join(root, file)));
+
+  const [file] = [...changed, ...added];
+  if (file) {
+    throw new Error(`${file} is not committed as it stands, so no packed omega was sent for ${shortSha(git('rev-parse', 'HEAD'))}.`);
+  }
+}
+
+/**
+ * Pack a brand's linked packages, put its files back and push the snapshot, for a deploy and a push
+ * check alike. It holds the brand's lock to the end of the push, so two runs never cross on the ref.
+ * @param {object} options - `lane`, from resolveDeployLane; `owner`, `repo`, `ref`, `token` and `message`, the snapshot's;
+ *   `logger` (silent when omitted), `fetchFn`, `env` and `steps`, as deliverLane takes them.
+ * @param {boolean} [options.packedOnly] - Send only what a checkout of the commit lacks: the packed packages, the
+ *   manifests, the lockfile and the company layer. It refuses first on a manifest or lockfile nobody committed.
+ * @param {boolean} [options.dryRun] - End once it has refused what it refuses: nothing is put back, packed or sent.
+ * @param {object} [options.stop] - The run's hearStop: a stop ends the run once the files are back (default: one of its own).
+ * @returns {Promise<string|null>} The snapshot's sha, null for a dry run.
+ * @throws {Error} The failed step's; stopError's for a stop, `finished` telling a push that landed all the same.
+ */
+async function snapshotBrand(options) {
+  const { lane, owner, repo, ref, token, message, packedOnly = false, dryRun = false, logger, fetchFn, env = process.env } = options;
+  const steps = { ...LANE_STEPS, ...(options.steps || {}) };
+  const root = lane.brandRoot;
+  const log = logger ? (line) => logger.log(line) : undefined;
+  const stop = options.stop || hearStop();
+
+  try {
+    return await withHealLock(root, async () => {
+      // Under the lock and ahead of every read: the staged manifests of a killed run are not the brand's
+      if (!dryRun) recoverStaged(root, { log });
+
+      const manifests = packedOnly ? manifestPaths(root) : [];
+      if (packedOnly) assertCommitted(root, [...manifests, LOCKFILE], { env });
+      if (dryRun) return null;
+
+      const staging = lane.linked ? await steps.stage({ dir: root, log, stop, env, recoverable: true }) : null;
+
+      try {
+        return await steps.push({
+          brandRoot: root,
+          owner,
+          repo,
+          ref,
+          token,
+          message,
+          packedOnly,
+          onTree: staging?.restore,
+          stop,
+          fetchFn,
+          env,
+          // What the stage just wrote has to reach the runner, so the push
+          // force-adds it past any ignore rule.
+          require: staging ? [STAGING_DIR, LOCKFILE, ...manifests] : [],
+        });
+      } finally {
+        // For a push that failed ahead of its tree: after it, this does nothing
+        if (staging) await staging.restore();
+      }
+    }, { mustHold: true, stop, log });
+  } catch (error) {
+    // A Ctrl+C ends the git at work in this terminal too, and that is no failure of its own
+    if (!error.stopped) await stop.throwIfAsked();
+    throw error;
+  } finally {
+    if (!options.stop) stop.unhear();
+  }
+}
+
+/** The manifests an install of a folder resolves, from its root: its own, and each workspace member's. */
+function manifestPaths(root) {
+  const manifests = collectManifests(root, jetpack.read(path.join(root, 'package.json'), 'json'));
+  return manifests.map(({ file }) => path.relative(root, file).split(path.sep).join('/'));
+}
+
+/**
  * The DELIVERY half of a lane: how this brand's code reaches GitHub before the dispatch.
  * A target's `deployViaDispatch` runs it, and the brand-root fan-out runs it ONCE for
  * every target. The step order is load-bearing: both gates come before any write, and the
  * default branch is healed before a workflow file goes to it (docs/shared/deploys.md).
- * @param {object} options - `owner`, `repo` and `token` (the snapshot lane's), `message`, `logger`
- *   (silent when omitted), `fetchFn` and `steps`, the seams (tests).
- * @param {object} options.lane - The lane `resolveDeployLane` returned.
+ * @param {object} options - `lane`, what `resolveDeployLane` answered; `owner`, `repo` and `token` (the snapshot lane's),
+ *   `message`, `logger` (silent when omitted), `fetchFn` and `steps`, the seams (tests).
  * @param {string} [options.ref] - The ref the snapshot lands on (default: the lane's).
+ * @param {object} [options.stop] - The run's hearStop: a stop ends the step under way, and starts no other.
  * @param {object} [options.env] - The environment every step's program runs in (default: process.env).
  * @returns {Promise<{ sha: string|null }>} the snapshot's sha, null on a lane that pushes none
  */
 async function deliverLane(options) {
-  const { lane, logger, env = process.env } = options;
+  const { lane, logger, stop, env = process.env } = options;
   const steps = { ...LANE_STEPS, ...(options.steps || {}) };
   const ref = options.ref || lane.ref;
+  const fetchFn = fetchUntilStop(stop, options.fetchFn);
 
   checkLaneOrigin(lane, steps, { env });
 
@@ -278,7 +378,7 @@ async function deliverLane(options) {
     owner: options.owner,
     repo: options.repo,
     token: options.token,
-    fetchFn: options.fetchFn,
+    fetchFn,
   });
 
   // The gh-pages HEAL, on the name just read and before anything is written to
@@ -290,7 +390,7 @@ async function deliverLane(options) {
     repo: options.repo,
     current,
     token: options.token,
-    fetchFn: options.fetchFn,
+    fetchFn,
     logger,
   });
 
@@ -299,7 +399,7 @@ async function deliverLane(options) {
     // the playground), so there is no checkout of the brand's own repo to be
     // behind: nothing to compare, and nothing to refuse.
     if (!lane.nested) {
-      steps.behind({ cwd: lane.brandRoot, branch, logger, env });
+      await steps.behind({ cwd: lane.brandRoot, branch, logger, stop, env });
     }
 
     await steps.workflows({
@@ -308,7 +408,7 @@ async function deliverLane(options) {
       repo: options.repo,
       branch,
       token: options.token,
-      fetchFn: options.fetchFn,
+      fetchFn,
       logger,
     });
   } else if (logger) {
@@ -319,33 +419,19 @@ async function deliverLane(options) {
     logger.log(`Snapshotting ${lane.brandRoot} to ${options.owner}/${options.repo}#${ref}${lane.linked ? ' (packing its linked packages)' : ''}`);
   }
 
-  const staging = lane.linked
-    ? await steps.stage({ dir: lane.brandRoot, log: logger ? (line) => logger.log(line) : undefined, env })
-    : null;
-
-  let sha;
-
-  try {
-    sha = await steps.push({
-      brandRoot: lane.brandRoot,
-      owner: options.owner,
-      repo: options.repo,
-      ref,
-      token: options.token,
-      message: options.message,
-      fetchFn: options.fetchFn,
-      env,
-      // What the stage just wrote has to reach the runner, so the push
-      // force-adds it past any ignore rule.
-      require: staging ? [STAGING_DIR, 'package-lock.json'] : [],
-    });
-  } finally {
-    // ALWAYS, and as early as possible: the push carried the staged shape, so
-    // the developer's tree goes back before anything else can fail.
-    if (staging) {
-      await staging.restore();
-    }
-  }
+  const sha = await snapshotBrand({
+    lane,
+    owner: options.owner,
+    repo: options.repo,
+    ref,
+    token: options.token,
+    message: options.message,
+    stop,
+    logger,
+    fetchFn: options.fetchFn,
+    env,
+    steps: options.steps,
+  });
 
   // Then the ref itself: GitHub resolves the branch on its side, so a
   // dispatch sent in the same second as the push can still resolve to the
@@ -357,7 +443,7 @@ async function deliverLane(options) {
     ref,
     sha,
     token: options.token,
-    fetchFn: options.fetchFn,
+    fetchFn,
     logger,
   });
 
@@ -420,7 +506,7 @@ async function deployViaDispatch(options) {
       const names = composedWorkflowFiles(lane.brandRoot).map((file) => file.name);
 
       logger.log(names.length
-        ? `Would compare ${names.join(', ')} with ${target.owner}/${target.repo}'s default branch and push the ones missing or changed there in one \`chore(ci): compose\` commit (a dry run reads nothing, so which differ is unknown here); the brand folder itself goes to ${plan.body.ref}.`
+        ? dryRunLine(`compare ${names.join(', ')} with the default branch of ${target.owner}/${target.repo}, and push the ones missing or changed there in one \`chore(ci): compose\` commit (a dry run reads nothing, so which differ is unknown here); the brand folder itself goes to ${plan.body.ref}.`)
         : `No composed workflow in ${lane.brandRoot}/.github/workflows: the default branch would receive nothing, and the brand folder goes to ${plan.body.ref}.`);
     }
 
@@ -553,28 +639,25 @@ function resolveDeployLane(options = {}) {
  * snapshot would publish a site without the missing commits, such as a post the
  * admin published. No `origin` remote, or no such branch there yet, is nothing to
  * be behind: both proceed.
- * @param {object} options - `logger` (`log`, silent when omitted) and `execFn`, the injectable exec (tests), beside:
+ * @param {object} options - `logger` (`log`, silent when omitted), `stop`, the run's hearStop, and `execFn`, runGit's seam (tests), beside:
  * @param {string} options.cwd - The brand root (its own repo's toplevel).
  * @param {string} options.branch - The repo's default branch.
  * @param {object} [options.env] - The environment git runs in and is found on (default: process.env).
- * @throws {Error} When `origin/<branch>` is not an ancestor of HEAD.
+ * @returns {Promise<void>}
+ * @throws {Error} When `origin/<branch>` is not an ancestor of HEAD; stopError's for a stop.
  */
-function assertNotBehind(options) {
-  const { cwd, branch, logger, env = process.env } = options;
-  const execFn = options.execFn || ((args, opts) => execFileSync('git', args, opts));
-  const git = (args) => execFn(args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });
-
+async function assertNotBehind({ cwd, branch, logger, stop, env = process.env, execFn }) {
   try {
-    git(['fetch', 'origin', branch]);
+    await askRemote(['fetch', 'origin', branch], { cwd, env }, { stop, execFn });
   } catch (e) {
+    if (e.stopped) throw e;
+
     // ONLY the two answers that really mean there is nothing to compare
     // against. A fetch that failed on the network, the token or the remote's
     // permissions says nothing about this checkout, and proceeding on it would
     // push a stale folder over everything the branch carries.
-    const said = `${e.stderr || ''}${e.message || ''}`;
-
-    if (!/couldn't find remote ref|does not appear to be a git repository|No such remote/i.test(said)) {
-      throw new Error(`Could not fetch origin/${branch} in ${cwd}, so there is no telling whether this checkout is behind it, and the deploy pushes this checkout as its snapshot over ${SNAPSHOT_REF}. git said: ${said.trim() || 'nothing at all'}`);
+    if (!/couldn't find remote ref|does not appear to be a git repository|No such remote/i.test(e.message)) {
+      throw new Error(`Could not fetch origin/${branch} in ${cwd}, so there is no telling whether this checkout is behind it, and the deploy pushes this checkout as its snapshot over ${SNAPSHOT_REF}. git said: ${e.message.trim()}`);
     }
 
     if (logger) logger.log(`No origin/${branch} to compare against yet: nothing to be behind.`);
@@ -583,7 +666,7 @@ function assertNotBehind(options) {
 
   try {
     // Exits 0 exactly when the remote branch is already in this history.
-    git(['merge-base', '--is-ancestor', `origin/${branch}`, 'HEAD']);
+    runGit(['merge-base', '--is-ancestor', `origin/${branch}`, 'HEAD'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }, execFn);
   } catch (e) {
     throw new Error(`This checkout is behind origin/${branch}, and the deploy pushes it as its snapshot over ${SNAPSHOT_REF}: anything ${branch} carries that you do not (a post the admin published, a sibling's commit) would be deployed away. Run \`git pull\` in ${cwd}, then deploy again.`);
   }
@@ -600,9 +683,12 @@ module.exports = {
   dispatchWorkflow,
   deployViaDispatch,
   deliverLane,
+  snapshotBrand,
   laneLabel,
   findLocalSpecs,
   resolveDeployLane,
   assertNotBehind,
   SNAPSHOT_REF,
+  CHECKS_REF,
+  checksMessage,
 };

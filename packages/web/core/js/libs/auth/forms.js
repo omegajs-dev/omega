@@ -6,8 +6,9 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { handleEmailSignin, handleEmailSignup, handlePasswordReset } from '__main_assets__/js/libs/auth/email.js';
-import { signInWithProvider } from '__main_assets__/js/libs/auth/oauth.js';
+import { connectPendingProvider, signInWithProvider } from '__main_assets__/js/libs/auth/oauth.js';
 import { clearOrphanMarkers } from '__main_assets__/js/libs/auth/orphan.js';
+import { clearConsentErrorOnChange, keepTicks, validateConsent } from '__main_assets__/js/libs/auth/terms.js';
 
 function stateChangeHandler(ctx, { state }) {
   // Hide initializing spinners and show hidden elements when state changes from initializing
@@ -32,16 +33,29 @@ function validateEmailProvider({ data, setError, $submitButton }) {
   }
 }
 
+// Whether a submit is the password the page asked for to connect a provider with
+// (oauth.js askForPassword). It signs in to an account that exists, so it agrees to nothing.
+function answersPending(ctx, $submitButton) {
+  return Boolean(ctx.pending) && $submitButton?.getAttribute('data-provider') === 'email';
+}
+
 // Shared submit handler factory for signin/signup forms
 function createAuthSubmitHandler(ctx, action, emailHandler) {
   return async ({ data, $submitButton }) => {
     const provider = $submitButton?.getAttribute('data-provider');
 
-    // Capture consent BEFORE any Firebase call. On signup pages the checkbox state
-    // must survive any post-auth redirect so @omega.js/backend's /user/signup can write it to the doc.
-    // Read from FormManager-collected data on signup; ignored on signin (no checkboxes there).
+    if (answersPending(ctx, $submitButton)) {
+      await connectPendingProvider(ctx, data);
+      return;
+    }
+
+    // Keep the ticks BEFORE any Firebase call: they must survive the redirect after it, and
+    // the page after this one sends them. A deliberate signup also voids any orphan marker
+    // this browser holds, since the backstop (orphan.js) deletes a marked account at
+    // auth-ready, and somebody agreeing to the terms must never meet it.
     if (action === 'signup') {
-      captureSignupConsent(data);
+      clearOrphanMarkers();
+      keepTicks(data);
     }
 
     if (provider === 'email') {
@@ -50,70 +64,6 @@ function createAuthSubmitHandler(ctx, action, emailHandler) {
       await signInWithProvider(ctx, provider, action);
     }
   };
-}
-
-// Validate that the user has agreed to the legal terms. Instead of highlighting the
-// single legal checkbox in red (which subtly frames it as "the one that matters"),
-// we surround BOTH checkboxes with a red outline and surface a top-level banner.
-// This frames consent as a unit the user is confirming, not a hurdle to clear.
-function validateConsent({ data, setError }) {
-  if (data?.consentLegal === true) {
-    return;
-  }
-
-  // Phantom field name — blocks submit (FormManager checks errorCount > 0) but
-  // skips rendering since no DOM field matches '__consent'. The visual treatment
-  // is the wrapper outline + inline error message below.
-  setError('__consent', 'Agreement to Terms required');
-
-  const $group = document.getElementById('consent-group');
-  if ($group) {
-    $group.classList.add('is-invalid');
-  }
-
-  const $err = document.getElementById('consent-error');
-  if ($err) {
-    $err.textContent = `Please select "I agree" to the Terms of Service and Privacy Policy.`;
-    $err.classList.remove('d-none');
-  }
-}
-
-// Clear the consent error styling once the user starts interacting with the boxes.
-// Runs on every change to either checkbox.
-function clearConsentError() {
-  const $group = document.getElementById('consent-group');
-  if ($group) {
-    $group.classList.remove('is-invalid');
-  }
-  const $err = document.getElementById('consent-error');
-  if ($err) {
-    $err.classList.add('d-none');
-  }
-}
-
-// Read the consent checkboxes and stash to storage. Survives the post-signup redirect
-// the same way attribution does. @omega.js/backend's /user/signup route picks it up via sendUserSignupMetadata.
-function captureSignupConsent(data) {
-  // A deliberate signup voids any orphan marker this browser holds: the backstop
-  // (orphan.js) deletes a marked account at auth-ready, and somebody agreeing to
-  // the terms must never meet it. Cleared BEFORE the Firebase call, like the
-  // stash below.
-  clearOrphanMarkers();
-
-  // A string always: the signup route's `text` is a string field, and refuses a null
-  const legalLabel = document.querySelector('label[for="consent-legal"]')?.innerText?.trim() || '';
-  const marketingLabel = document.querySelector('label[for="consent-marketing"]')?.innerText?.trim() || '';
-
-  omega.storage.set('consent', {
-    legal: {
-      granted: data?.consentLegal === true || data?.consentLegal === 'on',
-      text: legalLabel,
-    },
-    marketing: {
-      granted: data?.consentMarketing === true || data?.consentMarketing === 'on',
-      text: marketingLabel,
-    },
-  });
 }
 
 function buildFormManager(ctx, { submittingText, submittedText }) {
@@ -146,12 +96,14 @@ export function initializeSignupForm(ctx) {
   });
 
   formManager.on('validation', validateEmailProvider);
-  formManager.on('validation', validateConsent);
+  formManager.on('validation', (submit) => {
+    if (!answersPending(ctx, submit.$submitButton)) {
+      validateConsent(submit);
+    }
+  });
   formManager.on('submit', createAuthSubmitHandler(ctx, 'signup', handleEmailSignup));
 
-  // Clear consent error styling when either checkbox is toggled
-  document.getElementById('consent-legal')?.addEventListener('change', clearConsentError);
-  document.getElementById('consent-marketing')?.addEventListener('change', clearConsentError);
+  clearConsentErrorOnChange();
 
   trackSignupStarted(formManager);
 }

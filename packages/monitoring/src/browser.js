@@ -47,13 +47,13 @@ function isAutomatedBrowser() {
 }
 
 /**
- * The url params that ARE a credential: `?authPrivateKey` is a durable
- * key and `?authCustomToken` signs in whoever holds it. A module constant, not
- * config — a page cannot be allowed to opt its own credentials back into an
- * event. Not exhaustive by design: only params the framework's own auth lanes
- * put in an address bar.
+ * The url params that ARE a credential: `?authPrivateKey` is a durable key,
+ * `?authCustomToken` signs in whoever holds it, and `?authToken` is what `/token`
+ * hands a program. A module constant, not config: a page cannot be allowed to opt
+ * its own credentials back into an event. Not exhaustive by design: only params
+ * the framework's own auth lanes put in an address bar.
  */
-const SENSITIVE_AUTH_PARAMS = ['authPrivateKey', 'authCustomToken'];
+const SENSITIVE_AUTH_PARAMS = ['authPrivateKey', 'authCustomToken', 'authToken'];
 
 // Any absolute url parses against a base too, so ONE parse serves both shapes;
 // the host below only ever names it back out of a relative input.

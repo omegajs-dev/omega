@@ -7,7 +7,8 @@
  * cascade carries it, for a backend used alone and a target's own .env alike.
  *
  * The lane is driven for real up to the license call and stopped there by a
- * sentinel: nothing here stages, spawns firebase, or reaches the network.
+ * sentinel: nothing here stages, and the Firebase CLI it asks for the project's
+ * functions on the way is a stand-in, so nothing reaches the network.
  */
 const fs = require('fs');
 const path = require('path');
@@ -16,10 +17,12 @@ const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../../package.json');
+const { SERVICE_ACCOUNT, cloudTools } = require('../../lib/_deploy-lane.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
+const { SERVICE_ACCOUNT_REL } = require('../../../dist/vendor/devkit/service-account.js');
+const { NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
-// Thrown from the license seam: the deploy stops there, so nothing is staged
-// and firebase is never spawned.
+// Thrown from the license seam: the deploy stops there, so nothing is staged or uploaded.
 class ResolvedHere extends Error {}
 
 /**
@@ -48,6 +51,8 @@ function makeProject({ inBrand = false } = {}) {
   }
   // The peers declared, so the verb's alignment step installs nothing here
   jetpack.write(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'lane-backend', version: '0.0.0', private: true, dependencies: frameworkPackage.peerDependencies }, null, 2));
+  // The Admin account's key, which a deploy of functions stops without
+  jetpack.write(path.join(root, inBrand ? SERVICE_ACCOUNT_REL : 'service-account.json'), SERVICE_ACCOUNT);
 
   return { root, projectDir };
 }
@@ -90,14 +95,14 @@ async function seenAtLicenseCheck(t, projectDir, { key = 'OMEGA_LICENSE_KEY', en
 
   // The direct lane is the one that resolves the license: the bare verb
   // dispatches a runner, which runs `--direct` itself.
-  const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {}, env });
+  const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {}, env: { ...env, PATH: cloudTools().PATH } });
   command.log = () => {};
 
   await assert.rejects(command.execute(), ResolvedHere);
   return seen;
 }
 
-describe('The deploy loads the project root\'s .env cascade before the license check', () => {
+describe('The deploy loads the project root\'s .env cascade before the license check', { skip: NO_RECORDED_TOOLS }, () => {
   test('a-backend-used-alone-hands-the-license-check-its-root-key', async (t) => {
     const { projectDir } = makeProject();
     jetpack.write(path.join(projectDir, '.env'), 'OMEGA_LICENSE_KEY="alone-root-key"\n');
@@ -154,7 +159,7 @@ describe('The deploy loads the project root\'s .env cascade before the license c
 
     // The tee declines under a runner by design; this asserts what it does
     // when it does not decline.
-    const env = ownEnv(CI_FLAGS);
+    const env = { ...ownEnv(CI_FLAGS), PATH: cloudTools().PATH };
     const restoreOuter = attachLogFile.mark();
     attachLogFile(outerPath, { env });
     const restoreTee = attachLogFile.mark();
@@ -164,9 +169,10 @@ describe('The deploy loads the project root\'s .env cascade before the license c
       command.log = () => {};
 
       await assert.rejects(command.execute(), ResolvedHere);
-      process.stdout.write('after the refusal\n');
+      // Each on a line of its own: Node's test runner writes its reports to this stdout, with no line end
+      process.stdout.write('\nafter the refusal\n');
       restoreTee();
-      process.stdout.write('after the restore\n');
+      process.stdout.write('\nafter the restore\n');
     } finally {
       restoreTee();
       restoreOuter();

@@ -16,6 +16,7 @@ const { folder, quietly } = require('../lib/onboard-seams.js');
 const { ENV_SCHEMA } = require('@omega.js/config');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
 const { MACHINE_TOOLS } = require('@omega.js/devkit/machine-tools');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { runOnboard } = require('../../src/onboard.js');
 const { stageTemplate } = require('../lib/brand-template.js');
 const { install } = require('../lib/brand-install.js');
@@ -38,6 +39,22 @@ async function websiteBrand(t) {
   await quietly(t, () => runOnboard(root, { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false, dev: false, targets: 'web' }));
   fs.writeFileSync(path.join(root, '.env'), '');
   return install(root);
+}
+
+/** A finished brand with a website and a backend, onboarded as websiteBrand is, every machine tool found, so none of this machine's own is probed. */
+async function backendBrand(t) {
+  const root = folder('acme');
+  const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false, dev: false, targets: 'web,backend' };
+  await quietly(t, () => runOnboard(root, { ...flags, execFn: toolProbe() }));
+  return install(root);
+}
+
+/** The lines `omega status` printed from its Machine tools header on. */
+function machineToolLines(out) {
+  const lines = out.stdout.split('\n');
+  const header = lines.findIndex((line) => line.includes('Machine tools'));
+  assert.notStrictEqual(header, -1, `a Machine tools gap is printed:\n${describeRun(out)}`);
+  return lines.slice(header);
 }
 
 /** A PATH holding only node and git, so every machine-tool probe the bin runs finds nothing. */
@@ -125,23 +142,27 @@ describe('status-command', () => {
   });
 
   test('on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async (t) => {
-    const root = folder('acme');
-    const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false, dev: false, targets: 'web,backend' };
-    // The onboarding itself finds every tool present, so it never probes this machine's own
-    await quietly(t, () => runOnboard(root, { ...flags, execFn: toolProbe() }));
-    install(root);
+    const root = await backendBrand(t);
     const firebase = MACHINE_TOOLS.backend.find((tool) => tool.name === 'firebase');
     const env = { PATH: pathWithoutMachineTools() };
 
     const out = status(root, [], env);
     assert.strictEqual(out.status, 0, describeRun(out));
-    const lines = out.stdout.split('\n');
-    const header = lines.findIndex((line) => line.includes('Machine tools'));
-    assert.notStrictEqual(header, -1, `a Machine tools gap is printed:\n${out.stdout}`);
-    assert.ok(lines.slice(header).some((line) => line.includes(firebase.name)), `firebase is listed under it:\n${out.stdout}`);
+    assert.ok(machineToolLines(out).some((line) => line.includes(firebase.name)), `firebase is listed under it:\n${out.stdout}`);
 
     const report = JSON.parse(status(root, ['--json'], env).stdout);
     const names = report.missing.tools.map((tool) => (typeof tool === 'string' ? tool : tool.name));
     assert.ok(names.includes(firebase.name), JSON.stringify(report.missing.tools));
+  });
+
+  test('a Firebase CLI too old for omega is listed as too old, with its version', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const root = await backendBrand(t);
+    const { env } = recordTools({ java: {}, firebase: { '--version': { stdout: '15.22.4\n' } } });
+
+    const out = status(root, [], { PATH: env.PATH });
+
+    assert.strictEqual(out.status, 0, describeRun(out));
+    const line = machineToolLines(out).find((text) => text.includes('firebase'));
+    assert.ok(line?.includes('15.22.4') && /too old/i.test(line), describeRun(out));
   });
 });

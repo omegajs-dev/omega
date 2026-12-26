@@ -50,7 +50,9 @@ export default async ({ ctx, omega, user, data }) => {
     decision.promptReview = false;
   }
 
-  ctx.log('Feedback submitted', docId, { appReviewData: reviews, settings: data, decision });
+  // Their own words can hold an address: a debug line alone
+  ctx.log('Feedback submitted', docId, { rating: data.rating, decision });
+  ctx.debug('Feedback submitted: the words of', docId, data);
 
   // Save feedback to Firestore
   const write = await admin.firestore().doc(`feedback/${docId}`)

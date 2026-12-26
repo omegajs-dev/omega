@@ -129,7 +129,7 @@ function resolveSender({ sender, from, group }, brand, brandDomain, omega) {
  *   HTML is DISABLED unless `trusted` is set
  * @param {string} [options.html] - Pre-rendered HTML (skips markdown); never untrusted input
  * @param {boolean} [options.trusted] - Allow raw HTML inside `content`: first-party callers only
- * @param {object} utmOptions - UTM tagging options
+ * @param {object} utmOptions - tagLinks()'s options ({ brandId, campaign, type, utm }), which render() takes too
  * @returns {string} Email-safe HTML
  */
 function renderContent({ content, html, trusted }, utmOptions) {
@@ -311,11 +311,11 @@ function buildTemplateData({
  * @param {object} options.brand - Resolved brand
  * @param {string} options.template - Template name ('card', 'plain', 'order', etc.)
  * @param {object} options.data - Complete template data tree
- * @param {object} [options.utm] - UTM overrides for link tagging ({ campaign, type })
+ * @param {object} [options.utmOptions] - The options the mail's text was tagged with, for the template's own links
  * @returns {Promise<{ html: string, mjml: string, errors: object[] }>}
  */
-async function render({ brand, template, data, utm }) {
-  return renderEmail({ brand, template: template || 'card', data, utm });
+async function render({ brand, template, data, utmOptions }) {
+  return renderEmail({ brand, template: template || 'card', data, utmOptions });
 }
 
 module.exports = {

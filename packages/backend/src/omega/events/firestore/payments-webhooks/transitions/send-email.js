@@ -1,21 +1,23 @@
 /**
- * Shared email helper for payment transition handlers
+ * Shared email helper of every order mail: the payment transition handlers' and the
+ * abandoned cart cron's
  * Sends transactional order emails directly via the shared email library (no HTTP round-trip)
  */
 const moment = require('moment');
 
 /**
- * Send an order email directly using the shared email library (fire-and-forget)
+ * Send an order email. Its caller waits for it: a function that ended may send nothing more.
  *
- * @param {object} options
+ * @param {object} options - Also the Context, `ctx`
  * @param {string} options.template - Email template name (card, plain, order, feedback)
  * @param {string} options.subject - Email subject line
  * @param {string[]} options.categories - SendGrid categories for filtering
  * @param {object} options.data - Template data (passed as-is to the email)
- * @param {object} options.userDoc - User document data (passed as `to` — email.js extracts email/name and user template data)
- * @param {object} options.ctx - Assistant instance
+ * @param {object} options.userDoc - User document, passed as `to`
+ * @returns {Promise<void>} Ends once the email is out; a user with no address is a logged skip
+ * @throws {Error} When the send fails
  */
-function sendOrderEmail({ template, subject, categories, data, userDoc, ctx, copy, internalOnly, sender = 'orders' }) {
+async function sendOrderEmail({ template, subject, categories, data, userDoc, ctx, copy, internalOnly, sender = 'orders' }) {
   const email = ctx.email;
   const uid = userDoc?.auth?.uid;
 
@@ -32,7 +34,7 @@ function sendOrderEmail({ template, subject, categories, data, userDoc, ctx, cop
   const content = data?.content || {};
   ctx.log(`sendOrderEmail(): template=${template}, price=${content.unified?.payment?.price}, frequency=${content.unified?.payment?.frequency}, totalToday=${content._computed?.totalToday}, firstCharge=${content._computed?.firstChargeAmount}, trial=${content.unified?.trial?.claimed}, productId=${content.unified?.product?.id}`);
 
-  email.send({
+  const result = await email.send({
     sender,
     to,
     subject,
@@ -40,13 +42,9 @@ function sendOrderEmail({ template, subject, categories, data, userDoc, ctx, cop
     categories,
     copy: internalOnly ? false : copy !== false,
     data,
-  })
-    .then((result) => {
-      ctx.log(`sendOrderEmail(): Success template=${template}, uid=${uid}, status=${result.status}`);
-    })
-    .catch((e) => {
-      ctx.error(`sendOrderEmail(): Failed template=${template}, uid=${uid}: ${e.message}`);
-    });
+  });
+
+  ctx.log(`sendOrderEmail(): Success template=${template}, uid=${uid}, status=${result.status}`);
 }
 
 /**

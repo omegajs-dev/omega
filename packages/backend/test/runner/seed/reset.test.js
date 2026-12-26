@@ -42,8 +42,9 @@ describe('the seed resets the emulator before it creates an account', () => {
   test('functions that answer late cost no test account its record, and the store holds the test accounts alone', () => {
     const { auth, records } = recorded('first.json');
 
-    assert.deepStrictEqual(records.sort(), PERSONAS, 'each test account has its record, and no other account has one');
-    assert.deepStrictEqual(Object.keys(auth).sort(), [...PERSONAS, ...uidsOf(GOOGLE_ACCOUNTS)].sort(), 'each test account is in Auth, and no other');
+    const everyone = [...PERSONAS, ...uidsOf(GOOGLE_ACCOUNTS)].sort();
+    assert.deepStrictEqual(records.sort(), everyone, 'each test account has its record, and no other account has one');
+    assert.deepStrictEqual(Object.keys(auth).sort(), everyone, 'each test account is in Auth, and no other');
   });
 
   test('the seed deletes no account by hand', () => {

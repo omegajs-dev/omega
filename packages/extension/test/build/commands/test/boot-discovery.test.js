@@ -4,6 +4,7 @@
  * cases skip naming `npm run build`, and an OMEGA_TEST_BOOT_DIR naming a broken
  * manifest fails them naming the file. The rule in-process, then by the real verb.
  */
+const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
@@ -11,6 +12,8 @@ const {
 } = require('@omega.js/extension/test');
 const { bootFacts } = require('../../../../dist/test/runners/boot-app.js');
 const { OFFLINE_ARGS } = require('../../../../dist/vendor/devkit/test/offline-args.js');
+const { buildJsSource } = require('../../../../dist/vendor/devkit/build-json.js');
+const { readBakedBuildJson } = require('../../../../dist/gulp/tasks/utils/build-json.js');
 const { extensionTarget, runVerb } = require('../../../lib/_extension-target.js');
 
 const JSON5_MANIFEST = `{
@@ -67,6 +70,25 @@ describe('the built extension a run finds', () => {
     const dir = writeTree({ 'packaged/chrome/raw/manifest.json': STRICT_MANIFEST }, 'extension-boot-discovery-');
 
     assert.strictEqual(bootFacts(dir, { env: NO_BOOT }).boot.projectRoot, dir);
+  });
+
+  test('a build that `npm start` left is run as a copy that says testing, and stays as it was', () => {
+    const built = (environment) => ({
+      'packaged/chrome/raw/manifest.json': STRICT_MANIFEST,
+      'packaged/chrome/raw/build.js': buildJsSource({ config: { environment, dev: { ports: { auth: 9099 } } } }),
+    });
+    const environmentIn = (dir) => readBakedBuildJson(path.join(dir, 'build.js')).config.environment;
+    const inDevelopment = writeTree(built('development'), 'extension-boot-discovery-');
+    const inProduction = writeTree(built('production'), 'extension-boot-discovery-');
+    const raw = path.join(inDevelopment, 'packaged', 'chrome', 'raw');
+
+    const { boot } = bootFacts(inDevelopment, { env: NO_BOOT });
+    assert.strictEqual(environmentIn(boot.dir), 'testing');
+    assert.strictEqual(fs.existsSync(boot.manifestPath), true);
+    assert.strictEqual(environmentIn(raw), 'development');
+
+    assert.strictEqual(bootFacts(inDevelopment, { env: { ...NO_BOOT, OMEGA_TEST_BOOT_DIR: raw } }).boot.dir, raw);
+    assert.strictEqual(bootFacts(inProduction, { env: NO_BOOT }).boot.dir, path.join(inProduction, 'packaged', 'chrome', 'raw'));
   });
 
   test('an OMEGA_TEST_BOOT_DIR at a broken manifest is an error naming the file, never a dir walked past', () => {

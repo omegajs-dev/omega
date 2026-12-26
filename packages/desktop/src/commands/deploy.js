@@ -12,6 +12,7 @@ const build = require('../build.js');
 const logger = build.logger('deploy');
 const attachLogFile = require('../utils/attach-log-file.js');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { targetNameFromDir, releasesOn } = require('@omega.js/config');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { deployPrecheck } = require('./lib/deploy-precheck.js');
@@ -48,7 +49,7 @@ module.exports = async function (options) {
   // published. A dry run skips it: a hook may act on the world, and a dry run
   // promises to send nothing.
   if (dryRun) {
-    logger.log('DRY RUN, skipping hook "deploy/pre"');
+    logger.log(dryRunLine('run the hook deploy/pre, if the brand has one'));
   } else {
     // The one ctx shape every OMEGA hook takes, `{ build, projectRoot, mode }`,
     // and a deploy's mode is PRODUCTION: what it is about to publish is a release.
@@ -63,7 +64,7 @@ module.exports = async function (options) {
     const platform = directPlatform(options.platforms || options.platform);
 
     if (dryRun) {
-      logger.log(`DRY RUN, would run: omega publish --local (${platform}, this machine)`);
+      logger.log(dryRunLine(`run omega publish --local on this computer (${platform})`));
       return;
     }
 

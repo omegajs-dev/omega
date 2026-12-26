@@ -1,3 +1,5 @@
+import { mailName } from '../../../libraries/email/constants.js';
+
 /**
  * DELETE /user/data-request - Cancel a pending data request
  * Deletes the most recent pending data request for the authenticated user.
@@ -32,8 +34,8 @@ export default async ({ ctx, omega, user }) => {
 
   ctx.log(`Data request cancelled: ${requestDoc.id} for user ${uid}`);
 
-  // Send cancellation email (fire-and-forget)
-  sendCancellationEmail(ctx, user, requestDoc.id);
+  // Before the answer: a function that has answered may send nothing more
+  await sendCancellationEmail(ctx, user, requestDoc.id);
 
   return ctx.respond({
     message: 'Your data request has been cancelled.',
@@ -42,16 +44,15 @@ export default async ({ ctx, omega, user }) => {
 };
 
 /**
- * Send data request cancellation email (fire-and-forget)
+ * Send data request cancellation email. It never rejects: the request is cancelled without its mail.
  */
 function sendCancellationEmail(ctx, user, requestId) {
-  const omega = ctx.omega;
   const mailer = ctx.email;
   const uid = user.auth.uid;
-  const firstName = user.personal?.name?.first;
+  const firstName = mailName(user.personal?.name?.first);
   const greeting = firstName ? `Hey ${firstName}, your` : 'Your';
 
-  mailer.send({
+  return mailer.send({
     to: user,
     sender: 'account',
     categories: ['account/data-request-cancelled'],

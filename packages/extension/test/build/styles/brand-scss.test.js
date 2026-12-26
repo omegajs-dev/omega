@@ -9,12 +9,12 @@
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const sharp = require('sharp');
 const assert = require('node:assert/strict');
 const { describe, test, steps, ownEnv } = require('@omega.js/extension/test');
 const { SRC, stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
 const { contrast } = require('../../../dist/vendor/devkit/brand-tokens.js');
 const { createCasePage } = require('../../../dist/vendor/devkit/test/case-page.js');
+const { sharp, SHARP_SKIP } = require('../../lib/_sharp.js');
 
 // A page with a sheet and no script, so no framework's bundle is named
 const casePage = createCasePage({});
@@ -131,7 +131,7 @@ describe('brand scss: brand.color drives $primary and the runtime accent ramp', 
 });
 
 // Last in the file: once no Chrome is found, every case after it skips too.
-describe('brand scss: what Chrome keeps of the written sheet', () => {
+describe('brand scss: what Chrome keeps of the written sheet', { skip: SHARP_SKIP }, () => {
   test('a check mark, a dot and a dash are seen on a pale brand.color in dark mode, from the small sheet of a production build and from the long one', async () => {
     const dir = stageConsumer('#FFD600');
     const sheets = {};

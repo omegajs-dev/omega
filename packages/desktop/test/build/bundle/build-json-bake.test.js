@@ -41,7 +41,7 @@ const INPUT = () => {
 
   return {
     config: CONFIG(),
-    facts: buildFacts({ pkg, mode: MODE, dev: { ports: { backend: 5002 } } }),
+    facts: buildFacts({ config: CONFIG(), pkg, mode: MODE, dev: { ports: { backend: 5002 } } }),
     pkg,
     mode: MODE,
     license: { status: 'licensed', payments: 'live', attribution: 'removed' },
@@ -57,14 +57,15 @@ function loadBuildJs(file) {
 
 // Stage a minimal desktop project and run the REAL bundle task in it: the task
 // reads its project (package.json / config / dist) from cwd at require time.
-async function inStagedProject(fn) {
+// `others` are the brand's targets beside the app.
+async function inStagedProject(fn, others = {}) {
   const tmp = mkTmp('desktop-build-json-');
   fs.writeFileSync(path.join(tmp, 'package.json'), '{ "name": "staged-desktop", "version": "3.1.4" }');
   fs.mkdirSync(path.join(tmp, 'config'), { recursive: true });
   fs.writeFileSync(path.join(tmp, 'config', 'omega.json5'), `{
     brand: { id: 'staged', name: 'Staged' },
     cloud: { config: { apiKey: 'AIza-staged', projectId: 'demo-staged' }, billingAccount: '01ABCD-234567-89EFGH' },
-    targets: { desktop: { type: 'desktop' } },
+    targets: ${JSON.stringify({ desktop: { type: 'desktop' }, ...others })},
   }`);
 
   const write = (relative, contents) => {
@@ -200,4 +201,15 @@ describe('build json bake: one wrapper, one dist/build.js for the renderer', () 
       assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'preload.bundle.js')), true);
     });
   }));
+
+  for (const [named, others, backend] of [
+    ['no target of the type `backend`', { web: { type: 'web' } }, false],
+    ['one, named `api`', { api: { type: 'backend' } }, true],
+  ]) {
+    test(`the build.js of a brand with ${named} says \`backend: ${backend}\``, step(async () => {
+      await inStagedProject((tmp) => {
+        assert.strictEqual(loadBuildJs(path.join(tmp, 'dist', 'build.js')).config.backend, backend);
+      }, others);
+    }));
+  }
 });

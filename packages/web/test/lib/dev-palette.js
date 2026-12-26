@@ -13,6 +13,7 @@ const RESET = 'POST /omega/test/reset-account';
 
 const MODULES = {
   palette: path.join(CORE_DIR, 'js', 'core', 'dev-palette.js'),
+  core: path.join(CORE_DIR, 'js', 'core', 'dev-palette-core.js'),
   sections: path.join(CORE_DIR, 'js', 'core', 'dev-sections.js'),
   visit: path.join(__dirname, 'page', 'auth.js'),
   panel: path.join(__dirname, 'page', 'palette.js'),
@@ -20,7 +21,6 @@ const MODULES = {
 
 /**
  * Open a development page with its client booted, the palette not yet on it.
- * @param {object} options
  * @param {object} [options.config] - The brand's own facts, over the page's.
  * @param {string} [options.pathname]
  * @param {object|Function} options.roster - The roster route's answer.

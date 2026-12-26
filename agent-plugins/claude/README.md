@@ -186,7 +186,7 @@ The working directory is the one a leading absolute `cd <dir> &&` lands in, else
 
 ## The quality hook
 
-The four quality skills do not wait to be remembered. `hooks/quality/run.sh` serves two events from one script — so the surface table has one home — and fires them off the files a session actually edits:
+The four quality skills do not wait to be remembered. `hooks/quality/run.sh` names them off the files a session actually edits:
 
 | Surface written or edited | Skills asked for |
 |---|---|
@@ -199,7 +199,7 @@ The four quality skills do not wait to be remembered. `hooks/quality/run.sh` ser
 | a backend payment route, payments-webhook or auth event | `omega:analytics` |
 | the analytics package itself (`*/packages/analytics/*`) | `omega:analytics` |
 
-On `PostToolUse` (Write|Edit) a match names its skills once per session per skill and records the file. On `Stop` the recorded list comes back as a block: the surfaces edited this session, the checklists they owe, and a refusal to sign off on an unreviewed pass. The block runs once per batch of edits (the list clears, so a later edit re-arms it) and never inside its own turn (`stop_hook_active`). Same scope guard as the shape hook, literally: both source `hooks/lib/omega-scope.sh`, which walks up from the edited file to the nearest `package.json` (stopping at the git root) and answers whether that project is or depends on `@omega.js/*`. The inject hook asks a different question — a project from a cwd, with its `functions/` manifest joined in — and keeps its own walk. Fail-open throughout. Covered by `scripts/agent-plugins-quality.test.js`.
+On `PostToolUse` (Write|Edit) a match names its skills, once per session per skill. Nothing runs on `Stop`: a reply is never held back for a checklist. Same scope guard as the shape hook, literally: both source `hooks/lib/omega-scope.sh`, which walks up from the edited file to the nearest `package.json` (stopping at the git root) and answers whether that project is or depends on `@omega.js/*`. The inject hook asks a different question (a project from a cwd, with its `functions/` manifest joined in) and keeps its own walk. Fail-open throughout. Covered by `scripts/agent-plugins-quality.test.js`.
 
 ## What is here, and what is not built yet
 

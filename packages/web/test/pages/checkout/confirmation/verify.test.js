@@ -6,9 +6,9 @@
  * checkout with no webhook delivery (local dev) and one the backend DECLINED carry
  * the same params while the account never changes.
  *
- * The poll and the state it reports touch no browser, so they run here with the poll's
- * I/O seams (the account read, the sleep, the clock) injected and the loop at full speed.
- * The whole page runs in a real one, over the real client: the cases at the end.
+ * The wait and the state it reports touch no browser, so they run here over the real
+ * holder of an account, on a clock of the case's own. The whole page runs in a real
+ * one, over the real client: the cases at the end.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
@@ -29,7 +29,7 @@ const ENTRY = entryModule(MODULES_DIR, [
 
 // The REAL User, the class the client builds, so "does the account reflect the
 // purchase" is answered by the same getters here as in a browser.
-const { User } = require('../../../../dist/vendor/account/index.js');
+const { User, AccountHolder } = require('../../../../dist/vendor/account/index.js');
 
 // The shopper the page reads for: every doc read is built into a User for them.
 const IDENTITY = { uid: 'test-uid' };
@@ -42,11 +42,12 @@ const loadModules = () => loadModule(ENTRY);
  * The real page for a shopper whose session the browser kept, unknown until `settle()`.
  * @param {object} options
  * @param {string} [options.search] - the redirect's query string
- * @param {object[]} options.accounts - the account document at each read of it, the last one for good
+ * @param {object} options.account - the account document as the page opens
  * @returns {Promise<object>} what `casePage` hands back, with `run()` (the page, to its end), `look()`
- *   (its paints and its celebration in order, and how many times it read the account) and `settle()`
+ *   (its paints and its celebration in order, and how many times it started to read the account),
+ *   `change(account)`, which changes the document behind the open page, and `settle()`
  */
-async function openPage({ search = '', accounts }) {
+async function openPage({ search = '', account }) {
   const shopper = keptSession({ uid: 'test-uid', email: 'shopper@brand.test' });
   const opened = await casePage({
     url: `https://brand.test/payment/confirmation${search}`,
@@ -61,18 +62,16 @@ async function openPage({ search = '', accounts }) {
   const { load, call } = opened;
 
   await shopper.keep(call);
-  await load({
-    confirmation: path.join(__dirname, '..', '..', '..', 'lib', 'page', 'confirmation.js'),
-    verify: path.join(MODULES_DIR, 'verify.js'),
-  });
-  await call(({ confirmation }, config, documents) => confirmation.boot(config, documents), {
+  await load({ confirmation: path.join(__dirname, '..', '..', '..', 'lib', 'page', 'confirmation.js') });
+  await call(({ confirmation }, config, document) => confirmation.boot(config, document), {
     ...PAGE_CONFIG, environment: 'production', cloud: CLOUD,
-  }, accounts);
+  }, account);
 
   return {
     ...opened,
     run: () => call(({ confirmation }) => confirmation.start()),
     look: () => call(({ confirmation }) => confirmation.look()),
+    change: (changed) => call(({ confirmation }, document) => confirmation.change(document), changed),
     settle: shopper.settle,
   };
 }
@@ -107,111 +106,112 @@ const SUSPENDED = { subscription: { product: { id: 'premium', name: 'Premium' },
 // A subscription confirmation, as the intent route builds the redirect.
 const SUBSCRIPTION = { productId: 'premium', frequency: 'annually' };
 
+// How long the page waits for a purchase to land, in ms.
+const LIMIT = 30000;
+
 /**
- * Run the real poll with scripted account reads and a clock that only advances
- * when the loop sleeps, so a test never actually waits.
+ * Have the real verify module wait for a purchase, on the real holder of a shopper's account,
+ * which the case changes, and on a clock of the case's own, so a test never actually waits.
  *
- * @param {object} modules - the bundled modules
- * @param {Array} answers - one entry per read: an account, or an Error to throw
- * @param {object} [state] - the page state (defaults to a subscription buy)
+ * @param {object} t - the case
+ * @param {object} state - what the redirect said of the purchase
+ * @param {object} [record] - the shopper's as the page opens
+ * @param {boolean} [isUnread] - whether the page opens on that record as it was kept, its own read having failed
+ * @returns {Promise<{outcome: Function, land: Function, pass: Function}>} `outcome()` is the module's answer so
+ *   far, null while it waits; `land(record)` changes the record, and `pass(ms)` moves the clock
  */
-async function runPoll(modules, answers, state = SUBSCRIPTION) {
-  const reads = [];
-  let clock = 0;
+async function verifying(t, state, record = BASIC, isUnread = false) {
+  const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+  const auth = new AccountHolder();
+  const land = auth.begin(IDENTITY);
+  await land({ document: record });
+  if (isUnread) await land({ failed: true });
 
-  const outcome = await modules.verifyPurchase(state, {
-    read: async () => {
-      const answer = answers[Math.min(reads.length, answers.length - 1)];
-      reads.push(answer);
-      if (answer instanceof Error) throw answer;
-      // What readAccount hands back: the reloaded User, or null when signed out
-      return answer && asUser(answer);
+  const { verifyPurchase } = await loadModule(ENTRY, { omega: { auth } });
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let outcome = null;
+  verifyPurchase(state, { timeoutMs: LIMIT }).then((answer) => { outcome = answer; });
+  await turn();
+
+  return {
+    outcome: () => outcome,
+    async land(document) {
+      await land({ document });
+      await turn();
     },
-    sleep: async (ms) => { clock += ms; },
-    now: () => clock,
-    intervalMs: 1000,
-    timeoutMs: 10000,
-  });
-
-  return { outcome, reads, clock };
+    async pass(ms) {
+      t.mock.timers.tick(ms);
+      await turn();
+    },
+  };
 }
 
 describe('confirmation-verify', () => {
-  test('the page waits for the webhook rather than trusting the redirect', async () => {
-    const modules = await loadModules();
+  test('the page waits for the webhook rather than trusting the redirect', async (t) => {
+    const purchase = await verifying(t, SUBSCRIPTION);
+    assert.strictEqual(purchase.outcome(), null, 'the webhook is in flight, and the redirect says nothing');
 
-    // The account is still basic for the first two reads (the webhook is in
-    // flight), then the entitlement lands.
-    const { outcome, reads } = await runPoll(modules, [BASIC, BASIC, PREMIUM]);
+    await purchase.land(PREMIUM);
 
-    assert.strictEqual(outcome, 'confirmed', 'the purchase is confirmed once the account actually carries it');
-    assert.strictEqual(reads.length, 3, 'and it kept asking until then, rather than answering off the redirect');
+    assert.strictEqual(purchase.outcome(), 'confirmed', 'the purchase is confirmed once the account actually carries it');
   });
 
-  test('a webhook that never lands times out instead of claiming success', async () => {
-    const modules = await loadModules();
+  test('a purchase that had landed before the page opened is confirmed at once', async (t) => {
+    const purchase = await verifying(t, SUBSCRIPTION, PREMIUM);
 
+    assert.strictEqual(purchase.outcome(), 'confirmed');
+  });
+
+  test('a kept account that cannot be read is no proof of the plan just bought: the page waits for a read that says so', async (t) => {
+    const purchase = await verifying(t, SUBSCRIPTION, PREMIUM, true);
+    assert.strictEqual(purchase.outcome(), null, 'the plan it shows is an old one');
+
+    await purchase.land(PREMIUM);
+
+    assert.strictEqual(purchase.outcome(), 'confirmed');
+  });
+
+  for (const [what, record, bought] of [
     // Local dev with no webhook delivery: the shape a local brand meets.
-    const { outcome, clock } = await runPoll(modules, [BASIC]);
-
-    assert.strictEqual(outcome, 'timeout', 'no entitlement, no success');
-    assert.ok(clock >= 10000, 'the whole budget was spent asking before giving up');
-  });
-
-  test('a DECLINED checkout never renders success', async () => {
-    const modules = await loadModules();
-
+    ['a webhook that never lands', BASIC, SUBSCRIPTION],
     // The backend declines, `checkout-declined` suspends the account, and the test
     // provider still returns the normal confirmation URL.
-    const { outcome } = await runPoll(modules, [SUSPENDED]);
+    ['a DECLINED checkout', SUSPENDED, SUBSCRIPTION],
+    ['another plan the shopper walked in with', PREMIUM, { productId: 'pro', frequency: 'annually' }],
+  ]) {
+    test(`${what} times out instead of claiming success`, async (t) => {
+      const purchase = await verifying(t, bought, record);
 
-    assert.strictEqual(outcome, 'timeout', 'a suspended account is not a completed purchase');
-  });
+      await purchase.pass(LIMIT - 1);
+      assert.strictEqual(purchase.outcome(), null, 'the page still waits');
+      await purchase.pass(1);
 
-  test('a read that fails is not a NO: the poll keeps asking', async () => {
-    const modules = await loadModules();
+      assert.strictEqual(purchase.outcome(), 'timeout', 'no entitlement, no success');
+    });
+  }
 
-    // A network blip mid-poll must not fabricate a verdict in either direction.
-    const { outcome, reads } = await runPoll(modules, [new Error('offline'), new Error('offline'), PREMIUM]);
-
-    assert.strictEqual(outcome, 'confirmed', 'the answer comes from the account, not from a failed read');
-    assert.strictEqual(reads.length, 3, 'both failures were retried');
-  });
-
-  test('the purchase must be the plan that was bought, not merely any plan', async () => {
-    const modules = await loadModules();
-
-    // A user who already held `premium` buying `pro` must not be confirmed by the
-    // plan they walked in with.
-    const { outcome } = await runPoll(modules, [PREMIUM], { productId: 'pro', frequency: 'annually' });
-
-    assert.strictEqual(outcome, 'timeout', 'the wrong plan is not this purchase landing');
-  });
-
-  test('a one-time purchase has no account state to wait for', async () => {
+  test('a one-time purchase has no account state to wait for', async (t) => {
     const modules = await loadModules();
 
     // A one-time buy arrives as `frequency=once` and writes nothing to the
-    // account doc, so there is nothing to poll for: the receipt is the answer.
-    const { outcome, reads } = await runPoll(modules, [BASIC], { productId: 'launch-kit', frequency: 'once' });
+    // account doc, so there is nothing to wait for: the receipt is the answer.
+    const purchase = await verifying(t, { productId: 'launch-kit', frequency: 'once' });
 
-    assert.strictEqual(outcome, 'confirmed', 'a one-time purchase is not held behind a subscription poll');
-    assert.strictEqual(reads.length, 0, 'and nothing is read at all');
+    assert.strictEqual(purchase.outcome(), 'confirmed', 'a one-time purchase is not held behind a subscription');
     assert.strictEqual(modules.isVerifiable({ frequency: 'once' }), false, 'one-time is not verifiable against the account');
     assert.strictEqual(modules.isVerifiable({ frequency: 'annually' }), true, 'a real cadence is');
   });
 
-  test('the product TYPE outranks the cadence: a one-time buy never polls', async () => {
+  test('the product TYPE outranks the cadence: a one-time buy never waits', async (t) => {
     const modules = await loadModules();
 
-    // A redirect saying `type=one-time, frequency=annually` must not poll for a
+    // A redirect saying `type=one-time, frequency=annually` must not wait for a
     // plan the purchase never writes (30 seconds of "still processing" on a
     // payment that had completed).
     const stranded = { productId: 'launch-kit', type: 'one-time', frequency: 'annually' };
-    const { outcome, reads } = await runPoll(modules, [BASIC], stranded);
+    const purchase = await verifying(t, stranded);
 
-    assert.strictEqual(outcome, 'confirmed', 'the receipt opens answered, whatever cadence rode along with it');
-    assert.strictEqual(reads.length, 0, 'and the account is never asked about a plan this purchase has nothing to do with');
+    assert.strictEqual(purchase.outcome(), 'confirmed', 'the receipt opens answered, whatever cadence rode along with it');
     assert.strictEqual(modules.initialStatus(stranded), 'confirmed', 'so the page opens confirmed rather than processing');
 
     // The type is a second guard, never a replacement: the cadence still answers
@@ -393,40 +393,10 @@ describe('confirmation-verify', () => {
   });
 
   // The page cases, last: once no Chrome is found, every case after them skips too.
-  test('no account doc is never answered by the plan the shopper walked in with', async () => {
-    // A signed-out read hands the page `null`. Answering it from the signed-in
-    // User would confirm the purchase off the plan the shopper walked in with:
-    // the receipt would congratulate a returning premium subscriber on a
-    // checkout that never landed.
-    const { call, settle } = await openPage({ accounts: [PREMIUM] });
-    settle();
-
-    const seen = await call(async ({ omega, verify }, state) => {
-      await omega.auth.settled;
-
-      let clock = 0;
-      let reads = 0;
-      const outcome = await verify.verifyPurchase(state, {
-        read: async () => { reads += 1; return null; },
-        sleep: async (ms) => { clock += ms; },
-        now: () => clock,
-      });
-      return { plan: omega.auth.user.plan, landed: [null, undefined].map((read) => verify.purchaseLanded(read, 'premium')), outcome, reads };
-    }, SUBSCRIPTION);
-
-    assert.strictEqual(seen.plan, 'premium', 'the shopper walked in on the very plan this checkout sells');
-    assert.deepStrictEqual(seen.landed, [false, false], 'a missing account doc is not a confirmation, and neither is no answer at all');
-    assert.strictEqual(seen.outcome, 'timeout', 'the poll keeps waiting rather than reading the signed-in plan');
-    assert.ok(seen.reads > 1, 'and it really did keep asking');
-  });
-
-  test('the details and the celebration are the same reveal', async (t) => {
-    // The shopper walked in with no plan, and the webhook has landed by the time
-    // the page asks, so the poll answers on its first read: the flip is what this
-    // pins, not the waiting.
-    const { run, look, settle } = await openPage({
+  test('a page that opened before the payment landed shows it once it does, in one reveal with the celebration, on one read of the account', async (t) => {
+    const { call, run, look, settle, change } = await openPage({
       search: '?orderId=ORD-1&productId=premium&productName=Premium&amount=99&currency=USD&frequency=annually&paymentMethod=stripe',
-      accounts: [{}, PREMIUM],
+      account: BASIC,
     });
 
     const finished = run();
@@ -436,11 +406,16 @@ describe('confirmation-verify', () => {
     assert.strictEqual(opening.reads, 0, 'and waits for auth before asking the account');
 
     settle();
+    await call(async ({ omega }) => { await omega.auth.settled; });
+    assert.deepStrictEqual((await look()).events, opening.events, 'the account as it is now says nothing of the purchase');
+
+    await change(PREMIUM);
     await finished;
 
     // Exactly one update flips the page to confirmed, and the celebration rides
     // it: nothing renders between the reveal and the confetti.
-    const { events } = await look();
+    const { events, reads } = await look();
+    assert.strictEqual(reads, 1, 'and nobody asked again and again');
     const celebrationAt = events.indexOf('celebration');
     assert.ok(celebrationAt > -1, 'the celebration fired for a purchase that landed');
 
@@ -453,7 +428,7 @@ describe('confirmation-verify', () => {
     // The session stays unknown throughout: a page that waited on it would never end
     const { run, look } = await openPage({
       search: '?orderId=ORD-2&productId=launch-kit&productName=Launch%20Kit&amount=49&currency=USD&frequency=once&paymentMethod=stripe',
-      accounts: [BASIC],
+      account: BASIC,
     });
     await run();
     const { events, reads } = await look();
@@ -466,15 +441,15 @@ describe('confirmation-verify', () => {
 
   test('a one-time redirect renders its receipt without a single account read', async () => {
     // End to end through the REAL page, from the URL the intent route now builds,
-    // for a shopper whose session stays unknown: nothing waits on auth to poll with.
+    // for a shopper whose session stays unknown: nothing waits for who they are.
     const { run, look } = await openPage({
       search: '?orderId=ORD-668&productId=launch-kit&productName=Starter%20Library&amount=49.99&currency=USD&type=one-time&frequency=annually&paymentMethod=stripe&trial=false',
-      accounts: [BASIC],
+      account: BASIC,
     });
     await run();
     const { events, reads } = await look();
 
-    assert.strictEqual(reads, 0, 'nothing is polled');
+    assert.strictEqual(reads, 0, 'the account is not asked');
 
     const paints = events.filter((event) => event.paint).map((event) => event.paint);
     assert.strictEqual(paints.length, 1, 'the receipt is written once, on the first paint');

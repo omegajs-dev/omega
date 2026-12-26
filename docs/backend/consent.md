@@ -2,7 +2,7 @@
 
 Captures, stores, and synchronizes user consent for legal terms (ToS + Privacy) and marketing communications across SendGrid + Beehiiv. Designed for GDPR / CASL / CAN-SPAM compliance with full audit metadata.
 
-This doc covers the **server-side** (@omega.js/backend) part of the system. The matching frontend pieces live in [ultimate-jekyll-manager](https://github.com/itw-creative-works/ultimate-jekyll-manager) and [@omega.js/client](../../packages/client/).
+This doc covers the **server-side** (@omega.js/backend) part of the system. The pages are in [web/libs.md](../web/libs.md) (the boxes, the terms page) and the sender in [client/modules.md](../client/modules.md).
 
 ## Why this exists
 
@@ -42,45 +42,51 @@ consent: {
 
 | Source | Where it fires | Side |
 |---|---|---|
-| `'signup'` | Signup form checkbox toggled at account creation | both |
+| `'signup'` | The boxes of the sign-up page, and [the users migration](#legacy-user-migration) | both |
+| `'agree'` | The boxes of the terms page, `/agree` | both |
+| `'service'` | An account code makes for a program ([common-operations.md](common-operations.md#make-an-account-from-code)). Legal alone | grant only |
 | `'account'` | `/account` notifications page toggle | both |
-| `'admin'` | Manual admin override | both |
-| `'imported'` | Legacy user migration backfill | both |
-| `'sendgrid'` | SendGrid webhook event (`group_unsubscribe`, etc.) | revoke only |
+| `'admin'` | [An admin removes the contact](#5-admin-contact-removal) | revoke only |
+| `'sendgrid'` | SendGrid webhook event (`group_unsubscribe`, etc.), which only revokes, and the link in an email's footer | both |
 | `'beehiiv'` | Beehiiv webhook event (`subscription.unsubscribed`, etc.) | revoke only |
 
 ## Capture points
 
-There are five places where consent gets recorded or updated. All five converge on the same canonical shape.
+- Each place below records or updates consent, and all of them write the one canonical shape.
+- `POST /omega/admin/users/sync` never fills in an answer about the terms: a record that says nothing keeps saying nothing.
 
-### 1. Signup form (Phase B)
+### 1. The sign-up page and the terms page
 
-[src/omega/routes/user/signup/post.js](../../packages/backend/src/omega/routes/user/signup/post.js): the existing `/user/signup` route now accepts a `consent` settings field:
+- Both have the same two boxes: the terms (required) and the marketing mails (optional). The browser sends them with [`POST /omega/user/activity`](../../packages/backend/src/omega/routes/user/activity/post.js):
 
 ```js
-// Client sends (lightweight transit shape):
 {
   consent: {
+    source: 'signup', // or 'agree', from the terms page
     legal: { granted: true, text: 'I agree to ...' },
     marketing: { granted: false, text: 'I agree to receive ...' },
   },
 }
 ```
 
-`buildConsentRecord(ctx, data.consent, creationTime, existingConsent)` translates this into the canonical user-doc shape:
+- `agreedConsent()` in `record-fields.js` beside the route turns them into the shape above:
+  - the terms ticked: `legal.status: 'granted'`, with the source, the time, the IP the server saw and the exact words of the box;
+  - the marketing box ticked: `marketing.status: 'granted'`, the same way;
+  - the marketing box not ticked: `marketing.status: 'revoked'` with its `revokedAt`, unless the record holds a marketing grant already. That one stays.
+- **The time is the server's, never the browser's.** An agreement at sign-up carries the time the account was made, `metadata.created`, which the users migration holds it to. One on the terms page carries the present.
+- **Only `granted: true` counts.** No boxes, or another word, is no agreement.
+- **An agreement on the record is never written over.**
+- **An account is finished only once its person has agreed** (`flags.signupProcessed`). Until then it gets no welcome mail, counts for no referral and joins no list.
+- **The marketing lists**: the sign-up's job adds the person only when `consent.marketing.status` is `granted`. A finished account that says yes to the mails on `/agree` gets a job for the lists alone.
 
-- `legal.granted: true` → `legal.status = 'granted'`, `grantedAt` populated with `source: 'signup'` + **timestamp from Auth `creationTime`** + server-detected IP + exact label text.
-- `marketing.granted: false` → `marketing.status = 'revoked'`, `grantedAt` all-null, `revokedAt` populated with `source: 'signup'`. (Records the explicit decline.)
+#### Who is sent to the terms page
 
-**Timestamps come from Firebase Auth `creationTime`,** not request time, so `consent.grantedAt` matches `metadata.created` (the OMEGA user migration treats `metadata.created` as the SSOT and reconciles `grantedAt` against it — stamping from request time made every new signup drift by a few seconds and get re-fixed on the next migration run).
-
-**Server-derived time is authoritative.** Client-supplied timestamps are ignored — defends against clock manipulation by malicious clients.
-
-**Strict boolean check.** Only `granted === true` counts as granted. `'true'`, `1`, or other truthy values are rejected.
-
-**Never downgrades an existing grant (data-loss guard).** A legacy account — one signed up before the `flags.signupProcessed` completion flow existed, so its flag was never set — re-fires `/user/signup` on every page load until the flag flips. Its consent was captured months ago and is long gone from `localStorage`, so the payload arrives empty. Without protection, `buildConsentRecord` would compute `'revoked'` and the `{ merge: true }` write would wipe the consent the user actually granted. The guard reads the existing doc's consent (`existingConsent`) and **preserves any already-`granted` status when the incoming payload does not explicitly re-grant it.** A genuine new grant still applies; an at-signup decline with no prior grant still records the decline. (The primary mitigation is OMEGA migration Fix 4f, which backfills `flags.signupProcessed: true` for established accounts so they never re-fire; this guard is the backstop for the deploy-before-migration gap.)
-
-**Marketing sync gating.** After writing the user doc, the route checks `userRecord.consent.marketing.status === 'granted'` before calling `mailer.sync(uid)`. Declining the marketing checkbox means the user is created normally, gets transactional emails, but is NEVER added to SendGrid / Beehiiv marketing lists.
+- One rule, on the website alone: a signed-in person who has not agreed is sent to `/agree`, whatever page they are on, and comes back to it after. The desktop app, the extension and an MCP program sign in through a page of the website, so they meet it there.
+- The answer `{ agreed }` of `POST /omega/user/activity` decides, never a missing record or a failed read.
+- A website of a brand with no backend sends no such request, so it leads nobody there. The ticks of a sign-up wait in the browser until the brand has a backend ([client/modules.md](../client/modules.md#the-activity-request-activityjs)).
+- `user.agreed` on the backend is the same question (`consent.legal.status === 'granted'`). No route and no database rule of omega's refuses for it.
+- `/agree`, `/terms`, `/privacy`, `/cookies`, `/contact` and `/portal/email-preferences` stay open to a person who has not agreed.
+- An account whose record was lost and made again is asked again: whether its person agreed went with the record.
 
 ### 2. Account-page toggle (Phase D)
 
@@ -141,9 +147,9 @@ Each provider's `handleEvent` does the same shape of work:
 | Provider | Event types treated as revoke |
 |---|---|
 | SendGrid | `unsubscribe`, `group_unsubscribe`, `spamreport`, `bounce`\*, `dropped`\* |
-
-\* `bounce` and `dropped` only revoke consent when `bounce_classification` is `'Invalid Address'` (hard bounce). Technical bounces (DMARC, TLS, DNS, reputation) are sender-side issues — the recipient's email is still valid, so consent is preserved.
 | Beehiiv | `subscription.unsubscribed`, `subscription.deleted`, `subscription.paused` |
+
+\* `bounce` and `dropped` only revoke consent when `bounce_classification` is `'Invalid Address'` (hard bounce). Technical bounces (DMARC, TLS, DNS, reputation) are sender-side issues: the recipient's email is still valid, so consent is preserved.
 
 **Beehiiv publication filter.** Each Beehiiv event includes a `publication_id`. The provider compares this against `beehiivProvider.getPublicationId()`, which reads `omega.config.marketing.newsletter.providers.beehiiv.publicationId` (populated at brand-onboarding time by OMEGA's `newsletter/ensure/publication.js`). Mismatch → silent skip. This is how shared-publication events (e.g. devbeans shared by 6 brands) get routed correctly: each brand processes only events matching its own publication. Brands without `publicationId` in config silently skip all Beehiiv webhook events. The same convention applies to SendGrid: `marketing.campaigns.providers.sendgrid.listId` is populated by OMEGA's `campaigns/ensure/list.js`.
 
@@ -204,7 +210,7 @@ The parent @omega.js/backend has its own brand (e.g. `itw-creative-works`) with 
 
 [src/omega/libraries/email/marketing/index.js](../../packages/backend/src/omega/libraries/email/marketing/index.js)
 
-`email.add()` and `email.sync()` check the user's `consent.marketing.status` IN THE LIBRARY, before validation and provider calls. Because the gate lives in the library rather than at call sites, every caller is covered: the signup route, the email-preferences toggle, payment-event syncs ([events/firestore/payments-webhooks/on-write.js](../../packages/backend/src/omega/events/firestore/payments-webhooks/on-write.js)), the admin PUT re-sync (`routes/marketing/contact/put.js`), the public newsletter form (`routes/marketing/contact/post.js`).
+`email.add()` and `email.sync()` check the user's `consent.marketing.status` IN THE LIBRARY, before validation and provider calls. Because the gate lives in the library rather than at call sites, every caller is covered: the sign-up's job, the email-preferences toggle, payment-event syncs ([events/firestore/payments-webhooks/on-write.js](../../packages/backend/src/omega/events/firestore/payments-webhooks/on-write.js)), the admin PUT re-sync (`routes/marketing/contact/put.js`), the public newsletter form (`routes/marketing/contact/post.js`).
 
 **Semantics:**
 
@@ -213,7 +219,7 @@ The parent @omega.js/backend has its own brand (e.g. `itw-creative-works`) with 
 - **`add()`** — looks up the user doc by email first (same `auth.email` equality query the webhook providers use). Doc found + revoked → `{ blocked: 'consent', email }`. No doc found → proceed (pure newsletter contact). Lookup failure → proceed (fail open, logged) — a rare duplicate add is recoverable; silently dropping contacts is not.
 - **`remove()` is never gated** — removal is always safe.
 
-The signup route ADDITIONALLY gates at its call site (`userRecord.consent.marketing.status === 'granted'` before calling `mailer.sync(uid)`) — that check runs before the route's paid NeverBounce/ZeroBounce mailbox validation, so declined users never trigger a paid check. The library gate is the safety net for everyone else.
+- The sign-up's `marketing` part ([libraries/signup/marketing.js](../../packages/backend/src/omega/libraries/signup/marketing.js)) asks for `granted` itself, ahead of the paid NeverBounce or ZeroBounce mailbox check, so a person who declined never triggers one. The library gate is the safety net for everyone else.
 
 The gate is tested in [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) over user docs on the emulator, with no provider reached. Run it with `npm test -- test/email/marketing/consent-gate.test.js` in `packages/backend`.
 
@@ -285,56 +291,25 @@ Only the @omega.js/backend where `omega.isParent()` returns true exposes `/marke
 
 ## Legacy user migration
 
-Existing users created BEFORE the consent system has no `consent` field. They need a one-time backfill. The shape per the agreed strategy:
-
-```js
-// For every legacy user doc
-{
-  consent: {
-    legal: {
-      status: 'granted', // implicit from active account
-      grantedAt: {
-        timestamp: userDoc.metadata?.created?.timestamp || null,
-        timestampUNIX: userDoc.metadata?.created?.timestampUNIX || null,
-        source: 'imported',
-        ip: userDoc.activity?.geolocation?.ip || null,
-        text: null, // don't fabricate label text
-      },
-    },
-    marketing: {
-      status: 'revoked', // no opt-in on record
-      grantedAt: { timestamp: null, timestampUNIX: null, source: null, ip: null, text: null },
-      revokedAt: {
-        timestamp: userDoc.metadata?.created?.timestamp || null,
-        timestampUNIX: userDoc.metadata?.created?.timestampUNIX || null,
-        source: 'imported',
-        ip: userDoc.activity?.geolocation?.ip || null,
-        text: null,
-      },
-    },
-  },
-}
-```
-
-**Idempotency guard:** skip docs where `consent.legal.grantedAt.source` already has a non-null value (those went through the new signup flow or a prior migration run).
-
-There is no frontend gate to sequence this against: OMEGA's web auth listener carries no page-load consent guard — UJM's `ENFORCE_CONSENT_GUARD` was deleted rather than ported, so a doc without `consent.legal.status === 'granted'` never signs anybody out ([#700](https://github.com/omegajs-dev/omega/issues/700)).
-
-After the migration: optionally run a re-opt-in drip campaign to legally recover marketing consent for the users you bulk-revoked.
+- An account from before there was a consent record says nothing about the terms. Its sign-up was the agreement, and `npx omega manage --migration=users --execute` writes it down ([migrations.md](../manager/migrations.md)).
+- It fills only a record with no `consent.legal.status`: `granted`, dated to the day the account was made, with the source `signup`. The marketing half is filled the same way where it says nothing either.
+- **A status is an answer, and `revoked` is one too.** The migration never writes over it.
+- It marks every account that agreed as finished (`flags.signupProcessed`), so nobody gets a welcome mail years late.
+- It corrects the date of an agreement made at sign-up to `metadata.created`. One made on `/agree` or on the account page keeps its date.
+- An account made in the last day is left alone: its sign-up may still be under way.
 
 ## Test coverage
 
 **@omega.js/backend tests:**
 
-- [test/user/model.test.js](../../packages/backend/test/user/model.test.js) — 31 tests covering the canonical schema, defaults, granted/revoked states, round-tripping
-- [test/routes/user/signup/flow.test.js](../../packages/backend/test/routes/user/signup/flow.test.js) — 3 tests for signup-time consent capture (granted both, marketing declined, missing payload)
-- [test/routes/marketing/email-preferences.test.js](../../packages/backend/test/routes/marketing/email-preferences.test.js) — 14 tests for the email-preferences route (anonymous HMAC + authenticated)
-- [test/routes/marketing/webhook.test.js](../../packages/backend/test/routes/marketing/webhook.test.js) — 15+ tests covering SendGrid + Beehiiv providers against the emulator
+- [test/user/model.test.js](../../packages/backend/test/user/model.test.js): the canonical schema, defaults, granted/revoked states, round-tripping
+- [test/routes/user/activity/flow.test.js](../../packages/backend/test/routes/user/activity/flow.test.js): what an agreement leaves on the record (both boxes, the marketing box declined, no boxes, an agreement that is there already)
+- [test/routes/user/activity/orders.test.js](../../packages/backend/test/routes/user/activity/orders.test.js): the same in every order the steps of a sign-up can come in
+- [test/routes/marketing/email-preferences.test.js](../../packages/backend/test/routes/marketing/email-preferences.test.js): the email-preferences route (anonymous HMAC + authenticated)
+- [test/routes/marketing/webhook.test.js](../../packages/backend/test/routes/marketing/webhook.test.js): the SendGrid and Beehiiv providers against the emulator
 - [test/routes/marketing/webhook-forward.test.js](../../packages/backend/test/routes/marketing/webhook-forward.test.js): verifies the forwarder route returns 404 on non-parent backends
 - [test/routes/marketing/webhook-forward-fan-out.test.js](../../packages/backend/test/routes/marketing/webhook-forward-fan-out.test.js): the forwarder called directly over `brands` docs on the emulator, with only `fetch` replaced (each child is another brand's live backend). Fan-out, URL derivation, failure isolation, self-inclusion, edge cases
 - [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js): the library consent gate over user docs on the emulator. Revoked-only skip semantics, `{ blocked: 'consent' }` from `sync()`/`add()`, the by-email lookup and its normalization, and fail-open on a lookup that throws, the one fault laid over it
-
-**Total: 75+ tests across the consent system.**
 
 Run with `npm test` in `packages/backend` (full suite) or `npm test -- test/routes/marketing/webhook.test.js` (just the webhook tests).
 
@@ -348,15 +323,15 @@ The "all cleanup runs at start, never at the end" rule documented in [docs/backe
 
 ## Frontend pieces (cross-references)
 
-- **UJM signup form** — [signup.html](https://github.com/itw-creative-works/ultimate-jekyll-manager/blob/main/src/defaults/dist/_layouts/themes/classy/frontend/pages/auth/signup.html) (two consent checkboxes, inline error UX)
-- **UJM auth library** — [libs/auth.js](https://github.com/itw-creative-works/ultimate-jekyll-manager/blob/main/src/assets/js/libs/auth.js) (`captureSignupConsent`, `validateConsent`, `reverseAccidentalSignup` for the Google-on-signin quirk)
-- **UJM core auth listener** — [core/auth.js](https://github.com/itw-creative-works/ultimate-jekyll-manager/blob/main/src/assets/js/core/auth.js) (`ENFORCE_CONSENT_GUARD` flag, page-load silent-signout for orphan accounts)
-- **UJM account page** — [account/index.html](https://github.com/itw-creative-works/ultimate-jekyll-manager/blob/main/src/defaults/dist/_layouts/themes/classy/frontend/pages/account/index.html) + [sections/notifications.js](https://github.com/itw-creative-works/ultimate-jekyll-manager/blob/main/src/assets/js/pages/account/sections/notifications.js)
-- **@omega.js/client DEFAULT_ACCOUNT** — [modules/auth.js](../../packages/client/src/modules/auth.js) (consent fields with `'revoked'` defaults so legacy reads don't crash)
+- **The two boxes**: [frontend/auth/consent.html](../../packages/web/themes/base/_includes/frontend/auth/consent.html), one include for the sign-up page and `/agree`.
+- **What the pages do with them**: [libs/auth/terms.js](../../packages/web/core/js/libs/auth/terms.js) reads the boxes, keeps a sign-up's answer until the backend has it, and lists the pages that stay open.
+- **The page guard** that leads to `/agree`: [core/auth.js](../../packages/web/core/js/core/auth.js). The page itself: [pages/agree/index.js](../../packages/web/core/js/pages/agree/index.js).
+- **The sender** of `POST /omega/user/activity`: [modules/activity.js](../../packages/client/src/modules/activity.js) in the client.
+- **The account page's toggle**: `sections/notifications.js` under `packages/web/core/js/pages/dashboard/account/`.
 
 ## Future work
 
-- **Country-aware default checkbox state** — pre-check both checkboxes in jurisdictions where it's legally permitted (e.g. US under CAN-SPAM). Out of scope for the initial rollout; TODO comment in signup.html.
+- **Country-aware default checkbox state**: pre-check both checkboxes in jurisdictions where it's legally permitted (e.g. US under CAN-SPAM). Out of scope for the initial rollout; the TODO comment is in the boxes' include.
 - **Re-consent flow for material label changes** — if the marketing label text changes meaningfully, prompt existing users to re-consent (versioning via the stored `text` field).
 - **Audit-log sub-collection** — currently only the most-recent transition is kept. If legal needs full history, add `users/{uid}/consent-history/{transition-id}`.
 - **ECDSA / HMAC signature verification** on webhooks — SendGrid supports it, Beehiiv requires HMAC. Currently bearer-token only (`?key=`). Future hardening.

@@ -12,7 +12,7 @@ import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 const logger = createLogger('auth:orphan');
 
-// Transient state, like the signup-metadata marker in core/auth.js. No TTL: the
+// Transient state, like the ticks of a sign-up (libs/auth/terms.js). No TTL: the
 // orphan it names lives until a delete lands, and a marker for a uid nobody signs
 // into again is inert. The client's storage module wraps every browser access
 // itself, so private mode needs no guard here.
@@ -44,27 +44,43 @@ export function clearOrphanMarkers() {
   omega.storage.remove(ORPHAN_MARKER);
 }
 
+// The cleanup that runs for a uid: the page guard and a sign-in page can both ask about one
+// person, and both hear its one answer
+const running = new Map();
+
 /**
  * Retry the reversal for a marked account, at auth-ready on a later visit.
  *
- * @param {object} state - the auth state (`user`, `denied`) from omega.auth.listen
- * @returns {Promise<boolean>} true when the user was handled — deleted, or signed
- *   out because the delete failed again — and the caller is done with them
+ * @param {object} state - the auth state (`user`, `stale`) from omega.auth.listen
+ * @returns {Promise<boolean>} true when the user was handled (deleted, or signed out
+ *   because the delete failed again) and the caller is done with them
  */
-export async function retryOrphanCleanup(state) {
-  const uid = state.user.uid;
-  const key = uid ? `${ORPHAN_MARKER}.${uid}` : null;
+export function retryOrphanCleanup(state) {
+  const { uid } = state.user;
 
-  if (!key || !omega.storage.get(key, null)) {
+  if (!running.has(uid)) {
+    running.set(uid, cleanUp(state).finally(() => running.delete(uid)));
+  }
+
+  return running.get(uid);
+}
+
+async function cleanUp({ user, stale }) {
+  const { uid } = user;
+  const key = `${ORPHAN_MARKER}.${uid}`;
+
+  // An account that could not be read looks like one that never agreed: the marker waits
+  // for one that was
+  if (!uid || stale || !omega.storage.get(key, null)) {
     return false;
   }
 
-  // The one hard invariant: an account with legal consent on record is somebody's
-  // real account, whatever this browser remembers — they signed up for real since
-  // (on another device, say). Drop the stale marker and never touch them again.
-  if (state.user.consent.legal.status === 'granted') {
-    logger.log('Dropping the orphan marker — the account has legal consent on record');
-    omega.storage.remove(key);
+  let hasAgreed;
+
+  try {
+    hasAgreed = user.agreed || await omega.auth.settleTerms();
+  } catch (error) {
+    logger.warn('No answer about the terms, so nothing is deleted:', error.message);
 
     return false;
   }
@@ -76,6 +92,16 @@ export async function retryOrphanCleanup(state) {
   const auth = getAuth();
 
   if (auth.currentUser?.uid !== uid) {
+    return false;
+  }
+
+  // The one hard invariant: an account that agreed to the terms is somebody's real one,
+  // whatever this browser remembers. They signed up for real since, on another device say.
+  // Drop the marker and never touch them again.
+  if (hasAgreed) {
+    logger.log('Dropping the orphan marker: the account agreed to the terms');
+    omega.storage.remove(key);
+
     return false;
   }
 

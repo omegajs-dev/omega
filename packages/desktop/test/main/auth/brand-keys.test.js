@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 const { User } = require('../../../dist/vendor/account/index.js');
+const { stagedSession } = require('../../../dist/vendor/devkit/test/staged-session.js');
 
 describe('auth brand keys (main)', () => {
   inApp('main', ({ test, steps, omega }) => {
@@ -24,7 +25,7 @@ describe('auth brand keys (main)', () => {
       };
 
       try {
-        auth._firebaseAuth = { currentUser: { uid: 'u-brand', email: 'brand@y.z' } };
+        auth._firebaseAuth = stagedSession({ uid: 'u-brand', email: 'brand@y.z' });
         const res = await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'u-brand', document: DOCUMENT, identity: IDENTITY });
 
         return {

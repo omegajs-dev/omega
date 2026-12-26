@@ -3,7 +3,7 @@
  * lane that signs in. Each lane asks `GET /test/roster?machinery=true` for its
  * persona and signs in with the shared test password, so no suite mints an
  * account of its own. static-accounts.js seeds them as STATIC accounts, because a
- * sign-in needs an established user the consent guard lets through.
+ * sign-in needs a person who agreed: the website sends anybody else to the terms page.
  */
 
 // One lane's persona: a basic subscriber whose only story is signing in

@@ -8,6 +8,7 @@ import fetch from 'wonderful-fetch';
 import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
+import { takeCredential } from '__main_assets__/js/libs/auth/address-credentials.js';
 
 // Module
 export default () => {
@@ -69,11 +70,12 @@ function maskEmail(email) {
 function setupForm() {
   const url = new URL(window.location.href);
 
-  // Parse and decode URL parameters
-  const email = decodeParam(url.searchParams.get('email'));
+  // Parse and decode what the link carried. Whose it is and its signature are out of the
+  // address by now (libs/auth/address-credentials.js)
+  const email = decodeParam(takeCredential('email'));
   const asmId = decodeParam(url.searchParams.get('asmId'));
   const templateId = decodeParam(url.searchParams.get('templateId'));
-  const sig = url.searchParams.get('sig') || '';
+  const sig = takeCredential('sig') || '';
 
   // DOM elements
   const $description = document.getElementById('email-preferences-description');

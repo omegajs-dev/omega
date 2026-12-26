@@ -1,4 +1,5 @@
 import pushid from 'pushid';
+import { keyNames } from '../../../helpers/log-redaction.js';
 
 /**
  * POST /admin/firestore - Write Firestore document
@@ -42,7 +43,8 @@ export default async ({ ctx, omega, user, data }) => {
     merge: data.merge,
   };
 
-  ctx.log('main(): Writing', path, document, options);
+  ctx.log(`main(): Writing ${path}, fields: ${keyNames(document)}`, options);
+  ctx.debug(`main(): Writing ${path}`, document);
 
   // Write to Firestore
   const write = await admin.firestore().doc(path).set(document, options)

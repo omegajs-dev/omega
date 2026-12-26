@@ -149,7 +149,7 @@ describe('index-posture', () => {
   });
 
   test('auth, account, checkout and 404 are noindex AND out of the sitemap', () => {
-    for (const url of ['/signin', '/signup', '/account', '/dashboard/account', '/payment/checkout', '/404']) {
+    for (const url of ['/signin', '/signup', '/account', '/dashboard/account', '/payment/checkout', '/payment/confirmation', '/404']) {
       assert.strictEqual(robots(url), 'noindex', `${url} is noindex`);
       assert.ok(!inSitemap(url), `${url} is out of the sitemap`);
     }

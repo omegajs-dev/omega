@@ -8,12 +8,16 @@ const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 const { User } = require('../../../dist/vendor/account/index.js');
 const { applyEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+const { REFUSED_TOKEN } = require('../../../dist/vendor/devkit/test/sign-in-trips.js');
+const { stagedSession } = require('../../../dist/vendor/devkit/test/staged-session.js');
+const authPersistence = require('../../../dist/lib/auth-persistence.js');
+const { withSignIn, SITE } = require('../../lib/_sign-in-app.js');
 
 // The identity tag LoggerLite puts first on every console line the auth logger writes
 const AUTH_TAG = '[@omega.js/desktop:auth]';
 
-// The website origin a case stages as the dev build's own.
-const DEV_ORIGIN = 'https://dev-website.invalid';
+// Where a brand's website can stand: its own host, or omega's default address, under a path.
+const WEBSITES = ['https://dev-website.invalid', 'https://owner.github.io/repo'];
 
 // The auth emulator ports the emulator gate is handed: the baked map's, and a bumped one. Nothing binds them.
 const BAKED_AUTH_PORT = 9099;
@@ -39,7 +43,7 @@ const NO_API_KEY_CONFIGS = [
 // Re-run auth.initialize on the real omega with `cloudConfig` as cloud.config,
 // from a fresh state (uninitialized, Firebase unloaded), then put every field back.
 // Answers the warn- and error-level lines the auth logger wrote during initialize,
-// whether it left `_firebase` and `_firebaseAuth` empty, and handleToken('x') in that state.
+// whether it left `_firebase` and `_firebaseAuth` empty, and whether signInWithCustomToken('x') fails in that state.
 async function initializeWithCloudConfig(omega, cloudConfig) {
   const auth = omega.auth;
   const cloud = omega.config.cloud;
@@ -73,7 +77,7 @@ async function initializeWithCloudConfig(omega, cloudConfig) {
       lines,
       firebaseUnloaded: auth._firebase == null,
       firebaseAuth:     auth._firebaseAuth,
-      token:            await auth.handleToken('x'),
+      signInFails:      await auth.signInWithCustomToken('x').then(() => false, () => true),
     };
   } finally {
     console.warn = realWarn;
@@ -89,9 +93,9 @@ async function initializeWithCloudConfig(omega, cloudConfig) {
 /**
  * Stage the emulator gate. _getFirebaseAuth resolves firebase through the auth's OWN
  * seams (_firebase / _firebaseModule, filled by _tryLoadFirebase): swapping recording
- * namespaces in drives the real method. isTesting() is the whole gate.
+ * namespaces in drives the real method. The environment is the whole gate.
  * @param {object} auth - The booted `omega.auth`.
- * @returns {{run: Function, connects: object[], restore: Function}} `run(isTesting, dev)` answers
+ * @returns {{run: Function, connects: object[], restore: Function}} `run(environment, dev)` answers
  *   whether the gate handed back the auth instance; `connects` holds each emulator connect.
  */
 function stageEmulatorGate(auth) {
@@ -112,11 +116,14 @@ function stageEmulatorGate(auth) {
     connectAuthEmulator: (instance, url) => connects.push({ isAuthInstance: instance === authInstance, url }),
   };
 
-  const run = (isTesting, dev) => {
+  const run = (environment, dev) => {
     auth._firebaseAuth = null;
     auth._omega = {
       config: { cloud: { config: { apiKey: 'AIza-test', projectId: 'demo-desktop' } }, ...(dev ? { dev } : {}) },
-      isTesting: () => isTesting,
+      getEnvironment: () => environment,
+      isDevelopment: () => environment === 'development',
+      isTesting: () => environment === 'testing',
+      isProduction: () => environment === 'production',
     };
     return auth._getFirebaseAuth(null) === authInstance;
   };
@@ -125,7 +132,7 @@ function stageEmulatorGate(auth) {
 }
 
 describe('auth (main, unit)', () => {
-  inApp('main', ({ test, before, after, steps, thrownBy, omega }) => {
+  inApp('main', ({ test, before, after, steps, thrownBy, waitFor, omega }) => {
     const step = steps();
     // For this whole app: no port the shell holds reaches the emulator gate.
     before(() => { applyEnv(['OMEGA_AUTH_PORT']); });
@@ -153,16 +160,16 @@ describe('auth (main, unit)', () => {
     test('initialize with no cloud apiKey never loads Firebase', step(async () => {
       const runs = [];
       for (const cloudConfig of NO_API_KEY_CONFIGS) {
-        const { firebaseUnloaded, firebaseAuth, token } = await initializeWithCloudConfig(omega, cloudConfig);
-        runs.push({ cloudConfig, firebaseUnloaded, firebaseAuth, token });
+        const { firebaseUnloaded, firebaseAuth, signInFails } = await initializeWithCloudConfig(omega, cloudConfig);
+        runs.push({ cloudConfig, firebaseUnloaded, firebaseAuth, signInFails });
       }
       return runs;
     }), (runs) => {
-      for (const { cloudConfig, firebaseUnloaded, firebaseAuth, token } of runs) {
+      for (const { cloudConfig, firebaseUnloaded, firebaseAuth, signInFails } of runs) {
         const label = `cloud.config ${JSON.stringify(cloudConfig)}`;
         assert.strictEqual(firebaseUnloaded, true, `${label}: _firebase`);
         assert.strictEqual(firebaseAuth, null, `${label}: _firebaseAuth`);
-        assert.deepStrictEqual(token, { success: false, reason: 'firebase-not-loaded' }, label);
+        assert.strictEqual(signInFails, true, `${label}: signInWithCustomToken rejects`);
       }
     });
 
@@ -178,14 +185,14 @@ describe('auth (main, unit)', () => {
       assert.strictEqual(getUser, true);
     });
 
-    // The public surface is exactly the account, its listener, and the three
+    // The public surface is exactly the account, its listener, and the five
     // session calls; `user` and `listen` hold what the snapshot, plan and roles
     // getters and onAuthChange held.
-    test('the public surface: user, listen, signOut, getIdToken, handleToken', step(() => {
+    test('the public surface: user, listen, signIn, finishSignIn, signInWithCustomToken, signOut, getIdToken', step(() => {
       const auth = omega.auth;
       const typeOf = (names) => Object.fromEntries(names.map((name) => [name, typeof auth[name]]));
       return {
-        present: typeOf(['listen', 'signOut', 'getIdToken', 'handleToken']),
+        present: typeOf(['listen', 'signIn', 'finishSignIn', 'signInWithCustomToken', 'signOut', 'getIdToken']),
         absent: typeOf(['getCurrentUser', 'getResolvedPlan', 'getResolvedRoles', 'onAuthChange', 'handleAuthToken']),
       };
     }), ({ present, absent }) => {
@@ -216,37 +223,29 @@ describe('auth (main, unit)', () => {
       return omega.auth.getIdToken();
     }), (token) => assert.strictEqual(token, null));
 
-    test('handleToken returns no-op result when firebase not loaded', step(async (t) => {
-      // The default config has no apiKey, so the harness boot skipped Firebase: _firebaseAuth=null.
-      if (omega.auth._firebaseAuth) {
-        return t.skip('firebase did load (cloud.config was set): covered by integration tests');
-      }
-      const r = await omega.auth.handleToken('whatever');
-      return { success: r.success, reason: r.reason };
-    }), ({ success, reason }) => {
-      assert.strictEqual(success, false);
-      assert.strictEqual(reason, 'firebase-not-loaded');
-    });
-
-    test('handleToken with empty token returns no-token failure', step(async () => {
-      // Stub _firebaseAuth so we hit the "no token" branch instead of "firebase-not-loaded."
-      const origAuth = omega.auth._firebaseAuth;
-      omega.auth._firebaseAuth = { currentUser: null }; // truthy so we pass the firebase check
-      try {
-        const r = await omega.auth.handleToken('');
-        return { success: r.success, reason: r.reason };
-      } finally {
-        omega.auth._firebaseAuth = origAuth;
-      }
-    }), ({ success, reason }) => {
-      assert.strictEqual(success, false);
-      assert.strictEqual(reason, 'no-token');
-    });
+    test('signInWithCustomToken hands every window the token it signed in with, and rejects with the Firebase error telling none', () => (
+      withSignIn({ omega, waitFor }, async ({ refusal }) => {
+        const { auth, ipc } = omega;
+        const { broadcast } = ipc;
+        const handed = [];
+        ipc.broadcast = (channel, payload) => {
+          if (channel === 'desktop:auth:sign-in-with-token') handed.push(payload);
+        };
+        try {
+          const message = await thrownBy(() => auth.signInWithCustomToken(REFUSED_TOKEN));
+          const toRefused = handed.length;
+          await auth.signInWithCustomToken('token-1');
+          return { rejects: message?.includes(refusal), toRefused, handed };
+        } finally {
+          ipc.broadcast = broadcast;
+        }
+      })
+    ), (value) => assert.deepStrictEqual(value, { rejects: true, toRefused: 0, handed: [{ token: 'token-1' }] }));
 
     test('sync-request: same UID → no sync needed', step(async () => {
       // Stub the auth so we control bgUid.
       const origAuth = omega.auth._firebaseAuth;
-      omega.auth._firebaseAuth = { currentUser: { uid: 'abc' } };
+      omega.auth._firebaseAuth = stagedSession({ uid: 'abc' });
       try {
         const result = await omega.ipc.invoke('desktop:auth:sync-request', { contextUid: 'abc' });
         return result.needsSync;
@@ -257,7 +256,7 @@ describe('auth (main, unit)', () => {
 
     test('sync-request: main signed out, renderer signed in → tells renderer to sign out', step(async () => {
       const origAuth = omega.auth._firebaseAuth;
-      omega.auth._firebaseAuth = { currentUser: null };
+      omega.auth._firebaseAuth = stagedSession(null);
       try {
         const result = await omega.ipc.invoke('desktop:auth:sync-request', { contextUid: 'someone' });
         return { needsSync: result.needsSync, signOut: result.signOut };
@@ -297,11 +296,9 @@ describe('auth (main, unit)', () => {
         firebaseAuth: auth._firebaseAuth,
         module:       auth._firebaseModule,
         broadcast:    ipc.broadcast,
-        user:         auth.user,
-        state:        auth.state,
       };
       const broadcasts = [];
-      auth._firebaseAuth = { currentUser: { uid: 'uid-signed-in' } };
+      auth._firebaseAuth = stagedSession({ uid: 'uid-signed-in' });
       auth._firebaseModule = { signOut: async () => { throw new Error('boom'); } };
       ipc.broadcast = (channel, payload) => {
         broadcasts.push(channel);
@@ -318,8 +315,6 @@ describe('auth (main, unit)', () => {
         auth._firebaseAuth = saved.firebaseAuth;
         auth._firebaseModule = saved.module;
         ipc.broadcast = saved.broadcast;
-        auth.user = saved.user;
-        auth.state = saved.state;
       }
     }), ({ threw, message, signOutBroadcast }) => {
       assert.strictEqual(threw, true);
@@ -343,63 +338,84 @@ describe('auth (main, unit)', () => {
       assert.strictEqual(authenticated, false);
     });
 
-    // A renderer's `omega-signin` trigger lands here: main's own sign-in flow.
-    // openAuthFlow is stubbed because the real one opens the user's browser.
-    test('open-flow IPC runs omega.openAuthFlow()', step(async () => {
-      let flows = 0;
-      omega.openAuthFlow = async () => { flows++; return { url: `${DEV_ORIGIN}/signin` }; };
+    // Without them a page takes an old plan, or an empty account, for what the record says
+    test('get-user IPC says what the account is worth: `stale` for one that could not be read, `denied` for one that was refused', step(async () => {
+      const { auth, ipc } = omega;
+      const { _firebaseAuth } = auth;
+      const person = { uid: 'u-worth', email: 'worth@y.z' };
+      const answers = [];
+      auth._firebaseAuth = stagedSession(person);
       try {
-        const result = await omega.ipc.invoke('desktop:auth:open-flow');
-        return { flows, result };
+        for (const read of [{ document: {} }, { failed: true }, { denied: true }]) {
+          await auth.begin(person)(read);
+          const { uid, stale, denied } = await ipc.invoke('desktop:auth:get-user');
+          answers.push({ uid, stale, denied });
+        }
+        return answers;
       } finally {
-        delete omega.openAuthFlow;
+        auth._firebaseAuth = _firebaseAuth;
+        await auth.begin(null)({ document: {} });
       }
-    }), ({ flows, result }) => {
-      assert.strictEqual(flows, 1);
-      assert.deepStrictEqual(result, { url: `${DEV_ORIGIN}/signin` });
-    });
+    }), (answers) => assert.deepStrictEqual(answers, [
+      { uid: 'u-worth', stale: false, denied: false },
+      { uid: 'u-worth', stale: true, denied: false },
+      { uid: 'u-worth', stale: false, denied: true },
+    ]));
 
-    // A renderer's `omega-account` trigger: the website's /account page, on the
-    // host getWebsiteUrl() answers (the staged dev origin in this testing run)
-    test('open-account IPC opens <website>/account in the user\'s browser', step(async () => {
+    // A renderer's `omega-signin` trigger, `omega.signIn()` in a window, lands here.
+    test('sign-in IPC starts main\'s own sign-in, which opens <website>/signin in the user\'s browser', () => (
+      withSignIn({ omega, waitFor }, async ({ opened }) => {
+        await omega.ipc.invoke('desktop:auth:sign-in');
+        return opened.map((address) => address.split('?')[0]);
+      })
+    ), (opened) => assert.deepStrictEqual(opened, [`${SITE}/signin`]));
+
+    // A renderer's `omega-account` trigger: the website's /account page, wherever
+    // the site stands: at the root of its host, or under a path of it
+    test('open-account IPC opens <website>/account in the user\'s browser', async () => {
       const electron = require('electron');
       const opened = [];
       const origOpen = electron.shell.openExternal;
-      const origDev = omega.config.dev;
+      const origUrl = omega.getWebsiteUrl;
       electron.shell.openExternal = async (url) => { opened.push(url); };
-      omega.config.dev = { origin: DEV_ORIGIN };
       try {
-        await omega.ipc.invoke('desktop:auth:open-account');
+        for (const site of WEBSITES) {
+          omega.getWebsiteUrl = () => site;
+          await omega.ipc.invoke('desktop:auth:open-account');
+        }
         return opened;
       } finally {
         electron.shell.openExternal = origOpen;
-        if (origDev !== undefined) omega.config.dev = origDev; else delete omega.config.dev;
+        omega.getWebsiteUrl = origUrl;
       }
-    }), (opened) => assert.deepStrictEqual(opened, [`${DEV_ORIGIN}/account`]));
+    }, (opened) => assert.deepStrictEqual(opened, WEBSITES.map((site) => `${site}/account`)));
 
     test('listen: a catch-up with the current state after it returns, then every landing, until unsubscribed', step(async () => {
       const auth = omega.auth;
       const heard = [];
+      const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+      const land = async (identity) => {
+        await auth.begin(identity)({ document: {} });
+        await turn();
+      };
       const off = auth.listen((state) => heard.push(state.user));
 
       // The catch-up is async: nothing is heard before listen() returns
       const heardAtReturn = heard.length;
-      await Promise.resolve();
+      await turn();
       const catchUp = { heard: heard.length, isCurrentUser: heard[0] === auth.user };
 
-      const landed = new User({}, { uid: 'u-listen', email: 'l@x.y' });
-      auth._land(landed);
-      const landing = { heard: heard.length, isLanded: heard[1] === landed };
+      await land({ uid: 'u-listen', email: 'l@x.y' });
+      const landing = { heard: heard.length, isLanded: heard[1] === auth.user, uid: auth.user.uid };
 
       off();
-      auth._land(new User());
+      await land(null);
       return { heardAtReturn, catchUp, landing, heardAfterOff: heard.length, authenticated: auth.user.authenticated };
     }), ({ heardAtReturn, catchUp, landing, heardAfterOff, authenticated }) => {
       assert.strictEqual(heardAtReturn, 0);
       assert.strictEqual(catchUp.heard, 1);
       assert.strictEqual(catchUp.isCurrentUser, true);
-      assert.strictEqual(landing.heard, 2);
-      assert.strictEqual(landing.isLanded, true);
+      assert.deepStrictEqual(landing, { heard: 2, isLanded: true, uid: 'u-listen' });
       assert.strictEqual(heardAfterOff, 2);
       assert.strictEqual(authenticated, false);
     });
@@ -423,52 +439,100 @@ describe('auth (main, unit)', () => {
       emailVerified: true,
     }));
 
-    test('auth emulator: a testing run connects, dev/production never do', step(() => {
+    test('_identity names a person with no name and no picture as the User of a window does', step(() => {
+      return omega.auth._identity({ uid: 'u1', email: 'a@b.com', displayName: null, photoURL: null, emailVerified: true, providerData: [] });
+    }), ({ displayName, photoURL }) => {
+      assert.strictEqual(displayName, 'a');
+      assert.strictEqual(new URL(photoURL).hostname, 'ui-avatars.com');
+      assert.strictEqual(photoURL, new User({}, { uid: 'u1', email: 'a@b.com' }).profile.photoURL);
+    });
+
+    for (const environment of ['development', 'testing']) {
+      test(`auth emulator: a ${environment} run connects, on the port its build carries`, step(() => {
+        const { run, connects, restore } = stageEmulatorGate(omega.auth);
+        try {
+          const isAuthInstance = run(environment, { ports: { auth: BAKED_AUTH_PORT } });
+
+          // Neither channel is a broken artifact, and it says so by name
+          // rather than dialling a port nothing identity-checks.
+          const message = thrownBy(() => run(environment));
+          return { isAuthInstance, message, connects };
+        } finally {
+          restore();
+        }
+      }), ({ isAuthInstance, message, connects }) => {
+        assert.strictEqual(isAuthInstance, true);
+        assert.match(message, /dev port for `auth`/);
+        assert.match(message, /bundle task/);
+        assert.deepStrictEqual(connects, [{ isAuthInstance: true, url: emulatorUrl(BAKED_AUTH_PORT) }]);
+      });
+    }
+
+    test('auth emulator: a production run never connects, not even with a port at hand', step(() => {
       const { run, connects, restore } = stageEmulatorGate(omega.auth);
       try {
-        // production / dev shape: no emulator, ever
-        const production = { isAuthInstance: run(false), connects: connects.length };
-
-        // testing shape: the port comes from the map the bundle baked, which
-        // carries @omega.js/config's classic auth port as its floor.
-        const testing = { isAuthInstance: run(true, { ports: { auth: BAKED_AUTH_PORT } }), connects: connects.length };
-
-        // Neither channel is a broken artifact, and it says so by name
-        // rather than dialling a port nothing identity-checks.
-        const message = thrownBy(() => run(true));
-        return { production, testing, threw: message !== null, message, connects };
+        return { isAuthInstance: run('production', { ports: { auth: BAKED_AUTH_PORT } }), connects };
       } finally {
         restore();
       }
-    }), ({ production, testing, threw, message, connects }) => {
-      assert.strictEqual(production.isAuthInstance, true);
-      assert.strictEqual(production.connects, 0);
-      assert.strictEqual(testing.isAuthInstance, true);
-      assert.strictEqual(testing.connects, 1);
-      assert.strictEqual(threw, true);
-      assert.match(message, /dev port for `auth`/);
-      assert.match(message, /bundle task/);
-      assert.deepStrictEqual(connects, [{ isAuthInstance: true, url: emulatorUrl(BAKED_AUTH_PORT) }]);
-    });
+    }), (value) => assert.deepStrictEqual(value, { isAuthInstance: true, connects: [] }));
+  });
 
-    test('deep-link auth/token route is wired to handleToken', step(async () => {
-      // The deep-link side has its own suite (deep-link.test.js). Here we verify
-      // the integration is actually live: dispatching the route triggers our spy.
-      let received = null;
-      const orig = omega.auth.handleToken;
-      omega.auth.handleToken = async (token) => {
-        received = token;
-        return { success: true };
+  // An app of its own: no Firebase was started in it, and its environment is set here for good.
+  inApp('main', ({ test, thrownBy, omega }) => {
+    test('a development run whose build carries no emulator port holds no Firebase sign-in: a custom token is refused, and nothing asks the live project', async () => {
+      const { auth, config } = omega;
+      const asked = [];   // the origin of every request this process sends, the SDK's among them
+      require('node:diagnostics_channel').subscribe('undici:request:create', ({ request }) => { asked.push(String(request.origin)); });
+      applyEnv({ OMEGA_ENVIRONMENT: 'development', OMEGA_AUTH_PORT: undefined });
+      authPersistence.resolve = async () => null;
+      Object.assign(config, { cloud: { provider: 'firebase', config: { apiKey: 'a-key', projectId: 'demo-desktop' } }, dev: { ports: {} } });
+      auth._initialized = false;
+      await auth.initialize(omega);
+
+      const refusal = await thrownBy(() => auth.signInWithCustomToken('a-token'));
+      return { holds: Boolean(auth._firebaseAuth), isRefused: refusal !== null, asked: asked.filter((origin) => origin.includes('googleapis.com')) };
+    }, (value) => assert.deepStrictEqual(value, { holds: false, isRefused: true, asked: [] }));
+  });
+
+  // An app of its own, on a session an earlier run kept: Firebase asks its project about one as it starts.
+  inApp('main', ({ test, waitFor, omega }) => {
+    test('a development run whose build carries no emulator port leaves the session it kept alone: it is not read, and nothing asks the live project about it', async () => {
+      const { auth, config } = omega;
+      const asked = [];   // the origin of every request this process sends, the SDK's among them
+      const reads = [];   // each key the session store is asked for
+      const session = {
+        uid: 'u-kept',
+        email: 'kept@y.z',
+        emailVerified: true,
+        isAnonymous: false,
+        providerData: [],
+        stsTokenManager: { accessToken: 'an-access-token', refreshToken: 'a-refresh-token', expirationTime: Date.now() + 3600000 },
+        apiKey: 'a-key',
+        appName: 'omega-auth',
       };
-      try {
-        omega.deepLink.dispatch('myapp://auth/token?authToken=BRIDGE-TEST-TOKEN');
-        // Built-in handler is sync up to the await: give it a tick.
-        await new Promise((r) => setImmediate(r));
-        return received;
-      } finally {
-        omega.auth.handleToken = orig;
-      }
-    }), (received) => assert.strictEqual(received, 'BRIDGE-TEST-TOKEN'));
+      require('node:diagnostics_channel').subscribe('undici:request:create', ({ request }) => { asked.push(String(request.origin)); });
+      applyEnv({ OMEGA_ENVIRONMENT: 'development', OMEGA_AUTH_PORT: undefined });
+      authPersistence.resolve = async () => ({
+        name: 'kept',
+        available: async () => true,
+        async getItem(key) {
+          reads.push(key);
+          return JSON.stringify(session);
+        },
+        async setItem() {},
+        async removeItem() {},
+      });
+      Object.assign(config, { cloud: { provider: 'firebase', config: { apiKey: 'a-key', projectId: 'demo-desktop' } }, dev: { ports: {} } });
+      auth._initialized = false;
+
+      await auth.initialize(omega);
+      await auth.settled;
+
+      const live = () => asked.filter((origin) => origin.includes('googleapis.com'));
+      const isTouched = await waitFor(() => reads.length + live().length > 0, { timeout: 750, interval: 10 }).then(() => true, () => false);
+      return { isTouched, reads, live: live(), uid: auth.user.uid };
+    }, (value) => assert.deepStrictEqual(value, { isTouched: false, reads: [], live: [], uid: null }));
   });
 
   // An app of its own: the gate reads the port from the process, set here for good.
@@ -476,8 +540,69 @@ describe('auth (main, unit)', () => {
     test('auth emulator: a bumped port arrives on OMEGA_AUTH_PORT, over the baked one', () => {
       applyEnv({ OMEGA_AUTH_PORT: String(BUMPED_AUTH_PORT) });
       const { run, connects } = stageEmulatorGate(omega.auth);
-      run(true, { ports: { auth: BAKED_AUTH_PORT } });
+      run('testing', { ports: { auth: BAKED_AUTH_PORT } });
       return connects;
     }, (connects) => assert.deepStrictEqual(connects, [{ isAuthInstance: true, url: emulatorUrl(BUMPED_AUTH_PORT) }]));
+  });
+
+  // An app of its own: each case starts main's auth anew, as an app somebody has just opened does.
+  inApp('main', ({ test, waitFor, omega }) => {
+    const FIREBASE = { apiKey: 'a-key', projectId: 'demo-desktop' };
+    const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+
+    // Start it over the real Firebase SDK, and answer what a listener that was there first hears.
+    // `strategy` keeps the session, which a test run by itself never does.
+    async function start({ cloud, ports = {}, strategy = null }) {
+      const { auth, config } = omega;
+      applyEnv(['OMEGA_AUTH_PORT']);
+      await auth._resetForTests();
+      Object.assign(auth, { _initialized: false, _firebaseAuth: null });
+      Object.assign(config, { cloud: { provider: 'firebase', config: cloud }, dev: { ports } });
+      authPersistence.resolve = async () => strategy;
+
+      const heard = [];
+      auth.listen(({ user }) => heard.push(user.authenticated));
+      await auth.initialize(omega);
+      return heard;
+    }
+
+    // First, since one Firebase app takes one way to keep a session
+    test('while Firebase still looks for the saved session main holds no account and tells nobody; with none saved the signed-out one lands, once', async () => {
+      const asked = Promise.withResolvers();
+      const kept = Promise.withResolvers();
+      const heard = await start({
+        cloud: FIREBASE,
+        ports: { auth: BAKED_AUTH_PORT },
+        strategy: {
+          name: 'held',
+          available: async () => true,
+          getItem() {
+            asked.resolve();
+            return kept.promise;
+          },
+          async setItem() {},
+          async removeItem() {},
+        },
+      });
+
+      await asked.promise;
+      await turn();
+      const meanwhile = { hasAccount: omega.auth.state !== null, calls: heard.length };
+      kept.resolve(null);
+      await waitFor(() => heard.length > 0);
+      await turn();
+      return { meanwhile, heard };
+    }, (value) => assert.deepStrictEqual(value, { meanwhile: { hasAccount: false, calls: 0 }, heard: [false] }));
+
+    for (const [named, options] of [
+      ['no apiKey in the config', { cloud: {} }],
+      ['a Firebase that fails to start, no port named for its emulator', { cloud: FIREBASE }],
+    ]) {
+      test(`with ${named}, the signed-out account lands and main's listeners hear it once`, async () => {
+        const heard = await start(options);
+        await turn();
+        return { heard, hasAccount: omega.auth.state !== null };
+      }, (value) => assert.deepStrictEqual(value, { heard: [false], hasAccount: true }));
+    }
   });
 });

@@ -80,13 +80,6 @@ jobs:
         run: |
           printf '%s' "$OMEGA_SERVICE_ACCOUNT_JSON" > service-account.json
 
-      # The deploy's public-invoker step shells out to `gcloud`, which reads its OWN
-      # credential store and ignores GOOGLE_APPLICATION_CREDENTIALS: unactivated, every HTTP
-      # function ships without its allUsers binding and answers 403. The Cloud SDK is
-      # preinstalled on ubuntu-latest, and every gcloud call passes its own `--project`.
-      - name: Authenticate gcloud
-        run: gcloud auth activate-service-account --key-file "$PWD/service-account.json"
-
       # The verb shells out to the Firebase CLI, the developer's GLOBAL tool and on purpose
       # no dependency of the framework. A runner starts without it, so the workflow installs
       # it here, through the firewall, pinned to the major the framework is proven against.
@@ -94,8 +87,8 @@ jobs:
         run: sfw npm install -g firebase-tools@15
 
       # The deploy itself is this framework's own verb, the same one a laptop
-      # runs: license verdict, stage, local-package staging, `firebase deploy`,
-      # public-invoker IAM.
+      # runs: the v1-functions check, license verdict, stage, local-package staging,
+      # `firebase deploy`.
       - name: Deploy
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$PWD/service-account.json"

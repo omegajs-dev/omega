@@ -8,7 +8,6 @@
  */
 
 const { spawn } = require('node:child_process');
-const { readProcessStart } = require('./process-tree.js');
 
 const GUARD_FILE = require.resolve('./guard-process.js');
 
@@ -89,23 +88,14 @@ async function endGuard() {
 function guardProgram(pid) {
   if (process.platform === 'win32') return () => {};
 
-  let start;
-  try {
-    start = readProcessStart(pid);
-  } catch (error) {
-    console.error(`omega: ${error.message}\nomega: a force end of this command would leave that program running.`);
-    return () => {};
-  }
-  // It has ended already
-  if (start === null) return () => {};
-
-  // The helper that lists it takes it off: none is ended while it has one listed
+  // The helper that lists it takes it off: none is ended while it has one listed. The helper
+  // reads its start too: a `ps` here would leave the program unlisted for as long as it takes.
   const { stdin } = guard;
   listed += 1;
-  stdin.write(`+ ${pid} ${start}\n`);
+  stdin.write(`+ ${pid}\n`);
   return () => {
     listed -= 1;
-    stdin.write(`- ${pid} ${start}\n`);
+    stdin.write(`- ${pid}\n`);
   };
 }
 

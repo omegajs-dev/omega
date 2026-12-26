@@ -4,9 +4,10 @@
  * Scans HTML for <a href> tags and appends UTM parameters for attribution tracking.
  * Tags all HTTP/HTTPS links — not just brand-domain links.
  *
- * Used by: marketing/index.js (campaigns), transactional/index.js (emails),
- *          mjml-template.js (renderEmail, renderNewsletter)
+ * Used by: prepare.js (a mail's text), mjml-template.js (renderEmail, renderNewsletter)
  */
+const { readCodes } = require('@omega.js/devkit/read-codes');
+const { escapeHtml } = require('./constants.js');
 
 const DEFAULT_UTM = {
   utm_source: null,    // Defaults to brand.id at runtime
@@ -20,7 +21,6 @@ const DEFAULT_UTM = {
  * @param {string} html - HTML content with <a href="..."> links
  * @param {object} options
  * @param {string} options.brandId - Brand ID (e.g., 'somiibo') — used as default utm_source
- * @param {string} [options.brandUrl] - Brand URL (unused — kept for call-site compat)
  * @param {string} [options.campaign] - Campaign/template name — used as default utm_campaign
  * @param {string} [options.type] - 'marketing' or 'transactional' — used as utm_content
  * @param {object} [options.utm] - Override/additional UTM params (e.g., { utm_term: 'spring' })
@@ -53,9 +53,13 @@ function tagLinks(html, options) {
     return html;
   }
 
-  // Replace href values in <a> tags (HTTP/HTTPS only, skip ESP substitution tags)
-  return html.replace(/<a\s([^>]*?)href=["']([^"']+)["']/gi, (match, before, href) => {
+  // Replace href values in <a> tags (HTTP/HTTPS only, skip ESP substitution tags). A mail
+  // passes here twice: only the quote that opened a value closes it, and the address is
+  // read and written in HTML's codes, so the second pass changes nothing.
+  return html.replace(/<a\s([^>]*?)href=(["'])([\s\S]*?)\2/gi, (match, before, quote, value) => {
     try {
+      const href = readCodes(value);
+
       if (href.includes('<%')) {
         return match;
       }
@@ -73,7 +77,7 @@ function tagLinks(html, options) {
         }
       }
 
-      return `<a ${before}href="${url.toString()}"`;
+      return `<a ${before}href="${escapeHtml(url.toString())}"`;
     } catch (e) {
       return match;
     }

@@ -20,7 +20,7 @@ const DEFINE_CASES = /(^|\/)define-cases(\.js)?$/;
 const EXPECT_MODULE = /(^|\/)devkit\/test\/expect(\.js)?$/;
 
 // What the backend door's `emulator()` answers, each once per file; a file on another door has none of them.
-const EMULATOR = ['http', 'accounts', 'firestore', 'pubsub', 'admin', 'omega', 'ctx', 'rules', 'config', 'payments'];
+const EMULATOR = ['http', 'accounts', 'firestore', 'cron', 'admin', 'omega', 'ctx', 'rules', 'config', 'payments'];
 // The context helpers an app layer handed; a suite whose layer does not hand one is left.
 const HELPERS = ['omega', 'page', 'extension', 'projectRoot', 'appRoot', 'exits', 'frameworkDistRoot', 'distSnapshotBefore'];
 const unhanded = (name, layer) => `reads ${name}, which the ${layer} layer does not hand`;

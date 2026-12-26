@@ -3,10 +3,16 @@
 
 // Libraries
 import { extractBlockingFunctionMessage, isPasswordError, passwordErrorMessage } from '__main_assets__/js/libs/auth/errors.js';
+import { readReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { trackLogin, trackSignup, trackPasswordReset } from '__main_assets__/js/libs/auth/tracking.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
+import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
 const logger = createLogger('auth:email');
+
+// Firebase's refusals of the page a reset mail leads on to, such as a host the
+// project does not list. They say nothing about the email address.
+const CONTINUE_PAGE_REFUSED = ['auth/unauthorized-continue-uri', 'auth/invalid-continue-uri', 'auth/missing-continue-uri'];
 
 async function attemptEmailSignIn(email, password) {
   const { getAuth, signInWithEmailAndPassword } = await import('@firebase/auth');
@@ -15,8 +21,23 @@ async function attemptEmailSignIn(email, password) {
   return userCredential;
 }
 
+// Firebase does not say which of the two is wrong, so both fields do
+const WRONG_LOGIN = { email: 'Incorrect email or password', password: 'Incorrect email or password' };
+
 export async function handleEmailSignin(ctx, formData) {
-  // Use the form data passed from the submit event (already validated)
+  await signInWithEmail(ctx, formData);
+
+  ctx.formManager.showSuccess('Successfully signed in!');
+}
+
+/**
+ * Sign in to a password account, every refusal told on the form.
+ * @param {object} ctx - the page's flow context
+ * @param {{ email: string, password: string }} formData - the submit's data (already validated)
+ * @param {object} [wrong] - what each field says to a wrong login, by field name
+ * @returns {Promise<object>} the Firebase user
+ */
+export async function signInWithEmail(ctx, formData, wrong = WRONG_LOGIN) {
   const email = formData.email?.trim() || '';
   const password = formData.password || '';
 
@@ -25,9 +46,9 @@ export async function handleEmailSignin(ctx, formData) {
   try {
     const userCredential = await attemptEmailSignIn(email, password);
 
-    trackLogin('email', userCredential.user);
+    trackLogin('email');
 
-    ctx.formManager.showSuccess('Successfully signed in!');
+    return userCredential.user;
   } catch (error) {
     // Blocking-function rejections from @omega.js/backend's before-signin
     // (rate limit, etc.) — surface the @omega.js/backend-side message instead
@@ -38,13 +59,9 @@ export async function handleEmailSignin(ctx, formData) {
     }
 
     // Firebase intentionally collapses wrong-email and wrong-password into a
-    // single `auth/invalid-credential` to prevent email enumeration. Since we
-    // don't know which field is wrong, highlight both with a shared message.
+    // single `auth/invalid-credential` to prevent email enumeration.
     if (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password' || error.code === 'auth/user-not-found') {
-      ctx.formManager.throwFieldErrors({
-        email: 'Incorrect email or password',
-        password: 'Incorrect email or password',
-      });
+      ctx.formManager.throwFieldErrors(wrong);
     }
 
     // Password-format errors on the password field (e.g. missing).
@@ -82,10 +99,10 @@ export async function handleEmailSignup(ctx, formData) {
       try {
         logger.log('Email already in use, attempting to sign in instead:', email);
 
-        const userCredential = await attemptEmailSignIn(email, password);
+        await attemptEmailSignIn(email, password);
 
         // Track this as a login instead of signup
-        trackLogin('email', userCredential.user);
+        trackLogin('email');
 
         ctx.formManager.showSuccess('Successfully signed in!');
         return;
@@ -115,15 +132,41 @@ export async function handleEmailSignup(ctx, formData) {
   }
 }
 
+/**
+ * Ask Firebase for the reset mail. With an address to come back to, the mail's own
+ * link leads on to /signin carrying it, so it holds on another device too.
+ */
+async function sendResetMail(email) {
+  const { getAuth, sendPasswordResetEmail } = await import('@firebase/auth');
+  const auth = getAuth();
+  const returnUrl = readReturnUrl();
+
+  if (!returnUrl) {
+    await sendPasswordResetEmail(auth, email);
+    return;
+  }
+
+  const signinUrl = new URL(siteUrl('/signin'), window.location.origin);
+  signinUrl.searchParams.set('returnUrl', returnUrl);
+
+  try {
+    await sendPasswordResetEmail(auth, email, { url: signinUrl.href });
+  } catch (error) {
+    if (!CONTINUE_PAGE_REFUSED.includes(error.code)) {
+      throw error;
+    }
+
+    logger.warn('Firebase refused the page to go on to, sending the mail without it:', error.code);
+    await sendPasswordResetEmail(auth, email);
+  }
+}
+
 export async function handlePasswordReset(ctx, formData) {
   // Use the form data passed from the submit event (already validated)
   const email = formData.email?.trim() || '';
 
-  const { getAuth, sendPasswordResetEmail } = await import('@firebase/auth');
-  const auth = getAuth();
-
   try {
-    await sendPasswordResetEmail(auth, email);
+    await sendResetMail(email);
 
     trackPasswordReset();
 

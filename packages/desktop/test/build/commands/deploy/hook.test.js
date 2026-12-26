@@ -7,7 +7,7 @@
 
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, ownEnv, stubModule, writeTree } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv, stubModule, captureConsole, writeTree } = require('@omega.js/desktop/test');
 const attachLogFile = require('../../../../dist/vendor/devkit/attach-log-file.js');
 
 const COMMANDS = path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands');
@@ -91,9 +91,13 @@ describe('deploy: the consumer\'s hooks/deploy/pre.js runs before the precheck',
     assert.deepStrictEqual(ran, ['ensure-target', 'deploy/pre:ctx ok', 'precheck', 'STOP AT PRECHECK']);
   }));
 
-  test('a dry run skips the hook: a hook may act on the world, and a dry run sends nothing', step(async () => {
+  test('a dry run says it would run the hook and skips it: a hook may act on the world, and a dry run sends nothing', step(async (t) => {
+    const lines = captureConsole(t, ['log', 'info', 'warn']);
+
     const ran = await runDeploy(stageTarget(), { dryRun: true });
+
     assert.deepStrictEqual(ran, ['ensure-target', 'precheck', 'STOP AT PRECHECK']);
+    assert.strictEqual(lines.some((line) => line.includes('⊘ Dry run: would run the hook deploy/pre, if the brand has one')), true, lines.join('\n'));
   }));
 
   test('a target whose version drifted from the brand root is refused before the hook and the precheck', step(async () => {

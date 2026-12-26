@@ -1,6 +1,7 @@
-// bundle — three bundles (main / preload / renderer), built in parallel.
-// The NODE pair (main / preload) gets `OMEGA_BUILD_JSON` baked in as a define;
-// the renderer reads the ONE `dist/build.js` the page template loads.
+// bundle: three bundles (main / preload / renderer), built in parallel, and in a
+// development build the DEV panel's page. The NODE pair (main / preload) gets
+// `OMEGA_BUILD_JSON` baked in as a define; the renderer reads the ONE `dist/build.js`
+// the page template loads.
 
 // Every shared part comes from @omega.js/devkit's ONE bundle wrapper: the
 // framework-deps resolve hook (a bare-name framework dependency gets the
@@ -16,7 +17,7 @@ const logger = build.logger('bundle');
 const path = require('path');
 const glob = require('glob').globSync;
 const jetpack = require('fs-jetpack');
-const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, readSiblingOrigin, envPorts, targetNameFromDir, missingEnvKeys } = require('@omega.js/config');
+const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, readSiblingOrigin, envPorts, targetNameFromDir, hasTargetOfType, missingEnvKeys } = require('@omega.js/config');
 const { bakeKeys } = require('@omega.js/config/env-delivery');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { bundle, formatBytes } = require('@omega.js/devkit/bundle');
@@ -43,7 +44,7 @@ const RENDERER_EMPTY_MODULES = [
 // because the client tags error reports with it and never sees the sibling
 // `package` key. `runtime` is baked because the client's own sniff finds no
 // Electron signal in a renderer and would answer `'web'`.
-function buildFacts({ pkg, mode, dev }) {
+function buildFacts({ config, pkg, mode, dev }) {
   return {
     runtime: 'electron',
     environment: mode.environment,
@@ -51,6 +52,8 @@ function buildFacts({ pkg, mode, dev }) {
     buildTime: Date.now(),
     // WHICH target this artifact IS, by name
     target: targetNameFromDir(projectRoot) || 'desktop',
+    // Whether the brand runs a backend this app can call
+    backend: hasTargetOfType(config, 'backend'),
     ...(dev ? { dev } : {}),
   };
 }
@@ -116,7 +119,7 @@ module.exports = function bundleTask(done) {
     .then((license) => {
       // OMEGA_BUILD_JSON: frozen at build time. The NODE pair reads it as a
       // define; the renderer reads the file written below.
-      const input = { config, facts: buildFacts({ pkg: projectPackage, mode, dev }), pkg: projectPackage, mode, license };
+      const input = { config, facts: buildFacts({ config, pkg: projectPackage, mode, dev }), pkg: projectPackage, mode, license };
       const buildJson = composeBuildJson(input);
 
       // The ONE build.js, at dist/: the web root every view's shell resolves
@@ -156,6 +159,7 @@ async function runBundles(buildJson, isProd) {
     mainBundle(shared),
     preloadBundle(shared),
     rendererBundle(rendererShared),
+    build.isDevelopment() ? devPaletteBundle(rendererShared) : null,
   ].filter(Boolean);
 
   if (builds.length === 0) {
@@ -391,8 +395,34 @@ function rendererBundle(shared) {
     entries[rendererEntryKey(rel)] = path.join(componentsDir, rel);
   });
 
+  return browserBundle('renderer', entries, shared);
+}
+
+/**
+ * The DEV panel's page (src/assets/js/dev-palette.js), made in a development build alone.
+ * The brand's own sections ride in front of it: its src/integrations/dev-palette/index.js
+ * registers them, and nothing else of the app loads that file.
+ * @param {object} shared - `{ define, targets, dev }`, composed once per run (no banner)
+ * @returns {object} `{ name, options }`
+ */
+function devPaletteBundle(shared) {
+  const page = path.join(frameworkRoot, 'dist', 'assets', 'js', 'dev-palette.js');
+  const integration = path.join(projectRoot, 'src', 'integrations', 'dev-palette', 'index.js');
+  const { name, options } = browserBundle('dev-palette', { 'dev-palette': page }, shared);
+
+  return { name, options: { ...options, inject: jetpack.exists(integration) ? [integration] : [] } };
+}
+
+/**
+ * What every bundle a page loads is built with.
+ * @param {string} name - what the build log calls it
+ * @param {object} entries - output name → entry file
+ * @param {object} shared - `{ define, targets, dev }`, composed once per run (no banner)
+ * @returns {object} `{ name, options }`
+ */
+function browserBundle(name, entries, shared) {
   return {
-    name: 'renderer',
+    name,
     options: {
       frameworkRoot,
       entries,

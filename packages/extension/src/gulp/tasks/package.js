@@ -7,7 +7,7 @@ const jetpack = require('fs-jetpack');
 const { series, parallel, watch } = require('gulp');
 const { execute, template } = require('node-powertools');
 const JSON5 = require('json5');
-const { CLASSIC_DEV_ORIGIN } = require('@omega.js/config');
+const { CLASSIC_DEV_ORIGIN, readConfigFile } = require('@omega.js/config');
 const { deepMerge, isPlainObject, withoutNulls } = require('@omega.js/config/merge');
 const { mapStrings } = require('@omega.js/config/map-strings');
 const { listingId, deriveFirefoxId } = require('../../lib/listings.js');
@@ -183,7 +183,7 @@ async function compileManifest(outputDir, target) {
     // The consumer manifest renders the view `{{ }}` config tokens, and one
     // nothing resolves fails here: Chrome refuses a match pattern carrying it.
     // The framework defaults speak the bundle task's `%%%name%%%` idiom instead.
-    let manifest = resolveManifestTokens(JSON5.parse(jetpack.read(manifestPath)));
+    let manifest = resolveManifestTokens(readConfigFile(path.resolve(manifestPath)));
     const leftover = unresolvedTokens(JSON.stringify(manifest));
 
     if (leftover.length > 0) {
@@ -309,7 +309,7 @@ async function compileLocales(outputDir) {
       const outputPath = path.join(outputLocalesDir, relativePath);
 
       // Read and parse using JSON5
-      const localeData = JSON5.parse(jetpack.read(filePath));
+      const localeData = readConfigFile(path.resolve(filePath));
 
       // Save as regular JSON
       writeJson(outputPath, localeData);

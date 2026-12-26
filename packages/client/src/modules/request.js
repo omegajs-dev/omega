@@ -2,12 +2,13 @@
  * request: the one API-fetch layer behind every surface's `omega.request()`. A
  * context builds its own with `createRequest(deps)`:
  *   getApiUrl()          -> base API url (required for route-relative paths)
- *   getIdToken(force)    -> fresh Firebase ID token, or null when signed out
+ *   getIdToken(force)    -> Firebase ID token, a fresh one when forced, or null when signed out
+ *   hasBackend()         -> optional; false for a brand with none, whose wakeups are not sent
  *   onProperties(props)  -> optional; the response's parsed omega-properties header
  *   onUnauthorized()     -> optional, never awaited; an authenticated request got a 401
  *
- * `wakeup: true` changes the SHAPE of the call: it warms a cold backend and
- * returns nothing (see the branch below).
+ * `wakeup: true` only warms a cold backend and answers nothing. A call with no whole answer throws
+ * with `code` 'timeout' or 'network'; one the backend refused, with the answer's status.
  */
 
 import { errorWithCode } from './error-with-code.js';
@@ -32,6 +33,11 @@ function createRequest(deps) {
   }
 
   return async function request(url, options = {}) {
+    // Before the address: a brand with no backend may have none
+    if (options.wakeup && deps.hasBackend && !deps.hasBackend()) {
+      return;
+    }
+
     // Route-relative paths resolve through the host's getApiUrl(); absolute urls pass through
     const target = url.startsWith('/')
       ? `${deps.getApiUrl()}${url}`
@@ -47,14 +53,15 @@ function createRequest(deps) {
 
     const headers = { ...(options.headers || {}) };
 
-    // Attach a fresh Bearer ID token unless the caller opted out (public routes)
+    // Attach a fresh Bearer ID token unless the caller opted out (public routes), or the
+    // one at hand with `freshToken: false`, which saves a round trip to the Auth server
     if (options.auth !== false) {
-      const idToken = await Promise.resolve(deps.getIdToken(true)).catch(() => null);
+      const idToken = await Promise.resolve(deps.getIdToken(options.freshToken !== false)).catch(() => null);
 
       if (idToken) {
         headers['Authorization'] = `Bearer ${idToken}`;
       } else {
-        logger.warn('No authenticated user — sending without Authorization. Did auth settle yet?');
+        logger.warn('No authenticated user: sending without Authorization');
       }
     }
 
@@ -66,6 +73,19 @@ function createRequest(deps) {
         headers['Content-Type'] = 'application/json';
       }
     }
+
+    const init = {
+      ...options,
+      // A body with no explicit method infers POST: a GET or HEAD carrying one is a
+      // TypeError, so the GET default is never right there.
+      method: options.method || (options.body ? 'POST' : 'GET'),
+      headers,
+      body,
+    };
+
+    // A mistake in the call (a bad address, header, method or option) throws here, as it
+    // is and with no second try: `fetch` would report it as it reports a lost server
+    void new Request(target, init);
 
     // Fetch with bounded retries (network errors + 5xx) and an optional
     // per-attempt timeout — the wonderful-fetch semantics the legacy
@@ -82,23 +102,14 @@ function createRequest(deps) {
       for (let attempt = 1; ; attempt++) {
         timeout = options.timeout ? timeoutSignal(options.timeout) : null;
         try {
-          response = await fetch(target, {
-            ...options,
-            // A body with no explicit method infers POST: fetch throws a
-            // TypeError on GET/HEAD carrying a body, so the GET default is
-            // never right there.
-            method: options.method || (options.body ? 'POST' : 'GET'),
-            headers,
-            body,
-            ...(timeout ? { signal: timeout.signal } : {}),
-          });
+          response = await fetch(target, { ...init, ...(timeout ? { signal: timeout.signal } : {}) });
 
           if (response.status < 500 || attempt >= tries) {
             break;
           }
         } catch (e) {
           if (attempt >= tries) {
-            throw e;
+            throw callError(e, { timeout, signal: options.signal });
           }
         }
 
@@ -112,7 +123,11 @@ function createRequest(deps) {
         deps.onProperties(properties);
       }
 
-      data = await parseBody(response);
+      try {
+        data = await parseBody(response);
+      } catch (e) {
+        throw callError(e, { timeout, signal: options.signal });
+      }
     } finally {
       timeout?.clear();
     }
@@ -187,10 +202,42 @@ async function parseBody(response) {
   const contentType = response.headers.get('content-type') || '';
 
   if (contentType.includes('application/json')) {
-    return response.json().catch(() => null);
+    return response.json().catch((e) => {
+      // A SyntaxError is a whole answer that is no JSON. Anything else stopped the
+      // answer halfway, and half an answer is a failed call.
+      if (e.name === 'SyntaxError') {
+        return null;
+      }
+
+      throw e;
+    });
   }
 
   return response.text();
+}
+
+/**
+ * The error of a call that got no whole answer: omega's own, in words a person can
+ * read, with the browser's as its `cause`. The caller's own stop keeps its error. A
+ * TypeError is a lost server: a mistake in the call throws one too, before the first try.
+ * @param {Error} error - what `fetch` or the body read threw
+ * @param {{ timeout: {signal: AbortSignal}|null, signal: AbortSignal|undefined }} stops - the
+ *   attempt's own time limit, and the caller's signal
+ * @returns {Error} the error to throw
+ */
+function callError(error, { timeout, signal }) {
+  let failed;
+
+  if (timeout?.signal.aborted) {
+    failed = errorWithCode('The server took too long to answer. Try again.', 'timeout');
+  } else if (!signal?.aborted && error.name === 'TypeError') {
+    failed = errorWithCode('We could not reach the server. Check your connection and try again.', 'network');
+  } else {
+    return error;
+  }
+
+  failed.cause = error;
+  return failed;
 }
 
 // The param rides the URL because a wakeup is a GET, and the middleware reads

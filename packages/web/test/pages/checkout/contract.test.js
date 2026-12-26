@@ -80,15 +80,12 @@ describe('checkout-page', () => {
 
     assert.ok(bound.size >= 25, `the page still drives its UI from bindings (${bound.size} paths)`);
 
-    // `auth.user.*` resolves on the live User the state module hands through,
-    // never on a key it builds
-    assert.match(state, /user: omega\.auth\.user,/, 'the bindings carry the live User under auth.user');
-
-    // Every leaf key must exist in buildBindingsState(): a renamed or dropped
-    // key would render a permanently blank/hidden element.
+    // `auth.user.*` is the client's own, published at each landing. Every other leaf
+    // key must exist in buildBindingsState(): a renamed or dropped key would render a
+    // permanently blank/hidden element.
     for (const path_ of bound) {
       const leaf = path_.split('.').pop();
-      if (['checkout', 'auth'].includes(leaf) || path_.startsWith('auth.user.')) {
+      if (leaf === 'checkout' || path_.startsWith('auth.user.')) {
         continue;
       }
       // `key: value` or the shorthand `key,`: both are how the state object
@@ -539,9 +536,12 @@ describe('checkout-page', () => {
     assert.match(head[0], /<h1[^>]*>\s*<a href="\/" class="omega-checkout__brand">/, 'the lockup is the page heading, and it links home');
     assert.ok(!head[0].includes('omega-display'), 'a header, not a hero: the heading never wears the serif display voice');
 
-    // Brand facts are READ from config, never typed: the fixture brand is MiniCo.
-    assert.match(head[0], /<img src="[^"]*" class="filter-adaptive" alt="MiniCo logo"/, 'the brandmark resolves from config and keeps its alt text');
-    assert.match(head[0], />MiniCo</, 'and the wordmark is the configured brand name');
+    // Brand facts are READ from config, never typed: the fixture brand is MiniCo, which has no logo.
+    assert.match(head[0], />MiniCo</, 'the wordmark is the configured brand name');
+    assert.ok(!head[0].includes('<img'), 'a brand with no logo has no picture there, rather than a broken one');
+    const branded = { ...miniData, brand: { ...miniData.brand, images: { brandmark: '/assets/images/brand/brandmark.png' } } };
+    const lockup = (await buildWith(branded, {}, 'checkout-brandmark')).get('/payment/checkout').match(/<header class="omega-checkout__head"[^]*?<\/header>/)[0];
+    assert.match(lockup, /<img src="\/assets\/images\/brand\/brandmark\.png[^"]*" class="filter-adaptive" alt="MiniCo logo"/, 'the brandmark resolves from config and keeps its alt text');
     assert.ok(!head[0].includes('d-sm-inline'), 'the name IS the heading: it cannot drop off at phone widths');
 
     // One h1 on the checkout section. (The error container's h1 is the other half

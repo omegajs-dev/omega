@@ -1598,12 +1598,12 @@ describe('edge', () => {
 
     // The two bindings the edge service puts on the worker: the brand's and FUNCTIONS_REGION
     const env = { FIREBASE_PROJECT_ID: 'fixture-project', FUNCTIONS_REGION: 'us-central1' };
-    await worker.fetch(new Request('https://api.fixture-brand.test/omega/user/signup?x=1'), env);
-    await worker.fetch(new Request('https://api.fixture-brand.test/backend-manager/user/signup'), env);
+    await worker.fetch(new Request('https://api.fixture-brand.test/omega/user/activity?x=1'), env);
+    await worker.fetch(new Request('https://api.fixture-brand.test/backend-manager/user/activity'), env);
 
     assert.deepStrictEqual(seen, [
-      'https://us-central1-fixture-project.cloudfunctions.net/omega_api/user/signup?x=1',
-      'https://api.fixture-brand.test/backend-manager/user/signup',
+      'https://us-central1-fixture-project.cloudfunctions.net/omega_api/user/activity?x=1',
+      'https://api.fixture-brand.test/backend-manager/user/activity',
     ]);
   });
 });

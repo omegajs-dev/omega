@@ -11,7 +11,8 @@
 const { randomBytes, randomUUID } = require('node:crypto');
 const chalk = require('chalk').default;
 
-const { resolveAccount } = require('@omega.js/account');
+const { newAccount } = require('@omega.js/account');
+const { deepMerge } = require('@omega.js/config/merge');
 const { change } = require('./change.js');
 
 const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -73,16 +74,19 @@ async function ensureProductUser(context, { db, authAdmin, email, resolvePasswor
     write: async () => {
       const { uid } = held || await authAdmin.createUser({ email, password });
 
-      // The canonical account shape (the golden master) with REAL generated
-      // credentials: a direct write, since the product's own auth-onCreate
-      // trigger only fires for its backend, not for admin REST creates.
-      await db.setDoc(`users/${uid}`, resolveAccount({ auth: { uid, email } }, {
+      // Only the brand's programs use it, so it is a service. Written from here, since that project may
+      // not run omega yet. What the product's own account function wrote first is kept, its API key too,
+      // and gets a service's agreement.
+      const record = newAccount({ uid, email, kind: 'service' }, {
         generators: {
           uuid: () => randomUUID(),
           randomId: () => randomBase62(8),
           apiKey: () => randomBase62(43),
         },
-      }));
+      });
+      const { flags: { signupProcessed }, consent: { legal } } = record;
+      const stored = await db.getDoc(`users/${uid}`);
+      await db.setDoc(`users/${uid}`, deepMerge(record, stored, { flags: { signupProcessed }, consent: { legal } }));
       return uid;
     },
   });

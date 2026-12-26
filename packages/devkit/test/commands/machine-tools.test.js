@@ -16,9 +16,10 @@ const backendTool = (name) => MACHINE_TOOLS.backend.find((tool) => tool.name ===
 
 /**
  * An execFn stand-in: records every probe it is handed, and throws for the
- * tools named in `missing` ('*' fails every probe).
+ * tools named in `missing` ('*' fails every probe). The Firebase CLI answers
+ * its version, `firebase`, as the real one does.
  */
-function probeRunner(missing = []) {
+function probeRunner(missing = [], { firebase = '15.40.0' } = {}) {
   const calls = [];
   const nameOf = Object.fromEntries(Object.values(MACHINE_TOOLS).flat().map((tool) => [tool.probe[0], tool.name]));
   const execFn = (file, args) => {
@@ -26,7 +27,7 @@ function probeRunner(missing = []) {
     if (missing.includes('*') || missing.includes(nameOf[file])) {
       throw Object.assign(new Error(`spawnSync ${file} ENOENT`), { code: 'ENOENT' });
     }
-    return '';
+    return nameOf[file] === 'firebase' ? `${firebase}\n` : '';
   };
   return { execFn, calls };
 }
@@ -122,6 +123,36 @@ describe('machine-tools', () => {
     assert.ok(line.endsWith(`). Install with: ${backendTool('java').install.linux}`), line);
   });
 
+  test('a Firebase CLI that makes no account event counts as missing, and its line names both versions', () => {
+    const { execFn } = probeRunner([], { firebase: '15.22.4' });
+    const { why, install } = backendTool('firebase');
+
+    const missing = missingMachineTools([{ name: 'api', type: 'backend' }], { platform: 'linux', execFn });
+
+    assert.deepStrictEqual(missing.map(machineToolLine), [`firebase 15.22.4 is too old (the api target needs 15.34.1 or newer: ${why}). Install with: ${install.linux}`]);
+  });
+
+  test('a Firebase CLI that names no version counts as missing, and its line says so and names the one it needs', () => {
+    const { execFn } = probeRunner([], { firebase: '' });
+    const { why, install } = backendTool('firebase');
+
+    const missing = missingMachineTools([{ name: 'api', type: 'backend' }], { platform: 'linux', execFn });
+
+    assert.deepStrictEqual(missing.map(machineToolLine), [`firebase names no version omega can read (the api target needs 15.34.1 or newer: ${why}). Install with: ${install.linux}`]);
+  });
+
+  for (const firebase of ['15.34.1', '16.0.1']) {
+    test(`a Firebase CLI of ${firebase} counts as there`, () => {
+      const { execFn } = probeRunner([], { firebase });
+
+      assert.deepStrictEqual(missingMachineTools([{ name: 'api', type: 'backend' }], { platform: 'linux', execFn }), []);
+    });
+  }
+
+  test('the Java a Windows machine is told to install is the 25 the newest Firebase CLI runs on', () => {
+    assert.match(backendTool('java').install.win32, /\b25\b/);
+  });
+
   test('with both probes passing, nothing is missing', () => {
     const { execFn, calls } = probeRunner([]);
 
@@ -164,7 +195,8 @@ describe('machine-tools', () => {
 
   test('the probe\'s shell flag follows the host, never the platform passed in for the install line', () => {
     const shells = [];
-    const execFn = (file, args, options) => { shells.push(options.shell); return ''; };
+    const { execFn: answers } = probeRunner([]);
+    const execFn = (file, args, options) => { shells.push(options.shell); return answers(file, args); };
 
     missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: process.platform === 'win32' ? 'linux' : 'win32', execFn });
 

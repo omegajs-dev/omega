@@ -272,6 +272,12 @@ describe('company-answers', () => {
       writeBrandConfig(brandRun(root, world.env), { 'cloud.billingAccount': ACCOUNT });
       assert.strictEqual(authored(root, 'cloud.billingAccount'), ACCOUNT, label);
     }
+
+    // A typo in the company's file is no missing file: it stops the save, and names the file
+    const { env, companyRoot } = machine();
+    const run = brandRun(stageBrand('one'), env);
+    fs.writeFileSync(configFile(companyRoot), '{ cloud: ');
+    assert.throws(() => writeBrandConfig(run, { 'cloud.billingAccount': ACCOUNT }), (error) => error.message.includes(configFile(companyRoot)));
   });
 
   test('a shared value under a section its company turned off is saved in the brand that turned it back on', (t) => {

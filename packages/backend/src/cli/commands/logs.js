@@ -5,6 +5,7 @@ const { execSync, spawn } = require('child_process');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { resolveProjectId } = require('./firebase-init');
+const { runServiceName } = require('@omega.js/config');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 
@@ -82,7 +83,7 @@ class LogsCommand extends BaseCommand {
       `--order=${order}`,
     ].filter(Boolean).join(' ');
 
-    // Set up log file in the project's functions/ directory
+    // Set up log file in the project's dist/ folder
     const logPath = this.getLogsPath('production.log');
 
     this.log(chalk.gray(`  Filter: ${filter || '(none)'}`));
@@ -136,7 +137,7 @@ class LogsCommand extends BaseCommand {
     const seenIds = new Set();
     let stopped = false;
 
-    // Set up log file in the project's functions/ directory
+    // Set up log file in the project's dist/ folder
     const logPath = this.getLogsPath('production.log');
     const logStream = fs.createWriteStream(logPath, { flags: 'w' });
 
@@ -233,12 +234,12 @@ class LogsCommand extends BaseCommand {
   buildFilter(argv, options = {}) {
     const parts = [];
 
-    // Always scope to Cloud Functions
-    parts.push('resource.type="cloud_function"');
+    // Always scope to Cloud Functions, each one a Cloud Run service to Google's logs
+    parts.push('resource.type="cloud_run_revision"');
 
     // Function name filter
     if (argv.fn) {
-      parts.push(`resource.labels.function_name="${argv.fn}"`);
+      parts.push(`resource.labels.service_name="${runServiceName(argv.fn)}"`);
     }
 
     // Severity filter
@@ -246,9 +247,9 @@ class LogsCommand extends BaseCommand {
       parts.push(`severity>=${argv.severity.toUpperCase()}`);
     }
 
-    // Text search filter (searches textPayload)
+    // Text search filter: a plain line, and the message of a structured one
     if (argv.search) {
-      parts.push(`textPayload:"${argv.search}"`);
+      parts.push(`(textPayload:"${argv.search}" OR jsonPayload.message:"${argv.search}")`);
     }
 
     // Raw filter passthrough (appended as-is)
@@ -290,7 +291,7 @@ class LogsCommand extends BaseCommand {
     const severity = entry.severity || 'DEFAULT';
     const colorFn = chalk[SEVERITY_COLORS[severity] || 'white'];
     const timestamp = entry.timestamp || entry.receiveTimestamp || '';
-    const fnName = entry.resource?.labels?.function_name || '';
+    const fnName = entry.resource?.labels?.service_name || '';
 
     // Extract the actual message
     let message = '';

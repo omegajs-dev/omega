@@ -6,9 +6,9 @@ import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 // Module
 export default () => {
   return new Promise(async function (resolve, reject) {
-    // Warm the backend the moment the page loads: a first-time OAuth signin
-    // creates the account here, and its `/omega/user/signup` POST would hit a cold
-    // function. Fire-and-forget and unauthenticated: the backend answers a wakeup
+    // Warm the backend the moment the page loads: the page after a sign-in tells it
+    // so (`/omega/user/activity`), and that POST would hit a cold function.
+    // Fire-and-forget and unauthenticated: the backend answers a wakeup
     // before it loads a route or authenticates.
     omega.request(WAKEUP_ROUTE, { wakeup: true });
 

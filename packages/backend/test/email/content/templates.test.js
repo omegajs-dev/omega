@@ -8,6 +8,7 @@ const { renderEmail } = require('../../../dist/omega/libraries/email/generators/
 const { resolveEmailTemplate: resolveTemplate } = require('../../../dist/omega/libraries/email/generators/lib/templates/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, steps } = require('@omega.js/backend/test');
+const { linkOf } = require('../../lib/_mail-links.js');
 
 const TEST_BRAND = {
   id: 'testco',
@@ -54,7 +55,15 @@ async function render(templateName, dataOverrides = {}) {
     ...dataOverrides,
   };
 
-  return renderEmail({ brand: TEST_BRAND, template: templateName, data });
+  return renderEmail({ brand: data.brand, template: templateName, data });
+}
+
+/** The utm_ values of the button in a card mail of <brand>, which opens another site. */
+async function buttonTags(brand) {
+  const button = { url: 'https://partner.example/offer', text: 'See the offer' };
+  const { html } = await render('card', { brand, content: { title: 'An offer', message: '<p>From a partner</p>', button } });
+
+  return linkOf(html, button.text).utm;
 }
 
 describe('Email template rendering (card, plain, order, feedback)', () => {
@@ -242,4 +251,18 @@ describe('Email template rendering (card, plain, order, feedback)', () => {
       code: 400,
     });
   }));
+});
+
+describe('The utm_ values of a link to another site, in an email', () => {
+  test('are the brand\'s, as on a link to its own', async () => {
+    const { utm_source: source, utm_medium: medium } = await buttonTags(TEST_BRAND);
+
+    assert.deepStrictEqual({ source, medium }, { source: 'testco', medium: 'email' });
+  });
+
+  test('are there for a brand with no address of its own too', async () => {
+    const { utm_source: source, utm_medium: medium } = await buttonTags({ ...TEST_BRAND, url: undefined });
+
+    assert.deepStrictEqual({ source, medium }, { source: 'testco', medium: 'email' });
+  });
 });

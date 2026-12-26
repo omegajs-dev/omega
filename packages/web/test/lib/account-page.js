@@ -45,19 +45,16 @@ function accountPage({ html, modules, url = ACCOUNT_URL, routes = {}, config = {
  * @param {object} t - the case's context
  * @param {object} activity - the account's own, its current session
  * @param {object} [sessions] - the other sessions the route answers, by id
+ * @param {object} [metadata] - the account's own, which says when it was last active
  * @returns {Promise<Array<{text: string, label: string, mark: string}>>} each row's words, device label and mark class
  */
-async function sessionRows(t, activity, sessions = {}) {
+async function sessionRows(t, activity, sessions = {}, metadata = {}) {
   const { call } = await accountPage({
     html: await accountSection('security'),
     modules: { security: sectionModule('security') },
-    routes: {
-      'GET /omega/user/sessions': { json: sessions },
-      // The Google sign-in method's logo, off the CDN
-      '/assets/general/images/brands/color/google.svg': { abort: true },
-    },
+    routes: { 'GET /omega/user/sessions': { json: sessions } },
   });
-  await call(({ account, security }, stored) => { security.loadData(account.userOf(stored)); }, { activity });
+  await call(({ account, security }, stored) => { security.loadData(account.userOf(stored)); }, { activity, metadata });
 
   let rows = [];
   await t.waitFor(async () => {

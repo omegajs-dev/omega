@@ -1,9 +1,6 @@
 const jetpack = require('fs-jetpack');
 const { loadHandler } = require('../../libraries/load-handler.js');
 
-const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 1000;
-
 /**
  * Resolve the per-IP daily signup cap the beforeUserCreated guard enforces.
  *
@@ -27,40 +24,13 @@ function resolveSignupLimit(config) {
 }
 
 /**
- * Retry a function up to maxRetries times with exponential backoff
- */
-async function retryWrite(ctx, tag, fn) {
-  let lastError;
-
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      await fn();
-      return; // Success
-    } catch (error) {
-      lastError = error;
-      ctx.error(`${tag}: Write attempt ${attempt}/${MAX_RETRIES} failed:`, error);
-
-      if (attempt < MAX_RETRIES) {
-        const delay = RETRY_DELAY_MS * Math.pow(2, attempt - 1); // Exponential backoff: 1s, 2s, 4s
-        ctx.log(`${tag}: Retrying in ${delay}ms...`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    }
-  }
-
-  throw lastError; // All retries failed
-}
-
-/**
  * Run the consumer's auth hook at hooks/auth/{eventName}.js (authored under
  * src/, staged into dist/, which is omega.cwd at runtime), after the framework's
- * own handler: before-create, before-signin, on-create, on-delete.
+ * own work: before-create, before-signin, on-create, on-signup, on-delete. An ES
+ * module through the one loader: `export default async ({ ctx, omega, user, context }) => {}`.
  *
- * A blocking hook (before-create, before-signin) may throw HttpsError to block
- * the operation; a trigger hook's (on-create, on-delete) errors are logged and never block it.
- *
- * Hook signature, an ES module through the one loader:
- *   export default async ({ ctx, omega, user, context }) => { ... }
+ * A blocking hook (before-create, before-signin) may throw HttpsError to block the
+ * operation. An on-signup that throws is run again; on-create's and on-delete's errors are logged.
  */
 async function runAuthHook(eventName, args) {
   const { omega, ctx } = args;
@@ -73,11 +43,11 @@ async function runAuthHook(eventName, args) {
 
   ctx.log(`${eventName}: Running consumer hook @ ${hookPath}`);
 
-  // Load and execute — passes the same args object the @omega.js/backend handler received
+  // Load and execute: it takes the args object the @omega.js/backend handler received
   const hook = loadHandler(hookPath);
   await hook(args);
 
   ctx.log(`${eventName}: Consumer hook completed`);
 }
 
-module.exports = { retryWrite, runAuthHook, resolveSignupLimit, MAX_RETRIES };
+module.exports = { runAuthHook, resolveSignupLimit };

@@ -12,8 +12,9 @@
 const { jwtDecode } = require('jwt-decode');
 const safeCompare = require('../helpers/safe-compare.js');
 const redactSecret = require('../helpers/redact-secret.js');
+const { projectUserForLog } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
-const { healUserDoc, isUserDoc } = require('../libraries/user-doc.js');
+const { ensureUserDoc, isUserDoc } = require('../libraries/user-doc.js');
 
 const methods = {
   authenticate(options) {
@@ -143,37 +144,28 @@ async function resolveCaller(self, options) {
 
       // Log the token
       if (options.debug) {
-        self.log('JWT token decoded', decodedIdToken.email, decodedIdToken.user_id);
+        self.log('JWT token decoded', decodedIdToken.user_id);
+        self.debug('JWT token decoded, its address:', decodedIdToken.email);
       }
 
       // Get the user
-      const doc = await admin.firestore().doc(`users/${decodedIdToken.user_id}`).get();
+      const snapshot = await admin.firestore().doc(`users/${decodedIdToken.user_id}`).get();
+      let userDoc = snapshot.data();
 
-      // Whether a doc was there AT ALL is the pre-heal lane's own question, and
-      // it still decides the answer below on its own. Losing it would turn every
-      // caller the heal declines to touch into a 401 it should not get.
-      const existed = doc.exists;
-
-      let userDoc = existed ? doc.data() : null;
-
-      // Heal FIRST, then authenticate normally: a token this project signed proves
-      // the account is real, so a missing users/{uid} is a database out of sync
-      // with Auth. The heal recreates a doc only behind an auth user that still
-      // exists, so no other uid can mint one.
+      // The first request of an account whose created event is late, or never came: a token
+      // this project signed proves the account is real, and its record is made behind an
+      // auth user that still exists, so no other uid can mint one.
       if (!isUserDoc(userDoc)) {
-        // A DECLINED heal (a signup in flight, an anonymous account, an account gone
-        // from Auth) keeps whatever the doc held. /user/signup arrives in that
-        // window with only before-signin's activity on its doc, and the poll it
-        // runs for the real one sits behind this authentication.
-        userDoc = await healUserDoc({
+        ({ doc: userDoc } = await ensureUserDoc({
           ctx: self,
           admin: admin,
           uid: decodedIdToken.user_id,
-        }) || userDoc;
+          tag: 'auth:first-request',
+        }));
       }
 
-      // Set the user — a healed/real doc, or the pre-heal rule: a doc existed
-      if (isUserDoc(userDoc) || existed) {
+      // Set the user. No record is an anonymous visitor, or an account that is gone
+      if (userDoc) {
         user = Object.assign({}, user, userDoc);
         authenticated = true;
         user.auth.uid = decodedIdToken.user_id;
@@ -191,7 +183,8 @@ async function resolveCaller(self, options) {
 
       // Log the user
       if (options.debug) {
-        self.log('Found user doc', user);
+        self.log('Found user doc', projectUserForLog(user));
+        self.debug('Found user doc', user);
       }
 
       // Return the user

@@ -10,6 +10,7 @@
  */
 import fetch from 'wonderful-fetch';
 import crypto from 'crypto';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
 import rateLimits from '../../../libraries/rate-limits.js';
 
@@ -183,7 +184,7 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
       });
     }
   } catch (e) {
-    ctx.log(`SendGrid ASM ${action} error:`, e);
+    ctx.log(`SendGrid ASM ${action} error:`, redactTextForLog(e));
     return ctx.respond('Failed to process your request', { code: 500 });
   }
 
@@ -206,7 +207,8 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
     // Doc + ASM are already updated — provider sync is best-effort. Don't fail the request.
   }
 
-  ctx.log('email-preferences (anon) result:', { email, asmId, action });
+  ctx.log('email-preferences (anon) result:', { uid, asmId, action });
+  ctx.debug('email-preferences (anon) result:', { email, asmId, action });
   analytics.event('marketing/email-preferences', { action, mode: 'anonymous' });
 
   return ctx.respond({ success: true });

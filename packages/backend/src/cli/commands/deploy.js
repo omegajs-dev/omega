@@ -1,23 +1,25 @@
 /**
  * `omega deploy`. The default dispatches the brand's composed workflow, whose
- * runner runs THIS verb with `--direct`: license verdict, stage, local-package
- * staging, `firebase deploy`, public-invoker IAM. The precheck publishes the
+ * runner runs THIS verb with `--direct`: the v1-functions check, license verdict,
+ * stage, the pack step, `firebase deploy`. The precheck publishes the
  * target's .env keys as repo Actions secrets, because the runner has no .env to
  * read; `--no-secrets` opts out. The contract: docs/shared/deploys.md.
  */
 const BaseCommand = require('./base-command');
 const chalk = require('chalk').default;
-const powertools = require('node-powertools');
 const attachLogFile = require('../utils/attach-log-file');
 const { stageLocalPackages } = require('@omega.js/devkit/pack-local');
-const { isCI } = require('@omega.js/devkit/ci');
+const { refusal } = require('@omega.js/devkit/scaffold-guard');
 const path = require('path');
 const { loadJSON } = require('./setup-tests/helpers');
 const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-type');
-const { loadConfig, loadEnv, assertValidConfig, targetNameFromDir, FUNCTIONS_REGION } = require('@omega.js/config');
+const { refuseV1Functions } = require('../utils/v1-functions');
+const { deployAccount } = require('../utils/deploy-roles');
+const { loadConfig, loadEnv, assertValidConfig, targetNameFromDir } = require('@omega.js/config');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { dispatchTarget } = require('@omega.js/devkit/deploy');
 const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { hearStop } = require('@omega.js/devkit/stop-signals');
 const { runProgram, assertEnded } = require('@omega.js/devkit/start-program');
@@ -123,9 +125,10 @@ class DeployCommand extends BaseCommand {
 
   /**
    * The direct lane (`--direct`): the deploy itself, from this machine or from
-   * the runner the workflow started. Everything below is unchanged behavior.
+   * the runner the workflow started.
    *
    * @param {object} config - The lane's production config, read once in `execute()`.
+   * @returns {Promise<number|undefined>} 1 when the deploy was refused, its reason printed.
    */
   async deployDirect(config) {
     const self = this.main;
@@ -133,15 +136,15 @@ class DeployCommand extends BaseCommand {
 
     // The plan and nothing else, the same line the other three print.
     if (self.argv?.dryRun) {
-      return this.log(`DRY RUN, would run: firebase deploy${only} (this machine)`);
+      return this.log(dryRunLine(`run firebase deploy${only} on this computer`));
     }
 
     if (refuseWhenToolsMissing(self.firebaseProjectPath, 'deploy', ['firebase'], { env: this.env })) return 1;
 
     const logPath = this.getLogsPath('deploy.log');
     const detachLog = attachLogFile(logPath, { env: this.env });
+    const deployingFunctions = !self.argv?.only || String(self.argv.only).split(',').some((t) => t.trim().startsWith('functions'));
     let staging = null;
-    let functionsDeployed = false;
 
     // One stop for every step, asked for ahead of each: a step of this process's own ends by itself,
     // and one that blocked it, the stage say, left a stop waiting to be heard
@@ -150,6 +153,17 @@ class DeployCommand extends BaseCommand {
     // Opened at the attach, so a refusal anywhere below still takes this layer off.
     try {
       this.log(chalk.gray(`  Logs saving to: ${logPath}\n`));
+
+      // Before anything is built or sent: what Google would refuse at the end of the
+      // upload, and the account the functions run as, which the staged key names.
+      if (deployingFunctions) {
+        if (await refuseV1Functions({ projectDir: self.firebaseProjectPath, projectId: this.getProjectId(), only: self.argv?.only, env: this.env, stop })) return 1;
+        await stop.throwIfAsked();
+
+        if (!deployAccount(self.firebaseProjectPath)) {
+          throw refusal('No service-account.json, and the functions run as the account it names. Run npx omega manage --service=cloud at the brand root.');
+        }
+      }
 
       // Once per deploy, BEFORE the stage: the verdict rides dist/.env as
       // OMEGA_LICENSE_STATUS (keyless gates the payment provider libraries at
@@ -176,14 +190,12 @@ class DeployCommand extends BaseCommand {
       // --only above passes through (e.g. `omega deploy --only hosting` deploys
       // hosting on Spark plans where functions would demand Blaze).
 
-      // Local file: dependencies (local-first @omega.js packages) can't be
-      // followed by Cloud Build, so pack them into the staged tree, never into another codebase
+      // Google's build installs what the upload holds and nothing around it, so the pack step puts the
+      // brand's locked versions and its local packages into the staged tree, never into another codebase
       const functionsPath = path.join(self.firebaseProjectPath, STAGED_DIR);
-      const deployingFunctions = !self.argv?.only || String(self.argv.only).split(',').some((t) => t.trim().startsWith('functions'));
 
       // Without an Artifact Registry cleanup policy, firebase deploy EXITS 1
-      // after a successful functions deploy, and the post-steps below (public
-      // invoker) never run. Ensure it up front.
+      // after a successful functions deploy. Ensure it up front.
       if (deployingFunctions) {
         await this.ensureArtifactCleanupPolicy(stop);
         await stop.throwIfAsked();
@@ -208,20 +220,9 @@ class DeployCommand extends BaseCommand {
       const end = await closed;
 
       if (end.code === 0) {
-        functionsDeployed = deployingFunctions;
         require('@omega.js/devkit/deploy-record').recordDeploy({ dir: self.firebaseProjectPath, target: targetNameFromDir(self.firebaseProjectPath) || 'backend', detail: { method: 'firebase' } });
       }
       assertEnded(command, end);
-
-      // After successful deploy, ensure HTTP functions are publicly invocable
-      await this.ensurePublicInvoker(stop);
-      await stop.throwIfAsked();
-    } catch (error) {
-      // The stop came ahead of the step that makes each function public, or cut it short
-      if (error.stopped && functionsDeployed) {
-        this.logWarning('  The functions deployed, but the stop came before they were made public: new functions may answer 403 until you run the deploy again.');
-      }
-      throw error;
     } finally {
       if (staging) {
         await staging.restore();
@@ -249,94 +250,6 @@ class DeployCommand extends BaseCommand {
       this.log(chalk.gray('  Artifact cleanup policy ensured\n'));
     } catch (e) {
       // Non-fatal — the deploy itself doesn't need the policy
-    }
-  }
-
-  /**
-   * Ensure all HTTP-triggered functions have allUsers as cloudfunctions.invoker.
-   *
-   * The Firebase CLI does not set this binding itself. Without it, HTTP requests
-   * get a 403 at the IAM level before @omega.js/backend's application-level auth
-   * (the omega-admin-key header) can run.
-   *
-   * Dynamically discovers all deployed functions via gcloud and fixes any
-   * HTTP-triggered function missing the allUsers invoker binding.
-   * @param {{throwIfAsked: function(): Promise<void>}} [stop] - The deploy's hearStop, so a stopped one fixes no further function.
-   */
-  async ensurePublicInvoker(stop = { throwIfAsked: async () => {} }) {
-    const projectId = this.getProjectId();
-
-    if (!projectId) {
-      return;
-    }
-
-    // Discover all deployed HTTP-triggered functions
-    let httpFunctions;
-
-    try {
-      const output = await powertools.execute(
-        `gcloud functions list --project ${projectId} --regions ${FUNCTIONS_REGION} --format="json(name,httpsTrigger)"`,
-        { log: false, config: { env: this.env } },
-      );
-
-      httpFunctions = JSON.parse(output)
-        .filter((fn) => fn.httpsTrigger)
-        .map((fn) => fn.name.split('/').pop());
-    } catch (e) {
-      await stop.throwIfAsked();
-      // On a laptop this is the ordinary "no gcloud here". On a RUNNER the
-      // workflow installed and authenticated gcloud, so a failed listing is a
-      // broken deploy, every HTTP function answering 403: the run goes red.
-      if (isCI(this.env)) {
-        throw new Error(`Could not list HTTP functions to make them publicly invocable (gcloud: ${e.message}). The functions deployed, but every HTTP function answers 403 until an allUsers invoker binding exists.`);
-      }
-      return;
-    }
-
-    if (!httpFunctions.length) {
-      return;
-    }
-
-    this.log(chalk.gray('\n  Ensuring HTTP functions are publicly invocable...\n'));
-
-    let fixed = 0;
-    let ok = 0;
-
-    for (const fnName of httpFunctions) {
-      await stop.throwIfAsked();
-      try {
-        const policyOutput = await powertools.execute(
-          `gcloud functions get-iam-policy ${fnName} --project ${projectId} --region ${FUNCTIONS_REGION} --format=json`,
-          { log: false, config: { env: this.env } },
-        );
-
-        const policy = JSON.parse(policyOutput);
-        const hasAllUsers = (policy.bindings || []).some(
-          (b) => b.role === 'roles/cloudfunctions.invoker'
-            && (b.members || []).includes('allUsers'),
-        );
-
-        if (hasAllUsers) {
-          ok++;
-          continue;
-        }
-
-        await powertools.execute(
-          `gcloud functions add-iam-policy-binding ${fnName} --project ${projectId} --region ${FUNCTIONS_REGION} --member="allUsers" --role="roles/cloudfunctions.invoker"`,
-          { log: false, config: { env: this.env } },
-        );
-
-        this.log(`  ${chalk.green('✓')} Set public invoker on ${chalk.cyan(fnName)}`);
-        fixed++;
-      } catch {
-        // Skip silently — function may be in a transient state
-      }
-    }
-
-    if (fixed > 0) {
-      this.log(`  ${chalk.green('✓')} Public invoker: ${ok + fixed} functions accessible (${fixed} just fixed)\n`);
-    } else if (ok > 0) {
-      this.log(`  ${chalk.green('✓')} Public invoker: ${ok} functions accessible\n`);
     }
   }
 

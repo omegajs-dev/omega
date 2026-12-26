@@ -95,6 +95,7 @@ describe('extension boots end to end', () => {
 
 ## Skipping before a build
 
+- A build that `npm start` left there says development. The run then loads a copy of it that says testing, in `<consumer>/.omega/test-app/`, so no page shows the DEV tab. A build named by `OMEGA_TEST_BOOT_DIR` is loaded as it is.
 - Boot tests assume `packaged/chrome/raw/` exists; they don't trigger `npm run build` themselves. With no candidate carrying a strict-JSON manifest, every boot case reports skipped with the reason:
 
 ```

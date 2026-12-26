@@ -59,11 +59,11 @@ Each extension context's module exports ONE ready-made instance, `omega`; the cl
 ```js
 // src/assets/js/components/popup/index.js
 import omega from '@omega.js/extension/popup';
-await omega.initialize();
+omega.initialize();
 
 // src/assets/js/components/background/index.js  (service worker)
 import omega from '@omega.js/extension/background';
-await omega.initialize();
+omega.initialize();
 
 // Same shape for options / sidepanel / page / content / offscreen
 ```
@@ -79,12 +79,16 @@ Every context's `omega` carries the same core:
 - `omega.extension`: cross-browser `chrome.*` / `browser.*` API wrapper ([docs/extension/extension.md](extension.md))
 - `omega.logger`: per-context logger stamping the ONE identity tag, `[@omega.js/extension:<context>]`, with NO timestamp (devtools stamps runtime lines; only the build-time devkit logger prefixes `[HH:MM:SS]`)
 - `omega.messenger`: the one lane between contexts, `send({ destination, command, payload })` and `onMessage(handler)` (returns the unsubscribe)
-- `omega.config` (the `OMEGA_BUILD_JSON.config` snapshot), `omega.version`, `omega.getApiUrl()`
+- `omega.config` (the `OMEGA_BUILD_JSON.config` snapshot), `omega.version`, `omega.getApiUrl()`, `omega.getWebsiteUrl()`
 - `omega.getEnvironment()` / `isDevelopment()` / `isProduction()` / `isTesting()`: cross-context helpers ([docs/extension/environment-detection.md](environment-detection.md))
 
 **The local port chain** (env, then the baked `dev.ports`, then a loud miss, and the host each local URL carries) has one home, `@omega.js/client/modules/dev-ports.js`: [docs/shared/config.md § Port auto-allocation](../shared/config.md#port-auto-allocation-n7).
 
-The four page contexts (popup, options, sidepanel, page) are ONE subclass of `@omega.js/client`'s base class, told apart by the context name, so they also carry `omega.auth`, `omega.storage`, `omega.bindings`, `omega.firestore`, `omega.analytics`, `omega.utilities` and the rest of the client ([client guide](../client/index.md)). `omega.auth.user` is always a `User`, and `omega.auth.openPage()` opens the brand site's sign-in page in a new tab. Background carries its own `omega.auth`, desktop main's `omega.auth` shape (its Firebase app, `.user`, `.listen()`, `.signOut()`, and `.getIdToken()`, the session's fresh ID token or `null` signed out), and `omega.request()`, the page contexts' API fetch on background's own session; content and offscreen have no auth.
+The four page contexts (popup, options, sidepanel, page) are ONE subclass of `@omega.js/client`'s base class, told apart by the context name, so they also carry `omega.auth`, `omega.storage`, `omega.bindings`, `omega.firestore`, `omega.analytics`, `omega.utilities` and the rest of the client ([client guide](../client/index.md)). `omega.auth.user` is always a `User`.
+
+- **A page context** adds `omega.signIn()` and `omega.signOut()`, which sign the whole extension in and out through background.
+- **Background** carries its own `omega.auth`, in desktop main's shape: `.user`, `.settled`, `.state`, `.listen()`, `.signIn()`, `.finishSignIn(url)`, `.signInWithCustomToken(token)`, `.signOut()` and `.getIdToken()`, the session's fresh ID token or `null` signed out. Its `omega.request()` is the page contexts' API fetch on background's own session.
+- Content and offscreen have no auth.
 
 ### Component architecture
 
@@ -111,11 +115,48 @@ Compiled output: `dist/views/<component>/index.html`, `dist/assets/css/component
 
 ### Cross-context auth sync
 
-Background's `omega.auth` is the source of truth for authentication. The page contexts compare their UID with background's on load and sync up, pushing their account document so background's `omega.auth.user` is the same `User`. Sign-ins and sign-outs broadcast across all open contexts over `omega.messenger`, the one lane between contexts. No `chrome.storage` involved; Firebase persists per-context sessions in IndexedDB.
+Background's `omega.auth` is the source of truth for authentication. The page contexts compare their UID with background's on load, and push each change of their account, so background's `omega.auth.user` is the same `User`. Sign-ins and sign-outs broadcast across all open contexts over `omega.messenger`, the one lane between contexts. No `chrome.storage` involved; Firebase persists per-context sessions in IndexedDB.
 
-Four flows: sign-in (website `/token` redirect → background lands its own account → broadcast), worker boot (background restores its persisted session and account before it answers any message), context-load (`omega:syncAuth`, the catch-up path), sign-out (`omega:signOut` broadcast). Auth-button CSS classes (`.omega-signin`, `.omega-signout`, `.omega-account`) wire UI without writing JS: they are click triggers on @omega.js/client's shared registry ([client guide](../client/index.md#click-triggers-modulestriggersjs)), with the extension registering `omega-signin` and `omega-account` itself. @omega.js/client reactive bindings (`data-omega-bind="@show auth.user.authenticated"`) handle DOM state.
+- **Four flows** ([docs/extension/auth.md](auth.md)):
+  - sign-in: background opens the website, and signs in once the answer of that sign-in is back, then broadcasts it;
+  - worker boot: background restores its persisted session and account before it answers any message;
+  - context-load: `omega:syncAuth`, the catch-up path, and the same message at each change of the account;
+  - sign-out: a page asks background, which signs out and broadcasts `omega:signOut`.
+- **Auth buttons need no JS**: `.omega-signin`, `.omega-signout` and `.omega-account` are click triggers on @omega.js/client's shared registry ([client guide](../client/index.md#click-triggers-modulestriggersjs)). The client's reactive bindings (`data-omega-bind="@show auth.user.authenticated"`) handle DOM state.
+- **Links**: background's `omega.deepLink.on()` hears each page of the brand's website that loads in a tab, desktop's listener under the same name. omega's own `token` route finishes a sign-in the extension started, from the website's `/token` page ([docs/client/deep-link.md](../client/deep-link.md)).
+- **Required setup**: `brand.url` in config (its host is the one whose pages count as links, the local site's in a development build), `tabs` permission in manifest. See [docs/extension/auth.md](auth.md).
 
-Required setup: `brand.url` in config (background.js watches that host for the /token redirect), `tabs` permission in manifest. See [docs/extension/auth.md](auth.md).
+### The DEV tab
+
+- In development each page of the extension (popup, options, side panel, page) has a yellow DEV tab on its right edge. Its panel says who is signed in and on which plan, and has "Switch account" and "Sign out".
+- It is there with nothing to set. A production build holds none of it, and a test run shows none. The content script and the background have none.
+- **To be another account, or on another plan**: press "Switch account", pick an account in the website's own DEV tab, and press "Allow". The whole extension is that account then. The test accounts are the website's alone ([local-dev.md](../shared/local-dev.md)).
+- In a popup the open panel is as wide as the popup.
+- **Sections of your own**: a page registers them as a page of the website does, in a `@dev-only` block, which a production build cuts out. Reusing the id `auth` adds to "Signed in as".
+
+```js
+// src/assets/js/components/popup/index.js
+import omega from '@omega.js/extension/popup';
+/* @dev-only:start */
+import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
+
+registerDevSection('cache', {
+  title: 'Cache',
+  buildNode: (doc) => {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'omega-devbar__btn';
+    button.textContent = 'Clear the cache';
+    button.addEventListener('click', () => omega.messenger.send({ destination: 'background', command: 'cache:clear' }));
+    return button;
+  },
+});
+/* @dev-only:end */
+
+omega.initialize();
+```
+
+- It is the core a desktop app has too, copied in from @omega.js/web when the package is built (`omega.vendorAssets`). `src/page-context.js` puts it on the page, and `test/build/runtime/dev-palette.test.js` proves it. The core's own options: [desktop/dev-palette.md](../desktop/dev-palette.md#implementation-notes).
 
 ### Build system
 
@@ -124,7 +165,7 @@ Required setup: `brand.url` in config (background.js watches that host for the /
 - **Gulp** auto-loads tasks from `src/gulp/tasks/` via `src/gulp/main.js`. Tasks: `defaults`, `distribute`, `sass`, `bundle`, `html`, `icons`, `translate`, `package`, `serve`, `audit`.
 - **esbuild** — bundles each `src/assets/js/components/<name>/index.js` to `dist/assets/js/components/<name>.bundle.js`. The bundler is @omega.js/devkit's ONE `bundle()` wrapper since [#738](https://github.com/omegajs-dev/omega/issues/738) — webpack, babel-loader and `@babel/preset-env` are gone, and the task went with the name: `src/gulp/tasks/bundle.js`, gulp task `bundle`, log tag `[@omega.js/extension:bundle]`. ONE call covers every lane (`iife`, no code splitting anywhere, which is what MV3's CSP requires of a service worker and a content script alike), and esbuild's `target` IS the syntax floor, READ from the manifest (`minimum_chrome_version`, `browser_specific_settings.gecko.strict_min_version`) with the MV3 minimums — chrome88, firefox91 — as the fallback. Custom `__theme__` / `__main_assets__` / `__project_assets__` aliases resolve to the active theme and the vendored assets. A post-emit pass substitutes `%%% version %%%` / `%%% brand.name %%%` / etc.
 - **The build snapshot is ONE file.** `bundle.js` composes `OMEGA_BUILD_JSON` once per build and writes it to `dist/build.js` through `@omega.js/devkit/build-json` ([#743](https://github.com/omegajs-dev/omega/issues/743)); `package.js` copies it into every `packaged/<browser>/raw/` with the rest of `dist`. The page template loads it with `<script src="/build.js">` as its first script, and `background.js` with `importScripts('/build.js')` on its first line (the manifest declares a CLASSIC service worker, so importScripts is legal; an extension's own pages need no `web_accessible_resources` entry to fetch their own origin). No bundle carries a copy: the `define` + `banner` bake that put one config into 21 files is retired, and so is the `build.json` sidecar nothing read. The same file and the same load order web and @omega.js/desktop use.
-- **The wrapper and the subset are @omega.js/config's, not this framework's** ([#894](https://github.com/omegajs-dev/omega/issues/894)). The wrapper is the ONE shape every OMEGA browser surface bakes, `{ config, package, mode, license, builtAt }`, and `config` is `clientConfig(resolved)`: the sections the schema's `client` flag marks browser-visible plus this build's facts (`runtime`, `environment`, `version`, `buildTime`, `target`, `dev`). The legacy `omega` block is gone ([#896](https://github.com/omegajs-dev/omega/issues/896)): the service worker reads `config.environment`, `config.buildTime` (its cache breaker) and `config.dev.liveReloadPort`, the names every OMEGA surface spells. The hand-written allow list this task used to keep is gone, so a store artifact can no longer carry a brand's provisioning sections and a new public value is one schema row instead of three lists. The Measurement Protocol secret is the one `.env` value sanctioned into the artifact (`publicAtRest`) and is added AFTER that gate, which refuses secret-shaped keys outright. Every context hands the blob to `@omega.js/client` the same way: `const configuration = window.OMEGA_BUILD_JSON?.config;`.
+- **The wrapper and the subset are @omega.js/config's, not this framework's** ([#894](https://github.com/omegajs-dev/omega/issues/894)). The wrapper is the ONE shape every OMEGA browser surface bakes, `{ config, package, mode, license, builtAt }`, and `config` is `clientConfig(resolved)`: the sections the schema's `client` flag marks browser-visible plus [this build's facts](build-system.md#the-build-snapshot-omega_build_json-one-buildjs). The legacy `omega` block is gone ([#896](https://github.com/omegajs-dev/omega/issues/896)): the service worker reads `config.environment`, `config.buildTime` (its cache breaker) and `config.dev.liveReloadPort`, the names every OMEGA surface spells. The hand-written allow list this task used to keep is gone, so a store artifact can no longer carry a brand's provisioning sections and a new public value is one schema row instead of three lists. The Measurement Protocol secret is the one `.env` value sanctioned into the artifact (`publicAtRest`) and is added AFTER that gate, which refuses secret-shaped keys outright. Every context hands the blob to `@omega.js/client` the same way: `const configuration = window.OMEGA_BUILD_JSON?.config;`.
 - **Sass** — load-path resolution lets consumer SCSS `@use 'omega-extension'` / `@use 'theme'` / `@use 'components/popup'` without long relative paths. See [docs/extension/css.md](css.md).
 - **HTML templating** — two-pass `{{ }}` replacement: view first, then outer page-template. Vars: `brand.name`, `brand.url`, `page.title`, `theme.appearance`, `version`, `cacheBust`. See [docs/extension/templating.md](templating.md).
 - **Packaging** ([gulp/package.js](../../packages/extension/src/gulp/tasks/package.js)): per-browser manifest normalization (JSON5 → strict JSON), zip, optional auto-publish. The bundles arrive with the snapshot already baked in, so the package lane writes no config file of its own. The framework defaults merge under `src/manifest.json` by the one merge rule ([docs/shared/config.md](../shared/config.md#merge-rules), [#1405](https://github.com/omegajs-dev/omega/issues/1405)): a DECLARED consumer value beats the default, an array replaces it whole (an empty array ships nothing, how to drop a default like `externally_connectable`'s dev origin, [#260](https://github.com/omegajs-dev/omega/issues/260)), a key left out gets the default, and a `null` removes it, so `side_panel: null` ships no side panel. That default is now the BRAND's own origin (from `brand.url`), with the dev-website origin added in dev builds only: a packaged build shipped the localhost origin alone, so the live site could not message the published extension ([#583](https://github.com/omegajs-dev/omega/issues/583)); the scaffolded `test/boot/externally-connectable.test.js` asserts it against the real packaged manifest. `homepage_url` bakes from `brand.url` on every target: the store listing's developer-site link ([#576](https://github.com/omegajs-dev/omega/issues/576)). Every string in `src/manifest.json` renders the view `{{ }}` config tokens first, so `matches: ['{{ brand.url }}/*']` follows `brand.url`, and a token nothing resolves fails the build ([#958](https://github.com/omegajs-dev/omega/issues/958)). The firefox target translates the chrome-only panel keys (`side_panel` → `sidebar_action`), drops every Chrome-only permission (`sidePanel`, `offscreen`) Firefox rejects at install ([#957](https://github.com/omegajs-dev/omega/issues/957)), and writes `browser_specific_settings.gecko.id` from the ONE home of that id, `targets.<name>.listings.firefox.id` in config ([#893](https://github.com/omegajs-dev/omega/issues/893)): a manifest declaring a DIFFERENT id fails the package naming both, and a brand that declares neither still DERIVES one, `extension@<brand.url host>` falling back to `extension@<brand.id>.extension`, failing loudly only with no brand facts at all ([#264](https://github.com/omegajs-dev/omega/issues/264)). The derived id is not left implicit: the LOCAL scaffold pins it into `config/omega.json5` as `listings.firefox.id` the first time a verb runs in the target, before any push ([#893](https://github.com/omegajs-dev/omega/issues/893)), because it must stay stable across releases and `brand.url` can change ([#574](https://github.com/omegajs-dev/omega/issues/574)).
@@ -157,7 +198,9 @@ Two themes ship with @omega.js/extension: `bootstrap` (pure Bootstrap 5.3+) and 
 
 `src/defaults/` is the starter template — copied to consumer projects by every verb's `ensureTarget()`. File behavior (overwrite/skip/template/rename) is controlled by `FILE_MAP` in [gulp/tasks/defaults.js](../../packages/extension/src/gulp/tasks/defaults.js). Most consumer files default to `overwrite: false` so user code is never clobbered. Inside a brand monorepo the map also skips `.github/**`: GitHub runs workflows from the REPO ROOT only, so the scaffold composes the target's CI into the brand root as `.github/workflows/<target>-publish.yml` — target-scoped, per-target concurrency, regenerated (never duplicated) on every verb, and `omega deploy` dispatches that composed name ([#265](https://github.com/omegajs-dev/omega/issues/265)). See [docs/extension/defaults.md](defaults.md).
 
-The workflow's `env:` carries `GOOGLE_ANALYTICS_SECRET` beside the seven store credentials (the three listing IDS left that block with #893: a public id rides the config snapshot, never a repo secret): a dispatched run has no `.env`, so the Measurement Protocol secret the build bakes into `OMEGA_BUILD_JSON` only reaches it from the repo secrets, and without it every CI-published extension shipped an empty secret and sent no events. A build-mode build of a brand with `analytics.providers.google.id` set now FAILS when the secret is empty ([#582](https://github.com/omegajs-dev/omega/issues/582)).
+- The workflow's `env:` carries `GOOGLE_ANALYTICS_SECRET_EXTENSION` beside the seven store credentials. The three listing ids are not there: a public id rides the config snapshot, never a repo secret (#893).
+- A dispatched run has no `.env`, so the Measurement Protocol secret the build bakes into `OMEGA_BUILD_JSON` reaches it from the repo secrets alone. The secret has the name it has in the brand's `.env`, so no other target's secret replaces it, and the run shortens it to `GOOGLE_ANALYTICS_SECRET`, the name the build reads.
+- A build-mode build of a brand with `analytics.providers.google.id` set FAILS when the secret is empty ([#582](https://github.com/omegajs-dev/omega/issues/582)).
 
 ### Auto-translation
 
@@ -231,13 +274,13 @@ At a brand root, `npx omega <command> --target=<name>` (bins `omega`, `omg`, `mg
 
 | Command | Description |
 |---|---|
-| `clean` | remove `dist/`, `packaged/`, `.cache/`, `.temp/` |
+| `clean` | empty `dist/`, `packaged/` and `.temp/` |
 | `build` | clean + `gulp build`, with `OMEGA_BUILD_MODE=true` set in-process — the production build the consumer's `build` script is now a thin alias of, the same shape desktop's verb has ([#81](https://github.com/omegajs-dev/omega/issues/81)). Aliases `-b`, `--build` |
-| `deploy` | dispatch the CI publish workflow (the deliberate-deploy verb; see docs/shared/deploys.md in the Omega repo), or with `--direct` run the ONE command CI runs right here, `npm run build` with `OMEGA_IS_PUBLISH=true` ([#865](https://github.com/omegajs-dev/omega/issues/865)): the local build, the store publish the build series ends in, and the release upload to `<brand.id>-releases` ([#872](https://github.com/omegajs-dev/omega/issues/872), [#883](https://github.com/omegajs-dev/omega/issues/883)). A DISPATCH runs the NETWORK prechecks first: framework freshness, then the secrets push ([#680](https://github.com/omegajs-dev/omega/issues/680)), which is `fatal` ([#891](https://github.com/omegajs-dev/omega/issues/891)): the store credentials and GA secret the schema delivers to extension, published as repo Actions secrets through the shared devkit publisher; `--no-secrets` skips them (the same opt-out name on every target) and `--direct` never reaches them (a local deploy publishes no store credentials to the repo, #872). `--dry-run` RUNS the prechecks too and sends nothing: the plan names the secret keys it would publish and the omega version it would install |
+| `deploy` | dispatch the CI publish workflow (the deliberate-deploy verb; see docs/shared/deploys.md in the Omega repo), or with `--direct` run the ONE command CI runs right here, `npm run build` with `OMEGA_IS_PUBLISH=true` ([#865](https://github.com/omegajs-dev/omega/issues/865)): the local build, the store publish the build series ends in, and the release upload to `<brand.id>-releases` ([#872](https://github.com/omegajs-dev/omega/issues/872), [#883](https://github.com/omegajs-dev/omega/issues/883)). A DISPATCH runs the NETWORK prechecks first: a line that names a newer omega (it installs none), then the secrets push ([#680](https://github.com/omegajs-dev/omega/issues/680)), which is `fatal` ([#891](https://github.com/omegajs-dev/omega/issues/891)): the store credentials and GA secret the schema delivers to extension, published as repo Actions secrets through the shared devkit publisher; `--no-secrets` skips them (the same opt-out name on every target) and `--direct` never reaches them (a local deploy publishes no store credentials to the repo, #872). `--dry-run` RUNS the prechecks too and sends nothing: the plan names the secret keys it would publish |
 | `version` | print versions |
 | `help` | command listing (router built-in; also `-h`/`--help`) |
 | `test` | run the target's own test suites (`--scope=framework` or `--scope=all` reaches the framework's) |
-| `update` | dependency freshness report (installed/wanted/latest + patch/minor/major, a release your own npm would refuse as too new QUARANTINED); a bare run installs the safe set via npu, `--dry-run` only reports, `--major` explicit. Aliases: `-u`, `--update`. See docs/shared/updates.md in the Omega repo |
+| `update` | dependency freshness report (installed/wanted/latest + patch/minor/major, a release your own npm would refuse as too new QUARANTINED); a bare run installs the safe set, `--dry-run` installs nothing and names what a real run would, `--major` explicit. Aliases: `-u`, `--update`. See docs/shared/updates.md in the Omega repo |
 
 See [docs/extension/cli.md](cli.md).
 
@@ -258,7 +301,10 @@ See [docs/extension/cli.md](cli.md).
 
 ## Supply-Chain Security
 
-All `npm install` calls in CLI commands (the peer-dependency step of every verb's `ensureTarget()`) route through the `safeInstall()` helper (`src/lib/safe-install.js`). It prefixes `sfw` (Socket Firewall) when installed, blocking confirmed malware at the network level before packages reach disk. Falls back to plain npm if sfw isn't available. CI workflows get the firewall from Socket's own GitHub Action (`SocketDev/action`, firewall mode, pinned; it downloads the binary with the job's token and caches it, so a hosted runner's shared anonymous API quota never fails the step, [#871](https://github.com/omegajs-dev/omega/issues/871)) and run `sfw npm ci`, the one install step every lane shares ([#938](https://github.com/omegajs-dev/omega/issues/938)). The template carries only the `{{ installFirewall }}` token; the composer renders the step, once, from devkit's one pinned constant ([#872](https://github.com/omegajs-dev/omega/issues/872)). Installs will **fail if sfw detects confirmed malware** in any package in the dependency tree; non-critical CVEs and quality warnings pass through.
+- **On a computer** every install a CLI command starts (`omega update`, the peer-dependency step of every verb's `ensureTarget()`) goes the one way of devkit's `safe-install.js`: npu where npu is found, else Socket Firewall (`sfw`), which blocks a package known to be harmful, else plain npm with one warning.
+- **In CI** the workflows get the firewall from Socket's own GitHub Action (`SocketDev/action`, firewall mode, pinned) and run `sfw npm ci`, the one install step every lane shares ([#938](https://github.com/omegajs-dev/omega/issues/938)). It downloads the binary with the job's token and caches it, so a hosted runner's shared anonymous API quota never fails the step ([#871](https://github.com/omegajs-dev/omega/issues/871)).
+  - The template carries only the `{{ installFirewall }}` token; the composer renders the step, once, from devkit's one pinned constant ([#872](https://github.com/omegajs-dev/omega/issues/872)).
+- An install **fails when `sfw` detects confirmed malware** in any package in the dependency tree; non-critical CVEs and quality warnings pass through.
 
 ## File Conventions
 
@@ -297,7 +343,7 @@ API references for each subsystem live in `docs/extension/`, beside this guide:
 
 ### Runtime
 - [docs/extension/extension.md](extension.md) — cross-browser `chrome.*` / `browser.*` API wrapper
-- [docs/extension/auth.md](auth.md) — cross-context auth sync, sign-in / load / sign-out flows, button CSS classes
+- [docs/extension/auth.md](auth.md): cross-context auth sync, sign-in / load / sign-out flows, links into the extension, button CSS classes
 - [docs/extension/verts.md](verts.md) — `[data-omega-vert]` auto-bind to @omega.js/client's verts module on page surfaces (live via MutationObserver): house/company lane ONLY (type pinned 'house' — no AdSense; content scripts never bind)
 - [docs/extension/affiliatizer.md](affiliatizer.md) — the content script's affiliate-link redirect on matched partner hostnames (a fixed framework-level map, not brand config): default-on, once per partner per 24h, `?affiliatizerStatus=block|allow|reset` control, store-listing disclosure
 - [docs/extension/offscreen.md](offscreen.md) — offscreen document lifecycle, creation from background, messaging

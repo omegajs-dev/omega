@@ -48,4 +48,31 @@ describe('target checks: loadFiles() reads the target-root remoteconfig template
       jetpack.remove(targetPath);
     }
   });
+
+  test('a file with a typo stops the read naming the file and the reason', () => {
+    const targetPath = seedTarget();
+    const broken = path.join(targetPath, 'firebase.json');
+
+    try {
+      jetpack.write(broken, '{ "functions": { "source": "dist" }');
+
+      assert.throws(() => loadFiles(targetPath), { message: `Failed to parse ${broken}: JSON5: invalid end of input at 1:36` });
+    } finally {
+      jetpack.remove(targetPath);
+    }
+  });
+
+  test('an empty file reads as an empty object, like a missing one', () => {
+    const targetPath = seedTarget();
+
+    try {
+      jetpack.write(path.join(targetPath, 'firebase.json'), '');
+
+      const main = loadFiles(targetPath);
+
+      assert.deepStrictEqual([main.firebaseJSON, main.firebaseRC], [{}, {}]);
+    } finally {
+      jetpack.remove(targetPath);
+    }
+  });
 });

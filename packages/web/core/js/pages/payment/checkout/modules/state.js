@@ -276,11 +276,6 @@ export function buildBindingsState() {
         discountAmount: prices.trialDiscountAmount.toFixed(2),
       },
     },
-    // The live User, never a copy: `auth` is one bindings key, so a plain
-    // object here would replace the User every other `auth.user.*` binding reads
-    auth: {
-      user: omega.auth.user,
-    },
   };
 }
 

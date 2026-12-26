@@ -25,10 +25,9 @@ const LOG_CALL = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*\.)*)(log|info|warn|error|deb
 // The same tag ahead of the arguments it is spread with, `['[Tag]', ...args]`, which a call through `apply` takes.
 const TAGGED_ARGUMENTS = /\[\s*(['"`])(?:%c)?\[([^\]\n]*)\]\1\s*,\s*\.\.\./g;
 
-// The tag that IS allowed, `@omega.js/<package>:<module>` with any `:<sub>`
-// after it, plus the one surviving mode marker.
+// The one tag that IS allowed, `@omega.js/<package>:<module>` with any `:<sub>`
+// after it.
 const IDENTITY_TAG = /^@omega\.js\/[a-z0-9-]+(?::[a-z0-9-]+)+$/;
-const DRY_RUN_MARKER = 'DRY RUN';
 
 // An interpolation inside a tag stands for one segment, so `[@omega.js/mcp-router:${name}]` is the identity tag.
 const isIdentityTag = (tag) => IDENTITY_TAG.test(tag.replace(/\$\{[^}]*\}/g, 'x'));
@@ -49,7 +48,7 @@ const SHIPPED_TREES = ['src', 'servers'];
 function findHandWrittenTags(source) {
   const calls = [...source.matchAll(LOG_CALL)].map(([, receiver, method, , tag]) => ({ receiver, method, tag }));
   const applied = [...source.matchAll(TAGGED_ARGUMENTS)].map(([, , tag]) => ({ receiver: 'console', method: 'apply', tag }));
-  return [...calls, ...applied].filter(({ tag }) => !tag.includes('${') && STATIC_TAG.test(tag) && !isIdentityTag(tag) && tag !== DRY_RUN_MARKER);
+  return [...calls, ...applied].filter(({ tag }) => !tag.includes('${') && STATIC_TAG.test(tag) && !isIdentityTag(tag));
 }
 
 // A raw stream write whose literal opens with a bracket: a sink that bypasses
@@ -63,7 +62,7 @@ function findHandWrittenWriteTags(source) {
   for (const match of source.matchAll(STREAM_WRITE)) {
     const prefix = match[2].split('${')[0].trim();
     if (!prefix || !STATIC_TAG.test(prefix)) { continue; }
-    if (isIdentityTag(match[2]) || prefix === DRY_RUN_MARKER) { continue; }
+    if (isIdentityTag(match[2])) { continue; }
     found.push({ receiver: 'stream', method: 'write', tag: match[2] });
   }
   return found;
@@ -108,12 +107,12 @@ describe('log-tags', () => {
       "console.warn('[Sentry] Caught error:', error);",
       'logger.log(`[watcher] Watching for changes...`);',
       "this.logger.log('[AUTH] syncAuth: Already in sync');",
-      "console.log('[DRY-RUN] would write');",
+      "console.log('[DRY RUN] would write');",
       "console.log('%c[Checkout Dev] window._checkout available', 'color: #2563EB');",
     ].join('\n');
 
     const found = findHandWrittenTags(source);
-    assert.deepStrictEqual(found.map((f) => f.tag), ['Sentry', 'watcher', 'AUTH', 'DRY-RUN', 'Checkout Dev']);
+    assert.deepStrictEqual(found.map((f) => f.tag), ['Sentry', 'watcher', 'AUTH', 'DRY RUN', 'Checkout Dev']);
   });
 
   test('fixture: a chalk-wrapped tag is caught (the manager house style)', () => {
@@ -151,22 +150,16 @@ describe('log-tags', () => {
     assert.deepStrictEqual(findHandWrittenTags(source).map((f) => f.tag), ['omega']);
   });
 
-  test('fixture: the identity tag, the DRY RUN marker, and interpolated brackets pass', () => {
+  test('fixture: the identity tag and interpolated brackets pass', () => {
     const source = [
       // The runtime tag, hand-written or from a logger — either way it IS the tag.
       "console.log('[@omega.js/client:push] Subscribed');",
       "console.log('[@omega.js/client:push:sync] Synced');",
-      // The one surviving mode marker.
-      "console.log('[DRY RUN] would write');",
       // Data in the message, not an identity tag.
       'logger.log(`[${lang}] Messages translation saved`);',
       'logger.log(`[Memory ${label}] RSS: ${mem.rss}MB`);',
       // A logger that names itself carries no bracket in the message at all.
       "logger.log('Watching for changes...');",
-      // The marker survives its chalk coat too — this is the manager's live shape
-      // (src/lib/product-create.js), a report row through an injected line
-      // printer, not a module tag.
-      "log(`${chalk.yellow('[DRY RUN]')} Would create ${chalk.cyan(collection)} doc`);",
     ].join('\n');
 
     assert.deepStrictEqual(findHandWrittenTags(source), []);

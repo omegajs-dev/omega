@@ -1,6 +1,6 @@
 /**
- * clean-dirs tests — dirs with content are emptied and recreated, missing
- * dirs are created, and paths with spaces survive the shell round-trip.
+ * clean-dirs tests: dirs with content are emptied and recreated, missing
+ * dirs are created, and a space or an apostrophe in a path is part of its name.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -13,23 +13,26 @@ const { cleanDirs } = require('../../src/clean-dirs.js');
 const TEMP_ROOT = path.join(__dirname, '..', '..', '.temp');
 
 describe('clean-dirs', () => {
-  test('clean-dirs: empties existing dirs, creates missing ones, handles spaces', (t) => {
+  test('clean-dirs: empties existing dirs, creates missing ones, handles spaces and an apostrophe', (t) => {
     const root = path.join(TEMP_ROOT, `clean-dirs-${process.pid}`);
     fs.rmSync(root, { recursive: true, force: true });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
     const full = path.join(root, 'dist');
     const spaced = path.join(root, 'with space');
+    const possessive = path.join(root, "Acme's site", 'dist');
     const missing = path.join(root, 'never-existed');
 
     fs.mkdirSync(path.join(full, 'nested'), { recursive: true });
     fs.writeFileSync(path.join(full, 'nested', 'artifact.js'), 'x');
-    fs.mkdirSync(spaced, { recursive: true });
-    fs.writeFileSync(path.join(spaced, 'artifact.css'), 'y');
+    for (const dir of [spaced, possessive]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'artifact.css'), 'y');
+    }
 
-    cleanDirs([full, spaced, missing]);
+    cleanDirs([full, spaced, possessive, missing]);
 
-    for (const dir of [full, spaced, missing]) {
+    for (const dir of [full, spaced, possessive, missing]) {
       assert.strictEqual(fs.existsSync(dir), true, `${dir} should exist`);
       assert.deepStrictEqual(fs.readdirSync(dir), [], `${dir} should be empty`);
     }

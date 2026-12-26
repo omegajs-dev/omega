@@ -3,70 +3,13 @@
  */
 
 // Libraries
-import { FormManager } from '@omega.js/client/modules/form-manager.js';
-import omega from '@omega.js/web/runtime';
-
-let formManager = null;
+import { setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
 
 // Initialize delete section
 export async function init() {
-  setupDeleteAccountForm();
-}
-
-// Setup delete account form
-function setupDeleteAccountForm() {
-  const $form = document.getElementById('delete-account-form');
-  if (!$form) {
-    return;
+  if (document.getElementById('delete-account-form')) {
+    setupDeleteForm('#delete-account-form');
   }
-
-  formManager = new FormManager(omega, '#delete-account-form', {
-    allowResubmit: false,
-    warnOnUnsavedChanges: false,
-    submittingText: 'Deleting account...',
-    submittedText: 'Account Deleted!',
-  });
-
-  formManager.on('submit', async ({ data }) => {
-    // 1ms wait for dialog to appear properly
-    await new Promise(resolve => setTimeout(resolve, 1));
-
-    // Show confirmation dialog
-    const confirmMessage = `Are you absolutely sure you want to delete your account?\n\nThis action CANNOT be undone.\n\nType "DELETE" to confirm:`;
-    const userInput = prompt(confirmMessage);
-
-    if (userInput !== 'DELETE') {
-      throw new Error('Account deletion cancelled. You must type "DELETE" exactly to confirm.');
-    }
-
-    // Send delete request to server
-    const response = await omega.request(`/omega/user`, {
-      method: 'DELETE',
-      timeout: 30000,
-      tries: 2,
-      body: {
-        reason: data.reason || '',
-        confirmed: true,
-      },
-    });
-
-    console.log('Delete account response:', response);
-
-    if (!response.success) {
-      throw new Error(response.message || 'Failed to delete account');
-    }
-
-    // Show success message
-    formManager.showSuccess('Your account has been successfully deleted. You will now be signed out.');
-
-    // Sign out the user
-    await omega.auth.signOut();
-
-    // Redirect to home page
-    setTimeout(() => {
-      window.location.href = '/';
-    }, 1500);
-  });
 }
 
 // Load delete section data (if needed)

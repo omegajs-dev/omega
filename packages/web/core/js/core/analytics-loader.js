@@ -10,6 +10,7 @@
  */
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { event, getAnalyticsCapabilities } from '__main_assets__/js/libs/analytics.js';
+import { pageOf } from '__main_assets__/js/libs/auth/routes.js';
 import { getTrackingConsent, onTrackingConsentChange } from '__main_assets__/js/libs/tracking-consent.js';
 
 const logger = createLogger('analytics-loader');
@@ -35,6 +36,13 @@ export default function ({ omega }) {
   // Nothing configured: no queues, no flags, no listener.
   if (!ids.google && !ids.meta && !ids.tiktok) {
     logger.log('No analytics provider is configured — nothing to gate');
+    return;
+  }
+
+  // `/token` puts the extension's sign-in token in its own address, and a provider counts
+  // the address again at each change of it, so none runs there
+  if (pageOf(document.documentElement.dataset.pagePath || '') === '/token') {
+    logger.log('No analytics provider runs on the page that hands out a sign-in token');
     return;
   }
 

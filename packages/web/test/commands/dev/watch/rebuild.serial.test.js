@@ -22,7 +22,7 @@ const { refreshLiveManifest } = require('../../../../dist/live-manifest.js');
 
 const { caseTimeoutMs, watchEleventy } = require('../../../lib/timeouts.js');
 
-// Ten watches one after the other, whose waits a busy machine stretches up to sixfold
+// Eleven watches one after the other, whose waits a busy machine stretches up to sixfold
 suiteTimeout(1_800_000);
 
 const ACTIVE_THEME = 'toy-theme';
@@ -203,6 +203,22 @@ describe('dev-watch', () => {
     };
     await watch.edit({ ...nav, message: 'site.data._includes is recomposed on the rebuild' });
     await watch.edit({ ...nav, message: 'every later edit lands too' });
+  });
+
+  test('a save that breaks an _includes json leaves the last page standing, and the save that mends it is served', { timeout: caseTimeoutMs() }, async (t) => {
+    const fixture = app();
+    const watch = await startWatch(t, fixture);
+
+    await watch.edit({
+      save: () => [fixture.write('_includes/nav.json', '{ label: "BROKEN" oops }')],
+      shows: () => /data-nav="BEFORE"/,
+      message: 'a build that cannot read its data writes no page without it',
+    });
+    await watch.edit({
+      save: (mark) => [fixture.write('_includes/nav.json', `{ label: "${mark}" }`)],
+      shows: (mark) => new RegExp(`data-nav="${mark}"`),
+      message: 'the watch went on, and serves the mended file',
+    });
   });
 
   test('a watched theme-layer _layouts edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {

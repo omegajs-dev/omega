@@ -281,6 +281,22 @@ describe('sections', () => {
     assert.ok(chained.find((entry) => entry.id === 'x/y').js.includes('chain-bottom'), 'chain continued past the js-less layer');
   });
 
+  test('a section.json5 with a typo names its file and the reason: to the asset build, and to the page that renders the section', async () => {
+    const base = mkTmp('omega-section-typo-');
+    const dir = path.join(base, '_sections', 'toy');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'section.html'), '<h2>{{ args.headline }}</h2>');
+    fs.writeFileSync(path.join(dir, 'section.json5'), '{\n  defaults: { headline: "Hello" \n');
+    const named = ({ message }) => {
+      assert.ok(message.includes(path.join(dir, 'section.json5')), message);
+      assert.match(message, /invalid end of input at 3:1/);
+      return true;
+    };
+
+    assert.throws(() => collectSectionAssets([base]), named);
+    await assert.rejects(makeEngine([base]).engine.parseAndRender('{% section "toy" %}', SITE), named);
+  });
+
   // ─── build-level pins (the real classy hero through the real engine) ─────────
   test('data bridge: a showcase frame keeps the variant\'s own keys AND the section defaults (deep merge end-to-end)', async () => {
     const pages = await buildWith(miniData);

@@ -51,9 +51,37 @@ class Firestore {
 
       return this._db;
     } catch (error) {
+      // Not kept: the next caller loads it again
+      this._initPromise = null;
+
       console.error('Failed to initialize Firestore:', error);
       throw error;
     }
+  }
+
+  // Attach a listener once Firestore has loaded, and answer what stops it. A stop before
+  // that keeps it from ever attaching; a load that fails reaches the caller's error callback.
+  _listenOnceLoaded(attach, errorCallback) {
+    let cancelled = false;
+    let unsubscribe = null;
+
+    this._ensureInitialized().then(() => {
+      if (!cancelled) {
+        unsubscribe = attach();
+      }
+    }, (error) => {
+      if (!cancelled && errorCallback) {
+        errorCallback(error);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+
+      if (unsubscribe) {
+        unsubscribe();
+      }
+    };
   }
 
   // Main doc() method - supports both 'path/to/doc' and ('collection', 'docId')
@@ -104,31 +132,22 @@ class Firestore {
         return await self._firestoreMethods.deleteDoc(docRef);
       },
 
-      onSnapshot(callback, errorCallback) {
-        // Cancellation-safe lazy subscribe: unsubscribing before init
-        // resolves must stop the listener from ever attaching — a
-        // placeholder noop would let it attach undetachably.
-        let cancelled = false;
-        let unsubscribe = null;
-
-        self._ensureInitialized().then(function () {
-          if (cancelled) return;
+      // `options` is Firestore's own: `includeMetadataChanges` tells when the connection
+      // goes and comes back, too
+      onSnapshot(callback, errorCallback, options = {}) {
+        return self._listenOnceLoaded(() => {
           const docRef = self._firestoreMethods.doc(self._db, docPath);
 
-          unsubscribe = self._firestoreMethods.onSnapshot(docRef, function (docSnap) {
+          return self._firestoreMethods.onSnapshot(docRef, options, function (docSnap) {
             callback({
               exists: () => docSnap.exists(),
               data: () => docSnap.data(),
               id: docSnap.id,
               ref: docRef,
+              metadata: docSnap.metadata,
             });
           }, errorCallback);
-        });
-
-        return function () {
-          cancelled = true;
-          if (unsubscribe) unsubscribe();
-        };
+        }, errorCallback);
       }
     };
   }
@@ -212,18 +231,13 @@ class Firestore {
         return self._executeQuery(collectionPath, constraints);
       },
 
-      onSnapshot(callback, errorCallback) {
-        // Same cancellation-safe pattern as the doc onSnapshot above
-        let cancelled = false;
-        let unsubscribe = null;
-
-        self._ensureInitialized().then(function () {
-          if (cancelled) return;
+      onSnapshot(callback, errorCallback, options = {}) {
+        return self._listenOnceLoaded(() => {
           const collRef = self._firestoreMethods.collection(self._db, collectionPath);
           const queryConstraints = self._buildConstraints(constraints);
           const q = self._firestoreMethods.query(collRef, ...queryConstraints);
 
-          unsubscribe = self._firestoreMethods.onSnapshot(q, function (querySnapshot) {
+          return self._firestoreMethods.onSnapshot(q, options, function (querySnapshot) {
             callback({
               docs: querySnapshot.docs.map(doc => ({
                 id: doc.id,
@@ -234,14 +248,10 @@ class Firestore {
               size: querySnapshot.size,
               empty: querySnapshot.empty,
               forEach: (cb) => querySnapshot.forEach(cb),
+              metadata: querySnapshot.metadata,
             });
           }, errorCallback);
-        });
-
-        return function () {
-          cancelled = true;
-          if (unsubscribe) unsubscribe();
-        };
+        }, errorCallback);
       }
     };
 

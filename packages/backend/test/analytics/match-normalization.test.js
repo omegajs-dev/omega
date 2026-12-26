@@ -158,7 +158,7 @@ describe('Match parameters: one normalization table per provider', () => {
     const identity = matchData.buildIdentity({ uid: '_test-match-uid', user: fullUserDoc() });
     const results = conversions.deliverConversion({
       event: 'sign_up',
-      params: { method: 'email', user_id: '_test-match-uid' },
+      params: { method: 'email' },
       identity: identity,
       providers: ['tiktok'],
       eventId: 'sign_up._test-match',

@@ -331,8 +331,8 @@ function trialCandidate(provider, resourceId, expiredUNIX) {
 
 /**
  * Run the real trigger over a pending webhook doc, and read back every document it left
- * @param {object} options - The event's `uid`, `orderId`, `resourceId`, `eventId`, `eventType`, `resourceType`, `category`,
- *   `refundId` and `chargeId`, its `provider` (default: the test one), the `seed` documents by path, `authUids` (default: the subscriber)
+ * @param {object} options - The event's `uid`, `orderId`, `resourceId`, `eventId`, `eventType`, `resourceType`, `category`, `refundId` and
+ *   `chargeId`, its `provider` (default: the test one), the `seed` documents by path, `authUids` (default: the subscriber), the instance's `env`
  * @param {string|function|null} [options.failPath] - The path whose write fails, or a `(path, data) => boolean`
  * @param {object|null} [options.payload] - The resource the envelope carries (default: an active subscription)
  * @param {object|null} [options.raw] - The whole envelope, for a provider that nests its resource outside `data.object`
@@ -341,7 +341,7 @@ function trialCandidate(provider, resourceId, expiredUNIX) {
  * @param {boolean} [options.previouslyCompleted] - Whether this doc already completed once (a redelivery, or the retry sweep)
  * @returns {Promise<{ store: Map, logs: string[], calls: object[], captures: object[] }>} `calls` is every line with its level
  */
-async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'customer.subscription.updated', resourceType = 'subscription', category = 'subscription', payload = null, raw = null, refundId = null, chargeId = null, seed = {}, failPath = null, authUids = null, reporting = true, provider = 'test', receivedUNIX = null, previouslyCompleted = false } = {}) {
+async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'customer.subscription.updated', resourceType = 'subscription', category = 'subscription', payload = null, raw = null, refundId = null, chargeId = null, seed = {}, failPath = null, authUids = null, reporting = true, provider = 'test', receivedUNIX = null, previouslyCompleted = false, env } = {}) {
   const resource = payload || subscriptionPayload({ uid, orderId, resourceId });
   const envelope = raw || { id: eventId, type: eventType, data: { object: resource } };
   const webhookDoc = {
@@ -363,7 +363,7 @@ async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'cust
     failWrites(own.admin, typeof failPath === 'function' ? failPath : (path) => path === failPath);
   }
 
-  const omega = ownOmega({ config: CONFIG, admin: own.admin });
+  const omega = ownOmega({ config: CONFIG, admin: own.admin, env });
   const { ctx, calls, logs } = ownContext(omega);
 
   // Sentry is a cloud, so its one handle on the instance is recorded rather than

@@ -987,6 +987,14 @@ describe('validate', () => {
     assert.ok(wrong.some((e) => e.includes('config.fileAssociations has wrong type')), wrong.join(' | '));
   });
 
+  // The desktop app reads the link types of every entry as it starts.
+  test('a `protocols` entry with no `schemes` is refused, naming both keys', () => {
+    const { errors } = validateConfig({ ...VALID, protocols: [{ name: 'Acme', schemes: ['acme'] }, { name: 'Acme Files' }] }, { target: 'desktop' });
+
+    assert.strictEqual(errors.length, 1, errors.join(' | '));
+    assert.match(errors[0], /^config\.protocols\b.*\bschemes\b/);
+  });
+
   // The manager's own switches and engine data: documented, brand-overridable,
   // and written back by its services, so each one owes a rule.
   test('the manager-read keys pass: the brand switch, the service switches, stripe and GA4 engine data', () => {

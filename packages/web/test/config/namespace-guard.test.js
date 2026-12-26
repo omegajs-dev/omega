@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
 
 const {
-  CONFIG_SECTIONS, PAGE_OVERRIDE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
+  PAGE_CONFIG_SECTIONS, PAGE_OVERRIDE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
   templateReads, randomIdReads, assignsRandomId,
 } = require('../../dist/config-sections.js');
 const { buildSite, BARE } = require('../lib/build.js');
@@ -80,7 +80,7 @@ describe('config-namespace-guard', () => {
   // config one, which stays at `resolved.config.<key>`.
   test('no template reads a config section straight off `resolved`', () => {
     const offenders = reads('resolved')
-      .filter((entry) => CONFIG_SECTIONS.has(entry.key) && !PAGE_OVERRIDE_SECTIONS.includes(entry.key));
+      .filter((entry) => PAGE_CONFIG_SECTIONS.has(entry.key) && !PAGE_OVERRIDE_SECTIONS.includes(entry.key));
 
     assert.deepStrictEqual(offenders, [], offenders.map((entry) => (
       `${entry.file}:${entry.line} reads resolved.${entry.key}, which holds no config section; `
@@ -270,7 +270,7 @@ describe('config-namespace-guard', () => {
   });
 
   test('`meta` keeps its flat spelling: it is PAGE machinery, never a config section', () => {
-    assert.ok(!CONFIG_SECTIONS.has('meta'), 'omega.json5 declares no meta section');
+    assert.ok(!PAGE_CONFIG_SECTIONS.has('meta'), 'omega.json5 declares no meta section');
     assert.ok(reads('resolved').some((entry) => entry.key === 'meta'), 'the head include still reads resolved.meta: the merged page → layout walk');
   });
 });

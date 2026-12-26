@@ -1,13 +1,14 @@
-// Backend URL helpers: plain functions the context `Omega` base class
-// (src/omega.js) and the background worker call, resolving LOCAL urls in
-// development AND testing through the context's getEnvironment()
+// Backend and website URL helpers: plain functions the context `Omega` classes
+// (src/omega.js, src/page-context.js) and the background worker call, resolving
+// LOCAL urls in development AND testing through the context's getEnvironment()
 // (src/utils/mode-helpers.js). A browser context has no `process`, so it reads
-// only the `dev.ports` map the build baked into OMEGA_BUILD_JSON; build-time
-// Node and the test harness also carry the env channel.
+// only the `dev` map the build baked into OMEGA_BUILD_JSON; build-time Node and
+// the test harness also carry the env channel.
 
 // The local port chain and the local URLs on it (env, then the baked
 // `dev.ports`, then a loud miss) are @omega.js/client's, the one home.
 const chain = require('@omega.js/client/modules/dev-ports.js');
+const { websiteUrl } = require('@omega.js/client/modules/site-page.js');
 // The API address (api.<brand host>, or the functions address on a default
 // Pages host) is @omega.js/config's, the one home.
 const { apiAddress } = require('@omega.js/config/api-address');
@@ -67,7 +68,7 @@ function getApiUrl(context, environment, options) {
 }
 
 /**
- * The auth emulator's origin, for a testing run's `connectAuthEmulator`.
+ * The auth emulator's origin, for a development or a testing run's `connectAuthEmulator`.
  * @param {object} context - the instance asking (its baked `config`).
  * @param {object} [options] - See getApiUrl.
  * @returns {string} the auth emulator URL.
@@ -76,9 +77,22 @@ function getAuthEmulatorUrl(context, options) {
   return chain.localAuthEmulatorUrl(bakedPorts(context), DEV_FACT_WRITER, options);
 }
 
+/**
+ * The website's address, for every link out to it: the local site in development and
+ * testing, `brand.url` in production. The rule is @omega.js/client's `websiteUrl()`.
+ * @param {object} context - the `Omega` instance (its `config` and `getEnvironment()`).
+ * @param {string} [environment] - an override of the running environment.
+ * @param {object} [options] - See getApiUrl.
+ * @returns {string} the website's address.
+ */
+function getWebsiteUrl(context, environment, options) {
+  return websiteUrl(context, DEV_FACT_WRITER, environment, options);
+}
+
 module.exports = {
   localPort,
   requiredPort,
   getApiUrl,
   getAuthEmulatorUrl,
+  getWebsiteUrl,
 };

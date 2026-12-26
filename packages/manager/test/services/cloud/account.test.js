@@ -23,7 +23,7 @@ const { writeEnvValue } = require('../../../src/lib/env-secret.js');
 const service = require('../../../src/services/account/index.js');
 const { ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { startProjects, DENIED, UNAVAILABLE } = require('../../lib/emulator-projects.js');
-const { liveSite } = require('../../lib/live-site.js');
+const { liveSite, HANG_UP } = require('../../lib/live-site.js');
 
 const SEED = 'fixture-seed';
 const DOMAIN = 'fixture-brand.test';
@@ -35,10 +35,16 @@ const UID = 'uid-support';
 const USER_PATH = `users/${UID}`;
 const ADMIN_DOC = { roles: { admin: true }, subscription: { product: { id: 'pro', name: 'Pro' } } };
 
-const SIGNUP = `https://api.${DOMAIN}/omega/user/signup`;
+const CREATE = `https://api.${DOMAIN}/omega/admin/users`;
 const CONTACT = `https://api.${DOMAIN}/omega/marketing/contact`;
 
-// What the user document of a new account holds, on a brand whose highest plan is Pro
+// The one key the brand's backend takes for an admin's call
+const ADMIN_KEY = 'fixture-admin-key';
+
+// What the backend writes for an account made for someone, who has still to agree to the terms
+const PERSON = { api: { privateKey: 'made-by-the-backend' }, consent: { legal: { status: 'revoked' } }, flags: { signupProcessed: false } };
+
+// What the service adds to it, on a brand whose highest plan is Pro
 const NEW_ADMIN = { roles: { admin: true }, subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active' } };
 
 // Google's answer to an account whose password its project's policy does not take
@@ -101,10 +107,20 @@ function runService(config, { root = stageBrand(), project, options = {}, seed =
     brandRoot: root,
     brandConfig: config,
     operations: OPERATIONS.account,
-    options: { env: ownEnv({ ACCOUNT_PASSWORD_SEED: seed ?? undefined, ...vars }), ...options },
+    options: { env: ownEnv({ ACCOUNT_PASSWORD_SEED: seed ?? undefined, OMEGA_ADMIN_KEY: ADMIN_KEY, ...vars }), ...options },
     serviceData: {},
   });
 }
+
+/** The backend's POST /admin/users: it makes the account and a person's record in `project`, and answers its uid. */
+const makesAccounts = (project) => async ({ body }) => {
+  const { email, password } = JSON.parse(body);
+  const uid = `made-${email.split('@')[0]}`;
+  await project.addUser({ uid, email, password });
+  await project.seed(`users/${uid}`, { auth: { uid, email }, ...PERSON });
+
+  return { status: 200, body: { uid } };
+};
 
 /** Who the brand's backend was called as: the uid of the ID token, then the one in the body. */
 function calledAs({ headers, body }) {
@@ -256,17 +272,27 @@ describe('account', () => {
     /**
      * The case's project and the brand's backend. The project holds the one admin, converged but
      * for the `password` and `doc` given (a null `password`: no account, a null `doc`: no document),
-     * and the backend answers its signup call `signup` and its marketing call `contact`.
+     * and the backend answers the call that makes an account `create`, which makes it unless the
+     * case says otherwise, and its marketing call `contact`.
      */
-    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, signup = 200, contact = 200 } = {}) {
+    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, create, contact = 200 } = {}) {
       const project = google.project();
       if (password) await project.addUser({ uid: UID, email: EMAIL, password, google: true });
       if (doc) await project.seed(USER_PATH, doc);
 
-      const backend = await liveSite(t, { [SIGNUP]: signup, [CONTACT]: contact });
+      const backend = await liveSite(t, { [CREATE]: create ?? makesAccounts(project), [CONTACT]: contact });
       google.site = backend;
       t.after(() => { google.site = null; });
       return { project, backend };
+    }
+
+    /** That this address has its account, whole, with the role and the plan on it. */
+    async function assertAdmin(project, email, password) {
+      const uid = await project.signIn(email, password);
+      assert.ok(uid, `${email} signs in with its derived password`);
+      assert.deepStrictEqual(await project.read(`users/${uid}`), { auth: { uid, email }, ...PERSON, ...NEW_ADMIN });
+
+      return uid;
     }
 
     // ─── Owner password channels (env → hook → seed) ─────────────────────────────
@@ -405,50 +431,49 @@ describe('account', () => {
       assert.strictEqual(await project.signIn(EMAIL, DRIFTED), null, 'and the old one is refused');
     });
 
-    test('account: a missing account is created, gets admin + plan, and completes signup', async (t) => {
+    test('account: a missing account is made by the brand\'s backend, in one call with the admin key, and gets its role and its plan', async (t) => {
       const { project, backend } = await stage(t, { password: null, doc: null });
 
       const result = await runService(brandConfig(), { project });
 
       assert.strictEqual(result.status, 'success');
-      const uid = await project.signIn(EMAIL, PASSWORD);
-      assert.ok(uid, 'the new account has the derived password');
-      assert.deepStrictEqual(await project.read(`users/${uid}`), NEW_ADMIN);
-      // Fresh creates rely on signup for marketing inference: no direct sync
-      assert.deepStrictEqual(backend.calls, [SIGNUP]);
-      assert.strictEqual(backend.requests[0].method, 'POST');
-      assert.deepStrictEqual(calledAs(backend.requests[0]), [uid, uid]);
+      assert.deepStrictEqual(backend.calls, [CREATE]);
+      const [{ method, headers, body }] = backend.requests;
+      assert.deepStrictEqual([method, headers['omega-admin-key']], ['POST', ADMIN_KEY]);
+      assert.deepStrictEqual(JSON.parse(body), { kind: 'person', email: EMAIL, password: PASSWORD });
+      const uid = await assertAdmin(project, EMAIL, PASSWORD);
+      assert.deepStrictEqual([...new Set(project.writes())], [`users/${uid}`], 'and the service itself makes no account');
       assert.deepStrictEqual([...new Set(ended(result))], ['made']);
     });
 
-    test('account: creation without a Firebase API key warns and skips the signup call', async (t) => {
+    test('account: a missing account needs no Firebase web key to be made', async (t) => {
       const { project, backend } = await stage(t, { password: null, doc: null });
 
-      // No cloud.config.apiKey → password verification and backend calls degrade
+      // No cloud.config.apiKey: only the check of a password needs one
       const result = await runService(brandConfig({ cloud: { shared: false } }), { project });
 
-      assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(backend.calls, []);
-      assert.ok(await project.signIn(EMAIL, PASSWORD), 'the account is there');
+      assert.notStrictEqual(result.status, 'error');
+      assert.deepStrictEqual(backend.calls, [CREATE]);
+      await assertAdmin(project, EMAIL, PASSWORD);
     });
 
     // ─── What is refused ─────────────────────────────────────────────────────────
-    test('account: one refused account of three gets no role, no plan and no signup call; the other two are done, the look for admins runs last, and no password is told', async (t) => {
-      const { project, backend } = await stage(t, { password: null, doc: null });
-      const lines = captureConsole(t, ['log', 'warn', 'error']);
+    test('account: one refused account of three gets no role and no plan; the other two are done, the look for admins runs last, and no password is told', async (t) => {
       const emails = ['first', 'refused', 'third'].map((name) => `${name}@${DOMAIN}`);
       const passwords = emails.map((email) => derivePassword(SEED, email, DOMAIN));
-      project.refuse = ({ call, body }) => call === 'accounts' && body.email === emails[1] && WEAK_PASSWORD;
+      const { project, backend } = await stage(t, {
+        password: null,
+        doc: null,
+        create: (request) => (JSON.parse(request.body).email === emails[1] ? { status: 400, body: WEAK_PASSWORD } : makesAccounts(project)(request)),
+      });
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
 
       const result = await runService(brandConfig({ admins: emails.map((email) => ({ email, account: true, marketing: true })) }), { project });
 
-      const [first, refused, third] = await Promise.all(emails.map((email, index) => project.signIn(email, passwords[index])));
-      assert.strictEqual(refused, null);
-      assert.ok(first && third, 'the other two accounts are there');
-      assert.deepStrictEqual([...new Set(project.writes().filter((path) => path.startsWith('users/')))], [`users/${first}`, `users/${third}`]);
-      assert.deepStrictEqual([await project.read(`users/${first}`), await project.read(`users/${third}`)], [NEW_ADMIN, NEW_ADMIN]);
-      assert.deepStrictEqual(backend.requests.map(calledAs), [[first, first], [third, third]]);
-      assert.deepStrictEqual(backend.calls, [SIGNUP, SIGNUP]);
+      assert.strictEqual(await project.signIn(emails[1], passwords[1]), null);
+      const made = [await assertAdmin(project, emails[0], passwords[0]), await assertAdmin(project, emails[2], passwords[2])];
+      assert.deepStrictEqual([...new Set(project.writes())], made.map((uid) => `users/${uid}`));
+      assert.deepStrictEqual(backend.calls, [CREATE, CREATE, CREATE]);
 
       const calls = project.calls.map(({ call }) => call);
       assert.ok(calls.indexOf('runQuery') > calls.lastIndexOf('PATCH'), calls.join(' '));
@@ -466,27 +491,54 @@ describe('account', () => {
       ['refused', DENIED, /Missing or insufficient permissions/],
       ['answered with 404, as for a project with no database,', NO_DATABASE, /does not exist/],
     ]) {
-      test(`account: the role of a new account ${what} fails the step and leaves its signup uncalled`, async (t) => {
+      test(`account: the role of a new account ${what} fails the step, and the next run gives it`, async (t) => {
         const { project, backend } = await stage(t, { password: null, doc: null });
         project.refuse = ({ write, path }) => write && path.startsWith('users/') && refusal;
 
         const result = await runService(brandConfig(), { project });
+        project.refuse = () => null;
+        const next = await runService(brandConfig(), { project });
 
-        assert.ok(await project.signIn(EMAIL, PASSWORD), 'the account is there');
-        assert.deepStrictEqual(backend.calls, []);
         assertRefusedAlone(result, 'users', reason);
+        assert.strictEqual(next.status, 'success');
+        const { roles, subscription } = await project.read(`users/${await project.signIn(EMAIL, PASSWORD)}`);
+        assert.deepStrictEqual([roles.admin, subscription.product], [true, NEW_ADMIN.subscription.product]);
+        assert.deepStrictEqual(backend.calls.filter((url) => url === CREATE), [CREATE], 'the account is made once');
       });
     }
 
-    test('account: the document of an account just made is not read, so no failed read loses its role or its signup', async (t) => {
+    for (const [what, answer, reason] of [
+      ['refuses', 503, /503/],
+      ['does not answer', HANG_UP, /./],
+    ]) {
+      test(`account: a backend that ${what} makes no account and fails the step, which says to deploy first; the next run makes it`, async (t) => {
+        let up = false;
+        const { project, backend } = await stage(t, { password: null, doc: null, create: (request) => (up ? makesAccounts(project)(request) : answer) });
+        const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+        const result = await runService(brandConfig(), { project });
+        const left = [await project.signIn(EMAIL, PASSWORD), project.writes()];
+        up = true;
+        const next = await runService(brandConfig(), { project });
+
+        assertRefusedAlone(result, 'users', reason);
+        assert.match(stripVTControlCharacters([...lines, result.failed[0].reason].join('\n')), /\bdeploy\b/);
+        assert.deepStrictEqual(left, [null, []], 'no account, and nothing written');
+        assert.strictEqual(next.status, 'success');
+        await assertAdmin(project, EMAIL, PASSWORD);
+        assert.strictEqual(backend.calls.at(-1), CREATE);
+      });
+    }
+
+    test('account: the document of an account just made is not read, so no failed read loses its role', async (t) => {
       const { project, backend } = await stage(t, { password: null, doc: null });
       project.refuse = ({ call, path }) => call === 'GET' && path.startsWith('users/') && UNAVAILABLE;
 
       const result = await runService(brandConfig(), { project });
 
       assert.strictEqual(result.status, 'success');
-      assert.deepStrictEqual(await project.read(`users/${await project.signIn(EMAIL, PASSWORD)}`), NEW_ADMIN);
-      assert.deepStrictEqual(backend.calls, [SIGNUP]);
+      await assertAdmin(project, EMAIL, PASSWORD);
+      assert.deepStrictEqual(backend.calls, [CREATE]);
     });
 
     // ─── The check of a password ─────────────────────────────────────────────────
@@ -539,22 +591,14 @@ describe('account', () => {
       assert.strictEqual(await project.signIn(EMAIL, PASSWORD), UID);
     });
 
-    // Signup is called for an account just made, marketing on every run: only the first is lost
-    for (const [what, staged, url, lost] of [
-      ['signup', { password: null, doc: null, signup: 503 }, SIGNUP, true],
-      ['marketing', { contact: 503 }, CONTACT, false],
-    ]) {
-      test(`account: a refused ${what} call fails the step, and ${lost ? 'says that no later run repeats it' : 'is not said to be lost'}`, async (t) => {
-        const { project, backend } = await stage(t, staged);
-        const lines = captureConsole(t, ['log', 'warn', 'error']);
+    test('account: a refused marketing call fails the step', async (t) => {
+      const { project, backend } = await stage(t, { contact: 503 });
 
-        const result = await runService(brandConfig(), { project });
+      const result = await runService(brandConfig(), { project });
 
-        assert.deepStrictEqual(backend.calls, [url]);
-        assertRefusedAlone(result, 'users', /503/);
-        assert.strictEqual(/no later run/i.test(stripVTControlCharacters(lines.join('\n'))), lost);
-      });
-    }
+      assert.deepStrictEqual(backend.calls, [CONTACT]);
+      assertRefusedAlone(result, 'users', /503/);
+    });
 
     test('account: {domain} templates resolve in admin emails, tolerant of spaces', async (t) => {
       const { project, backend } = await stage(t);

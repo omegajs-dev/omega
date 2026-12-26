@@ -13,8 +13,8 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
 
   // The totals go through applyToAmount() for BOTH coupon shapes (percent, amount).
   // The promo LINE is keyed off the shape the code carries: an old order can be
-  // valid with NEITHER, and this handler is fire-and-forget, so reading a shape
-  // that isn't there would silently cost the customer their confirmation email.
+  // valid with NEITHER, and a throw here is only logged, so reading a shape that
+  // isn't there would cost the customer their confirmation email.
   const price = parseFloat(order.unified?.payment?.price || 0);
   const discount = order.discount;
   const hasPromoDiscount = discount?.valid === true;
@@ -23,7 +23,7 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
 
   ctx.log(`Transition [subscription/new-subscription]: uid=${uid}, product=${after.product?.id}, frequency=${after.payment?.frequency}, trial=${isTrial}, discount=${hasPromoDiscount ? discount.code : 'none'}`);
 
-  sendOrderEmail({
+  return sendOrderEmail({
     template: 'order',
     subject: `Your ${brandName} ${planName} order #${order?.id || ''}`,
     categories: ['order/confirmation'],

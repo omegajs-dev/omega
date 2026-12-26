@@ -90,9 +90,10 @@ describe('framework-bin', () => {
   });
 
   test('every spelling of a fan-out verb runs the script its row names', () => {
-    withTargets({ web: { build: 'omega build' }, backend: { clean: 'omega clean' } }, (targets) => {
-      assert.deepStrictEqual(resolveTargetRun(targets.web, '--build', []).args, ['run', 'build']);
-      assert.deepStrictEqual(resolveTargetRun(targets.backend, 'clean:npm', []).args, ['run', 'clean']);
+    withTargets({ web: { build: 'omega build' } }, (targets) => {
+      for (const spelling of ['build', '--build', '-b']) {
+        assert.deepStrictEqual(resolveTargetRun(targets.web, spelling, []).args, ['run', 'build'], spelling);
+      }
     });
   });
 

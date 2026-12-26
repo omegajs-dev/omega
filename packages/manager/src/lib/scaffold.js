@@ -27,6 +27,7 @@ const { START_SCRIPT, MANAGE_SCRIPT, DEPLOY_SCRIPT } = require('./package-script
 // The marked .gitignore and .gitattributes the workspace service heals every manage
 const { renderBrandGitignore } = require('./gitignore.js');
 const { renderGitattributes } = require('@omega.js/devkit/gitattributes');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { TEMPLATE_URL, carriesTemplateMarker } = require('./template-marker.js');
 const { isOpen } = require('./config-flow.js');
 const { formatJson } = require('@omega.js/devkit/write-json');
@@ -422,7 +423,7 @@ function applyScaffoldPlan(brandRoot, plan, { dryRun = false } = {}) {
  */
 function printPlanResults({ created, kept, replaced, planned }) {
   for (const file of planned) {
-    console.log(`  ${chalk.dim('⊘')} would create ${chalk.cyan(file)}`);
+    console.log(`  ${chalk.dim(dryRunLine(`create ${file}`))}`);
   }
   for (const file of created) {
     console.log(`  ${chalk.green('✓')} created ${chalk.cyan(file)}`);

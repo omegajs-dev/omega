@@ -8,14 +8,16 @@
  *
  * Both halves are devkit's (`linkLocalPackages`, `restoreRegistrySpecs`), which
  * walk every target from the brand root themselves. Either flip then heals the
- * brand's Claude settings; neither touches the user's own.
+ * brand's Claude settings and its push checks; neither touches the user's own.
  */
 const chalk = require('chalk').default;
 
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const Logger = require('@omega.js/devkit/logger');
 const local = require('@omega.js/devkit/local');
 const { resolveBrandRoot } = require('../lib/brand.js');
 const { ensureClaudeSettings, invalidWarning, SETTINGS_FILE, LOCAL_SETTINGS_FILE, PLUGIN_ID } = require('../lib/claude-settings.js');
+const { ensurePushChecks, pushChecksLines } = require('../lib/push-checks.js');
 
 const LOCAL_KINDS = ['local', 'l', 'dev', 'd', 'development'];
 const LIVE_KINDS = ['live', 'prod', 'p', 'production'];
@@ -39,6 +41,18 @@ function healPlugin(brandRoot) {
   }
 }
 
+/**
+ * Keep the brand's push checks right: a link brings the hook and the settings line, and registry
+ * versions take them away.
+ * @param {string} brandRoot - The brand root
+ * @param {{ env?: object }} options - The environment git runs in
+ */
+function healPushChecks(brandRoot, { env }) {
+  const { changes, left } = pushChecksLines(brandRoot, ensurePushChecks(brandRoot, { env }), { env });
+  changes.forEach((line) => logger.log(`${line}.`));
+  left.forEach((line) => logger.warn(line));
+}
+
 module.exports = async (options = {}) => {
   const { env } = options;
   const brandRoot = resolveBrandRoot(process.cwd());
@@ -57,9 +71,11 @@ module.exports = async (options = {}) => {
     logger.log(`Linking every @omega.js package in ${brandRoot} from ${monorepoRoot}${plan}...`);
     const actions = await local.linkLocalPackages({ dir: brandRoot, monorepoRoot, logger, dryRun, env });
     const linked = actions.filter((action) => action.action === 'link').length;
-    logger.log(linked > 0 ? `${dryRun ? 'Would link' : 'Linked'} ${linked} package(s).` : 'Already linked: nothing to do.');
+    const done = dryRun ? dryRunLine(`link ${linked} package(s)`) : `Linked ${linked} package(s).`;
+    logger.log(linked > 0 ? done : 'Already linked: nothing to do.');
     if (!dryRun) {
       healPlugin(brandRoot);
+      healPushChecks(brandRoot, { env });
     }
     return;
   }
@@ -68,9 +84,11 @@ module.exports = async (options = {}) => {
     logger.log(`Restoring registry specs across ${brandRoot}${plan}...`);
     const actions = await local.restoreRegistrySpecs({ dir: brandRoot, logger, dryRun, env });
     const flipped = actions.filter((action) => action.action === 'flip').length;
-    logger.log(flipped > 0 ? `${dryRun ? 'Would restore' : 'Restored'} ${flipped} spec(s) to registry versions.` : 'Already on registry specs: nothing to flip.');
+    const done = dryRun ? dryRunLine(`restore ${flipped} spec(s) to registry versions`) : `Restored ${flipped} spec(s) to registry versions.`;
+    logger.log(flipped > 0 ? done : 'Already on registry specs: nothing to flip.');
     if (!dryRun) {
       healPlugin(brandRoot);
+      healPushChecks(brandRoot, { env });
     }
     return;
   }

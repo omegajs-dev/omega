@@ -5,7 +5,7 @@
 - The target checks heal one hosting object and one lone `functions` entry.
 - A list of hosting sites, or several functions codebases, is the brand's own: one entry on the staged tree is enough, and none there stops `omega test` and `omega dev` naming the folder to write.
 - The `omega_api` rewrite follows the same rule: healed on one hosting object, and on a list one site must carry it first and once, else the stop names the rewrite to write.
-- `omega deploy` packs local packages into `dist/` alone, whatever other codebases `firebase.json` names.
+- `omega deploy` packs into `dist/` alone, whatever other codebases `firebase.json` names: a `package-lock.json` with the versions of the brand's own lock, the brand root's `overrides`, and any package linked from a folder. `dist/` is put back as it was after the upload ([the pack step](../shared/deploys.md#the-pack-step)).
 
 ## Pipeline overview
 
@@ -44,14 +44,16 @@ targets/<brand>/targets/backend/
 - `src/**` → `dist/**` (1:1 copy, no transforms — CJS as-is; `src/public/` handled separately)
 - `dist/public/` → hosting boilerplate (default `index.html` + `404.html` from templates; consumer `src/public/*` overrides win file-by-file)
 - `package.json` → derived manifest (name/engines/deps only; relative `file:` deps respelled one level deeper for stage-local-packages)
-  - `engines.node` is the config's `node.runtime` (default 22), the Node version Google runs the functions on. The target's own `package.json` is never read for it.
+  - `engines.node` is the config's `node.runtime` (default 24), the Node version Google runs the functions on. The target's own `package.json` is never read for it.
   - It is a bare major: firebase-tools builds the runtime name from it and refuses a range.
 - `config/omega.json5` → composed via `composeTargetConfig` (brand⊕target flattened for the deploy upload boundary — the runtime cannot walk up past it)
 - `.env` → composed from the company, brand and target `.env` files, each with its `.env.<environment>` overlay ([index.md § The env cascade](index.md#the-env-cascade--678))
 - `service-account.json` → from the target root (standalone) or the brand's `.omega/secrets/` (brand targets — the firebase manage service mints it there)
 - `firestore.rules` → **compiled** into `dist/firestore.rules`: the target root's file is the brand's source half, the framework half ships in `@omega.js/backend/templates/firestore.framework.rules`, and `firebase.json` points the emulator and `firebase deploy` at the artifact ([#255](https://github.com/omegajs-dev/omega/issues/255)). Every stage recompiles, so a brand-rules edit reaches a running emulator through the stage watch. The brand's own file is never written by the build — setup owns that.
 
-> **Credentials at runtime.** The staged key is for LOCAL scripts that talk to the real project. On any managed runtime (deployed Cloud Functions / Cloud Run (`K_SERVICE`/`FUNCTION_TARGET`), the emulator, or an explicit `GOOGLE_APPLICATION_CREDENTIALS`), `initialize()` calls `admin.initializeApp()` with NO arguments and authenticates as the runtime's own service identity. When it does fall back to the staged cert, a `project_id` that doesn't match the resolved Firebase `projectId` **throws at boot** rather than warning: a mismatched key authenticates every Firestore call as the wrong identity and surfaces far away as gRPC `UNAUTHENTICATED (16)` on the first read.
+> **Whose rights the functions have.** The staged key names the project's Firebase Admin account (`client_email`), and every function is declared to run as it. An emulator with no key names none. A deploy of functions with no key stops and names `npx omega manage --service=cloud`.
+>
+> **Credentials at runtime.** The key itself is for LOCAL scripts that talk to the real project. On any managed runtime (deployed Cloud Functions / Cloud Run (`K_SERVICE`/`FUNCTION_TARGET`), the emulator, or an explicit `GOOGLE_APPLICATION_CREDENTIALS`), `initialize()` calls `admin.initializeApp()` with NO arguments and authenticates as the runtime's own service identity. When it does fall back to the staged cert, a `project_id` that doesn't match the resolved Firebase `projectId` **throws at boot** rather than warning: a mismatched key authenticates every Firestore call as the wrong identity and surfaces far away as gRPC `UNAUTHENTICATED (16)` on the first read.
 - `node_modules/` preserved across stages (runtime artifacts, never authored)
 - `*.log` preserved (co-located with firebase-tools logs)
 

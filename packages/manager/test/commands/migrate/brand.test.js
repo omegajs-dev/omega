@@ -494,6 +494,20 @@ describe('migrate-command', () => {
     assert.match(block(text, 'extension'), /due\s+move hooks\/build:pre\.js → hooks\/build\/pre\.js/);
   });
 
+  test('migrate --execute --dry-run: the dry run wins, and the report is a bare run\'s own', async (t) => {
+    const brand = stageLegacyBrand();
+    const before = snapshot(brand);
+    const { text: bare } = await runMigrate(t, brand);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true, dryRun: true });
+
+    assert.deepStrictEqual(snapshot(brand), before);
+    assert.strictEqual(code, 1, 'steps are still due');
+    assert.match(text, /--dry-run/, 'the header says why nothing was converted');
+    const body = (report) => report.trim().split('\n').slice(1);
+    assert.deepStrictEqual(body(text), body(bare));
+  });
+
   test('migrate: an extension hook move whose nested file exists is refused in both modes, and the run exits 1', async (t) => {
     const brand = stageLegacyBrand();
     const hooks = path.join(brand, 'targets', 'extension', 'hooks');

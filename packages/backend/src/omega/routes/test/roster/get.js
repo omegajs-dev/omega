@@ -19,7 +19,7 @@ export default async ({ ctx, data }) => {
     return ctx.respond('Not found', { code: 404 });
   }
 
-  // omega.cwd is the consumer's functions/ directory; test/_init.js lives one
+  // omega.cwd is the consumer's dist/ folder; test/_init.js lives one
   // level up at <projectRoot>/test/ — the same resolution the test-mode watcher
   // makes. Loaded once per process, not per request.
   const projectDir = path.dirname(ctx.omega.cwd);

@@ -7,11 +7,11 @@ const path  = require('path');
 const fs    = require('fs');
 const { once } = require('node:events');
 const gulp  = require('gulp');
-const sharp = require('sharp');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
+const { sharp, SHARP_SKIP } = require('../../lib/_sharp.js');
 
 const RGB = { red: { r: 255, g: 0, b: 0 }, green: { r: 0, g: 255, b: 0 }, blue: { r: 0, g: 0, b: 255 } };
 
@@ -92,7 +92,7 @@ function sourceTree(projectRoot) {
 
 const icon = (projectRoot, size) => path.join(projectRoot, 'dist', 'assets', 'images', 'icons', `icon-${size}x.png`);
 
-describe('icons task: config/icon.* wins, else the brand brandmark, and only dist/ is written', () => {
+describe('icons task: config/icon.* wins, else the brand brandmark, and only dist/ is written', { skip: SHARP_SKIP }, () => {
   test('no config/icon.*: the icon sizes come from the brand brandmark, square, the mark contained on a clear ground', async () => {
     const projectRoot = stageBrand();
     const failure = await runIcons(projectRoot);

@@ -26,7 +26,7 @@ function render(args) {
 }
 
 // The handler forwards the event context straight to the debug line and to the
-// consumer hook: this is the 1st-gen EventContext shape for a user creation.
+// consumer hook: this is the EventContext shape for a user creation.
 const EVENT_CONTEXT = {
   eventType: 'providers/firebase.auth/eventTypes/user.create',
   resource: { service: 'firebaseauth.googleapis.com' },

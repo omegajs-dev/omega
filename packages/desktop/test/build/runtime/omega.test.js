@@ -53,7 +53,7 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
     const omega = require(path.join(ROOT, 'main.js'));
     assert.strictEqual(omega.auth, require(path.join(ROOT, 'lib', 'auth.js')));
     assert.strictEqual(omega.omega, undefined);
-    for (const name of ['getEnvironment', 'isDevelopment', 'isProduction', 'isTesting', 'getVersion', 'getFunctionsUrl', 'getApiUrl', 'getWebsiteUrl', 'getAuthUrl', 'openAuthFlow', 'quit', 'relaunch', 'require']) {
+    for (const name of ['getEnvironment', 'isDevelopment', 'isProduction', 'isTesting', 'getVersion', 'getFunctionsUrl', 'getApiUrl', 'getWebsiteUrl', 'quit', 'relaunch', 'require']) {
       assert.strictEqual(typeof omega[name], 'function');
     }
     assert.strictEqual(typeof omega.Omega.require, 'function');
@@ -197,6 +197,22 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
     assert.strictEqual(pkg.name, '@omega.js/desktop');
     assert.ok(pkg != null && 'version' in Object(pkg));
     assert.ok(pkg != null && 'exports' in Object(pkg));
+  });
+
+  // Every gulp task reads it as it loads, so the message is all a build prints
+  test('getPackage("project") reads the target\'s package.json: `{}` for none or an empty one, and a typo is named with its file', async () => {
+    const readFrom = (text) => {
+      const root = mkTmp('desktop-package-');
+      if (text !== undefined) fs.writeFileSync(path.join(root, 'package.json'), text);
+      return inProject(root, (fresh) => fresh.getPackage('project'), 'build.js')
+        .then((pkg) => ({ pkg }), (error) => ({ message: error.message.replace(fs.realpathSync(root), '<root>') }));
+    };
+    assert.deepStrictEqual(await readFrom(), { pkg: {} });
+    assert.deepStrictEqual(await readFrom(''), { pkg: {} });
+    assert.deepStrictEqual(await readFrom('{ "name": "demo" }'), { pkg: { name: 'demo' } });
+    assert.deepStrictEqual(await readFrom('{ "name": Test }'), {
+      message: `Failed to parse ${path.join('<root>', 'package.json')}: JSON5: invalid character 'T' at 1:11`,
+    });
   });
 
   test('getRootPath("main") returns a non-empty string', () => {

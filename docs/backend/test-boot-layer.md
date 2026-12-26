@@ -41,7 +41,7 @@ describe('Boot smoke: fixture emulator + omega_api reachable', () => {
 - `storage.rules` / `database.rules.json` / `firestore.indexes.json` — minimal locked rules (`omega_api` uses the Admin SDK, which bypasses rules). `firestore.rules` is NOT committed — the boot seeds it from the setup SSOT (`templates/firestore.rules`, the BRAND source half, exactly as shipped) and the stage compiles the framework half in, so the `rules/` suite exercises the same `dist/firestore.rules` artifact a consumer deploys ([#255](https://github.com/omegajs-dev/omega/issues/255)). The seed never clobbers: an edit to the fixture's copy survives the run that reads it.
 
 - **Runtime-only, gitignored** (never committed): before boot, the test command:
-  - symlinks the local `@omega.js/backend` (+ `firebase-admin`/`firebase-functions` from @omega.js/backend's own `node_modules`) into the fixture's `functions/node_modules`;
+  - symlinks the local `@omega.js/backend` (+ `firebase-admin`/`firebase-functions` from @omega.js/backend's own `node_modules`) into the fixture's `node_modules`, where its require climb cannot reach them;
   - injects the fixture admin keys + `OMEGA_NAMESPACE` into the env;
   - generates a **throwaway RSA `service-account.json`** (emulator-only: a `demo-` project never authenticates against Google);
   - seeds the brand-half `firestore.rules` that the stage compiles into `dist/firestore.rules`.
@@ -69,5 +69,5 @@ Two packaging details keep the fixture sound: the fixture's `.firebaserc` is **r
 ## See also
 
 - [test-framework.md](test-framework.md) — overall harness, running/filtering, context object, assertions, auth levels
-- [logging.md](logging.md) — `functions/*.log` files (the emulator/test logs the boot run writes)
+- [logging.md](logging.md): the log files a run writes, in `logs/` and `dist/`
 - [environment-detection.md](environment-detection.md): `omega.isTesting()` and the environment signals

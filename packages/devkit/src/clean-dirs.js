@@ -6,7 +6,7 @@
  * process.cwd(), same as the framework clean commands that call this.
  */
 
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const jetpack = require('fs-jetpack');
 
 /**
@@ -16,7 +16,8 @@ const jetpack = require('fs-jetpack');
 function cleanDirs(dirs) {
   for (const dir of dirs) {
     if (process.platform !== 'win32') {
-      execSync(`rm -rf '${dir}'`, { stdio: 'ignore' });
+      // No shell: an apostrophe in the path would end its quotes
+      execFileSync('rm', ['-rf', '--', dir], { stdio: 'ignore' });
     } else {
       jetpack.remove(dir);
     }

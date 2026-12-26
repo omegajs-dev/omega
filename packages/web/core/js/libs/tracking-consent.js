@@ -3,8 +3,8 @@
  *   { analytics: bool, marketing: bool, region: 'opt-in'|'opt-out',
  *     timestamp: ISO string, version: 1 }
  *
- * NEVER store it under `consent`: that key is the signup form's LEGAL record, and
- * a tracking answer there would read as a revoked terms agreement.
+ * NEVER store it under `consent`: there stand the ticks of a sign-up until the
+ * backend has them (libs/auth/terms.js), and a tracking answer would lose them.
  *
  * A record of any other version is no decision, so the region default applies:
  * both granted when opt-out, nothing when opt-in. Bump TRACKING_CONSENT_VERSION
@@ -12,8 +12,9 @@
  */
 import omega from '@omega.js/web/runtime';
 
-import { createLogger } from '__main_assets__/js/libs/logger.js';
-import { detectRegion } from '__main_assets__/js/libs/consent-region.js';
+// By path: the runtime itself reads this file, and must load outside a bundle too
+import { createLogger } from './logger.js';
+import { detectRegion } from './consent-region.js';
 
 const logger = createLogger('tracking-consent');
 

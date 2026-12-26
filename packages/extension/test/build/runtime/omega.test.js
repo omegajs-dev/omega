@@ -3,21 +3,25 @@
 // Two classes carry the seven contexts, omega.js (background, content, offscreen)
 // and page-context.js (the page contexts, on @omega.js/client), both taking their
 // members from contextMembers(). The cases run in the real worker and real pages of
-// a scratch build; a Firebase session alone is staged, since a real signed-in one
-// needs the auth emulator, which the e2e-extension lane drives.
+// a scratch build; most stage a Firebase session alone, the apiKey cases sign in for real
+// against a local server, and the followed account is one of real emulators.
 
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
-const { pathToFileURL } = require('url');
+const net = require('net');
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/extension/test');
+const { describe, test, before, after, needs, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { chromeMissing } = require('../../../dist/vendor/devkit/test/browser.js');
-const { omegaExtension, PAGES } = require('../../lib/_omega-extension.js');
+const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
+const { omegaExtension, bundledTarget, PAGES } = require('../../lib/_omega-extension.js');
+const {
+  identityServer, signIn, SITE, BRAND, UNASKED, UID, ID_TOKEN, FRESH_TOKEN, RESTORE_CALL, TOKEN_ROUTE,
+} = require('../../lib/_identity-server.js');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'dist');
 const read = (...segments) => fs.readFileSync(path.join(SRC, ...segments), 'utf8');
-const url = (...segments) => pathToFileURL(path.join(SRC, ...segments)).href;
 
 const PAGE_CONTEXTS = ['popup', 'options', 'sidepanel', 'page'];
 const BASE_CONTEXTS = ['background', 'content', 'offscreen'];
@@ -110,7 +114,7 @@ describe('Omega in the real contexts: one instance per context, the context memb
       globalThis.pushed = [];
       omega.auth.listen(({ user }) => landed.push(user));
       omega.messenger.onMessage(({ command, payload }) => { if (command === 'omega:syncAuth') pushed.push(payload); });
-      omega.auth._firebaseAuth = { currentUser: { uid } };
+      omega.auth._firebaseAuth = stagedSession({ uid });
       return { authenticated: omega.auth.user.authenticated, plan: omega.auth.user.plan };
     }, IDENTITY.uid);
 
@@ -118,27 +122,83 @@ describe('Omega in the real contexts: one instance per context, the context memb
     const pageDocument = await popup.run(async (hosting, document, identity) => {
       window.OMEGA_BUILD_JSON.config.dev = { ports: { hosting } };
       const user = new omega.auth.user.constructor(document, identity);
-      omega.auth.listen = (options, callback) => (callback || options)({ user, denied: false });
+      omega.auth.listen = (options, callback) => (callback || options)({ user, denied: false, stale: false });
       await omega.initialize();
       return user.toJSON();
     }, api.port, DOCUMENT, IDENTITY);
+    // The page's start does not wait for its push
+    await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.authenticated), true), { timeout: SPAWN_TIMEOUT });
     const landed = await extension.inWorker(userFacts);
 
     assert.deepStrictEqual(signedOut, { authenticated: false, plan: 'basic' });
-    assert.deepStrictEqual(await extension.inWorker(() => globalThis.pushed), [{ ...IDENTITY, document: pageDocument }]);
+    const pushed = await extension.inWorker(() => globalThis.pushed.map(({ uid, email, displayName, photoURL, emailVerified, document }) => (
+      { uid, email, displayName, photoURL, emailVerified, document }
+    )));
+    assert.deepStrictEqual(pushed, [{ ...IDENTITY, document: pageDocument }]);
     assert.deepStrictEqual(landed, { authenticated: true, plan: 'premium', identity: IDENTITY, document: pageDocument });
     assert.strictEqual(await extension.inWorker(() => globalThis.landed.at(-1) === omega.auth.user), true);
 
     // The session ends: the account goes with it
-    const { authenticated, plan } = await extension.inWorker(`() => { omega.auth.handleAuthStateChange(null); return (${userFacts})(); }`);
-    assert.deepStrictEqual({ authenticated, plan }, { authenticated: false, plan: 'basic' });
+    await extension.inWorker(async () => { await omega.auth.handleAuthStateChange(null); });
+    await t.waitFor(async () => {
+      const { authenticated, plan } = await extension.inWorker(userFacts);
+      assert.deepStrictEqual({ authenticated, plan }, { authenticated: false, plan: 'basic' });
+    }, { timeout: SPAWN_TIMEOUT });
+  });
+
+  // The rule is the client's, whose own suites hold each side of it; here, that a page has it
+  test('a page sends the one request of its signed-in person by the website\'s rule: at once for one nobody finished, none for one just seen', async (t) => {
+    const api = await startApi(t, { agreed: true });
+    const seen = Date.now() + 60 * 60 * 1000;
+    const accounts = {
+      finished: { flags: { signupProcessed: true }, consent: { legal: { status: 'granted' } }, metadata: { updated: { timestamp: new Date(seen).toISOString(), timestampUNIX: Math.floor(seen / 1000) } } },
+      unfinished: { flags: { signupProcessed: false }, consent: { legal: { status: 'revoked' } } },
+    };
+    const sentFor = async (document) => {
+      const popup = await extension.openPage(t, 'popup');
+      const before = api.received.length;
+      await popup.run(async (hosting, stored, identity) => {
+        window.OMEGA_BUILD_JSON.config.dev = { ports: { hosting } };
+        // What the page asks background as it opens is answered before its session is staged
+        const { send } = omega.messenger;
+        const synced = new Promise((resolve) => {
+          omega.messenger.send = (message) => {
+            const answer = send.call(omega.messenger, message);
+            if (message.command === 'omega:syncAuth') answer.then(resolve, resolve);
+            return answer;
+          };
+        });
+        await omega.initialize();
+        await synced;
+        // The session is staged, and what its record says with it; what the page makes of them is its own
+        const user = { ...identity, providerData: [], metadata: { lastSignInTime: new Date().toUTCString() }, getIdToken: async () => 'page-token' };
+        omega._firebaseApp = {};
+        omega._firebaseAuth = stagedSession(user);
+        omega.auth._followAccount = (uid, land) => {
+          queueMicrotask(() => land({ document: stored }));
+          return () => {};
+        };
+        await omega.auth._handleAuthStateChange(user);
+      }, api.port, document, IDENTITY);
+
+      return () => api.received.slice(before).filter(({ method }) => method === 'POST');
+    };
+
+    const unfinished = await sentFor(accounts.unfinished);
+    await t.waitFor(() => assert.ok(unfinished().length > 0), { timeout: SPAWN_TIMEOUT });
+    const { url: address, authorization, body } = unfinished()[0];
+    assert.deepStrictEqual([address, authorization], ['/omega/user/activity', 'Bearer page-token']);
+    assert.ok(JSON.parse(body).context, 'with where they are');
+
+    const finished = await sentFor(accounts.finished);
+    assert.strictEqual(await happensWithin(t, () => assert.ok(finished().length > 0), { timeout: 750, interval: 1 }), false);
   });
 
   test('background lands nothing from a page whose uid is not its session\'s', async (t) => {
     const popup = await extension.openPage(t, 'popup');
-    await extension.inWorker(() => { omega.auth._firebaseAuth = { currentUser: null }; });
+    await extension.inWorker(() => { omega.auth._firebaseAuth = stagedSession(null); });
 
-    const answer = await popup.run((payload) => omega.messenger.send({ destination: 'background', command: 'omega:syncAuth', payload }), { ...IDENTITY, document: DOCUMENT });
+    const { signInWaiting, ...answer } = await popup.run((payload) => omega.messenger.send({ destination: 'background', command: 'omega:syncAuth', payload }), { ...IDENTITY, document: DOCUMENT });
 
     assert.deepStrictEqual(answer, { needsSync: true, signOut: true });
     const user = await extension.inWorker(() => ({ authenticated: omega.auth.user.authenticated, plan: omega.auth.user.plan }));
@@ -152,10 +212,10 @@ describe('Omega in the real contexts: one instance per context, the context memb
     const value = await extension.inWorker(async (config) => {
       const own = new Omega();
       own.config = config;
-      own.auth._firebaseAuth = { currentUser: { getIdToken: async () => 'token-1' } };
+      own.auth._firebaseAuth = stagedSession({ getIdToken: async () => 'token-1' });
       const signedIn = await own.auth.getIdToken();
       const answer = await own.request('/notes', { method: 'POST', body: { text: 'hi' } });
-      own.auth._firebaseAuth = { currentUser: null };
+      own.auth._firebaseAuth = stagedSession(null);
       const signedOut = await own.auth.getIdToken();
       own.auth._firebaseAuth = null;
       return { signedIn, answer, signedOut, unbuilt: await own.auth.getIdToken() };
@@ -166,28 +226,50 @@ describe('Omega in the real contexts: one instance per context, the context memb
   });
 
   // Background's own sign-in, a restored session or the website's token, lands its account.
-  test('background lands its signed-in session\'s account: the stored document, the identity alone on a failed read, nothing once the session moved on', async (t) => {
+  test('background lands its signed-in session\'s account: the stored document, on a failed read what it kept of this person or the identity alone, nothing once the session moved on', async (t) => {
     const api = await startApi(t, { user: DOCUMENT });
     const down = await startApi(t);
     await down.close();
 
-    const land = (port, movedTo = null) => extension.inWorker(async (config, identity, uid) => {
+    // Each as a worker of its own, which reads at its start what the one before kept in IndexedDB
+    const land = (port, identity, movedTo = null) => extension.inWorker(async (config, person, uid) => {
       const own = new Omega();
       own.config = config;
-      const session = { ...identity, getIdToken: async () => 'token-1' };
-      own.auth._firebaseAuth = { currentUser: uid ? { uid, getIdToken: async () => 'token-2' } : session };
+      await own.auth.loadSaved();
+      const session = { ...person, getIdToken: async () => 'token-1' };
+      own.auth._firebaseAuth = stagedSession(uid ? { uid, getIdToken: async () => 'token-2' } : session);
       await own.auth.landAccount(session);
-      const { user } = own.auth;
-      return { authenticated: user.authenticated, uid: user.uid, plan: user.plan, displayName: user.profile.displayName };
-    }, testingConfig(port), IDENTITY, movedTo);
+      const { user, state } = own.auth;
+      return { uid: user.uid, plan: user.plan, displayName: user.profile.displayName, stale: state?.stale ?? null };
+    }, testingConfig(port), identity, movedTo);
+    const [one, nobodyKept] = [IDENTITY, { ...IDENTITY, uid: 'user-3' }];
 
-    assert.deepStrictEqual(await land(api.port), { authenticated: true, uid: 'user-1', plan: 'premium', displayName: 'One' });
+    assert.deepStrictEqual(await land(api.port, one), { uid: 'user-1', plan: 'premium', displayName: 'One', stale: false });
     assert.deepStrictEqual(api.received, [{ method: 'GET', url: '/omega/user', authorization: 'Bearer token-1', body: '' }]);
 
-    const identity = await land(down.port);
-    assert.deepStrictEqual({ ...identity, displayName: undefined }, { authenticated: true, uid: 'user-1', plan: 'basic', displayName: undefined });
+    assert.deepStrictEqual(await land(down.port, one), { uid: 'user-1', plan: 'premium', displayName: 'One', stale: true });
+    assert.deepStrictEqual(await land(down.port, nobodyKept), { uid: 'user-3', plan: 'basic', displayName: 'One', stale: true });
 
-    assert.strictEqual((await land(api.port, 'user-2')).authenticated, false);
+    assert.strictEqual((await land(api.port, one, 'user-2')).uid, null);
+  });
+
+  test('a person with no name and no picture has the same ones in background as on a page', async (t) => {
+    const api = await startApi(t, { user: DOCUMENT });
+    const popup = await extension.openPage(t, 'popup');
+    const bare = { ...IDENTITY, displayName: null, photoURL: null, providerData: [] };
+
+    const onPage = await popup.run((session) => new omega.auth.user.constructor({}, omega.auth._identity(session)).profile, bare);
+    const inBackground = await extension.inWorker(async (config, session) => {
+      const own = new Omega();
+      own.config = config;
+      own.auth._firebaseAuth = stagedSession({ ...session, getIdToken: async () => 'token-1' });
+      await own.auth.landAccount(own.auth._firebaseAuth.currentUser);
+      return own.auth.user.profile;
+    }, testingConfig(api.port), bare);
+
+    assert.strictEqual(inBackground.displayName, 'one');
+    assert.strictEqual(new URL(inBackground.photoURL).hostname, 'ui-avatars.com');
+    assert.deepStrictEqual(inBackground, onPage);
   });
 
   // A tab of the browser's own, already closed, and a real one to go back to.
@@ -242,6 +324,542 @@ describe('Omega in the real contexts: one instance per context, the context memb
     assert.ok(errors[0].includes(String(source)), JSON.stringify(errors));
     assert.ok(errors[0].some((arg) => arg.includes('Tabs cannot be edited')), JSON.stringify(errors));
   });
+
+  // Close the sign-in tab and go back, the step `failing` answered as Firefox answers for a tab
+  // that is gone, which this Chrome cannot. The other step is Chrome's own.
+  const closeInFirefox = (failing, tabId, sourceId) => extension.inWorker(async (step, id, startId) => {
+    const lines = { log: [], error: [] };
+    const tabsApi = {
+      remove: (tab) => chrome.tabs.remove(tab),
+      update: (tab, changes) => chrome.tabs.update(tab, changes),
+      [step]: async (tab) => { throw new Error(`Invalid tab ID: ${tab}`); },
+    };
+    const auth = new omega.auth.constructor(Object.assign(Object.create(omega), { extension: { tabs: tabsApi } }));
+    const keep = (level) => (...args) => lines[level].push(args.map(String).join(' '));
+    auth.logger = { ...auth.logger, log: keep('log'), error: keep('error') };
+    await auth.closeAuthTab(id, startId);
+    return { lines, startShown: (await chrome.tabs.get(startId)).active };
+  }, failing, tabId, sourceId);
+
+  test('a sign-in tab that is gone in Firefox\'s words is one plain log line and no error, and the start tab is opened again', async (t) => {
+    const { source, gone } = await tabs(t);
+
+    const { lines, startShown } = await closeInFirefox('remove', gone, source);
+
+    assert.deepStrictEqual(lines.error, []);
+    assert.strictEqual(lines.log.filter((line) => line.includes(`Invalid tab ID: ${gone}`)).length, 1, JSON.stringify(lines));
+    assert.strictEqual(startShown, true);
+  });
+
+  test('a start tab that is gone in Firefox\'s words is one plain log line and no error', async (t) => {
+    const { source } = await tabs(t);
+    const signInTab = await extension.inWorker(async () => (await chrome.tabs.create({ url: chrome.runtime.getURL('options.html') })).id);
+
+    const { lines } = await closeInFirefox('update', signInTab, source);
+
+    assert.deepStrictEqual(lines.error, []);
+    assert.strictEqual(lines.log.filter((line) => line.includes(`Invalid tab ID: ${source}`)).length, 1, JSON.stringify(lines));
+  });
+});
+
+// omega sets Firebase up only when the config carries an `apiKey`, and a brand without one has
+// no account to restore, which is no error. Each background here is started for its config alone.
+describe('background follows the apiKey rule', { skip: chromeMissing(__dirname) }, () => {
+  const SKIPPED = 'Skipped Firebase: cloud.config has no apiKey';
+  const errorsOf = (extension) => extension.workerLines().filter(({ type }) => type === 'error');
+  const fromPopup = async (extension, t, message) => (await extension.openPage(t, 'popup'))
+    .run((sent) => omega.messenger.send({ destination: 'background', ...sent }), message);
+  // What a page context asks as it opens, signed out.
+  const askWhoIsSignedIn = (extension, t) => fromPopup(extension, t, { command: 'omega:syncAuth', payload: { uid: null } });
+
+  // What a brand's own background file may do: listen before it starts.
+  const HEARING = `
+globalThis.heard = [];
+omega.auth.listen(({ user }) => { heard.push(user.uid); });
+omega.initialize();
+`;
+  // Who each account was that background's listener heard of, once this worker has landed one.
+  const heardOnce = async (extension, t) => {
+    await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.state !== null), true), { timeout: SPAWN_TIMEOUT });
+    // An answer from background comes after whatever it was doing
+    await fromPopup(extension, t, { command: 'nobody-answers' });
+    return extension.inWorker(() => heard);
+  };
+
+  const WITHOUT = {
+    'an empty apiKey': { provider: 'firebase', config: { apiKey: '' } },
+    'no cloud.config': undefined,
+  };
+  for (const [what, cloud] of Object.entries(WITHOUT)) {
+    describe(`with ${what}`, () => {
+      let extension;
+      before(async () => { extension = await omegaExtension({ ...BRAND, cloud, top: HEARING }); });
+      after(() => extension?.close());
+
+      test(`a background with ${what} lands the signed-out account, and its listener hears it once`, async (t) => {
+        assert.deepStrictEqual(await heardOnce(extension, t), [null]);
+      });
+
+      test(`a background with ${what} starts on one plain line and no error`, async (t) => {
+        const skipped = () => extension.workerLines().filter(({ text }) => text.includes(SKIPPED));
+
+        await t.waitFor(() => assert.ok(skipped().length > 0, JSON.stringify(extension.workerLines())), { timeout: SPAWN_TIMEOUT });
+
+        assert.strictEqual(skipped().length, 1);
+        assert.deepStrictEqual(errorsOf(extension), []);
+      });
+
+      test(`a popup that asks a background with ${what} who is signed in is told nobody is, and that is no error`, async (t) => {
+        const before = errorsOf(extension).length;
+
+        // Whether a sign-in waits is told beside it (auth/sign-in.test.js)
+        const { signInWaiting, ...answer } = await askWhoIsSignedIn(extension, t);
+
+        assert.deepStrictEqual(answer, { needsSync: false });
+        assert.deepStrictEqual(errorsOf(extension).slice(before), []);
+      });
+
+      test(`a sign-in page of the website is no error to a background with ${what}, and its tab stays`, async (t) => {
+        const before = errorsOf(extension).length;
+
+        const page = await extension.visit(t, UNASKED);
+        // An answer from background comes after what the page's load made it do
+        await fromPopup(extension, t, { command: 'nobody-answers' });
+
+        assert.strictEqual(page.isClosed(), false);
+        assert.deepStrictEqual(errorsOf(extension).slice(before), []);
+      });
+    });
+  }
+
+  test('a background whose Firebase fails to start lands the signed-out account, and its listener hears it once', async (t) => {
+    // No port is named for the auth emulator a testing build signs in on
+    const extension = await omegaExtension({ ...BRAND, ports: {}, top: HEARING });
+    t.after(() => extension.close());
+
+    assert.deepStrictEqual(await heardOnce(extension, t), [null]);
+  });
+
+  describe('with an apiKey', () => {
+    let identity;
+    let extension;
+    before(async () => {
+      identity = await identityServer();
+      extension = await omegaExtension({ ...BRAND, ports: identity.ports, top: HEARING });
+    });
+    after(() => Promise.all([extension?.close(), identity?.close()]));
+
+    // First, before any case has signed somebody in
+    test('a background with nobody signed in lands the signed-out account, and its listener hears it once', async (t) => {
+      assert.deepStrictEqual(await heardOnce(extension, t), [null]);
+    });
+
+    /**
+     * Background signed in, stopped and started again, while Google's answer about its saved session is held.
+     * @returns {Promise<Function>} Lets that answer go, and settles once the message that woke background has its own.
+     */
+    async function restoring(t) {
+      await signIn(t, extension);
+      await extension.stopWorker(t);
+      const answer = identity.hold(RESTORE_CALL);
+      t.after(answer);
+      const before = identity.asked(RESTORE_CALL).length;
+
+      const woken = askWhoIsSignedIn(extension, t);
+      await extension.attachWorker();
+      await t.waitFor(() => assert.ok(identity.asked(RESTORE_CALL).length > before, 'background asks about the session it saved'), { timeout: SPAWN_TIMEOUT });
+      return async () => {
+        answer();
+        await woken;
+      };
+    }
+
+    test('a background that still restores its session holds no account and tells nobody, and its listener hears the restored one once', async (t) => {
+      const restored = await restoring(t);
+
+      const meanwhile = await extension.inWorker(() => ({ hasAccount: omega.auth.state !== null, heard }));
+      await restored();
+
+      assert.deepStrictEqual(meanwhile, { hasAccount: false, heard: [] });
+      assert.deepStrictEqual(await heardOnce(extension, t), [UID]);
+    });
+
+    test('a request background makes while it still restores its session goes out with that session\'s token', async (t) => {
+      const route = '/omega/user/subscription';
+      identity.answers(route, { subscription: 'read' });
+      const restored = await restoring(t);
+
+      await extension.inWorker((path) => { globalThis.asking = omega.request(path); }, route);
+      await restored();
+      await extension.inWorker(async () => { await globalThis.asking; });
+
+      assert.deepStrictEqual(identity.asked(route), [`Bearer ${ID_TOKEN}`]);
+    });
+
+    test('a worker that starts again restores its session, and hands a signed-out popup a fresh token for it', async (t) => {
+      await signIn(t, extension);
+      await extension.stopWorker(t);
+
+      const asked = askWhoIsSignedIn(extension, t);
+      await extension.attachWorker();
+      const { needsSync, customToken, user } = await asked;
+
+      assert.deepStrictEqual({ needsSync, customToken, uid: user.uid }, { needsSync: true, customToken: FRESH_TOKEN, uid: UID });
+      assert.strictEqual(await extension.inWorker(() => omega.auth.user.uid), UID, 'background restored the account itself');
+    });
+
+    test('a sign-out asked while background still restores its session holds: the person is not back, nor in the next worker', async (t) => {
+      const restored = await restoring(t);
+
+      await extension.inWorker(() => { globalThis.signingOut = omega.auth.signOut(); });
+      await restored();
+      await extension.inWorker(async () => { await globalThis.signingOut; });
+      // An answer from background comes after whatever it was doing
+      await fromPopup(extension, t, { command: 'nobody-answers' });
+      const uid = await extension.inWorker(() => omega.auth.user.uid);
+
+      await extension.stopWorker(t);
+      const woken = askWhoIsSignedIn(extension, t);
+      await extension.attachWorker();
+      await woken;
+
+      assert.deepStrictEqual({ uid, next: await heardOnce(extension, t) }, { uid: null, next: [null] });
+    });
+
+    const wait = { timeout: SPAWN_TIMEOUT };
+
+    /**
+     * A popup with no Firebase of its own, its start begun and not waited for.
+     * @param {object} t - The case.
+     * @param {{as?: object, isHeld?: boolean}} [options] - Who it is signed in as, nobody unless named; whether the answer to
+     *   what it asks background first waits, once it has come, for `window.release()`.
+     * @returns {Promise<object>} The page: `window.signIns` is each token it signs in with, `window.signOuts` how often it signs out.
+     */
+    async function startingPopup(t, { as = null, isHeld = false } = {}) {
+      const popup = await extension.openPage(t, 'popup');
+      await popup.run((ports, person, holds) => {
+        const { config } = window.OMEGA_BUILD_JSON;
+        config.dev = { ...config.dev, ports };
+        delete config.cloud;
+        Object.assign(window, { signIns: [], signOuts: 0 });
+        omega.auth.signInWithCustomToken = async (token) => { window.signIns.push(token); };
+        omega.auth.signOut = async () => { window.signOuts += 1; };
+        if (person) {
+          const state = { user: new omega.auth.user.constructor({}, person), denied: false, stale: false };
+          omega.auth.listen = (options, callback) => (callback || options)(state);
+          omega.auth.sessionUser = async () => person;
+        }
+
+        const { send } = omega.messenger;
+        const { promise, resolve } = Promise.withResolvers();
+        window.release = resolve;
+        if (!holds) resolve();
+        omega.messenger.send = async (message) => {
+          const answer = await send.call(omega.messenger, message);
+          if (message.command === 'omega:syncAuth') {
+            window.isAnswered = true;
+            await promise;
+          }
+          return answer;
+        };
+        omega.initialize().then(() => { window.hasStarted = true; });
+      }, identity.ports, as, isHeld);
+      return popup;
+    }
+    const until = (t, popup, look, expected) => t.waitFor(async () => assert.deepStrictEqual(await popup.run(look), expected), wait);
+    const comesTrue = (t, popup, look) => happensWithin(t, async () => assert.ok(await popup.run(look)), { timeout: 750, interval: 1 });
+
+    test('a popup that opens while background still restores its session stands at once: its start is over, a trigger and a vert work', async (t) => {
+      const restored = await restoring(t);
+
+      const popup = await startingPopup(t);
+      await until(t, popup, () => window.hasStarted === true, true);
+      await popup.run(() => {
+        const $vert = document.createElement('div');
+        $vert.dataset.omegaVert = '';
+        const $account = document.createElement('button');
+        $account.className = 'omega-account';
+        document.body.append($vert, $account);
+        $account.click();
+      });
+      await until(t, popup, () => document.querySelector('[data-omega-vert]').dataset.omegaVertBound ?? null, 'house');
+      await t.waitFor(async () => {
+        const addresses = await extension.inWorker(async () => (await chrome.tabs.query({})).map(({ url, pendingUrl }) => pendingUrl || url));
+        assert.ok(addresses.includes(`${SITE}/account`), JSON.stringify(addresses));
+      }, wait);
+      const isRestoring = await extension.inWorker(() => omega.auth.state === null);
+      await restored();
+
+      assert.strictEqual(isRestoring, true, 'all of it before background had an answer');
+      // Which still reaches the page once there is one
+      await until(t, popup, () => window.signIns, [FRESH_TOKEN]);
+    });
+
+    test('a sign-out background tells of while a popup waits for its first answer is not lost: the token that comes after it brings nobody back', async (t) => {
+      await signIn(t, extension);
+      const asked = identity.asked(TOKEN_ROUTE).length;
+      const release = identity.hold(TOKEN_ROUTE);
+      t.after(release);
+
+      const popup = await startingPopup(t);
+      await t.waitFor(() => assert.strictEqual(identity.asked(TOKEN_ROUTE).length, asked + 1, 'background fetches a token for the popup'), wait);
+      await extension.inWorker(async () => { await omega.auth.signOut(); });
+      release();
+
+      await until(t, popup, () => window.isAnswered === true, true);
+      assert.strictEqual(await comesTrue(t, popup, () => window.signIns.length > 0), false);
+    });
+
+    test('a sign-in that lands while a popup waits for its first answer is not lost: the "nobody is signed in" that comes after it signs nobody out', async (t) => {
+      const ada = { uid: 'user-1', email: 'one@example.com', emailVerified: true };
+      await extension.inWorker(async () => { await omega.auth.signOut(); });
+      const told = await startingPopup(t, { as: ada });
+      await until(t, told, () => window.signOuts > 0, true);
+
+      const popup = await startingPopup(t, { as: ada, isHeld: true });
+      await until(t, popup, () => window.isAnswered === true, true);
+      await signIn(t, extension);
+      await until(t, popup, () => window.signIns.length, 1);
+      await popup.run(() => { window.release(); });
+
+      assert.strictEqual(await comesTrue(t, popup, () => window.signOuts > 0), false);
+    });
+
+    test('a background that starts with no backend to reach answers a message about the plan by the account it kept, and says that it is stale', async (t) => {
+      // A brand's own answer to a message of its own
+      const ANSWERS_PLAN = `
+omega.messenger.onMessage(({ command }, sender, sendResponse) => {
+  if (command !== 'plan') return;
+  const { user, state } = omega.auth;
+  sendResponse({ plan: user.plan, isEditor: user.roles.editor === true, stale: state.stale });
+});
+omega.initialize();
+`;
+      const api = await startApi(t, { user: { ...DOCUMENT, roles: { editor: true } } });
+      const own = await omegaExtension({ ...BRAND, ports: { ...identity.ports, hosting: api.port }, top: ANSWERS_PLAN });
+      t.after(() => own.close());
+      await signIn(t, own);
+      assert.deepStrictEqual(await fromPopup(own, t, { command: 'plan' }), { plan: 'premium', isEditor: true, stale: false }, 'the premise: it has read the account');
+      await own.stopWorker(t);
+      await api.close();
+
+      const asked = fromPopup(own, t, { command: 'plan' });
+      await own.attachWorker();
+
+      assert.deepStrictEqual(await asked, { plan: 'premium', isEditor: true, stale: true });
+    });
+  });
+});
+
+// A page follows its account on Firestore and background follows nothing, so what background knows of a
+// change is what a page tells it. Both hold real sessions on Auth and Firestore emulators of the suite's
+// own, and the brand's API is the local server.
+describe('background and a popup that follows the account', { skip: chromeMissing(__dirname) || needs('firebase', 'java') }, () => {
+  // A signed-in person reads their own record, but for one the brand refuses
+  const RULES = "rules_version = '2'; service cloud.firestore { match /databases/{db}/documents { match /users/{uid} { allow read: if request.auth.uid == uid && !exists(/databases/$(db)/documents/refusals/$(uid)); } } }";
+  const wait = { timeout: SPAWN_TIMEOUT };
+  const plan = (id) => ({ subscription: { product: { id }, status: 'active' } });
+
+  let firebase;
+  let identity;
+  let ports;
+  let built;
+  before(async () => {
+    firebase = await startFirebase({ projectId: 'demo-omega-extension-follow', prefix: 'omega-extension-follow-', rules: RULES });
+    identity = await identityServer();
+    ports = { ...firebase.ports, hosting: identity.ports.hosting };
+    built = await bundledTarget({ ...BRAND, cloud: { provider: 'firebase', config: { ...BRAND.cloud.config, ...firebase.config.cloud.config } }, ports });
+  });
+  after(() => Promise.all([identity?.close(), firebase?.stop()]));
+
+  /** A popup of <extension>, booted on the local stack; <firestore> is the port it finds the database at. */
+  async function openPopup(t, extension, firestore) {
+    const popup = await extension.openPage(t, 'popup');
+    await popup.run(async (stack) => {
+      window.OMEGA_BUILD_JSON.config.dev = { ports: stack };
+      await omega.initialize();
+    }, { ...ports, firestore });
+    return popup;
+  }
+
+  /**
+   * A Chrome of the case's own with one person signed in, in background and in an open popup.
+   * @param {object} t - The case.
+   * @param {number} [firestore] - The port the popup finds the database at, the emulator's own unless named.
+   * @returns {Promise<{extension: object, popup: object, uid: string, write: Function}>} `write(changes)` lays them over the record.
+   */
+  async function signedIn(t, firestore = ports.firestore) {
+    const record = settledDoc(plan('premium'));
+    const { uid } = await firebase.account({ doc: record });
+    // What the emulator takes for a custom token of this person
+    const token = JSON.stringify({ uid });
+    identity.answers(TOKEN_ROUTE, { token });
+    const extension = await omegaExtension({ built });
+    t.after(() => extension.close());
+    await signIn(t, extension, { token, uid });
+
+    const popup = await openPopup(t, extension, firestore);
+    // Background's own read said nothing of a plan: it has the popup's word for it
+    await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.plan), 'premium'), wait);
+
+    return { extension, popup, uid, write: (changes) => firebase.seed(`users/${uid}`, { ...record, ...changes }) };
+  }
+
+  /** A port of the case's own that hands each connection on to the database, and `close()`, which takes it away for good. */
+  async function lineToFirestore(t) {
+    const ends = new Set();
+    const server = net.createServer((socket) => {
+      const onward = net.connect(ports.firestore, '127.0.0.1');
+      for (const end of [socket, onward]) {
+        ends.add(end);
+        // The far side of a connection that was cut: nobody is left to tell
+        end.on('error', () => {});
+        end.on('close', () => ends.delete(end));
+      }
+      socket.pipe(onward).pipe(socket);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const close = () => new Promise((resolve) => {
+      server.close(() => resolve());
+      ends.forEach((end) => end.destroy());
+    });
+    t.after(close);
+    return { port, close };
+  }
+
+  // What background holds of the person now.
+  const heldBy = (extension) => extension.inWorker(() => {
+    const { user, denied, stale } = omega.auth.state;
+    return { uid: user.uid, plan: user.plan, denied, stale };
+  });
+
+  test('a change of the plan reaches background while the popup is open', async (t) => {
+    const { extension, write } = await signedIn(t);
+
+    await write(plan('pro'));
+
+    await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.plan), 'pro'), wait);
+  });
+
+  test('a popup whose read the rules refuse tells background so: background has the sign-in alone, and `denied`', async (t) => {
+    const { extension, popup, uid } = await signedIn(t);
+
+    await firebase.seed(`refusals/${uid}`, { refused: true });
+    // Firestore asks the rules again once the person has a new token. The emulator dates one in whole
+    // seconds, so a renewal within the same second is the same token, and tells Firestore nothing.
+    await t.waitFor(async () => assert.ok(await popup.run(async () => {
+      const { currentUser } = omega.firebaseAuth;
+      const before = await currentUser.getIdToken();
+      return before !== await currentUser.getIdToken(true);
+    }), 'the renewal gave the same token'), wait);
+
+    await t.waitFor(async () => assert.deepStrictEqual(await heldBy(extension), { uid, plan: 'basic', denied: true, stale: false }), wait);
+  });
+
+  const isStale = (t, page) => t.waitFor(async () => assert.strictEqual(await page.run(() => omega.auth.state?.stale ?? null), true), wait);
+
+  test('a popup that cannot read the account never sends it: one that opens then asks background by its uid alone, and background keeps what it has', async (t) => {
+    const line = await lineToFirestore(t);
+    const { extension, popup, uid } = await signedIn(t, line.port);
+    await extension.inWorker(() => {
+      globalThis.sent = [];
+      omega.messenger.onMessage(({ command, payload }) => {
+        if (command === 'omega:syncAuth') sent.push({ uid: payload.uid, hasAccount: Boolean(payload.document) });
+      });
+    });
+
+    await line.close();
+    await isStale(t, popup);
+    const later = await openPopup(t, extension, line.port);
+    await isStale(t, later);
+
+    await t.waitFor(async () => assert.ok(await extension.inWorker(() => sent.length) > 0, 'the popup that opened asks'), wait);
+    // Whatever a popup sent before it has arrived with it
+    for (const page of [popup, later]) await page.run(async () => { await omega.messenger.send({ destination: 'background', command: 'nobody-answers' }); });
+    const sent = await extension.inWorker(() => globalThis.sent);
+    assert.deepStrictEqual(sent.filter((asked) => asked.uid !== uid || asked.hasAccount), []);
+    assert.deepStrictEqual(await heldBy(extension), { uid, plan: 'premium', denied: false, stale: false });
+  });
+
+  // It heard no broadcast, since it was not open, and with no connection no read tells it either
+  test('a popup that opens with no connection after background has signed out is signed out too', async (t) => {
+    const line = await lineToFirestore(t);
+    const { extension, popup } = await signedIn(t, line.port);
+    await line.close();
+    await isStale(t, popup);
+    await popup.run(async () => { await chrome.tabs.remove((await chrome.tabs.getCurrent()).id); }).catch(() => {});
+    await extension.inWorker(async () => { await omega.auth.signOut(); });
+
+    const later = await extension.openPage(t, 'popup');
+    await later.run(async (stack) => {
+      window.OMEGA_BUILD_JSON.config.dev = { ports: stack };
+      await omega.initialize();
+      window.seen = [];
+      omega.auth.listen(({ user }) => { window.seen.push(user.authenticated); });
+    }, { ...ports, firestore: line.port });
+
+    await t.waitFor(async () => assert.deepStrictEqual(await later.run(() => window.seen), [true, false]), wait);
+  });
+
+  test('a sign-out in the popup signs background out, and no new sign-in comes back', async (t) => {
+    const { extension, popup } = await signedIn(t);
+    const signedInAt = async () => [await extension.inWorker(() => omega.auth.user.authenticated), await popup.run(() => omega.auth.user.authenticated)];
+    const handed = identity.asked(TOKEN_ROUTE).length;
+
+    await popup.run(async () => { await omega.auth.signOut(); });
+
+    await t.waitFor(async () => assert.deepStrictEqual(await signedInAt(), [false, false]), wait);
+    const isBack = await happensWithin(t, async () => assert.ok((await signedInAt()).includes(true)), { timeout: 750, interval: 1 });
+    assert.strictEqual(isBack, false);
+    assert.strictEqual(identity.asked(TOKEN_ROUTE).length, handed, 'and no token was handed out for one');
+  });
+
+  // One that came back would end the sign-in a person starts right after
+  test('a popup that signs out on background\'s word tells it of no sign-out', async (t) => {
+    const { extension, popup } = await signedIn(t);
+    await extension.inWorker(async () => {
+      globalThis.sent = [];
+      omega.messenger.onMessage(({ command }) => { sent.push(command); });
+      await omega.auth.signOut();
+    });
+
+    await t.waitFor(async () => assert.strictEqual(await popup.run(() => omega.auth.user.authenticated), false), wait);
+    // Whatever the popup sent before it has arrived with it
+    await popup.run(async () => { await omega.messenger.send({ destination: 'background', command: 'nobody-answers' }); });
+
+    assert.strictEqual(await extension.inWorker(() => sent.includes('omega:signOut')), false);
+  });
+
+  test('a sign-out pressed in a popup that has no answer from background yet is not lost: both are signed out, and nobody comes back', async (t) => {
+    const { extension, popup } = await signedIn(t);
+    // The page that is open goes, since it would tell background of the sign-out as well
+    await popup.run(async () => { await chrome.tabs.remove((await chrome.tabs.getCurrent()).id); }).catch(() => {});
+    await extension.stopWorker(t);
+    // Background answers nobody until it has read the account
+    const release = identity.hold();
+    t.after(release);
+    const opening = openPopup(t, extension, ports.firestore);
+    await extension.attachWorker();
+    const later = await opening;
+    const isIn = () => later.run(() => omega.auth.user.authenticated);
+    await t.waitFor(async () => assert.strictEqual(await isIn(), true), wait);
+
+    const isHeld = await extension.inWorker(() => omega.auth.state === null);
+    await later.run(() => {
+      window.confirm = () => true;
+      const $button = document.createElement('button');
+      $button.className = 'omega-signout';
+      document.body.append($button);
+      $button.click();
+    });
+    release();
+
+    assert.strictEqual(isHeld, true, 'the premise: background has no account yet');
+    const signedInAt = async () => [await extension.inWorker(() => omega.auth.state?.user.authenticated ?? null), await isIn()];
+    await t.waitFor(async () => assert.deepStrictEqual(await signedInAt(), [false, false]), wait);
+    assert.strictEqual(await happensWithin(t, async () => assert.ok((await signedInAt()).includes(true)), { timeout: 750, interval: 1 }), false);
+  });
 });
 
 describe('Omega: the module shapes', () => {
@@ -262,31 +880,6 @@ describe('Omega: the module shapes', () => {
     const page = read('page-context.js');
     assert.strictEqual(page.includes("import { Omega as ClientOmega } from '@omega.js/client';"), true);
     assert.strictEqual(page.includes('class Omega extends ClientOmega {'), true);
-  });
-
-  test('a page context\'s auth is the client\'s Auth plus openPage(), and auth.user is a User', async () => {
-    const { Omega: ClientOmega } = await import('@omega.js/client');
-    const { default: Auth } = await import('@omega.js/client/modules/auth.js');
-    const { ExtensionAuth } = await import(url('lib', 'extension-auth.js'));
-
-    const auth = new ExtensionAuth(new ClientOmega());
-
-    assert.ok(auth instanceof Auth);
-    assert.strictEqual(typeof auth.openPage, 'function');
-    assert.strictEqual(auth.user.constructor.name, 'User');
-    assert.strictEqual(auth.user.authenticated, false);
-    assert.strictEqual(auth.user.plan, 'basic');
-
-    // The page class installs it over the client's Auth
-    assert.strictEqual(read('page-context.js').includes('this.auth = new ExtensionAuth(this);'), true);
-  });
-
-  test('the boot restore and the website token sign-in both land through landAccount, and the sign-in closes its tabs (source pin)', () => {
-    const source = read('lib', 'background-auth.js');
-    const body = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-    assert.match(body('async restoreSession(', 'getFirebaseAuth() {'), /await this\.landAccount\(firebaseUser\);/);
-    assert.match(body('async handleAuthToken(', 'async broadcastAuthToken('), /this\.omega\.messenger\.holdUntil\(this\.landAccount\(user\)\);/);
-    assert.match(body('async handleAuthToken(', 'async closeAuthTab('), /await this\.closeAuthTab\(tabId, authSourceTabId\);/);
   });
 
   test('background builds its auth and its messenger like every context (source pin)', () => {

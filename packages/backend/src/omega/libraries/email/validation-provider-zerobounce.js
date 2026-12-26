@@ -1,5 +1,6 @@
 const fetch = require('wonderful-fetch');
 const { envReader } = require('../env.js');
+const { redactTextForLog, keyNames } = require('../../helpers/log-redaction.js');
 
 /**
  * @param {string} email
@@ -20,7 +21,8 @@ async function verify(email, { env } = {}) {
     }
 
     if (!data.status) {
-      console.error('ZeroBounce unexpected response:', data);
+      // By its fields alone: the answer holds the address and the name behind it
+      console.error('ZeroBounce unexpected response, its fields:', keyNames(data));
       return { valid: true, error: 'Unexpected response format', provider: 'zerobounce' };
     }
 
@@ -36,7 +38,7 @@ async function verify(email, { env } = {}) {
       provider: 'zerobounce',
     };
   } catch (e) {
-    console.error('ZeroBounce validation error:', e);
+    console.error('ZeroBounce validation error:', redactTextForLog(e));
     return { valid: true, error: e.message, provider: 'zerobounce' };
   }
 }

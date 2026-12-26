@@ -70,38 +70,73 @@ describe('protocol (main)', () => {
       const after = omega.protocol.getSchemes();
       return { before, after };
     }), ({ before, after }) => assert.deepStrictEqual(after, before));
+  });
 
-    test('protocol.singleInstance false: the lock is never requested and the process keeps running', step(() => {
+  // An app of its own for each case below: it starts the lock anew under a config of its own.
+  inApp('main', ({ test, omega }) => {
+    test('protocol.singleInstance false: the lock is never requested and the process keeps running', () => {
       const { app } = require('electron');
-      const protocol = omega.protocol;
-      const origProtocolConfig = omega.config.protocol;
-      const origRequest = app.requestSingleInstanceLock;
+      const { protocol } = omega;
+      const request = app.requestSingleInstanceLock;
       let requests = 0;
-      app.requestSingleInstanceLock = (...args) => { requests++; return origRequest.apply(app, args); };
+      app.requestSingleInstanceLock = (...args) => {
+        requests += 1;
+        return request.apply(app, args);
+      };
       omega.config.protocol = { singleInstance: false };
-      protocol._initialized = false;
-      protocol._hasLock = false;
-      try {
-        protocol.initialize(omega);
-        return { requests, hasLock: protocol.hasSingleInstanceLock() };
-      } finally {
-        app.requestSingleInstanceLock = origRequest;
-        if (origProtocolConfig !== undefined) omega.config.protocol = origProtocolConfig; else delete omega.config.protocol;
-        protocol._hasLock = true;
-        protocol._initialized = true;
-      }
-    }), ({ requests, hasLock }) => {
+      Object.assign(protocol, { _initialized: false, _hasLock: false });
+
+      protocol.initialize(omega);
+
+      return { requests, hasLock: protocol.hasSingleInstanceLock() };
+    }, ({ requests, hasLock }) => {
       assert.strictEqual(requests, 0);
       assert.strictEqual(hasLock, true);
     });
+  });
 
+  inApp('main', ({ test, omega }) => {
+    // Each start is a production one of that system. The claims are recorded, never made:
+    // a real one would hand this machine's links to the test app.
+    test('an extra type under `protocols` is a link of the app on every system, and Windows alone claims it at the start', () => {
+      const { app } = require('electron');
+      const { protocol } = omega;
+      const own = Object.getOwnPropertyDescriptor(process, 'platform');
+      const seen = {};
+      omega.config.protocols = [{ name: 'Files', schemes: ['myapp-files'] }];
+      omega.isProduction = () => true;
+      try {
+        for (const system of ['win32', 'darwin', 'linux']) {
+          const claimed = [];
+          app.setAsDefaultProtocolClient = (scheme) => claimed.push(scheme) > 0;
+          Object.defineProperty(process, 'platform', { ...own, value: system });
+          protocol._initialized = false;
+          protocol.initialize(omega);
+          seen[system] = { claimed, known: protocol.getSchemes() };
+        }
+        return seen;
+      } finally {
+        // A process has one platform, which Electron's own code reads until the app has ended
+        Object.defineProperty(process, 'platform', own);
+      }
+    }, (seen) => {
+      const known = ['myapp', 'myapp-files'];
+      assert.deepStrictEqual(seen, {
+        win32: { claimed: known, known },
+        darwin: { claimed: ['myapp'], known },
+        linux: { claimed: ['myapp'], known },
+      });
+    });
+  });
+
+  inApp('main', ({ test, omega }) => {
     // The harness's parent process stands in for a holder still alive at launch
-    test('a launch that finds a live holder and gets the lock logs the takeover', step(() => {
+    test('a launch that finds a live holder and gets the lock logs the takeover', () => {
       const fs = require('fs');
       const path = require('path');
       const { app } = require('electron');
       const LoggerLite = require('../../../dist/lib/logger-lite.js');
-      const protocol = omega.protocol;
+      const { protocol } = omega;
       const holderFile = path.join(app.getPath('userData'), 'single-instance-holder.pid');
       const line = `single-instance lock taken over from a holder that exited (pid ${process.ppid})`;
       const count = () => fs.readFileSync(LoggerLite.getLogFilePath(), 'utf8').split('\n').filter((l) => l.includes(line)).length;
@@ -109,21 +144,17 @@ describe('protocol (main)', () => {
       const before = count();
       fs.writeFileSync(holderFile, String(process.ppid));
       protocol._initialized = false;
-      try {
-        protocol.initialize(omega);
-        return {
-          hasLock: protocol.hasSingleInstanceLock(),
-          before,
-          after: count(),
-          holder: fs.readFileSync(holderFile, 'utf8'),
-          pid: String(process.pid),
-        };
-      } finally {
-        fs.writeFileSync(holderFile, String(process.pid));
-        protocol._hasLock = true;
-        protocol._initialized = true;
-      }
-    }), ({ hasLock, before, after, holder, pid }) => {
+
+      protocol.initialize(omega);
+
+      return {
+        hasLock: protocol.hasSingleInstanceLock(),
+        before,
+        after: count(),
+        holder: fs.readFileSync(holderFile, 'utf8'),
+        pid: String(process.pid),
+      };
+    }, ({ hasLock, before, after, holder, pid }) => {
       assert.strictEqual(hasLock, true);
       assert.strictEqual(after, before + 1);
       assert.strictEqual(holder, pid);

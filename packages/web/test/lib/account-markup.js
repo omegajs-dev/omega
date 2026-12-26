@@ -8,8 +8,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
 const { Liquid } = require('liquidjs');
+const { schemaDefaults } = require('../../dist/vendor/config/index.js');
 const { registerLiquid } = require('../../dist/vendor/template-kit/register-liquid.js');
 const { CORE_DIR, BASE_THEME } = require('./web-target.js');
+
+// What the page reads of a brand that says nothing: who may sign in, and what is on.
+const { auth, client } = schemaDefaults('web');
 
 const LOGOS_DIR = path.join(CORE_DIR, 'logos');
 const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
@@ -51,7 +55,7 @@ async function accountSection(id) {
   if (start === -1) throw new Error(`the account layout holds no "${id}" section`);
   const source = ACCOUNT_SOURCE.slice(start, ACCOUNT_SOURCE.indexOf('</section>', start) + '</section>'.length);
 
-  return (await render(source, { brand: { id: 'test', name: 'Test' } })).replace('account-section d-none', 'account-section');
+  return (await render(source, { auth, client, brand: { id: 'test', name: 'Test' } })).replace('account-section d-none', 'account-section');
 }
 
 /**

@@ -1,0 +1,24 @@
+{% comment %}
+  The two boxes a person agrees with, the same on the sign-up page and on /agree. The words
+  of the labels are what the backend stores as agreed to, and libs/auth/terms.js reads the ids.
+
+  TODO: in regions that allow pre-checked consent (e.g. US), default both to checked.
+{% endcomment %}
+<div id="consent-group" class="omega-auth__consent mb-3 text-start p-2 rounded">
+  <div class="form-check mb-2">
+    <input class="form-check-input" type="checkbox" id="consent-legal" name="consentLegal">
+    <label class="form-check-label small" for="consent-legal">
+      I agree to {{ resolved.config.brand.name }}'s
+      <a href="/terms" target="_blank">Terms of Service</a>
+      and
+      <a href="/privacy" target="_blank">Privacy Policy</a>, and I am at least 13 years old.
+    </label>
+  </div>
+  <div class="form-check">
+    <input class="form-check-input" type="checkbox" id="consent-marketing" name="consentMarketing">
+    <label class="form-check-label small" for="consent-marketing">
+      I agree to receive product updates, newsletters, and other marketing communications. Unsubscribe anytime.
+    </label>
+  </div>
+  <div id="consent-error" class="omega-auth__consent-error small mt-2 d-none" role="alert"></div>
+</div>

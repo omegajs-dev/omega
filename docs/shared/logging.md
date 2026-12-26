@@ -26,16 +26,17 @@ emulator (`FUNCTIONS_EMULATOR`) and latched once-per-process everywhere else, an
 
 ### PII and secrets
 
-**A log line names a user by address or uid, never by serializing the document.** A user
-document carries `api.privateKey`, the consent records, the signup IP and the attribution,
-and a backend line lands in Cloud Logging for the whole retention window — one
-`JSON.stringify(user)` stores a live credential there in plain text
-([#632](https://github.com/omegajs-dev/omega/issues/632)). The rule covers every object
-a caller hands in, not just user docs: log the identifier, not the payload — a payload's
-SHAPE (its top-level key names, a count) is fair game when the line needs it. A secret that
-has to be acknowledged at all renders through backend's `redactSecret()`
-(`***<last 4> (<n> chars)`), and a fat payload worth having while debugging goes to the
-`debug` level above, never to `log`.
+- **A normal line names a person by user id, never by address, name or phone number.** A backend line stays in Google's logs for weeks, and everybody who may read a brand's logs can read it.
+  - A person with no account is not named. A webhook's line gives the event's id beside the user's.
+  - The address goes in a `debug` line beside the normal one, which is written only while `OMEGA_DEBUG` is on.
+- **A line never prints a document whole.** A user document carries `api.privateKey`, the consent records and the sign-up's IP, so one `JSON.stringify(user)` stores a live credential in plain text ([#632](https://github.com/omegajs-dev/omega/issues/632)).
+  - The rule covers every object a caller hands in: log the identifier, not the payload. A payload's shape, its field names or a count, is fair game.
+  - A secret that has to be acknowledged at all renders through backend's `redactSecret()` (`***<last 4> (<n> chars)`).
+- **The lines every backend request writes** (the request, its headers, its settings, the answer) hide the person by themselves, at any depth. `***` stands for:
+  - a value that is an email address, `%40` in a web address counting as `@`;
+  - what stands under `firstName`, `lastName`, `displayName`, `phone`, `phoneNumber`, `telephone` or `personal`, and a name beside an address. The same names as a parameter of a web address count too.
+- **A route whose body is somebody else's words about a person** (a service's event, a mail) says `export const privateBody = true` beside its handler. Its lines hold the body's field names and the event's id and type, never a value ([routes.md](../backend/routes.md#a-route-whose-body-is-somebody-elses-words)).
+  - The answer on the wire is never changed, only the log line.
 
 **A third party's credential is a credential.** An OAuth token exchange response holds the
 access, refresh and id tokens; the identity a provider answers with is the user's PII. Both
@@ -74,8 +75,10 @@ headers included, so it never rides a request carrying ANY credential header —
 
 ### Markers and exemptions
 
-- `[DRY RUN]` survives as a MARKER after the tag, never as an identity tag (casing
-  unified; the lowercase form is retired).
+- **A dry run has one line, `⊘ Dry run: would <what>`**, on every command: the deploy of each
+  target, `omega update`, `omega purge`, `omega onboard`, `omega i` and `omega manage`.
+  Devkit's `dryRunLine(what)` (`packages/devkit/src/dry-run.js`) holds the words, and each
+  command prints them through its own logger, so one search finds every plan.
 - The manager's reconciliation report is product output, not logging: it stays
   untagged by design. That covers ALL its rows, the indented `✓ / ⚠ / ✗` lines and
   the `⊘ Dry run: would <what>` rows of a dry run
@@ -90,8 +93,8 @@ headers included, so it never rides a request carrying ANY credential header —
 ### Enforcement
 
 `scripts/log-tags.test.js` (runs in root `npm test`) scans `packages/*/src` and `packages/web/core/js`
-for any log call, or list of arguments built as `['[tag]', ...args]`, whose message starts with a static bracket tag that is neither the full
-`@omega.js/<package>:<module>` form nor the dry-run marker, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
+for any log call, or list of arguments built as `['[tag]', ...args]`, whose message starts with a static bracket tag that is not the full
+`@omega.js/<package>:<module>` form, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
 code uses the surface's shared logger — never a hand-written bracket prefix.
 
 ## No tracking marks in a message, a brand file or a comment
@@ -169,6 +172,7 @@ surface attaches it at its entry point.
 | `omega update` (the fan-out) | `<brandRoot>/logs/update.log` | which target was checked and what it reported/installed |
 | `omega test` (the fan-out) | `<brandRoot>/logs/test.log` | which target ran which scope, the brand's own `test/e2e` suites (their runner's output passes through this process, so every case's line lands here), and the aggregate verdict |
 | `omega pipeline` (the live full-cycle test) | `<brandRoot>/logs/pipeline.log` | the child invocation, the deploy/verify legs, the scorecard and the PASS/FAIL verdict |
+| `omega snapshot` (typed, or started by the pre-push hook) | `<brandRoot>/logs/snapshot.log` | what was packed, where it was sent, and why it was not: a program that pushes for you may show nothing its hook prints |
 | the brand's cross-stack e2e (`@omega.js/devkit/test/e2e-harness`) | `<brandRoot>/test/e2e/.logs/` | `emulator.log`, `dev.log`, `page.log`; the cases' verdicts are in `logs/test.log` (one row up) |
 | **This monorepo** | | |
 | root `npm test` (`workkit test --pool=1`) | the terminal; the kit's script shell saves the whole run to `.workkit/logs/suite.log` | the root's own suites under `scripts/` and `test/e2e/`, then each workspace package's block under `▶ <name>: npm test`, one row per package and the totals line |

@@ -60,6 +60,16 @@ function isFrameworkScript(command, verb) {
 }
 
 /**
+ * A dry run's answer for a target that is only planned.
+ *
+ * @param {string} what - What a real run would do.
+ * @returns {{ kind: 'plan', what: string, detail: string }} `what` for the plan line, `detail` for a summary row.
+ */
+function planOf(what) {
+  return { kind: 'plan', what, detail: `would ${what}` };
+}
+
+/**
  * How the brand-root fan-out should run `verb` on one discovered target: its
  * own `npm run <verb>`, the flags after `--` when the script is the framework's own.
  *
@@ -68,8 +78,8 @@ function isFrameworkScript(command, verb) {
  * @param {string[]} [forwarded] - Brand-level flags and args, handed to the script after `--`.
  * @param {{ dryRun?: boolean, toBrandScript?: boolean }} [options] - A dry run (a script that cannot honor
  *   it answers kind:'plan'); a brand-owned script hearing `forwarded` too (test's paths and filter).
- * @returns {{ kind: 'framework'|'custom'|'plan'|'skip'|'error', label?: string,
- *   command?: string, args?: string[], framework?: string, frameworkScript?: boolean, detail?: string }}
+ * @returns {{ kind: 'framework'|'custom'|'plan'|'skip'|'error', label?: string, command?: string, args?: string[],
+ *   framework?: string, frameworkScript?: boolean, detail?: string, what?: string }} `what`, a plan's deed for dryRunLine
  */
 function resolveTargetRun(entry, verb, forwarded = [], options = {}) {
   const row = findVerb(verb);
@@ -99,7 +109,7 @@ function resolveTargetRun(entry, verb, forwarded = [], options = {}) {
   // dryRun is answered here for every target, so either way the run is the plan
   const frameworkScript = isFrameworkScript(command, script);
   if (options.dryRun && (row.dryRun || !frameworkScript)) {
-    return { kind: 'plan', ...owner, frameworkScript, detail: `would run npm run ${script} in ${entry.dir}` };
+    return { ...planOf(`run npm run ${script} in ${entry.dir}`), ...owner, frameworkScript };
   }
 
   const hears = frameworkScript || options.toBrandScript === true;
@@ -117,7 +127,7 @@ function resolveTargetRun(entry, verb, forwarded = [], options = {}) {
  * @param {string[]} argv - The whole argv the CLI receives, the verb included.
  * @param {{ dryRun?: boolean }} [options] - A dry run: return the plan, spawn nothing.
  * @returns {{ kind: 'framework'|'plan'|'skip'|'error', label?: string, command?: string,
- *   args?: string[], framework?: string, detail?: string }}
+ *   args?: string[], framework?: string, detail?: string, what?: string }} as resolveTargetRun
  */
 function resolveTargetCommand(entry, verb, argv, options = {}) {
   const row = findVerb(verb);
@@ -140,7 +150,7 @@ function resolveTargetCommand(entry, verb, argv, options = {}) {
   }
 
   if (options.dryRun) {
-    return { kind: 'plan', framework: target.name, detail: `would run ${target.name} ${argv.join(' ')} in ${entry.dir}` };
+    return { ...planOf(`run ${target.name} ${argv.join(' ')} in ${entry.dir}`), framework: target.name };
   }
 
   return { kind: 'framework', framework: target.name, command: process.execPath, args: [binPath, ...argv], label: `omega ${argv.join(' ')}` };

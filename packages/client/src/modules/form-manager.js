@@ -15,6 +15,8 @@
 import { ready as domReady } from './dom.js';
 import { createLogger } from './logger.js';
 import { CLICK_ID_KEYS } from './attribution.js';
+import { showFieldError, clearFieldError } from './field-error.js';
+import { FormFocus } from './form-focus.js';
 import { isPlainObject } from '@omega.js/config/merge';
 
 const logger = createLogger('form-manager');
@@ -81,6 +83,7 @@ export class FormManager {
     this.state = 'initializing';
     this._isDirty = false;
     this._permanentlyDisabled = new Set();
+    this._focus = new FormFocus(this.$form);
 
     // Gates the form must wait on before ready() may arm it (see addGate)
     this._gates = new Set();
@@ -370,7 +373,8 @@ export class FormManager {
       return;
     }
 
-    // Transition to submitting
+    // Transition to submitting, which takes the focus off whatever had it in here
+    this._focus.hold();
     this._setState('submitting');
     this._setDisabled(true);
     this._showSpinner(true);
@@ -425,6 +429,27 @@ export class FormManager {
       this._setDisabled(false);
       this._showSpinner(false);
       this.showError(error.message || 'An error occurred');
+    }
+
+    this._returnFocus();
+  }
+
+  /**
+   * Put the focus on what took this form's place, for a `submit` handler that hides the form or
+   * takes it off the page. A focus the person has moved since the submit stays there.
+   * @param {HTMLElement|null} $element
+   */
+  moveFocus($element) {
+    this._focus.moveTo($element);
+  }
+
+  // Once the form's work is over: to the first value the submit handler refused
+  // (throwFieldErrors), else back to what had it
+  _returnFocus() {
+    if (Object.keys(this._fieldErrors).length === 0) {
+      this._focus.giveBack(this.state === 'submitted' ? this.config.submittedText : null);
+    } else if (!this._focus.isMoved()) {
+      this._focusFirstError();
     }
   }
 
@@ -666,65 +691,8 @@ export class FormManager {
    */
   _displayFieldErrors() {
     for (const [fieldName, message] of Object.entries(this._fieldErrors)) {
-      this._showFieldError(fieldName, message);
+      showFieldError(this.$form, fieldName, message);
     }
-  }
-
-  /**
-   * Show error on a specific field
-   */
-  _showFieldError(fieldName, message) {
-    const $field = this.$form.querySelector(`[name="${fieldName}"]`);
-    if (!$field) {
-      return;
-    }
-
-    // Radio groups: show error text under the last radio without highlighting
-    if ($field.type === 'radio') {
-      const $radios = this.$form.querySelectorAll(`[name="${fieldName}"]`);
-      const $last = $radios[$radios.length - 1];
-
-      const $parent = $last.closest('.form-check') || $last.parentElement;
-      let $feedback = $parent.querySelector('.invalid-feedback');
-      if (!$feedback) {
-        $feedback = document.createElement('div');
-        $feedback.className = 'invalid-feedback';
-        $parent.appendChild($feedback);
-      }
-
-      $feedback.textContent = message;
-      $feedback.style.display = 'block';
-      return;
-    }
-
-    // Add invalid class to field
-    $field.classList.add('is-invalid');
-
-    // Bootstrap needs `.has-validation` on the wrapping `.input-group`: the
-    // appended `.invalid-feedback` takes `:last-child` from a trailing button (the
-    // password toggle), and without the class its right corners go square.
-    const $inputGroup = $field.closest('.input-group');
-    if ($inputGroup) {
-      $inputGroup.classList.add('has-validation');
-    }
-
-    // Find or create feedback element
-    let $feedback = $field.parentElement.querySelector('.invalid-feedback');
-    if (!$feedback) {
-      $feedback = document.createElement('div');
-      $feedback.className = 'invalid-feedback';
-
-      // Insert after the field (or after the label for checkboxes)
-      if ($field.type === 'checkbox') {
-        const $parent = $field.closest('.form-check') || $field.parentElement;
-        $parent.appendChild($feedback);
-      } else {
-        $field.parentElement.appendChild($feedback);
-      }
-    }
-
-    $feedback.textContent = message;
-    $feedback.style.display = 'block';
   }
 
   /**
@@ -732,31 +700,7 @@ export class FormManager {
    */
   _clearFieldError(fieldName) {
     delete this._fieldErrors[fieldName];
-
-    const $field = this.$form.querySelector(`[name="${fieldName}"]`);
-    if (!$field) {
-      return;
-    }
-
-    // Radio groups: clear the error text under the last radio
-    if ($field.type === 'radio') {
-      const $radios = this.$form.querySelectorAll(`[name="${fieldName}"]`);
-      const $last = $radios[$radios.length - 1];
-
-      const $parent = $last.closest('.form-check') || $last.parentElement;
-      const $feedback = $parent.querySelector('.invalid-feedback');
-      if ($feedback) {
-        $feedback.style.display = 'none';
-      }
-      return;
-    }
-
-    $field.classList.remove('is-invalid');
-
-    const $feedback = $field.parentElement.querySelector('.invalid-feedback');
-    if ($feedback) {
-      $feedback.style.display = 'none';
-    }
+    clearFieldError(this.$form, fieldName);
   }
 
   /**
@@ -766,7 +710,6 @@ export class FormManager {
     for (const fieldName of Object.keys(this._fieldErrors)) {
       this._clearFieldError(fieldName);
     }
-    this._fieldErrors = {};
 
     // Clear file drop error states
     this.$form.querySelectorAll('[data-file-drop].file-drop-error').forEach(($zone) => {
@@ -817,7 +760,6 @@ export class FormManager {
       this._fieldErrors[fieldName] = message;
     }
     this._displayFieldErrors();
-    this._focusFirstError();
     throw new Error('Validation failed');
   }
 
@@ -1103,7 +1045,7 @@ export class FormManager {
   }
 
   /**
-   * Reset the form
+   * Reset the form: its values, and what was wrong with the last ones
    */
   reset() {
     /* @dev-only:start */
@@ -1113,6 +1055,7 @@ export class FormManager {
     /* @dev-only:end */
 
     this.setDirty(false);
+    this.clearFieldErrors();
     this.$form.reset();
     this._setState('ready');
   }

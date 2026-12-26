@@ -13,8 +13,9 @@ const HANG_UP = { hangUp: true };
  * Start the server, closed when the case ends.
  *
  * @param {import('node:test').TestContext} t - The case's context
- * @param {Object<string, number|object|Array>} answers - Per URL its answer: a status,
- *   `{ status, body }` (a JSON body), `HANG_UP`, or a list, one per request and the last for good.
+ * @param {Object<string, number|object|Function|Array>} answers - Per URL its answer: a status,
+ *   `{ status, body }` (a JSON body), `HANG_UP`, a function of the request that answers one of these,
+ *   or a list, one per request and the last for good.
  *   Another path on a host named here answers 404, and another host rejects
  * @returns {Promise<typeof fetch & { calls: string[], requests: object[] }>} The fetch. `calls` holds every
  *   URL it was asked for, a refused host's too, in order and spelled as in `answers`; `requests` holds
@@ -34,10 +35,12 @@ async function liveSite(t, answers) {
     const chunks = [];
 
     request.on('data', (chunk) => chunks.push(chunk));
-    request.on('end', () => {
-      requests.push({ url: spelled(href), method: request.method, headers: request.headers, body: Buffer.concat(chunks).toString() });
+    request.on('end', async () => {
+      const asked = { url: spelled(href), method: request.method, headers: request.headers, body: Buffer.concat(chunks).toString() };
+      requests.push(asked);
 
-      const next = known ? (known.queue.length > 1 ? known.queue.shift() : known.queue[0]) : 404;
+      const answer = known ? (known.queue.length > 1 ? known.queue.shift() : known.queue[0]) : 404;
+      const next = typeof answer === 'function' ? await answer(asked) : answer;
       if (next === HANG_UP) {
         request.socket.destroy();
         return;

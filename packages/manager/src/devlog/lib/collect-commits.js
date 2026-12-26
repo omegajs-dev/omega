@@ -6,6 +6,7 @@
  */
 
 const chalk = require('chalk').default;
+const { isMissingOrEmpty, isNotFound } = require('@omega.js/devkit/github-repo');
 
 // Newest-first cap per repo so fleet-wide automated pushes can't drown the digest
 const MAX_COMMITS_PER_REPO = 30;
@@ -30,17 +31,20 @@ function runPaginatedJson(api, path) {
 }
 
 /**
- * List repos for a GitHub owner — org endpoint first, user endpoint fallback
- * (devlog.providers.ghostii.orgs may mix orgs and personal accounts).
+ * List repos for a GitHub owner (devlog.providers.ghostii.orgs may mix orgs and
+ * personal accounts): the org endpoint, and the user one only when GitHub has no
+ * such org, since for an org that one holds its public repos alone.
  *
  * @param {object} api - GitHubAPI client
  * @param {string} owner - Org or user name
  * @returns {Array} Repos
+ * @throws {Error} When GitHub gave no answer
  */
 function listReposForOwner(api, owner) {
   try {
     return runPaginatedJson(api, `orgs/${owner}/repos?per_page=100`);
-  } catch {
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
     return runPaginatedJson(api, `users/${owner}/repos?per_page=100`);
   }
 }
@@ -53,6 +57,7 @@ function listReposForOwner(api, owner) {
  *
  * @param {object} params - { api, orgs, brandRepos, since, excludeRepos, excludeCommits, includePrivate }
  * @returns {{ commits: Array, repos: Array<string> }} Commits + active repo full names
+ * @throws {Error} When GitHub gave no answer for a listing or a repo: an article without it would go live
  */
 function collectCommits({ api, orgs = [], brandRepos = [], since, excludeRepos = [], excludeCommits = [], includePrivate = true }) {
   const sinceIso = since.toISOString();
@@ -96,9 +101,14 @@ function collectCommits({ api, orgs = [], brandRepos = [], since, excludeRepos =
 
     try {
       raw = runPaginatedJson(api, `repos/${owner}/${repo}/commits?since=${sinceIso}&per_page=100`);
-    } catch {
-      // Brand-derived repos may not exist yet (404) or be empty (409) — skip quietly
-      console.log(`  ${chalk.dim(`[${index + 1}/${worklist.length}]`)} ${owner}/${repo}: ${chalk.dim('unavailable (missing or empty)')}`);
+    } catch (error) {
+      if (!isMissingOrEmpty(error)) throw error;
+
+      // A brand-derived repo may not be there yet, or have no commit yet
+      const line = isNotFound(error)
+        ? chalk.yellow(`⚠ ${owner}/${repo}: not on GitHub, or this sign-in cannot see it`)
+        : `${owner}/${repo}: ${chalk.dim('empty')}`;
+      console.log(`  ${chalk.dim(`[${index + 1}/${worklist.length}]`)} ${line}`);
       return;
     }
 

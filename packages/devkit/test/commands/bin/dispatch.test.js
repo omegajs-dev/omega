@@ -8,14 +8,13 @@ const assert = require('node:assert/strict');
 const {
   describe, test, mkTmp, writeTree, run: runChild, start, alive, pidIn, describeRun, captureConsole, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
-const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { startRegistry, npmEnv } = require('@omega.js/devkit/test/loopback-registry');
 const { recordTools, NO_RECORDED_TOOLS, NPM_STAND_IN } = require('@omega.js/devkit/test/recorded-tools');
 const fs = require('fs');
 const path = require('path');
 
 const { findTarget, isBrandRoot, isBoxVerbArgv, TARGET_SUBDIRS, MANAGER, run } = require('../../../src/omega-bin.js');
-const { commandOnPath } = require('../../../src/command-path.js');
-const { day, npmEnv } = require('../../lib/_aged-package.js');
+const { day } = require('../../lib/_aged-package.js');
 
 const FIXTURES = path.join(__dirname, '..', '..', 'fixtures', 'local');
 const BRAND = path.join(FIXTURES, 'brand');
@@ -232,20 +231,6 @@ function editManifest(dir, fields) {
 }
 
 /**
- * This PATH with no `npu` on it, so an install is npm's own: npu asks its firewall's cloud first.
- * @returns {string} The PATH as it is, or with each folder that holds npu swapped for one of node and npm alone
- */
-function pathWithoutNpu() {
-  const folders = process.env.PATH.split(path.delimiter);
-  const kept = folders.filter((folder) => !fs.existsSync(path.join(folder, 'npu')));
-  if (kept.length === folders.length) return process.env.PATH;
-  const bin = mkTmp('omega-bin-npm-');
-  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
-  fs.symlinkSync(commandOnPath('npm'), path.join(bin, 'npm'));
-  return [bin, ...kept].join(path.delimiter);
-}
-
-/**
  * Start `omega update` at a staged monorepo's root, where each of `names` declares an outdated `<name>-dep`
  * and the registry lists its newer version with no tarball behind it, so an install of one fails.
  * @param {object} t - The case
@@ -264,10 +249,12 @@ async function startUpdateAt(t, names, args, bin) {
   for (const name of names) {
     editManifest(name === 'root' ? root : path.join(root, 'packages', name), { dependencies: { [`${name}-dep`]: '^1.0.0' } });
   }
+  // No npu and no Socket Firewall on its PATH, so an install is npm's own
+  const env = npmEnv(registry);
   // Never a sync run: the registry it reads is in this process
   const update = start(process.execPath, [writeRunner(root, '@omega.js/web'), 'update', ...args], {
     cwd: root,
-    env: { ...npmEnv(registry), PATH: [bin, pathWithoutNpu()].filter(Boolean).join(path.delimiter) },
+    env: bin ? { ...env, PATH: [bin, env.PATH].join(path.delimiter) } : env,
   });
   const reported = () => [...update.output().matchAll(/(\w+)-dep\s+prod\b/g)].map(([, name]) => name);
   return { update, reported, asked: registry.requests };
@@ -1134,9 +1121,10 @@ describe('omega-bin', () => {
 
   test('run(): a stop during one package\'s install ends the run on the signal\'s code, and the next package never starts', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, async (t) => {
     // No real install stays open until the stop lands, so this one does: the first names its
-    // pid and never ends, and any later one ends at once.
+    // pid and never ends, and any later one ends at once. npu, which goes first, is the same.
     const bin = writeTree({
       npm: NPM_STAND_IN,
+      npu: NPM_STAND_IN,
       'install.js': [
         "const fs = require('node:fs');",
         "const file = require('node:path').join(__dirname, 'npm.pid');",
@@ -1145,7 +1133,7 @@ describe('omega-bin', () => {
         'fs.writeFileSync(file, String(process.pid));',
       ].join('\n'),
     }, 'omega-bin-held-npm-');
-    fs.chmodSync(path.join(bin, 'npm'), 0o755);
+    for (const name of ['npm', 'npu']) fs.chmodSync(path.join(bin, name), 0o755);
     const pid = () => pidIn(path.join(bin, 'npm.pid'));
     const { update, reported } = await startUpdateAt(t, ['config', 'extension', 'root'], [], bin);
     t.after(async () => {

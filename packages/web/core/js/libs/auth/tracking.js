@@ -3,16 +3,16 @@
 // guarded per provider, so a blocked pixel never takes the sign-in with it.
 import { event } from '__main_assets__/js/libs/analytics.js';
 
-export function trackLogin(method, user) {
+export function trackLogin(method) {
+  // No event names the person: the `user_id` @omega.js/client has set rides every one
   event('login', {
     method: method,
-    user_id: user.uid,
   });
 }
 
 /**
- * The BROWSER half of `sign_up`. The server half fires from the backend's signup
- * route, and the two MUST deduplicate or every registration is counted twice:
+ * The BROWSER half of `sign_up`. The server half fires from the sign-up's job in the
+ * backend, and the two MUST deduplicate or every registration is counted twice:
  *
  *   THE DEDUPE ID IS `sign_up.<uid>`.
  *
@@ -22,7 +22,6 @@ export function trackLogin(method, user) {
 export function trackSignup(method, user) {
   event('sign_up', {
     method: method,
-    user_id: user.uid,
   }, {
     eventId: `sign_up.${user.uid}`,
   });

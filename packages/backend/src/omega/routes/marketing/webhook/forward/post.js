@@ -17,6 +17,9 @@ import { apiAddress } from '@omega.js/config/api-address';
 
 const CHILD_TIMEOUT_MS = 10000;
 
+// The mailing service's words about who reads
+export const privateBody = true;
+
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;
   const query = ctx.request.query;

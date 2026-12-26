@@ -2,7 +2,7 @@
 
 Fetch or stream Cloud Function logs from Google Cloud Logging. Requires `gcloud` CLI installed and authenticated. Auto-resolves the project ID from `service-account.json`, `.firebaserc`, or `GCLOUD_PROJECT`.
 
-> All `npx omega ...` commands must be run from the consumer project's `functions/` subdirectory. See [docs/backend/cli-firestore-auth.md](cli-firestore-auth.md) for the explanation.
+> Run every command of this page inside the backend target. At a brand root it takes `--target=<name>`: `npx omega logs:read --target=backend`.
 
 ## Commands
 
@@ -11,17 +11,19 @@ npx omega logs:read                                     # Read last 1h of logs (
 npx omega logs:read --fn omega_api                         # Filter by function name
 npx omega logs:read --fn omega_api --severity ERROR        # Filter by severity (DEBUG, INFO, WARNING, ERROR, CRITICAL)
 npx omega logs:read --since 2d --limit 100              # Custom time range and limit
-npx omega logs:read --search "72.134.242.25"            # Search textPayload for a string (IP, email, error, etc.)
-npx omega logs:read --fn omega_authBeforeCreate --search "ian@example.com" --since 7d  # Combined filters
+npx omega logs:read --search "72.134.242.25"            # Search the messages for a text (an IP, a uid, an error)
+npx omega logs:read --fn omega_authBeforeCreate --search "<uid>" --since 7d  # Combined filters
 npx omega logs:read --order asc                         # Oldest first (default: desc/newest first)
 npx omega logs:read --filter 'jsonPayload.level="error"'  # Raw gcloud filter passthrough
 npx omega logs:tail                                     # Stream live logs
 npx omega logs:tail --fn omega_paymentsWebhookOnWrite      # Stream filtered live logs
 ```
 
-Both commands save output to `functions/production.log` (overwritten on each run). `logs:read` saves raw JSON; `logs:tail` streams text.
+- Both commands save what they read to `dist/production.log`, one entry of raw JSON per line (overwritten on each run).
+- **A line names a person by user id**, never by address or name ([logging.md](../shared/logging.md#pii-and-secrets)), so search for the uid.
+- **One copy of a function serves many requests at once**, so the lines of several mix. Each line of a request carries that request's id.
 
-**Cloud Logs vs Local Logs:** These commands query **production** Google Cloud Logging. For **local/dev** logs, read `functions/dev.log` (from `npx omega serve`) or `functions/emulator.log` (from `npx omega test`) directly — they are plain text files, not gcloud.
+**Cloud Logs vs Local Logs:** These commands query **production** Google Cloud Logging. For **local/dev** logs, read `dist/dev.log` (from `npx omega serve`) or `dist/emulator.log` (from `npx omega emulator` and `npx omega test`) directly: they are plain text files, not gcloud ([logging.md](logging.md#log-files)).
 
 ## Flags
 
@@ -29,7 +31,7 @@ Both commands save output to `functions/production.log` (overwritten on each run
 |------|-------------|---------|----------|
 | `--fn <name>` | Filter by Cloud Function name (see table below) | all | both |
 | `--severity <level>` | Minimum severity: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | all | both |
-| `--search <text>` | Search textPayload for a substring (IP, email, uid, error message) | none | both |
+| `--search <text>` | Search each line's message for a text (an IP, a uid, an error), in a plain line and in a structured one | none | both |
 | `--filter <expr>` | Raw gcloud logging filter expression (appended to built-in filters) | none | both |
 | `--since <duration>` | Time range (`30m`, `1h`, `2d`, `1w`) | `1h` | read only |
 | `--limit <n>` | Max entries | `300` | read only |
@@ -39,7 +41,7 @@ Both commands save output to `functions/production.log` (overwritten on each run
 
 ## `--fn` Function Name Reference
 
-The `--fn` flag uses the **deployed Cloud Function name**, not the route path.
+- The `--fn` flag uses the **deployed Cloud Function name**, not the route path. Google's logs name a function in small letters with dashes (`omega-api`); omega turns the name you type into that one, and a raw `--filter` takes it as `resource.labels.service_name`.
 
 **@omega.js/backend built-in functions (always deployed):**
 
@@ -47,21 +49,23 @@ The `--fn` flag uses the **deployed Cloud Function name**, not the route path.
 |---------------|------|-------------|
 | `omega_api` | HTTPS | Main API router: the framework's routes (GET/POST/PUT/DELETE) and the MCP endpoint; a consumer route rides its own function |
 | `omega_authBeforeCreate` | Auth blocking | Before user creation: disposable email blocking, IP rate limiting, consumer hooks |
-| `omega_authBeforeSignIn` | Auth blocking | Before sign-in: consumer hooks |
-| `omega_authOnCreate` | Auth event | After user creation: user doc setup |
+| `omega_authBeforeSignIn` | Auth blocking | Before sign-in: the consumer hook and nothing else |
+| `omega_authOnCreate` | Auth event | After user creation: the account's base record |
 | `omega_authOnDelete` | Auth event | After user deletion |
+| `omega_usersSignupOnWrite` | Firestore trigger | The slow work of a finished sign-up: name, referral, lists, conversion, mails, the `on-signup` hook |
 | `omega_paymentsWebhookOnWrite` | Firestore trigger | Processes payment webhooks |
 | `omega_paymentsDisputeOnWrite` | Firestore trigger | Processes payment disputes |
 | `omega_notificationsOnWrite` | Firestore trigger | Sends push notifications |
 | `omega_cronDaily` | Scheduled | Daily cron (midnight UTC) |
 | `omega_cronFrequent` | Scheduled | Frequent cron (every 10 min) |
 
-**Consumer-defined functions** use the export name from `functions/index.js` (e.g., `exports.items = ...` → `--fn items`).
+**Consumer-defined functions** use the export name from `src/index.js` (e.g., `omega.functions.items = ...` → `--fn items`).
 
 **Quick lookup — which function to query:**
 - API route errors → `--fn omega_api`
 - Signup/auth blocked → `--fn omega_authBeforeCreate`
 - Sign-in issues → `--fn omega_authBeforeSignIn`
 - User doc not created → `--fn omega_authOnCreate`
+- No welcome mail, no referral, not on the mailing list → `--fn omega_usersSignupOnWrite`
 - Payment not processing → `--fn omega_paymentsWebhookOnWrite`
 - Cron job issues → `--fn omega_cronDaily` or `--fn omega_cronFrequent`

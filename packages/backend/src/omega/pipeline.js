@@ -5,18 +5,19 @@
  * Both request paths converge here: the deployed `omega_api` function and the
  * custom server's express routes (index.js), and a consumer's own Cloud
  * Function through `omega.routes.run()`. Each step reads and writes one shared state
- * (`{ omega, ctx, req, res, routePath, options, handler, settings }`) and
- * returns true when it ENDED the request (a response went out); `run()` stops
- * there. The route handler receives `{ ctx, omega, user, data, usage, analytics }`.
+ * (`{ omega, ctx, req, res, routePath, options, route, handler, settings }`) and
+ * returns true when it ENDED the request (a response went out); `run()` stops there,
+ * and answers a throw of any step. The handler receives `{ ctx, omega, user, data, usage, analytics }`.
  */
 const path = require('path');
 const fs = require('fs');
 const JSON5 = require('json5');
+const jetpack = require('fs-jetpack');
 const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 const Context = require('./context.js');
 const Settings = require('./services/settings.js');
-const { loadHandler: loadHandlerFile } = require('./libraries/load-handler.js');
-const { projectUserForLog, redactHeadersForLog, redactDataForLog, safeStringify } = require('./helpers/log-redaction.js');
+const { loadRoute } = require('./libraries/load-handler.js');
+const { projectUserForLog, redactHeadersForLog, redactDataForLog, describeBodyForLog } = require('./helpers/log-redaction.js');
 
 // The one CORS policy every request passes (the MCP lane and the custom server included)
 const cors = require('cors')({ origin: true });
@@ -104,8 +105,12 @@ function guardDevOnly({ ctx, routePath }) {
   }
 }
 
-// The pipeline's options, defaulted. routesDir/schemasDir default to the consumer's own.
-function resolveOptions({ omega, routePath, options }) {
+// The pipeline's options, defaulted, on a copy: a brand may hand one object to several
+// routes. routesDir/schemasDir default to the consumer's own.
+function resolveOptions(state) {
+  const { omega, routePath } = state;
+  const options = { ...state.options };
+
   options.authenticate = typeof options.authenticate === 'boolean' ? options.authenticate : true;
   options.setupAnalytics = typeof options.setupAnalytics === 'boolean' ? options.setupAnalytics : true;
   options.setupUsage = typeof options.setupUsage === 'boolean' ? options.setupUsage : true;
@@ -116,6 +121,8 @@ function resolveOptions({ omega, routePath, options }) {
   options.parseMultipart = typeof options.parseMultipart === 'undefined' ? true : options.parseMultipart;
   options.routesDir = typeof options.routesDir === 'undefined' ? `${omega.cwd}/routes` : options.routesDir;
   options.schemasDir = typeof options.schemasDir === 'undefined' ? `${omega.cwd}/schemas` : options.schemasDir;
+
+  state.options = options;
 }
 
 // Parse multipart/form-data: the body is the `json` field whole, or the fields
@@ -144,14 +151,42 @@ async function parseMultipart({ ctx, req, options }) {
   }
 }
 
-// The request trace and its headers, credentials redacted (helpers/log-redaction.js)
-function logRequest({ ctx }) {
-  const { data, headers, geolocation } = ctx.request;
+// The route's file: the method's own (get.js, post.js) first, then index.js. It is loaded once,
+// and what a load threw is kept, for the request has its line before loadHandler() answers
+function findRoute(state) {
+  if (state.route) {
+    return state.route;
+  }
+
+  const { ctx, routePath, options } = state;
+  const dir = path.resolve(options.routesDir, routePath.replace('.js', ''));
+  // Existence is checked BEFORE require so a route module's own broken require
+  // can't be mistaken for a missing file
+  const file = [`${ctx.request.method.toLowerCase()}.js`, 'index.js'].find((name) => fs.existsSync(path.join(dir, name)));
+
+  try {
+    const loaded = file ? loadRoute(path.join(dir, file)) : {};
+
+    state.route = { dir, file, ...loaded };
+  } catch (error) {
+    state.route = { dir, file, error };
+  }
+
+  return state.route;
+}
+
+// The request trace and its headers, credentials and the person hidden (helpers/log-redaction.js).
+// Only a route that loaded can say its body may be shown, and a wakeup loads none
+function logRequest(state) {
+  const { ctx } = state;
+  const { data, body, query, headers, geolocation } = ctx.request;
   const method = ctx.request.method.toLowerCase();
   const strippedUrl = stripUrl(ctx.request.url);
+  const isShown = !data.wakeup && findRoute(state).privateBody === false;
+  const sent = isShown ? redactDataForLog(data) : { ...redactDataForLog(query), body: describeBodyForLog(body) };
 
-  ctx.log(`Middleware.process(): Request (${geolocation.ip || 'unknown'} @ ${geolocation.country || '?'}, ${geolocation.region || '?'}, ${geolocation.city || '?'}) [${method} > ${strippedUrl}]`, safeStringify(redactDataForLog(data)));
-  ctx.log(`Middleware.process(): Headers`, safeStringify(redactHeadersForLog(headers)));
+  ctx.log(`Middleware.process(): Request (${geolocation.ip || 'unknown'} @ ${geolocation.country || '?'}, ${geolocation.region || '?'}, ${geolocation.city || '?'}) [${method} > ${strippedUrl}]`, JSON.stringify(sent));
+  ctx.log(`Middleware.process(): Headers`, JSON.stringify(redactHeadersForLog(headers)));
 }
 
 // Wakeup trigger: quit immediately, before the route module is even required,
@@ -165,40 +200,35 @@ function wakeup({ ctx }) {
   }
 }
 
-// Load the handler: the method file (get.js, post.js) first, then index.js.
-// Existence is checked BEFORE require so a route module's own broken require
-// can't be mistaken for a missing file, and a route DIR with neither file for
-// this method answers an honest 405 instead of a 500.
+// Take the handler of the route's file. A route DIR with no file for this method
+// answers an honest 405 instead of a 500.
 function loadHandler(state) {
-  const { ctx, routePath, options } = state;
+  const { ctx, routePath } = state;
   const method = ctx.request.method.toLowerCase();
-  const routesDir = path.resolve(options.routesDir, routePath.replace('.js', ''));
+  const { dir, file, handler, error } = findRoute(state);
 
-  try {
-    const methodFile = `${method}.js`;
-    const methodFilePath = path.resolve(routesDir, methodFile);
-    const indexPath = path.resolve(routesDir, 'index.js');
-
-    if (fs.existsSync(methodFilePath)) {
-      state.handler = loadHandlerFile(methodFilePath);
-      ctx.log(`Middleware.process(): Loaded route: ${methodFile}`);
-    } else if (fs.existsSync(indexPath)) {
-      state.handler = loadHandlerFile(indexPath);
-      ctx.log(`Middleware.process(): Method-specific file (${methodFile}) not found, using index.js`);
-    } else if (fs.existsSync(routesDir)) {
-      ctx.respond(new Error(`Method not allowed: ${method.toUpperCase()} is not supported by ${routePath}`), {code: 405});
-
-      return true;
-    } else {
-      ctx.respond(new Error(`Unable to load route @ (${routePath}): route does not exist`), {code: 404});
-
-      return true;
-    }
-  } catch (e) {
-    ctx.respond(new Error(`Unable to load route @ (${routePath}): ${e.message}`), {code: 500});
+  if (error) {
+    ctx.respond(new Error(`Unable to load route @ (${routePath}): ${error.message}`), {code: 500});
 
     return true;
   }
+
+  if (!file && fs.existsSync(dir)) {
+    ctx.respond(new Error(`Method not allowed: ${method.toUpperCase()} is not supported by ${routePath}`), {code: 405});
+
+    return true;
+  }
+
+  if (!file) {
+    ctx.respond(new Error(`Unable to load route @ (${routePath}): route does not exist`), {code: 404});
+
+    return true;
+  }
+
+  state.handler = handler;
+  ctx.log(file === `${method}.js`
+    ? `Middleware.process(): Loaded route: ${file}`
+    : `Middleware.process(): Method-specific file (${method}.js) not found, using index.js`);
 }
 
 // Resolve the caller into ctx.user
@@ -222,7 +252,8 @@ function attachUsage({ ctx, options }) {
 function logUser({ ctx }) {
   const user = ctx.user;
 
-  ctx.log(`Middleware.process(): User (${user.auth.uid}, ${user.auth.email}, ${user.subscription.product.id}=${user.subscription.status} (resolved: ${user.plan})):`, safeStringify(projectUserForLog(user)));
+  ctx.log(`Middleware.process(): User (${user.auth.uid}, ${user.subscription.product.id}=${user.subscription.status} (resolved: ${user.plan})):`, JSON.stringify(projectUserForLog(user)));
+  ctx.debug(`Middleware.process(): The address of ${user.auth.uid}:`, user.auth.email);
 }
 
 // Analytics as the caller: the uid, else the IP, else 'unknown'
@@ -262,7 +293,7 @@ function resolveData(state) {
   // Log multipart files if they exist
   const files = ctx.request.multipart.files || {};
   if (files) {
-    ctx.log(`Middleware.process(): Multipart files`, safeStringify(files));
+    ctx.log(`Middleware.process(): Multipart files`, JSON.stringify(redactDataForLog(files)));
   }
 }
 
@@ -274,33 +305,56 @@ function trim({ omega, ctx }) {
 // Optional HTML strip (off by default, opt in with `{ sanitize: true }`); respects
 // `sanitize: false` on individual schema fields. Sanitize at the HTML-insertion
 // site instead unless you need a belt-and-suspenders pass here.
-function sanitize({ omega, ctx, options, settings }) {
+function sanitize({ omega, ctx, options, settings, route }) {
   if (options.sanitize) {
     ctx.data = sanitizeWithSchema(omega.utilities, ctx.data, settings ? settings.declaration : null);
   }
 
-  ctx.log(`Middleware.process(): Resolved settings with schema=${options.schema}`, safeStringify(ctx.data));
+  ctx.log(`Middleware.process(): Resolved settings with schema=${options.schema}`, JSON.stringify(route.privateBody ? describeBodyForLog(ctx.data) : redactDataForLog(ctx.data)));
 }
 
-// Run the route. The route answers through ctx.respond() itself; a throw or a
-// rejection is answered here with its own code.
-function runHandler({ omega, ctx, handler }) {
-  const context = {
+// Run the route, which answers through ctx.respond() itself
+async function runHandler({ omega, ctx, handler }) {
+  await handler({
     ctx: ctx,
     omega: omega,
     user: ctx.user,
     data: ctx.data,
     usage: ctx.usage,
     analytics: ctx.analytics,
+  });
+}
+
+// Answer what a step or the route threw, with its own code. A request that could not
+// even be read has no context, so its answer goes out through one that holds no request.
+function answerError({ omega, ctx, res }, error) {
+  const answering = ctx || new Context(omega, { res });
+
+  answering.respond(error, { code: error instanceof Error ? error.code : 500 });
+}
+
+// Remove the request's own folder (its uploads, a route's downloads) once it has answered:
+// it sits in the memory of an instance that serves many more. A route may still be
+// streaming a file out of it, so an answer under way is waited for.
+function removeFiles({ ctx, res }) {
+  // A request that could not be read has no folder
+  if (!ctx) {
+    return;
+  }
+
+  const remove = () => {
+    // Nothing above hears a throw from here, and one that nobody hears ends the instance
+    try {
+      jetpack.remove(ctx.tmpdir);
+    } catch (e) {
+      ctx.report(e);
+    }
   };
 
-  try {
-    handler(context)
-      .catch(e => {
-        return ctx.respond(e, {code: e.code});
-      });
-  } catch (e) {
-    ctx.respond(e, {code: e.code});
+  if (res.writableEnded === false && !res.destroyed) {
+    res.once('close', remove);
+  } else {
+    remove();
   }
 }
 
@@ -336,19 +390,30 @@ function run(omega, routePath, req, res, options) {
   return cors(req, res, async () => {
     const state = {
       omega: omega,
-      ctx: new Context(omega, { req, res }),
+      ctx: null,
       req: req,
       res: res,
       routePath: routePath,
       options: options || {},
+      route: null,
       handler: null,
       settings: null,
     };
 
-    for (const step of STEPS) {
-      if (await step(state)) {
-        return;
+    // cors() drops what this callback returns, so a throw let out of here is never answered,
+    // and Google's framework ends the instance on it, with every other request it is serving
+    try {
+      state.ctx = new Context(omega, { req, res });
+
+      for (const step of STEPS) {
+        if (await step(state)) {
+          return;
+        }
       }
+    } catch (e) {
+      answerError(state, e);
+    } finally {
+      removeFiles(state);
     }
   });
 }

@@ -4,7 +4,7 @@ const logger = build.logger('translate');
 const { series } = require('gulp');
 const jetpack = require('fs-jetpack');
 const path = require('path');
-const JSON5 = require('json5');
+const { readConfigFile } = require('@omega.js/config');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const {
   resolveTranslationSettings,
@@ -33,18 +33,14 @@ function warnCold(settings, lang, namespace, cold) {
   logger.warn(`[${lang}] ${namespace}: ${cold.length} string(s) have no saved translation and ship in ${settings.default}: ${cold.join(', ')}. Build locally to translate them, then commit translations/`);
 }
 
-// Helper: Read and parse config/messages.json (JSON5 → object)
+// Helper: Read and parse config/messages.json (JSON5 → object). Null for a file that is
+// not there; one that does not parse fails the build, which would ship with no locale
 function readConfigMessages() {
   if (!jetpack.exists(configMessagesPath)) {
     return null;
   }
 
-  try {
-    return JSON5.parse(jetpack.read(configMessagesPath));
-  } catch (e) {
-    logger.error(`Failed to parse config/messages.json: ${e.message}`);
-    return null;
-  }
+  return readConfigFile(configMessagesPath);
 }
 
 // Helper: translation settings from the RESOLVED config (brand root included)
@@ -73,7 +69,7 @@ function composeMessages(enMessages, lang, baseDir) {
 async function deployTranslations(complete) {
   const enMessages = readConfigMessages();
   if (!enMessages) {
-    logger.warn('config/messages.json not found or invalid, skipping');
+    logger.warn('config/messages.json not found, skipping');
     return complete();
   }
 
@@ -113,7 +109,7 @@ async function translateMessages(complete) {
 
   const enMessages = readConfigMessages();
   if (!enMessages) {
-    logger.warn('config/messages.json not found or invalid, skipping');
+    logger.warn('config/messages.json not found, skipping');
     return complete();
   }
 

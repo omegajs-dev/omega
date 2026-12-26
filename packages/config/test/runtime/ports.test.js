@@ -14,6 +14,7 @@ const { randomInt } = require('node:crypto');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 
 const {
@@ -335,6 +336,16 @@ describe('ports', () => {
     // macOS/Linux CI? Use an implausible high pid instead: kill(pid, 0) throws
     // ESRCH for non-existent pids, which is the staleness signal.
     fs.writeFileSync(file, JSON.stringify({ ports: { hosting: 5102 }, pid: 999999999 }));
+    assert.strictEqual(readPortsFile(dir), null);
+  });
+
+  // No process outlives a start of the computer, so the pid in such a file is a stranger's: here this process's own
+  test('ports file: one from before the last start of the computer is stale, though its pid runs', () => {
+    const dir = mkTmp('ports-test-');
+    const file = writePortsFile(dir, { hosting: 5102 });
+    const startedAt = new Date(Date.now() - (os.uptime() + 3600) * 1000).toISOString();
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), startedAt }));
+
     assert.strictEqual(readPortsFile(dir), null);
   });
 

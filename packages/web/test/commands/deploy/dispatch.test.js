@@ -5,13 +5,15 @@
  * `test/commands/deploy/dispatch.test.js`. A config the check refuses stops every
  * lane ahead of all of it.
  *
- * Offline by construction: that function, the scaffold and the precheck are stubs.
+ * Offline by construction: that function, the scaffold and the precheck are stubs. The
+ * case of a newer omega runs the real precheck, over stand-in tools and a registry on
+ * this machine.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, ownEnv, assertStubsLoaded,
+  describe, test, mkTmp, ownEnv, captureConsole, withOrigin, assertStubsLoaded,
 } = require('@omega.js/web/test');
 
 const DEPLOY = require.resolve('../../../dist/commands/deploy.js');
@@ -19,6 +21,9 @@ const DEPLOY = require.resolve('../../../dist/commands/deploy.js');
 const devkitDispatch = require('../../../dist/vendor/devkit/deploy-dispatch.js');
 const attachLogFile = require('../../../dist/vendor/devkit/attach-log-file.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
+const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
+const { omegaOut } = require('../../../dist/vendor/devkit/test/omega-out.js');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const ensureTargetLib = require('../../../dist/commands/lib/ensure-target.js');
 const deployPrecheckLib = require('../../../dist/commands/lib/deploy-precheck.js');
 
@@ -60,12 +65,13 @@ function stageBrand(web = {}, production) {
  * from the cache and re-required inside the patch.
  *
  * @param {Function} dispatch - What `dispatchAndFollow` does for this run.
- * @param {object} [options] - Extra verb options for this run (the fan-out's `--snapshot`).
+ * @param {object} [options] - Extra verb options for this run (the fan-out's `--snapshot`, an `env` of its own).
  * @param {string} [targetDir] - The staged target (default: a brand with nothing wrong in it).
+ * @param {Function} [precheck] - What the precheck does for this run (default: nothing).
  * @returns {Promise<{ handed: object[], ran: string[], error: Error|null, targetDir: string }>} The run's record:
  *   what the function was handed, and each stubbed step that ran, in order.
  */
-async function runDeploy(dispatch, options = {}, targetDir = stageBrand()) {
+async function runDeploy(dispatch, options = {}, targetDir = stageBrand(), precheck = async () => {}) {
   const handed = [];
   const ran = [];
   const patched = [
@@ -75,7 +81,10 @@ async function runDeploy(dispatch, options = {}, targetDir = stageBrand()) {
       return dispatch(args);
     }],
     [ensureTargetLib, 'ensureTarget', () => { ran.push('scaffold'); }],
-    [deployPrecheckLib, 'deployPrecheck', async () => { ran.push('secrets'); }],
+    [deployPrecheckLib, 'deployPrecheck', async (args) => {
+      ran.push('secrets');
+      return precheck(args);
+    }],
   ];
 
   assertStubsLoaded(DEPLOY, patched.map(([module]) => module));
@@ -91,7 +100,7 @@ async function runDeploy(dispatch, options = {}, targetDir = stageBrand()) {
   let error = null;
   try {
     // The tee declines under a runner; the cases read logs/deploy.log on every machine.
-    await require(DEPLOY)({ ...options, env: ownEnv(CI_FLAGS) });
+    await require(DEPLOY)({ env: ownEnv(CI_FLAGS), ...options });
   } catch (e) {
     error = e;
   } finally {
@@ -132,6 +141,26 @@ describe('deploy-dispatch', () => {
     const { error } = await runDeploy(async () => { throw red; });
 
     assert.strictEqual(error, red);
+  });
+
+  test('deploy: a website that is behind says so, installs nothing and is dispatched all the same', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { env: { PATH }, ran: started } = recordTools({ gh: {}, ...INSTALL_TOOLS });
+    const targetDir = stageBrand();
+    const brandRoot = path.join(targetDir, '..', '..');
+    const { setting } = await omegaOut(t, targetDir, '@omega.js/web', { installed: '0.57.0', latest: '0.58.0' });
+    fs.writeFileSync(path.join(brandRoot, ENV_FILE), 'MY_KEY="fixture"\n');
+    withOrigin(brandRoot, 'git@github.com:Acme-Org/acme-omega.git');
+    const lines = captureConsole(t, ['log', 'warn']);
+
+    const { ran, error } = await runDeploy(ends, {
+      env: { ...ownEnv(CI_FLAGS), ...setting, PATH },
+    }, targetDir, deployPrecheckLib.deployPrecheck);
+
+    assert.strictEqual(error, null, error && error.message);
+    assert.deepStrictEqual(ran, ['scaffold', 'secrets', 'dispatch']);
+    const line = 'omega 0.58.0 is out, and this target has 0.57.0, which is what this deploy sends out.';
+    assert.strictEqual(lines.filter((said) => said.includes(line)).length, 1, lines.join('\n'));
+    assert.deepStrictEqual(started().filter((command) => command.includes(' install')), []);
   });
 
   // The secrets reach the brand's repo in the precheck, so a config read after it is read too late

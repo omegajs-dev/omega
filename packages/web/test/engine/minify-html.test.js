@@ -2,14 +2,20 @@
  * Production HTML minification.
  * Unit: the extraction dance (JSON-LD minified as JSON, inline scripts
  * esbuild-minified, IE conditionals survive keep_comments:false, broken
- * blocks ship verbatim). Integration: the transform mounts for
- * environment 'production' ONLY, and only touches .html outputs: the
- * meta-files (sitemap, feeds, robots.txt) ship exactly as rendered.
+ * blocks ship verbatim, and code in an attribute is that attribute's value).
+ * Integration: the transform mounts for environment 'production' ONLY, and
+ * only touches .html outputs: the meta-files (sitemap, feeds, robots.txt)
+ * ship exactly as rendered.
  */
+const cheerio = require('cheerio');
+const fs = require('node:fs');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { minifyHtml } = require('../../dist/minify-html.js');
+const { tagsOf, attributesOf } = require('../../dist/page-tags.js');
 const { buildWith, miniData } = require('../lib/build.js');
+const { WEB, CLIENT_DIR } = require('../lib/web-target.js');
 
 const PAGE = `<!DOCTYPE html>
 <html lang="en">
@@ -58,7 +64,43 @@ const COMMENTED_HEAD = `<!DOCTYPE html>
   <body><p>hi</p></body>
 </html>`;
 
+// The code a copy button can hold in its attribute, each a thing the minifier takes out of a page where it is real
+const COPIED = {
+  'a script': '<script>alert(1)</script>',
+  'the opening tag of a script': 'see <script> tag',
+  'a comment': '<!-- note --> text',
+  'a JSON-LD script': '<script type="application/ld+json">{ "a": 1 }</script>',
+  'an IE conditional': '<!--[if IE]><p>old</p><![endif]-->',
+};
+
+/** A copy button that holds `code`, with a real comment and a real script after it. */
+const copyPage = (code) => `<button data-code='${code}'>Copy</button><!-- a note --><p>After</p><script>\n  alert( 1 );\n</script>`;
+
+// Omega's own css and js that runs on a built page: web's, and the client's as a build takes it. The vendored
+// Bootstrap is left out.
+const PAGE_CODE = [...['core', 'defaults', 'runtime', 'scaffold', 'themes'].map((folder) => path.join(WEB, folder)), path.join(CLIENT_DIR, 'dist', 'modules')];
+const CODE_FILE = /\.(?:js|scss|css|html|md)$/;
+
+// The minifier keeps the type of an `input`, whose default is another one
+const SELECTS_SUBMIT = /(?<!\binput)\[type=\\?["']?submit\\?["']?\]/;
+const COMMENT_LINE = /^\s*(?:\/\/|\/?\*)/;
+
+/** Each line of a file that selects a button by `type="submit"`, a comment left out, as `<path>:<line>`. */
+function submitSelectors(folder) {
+  return fs.readdirSync(folder, { recursive: true })
+    .filter((file) => CODE_FILE.test(file) && !file.split(path.sep).includes('bootstrap'))
+    .flatMap((file) => fs.readFileSync(path.join(folder, file), 'utf8').split('\n').flatMap((line, index) => (
+      SELECTS_SUBMIT.test(line) && !COMMENT_LINE.test(line) ? [`${path.join(folder, file)}:${index + 1}`] : [])));
+}
+
 describe('minify-html', () => {
+  test('minifyHtml: a button loses type="submit", the default, so no css or js of omega selects one by it', () => {
+    const $ = cheerio.load(minifyHtml('<form><button type="submit" data-action="go">Go</button><button type="button">Stop</button><input type="submit"></form>'));
+
+    assert.deepStrictEqual($('form').children().get().map(($one) => $one.attribs.type), [undefined, 'button', 'submit']);
+    assert.deepStrictEqual(PAGE_CODE.flatMap(submitSelectors), [], 'select it by its data-action, or by `button:not([type="button"], [type="reset"])`');
+  });
+
   test('minifyHtml: collapses whitespace/comments, JSON-LD stays valid JSON, IE conditional survives', () => {
     const out = minifyHtml(PAGE);
 
@@ -82,6 +124,28 @@ describe('minify-html', () => {
     assert.ok(out.includes('const = broken('), 'unparseable script verbatim');
   });
 
+  test('minifyHtml: a script of plain JSON keeps a list, and an object with nothing in it', () => {
+    for (const data of ['[1, 2]', '{}']) {
+      const out = minifyHtml(`<script type="application/json">${data}</script>`);
+
+      assert.strictEqual(cheerio.load(out)('script').text().replace(/\s/g, ''), data.replace(' ', ''));
+    }
+  });
+
+  // The pair in the second makes a browser read past the script's own closing tag, which neither half does alone
+  for (const [what, escaped, meant] of [
+    ['a closing tag', '\\u003c/script>', '</script>'],
+    ['the start of a comment and of a script', '\\u003c!-- \\u003cscript>', '<!-- <script>'],
+  ]) {
+    test(`minifyHtml: JSON-LD whose text holds ${what}, escaped, keeps it and ends where it did`, () => {
+      const $ = cheerio.load(minifyHtml(`<script type="application/ld+json">{ "name": "a ${escaped} b" }</script><p>After</p>`));
+
+      assert.deepStrictEqual(JSON.parse($('script').text()), { name: `a ${meant} b` });
+      $('script').remove();
+      assert.strictEqual($('body').text(), 'After', 'the words of the page alone');
+    });
+  }
+
   test('a head comment that mentions <script keeps every tag that follows it', () => {
     const out = minifyHtml(COMMENTED_HEAD);
 
@@ -91,6 +155,24 @@ describe('minify-html', () => {
     assert.ok(out.includes('first-paint.js'), 'the module script ships');
     assert.ok(out.includes('<!-- not a comment -->'), 'a comment-shaped string inside a script body is script text');
     assert.ok(!out.includes('Analytics origins'), 'the ordinary comments are still eaten');
+  });
+
+  for (const [what, code] of Object.entries(COPIED)) {
+    test(`minifyHtml: an attribute that holds ${what} keeps its value, and none of it is shown on the page`, () => {
+      const out = minifyHtml(copyPage(code));
+      const $ = cheerio.load(out);
+      $('script').remove();
+
+      assert.strictEqual(Object.fromEntries(attributesOf(tagsOf(out).join('')))['data-code'], code);
+      assert.strictEqual($('body').text(), 'CopyAfter', 'the words of the page alone');
+    });
+  }
+
+  test('minifyHtml: after an attribute that mentions <script, a real comment is dropped and a real script made small', () => {
+    const out = minifyHtml(copyPage(COPIED['the opening tag of a script']));
+
+    assert.match(cheerio.load(out)('script').text(), /^alert\(1\);?$/);
+    assert.ok(!out.includes('a note'), 'the comment is dropped');
   });
 
   test('minifyHtml: an inline script holding an es2021 form ships in its es2020 form', () => {

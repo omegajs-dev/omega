@@ -1,6 +1,6 @@
 /**
- * The headless browser every e2e lane drives: the BRAND ROOT's puppeteer on the
- * one Chrome devkit's chrome.js names, launched with one set of args, closed
+ * The headless browser every e2e lane drives: the puppeteer of the brand's manager on
+ * the one Chrome devkit's chrome.js names, launched with one set of args, closed
  * within a bounded grace. The launch args are the lane contract: `--no-sandbox` +
  * `--disable-dev-shm-usage` start a CI container's Chrome,
  * `--ignore-certificate-errors` loads the mkcert origin.

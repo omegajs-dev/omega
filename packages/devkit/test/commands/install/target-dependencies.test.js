@@ -1,10 +1,9 @@
 /**
- * Unit tests for src/target-dependencies.js: the shared peer-dependency and
- * framework-freshness checks every framework's ensure-target / deploy-precheck
- * rides.
+ * Unit tests for src/target-dependencies.js: the shared check of the packages omega
+ * needs beside it, which every framework's ensure-target rides.
  *
  * The installer is the framework's own argument and records here, so no npm
- * install runs; the freshness check reads a real registry on a loopback port.
+ * install runs.
  */
 
 const assert = require('node:assert/strict');
@@ -12,8 +11,7 @@ const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { readProject, ensurePeerDependencies, updateManager } = require('../../../src/target-dependencies');
-const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { readProject, ensurePeerDependencies } = require('../../../src/target-dependencies');
 
 function tmpTarget(manifest) {
   const dir = mkTmp('devkit-target-deps-');
@@ -88,7 +86,7 @@ describe('target-dependencies', () => {
     assert.ok(!words(calls[1]).includes('--save-dev'));
   });
 
-  test('a peer one minor behind installs with --ignore-scripts; the framework update never does', async (t) => {
+  test('a peer one minor behind installs with --ignore-scripts, in the target', async () => {
     const dir = tmpTarget({ name: 'consumer', dependencies: { gulp: '5.0.0' } });
     const { calls, configs, safeInstall } = installer();
 
@@ -105,21 +103,27 @@ describe('target-dependencies', () => {
     assert.ok(words(calls[0]).includes('--ignore-scripts'), 'peer alignment runs no lifecycle scripts');
     // The install lands in the target, never in whatever folder the verb was typed from.
     assert.deepStrictEqual(configs.map((config) => config?.config?.cwd), [dir], 'every install runs in the target');
-
-    // The framework's own update keeps its scripts: electron's postinstall fetches the binary.
-    const framework = tmpTarget({ name: 'consumer', dependencies: { '@omega.js/desktop': '1.0.0' } });
-    fs.mkdirSync(path.join(framework, 'node_modules', '@omega.js', 'desktop'), { recursive: true });
-    fs.writeFileSync(path.join(framework, 'node_modules', '@omega.js', 'desktop', 'package.json'), JSON.stringify({ name: '@omega.js/desktop', version: '1.0.0' }));
-    const update = installer();
-    const registry = await startRegistry({ '@omega.js/desktop': { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
-    t.after(() => registry.close());
-
-    await updateManager({ projectDir: framework, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall: update.safeInstall, env: registry.env });
-
-    assert.strictEqual(update.calls.length, 1, 'a minor framework release installs');
-    assert.ok(words(update.calls[0]).includes('@omega.js/desktop@1.1.0'));
-    assert.ok(!words(update.calls[0]).includes('--ignore-scripts'));
   });
+
+  // npm writes a `^` in front of a version it is told nothing about
+  for (const [spec, flags] of [['5.0.0', ['--save-exact']], ['~5.0.0', ['--save-prefix="~"']], ['^5.0.0', []]]) {
+    test(`a peer the target holds as ${spec} is saved in that shape again`, async () => {
+      const dir = tmpTarget({ name: 'consumer', devDependencies: { gulp: spec } });
+      const { calls, safeInstall } = installer();
+
+      await ensurePeerDependencies({
+        projectDir: dir,
+        package: { peerDependencies: { gulp: '^5.1.0' } },
+        log: () => {},
+        dependencyMap: { gulp: 'dev' },
+        safeInstall,
+      });
+
+      assert.strictEqual(calls.length, 1);
+      assert.ok(words(calls[0]).includes('gulp@5.1.0'), calls[0]);
+      assert.deepStrictEqual(words(calls[0]).filter((word) => /^--save-(exact|prefix)/.test(word)), flags);
+    });
+  }
 
   test('a peer one MAJOR behind installs nothing and prints the by-hand install line', async (t) => {
     const dir = tmpTarget({ name: 'consumer', devDependencies: { gulp: '4.0.0', 'some-dep': '2.0.0' } });
@@ -162,27 +166,5 @@ describe('target-dependencies', () => {
       assert.ok(words(calls[0]).includes('--ignore-scripts'), declared);
       assert.doesNotMatch(said, /major/i, `${declared}: a major-gap refusal was printed`);
     }
-  });
-
-  test('updateManager: a dry run installs nothing, and a line names the version a real one would install', async (t) => {
-    const dir = tmpTarget({ name: 'consumer', devDependencies: { '@omega.js/desktop': '1.0.0' } });
-    const { calls, safeInstall } = installer();
-    const registry = await startRegistry({ '@omega.js/desktop': { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
-    t.after(() => registry.close());
-
-    const said = await printed(t, (sink) => updateManager({
-      projectDir: dir, package: { name: '@omega.js/desktop' }, log: sink, error: sink, safeInstall, dryRun: true, env: registry.env,
-    }));
-
-    assert.deepStrictEqual(calls, []);
-    assert.match(said, /would.*1\.1\.0/i);
-  });
-
-  test('updateManager: an uninstalled framework is a loud error, not a silent skip', async () => {
-    const dir = tmpTarget({ name: 'consumer' });
-    const { calls, safeInstall } = installer();
-
-    await assert.rejects((() => updateManager({ projectDir: dir, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall }))(), { message: /No installed version of @omega\.js\/desktop found/ });
-    assert.deepStrictEqual(calls, [], 'nothing is installed on the way out');
   });
 });

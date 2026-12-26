@@ -12,7 +12,6 @@ const FirebaseAuthTest = require('./firebase-auth');
 const JavaInstalledTest = require('./java-installed');
 const GcloudCliTest = require('./gcloud-cli');
 const FunctionsPackageTest = require('./functions-package');
-const OmegaBackendTest = require('./omega-backend');
 const NpmProjectScriptsTest = require('./npm-project-scripts');
 const OmegaConfigTest = require('./omega-config');
 const ProjectIdConsistencyTest = require('./project-id-consistency');
@@ -57,7 +56,6 @@ function getTests(context) {
     new JavaInstalledTest(context),
     new GcloudCliTest(context),
     new FunctionsPackageTest(context),
-    new OmegaBackendTest(context),
     new NpmProjectScriptsTest(context),
     new OmegaConfigTest(context),
     new ServiceAccountTest(context),

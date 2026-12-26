@@ -14,6 +14,7 @@ const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require(
 const path = require('node:path');
 const { brandPage } = require('../../lib/brand-page.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
 const { CLOUD } = require('../../lib/google-auth.js');
 
@@ -56,7 +57,7 @@ describe('admin-users-edit', { skip: RULES_SKIP || needs('firebase', 'java') }, 
   test('the edit form saves the expiry as the end of its UTC day, wherever the admin is', async (t) => {
     const firebase = await startFirebase({ projectId: 'demo-omega-web-admin-users-edit', prefix: 'omega-web-admin-users-edit-', rules: frameworkRules() });
     t.after(() => firebase.stop());
-    const admin = await firebase.account({ doc: { roles: { admin: true } } });
+    const admin = await firebase.account({ doc: settledDoc({ roles: { admin: true } }) });
     const member = await firebase.account({ doc: { subscription: { product: { id: 'premium' } } } });
 
     // Still Dec 31 in Los Angeles when it is already Jan 1 in UTC

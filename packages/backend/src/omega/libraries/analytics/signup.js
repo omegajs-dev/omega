@@ -4,14 +4,14 @@
  * the uid is the one thing both sides hold before either fires.
  *
  * This half goes only to the providers whose row dedupes on event_id; GA4 has
- * no cross-source event_id dedupe, so the browser half owns it. It fires from
- * `routes/user/signup`, the post-auth request that carries the IP, the user
- * agent and the platform cookies, behind that route's `flags.signupProcessed`
- * gate. A surface that never posts that request (desktop, extension) fires no
- * server half. The contract: docs/shared/analytics.md (The placement rule).
+ * no cross-source event_id dedupe, so the browser half owns it. It is a part of
+ * the sign-up job (libraries/signup), which runs once per account, and reads the
+ * IP, the user agent and the platform cookies off the record the browser's request
+ * filled. The contract: docs/shared/analytics.md (The placement rule).
  */
+const { signInMethod } = require('@omega.js/client/modules/sign-in-method.js');
 const { ANALYTICS_PROVIDERS } = require('@omega.js/config/analytics-providers');
-const { deliverConversion } = require('./conversions.js');
+const { deliverConversion, delivered } = require('./conversions.js');
 const { buildAttributionContext, buildIdentity } = require('./match-data.js');
 
 /**
@@ -32,8 +32,8 @@ function buildSignupFire({ authUser, userRecord, request }) {
   return {
     event: 'sign_up',
     params: {
-      method: resolveSignupMethod(authUser),
-      user_id: uid,
+      // An account that names no provider counts as an email one
+      method: signInMethod(authUser) || 'email',
     },
     attribution: buildAttributionContext(userRecord?.attribution),
     identity: buildIdentity({
@@ -55,45 +55,35 @@ function buildSignupFire({ authUser, userRecord, request }) {
 }
 
 /**
- * Fire it (non-blocking, and never at its caller: a registration that already
- * happened must not fail because an ad platform did).
+ * Fire it, and wait for the platforms' answers. One that is down is a log line: a
+ * registration that already happened must not fail because an ad platform did.
  *
- * @param {object} options - `buildSignupFire`'s, plus the Omega instance and the ctx.
- * @returns {void}
- */
-function trackSignup({ omega, ctx, authUser, userRecord, request }) {
-  try {
-    deliverConversion({
-      ...buildSignupFire({ authUser, userRecord, request }),
-      ctx: ctx,
-      omega: omega,
-    });
-  } catch (e) {
-    ctx.error(`trackSignup: sign_up tracking failed for ${authUser?.uid}:`, e);
-  }
-}
-
-/**
- * How this account was created, in the same vocabulary the browser half sends:
- * 'email' for a password signup, otherwise the provider's own name ('google',
- * 'facebook', …) rather than its Firebase id ('google.com').
+ * It needs the person's own answer: a website always sends the one in effect, so a record
+ * without one was finished where nobody asked (an app, code, the seed), and nothing is sent.
  *
- * @param {object} authUser - The Firebase Auth record.
- * @returns {string} The method name.
+ * @param {object} options - What a sign-up part is run with (libraries/signup/index.js)
+ * @returns {Promise<void>}
  */
-function resolveSignupMethod(authUser) {
-  const providerId = authUser?.providerData?.[0]?.providerId;
-
-  if (!providerId || providerId === 'password') {
-    return 'email';
+async function trackSignup({ omega, ctx, authUser, record }) {
+  if (typeof record.trackingConsent?.marketing !== 'boolean') {
+    ctx.log(`sign_up of ${authUser.uid} not sent: the account holds no answer on tracking`);
+    return;
   }
 
-  return providerId.replace(/\.com$/, '');
+  const fire = buildSignupFire({
+    authUser,
+    userRecord: record,
+    request: {
+      ip: record.activity?.geolocation?.ip,
+      userAgent: record.activity?.client?.userAgent,
+    },
+  });
+
+  await delivered(deliverConversion({ ...fire, ctx, omega }));
 }
 
 module.exports = {
   trackSignup,
   // Exported for testing — the payload IS the contract with the browser half
   buildSignupFire,
-  resolveSignupMethod,
 };

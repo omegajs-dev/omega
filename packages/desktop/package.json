@@ -88,6 +88,21 @@
       },
       {
         "package": "@omega.js/web",
+        "from": "core/js/core/dev-palette-core.js",
+        "to": "assets/js/core/dev-palette-core.js"
+      },
+      {
+        "package": "@omega.js/web",
+        "from": "core/js/core/dev-palette-styles.js",
+        "to": "assets/js/core/dev-palette-styles.js"
+      },
+      {
+        "package": "@omega.js/web",
+        "from": "core/js/core/dev-sections.js",
+        "to": "assets/js/core/dev-sections.js"
+      },
+      {
+        "package": "@omega.js/web",
         "from": "themes",
         "to": "assets/themes"
       },
@@ -159,23 +174,17 @@
     "extract-zip": "^2.0.1",
     "fs-jetpack": "^5.1.0",
     "glob": "^13.0.6",
-    "gulp-clean-css": "^4.3.0",
-    "gulp-rename": "^2.1.0",
-    "gulp-responsive-modern": "^1.0.4",
-    "gulp-sass": "^6.0.1",
     "js-yaml": "^4.3.2",
     "json5": "^2.2.3",
     "lodash": "^4.18.1",
     "minimatch": "^10.2.6",
     "node-powertools": "^3.0.0",
-    "plist": "^4.0.0",
     "sass": "^1.99.0",
     "sharp": "^0.35.3",
     "uuid": "^14.0.2",
     "wonderful-fetch": "^2.0.7",
     "wonderful-version": "^1.3.2",
-    "workkit-core": "^0.119.0",
-    "ws": "^8.20.0"
+    "workkit-core": "^0.119.0"
   },
   "optionalDependencies": {
     "automately": "^1.0.5"

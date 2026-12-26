@@ -51,6 +51,7 @@ module.exports.run = createServiceRunner({
     // Tests inject a fake client via context.adsenseApi
     const makeApi = () => context.adsenseApi || new GoogleAdsenseAPI({
       tokenStorePath: googleTokenStorePath(context),
+      brandRoot: context.brandRoot,
       companyRoot: context.companyRoot,
       env,
     });

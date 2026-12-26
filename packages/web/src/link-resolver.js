@@ -222,12 +222,12 @@ function distResolves(distDir) {
  * failure, so a brand page cannot ride on the framework's known gaps.
  *
  * @param {Map<string, Set<string>>} unresolved - from `scanLinks`
- * @param {Object<string, string[]>} exceptions - source page → its allowed dead links
+ * @param {Object<string, string[]|true>} exceptions - source page → its allowed dead links, `true` for all of them
  * @param {Map<string, Set<string>>} dead - from `deadAddresses`: each address of a picture that `unresolved` names once
  * @returns {{offenders: string[], stale: string[]}} both human-readable and sorted
  */
 function applyExceptions(unresolved, exceptions, dead) {
-  const excused = (page, link) => (exceptions[page] || []).includes(link);
+  const excused = (page, link) => exceptions[page] === true || (exceptions[page] || []).includes(link);
 
   const offenders = [...unresolved]
     .map(([link, pages]) => [link, [...pages].filter((page) => !excused(page, link)).sort()])
@@ -236,9 +236,11 @@ function applyExceptions(unresolved, exceptions, dead) {
     .sort();
 
   const stale = Object.entries(exceptions)
-    .flatMap(([page, links]) => links
-      .filter((link) => !dead.get(page)?.has(link))
-      .map((link) => `${page} → ${link}`))
+    .flatMap(([page, links]) => {
+      // `true` excuses every link of the page, so it is stale once the page has no dead one
+      if (links === true) return dead.has(page) ? [] : [page];
+      return links.filter((link) => !dead.get(page)?.has(link)).map((link) => `${page} → ${link}`);
+    })
     .sort();
 
   return { offenders, stale };
@@ -250,7 +252,7 @@ function applyExceptions(unresolved, exceptions, dead) {
  * silently empty map (that would turn the guard off).
  *
  * One list per CHECK; a bare array is the link check's. `true` in place of a list
- * excuses the whole check on that page, for a check whose finding IS the page.
+ * excuses the whole check on that page, whatever it finds there.
  *
  * @param {string} targetRoot - the consumer project root
  * @returns {Object<string, Object<string, string[]|true>>} page → its declared lists, by check
@@ -261,7 +263,12 @@ function loadExceptions(targetRoot) {
     return {};
   }
 
-  const declared = JSON5.parse(source);
+  let declared;
+  try {
+    declared = JSON5.parse(source);
+  } catch (error) {
+    throw new Error(`${EXCEPTIONS_FILE} cannot be read: ${error.message}`);
+  }
   const isList = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
 
   const valid = isPlainObject(declared)
@@ -290,7 +297,7 @@ function loadExceptions(targetRoot) {
 /**
  * The link check's slice of the declared exceptions.
  * @param {string} targetRoot - the consumer project root
- * @returns {Object<string, string[]>} source page → its allowed dead links
+ * @returns {Object<string, string[]|true>} source page → its allowed dead links, `true` for all of them
  */
 function loadLinkExceptions(targetRoot) {
   return Object.fromEntries(Object.entries(loadExceptions(targetRoot))
@@ -302,7 +309,7 @@ function loadLinkExceptions(targetRoot) {
  * The link check over a built dist: every internal link and picture resolves.
  * @param {object} options
  * @param {string} options.distDir - the build output root
- * @param {Object<string, string[]>} [options.exceptions] - source page → its allowed dead links
+ * @param {Object<string, string[]|true>} [options.exceptions] - source page → its allowed dead links, `true` for all of them
  * @returns {{pageCount: number, offenders: string[], stale: string[]}}
  */
 function checkDistLinks(options) {
@@ -331,11 +338,14 @@ function checkDistLinks(options) {
  * @returns {{ dead: string[], stale: string[] }} one line per finding (both empty = the check passed)
  */
 function linkFindings({ distDir, targetRoot }) {
-  const { offenders, stale } = checkDistLinks({ distDir, exceptions: loadLinkExceptions(targetRoot) });
+  const exceptions = loadLinkExceptions(targetRoot);
+  const { offenders, stale } = checkDistLinks({ distDir, exceptions });
+  // The stale entry of a `true` is the page itself, which never was the dead link
+  const reason = (entry) => (exceptions[entry] === true ? 'has no dead link left' : 'resolves now');
 
   return {
     dead: offenders.map((entry) => `dead internal link: ${entry}; add the page or the file, or fix the link`),
-    stale: stale.map((entry) => `stale link exception in ${EXCEPTIONS_FILE}: ${entry} resolves now; drop it`),
+    stale: stale.map((entry) => `stale link exception in ${EXCEPTIONS_FILE}: ${entry} ${reason(entry)}; drop it`),
   };
 }
 

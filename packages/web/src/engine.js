@@ -9,12 +9,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
-const JSON5 = require('json5');
 const yaml = require('js-yaml');
 const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
 const { filters: { CACHE_TIMESTAMP }, jekyllCompat: { jekyllFilter } } = require('@omega.js/template-kit');
 const { toSiteGlobal } = require('@omega.js/config/site-global');
-const { clientConfig } = require('@omega.js/config');
+const { clientConfig, hasTargetOfType } = require('@omega.js/config');
 const Logger = require('@omega.js/devkit/logger');
 const reads = require('@omega.js/devkit/reads');
 const { KEYLESS_STAMP } = require('@omega.js/devkit/license');
@@ -26,6 +25,7 @@ const { siteHasSizes } = require('./imagemin.js');
 const { permalinkOf } = require('./consumer-scan.js');
 const { pageUrlFromPath } = require('./page-url.js');
 const { createDecisions } = require('./decisions.js');
+const { readDataIncludes } = require('./data-includes.js');
 const { registerVirtualLayouts, composeSymlinkFarm } = require('./layouts.js');
 const { registerSectionTags, buildSectionLibrary, SECTION_DIRS } = require('./sections.js');
 const { watchHeroAnimations } = require('./hero-animations.js');
@@ -43,8 +43,8 @@ const { inlineIcons } = require('./inline-icons.js');
 const { getEnvironment, setEnvironment } = require('@omega.js/config/environment');
 const { registerHeadGlobals, headBrandTokens } = require('./head-globals.js');
 const {
-  CONFIG_SECTIONS, DEAD_SITE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
-  templateReads, randomIdReads, assignsRandomId,
+  PAGE_CONFIG_SECTIONS, DEAD_SITE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
+  templateReads, randomIdReads, assignsRandomId, pageAuthError,
 } = require('./config-sections.js');
 
 const logger = new Logger('engine');
@@ -153,21 +153,19 @@ function buildConfig(eleventyConfig, options) {
   // template reads through `resolved.config.*`; `site` is BUILD FACTS. The curated
   // targets view is the one build fact toSiteGlobal derives, so it goes across.
   // src/config-sections.js names both sets.
-  const config = toSiteGlobal(options.siteData);
+  const { targets, target, ...config } = toSiteGlobal(options.siteData);
   const site = {
-    targets: config.targets,
+    targets,
     // WHICH target this build IS: a brand can run several websites, so a page that names
     // its own site (the admin post editor) reads this. A caller that resolved no name
     // states null rather than guessing `web`, and the backend's one-web-target default
     // then applies.
-    target: { name: (config.target && config.target.name) || null, type: 'web' },
+    target: { name: (target && target.name) || null, type: 'web' },
   };
-  delete config.targets;
-  delete config.target;
 
   // The config-VALUE half of the read guard, before anything reads one: a dead read here
   // is ONE key in omega.json5, and it silently drains the brand name out of every page's
-  // <title>. It runs after the deletes above: targets are a build fact, no config value.
+  // <title>. The targets are no part of it: they are a build fact, no config value.
   const deadValue = deadConfigValueRead(config);
   if (deadValue) {
     throw new Error(
@@ -232,26 +230,8 @@ function buildConfig(eleventyConfig, options) {
     cache: true,
   });
 
-  // ---- Jekyll site-data emulation: every .json under a layered include root lands
-  // at site.data._includes.<path>, higher layers win (the admin sidebar reads
-  // site.data._includes.admin.sections.sidebar).
-  const dataIncludes = {};
-  for (const root of [...includeRoots].reverse()) {
-    for (const entry of reads.readdir(root, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-      const rel = path.relative(root, path.join(entry.parentPath, entry.name));
-      const segments = rel.replace(/\.json$/, '').split(path.sep);
-      let node = dataIncludes;
-      for (const segment of segments.slice(0, -1)) node = node[segment] = node[segment] || {};
-      try {
-        // JSON5 — the packaged section files (nav/footer/sidebar) use
-        // unquoted keys, comments, and trailing commas
-        node[segments[segments.length - 1]] = JSON5.parse(reads.read(path.join(root, rel)));
-      } catch { /* malformed data file — leave the slot empty */ }
-    }
-  }
-  site.data = { ...(config.data || {}), _includes: dataIncludes };
-
+  // ---- Jekyll site-data emulation (data-includes.js)
+  site.data = { ...(config.data || {}), _includes: readDataIncludes(eleventyConfig, includeRoots) };
 
   // ---- template-kit on Eleventy's own Liquid instance. This markdown-it backs
   // template-kit's `markdown` filter; Eleventy keeps its own for .md templates.
@@ -485,7 +465,7 @@ function buildConfig(eleventyConfig, options) {
   // build, plus whatever this brand's own omega.json5 carries. The SAME question decides
   // both directions of the namespace rule: a section spelled bare is an error, and so is
   // a key under `config:` that is not one.
-  const isConfigSection = (key) => CONFIG_SECTIONS.has(key) || Object.hasOwn(config, key);
+  const isConfigSection = (key) => PAGE_CONFIG_SECTIONS.has(key) || Object.hasOwn(config, key);
 
   // The READ half of the same seam: a config read off `site` renders an EMPTY string, so
   // the first one in a file stops the build (docs/web/index.md). The list is the schema's
@@ -548,6 +528,12 @@ function buildConfig(eleventyConfig, options) {
     // `resolved.config` and is read by nothing, silently. It fails here for every
     // template with frontmatter, a collection document included.
     const ownFrontmatter = readOwnFrontmatter(inputPath) || {};
+    const isPage = /\/pages\//.test(inputPath);
+
+    // First of all, since a page whose access rule nothing reads is open to everybody
+    const authError = pageAuthError(ownFrontmatter, { bare: isPage });
+    if (authError) throw new Error(`[@omega.js/web:engine] ${inputPath}: ${authError}`);
+
     if ('config' in ownFrontmatter) {
       const ownConfig = ownFrontmatter.config;
 
@@ -572,9 +558,8 @@ function buildConfig(eleventyConfig, options) {
         throw new Error(
           `[@omega.js/web:engine] ${inputPath}: \`config:\` carries `
           + `${strays.length > 1 ? 'keys' : 'a key'} ${strays.map((key) => `\`${key}\``).join(', ')} that omega.json5 has no `
-          + `${strays.length > 1 ? 'sections' : 'section'} for, so nothing reads `
-          + `${strays.length > 1 ? 'them' : 'it'}. \`config:\` holds omega.json5 sections ONLY `
-          + `(${[...CONFIG_SECTIONS].join(', ')}); page machinery (meta, schema, redirect, catalog, translation.include) stays bare, and page `
+          + `${strays.length > 1 ? 'sections' : 'section'} for, so nothing reads ${strays.length > 1 ? 'them' : 'it'}. \`config:\` holds omega.json5 sections ONLY `
+          + `(${[...PAGE_CONFIG_SECTIONS].join(', ')}); page machinery (meta, schema, redirect, catalog, translation.include) stays bare, and page `
           + 'CONTENT lives in {% section %} calls in the page body (docs/web/frontmatter.md).',
         );
       }
@@ -584,9 +569,8 @@ function buildConfig(eleventyConfig, options) {
     // plumbing keys and answers null for virtual templates). A content key is deleted from
     // the cascade WHOLE, so a directory-data value merged under the same key drops too;
     // deleting the frontmatter key, what the warning says, restores it.
-    if (/\/pages\//.test(inputPath)) {
-      const own = readOwnFrontmatter(inputPath);
-      const ownKeys = own ? Object.keys(own).filter((key) => !PAGE_FRONTMATTER_ALLOW.has(key)) : [];
+    if (isPage) {
+      const ownKeys = Object.keys(ownFrontmatter).filter((key) => !PAGE_FRONTMATTER_ALLOW.has(key));
 
       // A config section restated BARE is a build ERROR, not smuggled content: the two
       // namespaces are separate, so a bare `theme:` would look like it overrode
@@ -596,14 +580,13 @@ function buildConfig(eleventyConfig, options) {
         throw new Error(
           `[@omega.js/web:engine] ${inputPath}: frontmatter restates the config `
           + `${bareConfig.length > 1 ? 'sections' : 'section'} ${bareConfig.map((key) => `\`${key}\``).join(', ')} bare. `
-          + 'A page overrides omega.json5 under a `config:` parent '
-          + `(config:\n  ${bareConfig[0]}:\n    …); no config section keeps a bare spelling. `
+          + `A page overrides omega.json5 under a \`config:\` parent (config:\n  ${bareConfig[0]}:\n    …); no config section keeps a bare spelling. `
           + 'Run `npx omega migrate --target=<name> --execute` at the brand root to move it (docs/web/frontmatter.md).',
         );
       }
 
       // `translation` is the one config section a page may write bare, for its own `include`.
-      const translationError = pageTranslationError(own ? own.translation : undefined);
+      const translationError = pageTranslationError(ownFrontmatter.translation);
       if (translationError) throw new Error(`[@omega.js/web:engine] ${inputPath}: ${translationError}`);
 
       const contentKeys = ownKeys.filter((key) => !isConfigSection(key));
@@ -956,6 +939,8 @@ function buildConfig(eleventyConfig, options) {
       // WHICH target this site IS: the CMS routes the admin pages call
       // take it, because one backend serves every website the brand runs
       target: site.target.name,
+      // Whether the brand runs a backend this site's pages can call
+      backend: hasTargetOfType(site, 'backend'),
       dev: (typeof options.dev === 'function' ? options.dev() : options.dev) || null,
     },
   });

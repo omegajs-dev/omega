@@ -58,6 +58,18 @@ the key:
   `config:` that no omega.json5 section answers to (`config: { headline: … }`)
   is a build ERROR — it merges into `resolved.config` and nothing reads it.
 
+- **Who may see a page is written under `config.client.auth`**, as below, and nothing reads it anywhere else.
+  - A page that says it bare as `auth:`, or as `config: { auth: … }`, would be open to everybody, so both are a build ERROR. `omega migrate` leaves them as they are: move them by hand.
+  - `config: { auth: { providers: … } }` is something else, the ways to sign in on this page ([config.md](../shared/config.md#sign-in-providers-authproviders)).
+
+```yaml
+config:
+  client:
+    auth:
+      config:
+        policy: authenticated
+```
+
 The two directions do not cover the same files: the bare-restate direction runs
 on real PAGES only (files under `pages/`), so a collection document — whose
 frontmatter IS the document, and which may legitimately name a field after a

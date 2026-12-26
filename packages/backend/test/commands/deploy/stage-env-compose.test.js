@@ -129,6 +129,15 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
     }
   });
 
+  // On a runner the target's .env is the one its workflow wrote, and there is no other
+  test('the-analytics-secret-a-workflow-writes-into-the-target-env-reaches-dist-env-under-the-name-the-code-reads', async () => {
+    const { targetDir } = seedBrand({ targetEnv: 'GOOGLE_ANALYTICS_SECRET_BACKEND="backend-stream"\n' });
+
+    const env = stagedEnv(targetDir, { environment: 'production' });
+
+    assert.deepStrictEqual(Object.entries(env).filter(([key]) => key.includes('ANALYTICS')), [['GOOGLE_ANALYTICS_SECRET', 'backend-stream']]);
+  });
+
   test('the-staged-env-and-the-fixture-env-share-one-file-name', async () => {
     // The env file's name has one home, devkit's ENV_FILE:
     // the stage writes dist/<it>, and the self-test fixture seeds <it>.

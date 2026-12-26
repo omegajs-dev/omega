@@ -6,6 +6,7 @@
 // good. An option resolves framework default, then config `windows.<name>`, then call site.
 
 const path = require('path');
+const appRoot = require('../utils/app-root.js');
 const LoggerLite = require('./logger-lite.js');
 const externalLinks = require('./_external-links.js');
 const { mergeValue } = require('@omega.js/config/merge');
@@ -38,22 +39,9 @@ const windowManager = {
       });
     }
 
-    // macOS: a dock click or a double-click on the running app surfaces `main`. Show only,
-    // NEVER create: the consumer called `windows.create('main', { show:
-    // !startup.isLaunchHidden() })` at boot, so a hidden launch has it registered already.
+    // macOS: a dock click or a double-click on the running app.
     if (process.platform === 'darwin') {
-      windowManager._electron.app.on('activate', () => {
-        const main = windowManager.get('main');
-        if (!main) {
-          logger.log('activate (macOS) — no main window in registry; ignoring. (consumer should call windows.create(\'main\', { show: false }) at boot to enable hidden-mode reopen)');
-          return;
-        }
-        logger.log(`activate (macOS) — surfacing main (visible=${main.isVisible()}, minimized=${main.isMinimized()})`);
-        if (main.isMinimized()) main.restore();
-        windowManager._ensureDockVisible();
-        main.show();
-        main.focus();
-      });
+      windowManager._electron.app.on('activate', () => windowManager.surfaceMain('activate'));
     }
 
     logger.log('initialize');
@@ -105,12 +93,7 @@ const windowManager = {
     logger.log(`createNamed: building "${name}" (show=${config.show !== false}, hideOnClose=${config.hideOnClose})`);
 
     const persistBounds = config.persistBounds !== false;
-    const appRoot = require('../utils/app-root.js')();
-    const viewName = config.view || name;
-    // Built outputs live under dist/. window-manager always loads from there;
-    // the gulp pipeline produces them.
-    const htmlPath = path.join(appRoot, 'dist', 'views', viewName, 'index.html');
-    const preloadPath = path.join(appRoot, 'dist', 'preload.bundle.js');
+    const htmlPath = windowManager.viewFile(config.view || name);
 
     // Resolve initial bounds: saved bounds (if any + valid + persistBounds enabled)
     // override config defaults. `x` and `y` are passed through from config when set
@@ -169,11 +152,7 @@ const windowManager = {
       backgroundColor: config.backgroundColor || '#ffffff',
       ...titleBarOpts,
       webPreferences: {
-        preload: preloadPath,
-        contextIsolation: true,
-        sandbox: false, // preload uses require()
-        nodeIntegration: false,
-        devTools: true,
+        ...windowManager.pagePreferences(),
         // The preload reads its mode back to stamp `<html data-title-bar>`.
         additionalArguments: [titleBarArg(titleBarMode)],
       },
@@ -198,13 +177,15 @@ const windowManager = {
     omega.contextMenu.attach(win.webContents);
 
     // An outside link opens in the system browser, never in this window.
-    externalLinks.attach(win.webContents, path.join(appRoot, 'dist'));
+    externalLinks.attach(win.webContents, path.join(appRoot(), 'dist'), omega);
 
     // ALL event listeners must attach BEFORE `await loadFile()` below: code that reads the
     // registry during the load would else get a window with no close/resize listeners.
 
-    // Show when ready (unless config says otherwise).
+    // Show when ready (unless config says otherwise). Until then surfaceMain() waits too.
+    win._emUndrawn = true;
     win.once('ready-to-show', () => {
+      win._emUndrawn = false;
       if (config.show !== false) {
         logger.log(`window "${name}": ready-to-show — surfacing`);
         windowManager._surface(win, name);
@@ -269,6 +250,13 @@ const windowManager = {
       }
     });
 
+    /* @dev-only:start */
+    // The DEV panel goes on the app's main window, in a development run alone
+    if (isMain && omega.isDevelopment()) {
+      omega.devPalette.attach(win);
+    }
+    /* @dev-only:end */
+
     // Load the HTML *after* all listeners are attached, so the window is fully observable
     // by the time loadFile completes. This also means createNamed's returned promise
     // resolves with a fully-wired window, which is what consumers + tests expect.
@@ -280,6 +268,23 @@ const windowManager = {
     }
 
     return win;
+  },
+
+  // The file of a view's page. Built outputs live under dist/, where the gulp pipeline
+  // makes them, and every page of the app loads from there.
+  viewFile(view) {
+    return path.join(appRoot(), 'dist', 'views', view, 'index.html');
+  },
+
+  // What each page of the app runs with, a window's or a view's
+  pagePreferences() {
+    return {
+      preload: path.join(appRoot(), 'dist', 'preload.bundle.js'),
+      contextIsolation: true,
+      sandbox: false, // preload uses require()
+      nodeIntegration: false,
+      devTools: true,
+    };
   },
 
   // Bounds persistence ──────────────────────────────────────────────────────────
@@ -377,6 +382,27 @@ const windowManager = {
     if (!windowManager._isStealth()) {
       win.focus();
     }
+  },
+
+  // The person asked for the app (a link, a second launch, a dock click), so `main` comes
+  // up, from hidden or minimized. Show only, NEVER create: a hidden launch registered it
+  // with `show: false`. One that has not drawn its page yet comes up once it has.
+  surfaceMain(reason) {
+    const main = windowManager.get('main');
+    if (!main) {
+      logger.log(`${reason}: no main window in registry; ignoring. (consumer should call windows.create('main', { show: false }) at boot to enable hidden-mode reopen)`);
+      return;
+    }
+
+    if (main._emUndrawn) {
+      logger.log(`${reason}: main comes up once it has drawn its page`);
+      main.once('ready-to-show', () => windowManager.show('main'));
+      return;
+    }
+
+    logger.log(`${reason}: surfacing main (visible=${main.isVisible()}, minimized=${main.isMinimized()})`);
+    if (main.isMinimized()) main.restore();
+    windowManager.show('main');
   },
 
   // ── Test stealth ──────────────────────────────────────────────────────────

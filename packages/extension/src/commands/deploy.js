@@ -15,6 +15,7 @@ const { stopError } = require('@omega.js/devkit/stop-signals');
 const { startProgram, assertEnded } = require('@omega.js/devkit/start-program');
 const { dispatchTarget } = require('@omega.js/devkit/deploy');
 const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { runConsumerHook } = require('@omega.js/devkit/run-consumer-hook');
@@ -55,7 +56,7 @@ module.exports = async function (options) {
   // published, through devkit's one hook runner. A dry run skips it, because
   // a hook may act on the world and a dry run promises to send nothing.
   if (dryRun) {
-    logger.log('DRY RUN, skipping hook "deploy/pre"');
+    logger.log(dryRunLine('run the hook deploy/pre, if the brand has one'));
   } else {
     // The one ctx shape every OMEGA hook takes, `{ build, projectRoot, mode }`,
     // and a deploy's mode is PRODUCTION: what it is about to publish is a release.
@@ -119,7 +120,7 @@ async function deployDirect(options) {
   const dir = process.cwd();
 
   if (options.dryRun) {
-    return logger.log(`DRY RUN, would run: ${PUBLISH_COMMAND} with OMEGA_IS_PUBLISH=true (local build + store publish)`);
+    return logger.log(dryRunLine(`run ${PUBLISH_COMMAND} with OMEGA_IS_PUBLISH=true on this computer (local build + store publish)`));
   }
 
   logger.log('Building + publishing LOCALLY (store credentials must be available in this shell)...');

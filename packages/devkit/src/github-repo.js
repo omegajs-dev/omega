@@ -136,6 +136,16 @@ function isNotFound(error) {
 }
 
 /**
+ * A repo with nothing to read, told from a real failure: not there, or no such
+ * branch in it yet (404), or no commit in it yet (409).
+ * @param {Error} error - What a gh call threw.
+ * @returns {boolean}
+ */
+function isMissingOrEmpty(error) {
+  return isNotFound(error) || httpStatus(error) === 409;
+}
+
+/**
  * A repository's API record.
  * @param {string} owner - Org or user.
  * @param {string} name - Repo name.
@@ -326,6 +336,7 @@ module.exports = {
   ghJson,
   httpStatus,
   isNotFound,
+  isMissingOrEmpty,
   ghState,
   probeGh,
   assertGhReady,

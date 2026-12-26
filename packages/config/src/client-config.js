@@ -19,9 +19,9 @@ const { ANALYTICS_PROVIDERS } = require('./analytics-providers.js');
 
 // The per-build facts a surface composes ON TOP of the resolved config before baking it.
 // Nothing authors them in omega.json5. `runtime` is 'web' | 'browser-extension' |
-// 'electron', `target` is the target's NAME, and `dev` is the local stack's resolved map
-// (ports, website origin), in development builds only.
-const CLIENT_FACT_KEYS = ['runtime', 'environment', 'version', 'buildTime', 'target', 'url', 'dev'];
+// 'electron', `target` is the target's NAME, `backend` says whether the brand declares a
+// backend target, and `dev` is the local stack's resolved map, in development builds only.
+const CLIENT_FACT_KEYS = ['runtime', 'environment', 'version', 'buildTime', 'target', 'url', 'backend', 'dev'];
 
 /**
  * Copy exactly `paths` out of a section (dot-paths, deep).

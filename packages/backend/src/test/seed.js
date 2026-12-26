@@ -11,6 +11,7 @@ const path = require('path');
 const chalk = require('chalk').default;
 const testAccounts = require('./test-accounts.js');
 const { assertEmulator } = require('./emulator-admin.js');
+const { bootInstance } = require('./runner-host.js');
 const { loadInitHooks, runInitSetups, InitHookError } = require('@omega.js/devkit/test/init-hooks');
 const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
@@ -190,7 +191,15 @@ async function seed({ admin, domain, config, hooks, quiet }) {
  */
 async function seedProject({ admin, domain, config, projectDir }) {
   let seeding = null;
-  const seedOnce = (hooks) => (seeding = seeding || seed({ admin, domain, config, hooks }));
+  const seedOnce = (hooks) => {
+    // The accounts are made by the backend's own code, so this process holds an instance too,
+    // on an env of its own: a testing one, like the functions the emulator runs
+    seeding = seeding || Promise.resolve()
+      .then(() => bootInstance(projectDir, { env: { ...process.env, OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: 'true' } }))
+      .then(() => seed({ admin, domain, config, hooks }));
+
+    return seeding;
+  };
 
   const hooks = await runInitSetups(testRoots(projectDir), projectDir, {
     factoryArgs: { config },

@@ -6,9 +6,20 @@ Browser extensions have multiple isolated JavaScript contexts (background SW, po
 
 **Background's `omega.auth` is the source of truth.** The page contexts compare their auth state with background's on load, and sync up if different. Sign-in/sign-out events are broadcast from background to everyone.
 
-Every context holds the account as one `User` (`@omega.js/account`), never null. A page context's `omega.auth.user` comes from @omega.js/client. Background lands its own account whenever its own session signs in: restored by the worker on boot (see [Worker-boot flow](#worker-boot-flow)) or signed in from the website's `/token` redirect (see [Sign-in flow](#sign-in-flow)), with no page context open. It is then built from the WHOLE account document the page contexts push on sync, so both sides read the same `user.plan`, `user.active` and `user.roles`.
+Every context holds the account as one `User` (`@omega.js/account`), never null, by the same class on every target ([client/modules.md](../client/modules.md#the-account-a-target-holds-accountholder)).
 
 This pattern avoids `chrome.storage` (no cross-context tokens on disk, no race conditions). Firebase persists session state in IndexedDB per-context.
+
+### The account in the background
+
+- **Background reads its own account** whenever its own session signs in, with no page context open: restored by the worker on boot ([Worker-boot flow](#worker-boot-flow)), or signed in from the website's `/token` page ([Sign-in flow](#sign-in-flow)). It asks the backend, `GET /omega/user`, as desktop's main process does.
+- **An open page keeps it current.** Each popup, side panel, options page and page follows the record in Firestore, and hands background the WHOLE document at each change. So a plan bought elsewhere reaches `omega.auth.user` in both, and they read the same `user.plan`, `user.active` and `user.roles`.
+- Background follows no record itself. Chrome stops an idle worker after 30 seconds, and an open Firestore listener does not keep one awake. It reads the account each time it starts instead.
+  - A worker that is never idle, with no page open, keeps the account it started with.
+- **With no answer it keeps the last known account**, `stale: true`, from a small copy in the worker's own IndexedDB (key `auth` in `lib/worker-store.js`), until the plan's renewal date ([client/modules.md](../client/modules.md#an-account-that-cannot-be-read)).
+- A page that could not read its own account hands over none, since background keeps its own last one. As it opens it still asks who is signed in, by its uid.
+- **In a development and a test build background signs in to the LOCAL auth emulator**, as its pages do and as desktop's main process does. A production build never does. The log says it in one line: `Local build: connecting auth to the emulator at …`.
+  - The address comes from the ports the build carries, and is read before Firebase makes anything. A build that carries no port for it fails there, naming it, and restores nothing against the live project.
 
 ## Background's API
 
@@ -17,10 +28,15 @@ Background's `omega.auth` has desktop main's `omega.auth` shape, and `omega.requ
 ```js
 import omega from '@omega.js/extension/background';
 
+await omega.auth.settled;                         // once it is known who is signed in, and what their account holds
 omega.auth.user;                                  // a User: the restored session's account, then the one the pages push
-const off = omega.auth.listen(({ user }) => { });
-await omega.auth.getIdToken();                    // the session's fresh ID token, null when signed out
-await omega.auth.signOut();
+omega.auth.state;                                 // { user, denied, stale }, or null before that
+const off = omega.auth.listen(({ user, stale }) => { });   // first called when the account has landed
+await omega.auth.getIdToken();                    // the restored session's ID token, null with nobody signed in
+await omega.auth.signIn();                        // the website opens in a new tab; answers the address it opened
+await omega.auth.finishSignIn(url);               // whether an address that came in signed somebody in, never rejects
+await omega.auth.signInWithCustomToken(token);    // with a token your own code got; answers the Firebase user
+await omega.auth.signOut();                       // background and every open page; rejects with the Firebase error
 
 // The page contexts' API fetch: a Bearer token from background's session when signed in
 const { notes } = await omega.request('/notes?limit=20');
@@ -30,26 +46,60 @@ await omega.request('/notes', { method: 'POST', body: { text } });
 ## Sign-in flow
 
 ```
-User clicks .omega-signin (in popup/options/sidepanel/page)
+User clicks .omega-signin (in popup/options/sidepanel/page): omega.signIn() sends `omega:signIn` to background
   ↓
-omega.auth.openPage() opens https://<brand.url host>/token?authSourceTabId=<n>
+background.js makes a one-time value, keeps it for an hour, and opens the website's /signin in a new tab
   ↓
-Website authenticates, redirects to /token?authToken=xxx
+The person signs in there and presses "Allow" on /token, which then puts ?authToken=xxx in its own address,
+beside the one-time value
   ↓
-background.js's tabs.onUpdated listener detects the brand-site URL + authToken param
+background.js hears the page as a link (tabs.onUpdated), and omega's own `token` route takes it
   ↓
-background.js calls signInWithCustomToken(authToken)
+omega.auth.finishSignIn(url) checks the value: only the one that waits goes on
+  ↓
+background.js signs in to its own Firebase with the token
   ↓
 background.js lands its account (GET /omega/user, as at worker boot); messages to
 background wait for it, so a background feature never reads the signed-in session as signed out
   ↓
 background.js broadcasts `omega:signInWithToken` to all open contexts over the messenger
   ↓
-background.js closes the /token tab, reactivates original tab (using authSourceTabId);
+background.js closes the /token tab and shows the tab the person came from again;
 a tab the user already closed is logged, and never stops the other step
   ↓
 Open contexts receive the broadcast, signInWithCustomToken() locally
 ```
+
+- It is the one sign-in every target runs on, `createSignIn()` ([docs/client/modules.md](../client/modules.md#sign-in-of-an-app-sign-injs)).
+- **The extension finishes only a sign-in it started itself.** A page of the website with a token nobody asked for signs nobody in, and its tab stays open.
+- The background opens the tab, so a sign-in goes on when the popup that started it closes. It opens the website of the run (`omega.getWebsiteUrl()`): the local one in development and in tests, `brand.url` in production.
+- The background keeps the one-time value and the tab the person came from in an IndexedDB of its own (`lib/worker-store.js`), since Chrome may stop the worker while the person signs in. That needs no permission.
+- **A sign-in left halfway**: every open page says so in one line, also one that opens later, until somebody is signed in or the person closes the line.
+- No line omega writes to the console holds the token or the one-time value.
+- `/token` asks every time, somebody signed in already included, and gets no token before "Allow". A person who has not agreed to the terms does that first.
+- Only the page `/token` of that website, and its translated copies such as `/es/token`, signs the extension in. No other page of its host does.
+- Each page context tells the backend about the person signed in, in one request (`POST /omega/user/activity`), as every OMEGA surface does ([docs/client/modules.md](../client/modules.md#the-activity-request-activityjs)).
+
+## Links into the extension
+
+- `omega.deepLink` in the background is the same listener desktop has: the routes, the `ctx` and the order are in [docs/client/deep-link.md](../client/deep-link.md).
+- The extension has one road: a page of the website of the run (above) that has loaded in a tab. Its route is the page's path, so `https://mybrand.com/notes` is `notes`, and `ctx.tab.id` is the tab.
+
+```js
+// src/assets/js/components/background/index.js, at the top of the file
+import omega from '@omega.js/extension/background';
+
+omega.deepLink.on('notes', (ctx) => {
+  omega.extension.tabs.remove(ctx.tab.id);
+});
+
+omega.initialize().then(() => { /* ... */ });
+```
+
+- Add a route at the top of the background file. A loaded page wakes a stopped worker, and the route has to be there on the worker's first turn.
+- Routes run once the background has its saved session back, so they read the restored `omega.auth.user`.
+- A page that no route names changes nothing: it is not kept and not logged.
+- omega's own route is `token`, and `:language/token` for the translated copies. A brand that takes the sign-in over adds its route for both and sets `ctx.handled = true`. It can still let omega finish one: `omega.auth.finishSignIn(ctx.url)`.
 
 ## Worker-boot flow
 
@@ -63,15 +113,21 @@ The messenger holds every message addressed to background
 Firebase restores the session it persisted in the worker's IndexedDB (authStateReady)
   ↓
 Signed in → background fetches the stored account document (GET /omega/user, on its own session)
-            and lands it as omega.auth.user (new User(document, firebaseUser))
-Signed out → nothing to land
+            and lands it as omega.auth.user (new User(document, firebaseUser)),
+            or with no answer the last known account, stale
+Signed out → the signed-out user lands
   ↓
 The held messages reach their handlers, which read the restored omega.auth.user
 ```
 
-Firebase persistence is the source, not `chrome.storage`: it is the session background already signs into, and no account document is kept on disk outside it. One function lands the account for the boot restore and the `/token` sign-in alike. A document fetch that fails or takes longer than 10 seconds (offline, the API down) lands the signed-in identity alone, the way @omega.js/client degrades a failed account read; the next page-context sync pushes the full document. A brand without `cloud.config` has no session to restore, and its messages are released at once.
-
-The monorepo's root extension auth suite ([test/e2e/extension-auth.serial.test.js](../../test/e2e/extension-auth.serial.test.js), in root `npm test`) proves the flow against the real emulator: a signed-in worker saves a note, Chrome stops it, and a `notes:count` from an extension page with no omega context wakes it and gets the signed-in count.
+- Firebase persistence is the source, not `chrome.storage`: it is the session background already signs into. One function lands the account for the boot restore and the `/token` sign-in alike.
+- Until then `omega.auth.state` is `null` and no listener is called, so nothing hears "signed out" for a session that is only being restored.
+- A document fetch that fails or takes longer than 10 seconds (offline, the API down) lands the last known account, `stale: true` ([above](#the-account-in-the-background)). The next page that has read the account hands over a fresh one.
+- Firebase boots only when `cloud.config` carries an `apiKey`, the rule every other surface follows. Without one, background writes one line in the log, adds no `token` route and releases its messages at once.
+- The monorepo's root extension auth suite ([test/e2e/extension-auth.serial.test.js](../../test/e2e/extension-auth.serial.test.js), in root `npm test`) proves both flows in a real Chrome, against the real emulator and the playground's real website.
+  - A page of the local website with a real token nobody asked for signs nobody in.
+  - The popup presses "Sign in". A persona signs in in the tab that opened and presses "Allow" on `/token`, which signs the worker in.
+  - The signed-in worker saves a note, Chrome stops it, and a `notes:count` from an extension page with no omega context wakes it and gets the signed-in count.
 
 ## Context-load flow
 
@@ -80,49 +136,60 @@ When a popup/options/sidepanel/page boots:
 ```
 Context loads
   ↓
-The client boots, waits for auth to settle (omega.auth.listen({ once: true }, ...))
+The client boots. omega.initialize() resolves here: nothing below holds the page
   ↓
-Sends `omega:syncAuth` to background over omega.messenger: the local identity plus the account document (user.toJSON())
+Auth settles (omega.auth.listen({ once: true }, ...))
+  ↓
+Sends `omega:syncAuth` to background over omega.messenger: the local identity, the account document
+(user.toJSON()) and `denied`. A page that could not read its account sends its uid alone
   ↓
 Background compares UIDs:
-  - Same UID (including both null) → in sync, no action
+  - Same UID (including both null) → in sync, and background lands the account it was sent
   - Different UID, background signed in   → background fetches fresh custom token from server,
                                             sends to context, context signs in
   - Background signed out, context signed in → tells context to sign out
+Its answer also says whether a sign-in waits, so a page that opens later shows the line too
 ```
+
+- The same message goes out again at each change of the account, while somebody is signed in. A sign-out goes its own way, below.
+- An answer that comes after a newer sign-in or sign-out is dropped.
+- Code that reads `omega.auth.user` right after `omega.initialize()` can find nobody for a moment. Listen instead: `omega.auth.listen()`.
 
 ## Sign-out flow
 
 ```
-User clicks .omega-signout
+User clicks .omega-signout and confirms: omega.signOut() sends `omega:signOut` to background
   ↓
-@omega.js/client signs out that context's Firebase
+background.js signs out its Firebase, and forgets a sign-in that still waits
   ↓
-setupSignOutListener() detects sign-out, sends `omega:signOut` to background
-  ↓
-background.js signs out its Firebase
-  ↓
-background.js broadcasts `omega:signOut` to all other contexts
+background.js broadcasts `omega:signOut` to all contexts
   ↓
 All contexts sign out
 ```
 
+- `omega.signOut()` settles once background has signed out, and rejects when it could not.
+- The background's own `omega.auth.signOut()` goes the same way: every open context signs out.
+- `omega.auth.signOut()` on a page signs out that page first. `setupSignOutListener()` tells background, which then goes the same way.
+- A page that reports a sign-out while nobody is signed in ends no sign-in that waits: the person has just started it.
+
 ## Required setup
 
-1. **Set `brand.url`** in `config/omega.json5` — the sign-in round trip lands on the
-   brand website's `/token` page, and background.js watches for that host:
+1. **Set `brand.url`** in `config/omega.json5`: a production build opens that website for the
+   sign-in, and background.js watches its host for the answer on `/token`:
    ```jsonc
    {
      brand: {
        id: 'tabblar',
-       url: 'https://tabblar.com',   // ← required for the /token redirect flow
+       url: 'https://tabblar.com',   // ← required for the sign-in
      },
    }
    ```
-   (`cloud.config.authDomain` is the brand host too — the website build
-   self-hosts Firebase's `/__/auth/*` handler — but it plays no role in this
-   flow; the extension only watches `brand.url`.)
-2. **Add `tabs` permission** to `src/manifest.json` — needed for `chrome.tabs.onUpdated` listener that detects the `/token` redirect.
+   A development and a test build take the local website, whose address the build carries.
+   (`cloud.config.authDomain` is the brand host too, since the website build
+   self-hosts Firebase's `/__/auth/*` handler, but it plays no role in this
+   flow: the extension only watches the website of the run.)
+2. **Add `tabs` permission** to `src/manifest.json`: without it `chrome.tabs.onUpdated` names no address, so neither the sign-in nor any other link reaches the background.
+   - Host permissions in its place rarely name the local site. A sign-in then opens a page the extension cannot see, and the log says that it cannot end.
 
 ## Functions in `lib/auth-helpers.js`
 
@@ -130,14 +197,15 @@ All contexts sign out
 
 | Function | Purpose |
 |---|---|
-| `syncWithBackground(omega)` | Called on context boot. Compares the context's UID with background's, pushes the account document, syncs if different. |
-| `setupAuthBroadcastListener(omega)` | Listens for sign-in / sign-out broadcasts from background. |
+| `syncWithBackground(omega)` | Called on context boot, awaited by nobody. Compares the context's UID with background's, pushes the account document, syncs if different. |
+| `setupAccountListener(omega)` | Hands background each change of the account this context follows, never one it could not read. |
+| `setupAuthBroadcastListener(omega)` | Listens for background's broadcasts: a sign-in, a sign-out, and a sign-in that begins or ends its wait. |
 | `setupSignOutListener(omega)` | Notifies background when this context signs out. |
 | `setupAuthEventListeners(omega)` | Registers the extension's `omega-signin` and `omega-account` click triggers on @omega.js/client's shared registry. |
 
 Every page context's `initialize()` calls these automatically. See [contexts.md](contexts.md).
 
-`omega.auth.openPage(options)` ([src/lib/extension-auth.js](../../packages/extension/src/lib/extension-auth.js)) opens a page on the brand site (`options.path`, default `/token`) with `authSourceTabId` for tab restoration.
+- To open another page of the website, use the wrapper: `omega.extension.tabs.create({ url })`.
 
 ## Auth button classes
 
@@ -145,9 +213,9 @@ Add these classes to HTML elements to wire up auth UI without writing JS:
 
 | Class | Action |
 |---|---|
-| `.omega-signin` | Opens `/token` page on website. After authentication, signs in across all contexts. |
-| `.omega-signout` | Signs out via @omega.js/client. Notifies background, which broadcasts to other contexts. |
-| `.omega-account` | Opens `/account` page on website in a new tab. Same brand-URL resolution as `.omega-signin`. |
+| `.omega-signin` | Runs `omega.signIn()`: opens the website's `/signin` in a new tab. Once its answer is back, every context is signed in. |
+| `.omega-signout` | Asks, then runs `omega.signOut()`: signs every context out through background. |
+| `.omega-account` | Opens the website's `/account` in a new tab, on the same website as `.omega-signin`. |
 
 ## Reactive bindings
 
@@ -181,13 +249,14 @@ These bindings live in @omega.js/client, not @omega.js/extension, but they're ho
 
 ## Important implementation details
 
-1. **No storage.** Auth state is NOT in `chrome.storage`. Firebase persists sessions in IndexedDB per-context. @omega.js/client handles UI bindings off those persisted sessions, and background restores its own on every worker start.
+1. **Nothing in `chrome.storage`.** That would need a permission every brand has to explain to the stores. Firebase persists sessions in IndexedDB per-context. @omega.js/client handles UI bindings off those persisted sessions, and background restores its own on every worker start.
+   - Beside the session each context keeps the small copy of the account, with no token and no key: a page in its `localStorage`, background in its own IndexedDB ([client/modules.md](../client/modules.md#the-saved-copy)).
 
 2. **Firebase in service workers requires static imports.** A service worker cannot fetch code at runtime under MV3, so dynamic `import()` is not an option there. @omega.js/extension's background.js uses static `import { initializeApp } from 'firebase/app'`.
 
-3. **Config path is fixed.** The watched host comes from omega.json5's `brand.url` (bridged into the packaged snapshot via the `OMEGA_BUILD_JSON` file the bundle task writes, `build.js`).
+3. **Config path is fixed.** The host whose pages count as links, and the path the site stands under, come from `omega.getWebsiteUrl()`: omega.json5's `brand.url`, or the local site's address in a development or test build. Both are in the snapshot the bundle task writes, `build.js`.
 
-4. **Tabs permission required.** Without it, background.js can't watch for `/token?authToken=…` redirects.
+4. **Tabs permission required.** Without it no page reaches `omega.deepLink`, the sign-in's `/token` included.
 
 ## See also
 

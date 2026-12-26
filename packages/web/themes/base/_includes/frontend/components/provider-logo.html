@@ -1,0 +1,9 @@
+{%- comment -%} The logo of a provider in the brand's config (`connections`, `auth.providers`).
+  Params: logo, name. `logo` is the NAME of a mark this package ships
+  (`core/logos/brandmarks/original/<name>.svg`, drawn inline by omega_logo) or a full URL
+  drawn as an img: a value carrying a `/` or a `:` is a URL, anything else a mark name. {%- endcomment -%}
+{%- if include.logo contains '/' or include.logo contains ':' -%}
+  <img src="{{ include.logo | omega_cachebreak }}" class="object-fit-contain" alt="{{ include.name }} Logo"/>
+{%- else -%}
+  {%- omega_logo include.logo -%}
+{%- endif -%}

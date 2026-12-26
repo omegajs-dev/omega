@@ -28,7 +28,7 @@ in backend/web/desktop/extension; `@omega.js/backend` and `@omega.js/mcp-router`
 manager: the EXACT family version (0.57.0 today), not carets, because the family is
 lockstep (below).
 
-**The Node floor follows where the code runs** ([#1126](https://github.com/omegajs-dev/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions-side floor, `engines.node` `>=22.22` (past 22.12, the release that loads an ES module through `require()`, and the floor workkit declares), whose major is the config's default `node.runtime`; the root manifest declares it as well; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`, whose major is the default `node.toolchain` ([config.md](config.md#the-node-versions-node)).
+- **The family has one Node floor, `engines.node` `>=24`**, on every package and the root. Its major is the config's default for both Node versions, `node.toolchain` and the backend's `node.runtime`, since Google runs the functions on it too ([config.md](config.md#the-node-versions-node)). `scripts/engines-floor.test.js` holds it.
 
 ## Lockstep — the family ships ONE version ([#794](https://github.com/omegajs-dev/omega/issues/794))
 

@@ -9,7 +9,7 @@
  * never does, and no call passes a flag for it.
  */
 
-const { redactResponseForLog } = require('../helpers/log-redaction.js');
+const { redactResponseForLog, redactTextForLog } = require('../helpers/log-redaction.js');
 
 const methods = {
   respond(response, options) {
@@ -69,7 +69,7 @@ const methods = {
     const isRedirect = isBetween(options.code, 300, 399);
     if (isRedirect) {
       if (options.log) {
-        self.log(`Redirecting (${options.code}):`, JSON.stringify(response));
+        self.log(`Redirecting (${options.code}):`, JSON.stringify(redactResponseForLog(response)));
       }
 
       return res.redirect(response);
@@ -140,7 +140,7 @@ const methods = {
       // Server faults capture to Sentry automatically — one rule, no per-call flags
       self.omega.sentry?.captureException?.(newError);
     } else {
-      self.log(`⚠️ Client error (${options.code}):`, newError.message, newError.stack);
+      self.log(`⚠️ Client error (${options.code}):`, redactTextForLog(newError.message), redactTextForLog(newError.stack));
     }
 
     return newError;
@@ -204,7 +204,7 @@ function attachHeaderProperties(self, options, error) {
   };
   const res = self.res;
 
-  // Attach properties if this context has a res (it sometimes does not, like in auth().onCreate() triggers)
+  // Attach properties if this context has a res (it sometimes does not, like in an event)
   // and only if nothing was sent yet — setting a header after send crashes with ERR_HTTP_HEADERS_SENT
   if (res?.header && res?.get && !res.headersSent) {
     res.header('omega-properties', JSON.stringify(headers));

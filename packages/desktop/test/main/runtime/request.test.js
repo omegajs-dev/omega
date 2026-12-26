@@ -9,6 +9,8 @@
 const http = require('http');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
+const { stagedSession } = require('../../../dist/vendor/devkit/test/staged-session.js');
+const { applyEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 // A local API that records what reaches it and answers `{ ok: true }`
 async function startApi() {
@@ -26,33 +28,53 @@ async function startApi() {
   return { port: server.address().port, received, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
+// Point the app's calls at a case's own API. The base is read as a call starts, and every case
+// of this app names its own, and a session of its own, so nothing is put back.
+function reach(api) {
+  applyEnv({ OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: String(api.port) });
+}
+
+const PERSON = { getIdToken: async () => 'token-1' };
+
 describe('omega.request (main)', () => {
   inApp('main', ({ test, steps, omega }) => {
     const step = steps();
 
-    test('omega.request posts with the token omega.auth.getIdToken returns; signed out, getIdToken is null', step(async () => {
-      const { applyEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
-      const auth = omega.auth;
+    test('a request made while Firebase still restores the session goes out with its token once that has ended', step(async () => {
       const api = await startApi();
-      const savedFirebaseAuth = auth._firebaseAuth;
+      const session = stagedSession(PERSON, { restoring: true });
 
       try {
-        auth._firebaseAuth = { currentUser: { getIdToken: async () => 'token-1' } };
+        omega.auth._firebaseAuth = session;
+        reach(api);
+        const asking = omega.request('/notes');
+        await new Promise((resolve) => { setImmediate(resolve); });
+        session.restored();
+        await asking;
+        return api.received.map(({ authorization }) => authorization ?? null);
+      } finally {
+        await api.close();
+      }
+    }), (tokens) => assert.deepStrictEqual(tokens, ['Bearer token-1']));
+
+    test('omega.request posts with the token omega.auth.getIdToken returns; signed out, getIdToken is null', step(async () => {
+      const { auth } = omega;
+      const api = await startApi();
+
+      try {
+        auth._firebaseAuth = stagedSession(PERSON);
         const signedIn = await auth.getIdToken();
 
-        // The API base is read as the call starts: the local stack, here this server. Set once
-        // and never put back: this app runs this one case.
-        applyEnv({ OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: String(api.port) });
+        reach(api);
         const answer = await omega.request('/notes', { method: 'POST', body: { text: 'hi' } });
         const received = api.received;
 
-        auth._firebaseAuth = { currentUser: null };
+        auth._firebaseAuth = stagedSession(null);
         const noUser = await auth.getIdToken();
         auth._firebaseAuth = null;
         const noSession = await auth.getIdToken();
         return { signedIn, answer, received, noUser, noSession };
       } finally {
-        auth._firebaseAuth = savedFirebaseAuth;
         await api.close();
       }
     }), ({ signedIn, answer, received, noUser, noSession }) => {

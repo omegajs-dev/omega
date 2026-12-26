@@ -6,9 +6,9 @@
 // Libraries
 import { Omega as ClientOmega } from '@omega.js/client';
 import { contextMembers } from './omega.js';
-import { ExtensionAuth } from './lib/extension-auth.js';
 import { getVersion } from './utils/mode-helpers.js';
-import { syncWithBackground, setupAuthBroadcastListener, setupSignOutListener, setupAuthEventListeners } from './lib/auth-helpers.js';
+import { getWebsiteUrl } from './utils/url-helpers.js';
+import { syncWithBackground, setupAccountListener, setupAuthBroadcastListener, setupSignOutListener, setupAuthEventListeners } from './lib/auth-helpers.js';
 import { wireAds } from './lib/verts.js';
 import { trackAppLaunch } from './lib/analytics.js';
 
@@ -19,9 +19,13 @@ import theme from '__theme__/_theme.js';
 // Icon auto-render (fa-* markup, static or JS-set): the shared client watcher
 import './lib/icons.js';
 
+/* @dev-only:start */
+import { createDevPalette } from '__main_assets__/js/core/dev-palette-core.js';
+/* @dev-only:end */
+
 /**
  * One page context's runtime: the @omega.js/client base class, the extension's
- * context members, and an auth that can open the brand site's pages.
+ * context members, and the sign-in and sign-out that background runs.
  */
 class Omega extends ClientOmega {
   /**
@@ -34,16 +38,14 @@ class Omega extends ClientOmega {
 
     // The extension's version, from the manifest
     this.version = getVersion();
-
-    // The client's Auth plus openPage(): the sign-in round trip starts here
-    this.auth = new ExtensionAuth(this);
   }
 
   /**
    * Boot the client from the page's build snapshot, then the theme module,
-   * then the extension's page boot: the launch event, auth sync with
-   * background, the auth listeners and triggers, and the vert binding.
-   * @returns {Promise<Omega>} the instance.
+   * then the extension's page boot: the launch event, the auth listeners and
+   * triggers, the vert binding, and the auth sync with background.
+   * @returns {Promise<Omega>} the instance, the sync still running: a page that needs the
+   *   person listens (`omega.auth.listen()`).
    */
   async initialize() {
     await super.initialize(window.OMEGA_BUILD_JSON?.config);
@@ -61,11 +63,11 @@ class Omega extends ClientOmega {
       this.logger.log('Auth state changed:', state);
     });
 
-    // Sync auth with background.js (waits for @omega.js/client auth to settle first)
-    await syncWithBackground(this);
-
     // Set up broadcast listener for sign-in/sign-out from background
     setupAuthBroadcastListener(this);
+
+    // Set up account listener to tell background when the account changes
+    setupAccountListener(this);
 
     // Set up sign-out listener to notify background when user signs out
     setupSignOutListener(this);
@@ -76,10 +78,59 @@ class Omega extends ClientOmega {
     // Auto-bind [data-omega-vert] elements (house/company lane only, lib/verts.js)
     wireAds(this);
 
+    /* @dev-only:start */
+    // The DEV tab, in a development run alone. A popup is narrow: the open panel fills it.
+    if (this.isDevelopment()) {
+      createDevPalette(this, {
+        styles: '@media (max-width: 30rem) { .omega-devbar { box-sizing: border-box; width: 100vw; } }',
+      });
+    }
+    /* @dev-only:end */
+
+    // Sync auth with background.js, once the listeners above hear what happens meanwhile.
+    // Nobody waits for it: with no connection the page's own account takes ten seconds to land.
+    syncWithBackground(this);
+
     // Log
     this.logger.log('Initialized!', this);
 
     return this;
+  }
+
+  /**
+   * Start a sign-in through background: the website opens in a new tab, and background
+   * and every open page sign in once its answer comes back. The `.omega-signin` trigger
+   * runs this.
+   * @returns {Promise<string>} the address it opened; rejects when it could open none.
+   */
+  async signIn() {
+    const answer = await this.messenger.send({ destination: 'background', command: 'omega:signIn' });
+
+    if (!answer?.url) {
+      throw new Error(answer?.error || 'background did not answer omega:signIn');
+    }
+
+    return answer.url;
+  }
+
+  /**
+   * Sign out through background, so background and every open page sign out together (its
+   * `omega:signOut` broadcast). The `.omega-signout` trigger runs this;
+   * `omega.auth.signOut()` signs out this page first, and background hears of it after.
+   * @returns {Promise<void>} settles once background has signed out; rejects when it could not.
+   */
+  async signOut() {
+    const answer = await this.messenger.send({ destination: 'background', command: 'omega:signOut' });
+
+    if (!answer?.success) {
+      throw new Error(answer?.error || 'background did not answer omega:signOut');
+    }
+  }
+
+  // The extension's own beside the client's environment four, getFunctionsUrl and getApiUrl:
+  // the same plain function the other contexts call
+  getWebsiteUrl(environment, options) {
+    return getWebsiteUrl(this, environment, options);
   }
 }
 

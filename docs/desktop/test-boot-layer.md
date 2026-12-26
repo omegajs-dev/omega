@@ -128,12 +128,32 @@ npx omega test test/boot
 
 - `src/test/fixtures/consumer-app/` is a minimal, committed @omega.js/desktop consumer (source only):
   - `config/omega.json5`: a fake brand (`desktop-fixture`), `releases.enabled: false` (no repo discovery during the build), an empty `cloud.config` (no Firebase hang).
-  - `src/main.js` / `src/preload.js`: the one-line bootstraps a real consumer ships. `main.js` creates the `main` window (`show: false`) unless `OMEGA_TEST_FIXTURE_WINDOWLESS=1`, and under `OMEGA_TEST_FIXTURE_QUIT_ON_FORWARD=1` its own `second-instance` listener calls `omega.quit()`.
+  - `src/main.js` / `src/preload.js`: the one-line bootstraps a real consumer ships. `main.js` creates the `main` window (`show: false`) unless `OMEGA_TEST_FIXTURE_WINDOWLESS=1`, and under `OMEGA_TEST_FIXTURE_QUIT_ON_FORWARD=1` its own `second-instance` listener calls `omega.quit()`. Under `OMEGA_TEST_FIXTURE_LINKS` it runs the steps of a link suite ([Links into the app](#links-into-the-app)).
   - `src/views/main/index.html`, `src/assets/js/components/main/index.js`, `src/assets/scss/main.scss`: a real view, renderer and theme, so the bundle and sass tasks run exactly as for a consumer.
 - **Runtime-only, gitignored**: before the build, the verb links `@omega.js/desktop` and `electron` into the project's `node_modules` only where the project's require climb cannot reach them. Inside the monorepo the bundled fixture reaches both through the workspace, so it gets no link.
   - Every link is **removed again when the run ends**: a link back at the package, inside the package, is a directory cycle a recursive walk loops on.
   - The rule is devkit's `linkFixtureDeps()` (`./test/fixture-links`), called from `prepareBootApp()` in [src/test/runners/boot-app.js](../../packages/desktop/src/test/runners/boot-app.js).
 - The fixture is then built into a real `main.bundle.js` (under its own `.omega/test-app/dist/`) and booted: the boot smoke is [test/boot/consumer-app-boots.test.js](../../packages/desktop/test/boot/consumer-app-boots.test.js).
+
+### Links into the app
+
+- `OMEGA_TEST_FIXTURE_LINKS` holds, as JSON, the routes the fixture app adds and the links it sends itself through Electron's own `app`, the way macOS hands one over. The app tells what happened on stdout, one marked line each.
+- What the app does with them is the suite's own file, `test/lib/_link-steps.js`. The switch names it under `file` and the app loads it at run time, so no built app holds it.
+
+| Key | What it is |
+|---|---|
+| `routes`, `late` | the brand's routes: before the start, and batches from its `.then()` on |
+| `sends` | links sent as `open-url`, `before`, `during` and `after` the start |
+| `holds` | how many second launches must be heard before the start goes on |
+| `protocols` | the brand's extra link types |
+| `signIn` | an object: omega's own sign-in runs to its end, and with `press` the app starts one. The browser it opens and Google's answer to a token are stood in |
+| `session` | `{ file, cloud, token }`: main keeps its real Firebase session in `file`, on the Firebase that `cloud` names, and signs in with `token` when one is given. A test run keeps none by itself |
+
+- `linkApp(t, steps, { argv, windowless, closed })` in `test/lib/_link-app.js` launches the built fixture that way, on a data folder of the case's own.
+  - It answers `reached(moment)`, `again(args)` (a second launch), `close()` (quits the app), `heard()` (each route that ran) and `logged()`, the lines of its `runtime.log`.
+  - `windowless: false` has the app make its main window, hidden. `closed`, the app of an earlier call, starts that one again on its own data.
+- `openUrlRoad` and `launchRoad` in the same file are the desktop's two roads for omega's own list of link trips, `@omega.js/devkit/test/link-trips`. [test/boot/link-launch.test.js](../../packages/desktop/test/boot/link-launch.test.js) plays every trip on both.
+- [test/boot/auth/restore.test.js](../../packages/desktop/test/boot/auth/restore.test.js) uses `session` to launch the app twice, the second time by a link, whose route has to find the person signed in. It runs on the Auth emulator, so it needs `firebase` and `java`.
 
 ### `OMEGA_TEST_BOOT_PROJECT`
 

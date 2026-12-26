@@ -28,7 +28,7 @@ describe('site-global', () => {
     assert.strictEqual(site.customKey.anything, true); // any-key passthrough
     // Raw machinery never passes through — site.targets is the CURATED view
     assert.notStrictEqual(site.targets, resolved.targets);
-    assert.deepStrictEqual(site.targets, { web: { enabled: true }, backend: { enabled: true } });
+    assert.deepStrictEqual(site.targets, { web: { enabled: true, type: 'web' }, backend: { enabled: true, type: 'backend' } });
     assert.strictEqual(site.enabled, undefined);
   });
 
@@ -169,7 +169,7 @@ describe('site-global', () => {
       targets: { desktop: { type: 'desktop', app: { category: 'utilities' } } },
     });
 
-    assert.deepStrictEqual(site.targets.desktop, { enabled: true });
+    assert.deepStrictEqual(site.targets.desktop, { enabled: true, type: 'desktop' });
     assert.strictEqual(site.download, undefined);
   });
 
@@ -194,7 +194,7 @@ describe('site-global', () => {
           targets: { desktop: { type: 'desktop', releases, ...links } },
         });
 
-        assert.deepStrictEqual(site.targets.desktop, { enabled: true }, `the download page has nothing to point at: ${JSON.stringify({ releases, ...links })}`);
+        assert.deepStrictEqual(site.targets.desktop, { enabled: true, type: 'desktop' }, `the download page has nothing to point at: ${JSON.stringify({ releases, ...links })}`);
       }
     }
   });
@@ -231,7 +231,7 @@ describe('site-global', () => {
     assert.strictEqual(site.targets.app.releasesUrl, 'https://github.com/Acme-Org/acme-releases/releases/latest');
     assert.ok(site.targets.app.downloads.mac.dmg.endsWith('.dmg'));
     assert.deepStrictEqual(site.targets.addon.listings, { chrome: { url: 'https://store/x' } });
-    assert.deepStrictEqual(site.targets.web, { enabled: true });
+    assert.deepStrictEqual(site.targets.web, { enabled: true, type: 'web' });
     assert.strictEqual(site.targets.desktop, undefined, 'nothing is keyed by the type word');
 
     // ...and the second pass over the curated view keeps them (idempotence)

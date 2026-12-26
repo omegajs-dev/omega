@@ -17,22 +17,22 @@ const fs = require('fs');
 const { createRequire } = require('module');
 
 const { CLASSIC_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@omega.js/config');
-const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
+const { stopChild } = require('@omega.js/devkit/test/boot-child');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('@omega.js/devkit/test/port-hold');
 const { resolvePuppeteer } = require('@omega.js/devkit/chrome');
 const { launchBrowser, closeChrome, chromeMissing } = require('@omega.js/devkit/test/browser');
 const { requestTrap, pageRequest, SENTRY_INGEST_HOST } = require('@omega.js/devkit/test/request-trap');
-const { DEV_READY_MARKER, DEV_READY_TIMEOUT, e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { ask } = require('@omega.js/devkit/test/firebase-emulator');
+const { decodeFields } = require('@omega.js/devkit/firestore-values');
 const {
   startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND, EMULATOR_CASE_TIMEOUT,
 } = require('./_emulator');
+const { startPlaygroundWebsite, WEBSITE_CASE_TIMEOUT } = require('./_website');
 const { waitForSignOutAtDoubt } = require('../../scripts/flows-session-doubt');
 const { personaEmail, fetchRosterPersona } = require('../../scripts/roster-persona');
 
 const ROOT = path.join(__dirname, '..', '..');
-const PLAYGROUND_WEBSITE = path.join(ROOT, 'brands', 'playground-omega', 'targets', 'web');
-// The hoisted local bin, spawned DIRECTLY (see @omega.js/devkit/test/boot-child)
-const OMEGA_BIN = path.join(ROOT, 'node_modules', '.bin', 'omega');
 const LOG_DIR = path.join(ROOT, '.temp', 'flows-e2e');
 const SHOT_DIR = path.join(LOG_DIR, 'screenshots');
 
@@ -245,15 +245,9 @@ async function waitForLanding(page, timeout = 60000) {
  */
 async function readAccountPage(page, siteUrl) {
   await page.goto(`${siteUrl}/dashboard/account`, { waitUntil: 'networkidle2' });
-  await page.waitForFunction(
-    () => {
-      const element = document.querySelector('[data-omega-bind="@text auth.user.email"]');
-      // The theme ships `email@example.com` as the binding's static text, so an
-      // '@' alone is the placeholder, not the bound account
-      return !!element && element.textContent.includes('@') && !element.textContent.includes('example.com');
-    },
-    { timeout: 60000 },
-  ).catch(() => {});
+  // The email itself is there from the first frame, off the browser's saved copy:
+  // only the main script marks an element it has written
+  await page.waitForSelector('[data-omega-bind="@text auth.user.email"].omega-bound', { timeout: 60000 }).catch(() => {});
 
   return page.evaluate(() => {
     const shown = (binding) => {
@@ -566,19 +560,10 @@ function flowCases() {
     }, EMULATOR_CASE_TIMEOUT),
 
     bootCase('the website serves through the REAL `omega dev` (auth proxy live)', async () => {
-      state.dev = startChild({
-        bin: OMEGA_BIN,
-        args: ['dev', `--port=${state.sitePort}`],
-        cwd: PLAYGROUND_WEBSITE,
-        env: state.childEnv,
-        logFile: path.join(LOG_DIR, 'dev.log'),
-        marker: DEV_READY_MARKER,
-        timeout: DEV_READY_TIMEOUT,
-        relativeTo: ROOT,
-      });
-      state.siteUrl = await state.dev.ready;
+      state.dev = await startPlaygroundWebsite({ logDir: LOG_DIR, port: state.sitePort, env: state.childEnv });
+      state.siteUrl = state.dev.siteUrl;
       console.log(`    ${state.siteUrl}`);
-    }, DEV_READY_TIMEOUT + SPAWN_TIMEOUT),
+    }, WEBSITE_CASE_TIMEOUT),
 
     // ---- Area 1: auth ---------------------------------------------------
 
@@ -686,7 +671,7 @@ function flowCases() {
       console.log(`    ${state.formsPersona.email}`);
     }),
 
-    flowCase('the /signup FORM creates an account and lands it signed in', async () => {
+    flowCase('the /signup FORM creates an account, lands it signed in, and its record is finished', async (t) => {
       const { siteUrl } = state;
       const signupPage = await newPage(state.browser, 'signup', state.consoleLog);
       state.activePage = signupPage;
@@ -702,6 +687,16 @@ function flowCases() {
 
       const account = await readAccountPage(signupPage, siteUrl);
       assert.strictEqual(account.email, email, `the new account should be signed in (got ${account.email})`);
+
+      // The page after the form told the backend the rest, in the background
+      const documents = `http://127.0.0.1:${state.firestorePort}/v1/projects/${playgroundProjectId()}/databases/(default)/documents`;
+      const byEmail = { from: [{ collectionId: 'users' }], where: { fieldFilter: { field: { fieldPath: 'auth.email' }, op: 'EQUAL', value: { stringValue: email } } } };
+      await t.waitFor(async () => {
+        const [{ document }] = await ask(`${documents}:runQuery`, { method: 'POST', body: { structuredQuery: byEmail } });
+        assert.ok(document, 'the account has its record');
+        const { consent, flags } = decodeFields(document.fields);
+        assert.deepStrictEqual([consent.legal.status, consent.legal.grantedAt.source, flags.signupProcessed], ['granted', 'signup', true]);
+      }, { timeout: SPAWN_TIMEOUT, interval: 250 });
       await signupPage.close();
       state.activePage = state.areaPage;
       console.log(`    ${email}`);

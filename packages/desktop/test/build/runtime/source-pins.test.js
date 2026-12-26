@@ -17,10 +17,4 @@ describe('desktop source pins', () => {
     const ipcBlock = source.slice(source.indexOf('ipc: {'), source.indexOf('storage: {'));
     assert.ok(ipcBlock.includes('removeListener(channel, wrapped)'), `expected ${JSON.stringify(ipcBlock)} to include ${JSON.stringify('removeListener(channel, wrapped)')}`);
   });
-
-  // main.js must release the deep-link boot queue after full init.
-  test('main.js drains the deep-link boot queue via markOmegaReady()', () => {
-    const source = fs.readFileSync(path.join(SRC, 'main.js'), 'utf8');
-    assert.ok(source.includes('deepLink.markOmegaReady()'), `expected ${JSON.stringify(source)} to include ${JSON.stringify('deepLink.markOmegaReady()')}`);
-  });
 });

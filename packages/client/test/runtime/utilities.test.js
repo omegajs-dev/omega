@@ -233,4 +233,31 @@ describe('utilities', () => {
     await clock.advance(6000);
     assert.deepStrictEqual(await shown(), [['alert-danger', 'It broke']], 'a timeout of 0 stays');
   });
+
+  // Chrome's own accessibility tree, which a screen reader is given
+  test('Utilities Module > showNotification > a screen reader is told: at once of what went wrong, in its turn of the rest, and its button has a name', async () => {
+    const { call, page } = await clientPage({ config: PAGE_CONFIG });
+    const roles = {};
+    for (const type of ['danger', 'warning', 'success', 'info']) {
+      await call(({ omega }, kind) => { omega.utilities.showNotification('Said', { type: kind, timeout: 0 }); }, type);
+      const { role, children } = await page.accessibility.snapshot({ root: await page.$(`.alert-${type}`), interestingOnly: false });
+      roles[type] = [role, children.filter((child) => child.role === 'button').map(({ name }) => name)];
+    }
+
+    assert.deepStrictEqual(roles, {
+      danger: ['alert', ['Close']], warning: ['alert', ['Close']], success: ['status', ['Close']], info: ['status', ['Close']],
+    });
+  });
+
+  // Whoever shows one that stays takes it away by it.
+  test('Utilities Module > showNotification > should answer the element it put on the page', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const same = await call(({ omega }) => {
+      omega.utilities.showNotification('Another one', { timeout: 0 });
+      const $notice = omega.utilities.showNotification('It waits', { timeout: 0 });
+      return Array.from(document.querySelectorAll('.alert')).filter(($alert) => $alert === $notice).map(({ textContent }) => textContent);
+    });
+
+    assert.deepStrictEqual(same, ['It waits']);
+  });
 });

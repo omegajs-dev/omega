@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
 describe('notes: main, the integrations, and the main window (real bundle)', () => {
-  inApp('boot', ({ test, waitFor, omega }) => {
+  inApp('boot', ({ test, waitFor, omega, projectRoot, appRoot, frameworkDistRoot, require }) => {
     test('notes:count answers over real IPC from the main window', async () => {
       // The page is ready once FormManager owns the composer: the renderer's
       // notes code has run by then
@@ -83,12 +83,13 @@ describe('notes: main, the integrations, and the main window (real bundle)', () 
       assert.strictEqual(refused, true);
     });
 
-    test('the notes panel\'s Sign in button runs main\'s sign-in flow over the open-flow channel', async () => {
+    test('the notes panel\'s Sign in button starts main\'s sign-in over the sign-in channel', async () => {
       const win = omega.windows.get('main');
 
-      // The one stub: the real flow opens the user's browser
-      let flows = 0;
-      omega.openAuthFlow = async () => { flows++; return {}; };
+      // The one stub: the real one opens the user's browser
+      const { signIn } = omega.auth;
+      let starts = 0;
+      omega.auth.signIn = async () => { starts++; return 'https://brand.test/signin'; };
 
       try {
         // Signed out, the prompt shows its button; a real click in the page
@@ -96,14 +97,14 @@ describe('notes: main, the integrations, and the main window (real bundle)', () 
         const promptShown = await waitFor(() => win.webContents.executeJavaScript('!document.getElementById("notes-signed-out").hidden'), { timeout: 15000 });
         await win.webContents.executeJavaScript('document.querySelector("#notes-signed-out .omega-signin").click()');
 
-        const flowRan = await waitFor(() => flows === 1, { timeout: 15000 });
-        return { promptShown, flowRan };
+        const started = await waitFor(() => starts === 1, { timeout: 15000 });
+        return { promptShown, started };
       } finally {
-        delete omega.openAuthFlow;
+        omega.auth.signIn = signIn;
       }
-    }, ({ promptShown, flowRan }) => {
+    }, ({ promptShown, started }) => {
       assert.strictEqual(promptShown, true);
-      assert.strictEqual(flowRan, true);
+      assert.strictEqual(started, true);
     });
 
     test('the page\'s Sign out link signs main out over the sign-out channel', async () => {
@@ -141,6 +142,45 @@ describe('notes: main, the integrations, and the main window (real bundle)', () 
       assert.strictEqual(visibleWhenHidden, false);
       assert.strictEqual(visibleAgain, true);
     });
+
+    // A second app of its own, closed until this launch: its data folder is a new one, so it
+    // takes a lock of its own. It starts the way the system starts it at login, with no window
+    // up, so a window that shows is the link's doing.
+    test('<brand.id>://notes opens the closed app with its main window up', async () => {
+      const { spawn } = require('child_process');
+      const fs = require('fs');
+      const path = require('path');
+      const { electronArgs, appEnv } = require(path.join(frameworkDistRoot, 'test', 'runners', 'app-child.js'));
+      const folder = fs.mkdtempSync(path.join(require('os').tmpdir(), 'playground-closed-app-'));
+      // Loaded before the app's first line, it tells once a window is up. It looks, since a test run
+      // brings one up without the focus, of which macOS tells no `show` event.
+      const teller = path.join(folder, 'tell-up.js');
+      fs.writeFileSync(teller, `require('electron').app.on('browser-window-created', (event, win) => {
+        const look = setInterval(() => {
+          if (!win.isVisible()) return;
+          clearInterval(look);
+          console.log('a window is up');
+        }, 50);
+      });\n`);
+
+      const env = appEnv();
+      ['OMEGA_TEST_BOOT', 'OMEGA_TEST_BOOT_HARNESS', 'OMEGA_TEST_BOOT_SPEC'].forEach((name) => { delete env[name]; });
+      const closed = spawn(process.execPath, [
+        '-r', teller, ...electronArgs(appRoot, { env, profile: path.join(folder, 'profile') }),
+        '--omega-launched-at-login', `${omega.config.brand.id}://notes`,
+      ], { cwd: projectRoot, env, stdio: ['ignore', 'pipe', 'ignore'] });
+      const exited = new Promise((resolve) => { closed.once('exit', resolve); });
+      let printed = '';
+      closed.stdout.on('data', (chunk) => { printed += chunk; });
+
+      try {
+        return await waitFor(() => printed.includes('a window is up'), { timeout: 25000 });
+      } finally {
+        closed.kill('SIGKILL');
+        await exited;
+        fs.rmSync(folder, { recursive: true, force: true });
+      }
+    }, (shown) => assert.strictEqual(shown, true));
 
     test('Preferences opens the settings window, and the setting it saves is the one the main window reads', async () => {
       const preferences = process.platform === 'darwin' ? 'main/preferences' : 'file/preferences';

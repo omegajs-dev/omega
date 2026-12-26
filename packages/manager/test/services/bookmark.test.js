@@ -6,6 +6,7 @@
  * port in use → warned, non-interactive → clean skip, dry-run → planned
  * groups with no server opened.
  */
+const { once } = require('node:events');
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, freePort, captureConsole, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
@@ -57,6 +58,9 @@ function extensionOn(t, port) {
   return t.waitFor(() => new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     ws.on('error', reject); // the service does not listen yet
+    // The case ends once its socket is closed: `ws` clears a timer of its own then, and on the
+    // next case's paused clock that would take out a timer of that case
+    ws.on('open', () => t.after(() => (ws.readyState === WebSocket.CLOSED ? null : once(ws, 'close'))));
     ws.on('message', (data) => resolve({
       message: JSON.parse(data.toString()),
       answer: (reply) => ws.send(JSON.stringify(reply)),
@@ -75,7 +79,9 @@ describe('bookmark', () => {
 
     // Cloud: 3 console links + separator + one log link per deployed function
     assert.strictEqual(links.Cloud.length, 6);
-    assert.ok(links.Cloud[4].title === 'omega_api()' && links.Cloud[4].url.includes('function_name%3D%22omega_api%22'));
+    const { title, url } = links.Cloud[4];
+    assert.strictEqual(title, 'omega_api()');
+    assert.ok(decodeURIComponent(url).includes('resource.labels.service_name="omega-api"'), `its log link asks for the service it runs as: ${url}`);
 
     // Analytics URLs embed accountId + propertyId
     assert.ok(links.Analytics[0].url.includes('#/a111p222/'));

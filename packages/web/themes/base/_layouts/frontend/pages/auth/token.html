@@ -7,28 +7,40 @@ layout: frontend/core/cover
     <div class="omega-auth__card text-center">
       <!-- Logo -->
       <div class="omega-auth__brand">
-        {% include core/brandmark-src.html %}
-        <img src="{{ brandmark_src | omega_cachebreak }}" class="filter-adaptive" alt="{{ resolved.config.brand.name }} Logo"/>
+        {% include core/brandmark.html class="filter-adaptive" %}
       </div>
 
       <!-- Header -->
-      <h1 class="omega-auth__title">Signing you in</h1>
-      <p class="omega-auth__sub">Hold tight. Completing your secure sign-in.</p>
+      <h1 class="omega-auth__title">Connect your account</h1>
+
+      <!-- Question (hidden until the page knows who is signed in). It takes the focus as it
+           comes, as the error does, so a screen reader reads it -->
+      <div id="token-ask" class="d-none">
+        <p id="token-question" class="omega-auth__sub" tabindex="-1">Allow <strong id="token-who" class="text-break"></strong> to use your account?</p>
+
+        <div id="token-account" class="d-flex align-items-center border rounded p-3 text-start"></div>
+        <button type="button" id="token-switch" class="btn btn-link btn-sm text-muted">Use another account</button>
+
+        <p class="small text-muted mt-3">It will be able to use your account as you.</p>
+
+        <button type="button" id="token-allow" class="btn btn-adaptive w-100 mb-2">Allow</button>
+        <button type="button" id="token-cancel" class="btn btn-outline-adaptive w-100">Cancel</button>
+      </div>
 
       <!-- Spinner -->
-      <div id="token-spinner" class="text-center mb-3">
+      <div id="token-spinner" class="text-center mt-3 mb-3">
         <div class="spinner-border spinner-border-sm" role="status">
           <span class="visually-hidden">Loading...</span>
         </div>
       </div>
 
-      <!-- Status message -->
-      <div id="token-status" class="text-center">
-        <p class="small omega-quiet mb-0">Generating secure token...</p>
+      <!-- Status message (it changes by itself, so a screen reader is told) -->
+      <div id="token-status" class="text-center" role="status">
+        <p class="small text-muted mb-0">Checking your sign-in...</p>
       </div>
 
       <!-- Error message (hidden by default) -->
-      <div id="token-error" class="alert alert-danger d-none mt-3 text-start" role="alert">
+      <div id="token-error" class="alert alert-danger d-none mt-3 text-start" role="alert" tabindex="-1">
         <strong>Error:</strong> <span id="token-error-message"></span>
       </div>
 

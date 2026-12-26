@@ -17,7 +17,7 @@ const DIR = path.join(__dirname, '..', '..', 'dist', 'cli', 'commands', 'setup-t
 
 // Runs the functions-package check over a temp target whose staged manifest sits at dist/package.json,
 // naming Node `stagedNode`. A `runtime` is the target's own config setting, node.runtime.
-async function runFunctionsPackage(targetDependencies, stagedDependencies, { stagedNode = '22', runtime = null } = {}) {
+async function runFunctionsPackage(targetDependencies, stagedDependencies, { stagedNode = '24', runtime = null } = {}) {
   const FunctionsPackageTest = require(path.join(DIR, 'functions-package.js'));
   const root = mkTmp('omega-functions-package-');
   const manifest = { name: 'app', version: '1.0.0', private: true, dependencies: targetDependencies };
@@ -93,12 +93,12 @@ describe('Setup-tests relative requires resolve', () => {
   test('functions-package-fails-when-the-staged-node-is-not-the-configured-runtime', async () => {
     const dependencies = { 'firebase-admin': '^13.0.0' };
 
-    assert.strictEqual(await runFunctionsPackage(dependencies, dependencies, { stagedNode: '22', runtime: 24 }), false);
+    assert.strictEqual(await runFunctionsPackage(dependencies, dependencies, { stagedNode: '24', runtime: 26 }), false);
   });
 
   test('functions-package-passes-when-the-staged-node-is-the-configured-runtime', async () => {
     const dependencies = { 'firebase-admin': '^13.0.0' };
 
-    assert.strictEqual(await runFunctionsPackage(dependencies, dependencies, { stagedNode: '24', runtime: 24 }), true);
+    assert.strictEqual(await runFunctionsPackage(dependencies, dependencies, { stagedNode: '26', runtime: 26 }), true);
   });
 });

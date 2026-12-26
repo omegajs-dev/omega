@@ -23,7 +23,7 @@ The child-only files, all in `<projectDir>/dist/` — the same lines the verb lo
 | `dev.log` | `npx omega serve` — @omega.js/backend's local dev server (Firebase serve) | Overwritten each run |
 | `deploy.log` | `npx omega deploy` — Firebase deployment output (function uploads, hosting deploys, errors) | Overwritten each run |
 | `emulator.log` | `npx omega emulator` — full emulator output (Firebase emulator + Cloud Functions logs); also `npx omega test` when it starts its own emulator | Overwritten each run |
-| `production.log` | `npx omega logs:read` / `npx omega logs:tail` — production Cloud Function logs from Google Cloud Logging (raw JSON for `read`, streaming text for `tail`) | Overwritten each run |
+| `production.log` | `npx omega logs:read` / `npx omega logs:tail`: production Cloud Function logs from Google Cloud Logging, one entry of raw JSON per line | Overwritten each run |
 
 The `dev`/`test` names match desktop, extension and web for cross-framework parity.
 

@@ -54,7 +54,7 @@ const COMMANDS = [
   },
   {
     name: 'clear',
-    description: 'clear caches',
+    description: 'clear the terminal',
     run: (self) => new ClearCommand(self).execute(),
   },
   {
@@ -103,10 +103,8 @@ const COMMANDS = [
     run: (self) => new DevCommand(self).execute(),
   },
   {
-    // `clean` accepted bare — every router framework answers it.
     name: 'clean',
-    aliases: ['clean:npm'],
-    description: 'remove node_modules + lockfile and reinstall',
+    description: 'empty dist/, the build output',
     run: (self) => new CleanCommand(self).execute(),
   },
   {

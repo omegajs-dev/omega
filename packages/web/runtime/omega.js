@@ -14,6 +14,8 @@ import { Omega as ClientOmega } from '@omega.js/client';
 import { createAppearance } from '../core/js/core/appearance.js';
 import { createShell } from '../core/js/core/app-shell.js';
 import { adoptMotion } from '../core/js/core/motion.js';
+// A cycle, and a safe one: it reads this instance inside its functions alone
+import { getTrackingConsent } from '../core/js/libs/tracking-consent.js';
 
 /**
  * The web runtime: the @omega.js/client base class plus web's page chrome.
@@ -43,6 +45,16 @@ class Omega extends ClientOmega {
     this.motion = adoptMotion();
 
     return this;
+  }
+
+  /**
+   * The visitor's answer on tracking: the stored one, else the region's default
+   * (core/js/libs/tracking-consent.js). On the class, since the client's sender
+   * (modules/activity.js) asks as soon as the first account state lands.
+   * @returns {{ analytics: boolean, marketing: boolean, region: string, timestamp: (string|null), version: number }}
+   */
+  getTrackingConsent() {
+    return getTrackingConsent();
   }
 }
 

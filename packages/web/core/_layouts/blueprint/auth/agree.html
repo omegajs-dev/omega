@@ -1,0 +1,17 @@
+---
+layout: frontend/pages/auth/agree
+
+meta:
+  title: "Agree to the terms - {{ resolved.config.brand.name }}"
+  description: "Agree to the terms of {{ resolved.config.brand.name }} to go on with your account."
+  breadcrumb: "Agree"
+  index: false      # noindex, and out of sitemap.xml with it
+
+config:
+  client:
+    auth:
+      config:
+        policy: "authenticated"
+---
+
+{{ content | omega_content_format }}

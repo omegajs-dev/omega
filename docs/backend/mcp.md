@@ -85,8 +85,11 @@ Consumer tools can set all the same annotations — they're passed through autom
 5. Client opens browser to `/omega/mcp/authorize`
    - If `client_id` matches admin key → auto-redirects (admin access)
    - Otherwise → redirects to consumer's website (`/token?redirect_uri=...&state=...&mcp=true`)
-6. User signs in on their familiar site, gets a Firebase ID token
-7. Consumer's `/token` page redirects back with `code={idToken}&state={state}`
+6. User signs in on their familiar site, agrees to the terms if they have not yet, and the page asks one question: the host of `redirect_uri`, never a name the client gave itself, wants to use this account. It asks every time.
+   - "Allow" sends the browser back with `code={idToken}&state={state}`. No token is made before it.
+   - "Cancel" sends it back with `error=access_denied&state={state}`
+   - "Use another account" signs out and leads back to the same question
+7. The page shows an error and no question for a `redirect_uri` that is neither `https` nor this computer itself (`localhost`, `127.0.0.1`, `[::1]`), which is the MCP standard's own rule, and inside another page's frame
 8. Client exchanges code: `POST /omega/mcp/token` → @omega.js/backend verifies ID token, returns `api.privateKey` as `access_token`
 9. Client uses the API key for all future MCP requests as `Authorization: Bearer {key}`
 

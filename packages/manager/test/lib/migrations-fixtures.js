@@ -68,6 +68,7 @@ function convergedUser(uid = 'uid-1') {
   data.affiliate.code = 'abc1234';
   data.api = { clientId: 'client-1', privateKey: 'f'.repeat(64) };
   data.metadata = { created: stamp(CREATION_TIME), updated: stamp('2024-04-01T00:00:00.000Z') };
+  data.flags.signupProcessed = true;
   const grantedAt = (text) => ({ ...stamp(CREATION_TIME), source: 'signup', ip: null, text });
   data.consent = {
     legal: { status: 'granted', grantedAt: grantedAt('I agree to the terms.') },

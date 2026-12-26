@@ -18,6 +18,7 @@ const { gitAuthValue } = require('../../../../src/git-auth.js');
 const {
   TOKEN, bareMirror, localRemote, mirrorApi, revOf, countOf, treeOf, landForeign, gitCalls, forcedPush,
 } = require('../../../lib/_mirror.js');
+const { askedStop } = require('../../../lib/_asked-stop.js');
 
 const BRANCH = 'gh-pages';
 
@@ -262,6 +263,23 @@ describe('push-folder', () => {
 
     assert.strictEqual(revOf(world.bare, BRANCH), sha);
     assert.match([...stdout, ...stderr].join(''), /remote: warning: photo\.jpg is larger than the recommended size/);
+  });
+
+  test('a stop ends the wait for a GitHub that never answers, and nothing is pushed', async () => {
+    const world = siteWorld();
+    const { sha } = await push(world);
+    edit(world, 'second');
+    const stop = askedStop();
+    const calls = [];
+    const silent = () => {
+      stop.stopNow('SIGTERM');
+      return new Promise(() => {});
+    };
+
+    await assert.rejects(push(world, { calls, stop, api: { fetchFn: silent } }), { stopped: 'SIGTERM', exitCode: 143 });
+
+    assert.deepStrictEqual(gitCalls(calls, 'push'), []);
+    assert.strictEqual(revOf(world.bare, BRANCH), sha);
   });
 
   test('no token refuses with the one no-token line, before any git runs', async () => {

@@ -91,8 +91,8 @@ function mirrorApi(bare, { refuse = null, empty = false, lag = 0 } = {}) {
     }
     const commitRead = route.match(/^\/git\/commits\/([0-9a-f]{40})$/);
     if (method === 'GET' && commitRead) {
-      const [tree, parents = ''] = git(['log', '-1', '--format=%T%n%P', commitRead[1]]).split('\n');
-      return answer(200, { sha: commitRead[1], tree: { sha: tree }, parents: parents.split(' ').filter(Boolean).map((sha) => ({ sha })) });
+      const [tree, parents, ...message] = git(['log', '-1', '--format=%T%n%P%n%B', commitRead[1]]).split('\n');
+      return answer(200, { sha: commitRead[1], tree: { sha: tree }, message: message.join('\n'), parents: parents.split(' ').filter(Boolean).map((sha) => ({ sha })) });
     }
     if (method === 'POST' && route === '/git/commits') {
       if (refuse === 'create') return refused();

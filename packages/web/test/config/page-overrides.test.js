@@ -120,6 +120,31 @@ describe('page-config-overrides', () => {
     });
   });
 
+  // Nothing reads an access rule anywhere else, so a page that built with one would be open to everybody.
+  for (const [named, lines] of [
+    ['bare', ['auth:', '  config:', '    policy: authenticated']],
+    ['right under `config:`', ['config:', '  auth:', '    config:', '      policy: authenticated']],
+  ]) {
+    test(`a page that says who may see it ${named} is a build error naming the file and the one place for it`, async () => {
+      await assert.rejects(buildSite(makeConsumer(lines), bareData, { environment: 'development' }, 'page-config-access-fail'), (error) => {
+        const parts = [];
+        for (let node = error; node; node = node.originalError || node.cause) parts.push(node.message);
+        const message = parts.join(' | ');
+        assert.match(message, /index\.md/);
+        assert.match(message, /`config\.client\.auth`/);
+        return true;
+      });
+    });
+  }
+
+  test('a page still says under `config: auth:` which ways to sign in it offers', async () => {
+    const consumerDir = makeConsumer(['config:', '  auth:', '    providers:', '      google: false', '      github: { enabled: true }']);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'page-config-providers');
+
+    const { google, github } = readPageConfig(pages, pages.get('/')).auth.providers;
+    assert.deepStrictEqual([google, github.enabled, github.id], [false, true, 'github.com']);
+  });
+
   test('a key under `config:` that is not a config section is a build error naming the file and the key', async () => {
     const consumerDir = makeConsumer([
       'config:',

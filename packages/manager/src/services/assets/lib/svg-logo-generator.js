@@ -1,12 +1,17 @@
 /**
- * SVG logo generator: wordmark and combomark SVGs, their text converted to path
- * outlines so a reader needs no font.
+ * SVG logo generator: wordmark and combomark SVGs and the starter brandmark, their
+ * text converted to path outlines so a reader needs no font.
  *
  * The path DATA is rendered here, NOT by opentype.js's `toPathData`: that rounds
  * a coordinate within float noise of an integer to NaN, which truncates the
  * glyph and renders the wordmark as a sliver. Upstream, absent from every
  * release through 2.0.0: https://github.com/opentypejs/opentype.js/issues/876
  */
+const { composeBrandTokens, DEFAULT_BRAND_COLOR } = require('@omega.js/devkit/brand-tokens');
+
+// The starter brandmark, in the units of its viewBox: the square's side, the radius of
+// its corners, and the font size of the letter
+const STARTER = { size: 100, radius: 22, fontSize: 64 };
 
 /**
  * Render SVG path data from opentype.js path commands, the compact way
@@ -140,6 +145,67 @@ function generateCombomark(brandName, brandmarkSvg, font, fontPath) {
 }
 
 /**
+ * The outline of a square with round corners.
+ *
+ * @param {number} size - The square's side
+ * @param {number} radius - The radius of its corners
+ * @returns {Array<Object>} opentype.js path commands
+ */
+function roundedSquare(size, radius) {
+  // How far from the corner a curve's handles sit for it to follow a circle
+  const near = radius * 0.4477;
+  const far = size - near;
+  const end = size - radius;
+
+  return [
+    { type: 'M', x: radius, y: 0 },
+    { type: 'L', x: end, y: 0 },
+    { type: 'C', x1: far, y1: 0, x2: size, y2: near, x: size, y: radius },
+    { type: 'L', x: size, y: end },
+    { type: 'C', x1: size, y1: far, x2: far, y2: size, x: end, y: size },
+    { type: 'L', x: radius, y: size },
+    { type: 'C', x1: near, y1: size, x2: 0, y2: far, x: 0, y: end },
+    { type: 'L', x: 0, y: radius },
+    { type: 'C', x1: 0, y1: near, x2: near, y2: 0, x: radius, y: 0 },
+    { type: 'Z' },
+  ];
+}
+
+/**
+ * Generate the starter brandmark of a brand with no logo: its first letter cut out of a
+ * square in its color. ONE path in one color, so an all-black or all-white version still
+ * shows the letter.
+ *
+ * @param {Object} brand - The brand's `id`, `name` and `color` (omega's own blue with none)
+ * @param {Object} font - opentype.js Font object
+ * @param {string} fontPath - Full path of the font file (named when it can draw no letter)
+ * @returns {string} SVG markup
+ * @throws {Error} When the brand has no name, or the font can draw no letter of it or of the id
+ */
+function generateStarterMark({ id, name, color }, font, fontPath) {
+  if (!name) {
+    throw new Error('brand.name is missing in config/omega.json5: the starter logo shows its first letter');
+  }
+
+  const { size, radius, fontSize } = STARTER;
+  const { accentFill } = composeBrandTokens(color) || composeBrandTokens(DEFAULT_BRAND_COLOR);
+
+  // Each glyph on its own: a font can map a character to an outline with nothing in it
+  const draw = (char, x = 0, y = 0) => font.charToGlyph(char).getPath(x, y, fontSize);
+  const letter = [...`${name}${id}`.toUpperCase()]
+    .find((char) => /[\p{L}\p{Nd}]/u.test(char) && font.hasChar(char) && draw(char).commands.length > 0);
+  if (!letter) {
+    throw new Error(`font "${fontPath}" can draw no letter of "${name}" or "${id}"; refusing to write an empty logo`);
+  }
+
+  const { x1, y1, x2, y2 } = draw(letter).getBoundingBox();
+  const centered = draw(letter, (size - x1 - x2) / 2, (size - y1 - y2) / 2);
+  const pathData = textPathData({ commands: [...roundedSquare(size, radius), ...centered.commands] }, letter, fontPath);
+
+  return buildSvg(size, size, [`<path d="${pathData}" fill="${accentFill}" fill-rule="evenodd"/>`]);
+}
+
+/**
  * Build a clean, minimal SVG wrapper.
  */
 function buildSvg(width, height, innerContent) {
@@ -207,4 +273,4 @@ function round(n) {
   return Math.round(n * 100) / 100;
 }
 
-module.exports = { generateWordmark, generateCombomark, renderPathData };
+module.exports = { generateWordmark, generateCombomark, generateStarterMark, renderPathData };

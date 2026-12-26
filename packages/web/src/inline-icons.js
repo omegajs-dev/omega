@@ -10,14 +10,15 @@
  */
 
 const { parseIconClasses, isValidIconName, isValidStyle, injectSvgAttributes } = require('@omega.js/client/modules/icon-core.js');
+const { attributesOf, mapTags } = require('./page-tags.js');
 
 // Only EMPTY <i> elements are icons. An `<i>` with content is emphasis (or an
 // icon a previous pass already filled), and neither is this pass's business.
-const EMPTY_I_PATTERN = /<i\b([^>]*)><\/i>/gi;
-const CLASS_ATTR_PATTERN = /(?:^|\s)class="([^"]*)"/i;
+const CLOSE = '</i>';
 
 /**
- * Inline every icon a rendered page names.
+ * Inline every icon a rendered page names in its markup. An `<i>` written in an
+ * attribute, a script or a comment is that text, and stays as it is.
  *
  * @param {string} html - the rendered page
  * @param {function(string, string): (string|null)} load - (name, style) → raw SVG
@@ -25,23 +26,26 @@ const CLASS_ATTR_PATTERN = /(?:^|\s)class="([^"]*)"/i;
  * @returns {string} the page with its icons inlined
  */
 function inlineIcons(html, load, onMissing) {
-  return String(html).replace(EMPTY_I_PATTERN, (tag, attrs) => {
-    if (attrs.includes('data-omega-fa=')) return tag;
+  const page = String(html);
 
-    const classAttr = CLASS_ATTR_PATTERN.exec(attrs);
-    if (!classAttr) return tag;
+  return mapTags(page, (tag, element, end) => {
+    if (element !== 'i' || page.slice(end, end + CLOSE.length).toLowerCase() !== CLOSE) return tag;
 
-    const parsed = parseIconClasses(classAttr[1].split(/\s+/).filter(Boolean));
+    const attributes = new Map(attributesOf(tag));
+    if (attributes.has('data-omega-fa') || !attributes.has('class')) return tag;
+
+    const parsed = parseIconClasses(attributes.get('class').split(/\s+/).filter(Boolean));
     if (!parsed || !isValidIconName(parsed.name) || !isValidStyle(parsed.style)) return tag;
 
     const key = `${parsed.style}/${parsed.name}`;
+    const opened = `${tag.slice(0, -1)} data-omega-fa="${key}"`;
     const svg = load(parsed.name, parsed.style);
     if (!svg) {
       if (onMissing) onMissing(key);
-      return `<i${attrs} data-omega-fa="${key}" data-omega-icon-missing="${key}"></i>`;
+      return `${opened} data-omega-icon-missing="${key}">`;
     }
 
-    return `<i${attrs} data-omega-fa="${key}">${injectSvgAttributes(svg)}</i>`;
+    return `${opened}>${injectSvgAttributes(svg)}`;
   });
 }
 

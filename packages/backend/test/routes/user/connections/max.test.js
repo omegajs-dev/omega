@@ -16,9 +16,12 @@ const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/use
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/backend/test');
+const { describe, test, after, applyEnv } = require('@omega.js/backend/test');
 const { connectionsLane } = require('../../../lib/_connections-lane.js');
 const { stamp } = require('../../../lib/_webhook-harness.js');
+
+// No code is traded for a service with no client id
+applyEnv({ CONNECTIONS_GOOGLE_CLIENT_ID: 'client-id-max' });
 
 // The brand's own provider dir is searched first, so this fixture stands in for
 // the packaged Google module and every message names `google`

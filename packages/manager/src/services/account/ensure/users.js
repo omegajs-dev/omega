@@ -9,9 +9,9 @@
  */
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
+const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
 
 const NO_KEY = 'there is no Firebase key in the config yet (cloud.config.apiKey, which the cloud service saves)';
-const SIGNUP_ONCE = 'omega calls sign-up only for an account it just made, so no later run repeats it';
 
 module.exports = async function ensureUsers(context) {
   const { authAdmin, admins } = context;
@@ -88,7 +88,7 @@ async function ensureAccount(context, entry, label) {
     });
   }
 
-  logGoogleProvider(user);
+  logGoogleProvider(context, user);
   await ensureAdmin(context, { email, uid: user.uid, doc: await firestore.getDoc(`users/${user.uid}`) });
 
   if (entry.marketing) {
@@ -127,15 +127,15 @@ async function checkPassword({ accountBackend, apiKey }, email, password) {
 }
 
 /**
- * Make a new account: the auth user, then its admin role and plan, then the sign-up call
- * (welcome email, marketing lists, contact inference), each only when the one before was made.
+ * Make a new account through the brand's backend, a person's like any other, then give it its
+ * role and plan. A refused step loses nothing: the next run finds what is missing and makes it.
  */
 async function createAccount(context, { email, password }) {
-  const { authAdmin, accountBackend, apiKey, options } = context;
+  const { accountBackend, options } = context;
 
   const made = await change(context, {
     what: `create the account ${email}`,
-    write: () => authAdmin.createUser({ email, password }),
+    write: () => accountBackend.createAccount({ email, password }),
   });
   if (!made && !options?.dryRun) {
     return;
@@ -143,25 +143,11 @@ async function createAccount(context, { email, password }) {
 
   const uid = made?.answer.uid ?? null;
   if (uid) {
-    console.log(`      ${chalk.red('✗')} Google provider not linked`);
+    logGoogleProvider(context, { providerData: [] });
   }
 
-  // Its document holds neither yet, and a read that failed here would lose the sign-up for good
-  const isAdmin = await ensureAdmin(context, { email, uid, doc: null });
-  if (!isAdmin && !options?.dryRun) {
-    console.log(`      ${chalk.dim(`⊘ Sign-up of ${email} not called without its admin role: ${SIGNUP_ONCE}`)}`);
-    return;
-  }
-
-  await change(context, {
-    what: `call sign-up for ${email}`,
-    write: () => {
-      if (!apiKey) throw new Error(NO_KEY);
-      return accountBackend.signup(uid);
-    },
-    known: () => (apiKey ? undefined : NO_KEY),
-    help: SIGNUP_ONCE,
-  });
+  // Not read first: its new document holds neither yet
+  await ensureAdmin(context, { email, uid, doc: null });
 }
 
 /**
@@ -173,7 +159,6 @@ async function createAccount(context, { email, password }) {
  * @param {string} account.email - The account's address, for the line
  * @param {string|null} account.uid - Its id, null on a dry run that would make it
  * @param {Object|null} account.doc - Its user doc as read, null for none
- * @returns {Promise<boolean>} Whether the document carries both now
  */
 async function ensureAdmin(context, { email, uid, doc }) {
   const { firestore, brandConfig } = context;
@@ -186,7 +171,7 @@ async function ensureAdmin(context, { email, uid, doc }) {
 
   if (hasAdmin && hasPlan) {
     console.log(`      ${chalk.green('✓')} Admin role set${maxProduct ? `, plan: ${chalk.cyan(maxProduct.id)}` : ''}`);
-    return true;
+    return;
   }
 
   const gives = [];
@@ -207,11 +192,10 @@ async function ensureAdmin(context, { email, uid, doc }) {
     fieldPaths.push('subscription.product.id', 'subscription.product.name', 'subscription.status');
   }
 
-  const given = await change(context, {
+  await change(context, {
     what: `give ${email} ${gives.join(' and ')}`,
     write: () => firestore.patchDoc(`users/${uid}`, data, fieldPaths),
   });
-  return Boolean(given);
 }
 
 /**
@@ -252,9 +236,13 @@ async function auditAdmins({ firestore, authAdmin }, allowedEmails) {
 
 /**
  * Whether the user has Google sign-in linked (informational: linking is a
- * manual browser step).
+ * manual browser step). A brand with Google sign-in off hears nothing of it.
  */
-function logGoogleProvider(user) {
+function logGoogleProvider({ brandConfig }, user) {
+  if (!projectSignInProviders(brandConfig).google.enabled) {
+    return;
+  }
+
   const hasGoogle = user.providerData.some((p) => p.providerId === 'google.com');
 
   if (hasGoogle) {

@@ -5,11 +5,13 @@
  * `runtime/boot.js` reads `window.OMEGA_BUILD_JSON.config`, never a name of web's
  * own: the same name and the same `.config` a desktop renderer and every extension
  * context read. The page bakes it in `core/_includes/core/foot.html` (pinned by
- * config/key-paths.test.js).
+ * config/key-paths.test.js). The site's `build.js` says there whether the brand has a backend.
  */
 const assert = require('node:assert/strict');
 const { describe, test, casePage, PAGE_CONFIG } = require('@omega.js/web/test');
 const path = require('node:path');
+const { brandSite } = require('../lib/brand-site.js');
+const { readBuildJson } = require('../lib/build.js');
 const { WEB } = require('../lib/web-target.js');
 
 const RUNTIME = path.join(WEB, 'runtime', 'boot.js');
@@ -66,4 +68,15 @@ describe('boot-build-json', () => {
     assert.deepStrictEqual(handed, [{ count: 1 }], 'the client is handed nothing, and no TypeError got there first');
     assert.match(ended, /baked OMEGA_BUILD_JSON\.config\.environment, which every OMEGA build writes/);
   });
+
+  for (const [named, others, backend] of [
+    ['no target of the type `backend`', { app: { type: 'desktop' } }, false],
+    ['one, named `api`', { api: { type: 'backend' } }, true],
+  ]) {
+    test(`the build.js of a brand with ${named} says \`backend: ${backend}\``, async () => {
+      const pages = await brandSite({ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, targets: { web: { type: 'web' }, ...others } });
+
+      assert.strictEqual(readBuildJson(pages).config.backend, backend);
+    });
+  }
 });

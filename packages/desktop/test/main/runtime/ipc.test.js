@@ -11,7 +11,7 @@ const TEST_CHANNEL = 'desktop:test:echo';
 const TEST_LISTEN  = 'desktop:test:event';
 
 describe('ipc (main)', () => {
-  inApp('main', ({ test, after, steps, thrownBy, omega }) => {
+  inApp('main', ({ test, after, steps, thrownBy, waitFor, omega }) => {
     const step = steps();
     after(() => {
       // Always tear down the test channels so suites don't bleed into each other.
@@ -107,6 +107,42 @@ describe('ipc (main)', () => {
       // Test harness runs with skipWindowCreation: true, so no BrowserWindows exist.
       // This must not throw.
       omega.ipc.broadcast('desktop:test:broadcast', { hello: 'world' });
+    }));
+
+    test('a page in a view hears every broadcast from addPage until it is closed, and one never added hears none', async () => {
+      const { WebContentsView } = require('electron');
+      const channel = 'desktop:test:broadcast';
+      const views = [];   // held, since a view that is collected takes its page along
+      const pageInView = async () => {
+        const view = new WebContentsView({ webPreferences: { nodeIntegration: true, contextIsolation: false } });
+        views.push(view);
+        const { webContents } = view;
+        await webContents.loadURL('data:text/html,<p>a page in a view</p>');
+        await webContents.executeJavaScript(`
+          window.heard = [];
+          require('electron').ipcRenderer.on('${channel}', (event, payload) => { window.heard.push(payload); });
+          null
+        `);
+        return webContents;
+      };
+      const heardBy = (page) => page.executeJavaScript('window.heard');
+      const [closed, open, never] = [await pageInView(), await pageInView(), await pageInView()];
+
+      // The closed one first, so a send that trips over it would never reach the open one
+      omega.ipc.addPage(closed);
+      omega.ipc.addPage(open);
+      omega.ipc.broadcast(channel, 'both are open');
+      const whileOpen = await waitFor(async () => (await heardBy(closed)).length > 0 && heardBy(closed));
+      closed.close();
+      await waitFor(() => closed.isDestroyed());
+      omega.ipc.broadcast(channel, 'one is closed');
+      await waitFor(async () => (await heardBy(open)).length > 1);
+
+      const heard = { closed: whileOpen, open: await heardBy(open), never: await heardBy(never) };
+      views.slice(1).forEach((view) => view.webContents.close());
+      return heard;
+    }, (heard) => assert.deepStrictEqual(heard, {
+      closed: ['both are open'], open: ['both are open', 'one is closed'], never: [],
     }));
 
     test('send to a destroyed/null webContents is a safe no-op', step(() => {

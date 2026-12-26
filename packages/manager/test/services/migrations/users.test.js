@@ -178,6 +178,85 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.deepStrictEqual(project.writes(), []);
   });
 
+  test('users: a record that says its person has not agreed to the terms still says so, and nobody finishes its sign-up for them', async () => {
+    const data = convergedUser();
+    const none = { timestamp: null, timestampUNIX: null, source: null, ip: null, text: null };
+    data.consent = { legal: { status: 'revoked', grantedAt: none }, marketing: { status: 'revoked', grantedAt: none, revokedAt: none } };
+    data.flags.signupProcessed = false;
+
+    const { result, left } = await migrate(data);
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual([left.consent, left.flags.signupProcessed], [data.consent, false]);
+  });
+
+  // ─── A sign-up nobody finished ───────────────────────────────────────────────
+  // The backend welcomes an unfinished account at its next visit, and counts it as a new one
+  const AN_HOUR_AGO = new Date(Date.now() - (60 * 60 * 1000)).toISOString();
+
+  /** A project of one agreed and unfinished user, made at `createdAt`; a `silent` one's record says nothing about the terms. */
+  async function unfinishedUser(createdAt, { silent = false } = {}) {
+    const user = convergedUser();
+    const created = stamp(createdAt);
+    user.flags.signupProcessed = false;
+    user.metadata = { created, updated: created };
+    Object.assign(user.consent.legal.grantedAt, created);
+    Object.assign(user.consent.marketing.grantedAt, created);
+    if (silent) delete user.consent;
+    const project = await projectWith(google, { [USER]: user });
+    await project.addUser({ uid: 'uid-1', email: emailOf('uid-1'), password: 'fixture-password', createdAt });
+
+    return { project, user };
+  }
+
+  const runUsers = (project) => runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+  test('users: an old account that has agreed is finished in one write, and a second run writes nothing', async () => {
+    const { project, user } = await unfinishedUser(CREATION_TIME);
+
+    await runUsers(project);
+    await runUsers(project);
+
+    assert.deepStrictEqual(await project.read(USER), { ...user, flags: { ...user.flags, signupProcessed: true } });
+    assert.deepStrictEqual(project.writes(), [USER]);
+  });
+
+  test('users: an account of the last day that has agreed is left as it is, for its own visit to finish', async () => {
+    const { project, user } = await unfinishedUser(AN_HOUR_AGO);
+
+    await runUsers(project);
+
+    assert.deepStrictEqual(await project.read(USER), user);
+    assert.deepStrictEqual(project.writes(), []);
+  });
+
+  test('users: a record that says nothing about the terms gets the agreement of an old account, and none for an account of the last day', async () => {
+    const answersAfter = async (createdAt) => {
+      const { project } = await unfinishedUser(createdAt, { silent: true });
+      await runUsers(project);
+      const { consent, flags } = await project.read(USER);
+
+      return { agreed: consent.legal.status === 'granted', finished: flags.signupProcessed };
+    };
+
+    assert.deepStrictEqual(await answersAfter(CREATION_TIME), { agreed: true, finished: true });
+    assert.deepStrictEqual(await answersAfter(AN_HOUR_AGO), { agreed: false, finished: false }, 'its person is asked');
+  });
+
+  test('users: an agreement made on the terms page keeps its date, and one made at the sign-up gets its account\'s', async () => {
+    const later = stamp('2025-06-01T00:00:00.000Z');
+    const agreedFrom = async (source) => {
+      const data = convergedUser();
+      Object.assign(data.consent.legal.grantedAt, later, { source });
+
+      return (await migrate(data)).left.consent.legal.grantedAt;
+    };
+
+    const { text, ip, ...atTerms } = await agreedFrom('agree');
+    assert.deepStrictEqual({ atTerms, text, ip }, { atTerms: { ...later, source: 'agree' }, text: 'I agree to the terms.', ip: null });
+    assert.strictEqual((await agreedFrom('signup')).timestampUNIX, stamp(CREATION_TIME).timestampUNIX);
+  });
+
   test('users: legacy plan field is deleted in one write (subscription wins)', async () => {
     const { result, project, left } = await migrate({ ...convergedUser(), plan: { id: 'legacy' } });
 

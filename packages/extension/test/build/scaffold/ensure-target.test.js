@@ -16,8 +16,9 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, withOrigin } = require('@omega.js/extension/test');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
-const { startRegistry } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
-const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { NO_REGISTRY } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
+const { omegaOut } = require('../../../dist/vendor/devkit/test/omega-out.js');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
 const package = build.getPackage('main');
 
@@ -50,18 +51,15 @@ function stageBrand(config) {
   return { target, configPath: path.join(root, 'config', 'omega.json5') };
 }
 
-// The line the framework check prints, whatever the registry answered.
-const FRESHNESS = `Checking if ${package.name} is up to date`;
-
 /**
  * A satisfied target with two store keys to publish, checked out from its brand's own
- * repo, and the env of a laptop with no registry to reach, whose `gh`, `npm` and `sfw` are stand-ins.
+ * repo, and the env of a laptop with no registry to reach, whose `gh`, `npu`, `sfw` and `npm` are stand-ins.
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
- * @returns {{projectDir: string, env: object, ran: function(): string[], logger: object, lines: string[]}}
- *   `ran`, each call of a stand-in so far, and `lines`, all that `logger` was told
+ * @returns {{projectDir: string, env: object, ran: function(): string[], installs: function(): string[], logger: object, lines: string[]}}
+ *   `ran`, each `gh` call so far, `installs`, each install started so far, and `lines`, all that `logger` was told
  */
 function deployable(answers = {}) {
-  const { env: { PATH }, ran } = recordTools({ gh: answers, npm: {}, sfw: {} });
+  const { env: { PATH }, ran } = recordTools({ gh: answers, ...INSTALL_TOOLS });
   const { target: projectDir, configPath } = stageBrand(`{
     brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },
     repo: { provider: 'github', owner: 'acme' },
@@ -82,10 +80,10 @@ function deployable(answers = {}) {
       HOME: at('home'),
       OMEGA_HOME: at('home/.omega'),
       PATH,
-      // A port fetch itself refuses, so nothing is ever asked
-      npm_config_registry: 'http://127.0.0.1:1/',
+      ...NO_REGISTRY,
     },
-    ran,
+    ran: () => ran().filter((command) => command.startsWith('gh ')),
+    installs: () => ran().filter((command) => command.includes(' install')),
     logger: { log: note, warn: note, error: note },
     lines,
   };
@@ -206,17 +204,16 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.strictEqual(lines.some((line) => line.includes('Pinned')), false);
   });
 
-  test('deploy precheck: --no-secrets runs no step, a bare deploy checks the framework, then publishes the secrets', { skip: NO_RECORDED_TOOLS }, async () => {
-    const { projectDir, env, ran, logger, lines } = deployable();
+  test('deploy precheck: --no-secrets runs no step, a bare deploy looks for a newer omega, then publishes the secrets', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { projectDir, env, ran, logger } = deployable();
+    Object.assign(env, (await omegaOut(t, projectDir, package.name, { installed: '1.0.0', latest: '1.0.0' })).setting);
 
     const skipped = await deployPrecheck({ projectDir, options: { secrets: false }, logger, env });
     assert.deepStrictEqual(skipped, { skipped: 'opt-out' });
     assert.deepStrictEqual(ran(), []);
-    assert.strictEqual(lines.some((line) => line.includes(FRESHNESS)), false);
 
     const result = await deployPrecheck({ projectDir, options: {}, logger, env });
-    assert.deepStrictEqual(result, { ran: ['framework-freshness', 'push-secrets'] });
-    assert.strictEqual(lines.some((line) => line.includes(FRESHNESS)), true);
+    assert.deepStrictEqual(result, { ran: ['omega-release', 'push-secrets'] });
     assert.deepStrictEqual(ran(), [
       'gh api user',
       'gh secret set CHROME_CLIENT_ID --repo acme/staged-brand-omega',
@@ -224,26 +221,25 @@ describe('ensure-target: the local half every verb runs', () => {
     ]);
   });
 
-  test('deploy precheck: a dry run over an omega that is behind installs nothing, and a line names the version a real one would install', { skip: NO_RECORDED_TOOLS }, async (t) => {
-    const registry = await startRegistry({ [package.name]: { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
-    t.after(() => registry.close());
-    const { projectDir, env, ran, logger, lines } = deployable();
-    jetpack.write(path.join(projectDir, 'package.json'), `{ "name": "staged-app", "devDependencies": { "${package.name}": "1.0.0" } }`);
+  test('deploy precheck: a real deploy of an extension that is behind says so, installs nothing and leaves package.json byte for byte as it was', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { projectDir, env, installs, logger, lines } = deployable();
+    Object.assign(env, (await omegaOut(t, projectDir, package.name, { installed: '1.0.0', latest: '1.1.0' })).setting);
+    const manifest = path.join(projectDir, 'package.json');
+    const before = jetpack.read(manifest);
 
-    await deployPrecheck({ projectDir, options: {}, logger, dryRun: true, env: { ...env, npm_config_registry: registry.url } });
+    await deployPrecheck({ projectDir, options: {}, logger, env });
 
-    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh ')), []);
-    assert.match(lines.join('\n'), /would.*1\.1\.0/i);
+    assert.deepStrictEqual(installs(), []);
+    assert.strictEqual(jetpack.read(manifest), before);
+    assert.strictEqual(lines.some((line) => line.includes('omega 1.1.0 is out, and this target has 1.0.0')), true, lines.join('\n'));
   });
 
   // The dispatched publish reads what push-secrets sends, so that step alone is FATAL.
-  test('deploy precheck: a failed framework check only warns, a signed-out gh stops the deploy', { skip: NO_RECORDED_TOOLS }, async () => {
+  test('deploy precheck: a registry that does not answer only warns, a signed-out gh stops the deploy', { skip: NO_RECORDED_TOOLS }, async () => {
     const { projectDir, env, ran, logger, lines } = deployable({ 'api user': { status: 1 } });
-    // A manifest that names no framework has no version to check
-    jetpack.write(path.join(projectDir, 'package.json'), '{ "name": "staged-app" }');
 
     await assert.rejects(deployPrecheck({ projectDir, options: {}, logger, env }), { message: /^push-secrets failed during the deploy precheck: GitHub CLI is not authenticated/ });
-    assert.strictEqual(lines.some((line) => line.startsWith('framework-freshness failed during the deploy precheck (non-fatal)')), true);
+    assert.strictEqual(lines.some((line) => line.startsWith('omega-release failed during the deploy precheck (non-fatal)')), true, lines.join('\n'));
     assert.deepStrictEqual(ran(), ['gh api user']);
   });
 

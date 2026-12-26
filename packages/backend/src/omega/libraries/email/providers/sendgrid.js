@@ -8,16 +8,11 @@ const fetch = require('wonderful-fetch');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
-const { resolveFieldValues, fieldsForProvider, tempSegmentPrefix } = require('../constants.js');
+const { SENDGRID_TIMEOUT_MS, resolveFieldValues, fieldsForProvider, tempSegmentPrefix } = require('../constants.js');
 const env = require('../../env.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 const BASE_URL = 'https://api.sendgrid.com/v3';
-
-// SendGrid's API is normally fast (<2s) but spikes past 10s during their
-// hiccups, dropping signups silently. 60s is generous but harmless — the
-// metadata calls (resolveFieldIds, getListId) are cached for the process
-// lifetime so a slow first call costs nothing in steady state.
-const SENDGRID_TIMEOUT_MS = 60000;
 
 // --- Internal helpers ---
 
@@ -266,7 +261,7 @@ async function upsertContacts({ contacts, listIds }) {
 
     return { success: false, error: data.errors?.[0]?.message || 'Unknown error' };
   } catch (e) {
-    console.error('SendGrid upsertContacts error:', e);
+    console.error('SendGrid upsertContacts error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -297,7 +292,7 @@ async function findContact(email) {
     if (e.status === 404) {
       return null;
     }
-    console.error('SendGrid findContact error:', e);
+    console.error('SendGrid findContact error:', redactTextForLog(e));
     return null;
   }
 }
@@ -333,7 +328,7 @@ async function removeContact(email) {
 
     return { success: false, error: deleteData.errors?.[0]?.message || 'Delete failed' };
   } catch (e) {
-    console.error('SendGrid removeContact error:', e);
+    console.error('SendGrid removeContact error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -567,7 +562,7 @@ async function addContact({ email, firstName, lastName, company, customFields })
 
   const listId = getListId();
 
-  console.log(`SendGrid addContact: ${email} → list=${listId || '(none)'}, customFields=${Object.keys(contact.custom_fields).length}`);
+  console.log(`SendGrid addContact: list=${listId || '(none)'}, customFields=${Object.keys(contact.custom_fields).length}`);
 
   const result = await upsertContacts({
     contacts: [contact],

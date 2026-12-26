@@ -7,8 +7,7 @@ layout: frontend/core/cover
     <div class="omega-auth__card text-center">
       <!-- Logo -->
       <div class="omega-auth__brand">
-        {% include core/brandmark-src.html %}
-        <img src="{{ brandmark_src | omega_cachebreak }}" class="filter-adaptive" alt="{{ resolved.config.brand.name }} Logo"/>
+        {% include core/brandmark.html class="filter-adaptive" %}
       </div>
 
       <!-- Loading State -->

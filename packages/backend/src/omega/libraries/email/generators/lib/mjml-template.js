@@ -8,8 +8,6 @@
  * and return MJML. This file owns the compilation, UTM tagging, and brand
  * resolution that's identical across templates.
  */
-const mjml = require('mjml');
-
 const { resolveNewsletterTemplate, resolveEmailTemplate } = require('./templates/index.js');
 const { formatAddress } = require('./templates/newsletter-shared.js');
 const { emailTheme } = require('./email-theme.js');
@@ -24,12 +22,12 @@ const DEFAULT_TEMPLATE = 'clean';
  * @param {object} args.newsletterConfig - marketing.newsletter.content (theme, template, ...)
  * @param {object} args.structure - Output from structure.js
  * @param {string[]} args.imagePaths - One entry per section (URL or local path)
- * @param {string} [args.campaign] - Used for UTM utm_campaign
+ * @param {string} [args.campaign] - The links' utm_campaign; `args.utm`, the campaign's own utm_ values, wins
  * @param {string} [args.template] - Template override (otherwise newsletterConfig.template)
  * @param {Array<object>} [args.sponsorships] - Brand-owned sponsorship promos to inject (merged with config)
  * @returns {Promise<{mjml: string, html: string, template: string, errors: object[]}>}
  */
-async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths, campaign, template, sponsorships }) {
+async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths, campaign, utm, template, sponsorships }) {
   const theme = emailTheme({ brand, newsletterConfig });
   const brandName = brand?.name || 'Newsletter';
   const brandUrl = brand?.url || '#';
@@ -55,6 +53,8 @@ async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths
     now: new Date(),
   });
 
+  // Heavy: more than half of what the backend loads, and only a drawn mail needs it
+  const mjml = require('mjml');
   const compiled = await mjml(mjmlString, { validationLevel: 'soft' });
 
   if (compiled.errors?.length) {
@@ -64,10 +64,10 @@ async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths
   }
 
   const html = tagLinks(compiled.html, {
-    brandUrl,
     brandId,
     campaign: campaign || 'newsletter',
     type: 'marketing',
+    utm,
   });
 
   return { mjml: mjmlString, html, template: templateName, errors: compiled.errors || [] };
@@ -78,30 +78,32 @@ async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths
  * Uses the campaign template registry (card, plain, order, feedback).
  *
  * @param {object} args
- * @param {object} args.brand - { id, url, color }: what the links are tagged with, and the color the mail is drawn in
+ * @param {object} args.brand - { id, color }: what the links are tagged with, and the color the mail is drawn in
  * @param {string} args.template - Template name ('card', 'plain', 'order', 'feedback')
  * @param {object} args.data - Full data object (brand, user, content, signoff, email, etc.)
- * @param {object} [args.utm] - UTM overrides for link tagging ({ campaign, type })
+ * @param {object} [args.utmOptions] - tagLinks()'s options, the ones the mail's text was tagged with ({ campaign, type, utm })
  * @returns {Promise<{mjml: string, html: string, template: string, errors: object[]}>}
  */
-async function renderEmail({ brand, template, data, utm }) {
+async function renderEmail({ brand, template, data, utmOptions }) {
   const templateName = template || 'card';
   const builder = resolveEmailTemplate(templateName);
 
   const mjmlString = builder.build({ data, theme: emailTheme({ brand }), templateName });
 
+  // Heavy: more than half of what the backend loads, and only a drawn mail needs it
+  const mjml = require('mjml');
   const compiled = await mjml(mjmlString, { validationLevel: 'soft' });
 
   if (compiled.errors?.length) {
     console.warn('MJML compilation warnings:', compiled.errors.map((e) => e.message));
   }
 
-  const brandUrl = brand?.url || '';
-  const brandId = brand?.id || '';
-
-  let html = brandUrl
-    ? tagLinks(compiled.html, { brandUrl, brandId, campaign: utm?.campaign || templateName, type: utm?.type || 'transactional' })
-    : compiled.html;
+  let html = tagLinks(compiled.html, {
+    brandId: brand?.id || '',
+    campaign: utmOptions?.campaign || templateName,
+    type: utmOptions?.type || 'transactional',
+    utm: utmOptions?.utm,
+  });
 
   // Wrap the body content with id="email-content" (matches legacy SendGrid template convention)
   html = html.replace(/(<body[^>]*>)/, '$1<div id="email-content">').replace(/<\/body>/, '</div></body>');

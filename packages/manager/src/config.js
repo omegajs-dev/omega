@@ -212,8 +212,8 @@ const MANAGER_DEFAULTS = {
 
   // Derived visual collateral, made locally and mtime-diffed from the brand's logo sources
   // (assets/logo/*.svg → .omega/assets/): wordmark/combomark from brand.font, logo variants +
-  // PNG ladders, app icons, social icons; no brandmark → the AI flow when MrLogo credentials
-  // are in the .env. Its switch (`assets.enabled`, on by default) is a schema default.
+  // PNG ladders, app icons, social icons; no brandmark → MrLogo's when its credentials are in the
+  // .env, else a starter one. Its switch (`assets.enabled`, on by default) is a schema default.
 
   // Apple signing for brands with desktop/mobile targets. The credentials are
   // the .env's APPLE_* keys plus the AuthKey_<APPLE_API_KEY_ID>.p8 in
@@ -300,7 +300,7 @@ const SERVICE_ORDER = [
   'disperse',        // registered with no operations today
   'seo',             // parasite SEO GitHub repos — low priority, no downstream deps
   'update',          // installs deps + builds every target
-  'account',         // required Firebase Auth accounts + admin roles (after deploy — signup calls hit the live backend)
+  'account',         // required Firebase Auth accounts + admin roles (after deploy: the live backend makes a new one)
   'migrations',      // Firestore data migrations — only with --migration (audit unless --execute), after the deployed backend is current
   'bookmark',        // brand bookmarks → the OMEGA Companion extension (interactive sessions only)
   'testing',         // health checks after everything else ran

@@ -12,9 +12,7 @@ const { runDeployPrecheck } = require('@omega.js/devkit/deploy-precheck');
 const { releasesRepo, releasesOn, repoMissing } = require('@omega.js/config');
 const { publishTargetSecrets } = require('@omega.js/devkit/target-secrets');
 const { resolveToken, NO_TOKEN } = require('@omega.js/devkit/deploy');
-const { updateManager } = require('./dependencies.js');
-
-const package = build.getPackage('main');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 
 /**
  * Create the brand's releases repo if missing, else bring its visibility and its
@@ -50,7 +48,7 @@ async function provisionReleaseRepos({ log, warn, dryRun, env }) {
       autoInit: true,
     }, { dryRun, env });
     if (dryRun && result.planned.length) {
-      log(`provision-repos: DRY RUN, planned: ${result.planned.join(', ')}`);
+      log(dryRunLine(`update the releases repo: ${result.planned.join(', ')}`));
     } else if (result.changed) {
       log(`provision-repos: ✓ ${releases.slug} updated: ${result.planned.join(', ')}`);
     } else {
@@ -63,10 +61,6 @@ async function provisionReleaseRepos({ log, warn, dryRun, env }) {
 
 // The steps, in order
 const STEPS = [
-  {
-    name: 'framework-freshness',
-    run: ({ projectDir, log, warn, dryRun, env }) => updateManager({ projectDir, package, log, error: warn, dryRun, env }),
-  },
   {
     // STRICT, and fatal: a deploy is how a signed release ships, so signing
     // material that is missing, expired or unreadable stops it here rather than
@@ -116,7 +110,7 @@ const STEPS = [
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */
 function deployPrecheck({ projectDir, options, logger, dryRun, env = process.env }) {
-  return runDeployPrecheck({ projectDir, options, logger, steps: STEPS, dryRun, env });
+  return runDeployPrecheck({ projectDir, framework: '@omega.js/desktop', options, logger, steps: STEPS, dryRun, env });
 }
 
 module.exports = { deployPrecheck, provisionReleaseRepos };

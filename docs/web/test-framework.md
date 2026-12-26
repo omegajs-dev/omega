@@ -114,7 +114,9 @@ A failing case's message lists every offender. A failed case stops no other case
   - A post's main picture also stands on the blog's lists, so a line in the post is shorter than its exceptions.
 - **A declared exception that has started resolving is itself a failure.** An exception standing over a fixed link is a mask over the next regression at that URL, so the list has to shrink when the break is fixed. It fails `npx omega test`, and a deploy does not name it.
 - The file is json5 ([#490](https://github.com/omegajs-dev/omega/issues/490)) because an exception has to carry the reason it exists **beside it**, in a comment. A rationale kept in a worksheet somewhere never travels with the list.
-- A malformed file is a hard error, never a silently empty map. A missing `config/link-exceptions.json5` is no exceptions; no other name is read.
+- `'page.html': { links: true }` excuses every dead link of that page. It is stale once the page has none.
+- A file that cannot be read fails `npx omega test`, naming the file and the fault, and is never a silently empty map. A deploy only warns of it: it checks no link then, and publishes all the same.
+- A missing `config/link-exceptions.json5` is no exceptions; no other name is read.
 
 ### The built-output audit checks
 
@@ -167,6 +169,9 @@ Pages the build **copies** rather than renders are not audited: Firebase's self-
 - The run names `test/` because `scaffold/test/smoke.test.js` is a target's suite, never the package's own.
 - The package ships `test/`, so a web target reaches the same suites with `npx omega test --scope=framework`, from a published install as from the monorepo ([docs/shared/testing.md](../shared/testing.md#how-a-scope-runs)).
   - Its suites reach web through `dist/` and the vendored internals under `dist/vendor/`, never `../src`.
+- **A case with a signed-in account** takes one of two roads:
+  - `answerAccount(read)` in `test/lib/page/recorders.js` stands in for the client's listener on the record, for a page whose Firestore is not the case's subject. It answers a function that says the record has changed.
+  - A suite on real emulators needs `firebase` and `java`. One that runs them under the framework's own rules, such as `test/pages/account/live-account.test.js`, runs only in the monorepo, since those rules are the backend's.
 
 ### How the files run
 
@@ -224,8 +229,10 @@ describe('sitemap', () => {
 - **`casePage(options)`** opens a real Chrome page of the case's own and runs page modules in it: how a page case is written is [testing.md § A page case](../shared/testing.md#a-page-case).
   - The modules are bundled the way the asset build does it, with `__main_assets__/`, `@omega.js/client` and web's own dependencies resolved as in a build. Web's first-paint script runs ahead of them, as on every page, and `omega` is the real `@omega.js/web/runtime` instance, not yet initialized.
   - A suite initializes it with the door's `PAGE_CONFIG`, which turns off every service that starts requests or timers of its own: `{ ...PAGE_CONFIG, environment: 'production' }`.
+    - Its brand has a backend. A case about a brand with none says `backend: false`, and one about push notifications turns `pushNotifications` on.
   - Web's own suites have `brandPage({ config, modules, stubs, ...casePage options })` (`test/lib/brand-page.js`), which opens the page, loads the modules and calls `omega.initialize(config)` when a config is named, as the client's own `clientPage` does.
-  - Chrome is the brand's own puppeteer, which `@omega.js/manager` carries.
+  - They have `brandSite(config, { company, files })` (`test/lib/brand-site.js`) too: the website of a brand of the suite's own, built by the real loader and engine, each once per process. It answers every page by its address, and `/build.js` beside them.
+  - Chrome is the one of the manager's own puppeteer, in a linked brand too ([which Chrome](../devkit/index.md#which-chrome)).
 - **The door ships its types**, so an editor completes every word it hands out, with `require` and with `import`.
   - It checks them too, a wrong argument to `casePage` or `loadModule` an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
   - Both need `@types/node` 22 or later, whose types the case functions keep.

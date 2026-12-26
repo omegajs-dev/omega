@@ -110,32 +110,38 @@ function failLookups(admin, values) {
 /**
  * The instant before or after a document's read answers, plain or inside a
  * transaction: where a case lands another writer's write, or holds one reader.
+ * A transaction's query is a read of each document it finds.
  * @param {object} admin - The case's own admin
  * @param {object} hooks
- * @param {function(string): Promise<void>} [hooks.before] - Awaited with the path before the read
+ * @param {function(string): Promise<void>} [hooks.before] - Awaited with the path before the
+ *   read; a query's are not known by then
  * @param {function(string): Promise<void>} [hooks.after] - Awaited with the path once it answered
  */
 function aroundReads(admin, { before = async () => {}, after = async () => {} }) {
   const db = admin.firestore();
   const realDoc = db.doc.bind(db);
   const realTransaction = db.runTransaction.bind(db);
-  const around = async (docPath, read) => {
-    await before(docPath);
-    const snapshot = await read();
-    await after(docPath);
-    return snapshot;
+  const around = async (asked, read) => {
+    for (const { path } of asked) {
+      if (path) await before(path);
+    }
+    const answer = await read();
+    for (const { ref } of [answer].flat().flatMap((one) => one.docs || one)) await after(ref.path);
+    return answer;
   };
 
   db.doc = (docPath) => {
     const ref = realDoc(docPath);
     const get = ref.get.bind(ref);
-    ref.get = () => around(docPath, get);
+    ref.get = () => around([ref], get);
     return ref;
   };
 
   db.runTransaction = (body, ...options) => realTransaction((transaction) => {
     const get = transaction.get.bind(transaction);
-    transaction.get = (ref) => around(ref.path, () => get(ref));
+    const getAll = transaction.getAll.bind(transaction);
+    transaction.get = (refOrQuery) => around([refOrQuery], () => get(refOrQuery));
+    transaction.getAll = (...refs) => around(refs, () => getAll(...refs));
     return body(transaction);
   }, ...options);
 }
@@ -154,7 +160,7 @@ function meetAtReads(admin, count, docPaths) {
   aroundReads(admin, {
     after: async (docPath) => {
       const next = meetings.find((meeting) => meeting.read < count);
-      if (next?.docPath !== docPath) return;
+      if (!next || next.docPath !== docPath) return;
       next.read += 1;
       if (next.read === count) next.resolve();
       await next.promise;

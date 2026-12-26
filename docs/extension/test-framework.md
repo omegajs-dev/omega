@@ -53,6 +53,10 @@ npx omega test --extended               # extended suites against REAL external 
 - The folder is a convention: the call a file makes decides where it runs.
 - **One of the framework's own `test/build/` suites may run its real contexts too**, through `omegaExtension()` in [`test/lib/_omega-extension.js`](../../packages/extension/test/lib/_omega-extension.js), for a case about the framework and not about one built extension.
   - It bundles a scratch extension with a one-line entry per context through the real `bundle` task, loads it in Chrome, and answers `inWorker(fn, ...args)`, `openPage(t, context)` and `close()`. No host but this machine answers it.
+  - It takes the brand's `url` and `cloud`, the `ports` its background talks to, and `top`, what the background file runs in place of `omega.initialize()`. For links it answers `visit(...)` (a page of the site in a tab), `stopWorker()`, `attachWorker()` and `workerLines()`.
+  - `built`, a folder of `bundledTarget()`, gives a case a Chrome of its own on a build its suite shares. `workerConsole()` answers the worker's lines with every object written out, so a case can look for a token in them.
+  - [`test/lib/_identity-server.js`](../../packages/extension/test/lib/_identity-server.js) stands in for the auth emulator and the brand's API, for a case that signs its background in.
+  - `test/build/runtime/omega.test.js` also boots the real Auth and Firestore emulators, for a page that follows its account. So the file needs `firebase` and `java`.
   - `test/build/runtime/messaging.test.js` sends messages between its real popup and its real worker.
 - What `fn` is handed: `{ test, before, after, steps, waitFor, thrownBy }`, plus `page` (the page's `window`) on `view` and `boot`. The list has one home, `src/test/drivers.js`.
 - `inApp('boot', ...)` always takes a `{ view }`: a boot file with no view runs in Node through `extension()`.

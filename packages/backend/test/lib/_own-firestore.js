@@ -30,11 +30,12 @@ async function documentsOf(parent) {
  * @param {object} [options]
  * @param {Object<string, object>} [options.docs] - The documents it starts with, by path
  * @param {string[]} [options.authUids] - The uids that have a Firebase auth user
- * @returns {Promise<{ admin: object, read: function(string): Promise<object|undefined>, all: function(): Promise<Map<string, object>>, changed: function(): Promise<string[]> }>}
+ * @param {object[]} [options.authUsers] - The auth users that have more than a uid, as `importUsers` takes them
+ * @returns {Promise<{ projectId: string, admin: object, read: function(string): Promise<object|undefined>, all: function(): Promise<Map<string, object>>, changed: function(): Promise<string[]> }>}
  *   `admin` is what the code under test takes; `read` is one document, `all` every one by path, `changed` the
  *   paths that hold anything but what `docs` gave them
  */
-async function ownFirestore({ docs = {}, authUids = [] } = {}) {
+async function ownFirestore({ docs = {}, authUids = [], authUsers = [] } = {}) {
   const { admin: root } = await emulator();
   const projectId = `demo-own-${randomUUID()}`;
   const app = root.initializeApp({ projectId }, projectId);
@@ -43,21 +44,25 @@ async function ownFirestore({ docs = {}, authUids = [] } = {}) {
   const clear = (host, what) => realFetch(`http://${host}/emulator/v1/projects/${projectId}/${what}`, { method: 'DELETE' });
   after(async () => {
     await clear(process.env.FIRESTORE_EMULATOR_HOST, 'databases/(default)/documents');
-    if (authUids.length) await clear(process.env.FIREBASE_AUTH_EMULATOR_HOST, 'accounts');
+    // Always: the code under test may have made an account of its own
+    await clear(process.env.FIREBASE_AUTH_EMULATOR_HOST, 'accounts');
     await app.delete();
   });
 
   await Promise.all(Object.entries(docs).map(([docPath, data]) => db.doc(docPath).set(data)));
 
   // Imported, never created: the Auth emulator tells the run's own triggers of a created user, whatever its project
-  if (authUids.length) {
-    const { errors } = await app.auth().importUsers(authUids.map((uid) => ({ uid })));
+  const imported = [...authUids.map((uid) => ({ uid })), ...authUsers];
+  if (imported.length) {
+    // The SDK asks how a password was hashed; the emulator keeps the hash as it comes
+    const { errors } = await app.auth().importUsers(imported, { hash: { algorithm: 'BCRYPT' } });
     assert.deepStrictEqual(errors, [], 'every auth user of the case is imported');
   }
 
   const all = async () => new Map(await documentsOf(db));
 
   return {
+    projectId,
     admin: {
       // The namespace keeps its statics (FieldValue, FieldPath); its call answers this project's client
       firestore: new Proxy(root.firestore, { apply: () => db }),

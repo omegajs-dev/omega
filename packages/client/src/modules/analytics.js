@@ -12,6 +12,7 @@ import analytics from '@omega.js/analytics';
 import core from '@omega.js/analytics/core';
 import { analyticsProvider } from '@omega.js/config/analytics-providers';
 import { createLogger } from './logger.js';
+import { signInMethod } from './sign-in-method.js';
 
 const logger = createLogger('analytics');
 
@@ -520,7 +521,8 @@ class Analytics {
 
     if (uid && !this.authed) {
       this.authed = true;
-      this.event('login', { method: user?.providerId || 'unknown', user_id: uid });
+      const method = signInMethod(user);
+      this.event('login', method ? { method } : {});
     } else if (!uid && this.authed) {
       this.authed = false;
       this.event('logout');

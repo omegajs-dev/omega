@@ -317,8 +317,8 @@ class Analytics {
       ctx.log('analytics().event(): Sending...', url, JSON.stringify(body));
     }
 
-    // Send event
-    fetch(url, {
+    // Send event. Its end can be waited for, since a function that ends first may never send it
+    self.sending = fetch(url, {
       method: 'post',
       response: 'text',
       tries: 2,

@@ -10,7 +10,7 @@
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
 const { WebSocketServer } = require('ws');
-const { sourceRepo, apiAddress } = require('@omega.js/config');
+const { sourceRepo, apiAddress, runServiceName } = require('@omega.js/config');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { isInteractive } = require('@omega.js/devkit/prompt');
 const { resolveExtensionPort } = require('../../../lib/automation-client.js');
@@ -31,7 +31,8 @@ function getDeployedFunctions(projectId, { env = process.env } = {}) {
       ['functions', 'list', `--project=${projectId}`, '--format=value(name)'],
       { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'], env },
     );
-    return output.trim().split('\n').filter(Boolean);
+    // A name can come as its whole path: projects/<id>/locations/<region>/functions/<name>
+    return output.trim().split('\n').filter(Boolean).map((name) => name.split('/').pop());
   } catch {
     return [];
   }
@@ -58,7 +59,7 @@ function generateLinks(brandConfig, targets = [], extras = {}) {
   // Cloud Console
   if (firebaseProjectId) {
     const functionLogUrl = (fnName) =>
-      `https://console.cloud.google.com/logs/query;query=--%20Date:%20%0A--%20Reason:%20%0Aresource.labels.function_name%3D%22${fnName}%22%0A--%20textPayload:%22%22;duration=P7D?project=${firebaseProjectId}`;
+      `https://console.cloud.google.com/logs/query;query=--%20Date:%20%0A--%20Reason:%20%0Aresource.labels.service_name%3D%22${runServiceName(fnName)}%22%0A--%20textPayload:%22%22;duration=P7D?project=${firebaseProjectId}`;
 
     links.Cloud = [
       { title: 'Dashboard', url: `https://console.cloud.google.com/home/dashboard?project=${firebaseProjectId}` },

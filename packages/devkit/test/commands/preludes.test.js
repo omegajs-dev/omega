@@ -2,24 +2,31 @@
  * Unit tests for src/preludes/: the boot prelude list every verb passes
  * through, right after the freshness guard.
  *
- * Two things are under test, and they are separate on purpose: the RUNNER
- * (which preludes a verb selects, in what order, and what a prelude that stops
- * the run does) and the first PRELUDE's decision (when a redirected `origin` is
- * rewritten and when it is left alone). The prelude's git calls and its one
- * network call are injected, except where a REAL CLI boots against a REAL git
- * repo with only the GitHub read stubbed: once per CLI entry for the order of
- * the boot, and in the integration cases at the bottom.
+ * Three things are under test: the RUNNER (which preludes a verb selects, in what
+ * order, and what a prelude that stops the run does), when a redirected `origin` is
+ * healed, and what a target says of a newer omega. The heal's git calls and its one
+ * network call are injected, except where a REAL CLI boots against a REAL git repo
+ * with only the GitHub read stubbed. The newer omega is read through the real boot
+ * from a registry on a loopback port.
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, writeTree, describeRun, captureConsole, withOrigin } = require('@omega.js/devkit/test');
+const {
+  describe, test, mkTmp, run, runOk, start, writeTree, verbEnv, describeRun, captureConsole, withOrigin, happensWithin, SPAWN_TIMEOUT,
+} = require('@omega.js/devkit/test');
+const { startRegistry, NO_REGISTRY } = require('@omega.js/devkit/test/loopback-registry');
+const { omegaOut } = require('@omega.js/devkit/test/omega-out');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
 const { runPreludes, PRELUDES } = require('../../src/preludes/index.js');
 const originHeal = require('../../src/preludes/origin-heal.js');
+const { runDeployPrecheck } = require('../../src/deploy-precheck.js');
+const { hangingNpu } = require('../lib/_hanging-npu.js');
 
 const RUNNER = require.resolve('../../src/preludes/index.js');
 const MONOREPO = path.join(__dirname, '..', '..', '..', '..');
@@ -101,7 +108,7 @@ function redirectedBrand(entry = path.join(MONOREPO, 'packages', 'manager', 'src
   const config = JSON5.parse(fs.readFileSync(path.join(MONOREPO, 'brands', 'sandbox-brand', 'config', 'omega.json5'), 'utf8'));
   config.repo = { provider: 'github', owner: 'omegajs-dev' };
   jetpack.write(path.join(dir, 'config', 'omega.json5'), `${JSON5.stringify(config, null, 2)}\n`);
-  jetpack.write(path.join(dir, 'package.json'), '{ "name": "sandbox-brand", "private": true }\n');
+  jetpack.write(path.join(dir, 'package.json'), '{ "name": "sandbox-brand", "version": "0.1.0", "private": true }\n');
 
   withOrigin(dir, 'https://github.com/Old-Org/sandbox-brand-omega.git');
 
@@ -133,6 +140,84 @@ function redirectedBrand(entry = path.join(MONOREPO, 'packages', 'manager', 'src
 
   return { dir, boot };
 }
+
+// ---- The newer omega: a verb behind the real boot
+
+const [CLI_BOOT, OMEGA_BIN, UPDATE] = ['cli-boot.js', 'omega-bin.js', 'update.js'].map((file) => path.join(__dirname, '..', '..', 'src', file));
+const FRAMEWORKS = CLI_ENTRIES.map(([name]) => name).filter((name) => name !== '@omega.js/manager');
+
+// What the verb below prints, and all a run prints that has nothing to say of omega
+const VERB_RAN = 'THE VERB RAN';
+
+// A framework's CLI whose verb goes on until the file `end` is there, then answers 3. The file
+// `held` tells that something still held the process two seconds after that.
+const cliOf = (packageName) => `const fs = require('node:fs');
+const { bootCli } = require(${JSON.stringify(CLI_BOOT)});
+const { exitWith } = require(${JSON.stringify(OMEGA_BIN)});
+const verb = async () => {
+  console.log(${JSON.stringify(VERB_RAN)});
+  while (!fs.existsSync('end')) await new Promise((resolve) => { setTimeout(resolve, 20); });
+  setTimeout(() => fs.writeFileSync('held', ''), 2000).unref();
+  return 3;
+};
+exitWith(bootCli({ packageName: ${JSON.stringify(packageName)}, booleans: [], multiples: [] }).then(verb));
+`;
+
+/**
+ * Start a verb in a target that has omega 0.57.0 and wait until it runs. Its npu, sfw and npm are stand-ins.
+ * @param {object} t - The case; its end ends a run still going
+ * @param {string} packageName - The target's framework
+ * @param {string} verb - What was typed after `omega`
+ * @param {{ latest?: string, spec?: string, vars?: object }} [world] - The newest omega the registry holds, what the
+ *   target's manifest holds of it, and vars over the verb's env, where npm may be set to another registry
+ * @returns {Promise<{ dir: string, env: object, asked: string[], said: function(): string[], ended: function(): Promise<object> }>}
+ *   The target and the verb's env; the paths the registry was asked for; each line printed so far; and `ended()`, which
+ *   lets the verb end and answers its `status` and whether anything `held` it past that
+ */
+async function startVerb(t, packageName, verb, { latest = '0.58.0', spec, vars = {} } = {}) {
+  const dir = writeTree({ 'cli.js': cliOf(packageName) }, 'omega-prelude-release-');
+  const { setting, asked } = await omegaOut(t, dir, packageName, { installed: '0.57.0', latest, spec });
+  const { env: { PATH } } = recordTools(INSTALL_TOOLS);
+  const env = verbEnv({ OMEGA_SKIP_FRESHNESS: '1', PATH, ...setting, ...vars });
+
+  // Never a sync run: the registry it reads is in this process
+  const run = start(process.execPath, ['cli.js', verb], { cwd: dir, env });
+  t.after(() => run.end('SIGKILL'));
+  const said = () => run.output().split('\n').filter(Boolean);
+  await t.waitFor(() => assert.ok(said().includes(VERB_RAN), run.output()), { timeout: SPAWN_TIMEOUT });
+
+  const ended = async () => {
+    fs.writeFileSync(path.join(dir, 'end'), '');
+    const { status } = await run.done;
+    return { status, held: fs.existsSync(path.join(dir, 'held')) };
+  };
+  return { dir, env, asked, said, ended };
+}
+
+/** Wait until a run has said more than that its verb ran, then answer that. */
+async function saidOfOmega(t, { said }) {
+  const more = () => said().filter((line) => line !== VERB_RAN);
+  await t.waitFor(() => assert.ok(more().length > 0, 'nothing was said'), { timeout: SPAWN_TIMEOUT });
+  return more();
+}
+
+/** A server that takes every request and answers none; `hungUp()` counts the callers that gave up on it. */
+async function silentServer(t) {
+  let [asked, hungUp] = [0, 0];
+  const server = http.createServer((request, response) => {
+    asked += 1;
+    response.on('close', () => { hungUp += 1; });
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  return { setting: { npm_config_registry: `http://127.0.0.1:${server.address().port}/` }, asked: () => asked, hungUp: () => hungUp };
+}
+
+// How long a case looks for a line or a request that must never come
+const QUIET = { interval: 20, timeout: 1000 };
 
 describe('preludes', () => {
   // ---- The runner: which preludes a verb selects
@@ -205,8 +290,12 @@ describe('preludes', () => {
 
     runPreludes({ args: ['build'], brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config, env, preludes: [spy('probe', 'all', calls)] });
 
-    assert.deepStrictEqual(calls[0].context, { verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config, env });
-    assert.ok(calls[0].context.env === env, 'the very object, so a key a prelude writes reaches the verb');
+    const [{ context }] = calls;
+    assert.deepStrictEqual(
+      { verb: context.verb, brandRoot: context.brandRoot, targetDir: context.targetDir, config: context.config },
+      { verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config },
+    );
+    assert.ok(context.env === env, 'the very object, so a key a prelude writes reaches the verb');
   });
 
   test('the brand root defaults to the one resolved from the target dir', () => {
@@ -505,6 +594,22 @@ describe('preludes', () => {
     assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/omegajs-dev/sandbox-brand-omega.git');
   });
 
+  test('the machine\'s brand list is the verb\'s to write: a dry run of a brand with an origin leaves it alone, and the run itself writes it', () => {
+    const { dir, boot } = redirectedBrand();
+    const isWritten = () => fs.existsSync(path.join(dir, '.omega-home', 'brands.json'));
+
+    const dry = boot(['bump', 'patch', '--dry-run']);
+
+    assert.strictEqual(dry.status, 0, describeRun(dry));
+    assert.match(dry.stderr, /origin healed/, 'the premise: GitHub answered');
+    assert.strictEqual(isWritten(), false);
+
+    const real = boot(['bump', 'patch']);
+
+    assert.strictEqual(real.status, 0, describeRun(real));
+    assert.strictEqual(isWritten(), true);
+  });
+
   test('a real CLI boot of a bare migrate leaves a redirected origin alone, and migrate --execute heals it', () => {
     const { dir, boot } = redirectedBrand();
     const origin = () => runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim();
@@ -521,4 +626,113 @@ describe('preludes', () => {
     assert.match(execute.stderr, /origin healed from Old-Org\/sandbox-brand-omega to omegajs-dev\/sandbox-brand-omega/);
     assert.strictEqual(origin(), 'https://github.com/omegajs-dev/sandbox-brand-omega.git');
   });
+
+  // ---- The newer omega
+  for (const packageName of FRAMEWORKS) {
+    test(`a ${packageName} target that is behind says so once, on dev and on test, with both versions`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      await Promise.all(['dev', 'test'].map(async (verb) => {
+        const run = await startVerb(t, packageName, verb);
+
+        await saidOfOmega(t, run);
+        const { status } = await run.ended();
+
+        assert.deepStrictEqual(run.said().toSorted(), [
+          VERB_RAN,
+          "omega 0.58.0 is out, and this target has 0.57.0. To move every target: npx omega update at the project's root.",
+        ], verb);
+        assert.strictEqual(status, 3, 'the verb\'s own exit code');
+      }));
+    });
+  }
+
+  test('a breaking omega is named on dev with the command that takes it', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const [line] = await saidOfOmega(t, await startVerb(t, '@omega.js/web', 'dev', { latest: '1.0.0' }));
+
+    assert.ok(line.includes('npx omega update --major'), line);
+  });
+
+  test('a deploy says what dev says, with its own words in the middle', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const run = await startVerb(t, '@omega.js/web', 'dev');
+    const [onDev] = await saidOfOmega(t, run);
+    const lines = [];
+    const log = (line) => lines.push(line);
+
+    await runDeployPrecheck({ projectDir: run.dir, options: {}, framework: '@omega.js/web', steps: [], logger: { log, warn: log, error: log }, env: run.env });
+
+    assert.deepStrictEqual(lines.map((line) => line.replace(', which is what this deploy sends out', '')), [onDev]);
+    assert.notStrictEqual(lines[0], onDev, 'the deploy says what it sends out');
+  });
+
+  // The lookup gives up on such a server by itself, so a verb that waited would run only after that
+  test('a server that never answers holds up neither the verb nor its end, and nothing is said', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const server = await silentServer(t);
+
+    const run = await startVerb(t, '@omega.js/web', 'test', { vars: server.setting });
+    assert.strictEqual(server.hungUp(), 0, 'the verb ran while the question was still open');
+    await t.waitFor(() => assert.ok(server.asked() > 0, 'the server was never asked'), { timeout: SPAWN_TIMEOUT });
+
+    assert.deepStrictEqual(await run.ended(), { status: 3, held: false });
+    assert.deepStrictEqual(run.said(), [VERB_RAN]);
+  });
+
+  // The npu is let go only once the case is over, so a verb that waited for it would never end here
+  for (const [asked, answers] of [['for itself', ''], ['for what it holds back', '--version']]) {
+    test(`an npu that hangs, asked ${asked}, holds up neither the verb nor its end, and goes with it`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const npu = hangingNpu(t, answers);
+
+      const run = await startVerb(t, '@omega.js/web', 'test', { vars: { PATH: npu.PATH } });
+      await t.waitFor(() => assert.ok(npu.isAsked(), 'npu was never asked'), { timeout: SPAWN_TIMEOUT });
+
+      assert.deepStrictEqual(await run.ended(), { status: 3, held: false });
+      assert.deepStrictEqual(run.said(), [VERB_RAN]);
+      await t.waitFor(() => assert.deepStrictEqual(npu.left(), []), { timeout: SPAWN_TIMEOUT });
+    });
+  }
+
+  // No answer that never came: each breaks a function of omega's own, ahead of all that loads it
+  for (const [what, broken] of [['look', 'newerRelease = async'], ['line', 'releaseLine =']]) {
+    test(`a fault in omega's own ${what} for a newer omega is said once, and the verb keeps its own exit code`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const fault = path.join(writeTree({
+        'fault.js': `require(${JSON.stringify(UPDATE)}).${broken} () => { throw new TypeError('omega broke here'); };\n`,
+      }, 'omega-prelude-fault-'), 'fault.js');
+
+      const run = await startVerb(t, '@omega.js/web', 'dev', { vars: { NODE_OPTIONS: `--require ${fault}` } });
+      await saidOfOmega(t, run);
+      const { status } = await run.ended();
+
+      const lines = run.said().filter((line) => line !== VERB_RAN);
+      assert.strictEqual(lines.length, 1, lines.join('\n'));
+      assert.match(lines[0], /omega broke here/);
+      assert.strictEqual(status, 3);
+    });
+  }
+
+  test('a server that refuses, or no network, says nothing and leaves the verb its own exit code', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const empty = await startRegistry({});
+    t.after(empty.close);
+
+    await Promise.all([{ npm_config_registry: empty.url }, NO_REGISTRY].map(async (vars) => {
+      const run = await startVerb(t, '@omega.js/web', 'dev', { vars });
+
+      assert.strictEqual(await happensWithin(t, () => assert.ok(run.said().length > 1), QUIET), false, run.said().join('\n'));
+      assert.strictEqual((await run.ended()).status, 3);
+    }));
+    assert.ok(empty.requests.length > 0, 'the server was asked');
+  });
+
+  // The manager runs `dev` at the brand's root, where each target it starts says its own line
+  for (const [what, packageName, verb, world] of [
+    ['dev in a target linked to a folder', '@omega.js/web', 'dev', { spec: 'file:../../../omega/packages/web' }],
+    ['build', '@omega.js/web', 'build'],
+    ['logs', '@omega.js/web', 'logs'],
+    ['version', '@omega.js/web', 'version'],
+    ['dev at a brand\'s root', '@omega.js/manager', 'dev'],
+  ]) {
+    test(`${what} asks no server for a newer omega`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const run = await startVerb(t, packageName, verb, world);
+
+      assert.strictEqual(await happensWithin(t, () => assert.ok(run.asked.length > 0), QUIET), false, run.asked.join('\n'));
+      assert.deepStrictEqual(run.said(), [VERB_RAN]);
+    });
+  }
 });

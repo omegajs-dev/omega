@@ -41,12 +41,12 @@ Name every test file `<concern>.test.js`: the suffix is how the runner finds it,
 |---|---|
 | `test/unit/` | No-emulator suites: registration, rules posture, socket-free (above) |
 | `test/routes/` | Custom HTTP route handlers (`src/routes/<path>/<method>.js`) |
-| `test/events/` | Pub/Sub / Firestore-trigger handlers |
+| `test/events/` | Handlers of Firestore triggers and scheduled functions |
 | `test/helpers/` | Shared test utilities for your project |
 | `test/fixtures/` | Static test data (JSON, sample docs) |
 | `test/_init.js` | Once-per-run setup (Firestore seed data, user accounts), below |
 
-Tests run against the Firebase emulator. Use what `await emulator()` answers (the real `omega` instance, a real `ctx`, `firestore`, `http`, `accounts`, `admin`, `rules`, `pubsub`, `config`, `payments`) instead of mocking, and check with Node's `node:assert/strict`: `npx omega emulator` boots the same environment the tests run against.
+Tests run against the Firebase emulator. Use what `await emulator()` answers (the real `omega` instance, a real `ctx`, `firestore`, `http`, `accounts`, `admin`, `rules`, `cron`, `config`, `payments`) instead of mocking, and check with Node's `node:assert/strict`: `npx omega emulator` boots the same environment the tests run against.
 
 ## Extended mode (real external APIs)
 

@@ -6,6 +6,7 @@
  * when the email maps to a user — otherwise the next sync (payment event, admin re-sync)
  * would re-add the contact the admin just removed.
  */
+import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
 
 export default async ({ ctx, omega, data, analytics }) => {
 
@@ -35,8 +36,9 @@ export default async ({ ctx, omega, data, analytics }) => {
   // (best-effort, silent when the email maps to no user)
   await mirrorRevokedConsent({ ctx, omega, email });
 
-  // Log result
-  ctx.log('marketing/contact delete result:', {
+  // Log result: the person at debug alone
+  ctx.log(`marketing/contact delete result: ${summarizeResults(providerResults)}`);
+  ctx.debug('marketing/contact delete result:', {
     email,
     providers: providerResults,
   });
@@ -89,7 +91,8 @@ async function mirrorRevokedConsent({ ctx, omega, email }) {
     metadata: ctx.metadata({ tag: 'marketing/contact:delete' }),
   }, { merge: true })
     .then(() => {
-      ctx.log(`marketing/contact delete: Mirrored revoked consent to user ${uid} (${email})`);
+      ctx.log(`marketing/contact delete: Mirrored revoked consent to user ${uid}`);
+      ctx.debug(`marketing/contact delete: The address of user ${uid}:`, email);
     })
     .catch((e) => {
       ctx.error(`marketing/contact delete: Failed to mirror revoked consent to ${uid}:`, e);

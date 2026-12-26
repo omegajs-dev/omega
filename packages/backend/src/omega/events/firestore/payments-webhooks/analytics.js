@@ -1,6 +1,6 @@
 const discountCodes = require('../../../libraries/payment/discount-codes.js');
 const isTrialing = require('../../../routes/payments/cancel/_is-trialing.js');
-const { deliverConversion } = require('../../../libraries/analytics/conversions.js');
+const { deliverConversion, delivered } = require('../../../libraries/analytics/conversions.js');
 const { buildAttributionContext, buildIdentity } = require('../../../libraries/analytics/match-data.js');
 
 /**
@@ -16,9 +16,8 @@ const { buildAttributionContext, buildIdentity } = require('../../../libraries/a
  */
 
 /**
- * Track payment events across analytics platforms (non-blocking)
- * @param {object} options - Also ctx, the owner's uid, the webhook's provider and eventType,
- *   its `category` ('subscription' | 'one-time') and its `transitionName`, if any
+ * Track payment events across analytics platforms.
+ * @param {object} options - Also ctx, uid, provider, eventType, `category` and `transitionName`, if any
  * @param {object} options.unified - The unified subscription/purchase object
  * @param {object} options.order - The order doc about to be written (attribution, request, consent)
  * @param {object} [options.userDoc] - The owner's user doc: the email/phone the match data hashes
@@ -26,8 +25,9 @@ const { buildAttributionContext, buildIdentity } = require('../../../libraries/a
  * @param {object|null} [options.before] - The subscription as it stood BEFORE this event
  * @param {string|null} [options.chargeId] - THIS charge's own provider id, where the event names one
  * @param {boolean|null} [options.firstCharge] - Whether that charge was the subscription's first (resolveFirstCharge()), null when not known
+ * @returns {Promise<void>} Ends once each platform has answered. It never rejects: one that is down fails no payment
  */
-function trackPayment({ category, transitionName, eventType, unified, order, userDoc, refundDetails, before, uid, provider, chargeId, firstCharge, ctx }) {
+async function trackPayment({ category, transitionName, eventType, unified, order, userDoc, refundDetails, before, uid, provider, chargeId, firstCharge, ctx }) {
   const omega = ctx.omega;
   const config = omega.config;
 
@@ -44,7 +44,7 @@ function trackPayment({ category, transitionName, eventType, unified, order, use
 
     ctx.log(`trackPayment: event=${resolved.event}, reason=${resolved.reason}, value=${resolved.value}, currency=${currency}, product=${resolved.productId}, uid=${uid}, provider=${provider}`);
 
-    deliverConversion({
+    await delivered(deliverConversion({
       event: resolved.event,
       params: buildParams({ resolved, currency, provider, order, chargeId, firstCharge }),
       attribution: buildAttributionContext(order?.attribution),
@@ -59,7 +59,7 @@ function trackPayment({ category, transitionName, eventType, unified, order, use
       eventId: resolveEventId(resolved, order),
       ctx,
       omega,
-    });
+    }));
   } catch (e) {
     ctx.error(`trackPayment failed: ${e.message}`, e);
   }

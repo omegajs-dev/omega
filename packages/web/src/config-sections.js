@@ -3,10 +3,11 @@
  * (docs/web/frontmatter.md). The engine, `omega migrate` and the template guard
  * lane all need the SAME answer to "is this key a config section?".
  *
- * CONFIG_SECTIONS is the schema's own list minus the page machinery below, never
+ * PAGE_CONFIG_SECTIONS is the schema's own list minus the page machinery below, never
  * a private list. It answers the `config:` question in BOTH directions: a section
  * restated bare is a build error, and so is a `config:` key that is no section.
  */
+const { isPlainObject } = require('@omega.js/config/merge');
 const { configSections } = require('@omega.js/config/schema');
 
 // `meta` is the ONE schema section that is not a `config:` section on a page: the
@@ -22,14 +23,18 @@ const PAGE_OVERRIDE_SECTIONS = ['translation'];
 
 // Every top-level key a web build's resolved config can hold, MINUS the page
 // machinery above.
-const CONFIG_SECTIONS = new Set(
+const PAGE_CONFIG_SECTIONS = new Set(
   configSections('web').filter((key) => !PAGE_MACHINERY_SECTIONS.includes(key)),
 );
+
+// The ones `omega migrate` moves under `config:`: every one but `auth`. A page's own
+// `auth:` says who may see the page, which is `config.client.auth` (pageAuthError below)
+const CONFIG_SECTIONS = new Set([...PAGE_CONFIG_SECTIONS].filter((key) => key !== 'auth'));
 
 // The sections a `site.<key>` read is DEAD on: the config ones, plus `meta`,
 // which is the page's own walk at `resolved.meta`. `site.meta` renders the same
 // empty string and `omega migrate` rewrites it too, so the census owns it.
-const DEAD_SITE_SECTIONS = new Set([...CONFIG_SECTIONS, 'meta']);
+const DEAD_SITE_SECTIONS = new Set([...PAGE_CONFIG_SECTIONS, 'meta']);
 
 // The BUILD FACTS the `site` global carries: what the BUILD knows and the config
 // cannot say. One array per brand collection joins them, kept disjoint by
@@ -183,8 +188,34 @@ function assignsRandomId(source) {
   return RANDOM_ID_ASSIGN.test(source);
 }
 
+/** Does an `auth` block hold anything but the ways to sign in, the one thing it is for? */
+function holdsAccess(auth) {
+  if (auth === undefined) return false;
+
+  return !isPlainObject(auth) || Object.keys(auth).some((key) => key !== 'providers');
+}
+
+/**
+ * What is wrong with where a page says who may see it: nothing reads that anywhere but at
+ * `config.client.auth`, so the page would build and be open to everybody.
+ * @param {object} frontmatter - the page's own
+ * @param {object} options
+ * @param {boolean} options.bare - whether its bare keys are judged too: a document's are its own content
+ * @returns {string|null} the rest of the build's error line, null when nothing is
+ */
+function pageAuthError(frontmatter, { bare }) {
+  const { auth, config } = frontmatter;
+  const written = (bare && holdsAccess(auth) && '`auth:`') || (holdsAccess(config?.auth) && '`config: auth:`');
+  if (!written) return null;
+
+  return `${written} says who may see this page where nothing reads it, so everybody could. The one place is `
+    + '`config.client.auth` (config:\n  client:\n    auth:\n      config:\n        policy: authenticated). '
+    + 'Move it there by hand: `omega migrate` leaves it as it is (docs/web/frontmatter.md).';
+}
+
 module.exports = {
   CONFIG_SECTIONS,
+  PAGE_CONFIG_SECTIONS,
   PAGE_OVERRIDE_SECTIONS,
   DEAD_SITE_SECTIONS,
   SITE_FACT_KEYS,
@@ -195,4 +226,5 @@ module.exports = {
   templateReads,
   randomIdReads,
   assignsRandomId,
+  pageAuthError,
 };

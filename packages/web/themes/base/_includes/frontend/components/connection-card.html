@@ -2,25 +2,17 @@
   One connection card on the account page: the row the connections section's
   JS drives (`connection-<id>` is the element it looks for, and its absence is
   what makes a configured provider render the unsupported warning instead).
-  Params: id, name, logo, first (the top card wears no hairline). `logo` is the
-  NAME of a mark this package ships (`core/logos/brandmarks/original/<name>.svg`,
-  drawn inline by omega_logo) or a full URL drawn as an img: a value carrying a
-  `/` or a `:` is a URL, anything else a mark name. {% endcomment %}
+  Params: id, name, logo (provider-logo.html draws it), first (the top card wears
+  no hairline). {% endcomment %}
 <div id="connection-{{ include.id }}" class="{% unless include.first %}border-top{% endunless %} px-0 py-3 d-none">
   <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-3">
     <div class="d-flex align-items-center">
       <div class="d-flex align-items-center justify-content-center me-3 flex-shrink-0 fa fa-3xl">
-        {% assign logoIsUrl = false %}
-        {% if include.logo contains '/' or include.logo contains ':' %}{% assign logoIsUrl = true %}{% endif %}
-        {% if logoIsUrl %}
-          <img src="{{ include.logo | omega_cachebreak }}" class="object-fit-contain" alt="{{ include.name }} Logo"/>
-        {% else %}
-          {% omega_logo include.logo %}
-        {% endif %}
+        {% include frontend/components/provider-logo.html logo=include.logo name=include.name %}
       </div>
       <div>
         <h6 class="mb-0">{{ include.name }}</h6>
-        <small class="text-muted d-block" id="{{ include.id }}-connection-description"></small>
+        <small class="text-muted d-block" id="{{ include.id }}-connection-description" tabindex="-1"></small>
       </div>
     </div>
     <div class="text-start text-sm-end flex-shrink-0">

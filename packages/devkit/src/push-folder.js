@@ -13,14 +13,13 @@ const { execFileSync } = require('node:child_process');
 const jetpack = require('fs-jetpack');
 const { gitAuthEnv, scrubToken, scrubbedFailure } = require('./git-auth.js');
 const { repoUrl } = require('./git-remote.js');
-const { NO_TOKEN, gitData, shortSha } = require('./github-api.js');
+const { NO_TOKEN, fetchUntilStop, gitData, shortSha } = require('./github-api.js');
 const { pollUntil } = require('./poll.js');
 const { startProgram } = require('./start-program.js');
 const { stopError } = require('./stop-signals.js');
 const { makeTempDir } = require('./temp-dir.js');
 
 // Constants
-const REROOT_MESSAGE = 'chore(deploy): re-root the snapshot chain on the previous snapshot';
 // A ref update GitHub has accepted can still read as the previous tip for a
 // moment, and a fetch then misses the root: a short poll, then a loud failure.
 const REROOT_POLL_ATTEMPTS = 10;
@@ -28,9 +27,21 @@ const REROOT_POLL_INTERVAL_MS = 1000;
 // The tip's list of files and none of their contents: enough to commit on, and
 // a large site is never downloaded to save its upload.
 const TIP_WITHOUT_CONTENTS = ['--depth', '1', '--filter=blob:none'];
+// Tells every process under a push of omega's, the repo's own hooks first, whose push it is.
+const OWN_PUSH_ENV = 'OMEGA_PUSH';
 
 /**
- * Run git and answer what it printed, trimmed (an argument array, never a shell string).
+ * Whether this process runs under a push of omega's own: a pre-push hook that starts omega meets it.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment it was started in (default: process.env).
+ * @returns {boolean}
+ */
+function underOwnPush({ env = process.env } = {}) {
+  return Boolean(env[OWN_PUSH_ENV]);
+}
+
+/**
+ * Run a git of this disk alone and answer what it printed, trimmed (an argument array, never a shell string).
  * @param {string[]} args - Git's arguments.
  * @param {object} options - Where it runs: `cwd` and `env`.
  * @param {Function} [execFn] - Injectable `(file, args, options) => stdout` (tests).
@@ -38,6 +49,39 @@ const TIP_WITHOUT_CONTENTS = ['--depth', '1', '--filter=blob:none'];
  */
 function runGit(args, options, execFn = execFileSync) {
   return String(execFn('git', args, { encoding: 'utf8', ...options })).trim();
+}
+
+/**
+ * Start a git that reaches a remote, to its end: a blocking one would hold every timer and signal
+ * of this process for as long as the remote takes.
+ * @param {string[]} args - Git's arguments.
+ * @param {object} options - startProgram's: `cwd`, `env`, `stop` and `finishes`.
+ * @returns {Promise<{ code: number, stopped: string|null, stdout: string, stderr: string }>} How it ended, and what it printed.
+ */
+async function startGit(args, options) {
+  const { child, closed } = startProgram('git', args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  const printed = { stdout: '', stderr: '' };
+  for (const name of ['stdout', 'stderr']) child[name].on('data', (data) => { printed[name] += data; });
+  return { ...await closed, ...printed };
+}
+
+/**
+ * runGit for a git that reaches a remote.
+ * @param {string[]} args - Git's arguments.
+ * @param {object} options - Where it runs: `cwd` and `env`.
+ * @param {object} [run]
+ * @param {object} [run.stop] - The run's hearStop: an ask ends git.
+ * @param {Function} [run.execFn] - As runGit takes it (tests).
+ * @returns {Promise<string>} The trimmed stdout.
+ * @throws {Error} What git said, its exit code as `status`; stopError's for a stop.
+ */
+async function askRemote(args, options, { stop, execFn } = {}) {
+  if (execFn) return runGit(args, options, execFn);
+
+  const { code, stopped, stdout, stderr } = await startGit(args, { ...options, stop });
+  if (stopped !== null) throw stopError(stopped);
+  if (code !== 0) throw Object.assign(new Error(`Command failed: git ${args.join(' ')}\n${stderr}`), { status: code });
+  return stdout.trim();
 }
 
 /**
@@ -113,15 +157,16 @@ async function pushFolder(options) {
  * @throws {Error} Naming the failed step, the token scrubbed; stopError's for a stop ahead of the push.
  */
 async function pushTree(options) {
-  const { git, owner, repo, ref, tree, message, token, keepHistory = false, dryRun = false, fetchFlags = [], refWait = {}, stop, fetchFn, execFn } = options;
+  const { git, owner, repo, ref, tree, message, token, keepHistory = false, dryRun = false, fetchFlags = [], refWait = {}, stop, execFn } = options;
   const remote = { ...options.remote, env: { ...options.remote.env, ...gitAuthEnv(token) } };
   const url = repoUrl(owner, repo);
   const reroot = !keepHistory && !dryRun;
-  const read = (...args) => {
+  const fetchFn = fetchUntilStop(stop, options.fetchFn);
+  const read = async (...args) => {
     try {
-      return runGit(args, remote, execFn);
+      return await askRemote(args, remote, { stop, execFn });
     } catch (error) {
-      throw scrubbedFailure(`Reading ${owner}/${repo}#${ref}`, error, token);
+      throw error.stopped ? error : scrubbedFailure(`Reading ${owner}/${repo}#${ref}`, error, token);
     }
   };
 
@@ -131,11 +176,11 @@ async function pushTree(options) {
   // Committed on the root the re-root answered, never on what the fetch then found: a
   // branch that moved in between refuses the push, which is not forced.
   const root = reroot ? await rerootDeployRef({ owner, repo, ref, token, fetchFn, ...refWait }) : null;
-  const held = fetchTip({ read, url, ref, fetchFlags });
-  const tip = held && !reroot ? read('rev-parse', 'FETCH_HEAD') : null;
+  const held = await fetchTip({ read, url, ref, fetchFlags });
+  const tip = held && !reroot ? await read('rev-parse', 'FETCH_HEAD') : null;
   const parent = reroot ? root : tip;
   // Read with the token: git fetches here a root that a shallow fetch of a moved branch missed
-  const changed = !parent || read('rev-parse', `${parent}^{tree}`) !== tree;
+  const changed = !parent || await read('rev-parse', `${parent}^{tree}`) !== tree;
 
   if (dryRun) return { sha: null, tree, changed, stopped: null };
   if (keepHistory && !changed) return { sha: parent, tree, changed, stopped: null };
@@ -146,7 +191,8 @@ async function pushTree(options) {
   // Pushed BY SHA, so no local branch is ever created. A tip fetched without its contents
   // has no old version to send a file's difference against: thin would download each one.
   const args = ['push', ...(fetchFlags.length ? ['--no-thin'] : []), url, `${sha}:refs/heads/${ref}`];
-  const stopped = await publish(args, remote, { what: `Pushing to ${owner}/${repo}#${ref}`, token, stop, execFn });
+  const own = { ...remote, env: { ...remote.env, [OWN_PUSH_ENV]: '1' } };
+  const stopped = await publish(args, own, { what: `Pushing to ${owner}/${repo}#${ref}`, token, stop, execFn });
   return { sha, tree, changed, stopped };
 }
 
@@ -170,26 +216,23 @@ async function publish(args, options, { what, token, stop, execFn }) {
     return null;
   }
 
-  const { child, closed } = startProgram('git', args, { ...options, stdio: ['ignore', 'ignore', 'pipe'], finishes: true, stop });
-  let said = '';
-  child.stderr.on('data', (data) => { said += data; });
-  const { code, stopped } = await closed;
+  const { code, stopped, stderr } = await startGit(args, { ...options, finishes: true, stop });
 
   if (code !== 0) {
-    const failure = scrubbedFailure(what, new Error(said.trim() || `git exited ${code}`), token);
+    const failure = scrubbedFailure(what, new Error(stderr.trim() || `git exited ${code}`), token);
     if (stopped === null) throw failure;
     console.error(`omega: ${failure.message}`);
     throw stopError(stopped);
   }
 
-  const remarks = said.match(/^remote:.*\S/gm);
+  const remarks = stderr.match(/^remote:.*\S/gm);
   if (remarks) console.error(scrubToken(remarks.join('\n'), token));
   return stopped;
 }
 
 /**
- * Re-root the deploy ref server-side: a tip with a parent is copied as a parentless commit
- * of its own tree, the ref force-moved there, then read until it answers the root.
+ * Re-root the deploy ref server-side: a tip with a parent is copied as a parentless commit of its
+ * own tree under its own message, the ref force-moved there, then read until it answers the root.
  * @param {object} options - Required: `owner`, `repo`, `ref` and `token` (scrubbed from a failure).
  * @param {Function} [options.fetchFn] - Injectable fetch (tests).
  * @param {number} [options.attempts] - The poll budget of the wait for the root.
@@ -213,7 +256,7 @@ async function rerootDeployRef(options) {
   if (tip.parents.length === 0) return tip.sha;
 
   const root = await read(
-    await call('/git/commits', { method: 'POST', body: JSON.stringify({ message: REROOT_MESSAGE, tree: tip.tree.sha, parents: [] }) }),
+    await call('/git/commits', { method: 'POST', body: JSON.stringify({ message: tip.message, tree: tip.tree.sha, parents: [] }) }),
     [201],
     `Re-rooting ${ref}: creating the root commit`,
   );
@@ -231,7 +274,7 @@ async function rerootDeployRef(options) {
       seen = await refHead(ref);
       return seen === root.sha;
     },
-    failure: (seconds) => `Re-rooting ${ref}: ${owner}/${repo}#${ref} still reads ${seen ? shortSha(seen) : 'no sha'} ${seconds}s after the ref update, not the root ${shortSha(root.sha)}, so the snapshot has nothing to chain on. Check https://github.com/${owner}/${repo}/commits/${ref} and deploy again.`,
+    failure: (seconds) => `Re-rooting ${ref}: ${owner}/${repo}#${ref} still reads ${seen ? shortSha(seen) : 'no sha'} ${seconds}s after the ref update, not the root ${shortSha(root.sha)}, so the snapshot has nothing to chain on. Check https://github.com/${owner}/${repo}/commits/${ref} and run it again.`,
   });
 
   return root.sha;
@@ -243,19 +286,19 @@ async function rerootDeployRef(options) {
  * @param {object} options - `ref` and `fetchFlags`, as pushTree takes them.
  * @param {Function} options.read - pushTree's git: it carries the token and names the branch in a failure.
  * @param {string} options.url - The repo's address.
- * @returns {boolean} Whether the repo has that branch: one that does not leaves nothing to fetch.
+ * @returns {Promise<boolean>} Whether the repo has that branch: one that does not leaves nothing to fetch.
  */
-function fetchTip({ read, url, ref, fetchFlags }) {
+async function fetchTip({ read, url, ref, fetchFlags }) {
   try {
-    read('ls-remote', '--exit-code', url, `refs/heads/${ref}`);
+    await read('ls-remote', '--exit-code', url, `refs/heads/${ref}`);
   } catch (error) {
     // `--exit-code` answers 2 for a branch the repo does not have: a first push.
     if (error.status === 2) return false;
     throw error;
   }
 
-  read('fetch', ...fetchFlags, url, `refs/heads/${ref}`);
+  await read('fetch', ...fetchFlags, url, `refs/heads/${ref}`);
   return true;
 }
 
-module.exports = { pushFolder, pushTree, rerootDeployRef, runGit };
+module.exports = { pushFolder, pushTree, rerootDeployRef, runGit, askRemote, underOwnPush };

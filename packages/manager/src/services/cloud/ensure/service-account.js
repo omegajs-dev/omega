@@ -9,25 +9,29 @@
 const { join } = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
+const { ACT_AS_ROLE, deployActsAs } = require('@omega.js/config/runtime-accounts');
 const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 const { change, firstLine } = require('../../../lib/change.js');
 const { withRoles } = require('../lib/iam-policy.js');
 const { alreadyThere } = require('../lib/refusals.js');
-const { appEngineDefaultAccount, computeDefaultAccount } = require('../lib/runtime-accounts.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 const REQUIRED_ROLES = [
   'roles/firebase.admin',
   'roles/firebaseauth.admin',
   'roles/datastore.owner',
-  'roles/serviceusage.serviceUsageConsumer',
+  // Every functions deploy asks Google for two of its service accounts, which only the admin role may.
+  'roles/serviceusage.serviceUsageAdmin',
   // A scheduled function's deploy upserts its Cloud Scheduler job, which firebase.admin does not cover.
   'roles/cloudscheduler.admin',
+  // Nor the topic of a brand's own Pub/Sub function, which its first deploy creates.
+  'roles/pubsub.editor',
+  // Nor the queue of its own task function, which each deploy reads, makes or updates, with who may add to it.
+  'roles/cloudtasks.queueAdmin',
 ];
 
-// The deploy role, granted ON the runtime accounts a functions deploy
-// acts as, never on the project policy, where it would count for nothing.
-const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
+// Signs the custom sign-in tokens of `POST /user/token`, on the account that signs as itself.
+const SIGN_TOKENS_ROLE = 'roles/iam.serviceAccountTokenCreator';
 
 /**
  * Grant the account each of REQUIRED_ROLES it lacks on the project.
@@ -51,50 +55,52 @@ async function ensureRoles(context, serviceAccountEmail) {
 }
 
 /**
- * Grant `roles/iam.serviceAccountUser` on the two default runtime accounts a
- * functions deploy acts as: App Engine's (gen 1) and compute's (gen 2). A RUNNER
- * deploys as this key and stops without it, while a laptop's Owner login hides
- * the gap, so a missing grant is LOUD and prints the by-hand command.
+ * Grant the deploy account its roles ON the accounts a functions deploy acts as: itself,
+ * which the functions run as and sign tokens with, the compute account, and App Engine's
+ * where the project has one, since the Firebase CLI checks it. A RUNNER deploys as this
+ * key and stops without them, while a laptop's Owner login hides the gap, so a missing
+ * grant is LOUD and prints the by-hand command.
  * @param {object} context - Handler context
- * @param {string} serviceAccountEmail - The deploy account being granted.
+ * @param {{ email: string, stands: boolean }} account - The deploy account, as resolveAccount answers it.
  * @returns {Promise<{ status: string, reason: string }|undefined>} A warned
  *   marker for an account Google has not made, or nothing: a grant answers for itself.
  */
-async function ensureActAs(context, serviceAccountEmail) {
+async function ensureAccountRoles(context, { email, stands }) {
   const { firebaseApi: api, projectId } = context;
-  const member = `serviceAccount:${serviceAccountEmail}`;
+  const member = `serviceAccount:${email}`;
+  const projectNumber = await api.getProjectNumber(projectId);
 
   const notMade = [];
-  let held = 0;
-  const accounts = [appEngineDefaultAccount(projectId), computeDefaultAccount(await api.getProjectNumber(projectId))];
-  for (const account of accounts) {
-    const byHand = `Grant it by hand: ${chalk.cyan(`gcloud iam service-accounts add-iam-policy-binding ${account} --project ${projectId} --member="${member}" --role="${ACT_AS_ROLE}"`)}`;
+  let lacking = false;
+  for (const { account, optional } of deployActsAs({ projectId, projectNumber, deployAccount: email })) {
+    const roles = account === email ? [ACT_AS_ROLE, SIGN_TOKENS_ROLE] : [ACT_AS_ROLE];
+    const byHand = roles.map((role) => chalk.cyan(`gcloud iam service-accounts add-iam-policy-binding ${account} --project ${projectId} --member="${member}" --role="${role}"`));
 
     let current;
     try {
-      current = await api.getServiceAccountIamPolicy(projectId, account);
+      // On a dry run the deploy account may not stand yet, so it holds nothing
+      current = account === email && !stands ? {} : await api.getServiceAccountIamPolicy(projectId, account);
     } catch (error) {
       if (error.status !== 'NOT_FOUND' && error.status !== 404) throw error;
+      if (optional) continue;
       console.log(`      ${chalk.yellow('⚠')} Google has not made ${account} in the project yet: rerun once it has, to grant the deploy role`);
       notMade.push(account);
       continue;
     }
 
-    const policy = withRoles(current, member, [ACT_AS_ROLE]);
-    if (!policy) {
-      held += 1;
-      continue;
-    }
+    const policy = withRoles(current, member, roles);
+    if (!policy) continue;
 
+    lacking = true;
     await change(context, {
-      what: `grant ${ACT_AS_ROLE} on ${account}`,
+      what: `grant ${roles.join(' and ')} on ${account}`,
       write: () => api.setServiceAccountIamPolicy(projectId, account, policy),
-      help: byHand,
+      help: `Grant it by hand: ${byHand.join('\n        ')}`,
     });
   }
 
-  if (held === accounts.length) {
-    console.log(`      ${chalk.green('✓')} Deploy role verified`);
+  if (!lacking && notMade.length === 0) {
+    console.log(`      ${chalk.green('✓')} Deploy roles verified`);
   }
   if (notMade.length > 0) {
     return { status: 'warned', reason: `could not grant ${ACT_AS_ROLE} on ${notMade.join(' and ')}: not in the project yet` };
@@ -149,7 +155,7 @@ module.exports = async function ensureServiceAccount(context) {
 
   const { email, stands } = account;
   await ensureRoles(context, email);
-  const notMade = await ensureActAs(context, email);
+  const notMade = await ensureAccountRoles(context, account);
 
   // === Create + download a new key (up to 10 per account) ===
   if (!existingKey) {

@@ -1,24 +1,37 @@
-// Deep Link: one dispatch pipeline for every way a `<scheme>://` URL arrives (macOS
-// open-url, Windows/Linux argv on cold start, second-instance on warm start, manual
-// dispatch), with pattern routes, built-ins (auth/token, app/show, app/quit) and boot
-// queueing. The API, the handler ctx and the resolution order: docs/desktop/deep-link.md.
+// Deep Link: the roads a link takes into the desktop app, and omega's own routes. What
+// happens to a link then (the hold, the order, the wait for a route) is the ONE listener
+// every target builds, @omega.js/client's createDeepLink(). macOS brings a link as
+// `open-url`; Windows and Linux put it on a start line, the app's own or that of a second
+// launch. The roads: docs/desktop/deep-link.md. The API and the ctx: docs/client/deep-link.md.
 
+const { createDeepLink } = require('@omega.js/client/modules/deep-link.js');
+const { shownLink } = require('@omega.js/client/modules/shown-link.js');
+const { resolvedBrandHost, resolvedBrandPath } = require('@omega.js/config/brand-host');
 const LoggerLite = require('./logger-lite.js');
 const protocol = require('./protocol.js');
 
 const logger = new LoggerLite('deep-link');
 
+const links = createDeepLink({
+  // Asked when a link is handed out, and by getColdStartUrl(), which may come before the config
+  accepts: () => {
+    const config = deepLink._omega?.config;
+    return { schemes: protocol.getSchemes(), host: resolvedBrandHost(config), path: resolvedBrandPath(config) };
+  },
+  keep: true,
+  // A link that came during the start found no window to bring up: the brand has made it by now
+  onHandOut: ({ source }) => {
+    if (source === 'cold-start') deepLink._surfaceMain('link of the start');
+  },
+  logger,
+});
+
 const deepLink = {
-  _initialized:    false,
-  _omega:          null,
-  _electron:       null,
-  _handlers:       [],          // [{ pattern, fn, builtin: bool }]
-  _coldStartUrl:   null,        // the URL the app was launched with (if any)
-  _wired:          false,       // open-url + queueing wired?
-  _listening:      false,       // second-instance listener prepended (listenFirst)?
-  _pendingUrls:    [],          // urls received before whenReady — drained on init
-  _omegaReady:     false,       // omega.initialize() finished — safe to dispatch
-  _bootQueue:      [],          // dispatches held until _omegaReady (auth et al. are up)
+  ...links,
+
+  _initialized: false,
+  _omega:       null,
+  _listening:   false,   // the roads are open (listenFirst)?
 
   initialize(omega) {
     if (deepLink._initialized) {
@@ -26,69 +39,37 @@ const deepLink = {
     }
 
     deepLink._omega = omega;
-    deepLink._electron = require('electron');
-
-    deepLink._wireElectronEvents();
     deepLink._registerBuiltins();
 
-    // Cold-start argv parse. On Windows/Linux the deep link arrives in argv;
-    // on macOS it arrives via open-url (already wired above).
-    const coldUrl = deepLink._extractUrlFromArgv(process.argv);
-    if (coldUrl) {
-      deepLink._coldStartUrl = coldUrl;
-      omega.appState.setLaunchedFromDeepLink(true);
-      // _handle queues until markOmegaReady() — a cold-start auth/token must
-      // not dispatch before auth has booted Firebase.
-      deepLink._handle(coldUrl, 'cold-start', { argv: process.argv, cwd: process.cwd() });
-    }
-
-    // Drain anything that came in via open-url before initialize ran.
-    if (deepLink._pendingUrls.length > 0) {
-      const urls = deepLink._pendingUrls.slice();
-      deepLink._pendingUrls = [];
-      if (!deepLink._coldStartUrl) {
-        deepLink._coldStartUrl = urls[0];
-        omega.appState.setLaunchedFromDeepLink(true);
-      }
-      urls.forEach((u) => deepLink._handle(u, 'cold-start', { argv: process.argv, cwd: process.cwd() }));
-    }
-
-    logger.log(`initialize — coldStartUrl=${deepLink._coldStartUrl || '(none)'} handlers=${deepLink._handlers.length}`);
+    logger.log(`initialize: coldStartUrl=${shownLink(links.getColdStartUrl() || '(none)')} handlers=${links.getHandlers().length}`);
     deepLink._initialized = true;
   },
 
-  _wireElectronEvents() {
-    if (deepLink._wired) return;
-    deepLink._wired = true;
-
-    const { app } = deepLink._electron;
-
-    // macOS: open-url. Fires for both cold-start and warm-start opens.
-    app.on('open-url', (event, url) => {
-      event.preventDefault();
-      // Before whenReady: queue.
-      if (!app.isReady()) {
-        deepLink._pendingUrls.push(url);
-        return;
-      }
-      // Post-whenReady: dispatch as warm-start (the app is already running).
-      deepLink._handle(url, 'warm-start', { argv: process.argv, cwd: process.cwd() });
-    });
-  },
-
-  // main.js calls this at load, so the framework hears second-instance ahead of every
-  // brand listener, one registered before the require included. Outside the main
-  // process (plain Node, where `electron` is a path string) there is no app to hear.
+  // main.js calls this at load: no link is too early, and the framework hears a second
+  // launch ahead of every brand listener, one registered before the require included.
+  // Outside the main process (plain Node, where `electron` is a path string) there is no
+  // app to hear. The start line is searched later, once the config names the link types.
   listenFirst() {
     const { app } = require('electron');
     if (!app || deepLink._listening) return;
     deepLink._listening = true;
+
+    links.take(() => deepLink._extractUrlFromArgv(process.argv), ownLaunch());
+    app.prependListener('open-url', deepLink._onOpenUrl);
     app.prependListener('second-instance', deepLink._onSecondInstance);
   },
 
-  // Windows/Linux warm-start: another instance launched (e.g. user double-clicked the
-  // app icon while it's already running, or a deep link arrived). The OS gave us the
-  // lock, killed the duplicate, and forwarded its argv here.
+  // macOS hands every link over here, the one that starts the app included. It logs
+  // nothing: before the config is read, runtime.log has no path yet.
+  _onOpenUrl(event, url) {
+    event.preventDefault();
+    deepLink._surfaceMain('open-url');
+    links.take(url, ownLaunch());
+  },
+
+  // Windows/Linux: another instance launched (the user double-clicked the icon of the
+  // running app, or a link arrived). The OS gave us the lock, killed the duplicate, and
+  // forwarded its argv here.
   _onSecondInstance(_event, argv, cwd, additionalData) {
     // First, so a quit any later listener asks for waits on this duplicate
     protocol.markForwarding(additionalData?.pid);
@@ -99,252 +80,73 @@ const deepLink = {
     // started by a build from before that object existed.
     const realArgv = Array.isArray(additionalData?.argv) ? additionalData.argv : argv;
     const realCwd  = additionalData?.cwd || cwd;
-    logger.log(`second-instance argv=${JSON.stringify(realArgv)} eventArgv=${JSON.stringify(argv)} cwd=${realCwd}`);
+    logger.log(`second-instance argv=${shownArgv(realArgv)} eventArgv=${shownArgv(argv)} cwd=${realCwd}`);
 
-    if (!deepLink._initialized) {
-      logger.log('second-instance before deep-link initialize; nothing to surface or dispatch');
-      return;
-    }
+    deepLink._surfaceMain('second-instance');
+    links.take(() => deepLink._extractUrlFromArgv(realArgv), { argv: realArgv, cwd: realCwd });
+  },
 
-    // Surface the main window. With hidden-mode apps, the consumer typically created
-    // `main` with `show: false` at boot, so it's in the registry but invisible: we
-    // just need to show it now that the user explicitly asked.
-    const main = deepLink._omega.windows.get('main');
-    if (main) {
-      logger.log(`second-instance: surfacing main (visible=${main.isVisible()}, minimized=${main.isMinimized()})`);
-      if (main.isMinimized()) main.restore();
-      deepLink._omega.windows._ensureDockVisible();
-      main.show();
-      main.focus();
-    } else {
-      logger.log('second-instance: no main window in registry; ignoring');
-    }
-
-    const url = deepLink._extractUrlFromArgv(realArgv);
-    if (url) {
-      deepLink._handle(url, 'warm-start', { argv: realArgv, cwd: realCwd });
-    }
+  // The user asked for the app, so its main window comes up, whatever road they came by.
+  // Before initialize() it is too early for any window, and for a line in the log.
+  _surfaceMain(reason) {
+    if (deepLink._omega) deepLink._omega.windows.surfaceMain(reason);
   },
 
   _registerBuiltins() {
-    // auth/token: hand off to lib/auth.js. The receiving end of
-    // omega.getAuthUrl()'s sign-in round-trip: the website's token page redirects
-    // here with ?authToken=<custom-token>. MODERN shape only — older formats
-    // (?payload=, ?token=) are not read.
-    deepLink._handlers.push({
-      pattern: 'auth/token',
-      builtin: true,
-      fn: (ctx) => {
-        const token = ctx.query?.authToken;
-        if (!token) {
-          logger.warn('auth/token: no authToken in query string.');
-          return;
-        }
-        deepLink._omega.auth.handleToken(token);
-      },
+    // auth/token: the answer of a sign-in, from the website's /token page. Whether it
+    // is one this app started, omega.auth judges by the whole address.
+    links.builtin('auth/token', (ctx) => {
+      deepLink._omega.auth.finishSignIn(ctx.url);
     });
 
-    // app/show — surface a named window.
-    deepLink._handlers.push({
-      pattern: 'app/show',
-      builtin: true,
-      fn: (ctx) => {
-        const name = ctx.query?.window || 'main';
-        deepLink._omega.windows.show(name);
-      },
+    // app/show: surface a named window.
+    links.builtin('app/show', (ctx) => {
+      deepLink._omega.windows.show(ctx.query.window || 'main');
     });
 
     // app/quit: graceful quit, through omega.quit() so a warm-start link waits
     // for its forwarding duplicate to exit.
-    deepLink._handlers.push({
-      pattern: 'app/quit',
-      builtin: true,
-      fn: () => {
-        deepLink._omega.quit();
-      },
+    links.builtin('app/quit', () => {
+      deepLink._omega.quit();
     });
   },
 
-  // Pull a `<scheme>://...` URL out of an argv array. Returns null if none of our schemes match.
+  // The link on a start line, or null when it holds none of the app's types. From the
+  // end: the link is typically the last argument.
   _extractUrlFromArgv(argv) {
-    if (!Array.isArray(argv)) return null;
-    const schemes = deepLink._omega.protocol.getSchemes();
-    if (schemes.length === 0) return null;
-
-    // Walk argv backward — the URL is typically the last meaningful arg.
-    for (let i = argv.length - 1; i >= 0; i -= 1) {
-      const a = argv[i];
-      if (typeof a !== 'string') continue;
-      if (schemes.some((s) => a.startsWith(`${s}://`))) {
-        return a;
-      }
-    }
-    return null;
+    return argv.findLast((arg) => protocol.isOurScheme(arg)) ?? null;
   },
 
-  // Parse a `<scheme>://route?query` URL into a route object.
-  _parseUrl(url) {
-    try {
-      const u = new URL(url);
-      const scheme = u.protocol.replace(/:$/, '');
-      // host + pathname together form the "route." Strip leading/trailing slashes.
-      // myapp://auth/token        → host='auth', pathname='/token' → route='auth/token'
-      // myapp://user/profile/42   → host='user', pathname='/profile/42' → route='user/profile/42'
-      const host = u.host || u.hostname || '';
-      const path = (u.pathname || '').replace(/^\/+|\/+$/g, '');
-      const route = [host, path].filter(Boolean).join('/');
-
-      const query = {};
-      u.searchParams.forEach((v, k) => { query[k] = v; });
-
-      return { scheme, route, query };
-    } catch (e) {
-      logger.warn(`failed to parse URL "${url}":`, e.message);
-      return null;
-    }
+  // What every `app.relaunch()` is handed: this start line without the app's own links, which
+  // the next start would open once more
+  _relaunchOptions() {
+    return { args: process.argv.slice(1).filter((arg) => !protocol.isOurScheme(arg)) };
   },
 
-  // Match a parsed route against a registered pattern. Returns the params object on match,
-  // or null on miss. Wildcard '*' matches anything and yields {}.
-  _matchPattern(route, pattern) {
-    if (pattern === '*') return {};
-    const pParts = pattern.split('/');
-    const rParts = route.split('/');
-    if (pParts.length !== rParts.length) return null;
-
-    const params = {};
-    for (let i = 0; i < pParts.length; i += 1) {
-      const p = pParts[i];
-      const r = rParts[i];
-      if (p.startsWith(':')) {
-        params[p.slice(1)] = decodeURIComponent(r);
-      } else if (p !== r) {
-        return null;
-      }
-    }
-    return params;
-  },
-
-  // Called by main.js once every LIB a handler touches is up; any dispatch that arrived
-  // earlier drains now. Consumer windows may still be pending (they are created in
-  // initialize().then()), and app/show on a missing window warns and drops.
-  markOmegaReady() {
-    deepLink._omegaReady = true;
-    const queued = deepLink._bootQueue.slice();
-    deepLink._bootQueue = [];
-    queued.forEach(({ url, source, env }) => deepLink._handle(url, source, env));
-  },
-
-  // Run the dispatch pipeline for a single URL.
-  _handle(url, source, env) {
-    // Hold every dispatch until omega is fully initialized: handlers
-    // deref omega surfaces that do not exist yet during boot.
-    if (!deepLink._omegaReady) {
-      logger.log(`queueing ${source} dispatch until omega ready — ${url}`);
-      deepLink._bootQueue.push({ url, source, env });
-      return;
+  // main.js calls this once every LIB a route touches is up. The links go out one turn after
+  // `settled`, the promise of the account, has resolved: a route finds the person signed in.
+  // That is always behind initialize().then(), where a brand makes its windows and adds its routes.
+  ready(settled) {
+    // Ahead of the links themselves: a brand reads it in initialize().then()
+    if (links.getColdStartUrl()) {
+      deepLink._omega.appState.setLaunchedFromDeepLink(true);
     }
 
-    const parsed = deepLink._parseUrl(url);
-    if (!parsed) return;
-
-    logger.log(`dispatch — source=${source} scheme=${parsed.scheme} route=${parsed.route}`);
-
-    // Split so a wildcard never runs when a concrete handler matched. A consumer's concrete
-    // handler runs BEFORE the built-in of the same route, and shadows it entirely by
-    // setting ctx.handled = true.
-    const concrete = deepLink._handlers.filter((h) => h.pattern !== '*');
-    const wild     = deepLink._handlers.filter((h) => h.pattern === '*');
-
-    // Re-order: consumer concrete handlers BEFORE built-ins of the same pattern, regardless of
-    // registration order. We do this by partitioning by builtin flag.
-    const consumerConcrete = concrete.filter((h) => !h.builtin);
-    const builtinConcrete  = concrete.filter((h) =>  h.builtin);
-    const ordered = [...consumerConcrete, ...builtinConcrete];
-
-    let matched = false;
-    let claimed = false;
-
-    for (const h of ordered) {
-      const params = deepLink._matchPattern(parsed.route, h.pattern);
-      if (params == null) continue;
-      matched = true;
-
-      const ctx = {
-        url,
-        scheme:  parsed.scheme,
-        route:   parsed.route,
-        pattern: h.pattern,
-        params,
-        query:   parsed.query,
-        source,
-        argv:    env?.argv || process.argv,
-        cwd:     env?.cwd  || process.cwd(),
-        handled: false,
-      };
-
-      try {
-        h.fn(ctx);
-      } catch (e) {
-        logger.error(`handler for "${h.pattern}" threw:`, e);
-      }
-
-      if (ctx.handled) {
-        claimed = true;
-        break;
-      }
-    }
-
-    // Wildcards run only if NO concrete handler matched (not even a built-in).
-    if (!matched && !claimed) {
-      for (const h of wild) {
-        const ctx = {
-          url,
-          scheme:  parsed.scheme,
-          route:   parsed.route,
-          pattern: '*',
-          params:  {},
-          query:   parsed.query,
-          source,
-          argv:    env?.argv || process.argv,
-          cwd:     env?.cwd  || process.cwd(),
-          handled: false,
-        };
-        try { h.fn(ctx); }
-        catch (e) { logger.error('wildcard handler threw:', e); }
-      }
-    }
-  },
-
-  // Public API ──────────────────────────────────────────────────────────────────
-
-  on(pattern, fn) {
-    if (typeof pattern !== 'string' || !pattern) {
-      throw new Error('deepLink.on: pattern must be a non-empty string');
-    }
-    if (typeof fn !== 'function') {
-      throw new Error('deepLink.on: fn must be a function');
-    }
-    deepLink._handlers.push({ pattern, fn, builtin: false });
-    return () => deepLink.off(pattern, fn);
-  },
-
-  off(pattern, fn) {
-    deepLink._handlers = deepLink._handlers.filter((h) => !(h.pattern === pattern && h.fn === fn));
+    settled.then(() => links.ready());
   },
 
   dispatch(url) {
-    deepLink._handle(url, 'manual', { argv: process.argv, cwd: process.cwd() });
-  },
-
-  getColdStartUrl() {
-    return deepLink._coldStartUrl;
-  },
-
-  // Inspection (used by tests).
-  getHandlers() {
-    return deepLink._handlers.slice();
+    links.dispatch(url, ownLaunch());
   },
 };
+
+// What a link's ctx says of a launch, when it is this process's own
+function ownLaunch() {
+  return { argv: process.argv, cwd: process.cwd() };
+}
+
+function shownArgv(argv) {
+  return JSON.stringify(argv.map((arg) => shownLink(arg)));
+}
 
 module.exports = deepLink;

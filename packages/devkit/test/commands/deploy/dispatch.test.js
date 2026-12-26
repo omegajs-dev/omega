@@ -77,16 +77,15 @@ function deploy(dir, github, options = {}) {
 }
 
 describe('deploy-dispatch', () => {
-  test('a dry run prints the plan in four lines, sends nothing and records nothing', async () => {
+  test('a dry run prints the plan in three lines, sends nothing and records nothing', async () => {
     const dir = path.join(brandRoot(), 'targets', 'web');
     const github = scriptedGitHub();
 
     const { lines, done } = deploy(dir, github, { dryRun: true, inputs: { platforms: 'mac' } });
 
     assert.deepStrictEqual(await done, { dispatched: false, conclusion: null });
-    assert.deepStrictEqual(lines.slice(-4), [
-      'DRY RUN (dispatch lane, ref omega-deploy), would send:',
-      '  POST https://api.github.com/repos/acme/acme-omega/actions/workflows/web-build.yml/dispatches',
+    assert.deepStrictEqual(lines.slice(-3), [
+      '⊘ Dry run: would send POST https://api.github.com/repos/acme/acme-omega/actions/workflows/web-build.yml/dispatches (dispatch lane, ref omega-deploy)',
       '  body: {"ref":"omega-deploy","inputs":{"platforms":"mac"}}',
       `  then watch: ${RUNS_PAGE}`,
     ]);

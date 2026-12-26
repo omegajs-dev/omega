@@ -108,7 +108,7 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
   - `npm test -- test/build/commands/*` runs one subject ([the rule](../shared/testing.md#mirrored-suite-shape)). The subjects of each layer:
     - `build/`: `auth/`, `bundle/`, `commands/`, `config/`, `package/`, `runner/`, `runtime/`, `scaffold/`, `security/`, `signing/`, `styles/`, `updates/`;
     - `main/`: `auth/`, `links/`, `menus/`, `runner/`, `runtime/`, `startup/`, `updates/`, `windows/`;
-    - `renderer/` and `boot/` hold their suites straight.
+    - `renderer/` and `boot/` hold their suites straight, but for `boot/auth/`, the account and the sign-in across the built app's windows and launches, and `boot/network/`, what a booted app may reach.
   - Support, not suites: `test/_in-app/` (the suites the in-app runner's own tests start). A helper goes in `test/lib/` and a fixture in `test/fixtures/`.
 - **A target's**: `<target>/test/**/*.test.js`.
 - The `.test.js` suffix is the discovery signal. A file without it is never a suite, nor is a `_`-prefixed file or folder at any depth, so a target's own `test/` may keep a helper beside the suites that use it (`test/main/_helper.js`).

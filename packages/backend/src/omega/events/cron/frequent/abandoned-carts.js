@@ -2,15 +2,21 @@ import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/ab
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import account from '../../../helpers/account.js';
 import products from '../../../libraries/payment/products.js';
+import { sendOrderEmail } from '../../firestore/payments-webhooks/transitions/send-email.js';
+import { updateUnmoved } from '../helpers/job-sweep.js';
 
 const { User } = account;
-const { productById } = products;
+const { productById, resolvePrice } = products;
+
+// How long after it was due a reminder whose send fails is tried again, by every run. After
+// that it is left out, and the shopper gets the next one.
+const RETRY_FOR_SECONDS = 60 * 60;
 
 /**
  * Abandoned cart reminder cron job
  *
  * Queries payments-carts where status is pending and nextReminderAt has passed,
- * advances or closes each tracker, then sends its escalating email reminder.
+ * advances or closes each tracker, then sends its escalating email reminder and waits for it.
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
@@ -30,7 +36,6 @@ export default async ({ ctx, omega, context }) => {
 
   ctx.log(`Processing ${snapshot.size} abandoned cart reminder(s)...`);
 
-  const email = ctx.email;
   let sent = 0;
   let exhausted = 0;
   let skipped = 0;
@@ -95,23 +100,23 @@ export default async ({ ctx, omega, context }) => {
       // Build checkout URL from cart data
       const checkoutUrl = buildCheckoutUrl(omega.project.websiteUrl, data);
 
-      const productName = product.name;
       const brandName = omega.config.brand?.name || '';
 
-      // Move the cart on BEFORE the send: a run that dies between the two costs one
-      // reminder, never a repeat, and a write that fails sends nothing
+      // Move the cart on BEFORE the send, and back when the send fails: a write that fails
+      // sends nothing, and a run that dies in between costs one reminder, never a repeat
       const nextIndex = reminderIndex + 1;
+      const isLast = nextIndex >= REMINDER_DELAYS.length;
+      let moved;
 
       // The last reminder leaves the cart exhausted, a status no browser write restarts
-      if (nextIndex >= REMINDER_DELAYS.length) {
-        await closeCart(ref, STATUS.EXHAUSTED);
+      if (isLast) {
+        moved = await closeCart(ref, STATUS.EXHAUSTED);
         ctx.log(`Last reminder due for uid=${uid}, cart marked exhausted`);
-        exhausted++;
       } else {
         const updated = stamp();
         const nextReminderAt = updated.timestampUNIX + REMINDER_DELAYS[nextIndex];
 
-        await ref.set({
+        moved = await ref.set({
           reminderIndex: nextIndex,
           nextReminderAt: nextReminderAt,
           metadata: { updated },
@@ -123,31 +128,54 @@ export default async ({ ctx, omega, context }) => {
       // Send reminder email
       ctx.log(`Sending abandoned cart reminder #${reminderIndex + 1} to uid=${uid}, product=${data.productId}`);
 
-      email.send({
-        sender: 'marketing',
-        to: userDoc,
-        template: 'order',
-        subject: `Complete your ${brandName} ${productName} checkout`,
-        categories: ['order/abandoned-cart', `order/abandoned-cart/reminder-${reminderIndex + 1}`],
-        copy: false,
-        data: {
-          content: { event: 'abandoned-cart' },
-          abandonedCart: {
-            productId: data.productId,
-            productName: productName,
-            brandName: brandName,
-            type: data.type,
-            frequency: data.frequency,
-            reminderNumber: reminderIndex + 1,
-            totalReminders: REMINDER_DELAYS.length,
-            checkoutUrl: checkoutUrl,
+      try {
+        await sendOrderEmail({
+          sender: 'marketing',
+          template: 'order',
+          subject: `Complete your ${brandName} ${product.name} checkout`,
+          categories: ['order/abandoned-cart', `order/abandoned-cart/reminder-${reminderIndex + 1}`],
+          copy: false,
+          userDoc,
+          ctx,
+          data: {
+            content: {
+              event: 'abandoned-cart',
+              type: data.type,
+              unified: {
+                product,
+                payment: {
+                  frequency: data.frequency,
+                  // resolvePrice() answers 0 for a term the product has no price for: none is shown
+                  price: resolvePrice(product.id, data.frequency, omega.config) || null,
+                },
+              },
+              _computed: {
+                reminderNumber: reminderIndex + 1,
+                checkoutUrl,
+              },
+            },
           },
-        },
-      })
-        .then(() => ctx.log(`Abandoned cart email sent for uid=${uid}`))
-        .catch((e) => ctx.error(`Abandoned cart email failed for uid=${uid}: ${e.message}`));
+        });
+      } catch (e) {
+        ctx.error(`Abandoned cart reminder #${reminderIndex + 1} of uid=${uid} failed: ${e.message}`);
+
+        // Only the cart as this run left it: one that was bought or restarted meanwhile stays
+        const back = nowUNIX - data.nextReminderAt < RETRY_FOR_SECONDS && await updateUnmoved({ ref, updateTime: moved.writeTime }, {
+          status: STATUS.PENDING,
+          reminderIndex: reminderIndex,
+          nextReminderAt: data.nextReminderAt,
+          'metadata.updated': stamp(),
+        });
+
+        if (back) {
+          ctx.log(`Moved uid=${uid} back to reminder index ${reminderIndex}, for the next run`);
+        }
+
+        continue;
+      }
 
       sent++;
+      exhausted += isLast ? 1 : 0;
     } catch (e) {
       ctx.error(`Error processing abandoned cart for uid=${uid}: ${e.message}`, e);
       // Continue to next document
@@ -175,9 +203,11 @@ async function deferTo(ref, nextReminderAt) {
 
 /**
  * Close a cart's reminders at `status`: COMPLETED or EXHAUSTED (@omega.js/client/modules/abandoned-cart.js)
+ *
+ * @returns {Promise<{ writeTime: object }>} The write
  */
-async function closeCart(ref, status) {
-  await ref.set({
+function closeCart(ref, status) {
+  return ref.set({
     status: status,
     metadata: { updated: stamp() },
   }, { merge: true });

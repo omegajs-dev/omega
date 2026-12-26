@@ -19,6 +19,7 @@ const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
 const emulatorOrphans = require('../../../dist/cli/commands/emulator-orphans.js');
 const WatchCommand = require('../../../dist/cli/commands/watch.js');
 const { FIREBASE_READY_THEN_EXITS, bootableCommand } = require('../../lib/_bootable-command.js');
+const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
 const { freePins, emulatorsOn } = require('../../lib/_backend-target.js');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, mkTmp, ownEnv, freePort, askUntilEnded, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
@@ -38,7 +39,7 @@ const NODEMON_WATCHER = 'nodemon --on-change-only --delay 1 --watch /omega/packa
 
 // A `firebase` that dies before its ready line. It still answers the tool probe
 // (`firebase --version`): the firebase is installed, and the boot is what fails.
-const FIREBASE_DIES_BEFORE_READY = '#!/bin/sh\n[ "$1" = "--version" ] && exit 0\necho "Error: could not start emulators" >&2\nexit 1\n';
+const FIREBASE_DIES_BEFORE_READY = firebaseScript('echo "Error: could not start emulators" >&2\nexit 1\n');
 
 // How long a reaped or ended child gets to leave the table, and a delay that
 // makes a fire-and-forget shutdown visible.
@@ -157,18 +158,16 @@ function realWatcherStandIn(t) {
  * member only the GROUP signal reaches. Neither ever binds a port.
  * @param {string} groupPath - Where the stub records its two pids.
  * @param {boolean} ready - Whether it reports ready; one that does not is a boot still going.
- * @returns {string} The script body.
+ * @returns {string} The script.
  */
 function firebaseGroupThenIdles(groupPath, ready) {
-  return [
-    '#!/bin/sh',
-    '[ "$1" = "--version" ] && exit 0',
+  return firebaseScript([
     "node -e 'setTimeout(() => {}, 30000)' &",
     `printf '%s %s\\n' "$$" "$!" > "${groupPath}"`,
     ready ? 'echo "All emulators ready!"' : 'echo "Starting emulators"',
     'wait',
     '',
-  ].join('\n');
+  ].join('\n'));
 }
 
 /**

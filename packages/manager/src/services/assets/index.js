@@ -7,34 +7,78 @@
  * Sources are committed at `assets/logo/*.svg`; each, like a PSD template and the
  * font, resolves at the strongest level holding it, never copied. Derived files
  * land in `.omega/assets/`, mtime-diffed; `--reset-assets` clears them (lib/reset.js).
- * A brandmark no level holds is generated into the brand through MrLogo when a
- * credential resolves (lib/brandmark-api.js), else the service skips with guidance.
+ * A brandmark no level holds is written into the brand once: by MrLogo when a credential
+ * is set (lib/brandmark-api.js), else a starter with the brand's first letter.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
+const jetpack = require('fs-jetpack');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { input } = require('@omega.js/devkit/prompt');
 const { withSpinner } = require('@omega.js/devkit/flows');
-const { resolveLogoAuth, generateBrandmark, MRLOGO_URL } = require('./lib/brandmark-api.js');
+const { resolveLogoAuth, generateBrandmark, MRLOGO_KEYS, MRLOGO_URL } = require('./lib/brandmark-api.js');
+const { STARTER_FONT, loadFont } = require('./lib/font-loader.js');
 const { resolveResetKinds, resetAssetsCache } = require('./lib/reset.js');
+const { generateStarterMark } = require('./lib/svg-logo-generator.js');
 const { canPrompt, dryRunPlan } = require('../../lib/run-gates.js');
-const { MINT_ROOT, BRANDMARK_SOURCE, levelFile } = require('@omega.js/config');
+const { MINT_ROOT, BRANDMARK_SOURCE, levelFile, resolveCompany } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
+
+/**
+ * The company whose folder is not on this machine, when the brand names another brand as its
+ * company. A logo made here is for good, and it would beat that company's own, unread here.
+ *
+ * @param {object} context - The setup's context
+ * @param {object} env - The env object that names the machine home
+ * @returns {string|null} The company's id, or null when nothing of a company can be missing here
+ */
+function absentCompany({ brandConfig, brandRoot }, env) {
+  const { id, root } = resolveCompany(brandRoot, brandConfig, { env });
+  return id && id !== brandConfig.brand.id && !root ? id : null;
+}
+
+/**
+ * Write the brand's starter brandmark, in `brand.font` when one is named.
+ *
+ * @param {object} context - The setup's context
+ * @throws {Error} When the named font is found nowhere, or no letter can be drawn for the brand
+ */
+function writeStarterMark({ brandConfig, brandRoot, companyRoot, options }) {
+  const { brand } = brandConfig;
+  const { font, fontPath } = loadFont(brand.font || STARTER_FONT, brandRoot, { companyRoot, env: options?.env });
+
+  jetpack.write(join(brandRoot, BRANDMARK_SOURCE), generateStarterMark(brand, font, fontPath));
+  console.log(`    ${chalk.green('✓')} Made a starter logo at ${chalk.cyan(BRANDMARK_SOURCE)}: put the brand's real logo in its place`);
+}
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   enabled: SERVICE_SWITCHES.assets,
   setup: async (context) => {
     const { brandRoot, companyRoot } = context;
-    const { env } = context.options || {};
+    const { env = process.env, dryRun = false } = context.options || {};
     const findBrandmark = () => levelFile(BRANDMARK_SOURCE, { brandRoot, companyRoot, env });
     let brandmark = findBrandmark();
 
     // The brandmark is the root of every derived asset, so when no level holds one the
-    // brand gets its own from MrLogo, when a credential resolves: setting a credential IS
-    // the consent to spend the API call. A dry run never generates.
+    // brand gets its own: from MrLogo when a credential is set, which IS the consent to
+    // spend the API call, else a starter, unless a logo of its own has an address already.
     if (!brandmark) {
-      if (!context.options?.dryRun) {
+      const wantsStarter = !MRLOGO_KEYS.some((key) => env[key]) && !context.brandConfig.brand.images?.brandmark;
+      const absent = absentCompany(context, env);
+
+      if (absent) {
+        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo, and its company ${absent}, which may hold one, is not on this machine: no logo is made (clone the company and run any omega verb inside it once, or add the brand's logo source)` };
+      }
+
+      if (wantsStarter && dryRun) {
+        dryRunPlan(`make a starter logo at ${BRANDMARK_SOURCE}`);
+        return { skip: true, reason: `dry run: a real run makes the starter logo ${BRANDMARK_SOURCE} first` };
+      }
+
+      if (wantsStarter) {
+        writeStarterMark(context);
+      } else if (!dryRun) {
         try {
           const auth = await resolveLogoAuth(context);
 
@@ -52,7 +96,7 @@ module.exports.run = createServiceRunner({
 
       brandmark = findBrandmark();
       if (!brandmark) {
-        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo or its company tree (add the brand's logo source, set MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN in the .env for AI generation, or make one at ${MRLOGO_URL})` };
+        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo or its company tree (add the brand's logo source, or make one at ${MRLOGO_URL}; no starter logo is made where brand.images.brandmark or ${MRLOGO_KEYS.join(' / ')} is set)` };
       }
     }
 
@@ -64,7 +108,6 @@ module.exports.run = createServiceRunner({
     // operator who typed the flag by accident has to see what went.
     const resetKinds = resolveResetKinds(context.options?.resetAssets);
     if (resetKinds.length > 0) {
-      const dryRun = context.options?.dryRun || false;
       const { removed } = resetAssetsCache({ outDir, kinds: resetKinds, dryRun });
       const what = `${resetKinds.join(' + ')} (${removed.length} path${removed.length === 1 ? '' : 's'} under ${MINT_ROOT}/)`;
 

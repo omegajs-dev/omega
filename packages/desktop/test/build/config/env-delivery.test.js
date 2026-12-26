@@ -62,6 +62,9 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
       assert.strictEqual(workflow.split(`${key}: \${{ secrets.${key} }}`).length - 1, 1);
     }
 
+    // The repo holds one Analytics secret per target, and this run gets the app's alone.
+    assert.deepStrictEqual([...workflow.matchAll(/secrets\.(\w*ANALYTICS\w*)/g)].map(([, key]) => key), ['GOOGLE_ANALYTICS_SECRET_DESKTOP']);
+
     // The two DELIBERATE step-level overrides: the mac signing assets are
     // decoded to files, so those two names are paths there. Each is gated on
     // its secret existing: an empty secret reads as UNSET after the sanitize
@@ -124,6 +127,18 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     assert.deepStrictEqual(bundleTask.bakeDefinitions({}, { config: {}, mode: { build: true }, logger: quiet }), {});
   });
 
+  test('a runner that holds the Analytics secret under its .env name, with no .env there, builds the app with it', () => {
+    const env = ownEnv({ GOOGLE_ANALYTICS_SECRET_DESKTOP: 'runner-stream', GOOGLE_ANALYTICS_SECRET: undefined });
+
+    loadDesktopEnv(tmpBrand(), { env });
+
+    assert.deepStrictEqual(bundleTask.bakeDefinitions(env, {
+      config: { analytics: { providers: { google: { id: 'G-FIXTURE' } } } },
+      mode: { build: true },
+      logger: { log() {}, warn() {}, error() {} },
+    }), { 'process.env.GOOGLE_ANALYTICS_SECRET': '"runner-stream"' });
+  });
+
   test('a path the company\'s .env types for a signing file reaches a desktop command as the company\'s file, in full', () => {
     const typed = {
       CSC_LINK: '.omega/certificates/apple/other.p12',
@@ -163,7 +178,7 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     // OMEGA_ADMIN_KEY is the backend's and stays home; MY_CUSTOM_THING is
     // a key the schema never declared, so it is the CONSUMER's own and
     // travels to every target.
-    assert.deepStrictEqual(keys.sort(), ['APPLE_TEAM_ID', 'GH_TOKEN', 'GOOGLE_ANALYTICS_SECRET', 'MY_CUSTOM_THING']);
+    assert.deepStrictEqual(keys.sort(), ['APPLE_TEAM_ID', 'GH_TOKEN', 'GOOGLE_ANALYTICS_SECRET_DESKTOP', 'MY_CUSTOM_THING']);
     assert.strictEqual(keys.every((key) => publishSecretKeys('desktop', { values }).includes(key)), true);
   });
 });

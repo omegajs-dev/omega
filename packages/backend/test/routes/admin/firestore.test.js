@@ -1,11 +1,12 @@
 /**
  * Test: GET/POST /admin/firestore
- * Tests the admin Firestore read/write endpoints
+ * Tests the admin Firestore read/write endpoints, and what a write logs
  * Requires admin authentication
  */
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { ADMIN, ownBackend, assertNoneHolds, assertOneHolds } = require('../../lib/_request-lines.js');
 const TEST_PATH = '_test/firestore-test-doc';
 
 describe('Admin Firestore read/write operations', () => {
@@ -83,5 +84,25 @@ describe('Admin Firestore read/write operations', () => {
     });
 
     assertError(readResponse, 403, 'Firestore read should fail for non-admin user');
+  });
+});
+
+describe('An admin who writes a user\'s record to Firestore', () => {
+  test('a-line-holds-the-path-and-the-field-names-and-none-what-stands-in-them', async (t) => {
+    const { ask, read } = await ownBackend(t, { docs: ADMIN.docs });
+    const document = {
+      auth: { uid: 'user-1', email: 'quentin.featherstone@example.com' },
+      personal: { name: { first: 'Quentin', last: 'Featherstone' } },
+      api: { privateKey: 'key-of-the-user' },
+      attribution: { source: 'footer' },
+    };
+
+    const { status, text, lines } = await ask({ path: '/omega/admin/firestore', method: 'POST', body: { path: 'users/user-1', document }, key: ADMIN.key });
+
+    assert.strictEqual(status, 200, text);
+    const { metadata, ...written } = await read('users/user-1');
+    assert.deepStrictEqual(written, document, 'the record is written as it was sent');
+    assertOneHolds(lines, ['users/user-1', 'auth', 'personal', 'attribution']);
+    assertNoneHolds(lines, ['quentin', 'featherstone', 'key-of-the-user', ...ADMIN.named]);
   });
 });

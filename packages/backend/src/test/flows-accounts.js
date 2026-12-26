@@ -1,15 +1,12 @@
 /**
  * The flows lane's billing journeys: test/e2e/flows.serial.test.js drives a REAL browser
  * through upgrade, cancel, a declined renewal and a trial, one DEDICATED persona
- * per journey, shared with no other journey or lane. Unlike every other journey
- * account they are ESTABLISHED users (signup-processed, legal consent granted):
- * the frontend consent guard signs a processed-but-unconsented doc out on its
- * NEXT page load, and a browser journey spans several. account-table.js seeds
- * them last among its journey accounts.
+ * per journey, shared with no other journey or lane. The seed makes each agreed and
+ * finished, as every journey account (account-table.js): the website sends anybody who
+ * has not agreed to the terms page. account-table.js seeds them last among its journey accounts.
  */
 
 const { getCycleExpires, getPastExpires } = require('./persona-dates.js');
-const { seededConsent } = require('./persona-consent.js');
 
 const FLOWS_ACCOUNTS = {
   // Trial-INELIGIBLE by design, since it proves the DIRECT paid path. Eligibility
@@ -31,8 +28,6 @@ const FLOWS_ACCOUNTS = {
         payment: { provider: 'test', resourceId: 'sub_test_journey_flows_upgrade', orderId: '_test-order-journey-flows-upgrade', startDate: getPastExpires(2) },
       },
       personal: { name: { first: 'Jules', last: 'Upgrade' } },
-      flags: { signupProcessed: true },
-      consent: seededConsent(),
     },
   },
   // The one journey that starts PAID: the cancel route needs an active paid
@@ -54,8 +49,6 @@ const FLOWS_ACCOUNTS = {
         payment: { provider: 'test', resourceId: 'sub_test_journey_flows_cancel', orderId: '_test-order-journey-flows-cancel', startDate: getPastExpires() },
       },
       personal: { name: { first: 'Kit', last: 'Cancel' } },
-      flags: { signupProcessed: true },
-      consent: seededConsent(),
     },
   },
   // Trial-INELIGIBLE the same way: a declined RENEWAL is a PAYER's event, so its
@@ -76,8 +69,6 @@ const FLOWS_ACCOUNTS = {
         payment: { provider: 'test', resourceId: 'sub_test_journey_flows_failure', orderId: '_test-order-journey-flows-failure', startDate: getPastExpires(2) },
       },
       personal: { name: { first: 'Robin', last: 'Failure' } },
-      flags: { signupProcessed: true },
-      consent: seededConsent(),
     },
   },
   'journey-flows-trial': {
@@ -89,8 +80,6 @@ const FLOWS_ACCOUNTS = {
       roles: {},
       subscription: { product: { id: 'basic' }, status: 'active' },
       personal: { name: { first: 'Quinn', last: 'Trial' } },
-      flags: { signupProcessed: true },
-      consent: seededConsent(),
     },
   },
 };

@@ -177,17 +177,19 @@ describe('critical-css', () => {
   });
 
   test('the inline block stays under the stated ceiling', async () => {
-    // The heaviest packaged theme is the one that would breach first
-    const manifest = await buildCss(['newsflash', 'base']);
-    const bytes = Buffer.byteLength(manifest.css.critical);
-    const mainBytes = fs.statSync(path.join(OUT, manifest.css.main.slice(1))).size;
+    // The default theme, and the heaviest packaged one
+    for (const theme of ['classy', 'newsflash']) {
+      const manifest = await buildCss([theme, 'base']);
+      const bytes = Buffer.byteLength(manifest.css.critical);
+      const mainBytes = fs.statSync(path.join(OUT, manifest.css.main.slice(1))).size;
 
-    // 72 KiB, the lane's CRITICAL_MAX_BYTES, a WIRE budget: 64-71 KB gzips to
-    // 12-15 KB, about one initial congestion window arriving WITH the HTML. Past
-    // that the inline block stops being cheaper than the request it replaces,
-    // and the lane warns.
-    assert.ok(bytes < 72 * 1024, `the critical block is ${bytes} bytes, under the 73728-byte ceiling`);
-    assert.ok(bytes < mainBytes / 2, `${bytes} bytes is a fraction of the ${mainBytes}-byte sheet it defers`);
+      // 72 KiB, the lane's CRITICAL_MAX_BYTES, a WIRE budget: 64-71 KB gzips to
+      // 12-15 KB, about one initial congestion window arriving WITH the HTML. Past
+      // that the inline block stops being cheaper than the request it replaces,
+      // and the lane warns.
+      assert.ok(bytes < 72 * 1024, `${theme}: the critical block is ${bytes} bytes, under the 73728-byte ceiling`);
+      assert.ok(bytes < mainBytes / 2, `${theme}: ${bytes} bytes is a fraction of the ${mainBytes}-byte sheet it defers`);
+    }
   });
 
   // Inside a <style> a byte-order mark is a character like any other: it joins the first
