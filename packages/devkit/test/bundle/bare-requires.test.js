@@ -19,11 +19,11 @@ function framework() {
   }, 'devkit-bare-framework-');
 }
 
-/** A consumer project whose src/index.js holds `source`, its manifest declaring `dependencies`. */
-function project(source, dependencies = {}) {
+/** A consumer project whose `file` holds `source`, its manifest declaring `dependencies`. */
+function project(source, dependencies = {}, file = 'src/index.js') {
   return writeTree({
     'package.json': JSON.stringify({ name: 'consumer', dependencies }),
-    'src/index.js': source,
+    [file]: source,
   }, 'devkit-bare-project-');
 }
 
@@ -57,6 +57,29 @@ describe('bare-requires: the framework flag and the nudge', () => {
     assert.strictEqual(lines[0].startsWith(`${path.join('src', 'index.js')}:1: \`left-pad\``), true, lines[0]);
     assert.match(lines[0], /npm install left-pad/, 'the fix is to declare it');
     assert.strictEqual(lines[0].includes('omega.require'), false, 'no framework copy to offer');
+  });
+
+  test('a desktop hook that loads a package through desktop.require gets no warning, and a plain require in the same file still does', async () => {
+    const frameworkRoot = framework();
+    const throughTheDoor = [
+      "import desktop from '@omega.js/desktop';",
+      "const jetpack = desktop.require('fs-jetpack');",
+      'export default async () => jetpack;',
+      '',
+    ].join('\n');
+
+    const look = async (source) => {
+      const root = project(source, { '@omega.js/desktop': '^1.0.0' }, 'hooks/build/pre.js');
+      const lines = [];
+      await nudgeBareRequires({ root, srcDir: 'hooks', frameworkRoot, door: (name) => `desktop.require('${name}')`, warn: (line) => lines.push(line) });
+      return lines;
+    };
+
+    assert.deepStrictEqual(await look(throughTheDoor), [], 'the line already has the form the warning would advise');
+
+    const plain = await look(`${throughTheDoor}const again = require('fs-jetpack');\n`);
+    assert.strictEqual(plain.length, 1, plain.join(' | '));
+    assert.strictEqual(plain[0].startsWith(`${path.join('hooks', 'build', 'pre.js')}:4: \`fs-jetpack\``), true, plain[0]);
   });
 
   test('a declared package yields nothing, framework-declared or not', async () => {

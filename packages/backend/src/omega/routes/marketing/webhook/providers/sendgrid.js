@@ -114,19 +114,21 @@ async function handleEvent({ omega, ctx, parsed }) {
   const startTime = ctx.meta.startTime;
   const eventUNIX = typeof timestamp === 'number' ? timestamp : startTime.timestampUNIX;
 
+  ctx.debug(`sendgrid webhook: The address of event ${eventId}:`, email);
+
   // Look up the user by email
   const snapshot = await admin.firestore().collection('users')
     .where('auth.email', '==', email)
     .limit(1)
     .get()
     .catch((e) => {
-      ctx.error(`sendgrid webhook: user lookup failed for ${email}:`, e);
+      ctx.error(`sendgrid webhook: user lookup failed for event ${eventId}:`, e);
       return null;
     });
 
   if (!snapshot || snapshot.empty) {
     // Silent skip — this email may not map to a customer of THIS brand (shared SendGrid account).
-    ctx.log(`sendgrid webhook: no user found for ${email}, skipping doc update`);
+    ctx.log(`sendgrid webhook: no user found for event ${eventId}, skipping doc update`);
     return { handled: false, reason: 'user-not-found', email };
   }
 
@@ -149,7 +151,7 @@ async function handleEvent({ omega, ctx, parsed }) {
     metadata: ctx.metadata({ tag: 'marketing/webhook:sendgrid' }),
   }, { merge: true });
 
-  ctx.log(`sendgrid webhook: revoked consent.marketing for ${uid} (${email}) — eventType=${eventType}`);
+  ctx.log(`sendgrid webhook: revoked consent.marketing for ${uid}: event=${eventId}, eventType=${eventType}`);
 
   // Cross-provider sync: also remove from Beehiiv (best-effort, idempotent on 404)
   const shouldCallExternalAPIs = !isCapturing(ctx);
@@ -158,10 +160,10 @@ async function handleEvent({ omega, ctx, parsed }) {
     try {
       const mailer = ctx.email;
       await mailer.remove(email);
-      ctx.log(`sendgrid webhook: cross-provider sync complete for ${email}`);
+      ctx.log(`sendgrid webhook: cross-provider sync complete for ${uid}: event=${eventId}`);
     } catch (e) {
       // Best-effort — user doc is already updated. Log + continue.
-      ctx.error(`sendgrid webhook: cross-provider sync failed for ${email}:`, e);
+      ctx.error(`sendgrid webhook: cross-provider sync failed for ${uid}, event=${eventId}:`, e);
     }
   } else {
     ctx.log('sendgrid webhook: skipping cross-provider sync (OMEGA_ENVIRONMENT=testing)');

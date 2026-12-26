@@ -2,12 +2,7 @@
  * @omega.js/extension's half of the shared dependency checks. The logic is
  * `@omega.js/devkit/target-dependencies` (one copy for every framework); this
  * file is the DATA: which peer deps install as devDependencies, and the
- * framework's own `safeInstall`.
- *
- *   ensurePeerDependencies  the target cannot build without them — LOCAL half,
- *                           ensure-target.js runs it on every verb
- *   updateManager           asks the npm registry whether the framework itself
- *                           is stale — NETWORK half, deploy-precheck.js runs it
+ * framework's own `safeInstall`. ensure-target.js runs the check on every verb.
  */
 const shared = require('@omega.js/devkit/target-dependencies');
 const { safeInstall } = require('../../lib/safe-install');
@@ -24,9 +19,4 @@ function ensurePeerDependencies(input) {
   return shared.ensurePeerDependencies({ ...input, dependencyMap: DEPENDENCY_MAP, safeInstall });
 }
 
-/** See `@omega.js/devkit/target-dependencies` — bound to the extension's installer. */
-function updateManager(input) {
-  return shared.updateManager({ ...input, safeInstall });
-}
-
-module.exports = { ensurePeerDependencies, updateManager, readProject, DEPENDENCY_MAP };
+module.exports = { ensurePeerDependencies, readProject, DEPENDENCY_MAP };

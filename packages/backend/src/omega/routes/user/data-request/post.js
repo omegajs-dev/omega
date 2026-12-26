@@ -4,6 +4,7 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { escapeMarkdown, mailName } from '../../../libraries/email/constants.js';
 
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -72,8 +73,8 @@ export default async ({ ctx, omega, user, data }) => {
 
   ctx.log(`Data request created: ${requestId} for user ${uid}`);
 
-  // Send confirmation email (fire-and-forget)
-  sendConfirmationEmail(ctx, user, requestId, reason);
+  // Before the answer: a function that has answered may send nothing more
+  await sendConfirmationEmail(ctx, user, requestId, reason);
 
   return ctx.respond({
     request: { id: requestId, ...docData },
@@ -81,19 +82,18 @@ export default async ({ ctx, omega, user, data }) => {
 };
 
 /**
- * Send data request confirmation email (fire-and-forget)
+ * Send data request confirmation email. It never rejects: the request stands without its mail.
  */
 function sendConfirmationEmail(ctx, user, requestId, reason) {
-  const omega = ctx.omega;
   const mailer = ctx.email;
   const uid = user.auth.uid;
-  const firstName = user.personal?.name?.first;
+  const firstName = mailName(user.personal?.name?.first);
   const greeting = firstName ? `Hey ${firstName}, we've` : `We've`;
   const reasonLine = reason
-    ? `\n\n**Reason provided:** ${reason}`
+    ? `\n\n**Reason provided:** ${escapeMarkdown(reason)}`
     : '';
 
-  mailer.send({
+  return mailer.send({
     to: user,
     sender: 'account',
     categories: ['account/data-request'],

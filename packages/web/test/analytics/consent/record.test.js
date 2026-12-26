@@ -2,9 +2,9 @@
  * The TRACKING consent record (`core/js/libs/tracking-consent.js`): what the
  * banner writes and every gate reads.
  *
- * It lives under `trackingConsent`, NOT `consent`: that key is the signup form's
- * LEGAL consent (`libs/auth/forms.js`, read by the backend signup route), so a
- * shared key would read a tracking answer as a revoked terms agreement.
+ * It lives under `trackingConsent`, NOT `consent`: under that key stand the ticks of a
+ * sign-up (`libs/auth/terms.js`), by uid, until the client's activity request has sent
+ * them. A shared key would lose them, and with them what the person agreed to.
  */
 const assert = require('node:assert/strict');
 const { describe, test, casePage } = require('@omega.js/web/test');
@@ -157,16 +157,18 @@ describe('tracking-consent', () => {
     assert.strictEqual(all[2].analytics, false);
   });
 
-  test('the signup form\'s legal `consent` key is never touched', async () => {
-    // captureSignupConsent (libs/auth/forms.js) writes `consent: { legal, marketing }`
-    // and the backend signup route interprets THAT shape. A tracking record written
-    // over it would read as a revoked terms agreement.
-    const legal = {
-      legal: { granted: true, text: 'I agree to the Terms' },
-      marketing: { granted: false, text: 'Send me email' },
+  test('the ticks of a sign-up, under `consent`, are never touched', async () => {
+    // claimTicks (libs/auth/terms.js) puts them at `consent.<uid>`, and the activity request
+    // sends them from there
+    const ticks = {
+      u1: {
+        source: 'signup',
+        legal: { granted: true, text: 'I agree to the Terms' },
+        marketing: { granted: false, text: 'Send me email' },
+      },
     };
 
-    const { call } = await visitor({ timeZone: 'Europe/Berlin', stored: { consent: legal } });
+    const { call } = await visitor({ timeZone: 'Europe/Berlin', stored: { consent: ticks } });
     const seen = await call(({ consent, omega }) => {
       const decided = consent.hasTrackingDecision();
       consent.setTrackingConsent({ analytics: true, marketing: true });
@@ -174,7 +176,7 @@ describe('tracking-consent', () => {
       return { decided, stored: omega.storage.get('consent') };
     });
 
-    assert.strictEqual(seen.decided, false, 'a legal consent is not a tracking decision');
-    assert.deepStrictEqual(seen.stored, legal, 'writing AND clearing the tracking record leave the legal one exactly as it was');
+    assert.strictEqual(seen.decided, false, 'agreeing to the terms is not a tracking decision');
+    assert.deepStrictEqual(seen.stored, ticks, 'writing AND clearing the tracking record leave the ticks exactly as they were');
   });
 });

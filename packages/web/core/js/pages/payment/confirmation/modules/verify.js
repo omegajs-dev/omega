@@ -3,17 +3,13 @@
 // Entitlement is granted by the payment webhook, which arrives AFTER the
 // provider has redirected the browser here — usually a second or two later,
 // sometimes never (a declined charge, an undelivered webhook in local dev). The
-// redirect's URL params are the provider's claim, not proof, so the page asks
-// the account itself before it congratulates anyone.
+// redirect's URL params are the provider's claim, not proof, so the page waits
+// for the account itself before it congratulates anyone.
 import omega from '@omega.js/web/runtime';
-import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { FREQUENCIES } from '../../checkout/modules/state.js';
 
-const logger = createLogger('confirmation');
-
-// How often to ask, and how long before pointing the customer at support.
-export const POLL_INTERVAL_MS = 2000;
-export const POLL_TIMEOUT_MS = 30000;
+// How long before pointing the customer at support.
+export const VERIFY_TIMEOUT_MS = 30000;
 
 /**
  * Is this a purchase whose landing the account doc can actually prove? Only the
@@ -21,7 +17,7 @@ export const POLL_TIMEOUT_MS = 30000;
  * one-time purchase the receipt is the whole answer.
  *
  * The product TYPE outranks the cadence: a one-time buy with a wrong frequency
- * would poll to the timeout on a payment that completed. A redirect with no type
+ * would wait to the timeout on a payment that completed. A redirect with no type
  * answers on the cadence alone.
  */
 export function isVerifiable(state) {
@@ -35,10 +31,10 @@ export function isVerifiable(state) {
 /**
  * The moment the page OPENS in.
  *
- * A purchase with a poll behind it opens UNSURE: nothing about the order may
- * render until the account answers, or the receipt sits on screen beside a
- * spinner and reads as broken. One with no poll (a one-time buy the
- * account doc never records) is already answered, so it renders at once.
+ * A purchase the account will carry opens UNSURE: nothing about the order may
+ * render until it does, or the receipt sits on screen beside a spinner and
+ * reads as broken. One it never carries (a one-time buy the account doc never
+ * records) is already answered, so it renders at once.
  *
  * @param {object} state - the confirmation page state (frequency)
  * @returns {'processing'|'confirmed'}
@@ -55,7 +51,7 @@ export function initialStatus(state) {
  * webhook writes. The plan has to MATCH: a user who already held one plan while
  * buying another must not be confirmed by the plan they walked in with.
  *
- * @param {User|null} user - the User from a fresh read of the account, or null when there is none
+ * @param {User|null} user - the account as it landed, or null when there is none
  * @param {string} productId - the plan the redirect says was bought
  */
 export function purchaseLanded(user, productId) {
@@ -72,62 +68,36 @@ export function purchaseLanded(user, productId) {
   return !productId || user.plan === productId;
 }
 
-// Read the buyer's own account, FRESH. The signed-in User was built before the
-// webhook landed, so its plan is the one the shopper walked in with;
-// `omega.auth.reload()` re-reads the doc and lands the rebuilt User everywhere.
-async function readAccount() {
-  if (!omega.auth.user.authenticated) {
-    return null;
-  }
-
-  const { user } = await omega.auth.reload();
-
-  return user;
-}
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
- * Ask until the purchase is real, or the budget runs out.
- *
- * Every I/O seam is injected so the loop itself is unit-testable at full speed.
+ * Listen to the buyer's account until it carries the purchase, or the time is up. The page
+ * follows the record, so nothing is asked again: the account of now is heard first, then each
+ * change of it. An account that could not be read is no answer, whatever plan it names, and
+ * the time decides.
  *
  * @param {object} state - the confirmation page state (productId, frequency)
- * @param {object} [seams] - read/sleep/now/interval/timeout overrides
+ * @param {object} [options]
+ * @param {number} [options.timeoutMs] - how long to wait
  * @returns {Promise<'confirmed'|'timeout'>}
  */
-export async function verifyPurchase(state, {
-  read = readAccount,
-  sleep = wait,
-  now = () => Date.now(),
-  intervalMs = POLL_INTERVAL_MS,
-  timeoutMs = POLL_TIMEOUT_MS,
-} = {}) {
+export async function verifyPurchase(state, { timeoutMs = VERIFY_TIMEOUT_MS } = {}) {
   if (!isVerifiable(state)) {
     return 'confirmed';
   }
 
-  const deadline = now() + timeoutMs;
+  let timer;
+  let stop;
 
-  while (true) {
-    let user = null;
+  const answer = await new Promise((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    stop = omega.auth.listen(({ user, stale }) => {
+      if (!stale && purchaseLanded(user, state.productId)) {
+        resolve('confirmed');
+      }
+    });
+  });
 
-    try {
-      user = await read();
-    } catch (e) {
-      // A read that FAILED is no answer, not a NO — the webhook may still be in
-      // flight behind a network blip. Keep asking; the budget decides.
-      logger.warn(`Could not read the account while confirming the purchase: ${e.message}`);
-    }
+  clearTimeout(timer);
+  stop();
 
-    if (purchaseLanded(user, state.productId)) {
-      return 'confirmed';
-    }
-
-    if (now() >= deadline) {
-      return 'timeout';
-    }
-
-    await sleep(intervalMs);
-  }
+  return answer;
 }

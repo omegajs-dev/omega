@@ -30,47 +30,66 @@ const STATUS_CONFIG = {
   unknown: { label: 'Unknown', badgeClass: 'omega-status', dotClass: 'omega-dot omega-dot--muted' },
 };
 
+// Whose purchases the list shows, and what it says until they are in: the page's own markup
+let shownFor = null;
+let loading = null;
+
 // Initialize orders section
 export function init() {
   setupRefundButtons();
 }
 
-// Load the purchase history
-export async function loadData() {
+// Load the purchase history: at the first account, and at each change of it
+export async function loadData(account) {
   const $list = document.getElementById('orders-list');
 
-  if (!$list) {
+  if (!$list || !account.authenticated) {
     return;
   }
 
+  const { uid } = account;
+
+  loading ??= $list.innerHTML;
+
+  // The purchases of the person before go at once, however long this one's take
+  if (shownFor !== uid) {
+    shownFor = uid;
+    draw(loading, 0);
+  }
+
+  let orders = null;
+
   try {
-    render(await fetchOrders());
+    orders = await fetchOrders(uid);
   } catch (error) {
     console.error('Failed to load orders:', error);
-    $list.innerHTML = message('We could not load your purchases right now. Please refresh the page to try again.');
+  }
+
+  // Somebody else has come to the page since: the answer is not theirs to see
+  if (shownFor !== uid) {
+    return;
+  }
+
+  if (!orders) {
+    draw(message('We could not load your purchases right now. Please refresh the page to try again.'), 0);
+  } else if (orders.length === 0) {
+    draw(message('You have not made any purchases yet.'), 0);
+  } else {
+    draw(orders.map(row).join(''), orders.length);
   }
 }
 
 // ─── Rendering ──────────────────────────────────────────────
 
-function render(orders) {
-  const $list = document.getElementById('orders-list');
+// What the list holds, and how many purchases its badge says that is
+function draw(html, count) {
   const $badge = document.getElementById('orders-badge');
 
   if ($badge) {
-    $badge.textContent = String(orders.length);
+    $badge.textContent = String(count);
   }
 
-  if (!$list) {
-    return;
-  }
-
-  if (orders.length === 0) {
-    $list.innerHTML = message('You have not made any purchases yet.');
-    return;
-  }
-
-  $list.innerHTML = orders.map(row).join('');
+  document.getElementById('orders-list').innerHTML = html;
 }
 
 function row(order) {

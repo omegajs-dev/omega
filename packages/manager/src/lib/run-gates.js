@@ -8,6 +8,7 @@
  *   `if (options.dryRun) return dryRunPlan('create it', { output: … });`
  */
 const chalk = require('chalk').default;
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { isInteractive } = require('@omega.js/devkit/prompt');
 
 /**
@@ -30,7 +31,7 @@ function canPrompt(options) {
  * @returns {*} The `result` argument.
  */
 function dryRunPlan(message, result) {
-  console.log(`      ${chalk.dim(`⊘ Dry run: would ${message}`)}`);
+  console.log(`      ${chalk.dim(dryRunLine(message))}`);
   return result;
 }
 

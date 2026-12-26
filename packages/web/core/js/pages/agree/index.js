@@ -1,0 +1,135 @@
+// The /agree page: where the page guard (core/js/core/auth.js) sends a signed-in person who
+// has not agreed to the terms, whatever page they were on. They agree and go back to it, or
+// they leave: sign out, or delete the account.
+
+// Libraries
+import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
+import omega from '@omega.js/web/runtime';
+import { event } from '__main_assets__/js/libs/analytics.js';
+import { setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
+import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
+import { clearConsentErrorOnChange, readTicks, validateConsent } from '__main_assets__/js/libs/auth/terms.js';
+import { createLogger } from '__main_assets__/js/libs/logger.js';
+import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+
+const logger = createLogger('agree');
+
+// How long the buttons wait to hear who is signed in before the page says so and offers to
+// load again. The person can still arrive after it: the wait goes on, and takes the words away
+const ACCOUNT_TIMEOUT_MS = 15000;
+
+// Module
+export default async function () {
+  // Warm the backend: the answer of this page is one request away. Fire-and-forget and
+  // unauthenticated, since the backend answers a wakeup before it loads a route
+  omega.request(WAKEUP_ROUTE, { wakeup: true });
+
+  await omega.dom.ready();
+
+  const $error = document.getElementById('agree-error');
+  const $retry = document.getElementById('agree-retry');
+
+  // Say what went wrong, or nothing, with the way on: `retry` loads the page again, `contact`
+  // leads to us
+  function say(message, { retry = false, contact = false } = {}) {
+    $error.textContent = message;
+
+    if (contact) {
+      const $contact = document.createElement('a');
+      $contact.className = 'alert-link';
+      $contact.href = siteUrl('/contact');
+      $contact.textContent = 'Contact us to cancel it.';
+      $error.append(' ', $contact);
+    }
+
+    $error.classList.toggle('d-none', !message);
+    $retry.classList.toggle('d-none', !retry);
+  }
+
+  const agreeForm = new FormManager(omega, '#auth-form', {
+    allowResubmit: false,
+    warnOnUnsavedChanges: false,
+    submittingText: 'Saving...',
+    submittedText: 'Thank you!',
+  });
+  const deleteForm = setupDeleteForm('#agree-delete-form', {
+    // The backend's one 400 here is a paid plan still attached, which the billing page behind
+    // the terms would cancel
+    onRefused: (error) => say(error.message, { contact: error.code === 400 }),
+  });
+
+  agreeForm.on('validation', validateConsent);
+  agreeForm.on('submit', async ({ data }) => {
+    say('');
+
+    try {
+      const { agreed } = await omega.auth.sendActivity({ consent: readTicks(data, 'agree') });
+
+      if (!agreed) {
+        throw new Error('Your answer was not saved. Please try again.');
+      }
+    } catch (error) {
+      // The line stays on the page, where the form's own notice goes away
+      say(error.message);
+      throw error;
+    }
+
+    trackTerms('agree');
+    followReturnUrl();
+  });
+
+  // Runs once the form's own work, the account's deletion, is done
+  deleteForm.on('submit', () => trackTerms('delete'));
+
+  // What a press on `.omega-signout` runs once the person has said yes to its question. A
+  // deletion, and a session that ends elsewhere, sign them out without it
+  omega.signOut = async () => {
+    await omega.auth.signOut();
+    trackTerms('sign_out');
+  };
+
+  clearConsentErrorOnChange();
+  $retry.addEventListener('click', () => window.location.reload());
+
+  // Both forms act for the person signed in, so neither goes before the page knows them
+  const forms = [agreeForm, deleteForm];
+  forms.forEach((form) => form.addGate('account'));
+
+  const deadline = setTimeout(() => {
+    logger.warn(`Nobody is known to be signed in after ${ACCOUNT_TIMEOUT_MS}ms, offering to load again`);
+    say('We could not check your sign-in. Check your connection and try again.', { retry: true });
+  }, ACCOUNT_TIMEOUT_MS);
+
+  omega.auth.listen({ once: true }, ({ user }) => {
+    clearTimeout(deadline);
+
+    // The page guard leads a signed-out visitor to sign in
+    if (!user.authenticated) {
+      return;
+    }
+
+    say('');
+    forms.forEach((form) => form.resolveGate('account'));
+    sendOnWhoAgreed();
+  });
+}
+
+// What a person did here, once it is done
+function trackTerms(action) {
+  event('user_terms_action', {
+    action: action,
+  });
+}
+
+// Somebody who has agreed already has nothing to do here. When the backend does not answer,
+// the page stays as it is, and its form asks again
+async function sendOnWhoAgreed() {
+  try {
+    if (await omega.auth.settleTerms()) {
+      followReturnUrl();
+    }
+  } catch (error) {
+    logger.warn('No answer about the terms:', error.message);
+  }
+}

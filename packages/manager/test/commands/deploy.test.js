@@ -45,6 +45,7 @@ const realDevkitDeploy = require(devkitDeployPath);
 const pushes = [];
 const refWaits = [];
 const composes = [];
+const stops = [];
 
 // Every brand takes the ONE lane now, so every case here runs a delivery
 // and the delivery resolves a token: the fixture's, never the machine's `gh`
@@ -63,7 +64,10 @@ const laneSteps = {
   // devkit's own tests hold its verdicts, so here it only says WHEN it ran.
   lockfile: (options) => recordStep('lockfile-gate', options.root),
   defaultBranch: async () => 'main',
-  behind: (options) => recordStep('behind-check', options.cwd),
+  behind: (options) => {
+    stops.push(options.stop);
+    recordStep('behind-check', options.cwd);
+  },
   // The ONE write a deploy makes to the default branch: the composed
   // workflows, and only when they differ.
   workflows: async (options) => {
@@ -269,6 +273,7 @@ async function runDeployCommand(cwd, options = {}) {
   pushes.length = 0;
   refWaits.length = 0;
   composes.length = 0;
+  stops.length = 0;
   const cwd0 = process.cwd();
   const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
   process.chdir(cwd);
@@ -601,6 +606,16 @@ describe('deploy-command', () => {
       assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'every target is told the sha the root pushed');
     }
     assert.strictEqual(code, undefined, 'all targets green → no error exit code');
+  });
+
+  // What a stop does to the delivery's steps is devkit's, with its own cases
+  test('the run hears a stop from before its delivery on, and hands it to the delivery', async () => {
+    const { brand } = stageBrand();
+
+    await runDeployCommand(brand);
+
+    assert.strictEqual(stops.length, 1);
+    assert.strictEqual(stops[0]?.ask(), null, 'a stop nobody asked yet');
   });
 
   test('the snapshot address composes the PRODUCTION config, never the machine\'s', async () => {

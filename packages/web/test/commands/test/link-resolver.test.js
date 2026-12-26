@@ -128,7 +128,7 @@ describe('link-resolver', () => {
   });
 
   test('a declared exception that has started resolving is reported, not ignored', () => {
-    const { out } = tmpTarget(CLEAN);
+    const { root, out } = tmpTarget(CLEAN);
 
     // An exception left standing over a fixed link masks the next break at
     // that URL, so the list has to shrink when the break is fixed.
@@ -144,6 +144,14 @@ describe('link-resolver', () => {
       'blog/index.html → /gone',
       'index.html → /about',
     ]);
+
+    // `true` excuses every link of its page, and this page has no dead one left
+    jetpack.write(path.join(root, EXCEPTIONS_FILE), { 'about.html': { links: true } });
+    const { dead, stale } = linkFindings({ distDir: out, targetRoot: root });
+
+    assert.deepStrictEqual(dead, []);
+    assert.strictEqual(stale.length, 1, `one line for the one entry, got ${JSON.stringify(stale)}`);
+    assert.ok(stale[0].includes(EXCEPTIONS_FILE) && stale[0].includes('about.html'), `it names the file and the page, got ${stale[0]}`);
   });
 
   test('the exception list is a conventional file: absent is empty, malformed is loud', () => {

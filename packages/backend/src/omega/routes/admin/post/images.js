@@ -88,7 +88,7 @@ async function convertToJpeg(ctx, result) {
 
 // Helper: Resize image in place if the long edge exceeds IMAGE_MAX_DIMENSION, as
 // progressive JPEG at IMAGE_JPEG_QUALITY. sharp's pixel cache is off so decoded
-// buffers free at once: several large images in a row can OOM a 256MB function.
+// buffers free at once: several large images in a row can OOM a 512 MB function.
 async function resizeImage(ctx, filepath) {
   // sharp is a heavy native library, loaded for an image to resize alone
   const sharp = ctx.omega.require('sharp');

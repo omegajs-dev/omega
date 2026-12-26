@@ -12,6 +12,8 @@ const keysAt = (origin) => {
     customToken: `POST ${toolkit}/accounts:signInWithCustomToken`,
     password: `POST ${toolkit}/accounts:signInWithPassword`,
     idp: `POST ${toolkit}/accounts:signInWithIdp`,
+    signUp: `POST ${toolkit}/accounts:signUp`,
+    resetMail: `POST ${toolkit}/accounts:sendOobCode`,
     lookup: `POST ${toolkit}/accounts:lookup`,
     delete: `POST ${toolkit}/accounts:delete`,
     project: `GET ${toolkit}/projects`,
@@ -45,7 +47,7 @@ const claimsOf = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64u
 const session = (account) => ({ json: { idToken: tokenOf(account), refreshToken: tokenOf(account), expiresIn: '3600' } });
 
 /**
- * @param {object} [account] - Who a custom token signs in; a password signs in whoever it names, its email the uid.
+ * @param {object} [account] - Who a custom token signs in; a password or a sign-up signs in whoever it names, its email the uid.
  * @param {string} [account.uid]
  * @param {string} [account.email]
  * @param {object} [keys] - `AUTH` or `EMULATED_AUTH`.
@@ -55,6 +57,8 @@ function googleAuth({ uid = 'u1', email = 'a@brand.test' } = {}, keys = AUTH) {
   return {
     [keys.customToken]: session({ uid, email }),
     [keys.password]: ({ body }) => session({ uid: body.email, email: body.email }),
+    [keys.signUp]: ({ body }) => session({ uid: body.email, email: body.email }),
+    [keys.resetMail]: { json: {} },
     [keys.lookup]: ({ body }) => {
       const claims = claimsOf(body.idToken);
       return { json: { users: [{ localId: claims.sub, email: claims.email, emailVerified: true }] } };
@@ -69,19 +73,49 @@ function googleAuth({ uid = 'u1', email = 'a@brand.test' } = {}, keys = AUTH) {
   };
 }
 
-// The script the SDK opens the handler's frame with, the frame answering one
-// event: the redirect this tab came back from.
-const bridgeScript = (authEvent) => `
+// How a trip to a provider ends, as the handler tells the SDK: the provider's
+// response to trade for a session, or the code of the error it ended with.
+const tripEnd = ({ type, eventId = null, refused = null }) => ({
+  type, eventId, sessionId: 'session', tenantId: null, postBody: null,
+  error: refused && { code: refused, message: refused },
+  urlResponse: refused ? null : 'https://brand.test/__/auth/handler?code=abc',
+});
+
+// What the handler's frame tells a page whose tab is back from no trip.
+const NO_TRIP = { ...tripEnd({ type: 'unknown', refused: 'auth/no-auth-event' }), sessionId: null };
+
+// Where `handlerPage` leaves the end of a trip for the page the tab goes back to.
+const TRIP_END = 'case:tripEnd';
+
+// The script the SDK opens the handler's frame with. The frame tells the page how a trip
+// ended: `returned`, else the end the tab brought back, and any a popup tells it later.
+const bridgeScript = (returned = null) => `
   const frame = {
     restyle: async () => {},
     ping: async (answered) => answered([]),
-    register: (name, heard) => { if (name === 'authEvent') setTimeout(() => heard({ authEvent: ${JSON.stringify(authEvent)} })); },
+    send: () => {},
+    register: (name, heard) => {
+      if (name !== 'authEvent') return;
+      window.__tripEnded = (authEvent) => { heard({ authEvent }); };
+      const brought = ${JSON.stringify(returned)} ?? JSON.parse(sessionStorage.getItem('${TRIP_END}'));
+      sessionStorage.removeItem('${TRIP_END}');
+      setTimeout(() => window.__tripEnded(brought ?? ${JSON.stringify(NO_TRIP)}));
+    },
   };
   window.gapi = {
     load: (name, { callback }) => callback(),
     iframes: { getContext: () => ({ open: (options, opened) => opened(frame) }) },
   };
   window[new URL(document.currentScript.src).searchParams.get('onload')]();`;
+
+// The handler, standing in for the provider's own pages too: a popup tells its
+// opener, and a tab goes back to the page it left, by a page load of its own.
+const handlerPage = ({ authType, eventId, redirectUrl }, refused) => (authType.endsWith('ViaPopup')
+  ? `<script>opener.__tripEnded(${JSON.stringify(tripEnd({ type: authType, eventId, refused }))});</script>`
+  : `<script>
+    sessionStorage.setItem('${TRIP_END}', ${JSON.stringify(JSON.stringify(tripEnd({ type: authType, eventId, refused })))});
+    location.replace(${JSON.stringify(redirectUrl)});
+  </script>`);
 
 /**
  * The routes of a tab back from a provider, which `signIn` answers: the SDK
@@ -90,18 +124,27 @@ const bridgeScript = (authEvent) => `
  * @returns {Object<string, object>}
  */
 const returnFromProvider = (signIn) => ({
-  [AUTH.bridge]: {
-    body: bridgeScript({
-      type: 'signInViaRedirect', eventId: null, sessionId: 'session', tenantId: null, postBody: null, error: null,
-      urlResponse: 'https://brand.test/__/auth/handler?code=abc',
-    }),
-  },
+  [AUTH.bridge]: { body: bridgeScript(tripEnd({ type: 'signInViaRedirect' })) },
   [AUTH.idp]: signIn,
+});
+
+/**
+ * The routes of the whole trip to Google and back, by redirect and by popup.
+ * @param {object} [account] - Who picks their Google account.
+ * @param {string} [account.email]
+ * @param {boolean} [account.isNewUser] - Whether Google makes the account at this sign-in.
+ * @param {() => string|null} [refusal] - Asked at each trip: the code of the error it ends with, null for none.
+ * @returns {Object<string, object|Function>}
+ */
+const googleTrip = ({ email = 'google@brand.test', isNewUser = false } = {}, refusal = () => null) => ({
+  [AUTH.bridge]: { body: bridgeScript() },
+  [AUTH.handler]: ({ query }) => ({ body: handlerPage(query, refusal()) }),
+  [AUTH.idp]: { json: { ...session({ uid: email, email }).json, localId: email, email, providerId: 'google.com', isNewUser, rawUserInfo: '{}' } },
 });
 
 // What the SDK leaves in the tab's sessionStorage before it sends it to a provider.
 const REDIRECT_PENDING = { [`firebase:pendingRedirect:${CLOUD.config.apiKey}:[DEFAULT]`]: '"true"' };
 
 module.exports = {
-  googleAuth, returnFromProvider, AUTH, EMULATED_AUTH, DEV_PORTS, CLOUD, REDIRECT_PENDING,
+  googleAuth, googleTrip, returnFromProvider, session, claimsOf, AUTH, EMULATED_AUTH, DEV_PORTS, CLOUD, REDIRECT_PENDING,
 };

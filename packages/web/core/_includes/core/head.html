@@ -219,6 +219,11 @@
 })();
 </script>
 
+<!-- The signed-in person: their picture, name and email, from the copy this browser keeps,
+     in each part of the page as it is read, so none is first drawn empty. Printed from its
+     one home, @omega.js/client's identity-paint.js. -->
+<script>({{ identityPaint }})(window);</script>
+
 <!-- First-paint script: the motion engine in its own tiny deferred bundle, so it runs once
      the DOM is parsed, ahead of the foot's main bundle and independent of images, fonts
      and firebase. core/js/first-paint.js is the seam; keep it small. Its static chunks

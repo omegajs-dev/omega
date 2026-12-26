@@ -42,7 +42,7 @@ The build pipeline wires these together — `views/<component>/index.html` autom
 
 ## One `omega` per context
 
-Each component context's module exports ONE ready-made instance, `omega`, with a one-line bootstrap (`import omega from '@omega.js/extension/<context>'; await omega.initialize();`). See [contexts.md](contexts.md) for the full list and import paths.
+Each component context's module exports ONE ready-made instance, `omega`, with a one-line bootstrap (`import omega from '@omega.js/extension/<context>'; omega.initialize();`). See [contexts.md](contexts.md) for the full list and import paths.
 
 ## Boot order across contexts
 

@@ -66,6 +66,7 @@ Email.prototype.add = function (options) {
  *
  * @param {string|object} userDocOrUid - UID string or full user document from Firestore
  * @returns {{ campaigns?: object, newsletter?: object }}
+ * @throws {Error} When the document of a uid could not be read
  */
 Email.prototype.sync = function (userDocOrUid) {
   return this._marketing.sync(userDocOrUid);

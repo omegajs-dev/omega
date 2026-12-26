@@ -9,12 +9,18 @@
 
 ## Auth (`auth.js`)
 
-- **Class**: `Auth`
-- **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied }`, or null before the first), `settled` (resolves when the first state lands)
-- **Key Methods**: `listen(options, callback)`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `signOut()`, `getIdToken()`, `probeSession()`
-- **Bindings**: Updates `auth` and `usage` context on auth settle
+- **Class**: `Auth`, an `AccountHolder` ([below](#the-account-a-target-holds-accountholder))
+- **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied, stale, termsRequired }`, or null before the first), `settled` (resolves when the first state lands)
+- **Key Methods**: `listen(options, callback)`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `signOut()`, `sessionUser()`, `getIdToken()`, `probeSession()`, `resume()`, `sendActivity()`, `settleTerms()`, `setSignInWaiting()`
+- **Bindings**: Updates the `auth` and `usage` context at each change of the account
+- **`sessionUser()`**: the Firebase user, once Firebase has restored the saved session, or `null` with nobody signed in. Right after a page load that takes a moment, so `getIdToken()`, `probeSession()`, `reload()` and `omega.request()` all ask it
+- **`getIdToken(forceRefresh)`**: the token of the person signed in, or `null` when nobody is. It rejects only when Firebase could make none
 - **`probeSession()`** ([#798](https://github.com/omegajs-dev/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
-- **Listener state**: `callback({ user, denied })`. `user` builds from the empty schema shape when the doc is not written yet (a NORMAL pending state); `denied` is true only when Firestore rules refused the read, the one REAL failure; web signs out on it
+- **Listener state**: `callback({ user, denied, stale, termsRequired })`
+  - `user` builds from the empty schema shape when the doc is not written yet, a NORMAL pending state
+  - `denied` is true only when Firestore rules refused the read; web signs out on it
+  - `stale` is true when the account could not be read: `user` is then the last one known ([below](#an-account-that-cannot-be-read))
+  - `termsRequired` is true once the backend has said that this person has not agreed to the terms; web leads them to `/agree`
 - **Usage Resolution**: `_resolveUsage(user)` merges `user.usage` (Firestore) with the EFFECTIVE limits of `user.plan` to produce the `usage` bindings key. Both halves are config (the `features` catalog says what a feature is and whether it is counted, the product's `features` map says what the tier promises), and the arithmetic is `@omega.js/account`'s, the same module @omega.js/backend's gate reads ([#647](https://github.com/omegajs-dev/omega/issues/647)). Per feature: `{ monthly, daily, total, limit, left, override, day: { limit, used, left } }`, with a per-user `usage.overrides.<feature>` winning over the plan's number
 
 ### auth.user
@@ -24,10 +30,22 @@
 ```javascript
 const { user } = omega.auth;
 // Stored document as own fields: user.auth.uid, user.subscription.status, user.roles.admin
-// Getters: authenticated, uid, email, plan, active, trialing, cancelling, everPaid
+// Getters: authenticated, uid, email, plan, active, trialing, cancelling, everPaid, agreed
 // From the sign-in: user.profile.{ displayName, photoURL, emailVerified }
 ```
 
+- **The name and the picture**: a signed-in person always has both, by one rule on every surface, `resolveProfile(identity)` in `packages/account/src/profile.js`. This section is the rule's one home:
+
+| | First | Then | Last |
+|---|---|---|---|
+| `profile.displayName` | the sign-in's own | a linked provider's (`providerData`) | the part of the email before the `@`, else `User` |
+| `profile.photoURL` | the sign-in's own | a linked provider's | a drawn picture |
+
+- **The drawn picture** holds the first letters of the first two words of the name, on one of twelve light colors picked from the `uid`. So it is the same picture on every page, browser and app
+- With no `uid` there is no person, and both are `null`: a signed-out page, and a backend request that came with an API key
+- On the backend a sign-in is known by its token, which names no linked providers, so a picture that only a provider has is the drawn one in `ctx.user`
+- Neither value is stored: `toJSON()` leaves the profile out
+- `agreed`: the person agreed to the terms (`consent.legal.status` is `'granted'`), and true for a service's own account
 - `plan`: Effective plan ID the user has access to RIGHT NOW (`'basic'` if cancelled/suspended)
 - `active`: User has active access (active, trialing, or cancelling: all mean the user can use the product)
 - `trialing`: In an active trial (status `'active'` + `trial.claimed` + unexpired `trial.expires`)
@@ -36,14 +54,159 @@ const { user } = omega.auth;
 - `toJSON()`: the stored document alone, never the getters or the profile
 - A brand's own top-level keys ride through: the account schema's root is passthrough, so a key the brand stores on `users/{uid}` (`notes`) lands on `auth.user` as stored, on every surface (`ctx.user` on the backend, desktop main, the extension background). A stored key named like a `User` property (a getter, `toJSON`, `profile`) throws, naming the key; the framework rules refuse a client write of one. Any OTHER key the brand adds is client-writable: the framework rules let a signed-in user write their own `users/{uid}` document, so a brand key that must not be forged by its owner (a credit balance, a flag the backend trusts) needs the brand's own `match /users/{uid}` block in its Firestore rules to tighten the match (the rules compiler ANDs it onto the framework's), or a backend route to write it
 
-### One State Per Auth Change
+### The account a target holds (`AccountHolder`)
 
-`_landState` (reached from `index.js`'s `onAuthStateChanged` through `_handleAuthStateChange`, not awaited, and from `reload()`) is the ONE place an auth state is built: one account fetch, one `User`, one `{ user, denied }` state per change. It sets `auth.user` and `auth.state`, updates the bindings and storage once, resolves `auth.settled`, then delivers the state to every persistent listener. A build superseded by a newer change while its fetch was in flight is dropped (#196).
+- **One class holds the signed-in account on every target**: `AccountHolder`, in `packages/account/src/account-holder.js`. This `Auth`, desktop's main `omega.auth` and the extension background's `omega.auth` each are one, so `user`, `state`, `settled` and `listen()` mean the same in all three
+- **The account follows the record.** A plan bought, cancelled or refunded somewhere else reaches an open page, an app and an extension with no reload and no click. So does a role, a name or a field of the brand's own. A brand writes no code for it
 
-- **`once` listeners** (`listen({ once: true }, cb)`): wait for `auth.settled` (the first landed state), then receive the newest landed state. No cleanup needed.
-- **Persistent listeners** (`listen({}, cb)`): receive every landed state. One registered after a state already landed catches up with it once, on the next microtask.
-- Every consumer of one change holds the SAME `User` instance, which is also `auth.user`.
-- **`reload()`**: first waits for Firebase to restore the saved session (`authStateReady()`), then re-reads the account for the current Firebase user, lands it as a new state, and resolves with it (following a newer build when one superseded it mid-fetch).
+| Where | Where its account comes from |
+|---|---|
+| a web page, a desktop window, an extension page | Firestore's own listener on `users/{uid}`, from the sign-in to the sign-out. Each open page has one, and each change of the record is one read for it |
+| desktop's main process | its own read over the backend, at each start and sign-in, then what its windows tell it ([desktop/auth.md](../desktop/auth.md#the-account-in-main)) |
+| the extension's background | its own read over the backend, at each start of the worker and each sign-in, then what an open page tells it ([extension/auth.md](../extension/auth.md#the-account-in-the-background)) |
+
+- `state` is `null` and no listener is called until it is known who is signed in and what their account holds. With nobody signed in, the signed-out `User` lands then
+  - A page of a brand with no Firebase has nothing to wait for: `listen()` tells the signed-out `User` at once, and no state ever lands there
+- **Who hears which change.** Each record is compared with the last one as it was read:
+
+| What changed | `omega.auth.user` and the bindings | Listeners |
+|---|---|---|
+| another person, or nobody | yes | yes |
+| the rules refuse the read, or allow it again (`denied`) | yes | yes |
+| the account can no longer be read, or can again (`stale`) | yes | yes |
+| anything in the record but the counters | yes | yes, once |
+| the counters alone: `usage`, `activity` and `metadata` | yes | no |
+| nothing | no | no |
+
+- The counters are what omega writes by itself, at each counted use and each visit. A page shows them through the `usage` bindings. So a listener that calls the backend never starts itself again through the use it was counted for
+- **A listener is called at each change of the account, not only at a sign-in.** Work that is for each person once compares `user.uid`
+- **A listener never writes to the record it is told about**, or it calls itself
+- **`once` listeners** (`listen({ once: true }, cb)`): wait for `auth.settled` (the first landed state), then receive the newest landed state. No cleanup needed
+- **Persistent listeners** (`listen({}, cb)`): receive every change listed above. One registered after a state already landed catches up with it once, on the next microtask
+- Every consumer of one change holds the SAME `User` instance, which is also `auth.user`. An answer for an older sign-in never lands ([#196](https://github.com/omegajs-dev/omega/issues/196))
+- **`reload()`** reads the account anew and tells every listener, changed or not, for a page with a "Try again" button. It waits for the restored session and resolves with the landed state. Nothing needs it after a save or a purchase, since the record is followed
+
+### An account that cannot be read
+
+- With no connection, or no answer, a person keeps the last account omega read for them, and the state says `stale: true`. A paying person never turns Basic because of a bad network
+
+| What was read | What lands |
+|---|---|
+| the record | the account. No record yet is normal right after a sign-up, and lands as an empty one |
+| the rules refused | the sign-in alone, with `denied: true` |
+| no answer | the account that is here for this person, else the saved copy of it, else the sign-in alone, with `stale: true` |
+
+- With the sign-in alone `plan` reads `basic`, which is no answer. Code about to take something away asks `stale` first
+- The listeners are called once when the connection goes, and once more when the account has been read again. Markup says it with `@show auth.stale` ([bindings.md](bindings.md#auth-paths-automatically-populated-by-omegajsclient)); omega shows no message of its own
+- **A paid plan in a stale account counts until its renewal date.** After it `plan` is `basic`, and `active`, `trialing` and `cancelling` are false, until the next good read. `everPaid` stays
+  - The date is `renewalDate(subscription)` in `packages/account/src/subscription.js`: `subscription.expires`, or the end of a claimed trial (`subscription.trial.expires`) where that is later
+  - A paid plan with no date at all counts until the next good read
+  - The listeners and the bindings hear it at the date itself, on a page that is open then
+  - An account that was read goes by its `status` alone: a renewal can reach the record hours after the date
+- **A kept plan decides only what the page or the app does by itself**, since a person can change what their own browser keeps. Hold a paid thing back in your backend, and use the plan on the page to show or hide:
+
+| A kept plan may | It may not |
+|---|---|
+| hide ads | open a route, a file or a record: the backend reads the record itself at each request |
+| show a menu, a page or a setting | raise a limit the backend counts |
+| set a limit the app itself keeps, such as 30 minutes for one task | reach desktop's main process or the extension's background: each keeps its own last one |
+
+### The saved copy
+
+- Each place that holds an account keeps a small copy of it, made by `savedAccount(user)` in `packages/account/src/saved-account.js`, or `null` with nobody signed in: `{ user: { authenticated, uid, email, profile: { displayName, photoURL }, subscription, roles, usage } }`
+- No token, no API key, no address and no agreement is in it. Code that wants the record reads `omega.auth.user`
+
+| Where | It is kept in |
+|---|---|
+| a page and a window | `auth` in `omega.storage` |
+| desktop's main process | the app's store, key `auth` ([desktop/storage.md](../desktop/storage.md#the-keys-main-keeps-for-itself)) |
+| the extension's background | the worker's own IndexedDB, key `auth` |
+
+| When | What is written |
+|---|---|
+| Firebase names somebody who is not the saved person | the first four parts at once, before the record is read: a page left right then has saved the right person already |
+| a good read, or a change the listeners hear | all of it |
+| a read the rules refused | the first four, so the plan is gone |
+| a read with no answer | nothing |
+| a sign-out | `null` |
+
+- Its readers are a start that cannot read the account, the early script of every web page ([bindings.md](bindings.md#the-early-script)), and the error reports, which name the person before the account has landed
+
+### The activity request (`activity.js`)
+
+- After a sign-in and after a sign-up a browser tells the backend about the person it holds, in one request: `POST /omega/user/activity`. `Auth` hands every landed state to it, so a web page, a desktop window and an extension page send by the same rule
+- **It goes out** at the first landed account of a person, when it says they have not agreed or are not finished, or when the backend has not heard of them since they signed in, or for a day. Once per account and page load
+- **It carries** the page's context, and the token at hand (`freshToken: false`) with `keepalive`, so a closed tab loses nothing. Until the account is finished it also carries the ticks of its sign-up (`consent.<uid>` in `omega.storage`), the attribution and the answer about tracking
+- **It answers** `{ agreed }`. After a no the listeners hear the account once more, with `state.termsRequired` true, until a record says "agreed" or another person signs in. The finished record reaches the page by itself. Only a no from the backend sets it, never time, a missing record or a failed read
+- **Nothing waits for it.** When it fails nobody is signed out or sent away, and the next page load sends it again
+- It is silent when the account read was denied, on a page whose policy is `unauthenticated` (the next page sends it), and on one whose policy is `disabled`
+- **`omega.auth.sendActivity({ consent })`** sends it now, with ticks of the caller's own: `{ source, legal: { granted, text }, marketing: { granted, text } }`. The `/agree` page calls it. It rejects with the request's error
+- **`omega.auth.settleTerms()`** answers whether the person has agreed: at once when the record says so, else once the backend has answered this page's request. `/token` and `/agree` wait on it
+- **A brand with no backend sends none.** Each build says whether the brand declares a backend target, as `omega.config.backend`
+  - The ticks of a sign-up stay in the browser, under the person's uid. They go out on a later visit, once the brand has a backend
+  - Nobody is led to `/agree`, since only a backend can say no, and `settleTerms()` answers `true` at once
+
+## Sign-in of an app (`sign-in.js`)
+
+- **Exports**: `createSignIn({ site, open, returnUrl, store, signIn, waits, logger })`
+- The ONE way an app signs in through its brand's website, on every target. The desktop's main process and the extension's background build one each, where their session lives
+- **An app finishes only a sign-in it started itself.** A one-time value goes out with the request and has to come back with the answer, within one hour
+- The website does not run on it. It is the page that answers, so it has nothing to bring back
+
+| Function | What it does |
+|---|---|
+| `start()` | Makes the value, or takes the one that still waits, gives it an hour, saves it and opens the website. Answers the address it opened, and rejects when it could open none |
+| `finish(url)` | Takes in an address that may hold an answer, and says whether it signed somebody in. It never rejects |
+| `cancel()` | Forgets the value, so an answer that comes later is refused |
+| `waiting()` | Says whether a sign-in can still be answered |
+
+- **What `finish()` makes of an address**:
+  - with no `authToken` in it, it is no answer, and nothing happens;
+  - a wrong, a used or a late value is refused with one line in the log, and what waits goes on waiting;
+  - the right value is forgotten first, then its token signs the person in
+- "Sign in" pressed twice keeps the value, so whichever page the person finishes signs in
+- There is no timer. The hour is looked at when an answer comes in, so it holds for an app that was closed and for a background that was asleep
+- Another browser on the computer may answer. The value counts, never the browser, and the app signs in as the person of that browser
+- No line of the log holds the token or the value
+
+**What a target hands it**
+
+| Option | Desktop (main) | Extension (background) |
+|---|---|---|
+| `site()`: the website's address | `omega.getWebsiteUrl()` | `omega.getWebsiteUrl()` |
+| `open(url)`: opens a page for the person | the system browser | a new tab |
+| `returnUrl()`: the app's own address for the answer | `<brand.id>://auth/token`. In development, a server on `127.0.0.1` | none: the answer stays in the address of `/token` |
+| `store`: `get(key)` and `set(key, value)`, answered at once or later | `omega.storage` | an IndexedDB of its own (`lib/worker-store.js`) |
+| `signIn(token)`: signs in, or throws | `omega.auth.signInWithCustomToken()` | the same |
+| `waits(value)`: told when a wait begins and ends | tells every window | tells every page |
+
+- A new target writes `open` and the way its answer comes back. The rest it has anyway
+- **The addresses**: it opens `<site>/signin?returnUrl=<the whole /token address>`. The value is `state` where the answer will be: in the app's own address, or in `/token`'s
+- **What it saves** is `{ state, expires }`, under `signIn`. The value opens nothing by itself, so it needs no vault
+  - Whoever can write it makes the app take an answer, so a store that other pages reach closes the key to them, as the desktop's does ([desktop/storage.md](../desktop/storage.md#the-keys-main-keeps-for-itself))
+- **While a sign-in waits and nobody is signed in, the app says so** in one line that stays: "You're not signed in yet. Finish on the website, or press Sign in again."
+  - Every window and page shows it, also one that opens later. It goes with the next sign-in, and closing it ends nothing
+  - Main or background tells each page through `omega.auth.setSignInWaiting(value)`
+- One list of trips proves every target: `SIGN_IN_TRIPS` ([devkit](../devkit/index.md#test-modules-srctest)). How each target runs it: [desktop/auth.md](../desktop/auth.md#signing-in), [extension/auth.md](../extension/auth.md#sign-in-flow)
+
+## How a person signs in (`sign-in-method.js`)
+
+- **Exports**: `signInMethod(user)`
+- The word for how a Firebase user signs in: `email` for a password, else the id of the first provider the account lists, such as `google.com`. It is `undefined` for an account that names none
+- An app signs in with a token, so only the account itself can say it. The `login` event of an extension and of a desktop app takes the word from here, and so does the backend's `sign_up` ([analytics.md](../shared/analytics.md#identity-is-not-an-event))
+
+## Forms (`form-manager.js`, `field-error.js`, `form-focus.js`)
+
+- **Class**: `FormManager`, one per form: `new FormManager(omega, '#my-form', options)`. How a page holds its submit button back: [page-contract.md](../web/page-contract.md#5-forms-gate-their-submit-control)
+- **A wrong field is said to a screen reader too.** Its error stands under it, the field gets `aria-invalid="true"`, and the error's text joins its `aria-describedby`. What the page wrote there stays
+  - A group of radios gets the description alone, since a single radio may not carry `aria-invalid`
+  - All of it goes when the person changes the field, and at the next submit
+- **The keyboard focus stays in the form.** The controls are disabled while it is sent, which takes the focus away. After that it goes:
+  - to the first refused field, whether the form's own check refused it or the `submit` handler (`throwFieldErrors()`);
+  - else back to what had it;
+  - on a form that takes no second submit (`allowResubmit: false`), to a line with its `submittedText` that is not drawn.
+  - A `submit` handler that hides the form, or takes it off the page, calls `formManager.moveFocus($element)` with what took its place
+  - A focus the person has moved since stays where it is
 
 ## Bindings (`bindings.js`)
 
@@ -56,11 +219,36 @@ const { user } = omega.auth;
 ## Request (`request.js`) — harmonized API fetch
 
 - **Instance API**: `await omega.request('/omega/user/token', { method: 'POST', body: {} })`
-- **Options**: `method` (default GET), `headers`, `body` (objects JSON-encoded automatically), `auth: false` (skip the Bearer token for public routes), `output: 'complete'` (returns `{ status, ok, headers, data, properties }` instead of just the body), `tries` (bounded retries on network errors + 5xx), `timeout` (per-attempt `AbortSignal.timeout`), `wakeup: true` (below)
+- **Options**, beside what `fetch` takes (`method`, `headers`, `signal`, `keepalive`, ...):
+
+| Option | What it does |
+|---|---|
+| `method` | GET unless given, POST when there is a `body` |
+| `body` | An object is sent as JSON; a string, form data and other raw bodies go as they are |
+| `auth: false` | Sends no Bearer token, for a public route |
+| `freshToken: false` | Sends the token at hand, where a call otherwise gets a fresh one. It saves a round trip to the Auth server |
+| `output: 'complete'` | Answers `{ status, ok, headers, data, properties }` in place of the body alone |
+| `tries` | How many attempts a lost connection or a 5xx gets, 1 unless given |
+| `timeout` | How many milliseconds each attempt may take |
+| `wakeup: true` | Below |
+
 - **`wakeup: true`** ([#637](https://github.com/omegajs-dev/omega/issues/637)): a fire-and-forget GET that warms a cold backend and nothing else — `omega.request(WAKEUP_ROUTE, { wakeup: true })`, with `WAKEUP_ROUTE` exported by this module (the ONE route every surface pings, [#644](https://github.com/omegajs-dev/omega/issues/644)). It appends `wakeup=true` to the URL, mints no ID token, reads no response body, returns `undefined`, and RESOLVES rather than throwing when the network is down. @omega.js/backend's middleware answers a wakeup before it loads a route or authenticates, so every route is the same warm-up at the same price and none of them runs.
-- **Behavior**: leading-`/` paths resolve through `getApiUrl()`; absolute URLs pass through. A fresh Firebase ID token rides as `Authorization: Bearer` when signed in. Non-ok responses THROW an `Error` carrying `.code` (HTTP status), `.data` (parsed body), and `.properties`.
+  - On a brand with no backend target no wakeup is sent.
+- **Behavior**: leading-`/` paths resolve through `getApiUrl()`; absolute URLs pass through. A Firebase ID token rides as `Authorization: Bearer` when signed in.
+- **A call that fails throws**, with a message a person can read and a `code` to test:
+
+| `error.code` | What happened | Beside it |
+|---|---|---|
+| the HTTP status (a number) | The backend refused the call | `data` (the parsed body) and `properties` |
+| `'timeout'` | The last attempt had no whole answer within `timeout` | the browser's own error as `cause` |
+| `'network'` | No server was reached, or the answer stopped halfway | the browser's own error as `cause` |
+
+- An answer that is cut off in the middle fails; it never counts as an empty one
+- The caller's own stop (its `signal`) keeps its error, and so does a mistake in the call: a bad address, header, method or option throws the browser's error at once, with no `code` and no second try
 - **omega-properties**: the backend assistant attaches this header (code, tag, usage current+limits, schema, additional) to every response; `omega.request()` parses it on success AND error, and merges server usage into the `usage` bindings key — `data-omega-bind` elements refresh automatically.
-- **Standalone**: contexts with no browser instance build their own via `createRequest({ getApiUrl, getIdToken, onProperties, onUnauthorized })` from `@omega.js/client/modules/request.js`: the extension background and desktop main each build their `omega.request()` on their own session this way, once per instance, and their token sync fetches through it. `onProperties` and `onUnauthorized` are optional; only `getApiUrl` and `getIdToken` are required.
+- **Standalone**: a context with no browser instance builds its own with `createRequest({ getApiUrl, getIdToken, hasBackend, onProperties, onUnauthorized })` from `@omega.js/client/modules/request.js`.
+  - The extension background and desktop main each build their `omega.request()` on their own session this way, once per instance, and their token sync fetches through it.
+  - Only `getApiUrl` and `getIdToken` are required. `hasBackend()` answers whether the brand runs a backend, which decides whether a wakeup is sent.
 - **401 probes the session** ([#798](https://github.com/omegajs-dev/omega/issues/798)): a 401 on a request that asked for auth calls the optional `onUnauthorized` dep (the instance passes `omega.auth.probeSession()`) without awaiting it and swallowing its rejection, then throws the caller's error unchanged. `auth: false` requests and every other status never call it.
 
 ## Device (`device.js`) — local device stats
@@ -74,17 +262,23 @@ const { user } = omega.auth;
 
 - **Class**: `Firestore`
 - **Key Methods**: `doc(path)`, `collection(path)`
-- **Doc Methods**: `.get()`, `.set()`, `.update()`, `.delete()`
-- **Query Methods**: `.where()`, `.orderBy()`, `.limit()`, `.startAt()`, `.endAt()`
+- **Doc Methods**: `.get()`, `.set()`, `.update()`, `.delete()`, `.onSnapshot()`
+- **Query Methods**: `.where()`, `.orderBy()`, `.limit()`, `.startAt()`, `.endAt()`, `.get()`, `.onSnapshot()`
+- **`.onSnapshot(callback, errorCallback, options)`** follows a document or a query, and answers the function that stops it. `options` is Firestore's own, and the snapshot carries Firestore's `metadata`: with `{ includeMetadataChanges: true }` it also tells when the connection goes (`metadata.fromCache`) and comes back
+  - A Firestore that does not load reaches the error callback too. An error ends the listener for good, as Firestore's own does
+- **A record nobody listens to is forgotten**, so a page that must have it with no connection keeps an `onSnapshot()` listener on it, or handles the error of `.get()`
 - **Instance**: the first read awaits `omega.loadFirebaseFirestore()`, the one Firestore instance (emulator already connected on a local stack); there is no second `getFirestore` path. Code that needs the raw instance (the admin pages' count queries) awaits the same loader. See [architecture.md § What boot loads](architecture.md#what-boot-loads-and-what-waits-for-first-use)
 
 ## Notifications (`notifications.js`)
 
 - **Class**: `Notifications`
-- **Key Methods**: `isSupported()`, `isSubscribed()`, `subscribe()`, `unsubscribe()`, `getToken()`, `onMessage()`
+- **Key Methods**: `isOn()`, `isSupported()`, `isSubscribed()`, `subscribe()`, `requestPermission()`, `unsubscribe()`, `getToken()`, `onMessage()`, `syncSubscription()`
+- **`isOn()`**: whether the brand asks for notifications at all, `client.pushNotifications.enabled` (on by default). Every ask reads it there, a brand's own included, so no caller checks it first
+  - With them off, `subscribe()` answers `{ subscribed: false, token: null }` and `requestPermission()` answers `false`. The browser asks nothing, no error is thrown, and the messaging SDK is not loaded
 - **`isSupported()`**: synchronous. True when the browser has Notification, a service worker and the Push API, and Firebase is configured (`omega.firebaseApp`). It never loads the messaging SDK
 - **Messaging instance**: every method that needs it awaits `omega.loadFirebaseMessaging()`, so the SDK loads at the first subscribe, token read or foreground listener, once per page
 - **Storage**: Saves to localStorage and Firestore
+  - The record in Firestore, `notifications/<token>`, holds the person's answer about tracking as `trackingConsent`. The backend counts the subscription by it and by the answer on the account ([analytics.md](../shared/analytics.md#consent))
 - **VAPID key**: read from `config.cloud.messaging.vapidKey`, omega.json5's one home for it. Public by design.
 
 ## ServiceWorker (`service-worker.js`)
@@ -134,10 +328,38 @@ const { user } = omega.auth;
   filenames, the newsletter's article CTA), so a slug the editor fills in and one
   a build renders agree.
 
+## Text case (`text-case.js`)
+
+- The ONE home of the casing rules that turn an id or a word into text or a key. Each refuses anything but a string with a `TypeError` that names itself, so an absent value fails where it is passed.
+
+| Rule | What it does | Example |
+|---|---|---|
+| `upperFirst` | the first character up, the rest as written | `iOS` is `IOS` |
+| `titleCase` | every word between spaces: the first character up, the rest down | `growth-hacks` is `Growth-hacks` |
+| `humanize` | every run of whitespace, `_` and `-` is one break, then `titleCase` | `work__life--balance` is `Work Life Balance` |
+| `kebabTitle` | every `-` is a space, each word's first character up, the rest as written | `API-reference` is `API Reference` |
+| `sentenceCase` | words split at separators and camelCase humps, all down, the first character up | `maxStoredMessages` is `Max stored messages` |
+| `camelCase` | a `-` before a lowercase letter or a digit goes, and that character goes up | `signed-dir` is `signedDir` |
+
+- **Read by** @omega.js/web, @omega.js/backend, @omega.js/manager, @omega.js/template-kit and this package. `@omega.js/devkit`'s argv parse keeps a twin of `camelCase`, since the bin dispatcher loads no client module, and its test pins the two equal.
+
+## Addresses (`site-page.js`, `loopback.js`, `page-of.js`, `shown-link.js`)
+
+- **`websiteUrl(context, writer, environment, options)`**: the website of the run an app is in, behind the desktop's and the extension's `getWebsiteUrl()`. It is the local site in development and in testing, `brand.url` in production, and throws where neither is known
+- **`sitePage(site, route)`**: the address of a page on a website, whatever path the site stands under: `/signin` on `https://acme.github.io/acme-web` is `https://acme.github.io/acme-web/signin`. With no site it throws, naming `brand.url`
+- **`siteRoute(site, address)`**: the other way round: the route of an address on that site, `null` for one anywhere else. `routeUnder(sitePath, pathname)` is the same for a path alone
+- **`isLoopback(url)`**: whether a parsed address is one on this computer: `localhost`, `127.0.0.1` or `[::1]`, at any port. Its three readers are the client's own check of a return address (`isValidRedirectUrl`), the website's `/token` page, and the desktop's gate on remote content (`src/utils/secure-remote-url.js`)
+- **`pageOf(route)`**: the page a route leads to, whatever the language of the copy: `/es/terms/` is `/terms`. The website's auth pages read it, and the extension's sign-in route
+- **`shownLink(text)`**: a link as a log may name it, up to its `?` or `#`, since what follows can be a sign-in token. Any other text comes back unchanged
+
+## Deep links (`deep-link.js`)
+
+- `createDeepLink()`: the ONE listener for the links that open an app, behind the desktop's and the extension background's `omega.deepLink`. Its routes, the `ctx`, the order and the wait: [deep-link.md](deep-link.md).
+
 ## Coded error (`error-with-code.js`)
 
 - **Exports**: `errorWithCode(message, code)`
-- The ONE builder of an Error carrying a `code`: an HTTP status, or a named code a caller matches on.
+- The ONE builder of an Error carrying a `code`: an HTTP status, or a named code a caller matches on (`request.js`'s `'timeout'` and `'network'`).
 - It imports nothing, and what a caller adds besides the code (`request.js` sets `properties` and `data`) stays at the caller.
 - **Read by**:
   - this package's `request.js`: every refused API call;
@@ -186,6 +408,9 @@ const { user } = omega.auth;
 - **clipboardCopy(input)**: copies a string or an element's value/text; the returned promise REJECTS when the clipboard refuses (denied permission, blurred document) — the legacy lane reads `execCommand`'s return, so no lane reports a failed copy as success ([#726](https://github.com/omegajs-dev/omega/issues/726)).
 - **escapeHTML(input)**: walks strings, arrays and objects recursively; escapes `& < > " '` (quotes too, so an escaped value is safe inside an attribute). Non-strings pass through.
 - **sanitizeURL(url)**: returns the URL unchanged when it resolves to `http:`/`https:`, `''` for every other scheme (`javascript:`, `data:`, …).
+- **showNotification(message, options)**: puts a line at the top of the page and answers its element. It goes after `timeout` milliseconds, 5000 unless given. One with `timeout: 0` stays until the person closes it or the caller removes the element.
+  - A screen reader reads it out: at once for the types `danger` and `warning`, in its turn for the rest.
+  - An `Error` as the message shows its text, as `danger` unless `type` says otherwise.
 
 ### renderMarkdown(text)
 
@@ -205,7 +430,7 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 - **`createFeedPoller({ feeds, fetcher, onChange })`**: `feeds` is the declared table (`{ name: { path, every, fresh? } }`, where `fresh` is the cache-bypass path a user-triggered refresh uses); `fetcher` is an `omega.request`-shaped function (resolves with the body, throws an `Error` carrying `.code`), so a page passes `omega.request` and a context with no browser instance passes its own `createRequest(...)`; `onChange` fires at every state transition (a read starting, a read landing) and is where the page repaints.
 - **Poller surface**: `state` (`{ feeds, pending, stamp }`), `read(name, fresh)`, `readAll(fresh)`, `staleFeeds()`, `start()` (first pass, then arms one interval per feed; idempotent), `stop()` (also lets go of the visibility listener).
 - **Hidden-tab pause**: the cadence stops while the page is hidden (a covered tab) and resumes with one immediate read on return. A visible-but-unfocused window keeps polling, and a context with no `document` (the extension service worker) keeps its cadence. There is no option for it.
-- **Feed result shape**: `{ ok, data, status, reason }` — `status` is the thrown error's `.code` (null for a transport failure), `reason` its message.
+- **Feed result shape**: `{ ok, data, status, reason }`. `status` is the thrown error's `.code`: an HTTP status, or `'timeout'` or `'network'` when no whole answer came, and null for an error with no code. `reason` is its message.
 - **Keep-last-good**: a refresh that fails does NOT clear the page — the last good result stays in `state.feeds[name]` with a `stale` key naming why the refresh missed. A feed that has never answered simply carries its own latest failure. `staleFeeds()` returns `[{ name, reason }]` for both cases, which is what a chrome bar's "N feeds unavailable" chip draws from.
 - **`state.pending`**: how many reads are in flight — a refresh is visible while it happens and the page under it keeps showing the data it already has.
 

@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { composeBrandTokens, parseHex } = require('../../dist/vendor/devkit/brand-tokens.js');
+const { composeBrandTokens, parseHex, DEFAULT_BRAND_COLOR } = require('../../dist/vendor/devkit/brand-tokens.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 const { builtSite, builtPage, contrast, PLATFORMS } = require('../lib/built-page.js');
@@ -369,16 +369,41 @@ describe('controls', () => {
     });
 
     test(`with no brand.color a shape is filled with the accent, in every theme (${mode})`, async () => {
-      for (const theme of [undefined, 'newsflash', 'neobrutalism']) {
+      for (const theme of ['classy', 'newsflash', 'neobrutalism']) {
+        // On dark, classy's shades under the pointer and pressed are its own: the words of its button hold them, below
+        const parts = theme === 'classy' && mode === 'dark' ? ['', '-rgb'] : ['', '-rgb', '-hover', '-active'];
         const { call } = await builtPage('/controls', { mode, theme });
-        const [accent, fill] = await call(() => {
+        const [accent, fill] = await call((_, names) => {
           const root = getComputedStyle(document.documentElement);
-          return ['--omega-accent', '--omega-accent-fill'].map((token) => (
-            ['', '-rgb', '-hover', '-active'].map((part) => root.getPropertyValue(`${token}${part}`))
-          ));
-        });
+          return ['--omega-accent', '--omega-accent-fill'].map((token) => names.map((part) => root.getPropertyValue(`${token}${part}`)));
+        }, parts);
         assert.deepStrictEqual(fill, accent, theme);
       }
+    });
+  }
+
+  // The mode a page shows: the system's own, or the visitor's choice over a system in the other one
+  for (const [mode, system] of [['light'], ['dark'], ['light', 'dark'], ['dark', 'light']]) {
+    test(`the words of a primary button are read at rest, under the pointer and pressed, in omega's own blue (${mode}, ${system ? `chosen on a ${system} system` : 'as the system is'})`, async () => {
+      const painted = [];
+
+      for (const color of [undefined, DEFAULT_BRAND_COLOR]) {
+        const { call, colors, page } = await builtPage('/controls', { mode, color });
+        if (system) await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: system }]);
+        else await call(() => { document.documentElement.removeAttribute('data-bs-theme'); });
+
+        const [rest] = await colors('#primary');
+        await page.hover('#primary');
+        const [hovered] = await colors('#primary');
+        await page.mouse.down();
+        const [pressed] = await colors('#primary');
+
+        for (const [when, { word, ground }] of Object.entries({ rest, hovered, pressed })) assertSeen(word, ground, `the words, ${when}`, READ);
+        assert.strictEqual(new Set([rest, hovered, pressed].map(({ ground }) => ground.join())).size, 3, 'the button answers the pointer and the press');
+        painted.push({ rest, hovered, pressed });
+      }
+
+      assert.deepStrictEqual(painted[0], painted[1], 'the shades classy holds are the ones its blue gets as a brand.color');
     });
   }
 

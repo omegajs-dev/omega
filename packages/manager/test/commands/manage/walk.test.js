@@ -110,8 +110,14 @@ function stageLegacyBrand() {
 
 // ─── End-to-end manage ───────────────────────────────────────────────────────
 
-// The fixture brand's live addresses, all up: the walk ends in testing's live checks
-const LIVE = { 'https://fixture-brand.test': 200, 'https://api.fixture-brand.test/omega/health': { status: 200, body: {} } };
+// The fixture brand's live addresses, all up: the walk ends in testing's live checks, which look for the
+// tab icon and the logo of a brand that has one, its starter included
+const LIVE = {
+  'https://fixture-brand.test': 200,
+  'https://fixture-brand.test/favicon.ico': 200,
+  'https://fixture-brand.test/assets/images/brand/brandmark.png': 200,
+  'https://api.fixture-brand.test/omega/health': { status: 200, body: {} },
+};
 
 // ─── A run over a Cloudflare zone ────────────────────────────────────────────
 
@@ -429,9 +435,8 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     // No company-server service account → clean skip
     assert.strictEqual(report.results.server.status, 'skipped');
     assert.match(report.results.server.reason, /SERVER_SERVICE_ACCOUNT/);
-    // Fixture has no logo sources → clean skip with guidance
-    assert.strictEqual(report.results.assets.status, 'skipped');
-    assert.match(report.results.assets.reason, /brandmark\.svg/);
+    // Fixture has no logo → the step gives it a starter and makes the rest from it
+    assert.strictEqual(report.results.assets.status, 'success');
     // Web-only fixture → no desktop/mobile target to sign for
     assert.strictEqual(report.results.certificates.status, 'skipped');
     assert.match(report.results.certificates.reason, /no desktop or mobile target/);
@@ -473,6 +478,30 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     assert.ok(gitignore.includes('.omega/'));
   });
+
+  test('runManage: the company brand itself, with no logo and no company folder yet, still gets its starter', async () => {
+    const root = stageBrand({ config: BRAND_CONFIG.replace('targets:', "company: { id: 'self' },\n  targets:") });
+
+    const report = await runManage(root, { service: 'assets' });
+
+    assert.strictEqual(report.results.assets.status, 'success');
+    assert.ok(fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
+  });
+
+  for (const [what, name, named] of [
+    ['whose brand.font is found nowhere', "name: 'Fixture Brand', font: 'Missing-Font',", /Missing-Font/],
+    ['and no brand.name', '', /brand\.name/],
+  ]) {
+    test(`runManage: a brand with no logo ${what} fails at assets, which names it, and gets no logo`, async () => {
+      const root = stageBrand({ config: BRAND_CONFIG.replace("name: 'Fixture Brand',", name) });
+
+      const report = await runManage(root, { service: 'assets' });
+
+      assert.strictEqual(report.results.assets.status, 'error');
+      assert.match(report.results.assets.error, named);
+      assert.ok(!fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
+    });
+  }
 
   test('runManage: rerun is idempotent — same statuses, single gitignore entry', async (t) => {
     const root = stageBrand();
@@ -839,11 +868,13 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     assert.strictEqual(report.hasErrors, false);
   });
 
-  test('runManage: dry-run reports what update would do without building', async () => {
+  test('runManage: dry-run reports what update would do without building, and leaves the machine\'s brand list alone', async () => {
     const root = stageBrand();
+    const home = mkTmp('omega-manager-walk-home-');
 
-    const report = await runManage(root, { dryRun: true });
+    const report = await runManage(root, { dryRun: true, env: ownEnv({ OMEGA_HOME: home }) });
 
+    assert.strictEqual(fs.existsSync(path.join(home, 'brands.json')), false);
     assert.strictEqual(report.results.update.status, 'success');
     const webSteps = report.results.update.output.results.web.steps;
     assert.strictEqual(webSteps[0].skipped, true);

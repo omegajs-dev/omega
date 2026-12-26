@@ -13,7 +13,7 @@ Every event ships with two GA4 fields:
 
 - `namespace = uuidv5(cloud.config.projectId, uuidv5.URL)` — same projectId in @omega.js/backend/UJM/@omega.js/client → same namespace everywhere.
 - `client_id = uuidv5(deviceId, namespace)` — the `deviceId` comes from the ONE shared derivation, `@omega.js/analytics`' `deriveDeviceId` ([#396](https://github.com/omegajs-dev/omega/issues/396)), with desktop injecting its storage and its MAC seed ([context.md](context.md)).
-- `user_id = uuidv5(firebaseUid, namespace)` — set automatically when `omega.onAuthChange` fires with a uid; cleared on logout.
+- `user_id = uuidv5(firebaseUid, namespace)`: set automatically off `omega.auth.listen()` once somebody is signed in, and cleared on logout.
 
 Why this matters: the same Firebase user signing into the desktop app, the web app, and triggering backend events produces **identical `user_id` values** in every Measurement Protocol call. GA4 stitches the events into one user journey across all surfaces.
 
@@ -36,17 +36,19 @@ The API secret is read from `process.env.GOOGLE_ANALYTICS_SECRET` — never comm
 
 ### Local dev
 
-Add to `.env`:
+- Add the secret to the brand's `.env`, under the desktop's own name:
 
 ```bash
-GOOGLE_ANALYTICS_SECRET=your_secret_here
+GOOGLE_ANALYTICS_SECRET_DESKTOP="your_secret_here"
 ```
 
-Mint the secret in GA4 Admin → Data Streams → your stream → **Measurement Protocol API secrets**.
+- `omega manage` writes it there for you. By hand, mint it in GA4 Admin → Data Streams → your stream → **Measurement Protocol API secrets**.
+- Every verb hands it to the app under the short name its code reads, `GOOGLE_ANALYTICS_SECRET` ([the delivery rename](../shared/config.md#the-env-schema-srcenv-schemajs--581)).
 
 ### Production builds
 
-The `bundle` task's esbuild `define` bakes `process.env.GOOGLE_ANALYTICS_SECRET` into the bundled main process at build time, so packaged apps don't need `.env` at runtime. The build runs with the secret set (CI does this via the GitHub Actions secret `omega deploy`'s precheck pushes).
+- The `bundle` task's esbuild `define` bakes `process.env.GOOGLE_ANALYTICS_SECRET` into the bundled main process at build time, so packaged apps don't need `.env` at runtime.
+- In CI the build gets it from the GitHub Actions secret `GOOGLE_ANALYTICS_SECRET_DESKTOP`, which `omega deploy`'s precheck pushes. The run on GitHub shortens the name itself.
 
 ## API
 
@@ -67,7 +69,9 @@ window.desktop.analytics.setUserProperties({ plan: 'premium' });
 const status = await window.desktop.analytics.getStatus();   // { enabled, measurementId, clientId, userId, queueLength }
 ```
 
-The renderer surface is fire-and-forget IPC (`ipcRenderer.send`) for events; only `getStatus` round-trips via `invoke`.
+- The renderer surface is fire-and-forget IPC (`ipcRenderer.send`) for events; only `getStatus` round-trips via `invoke`.
+- `getStatus()` answers in an app with no analytics too, `enabled: false`.
+- It is refused to a page that is neither the app's own nor the website's, since its `clientId` names the install ([ipc.md](ipc.md#zero-trust-payloads)).
 
 ## The renderer NEVER sends — it forwards ([#411](https://github.com/omegajs-dev/omega/issues/411))
 
@@ -101,8 +105,8 @@ An uncatalogued event name never leaves the renderer: the catalog check runs bef
 | Event | When | Notes |
 |---|---|---|
 | `app_launch` | At end of `analytics.initialize()` (main process) | Fires once per launch |
-| `login` | On `omega.onAuthChange({uid: ...})` transition from null → uid | `params.method = providerId` |
-| `logout` | On `omega.onAuthChange({uid: null})` after a previous uid | — |
+| `login` | When `omega.auth.listen()` first tells of somebody signed in, a restored session included | `params.method` is how the account signs in: `email` for a password, else the provider's id, such as `google.com`. With several it is the first one the account lists, and it is left out when the account names none |
+| `logout` | When it tells that nobody is signed in any more | |
 
 ## Queueing
 

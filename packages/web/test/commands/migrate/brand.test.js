@@ -137,6 +137,20 @@ describe('migrate-brand', () => {
     assert.ok(notes.includes('`targets.web.seo.github.content[0].org` dropped: no omega.json5 key reads it; carry the setting by hand if it still matters'), notes.join(' | '));
   });
 
+  for (const [named, fileOf] of [
+    ['the target\'s old config', ({ site }) => path.join(site, 'config', 'ultimate-jekyll-manager.json')],
+    ['the target\'s old site config', ({ site }) => path.join(site, 'src', '_config.yml')],
+    ['the brand root\'s config', ({ rootFile }) => rootFile],
+  ]) {
+    test(`migrateTarget names the file a typo is in: ${named}`, () => {
+      const staged = stageBrandSite();
+      const file = fileOf(staged);
+      fs.writeFileSync(file, 'brand: { name: ');
+
+      assert.throws(() => migrateTarget(staged.site, { brandRoot: staged.brand, name: 'site' }), ({ message }) => message.includes(file));
+    });
+  }
+
   test('mergeIntoBrand refuses a shared path inside a list item by name, since part of an item cannot move under the target', () => {
     const { rootFile } = stageBrandSite();
     const converted = { brand: { id: 'realbrand', name: 'Real Brand' }, seo: { github: { content: [{ name: 'tool', org: 'Acme-Org' }] } }, targets: { site: { type: 'web' } } };

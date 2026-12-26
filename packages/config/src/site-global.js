@@ -1,7 +1,7 @@
 /**
  * site-global.js: shape a resolved omega.json5 config as the `site.*` global templates
- * read. An identity mapping, with the machinery keys stripped, `url` derived and
- * `baseurl` defaulted. ENGINE-owned keys (posts, pages, data, time) are the SSG's job.
+ * read. An identity mapping, with the machinery keys stripped, `url` derived, `baseurl`
+ * defaulted and the sign-in providers filled in. ENGINE-owned keys (posts, data) are not here.
  *
  * `site.targets` is a CURATED allow-list of display-safe facts, never a spread of the raw
  * config. The web build applies this function TWICE, so every derivation must survive a
@@ -13,6 +13,7 @@
 const { FORMATS, enabledFormats, desktopProductName, desktopArtifactNames, snapName } = require('./platforms.js');
 const { releasesRepo, releasesOn } = require('./repo.js');
 const { isPlainObject } = require('./merge.js');
+const { signInProviders } = require('./schema-auth.js');
 
 // Keys that are resolution machinery, not site content
 const MACHINERY_KEYS = ['targets', 'enabled'];
@@ -116,31 +117,18 @@ function desktopDownloadKinds(downloads) {
 }
 
 /**
- * Whether an entry is a target of this TYPE: the declared `type`, or,
- * on the second toSiteGlobal pass, the curated fact only that type derives.
- * The NAME is never the test, so a brand that names its desktop target `app`
- * still gets `site.targets.app.downloads`.
- * @param {object} entry - a raw or curated targets entry
- * @param {string} type - 'desktop' | 'extension'
- * @param {string} curatedKey - the curated key that type alone produces
- * @returns {boolean}
- */
-function isTargetOfType(entry, type, curatedKey) {
-  if (!isPlainObject(entry)) return false;
-  return entry.type === type || entry[curatedKey] !== undefined;
-}
-
-/**
- * Curate one target's display-safe view. Presence = enabled; per-type
- * extras are allow-listed here, never spread from the raw entry.
- * @param {object} entry - the target's own config entry
+ * Curate one target's display-safe view. Presence = enabled; per-type extras are
+ * allow-listed here, never spread from the raw entry. The `type` says which, never the
+ * NAME: a brand that names its desktop target `app` gets `site.targets.app.downloads`.
+ * @param {object} entry - the target's own config entry, or its curated view on the second pass
  * @param {object} config - resolved config object
  * @returns {object}
  */
 function curateTarget(entry, config) {
-  const view = { enabled: true };
+  const type = entry?.type;
+  const view = { enabled: true, ...(type && { type }) };
 
-  if (isTargetOfType(entry, 'desktop', 'releasesUrl') && desktopReleasesEnabled(entry)) {
+  if (type === 'desktop' && desktopReleasesEnabled(entry)) {
     const releasesUrl = desktopReleasesUrl(entry, config);
     if (releasesUrl) {
       view.releasesUrl = releasesUrl;
@@ -152,7 +140,7 @@ function curateTarget(entry, config) {
     }
   }
 
-  if (isTargetOfType(entry, 'extension', 'listings')) {
+  if (type === 'extension') {
     const { listings } = entry;
     if (listings) {
       const curated = {};
@@ -185,6 +173,9 @@ function toSiteGlobal(config) {
 
   site.url = config?.url || config?.brand?.url || '';
   site.baseurl = config?.baseurl || '';
+
+  // Whole entries, so a page's own `config:` block can turn on a provider the brand has off
+  site.auth = { ...config?.auth, providers: signInProviders(config) };
 
   // Curated targets view: raw machinery stays stripped above.
   const targets = config?.targets;

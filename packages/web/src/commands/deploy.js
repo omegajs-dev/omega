@@ -16,6 +16,7 @@ const { hearStop, stopError } = require('@omega.js/devkit/stop-signals');
 const { runProgram } = require('@omega.js/devkit/start-program');
 const { dispatchTarget, resolveToken, NO_TOKEN } = require('@omega.js/devkit/deploy');
 const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { pushFolder } = require('@omega.js/devkit/push-folder');
 const { repoUrl } = require('@omega.js/devkit/git-remote');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
@@ -23,7 +24,7 @@ const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { deployPrecheck } = require('./lib/deploy-precheck.js');
 const { resolvePathPrefix } = require('../path-prefix.js');
-const { linkFindings, EXCEPTIONS_FILE } = require('../link-resolver.js');
+const { linkFindings, loadExceptions, EXCEPTIONS_FILE } = require('../link-resolver.js');
 
 const logger = new Logger('deploy');
 
@@ -198,10 +199,19 @@ function buildDirectPlan(config, options) {
 
 /**
  * The link check of the smoke tests, over the site a deploy is about to
- * publish. It only warns, and a stale exception is left to `omega test`.
+ * publish. It only warns, of a fault in the brand's exception list too, and a
+ * stale exception is left to `omega test`.
  * @param {object} options - `distDir`, the built site, and `targetRoot`, the target dir
  */
 function warnDeadLinks(options) {
+  // The list is read by itself first: any other error is omega's own, and stops the deploy
+  try {
+    loadExceptions(options.targetRoot);
+  } catch (error) {
+    logger.warn(`The links are not checked, and the site is published all the same: ${error.message}`);
+    return;
+  }
+
   const { dead } = linkFindings(options);
   if (dead.length === 0) return;
 
@@ -225,8 +235,7 @@ async function deployDirect({ config, dryRun, env }) {
   const dist = path.join(process.cwd(), 'dist');
 
   if (dryRun) {
-    logger.log('DRY RUN — direct deploy would:');
-    logger.log(`  build, then push ${dist} → ${plan.pushUrl} (${plan.branch}), ${plan.cname ? `CNAME ${plan.cname}` : `project site ${plan.url} (no CNAME)`}`);
+    logger.log(dryRunLine(`build, then push ${dist} to ${plan.pushUrl} (${plan.branch}), ${plan.cname ? `CNAME ${plan.cname}` : `project site ${plan.url} (no CNAME)`}`));
     return;
   }
 

@@ -105,6 +105,37 @@ describe('omega', () => {
     });
   });
 
+  // The live site of a brand whose app answers `myapp://`.
+  const brandSite = () => clientPage({
+    url: 'https://brand.test/signin', config: { ...PAGE_CONFIG, environment: 'production', brand: { id: 'myapp' } },
+  });
+
+  test('Omega methods > should take the brand\'s own app address and no other scheme, nor an address nobody can read', async () => {
+    const { call } = await brandSite();
+    assert.deepStrictEqual(await redirectsOf(
+      call,
+      'myapp://auth/token', 'another-app://auth/token', 'javascript://brand.test/%0aalert(1)', 'https://',
+    ), {
+      'myapp://auth/token': true,
+      'another-app://auth/token': false,
+      'javascript://brand.test/%0aalert(1)': false,
+      'https://': false,
+    });
+  });
+
+  test('Omega methods > should judge a redirect URL by the host the browser opens, whatever it looks like', async () => {
+    const { call } = await brandSite();
+    assert.deepStrictEqual(await redirectsOf(call, 'https://brand.test%2f@other.test/x', '/\\other.test/x'), {
+      'https://brand.test%2f@other.test/x': false,
+      '/\\other.test/x': false,
+    });
+  });
+
+  test('Omega methods > should take an address of the site whose query holds a bare %', async () => {
+    const { call } = await brandSite();
+    assert.deepStrictEqual(await redirectsOf(call, 'https://brand.test/search?q=50%'), { 'https://brand.test/search?q=50%': true });
+  });
+
   test('Omega methods > should return the Functions URL of production, of development, and of the environment asked for', async () => {
     const { call } = await clientPage({ config: { ...PAGE_CONFIG, cloud: MY_PROJECT } });
     assert.strictEqual(await functionsUrl(call), 'https://us-central1-my-project.cloudfunctions.net');
@@ -194,6 +225,23 @@ describe('omega', () => {
     assert.strictEqual(await apiUrl(call, null, company), 'https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
     await assert.rejects(apiUrl(call, null, 'https://stranger.github.io/elsewhere'), { message: /cloud\.config\.projectId/ });
   });
+
+  for (const [named, backend, pings] of [['goes out to the backend of a brand that has one', true, 1], ['is not sent on a brand with none', false, 0]]) {
+    test(`omega.request > a wakeup ping ${named}`, async () => {
+      const { call, requests } = await clientPage({
+        routes: { '/omega/health': { json: {} }, '/after': { json: {} } },
+        config: { ...PAGE_CONFIG, backend, brand: { ...PAGE_CONFIG.brand, url: 'https://playground.omegajs.dev' } },
+      });
+
+      // The page's own request goes last, so its answer says a ping before it is in
+      await call(async ({ omega }) => {
+        await omega.request('/omega/health', { wakeup: true });
+        await fetch('/after');
+      });
+
+      assert.strictEqual(requests('/omega/health').length, pings);
+    });
+  }
 
   // Every module is a plain PROPERTY of the instance. A leftover zero-arg
   // accessor (`auth()`) would be a function here, so it fails loudly.
@@ -313,5 +361,13 @@ describe('omega', () => {
 
     // Production is untouched: it has no local stack to resolve and never did.
     assert.match(await apiUrl(call, 'production'), /^https:\/\/api\./);
+  });
+
+  test('Dev ports > with no port for the auth emulator the boot fails, and Firebase was never started', async () => {
+    const { call } = await clientPage({ url });
+    const cloud = { config: { ...MY_PROJECT.config, apiKey: 'made-up' } };
+
+    await assert.rejects(boot(call, { ...PAGE_CONFIG, environment: 'development', cloud, dev: { ports: { hosting: 5004 } } }), { message: /dev port for `auth`/ });
+    assert.strictEqual(await call(({ omega }) => Boolean(omega.firebaseApp || omega.firebaseAuth)), false, 'so no saved session is restored against the live project');
   });
 });

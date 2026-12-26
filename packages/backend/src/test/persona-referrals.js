@@ -10,7 +10,7 @@ const { getDaysAgo } = require('./persona-dates.js');
  * Who each persona referred, by persona key → the personas that signed up
  * through its affiliate link. The referrals name REAL personas rather than
  * invented uids: the record a signup appends carries a uid and nothing else
- * (routes/user/signup/post.js processAffiliate), so whether a referral CONVERTED
+ * (omega/libraries/signup/referral.js), so whether a referral CONVERTED
  * is a fact about the referred ACCOUNT (a paid plan converted, basic has not).
  * Inventing a status field here would invent a shape no referral has ever had.
  */
@@ -47,8 +47,9 @@ const REFERRAL_FIXTURES = new WeakMap();
 /**
  * The referral records a persona's affiliate link earned: the exact shape a
  * signup appends to the referrer's doc, `{ uid, timestamp }`, the timestamp an
- * ISO string (processAffiliate writes `ctx.meta.startTime.timestamp`). No
- * `timestampUNIX`: the writer records one field.
+ * ISO string (libraries/signup/referral.js writes `ctx.meta.startTime.timestamp`). No
+ * `timestampUNIX`: the writer records one field. The writer lists a uid once, so the
+ * persona who signs up through the link for real joins no second time.
  *
  * @param {string} key - The persona key
  * @param {object} accounts - Every account definition, keyed (referrals name real personas)

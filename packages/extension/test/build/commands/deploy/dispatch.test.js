@@ -133,6 +133,13 @@ describe('deploy: the CI dispatch address comes from config', () => {
     assert.strictEqual(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), true);
   }));
 
+  test('a dry run is the same hand-off, told that it plans', step(async () => {
+    const { handed, error } = await runDeploy(stageBrand(CONFIG), async () => ({ dispatched: false, conclusion: null }), { dryRun: true });
+
+    assert.strictEqual(error, null, error && error.message);
+    assert.deepStrictEqual(handed.map(({ workflow, dryRun }) => ({ workflow, dryRun })), [{ workflow: 'extension-publish.yml', dryRun: true }]);
+  }));
+
   test('dispatch address: a config that names no repo REFUSES instead of dispatching somewhere', step(async () => {
     const { repo: _named, ...config } = CONFIG;
 

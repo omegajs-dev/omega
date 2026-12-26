@@ -1,14 +1,16 @@
 /**
  * Pipeline command tests: the assertion engine (evaluatePipeline) and the
- * run-record discovery, both pure/local, and one run whose one service is
- * offline under `--dry-run`. The full cycle is live: it is exercised on
+ * run-record discovery, both pure/local, and two runs, each over one service
+ * that is offline. The full cycle is live: it is exercised on
  * demand against the playground (`omega pipeline`), never here.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, run } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 
 // A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
 require('../lib/machine-floor.js');
@@ -187,7 +189,8 @@ describe('pipeline', () => {
     assert.strictEqual(verdict.skips.filter((skip) => skip.startsWith('verify:')).length, 3);
   });
 
-  test("pipeline: a custom-mode backend's own `deploy` script starts with its target's keys, the production overlay over the base", () => {
+  /** Run `omega pipeline` over one service and a backend whose own `deploy` script writes down the env it holds: its answer, that note, and whether the machine's brand list was written. */
+  function runDeployLeg(...flags) {
     const root = mkTmp('omega-pipeline-deploy-');
     const files = {
       'config/omega.json5': "{ brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' }, targets: { backend: { type: 'backend', projectType: 'custom' } } }",
@@ -198,12 +201,29 @@ describe('pipeline', () => {
       'targets/backend/publish.js': "const { BRAND_PROBE, GOOGLE_ANALYTICS_SECRET } = process.env;\nrequire('node:fs').writeFileSync('held.json', JSON.stringify({ BRAND_PROBE, GOOGLE_ANALYTICS_SECRET }));\n",
     };
     for (const [file, contents] of Object.entries(files)) jetpack.write(path.join(root, file), contents);
-    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-pipeline-home-'), OMEGA_ENVIRONMENT: undefined, TERM_PROGRAM: 'vscode', GOOGLE_ANALYTICS_SECRET: undefined });
+    const home = mkTmp('omega-pipeline-home-');
+    const env = ownEnv({ OMEGA_HOME: home, OMEGA_ENVIRONMENT: undefined, TERM_PROGRAM: 'vscode', GOOGLE_ANALYTICS_SECRET: undefined });
 
-    const { status, output } = run(process.execPath, [require.resolve('../../src/cli-run.js'), 'pipeline', '--service=workspace', '--dry-run', '--deploy=backend'], { cwd: root, env });
+    const { status, output } = run(process.execPath, [require.resolve('../../src/cli-run.js'), 'pipeline', '--deploy=backend', ...flags], { cwd: root, env });
+    return { status, output, held: jetpack.read(path.join(root, 'targets', 'backend', 'held.json'), 'json'), listed: fs.existsSync(path.join(home, 'brands.json')) };
+  }
+
+  test("pipeline: a custom-mode backend's own `deploy` script starts with its target's keys, the production overlay over the base", () => {
+    // The one service with no operation: a walk of it reaches nothing
+    const { status, output, held } = runDeployLeg('--service=disperse');
 
     assert.strictEqual(status, 0, output);
-    assert.deepStrictEqual(jetpack.read(path.join(root, 'targets', 'backend', 'held.json'), 'json'), { BRAND_PROBE: 'production', GOOGLE_ANALYTICS_SECRET: 'made-up' });
+    assert.deepStrictEqual(held, { BRAND_PROBE: 'production', GOOGLE_ANALYTICS_SECRET: 'made-up' });
+  });
+
+  test('pipeline: a dry run deploys nothing: the leg is named, and its row is a skip', () => {
+    const { status, output, held, listed } = runDeployLeg('--service=workspace', '--dry-run');
+
+    assert.strictEqual(held, undefined, 'the deploy script ran');
+    assert.strictEqual(listed, false, 'the machine\'s brand list was written');
+    assert.strictEqual(status, 0, output);
+    assert.ok(output.includes(dryRunLine('run npm run deploy -- --direct in targets/backend')), output);
+    assert.match(stripVTControlCharacters(output), /⊘ deploy:backend/);
   });
 
   test('pipeline: findRunRecord returns the newest record at/after `since`, null otherwise', () => {

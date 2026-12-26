@@ -5,7 +5,7 @@
  * filtering, and the independent-targets failure model (no bail — unlike
  * deploy) are asserted from what actually got spawned.
  */
-const { describe, test, mock, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mock, mkTmp, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,9 +16,14 @@ const jetpack = require('fs-jetpack');
 require('../../lib/machine-floor.js');
 
 const devkitUpdate = require('@omega.js/devkit/update');
-const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { startRegistry, NO_REGISTRY } = require('@omega.js/devkit/test/loopback-registry');
+const { recordTools, INSTALL_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { VERBS } = require('@omega.js/devkit/verbs');
 const updateCommand = require('../../../src/commands/update.js');
+
+// The root's leg asks npm what it holds and a registry what is out: once for this file's whole
+// process, stand-ins and none
+applyEnv({ PATH: recordTools(INSTALL_TOOLS).env.PATH, ...NO_REGISTRY });
 
 // ─── Fixture staging (commands/deploy.test.js pattern) ───────────────────────
 
@@ -114,7 +119,7 @@ async function runRegistryUpdate(t, brand, options = {}, held = { latest: '0.5.0
   const real = devkitUpdate.runUpdate;
   const commands = [];
   const stub = mock.method(devkitUpdate, 'runUpdate', (given) => real({
-    ...given, hasNpu: false, hold: { before: null, exempt: [] }, execFn: (command) => commands.push(command),
+    ...given, route: 'npm', hold: { before: null, exempt: [] }, execFn: (command) => commands.push(command),
   }));
 
   try {

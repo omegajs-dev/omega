@@ -1,8 +1,9 @@
 /**
  * Google auth tests, the ONE-consent model: union scope list, shared
  * scope-aware token store (a cached token missing any requested scope
- * re-consents instead of 403ing), the headless fail-fast, and which level's
- * sign-in is used: the brand's own, else its company's, where a new one goes.
+ * re-consents instead of 403ing), the headless fail-fast, which level's
+ * sign-in is used (the brand's own, else its company's, where a new one goes),
+ * the stop for want of a key, and what a refused refresh says.
  */
 const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, captureConsole, captureWrites, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
@@ -19,8 +20,8 @@ const { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlRep
 const { GOOGLE_TOKEN_URL } = require('../../../src/lib/google-token.js');
 const { realFetch } = require('../../lib/routed-fetch.js');
 
-// The process never says headless, so only a client's own env can
-applyEnv(['OMEGA_NON_INTERACTIVE']);
+// The process never says headless, so only a client's own env can, and holds no key of the shell's
+applyEnv(['OMEGA_NON_INTERACTIVE', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
 
 function tmpStore(tokens) {
   const dir = mkTmp('omega-google-auth-');
@@ -31,19 +32,20 @@ function tmpStore(tokens) {
   return storePath;
 }
 
-function client(storePath, { env = process.env } = {}) {
+function client(storePath, { env = process.env, ...options } = {}) {
   return new GoogleOAuth2Client({
     clientId: 'x',
     clientSecret: 'y',
     scopes: GOOGLE_SCOPES,
     tokenStorePath: storePath,
     env,
+    ...options,
   });
 }
 
 /** A client on a headless run's env, so a consent it needs is an error. */
-function headlessClient(storePath) {
-  return client(storePath, { env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) });
+function headlessClient(storePath, options) {
+  return client(storePath, { ...options, env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) });
 }
 
 // ═══ One consent session per run + the stable-line reprint (the live
@@ -131,6 +133,45 @@ function runToGoogle({ service, operations }, { brandRoot, companyRoot }) {
     brand: { id: 'fixture-brand', config: brandConfig, targets: [] }, targets: [],
     options: { dryRun: true, env: ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' }) }, serviceData: {},
   });
+}
+
+// ═══ A sign-in without its keys, and a refresh Google refuses ═══
+
+/** A sign-in flow that did open ends on its own callback, never in a browser. */
+function endOpenedFlow(t) {
+  t.mock.method(opener, 'openExternal', async (url) => {
+    fetch(`${new URL(url).searchParams.get('redirect_uri')}?error=a_consent_flow_opened`).catch(() => {});
+    return true;
+  });
+}
+
+/** Fails unless <asked> stops for want of <keys> in the .env of <folders>, never as a consent still to come. */
+async function assertKeysMissing(asked, keys, folders) {
+  await assert.rejects(asked, (error) => {
+    assert.strictEqual(error.message, `Google sign-in stopped, Google was not called: no ${keys} in the .env of ${folders}.`);
+    assert.notStrictEqual(error.code, CONSENT_REQUIRED);
+    return true;
+  });
+}
+
+// Each service's own client, with a first request of it
+const SERVICE_CLIENTS = {
+  cloud: { Client: require('../../../src/services/cloud/lib/firebase-api.js').FirebaseAPI, ask: (api) => api.listProjects() },
+  analytics: { Client: require('../../../src/services/analytics/lib/analytics-api.js').GoogleAnalyticsAPI, ask: (api) => api.listAccounts() },
+  search: { Client: require('../../../src/services/search/lib/search-console-api.js').GoogleSearchConsoleAPI, ask: (api) => api.listSites() },
+  advertising: { Client: require('../../../src/services/advertising/lib/adsense-api.js').GoogleAdsenseAPI, ask: (api) => api.listAccounts() },
+};
+
+/**
+ * A run-out sign-in renewed with no terminal, Google's token address answering by <answer>:
+ * its file, everything printed, the refresh line of it, and the error the run ends on.
+ */
+async function refusedRefresh(t, answer, options) {
+  const file = tmpStore(signInOf('company', { expiry: 1 }));
+  const printed = captureConsole(t, ['log', 'info', 'warn', 'error']);
+  t.mock.method(global, 'fetch', async () => answer());
+  const error = await headlessClient(file, options).getAccessToken().then(() => assert.fail('the refresh was not refused'), (failure) => failure);
+  return { file, printed, line: printed.find((text) => text.includes('Token refresh failed')), error };
 }
 
 describe('google-auth', () => {
@@ -308,13 +349,108 @@ describe('google-auth', () => {
     const { isTTY } = process.stdout;
     process.stdout.isTTY = true;
     t.after(() => { process.stdout.isTTY = isTTY; });
-    // A flow that did open ends on its own callback, never in a browser
-    t.mock.method(opener, 'openExternal', async (url) => {
-      fetch(`${new URL(url).searchParams.get('redirect_uri')}?error=a_consent_flow_opened`).catch(() => {});
-      return true;
-    });
+    endOpenedFlow(t);
 
     await assert.rejects(headlessClient(tmpStore(null)).getAccessToken(), { code: CONSENT_REQUIRED });
+  });
+
+  test('google-auth: with no client id a run-out sign-in is never sent to Google, and the error names the key and both folders', async (t) => {
+    const roots = stageLevels({ company: signInOf('company', { expiry: 1 }) });
+    const printed = captureConsole(t, ['log', 'info', 'warn', 'error']);
+    const { mock } = t.mock.method(global, 'fetch', async () => Response.json({ error: 'invalid_client' }, { status: 401 }));
+
+    const asked = headlessClient(googleTokenStorePath(roots), { ...roots, clientId: undefined }).getAccessToken();
+
+    await assertKeysMissing(asked, 'GOOGLE_CLIENT_ID', `${roots.brandRoot} or ${roots.companyRoot}`);
+    assert.strictEqual(mock.callCount(), 0);
+    assert.deepStrictEqual(printed.filter((line) => line.includes('Token refresh failed')), []);
+  });
+
+  test('google-auth: with a client id and no secret the error names the secret alone', async () => {
+    const roots = stageLevels();
+
+    const asked = headlessClient(googleTokenStorePath(roots), { ...roots, clientSecret: undefined }).getAccessToken();
+
+    await assertKeysMissing(asked, 'GOOGLE_CLIENT_SECRET', `${roots.brandRoot} or ${roots.companyRoot}`);
+  });
+
+  test('google-auth: with neither key a terminal is shown no sign-in address', async (t) => {
+    const roots = stageLevels();
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+    // The Enter an opened flow waits for
+    tty.streams.input.write('\r');
+    endOpenedFlow(t);
+    const printed = captureConsole(t, ['log', 'info', 'warn', 'error']);
+
+    const asked = client(googleTokenStorePath(roots), { ...roots, clientId: undefined, clientSecret: undefined }).getAccessToken();
+
+    await assertKeysMissing(asked, 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET', `${roots.brandRoot} or ${roots.companyRoot}`);
+    assert.deepStrictEqual([...printed, tty.streams.getRendered()].filter((text) => text.includes('accounts.google.com')), []);
+  });
+
+  test('google-auth: a sign-in that is still good stops too when the client id is missing', async () => {
+    const roots = stageLevels({ company: signInOf('company') });
+
+    const asked = headlessClient(googleTokenStorePath(roots), { ...roots, clientId: undefined }).getAccessToken();
+
+    await assertKeysMissing(asked, 'GOOGLE_CLIENT_ID', `${roots.brandRoot} or ${roots.companyRoot}`);
+  });
+
+  test('google-auth: with no company folder the missing key is looked for in the brand alone', async () => {
+    const { brandRoot } = stageLevels();
+
+    const asked = headlessClient(googleTokenStorePath({ brandRoot, companyRoot: null }), { brandRoot, companyRoot: null, clientId: undefined }).getAccessToken();
+
+    await assertKeysMissing(asked, 'GOOGLE_CLIENT_ID', brandRoot);
+  });
+
+  test('google-auth: each of the four services\' clients stops its first request for want of the keys, naming both folders', async (t) => {
+    const { mock } = t.mock.method(global, 'fetch', async () => Response.json({}));
+
+    for (const { Client, ask } of Object.values(SERVICE_CLIENTS)) {
+      const roots = stageLevels({ company: signInOf('company') });
+      const api = new Client({ env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }), tokenStorePath: googleTokenStorePath(roots), ...roots });
+
+      await assertKeysMissing(ask(api), 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET', `${roots.brandRoot} or ${roots.companyRoot}`);
+    }
+
+    assert.strictEqual(mock.callCount(), 0);
+  });
+
+  test('google-auth: a refresh Google refuses prints Google\'s own error and description, and the sign-in file', async (t) => {
+    const { file, line } = await refusedRefresh(t, () => Response.json({ error: 'invalid_client', error_description: 'The OAuth client was not found.' }, { status: 401 }));
+
+    assert.ok(line.includes(`Token refresh failed, need to re-authenticate: Google answered invalid_client, "The OAuth client was not found." (sign-in file: ${file})`), line);
+  });
+
+  test('google-auth: a refusal with no description prints the error alone', async (t) => {
+    const { file, line } = await refusedRefresh(t, () => Response.json({ error: 'invalid_grant' }, { status: 400 }));
+
+    assert.ok(line.includes(`Token refresh failed, need to re-authenticate: Google answered invalid_grant (sign-in file: ${file})`), line);
+  });
+
+  test('google-auth: a refusal that repeats the request back puts no token and no secret on the line', async (t) => {
+    const { refresh_token, access_token } = signInOf('company');
+    const answer = () => Response.json({ error: 'invalid_grant', error_description: 'Bad Request', refresh_token, access_token, client_secret: 'fixture-secret' }, { status: 400 });
+
+    const { printed, error } = await refusedRefresh(t, answer, { clientSecret: 'fixture-secret' });
+
+    const said = [...printed, error.message].join('\n');
+    assert.deepStrictEqual([refresh_token, access_token, 'fixture-secret'].filter((secret) => said.includes(secret)), []);
+  });
+
+  test('google-auth: with no terminal the "Google consent required" error holds Google\'s reason too', async (t) => {
+    const { error } = await refusedRefresh(t, () => Response.json({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }, { status: 400 }));
+
+    assert.strictEqual(error.code, CONSENT_REQUIRED);
+    assert.ok(error.message.includes('Google answered invalid_grant, "Token has been expired or revoked."'), error.message);
+  });
+
+  test('google-auth: a refresh nothing answered prints the line with no reason', async (t) => {
+    const { file, line } = await refusedRefresh(t, () => { throw new TypeError('fetch failed'); });
+
+    assert.ok(line.includes(`Token refresh failed, need to re-authenticate (sign-in file: ${file})`), line);
   });
 
   test('google-auth: with no browser to open, Enter leaves the sign-in waiting, and its printed address still reaches it', async (t) => {

@@ -10,7 +10,7 @@ const SHARED = [
 ];
 
 const BACKEND = [
-  nodeMajor('runtime', 22, "The Node major Google runs the uploaded functions on, written as `engines.node` of the backend's `dist/package.json` and nowhere else. 1st gen functions run on nothing newer than 22."),
+  nodeMajor('runtime', 24, "The Node major Google runs the uploaded functions on, written as `engines.node` of the backend's `dist/package.json` and nowhere else. A key of its own, since Google can offer a version later than the toolchain moves to it."),
 ];
 
 module.exports = { NODE_RULES: { shared: SHARED, backend: BACKEND } };

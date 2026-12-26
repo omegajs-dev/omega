@@ -121,7 +121,7 @@ Reference: the workflow's Linux step installs `snapcraft` (`sudo snap install sn
 
 ## File associations + custom protocols (uncommon)
 
-Available for the rare app that needs them — both pass through to electron-builder verbatim.
+- Available for the rare app that needs them. 99% of apps don't need either, so leave both unset.
 
 ```jsonc
 {
@@ -134,9 +134,19 @@ Available for the rare app that needs them — both pass through to electron-bui
 }
 ```
 
-`protocols` is **additive** — @omega.js/desktop auto-registers `<brand.id>://` for every app (handled by `lib/protocol.js` at runtime). Use this to add EXTRA schemes (e.g., to handle `mailto:` if you're a custom email client).
+- `fileAssociations` goes to electron-builder as written.
+- `protocols` holds the EXTRA link types of your app, such as `mailto` for an email client. The app's own, `<brand.id>://`, needs no entry: omega writes it into every package, ahead of yours.
+- Each `protocols` entry names its link types in `schemes`, one word or a list. An entry with none fails the config check.
+- The routes that take these links, and `mailto:` with no `//`: [deep-link.md](deep-link.md).
 
-99% of apps don't need either of these — leave both unset.
+| System | How it learns the link types |
+|---|---|
+| macOS (`dmg`, and the `zip` of the updates) | the package lists them all in the app's `Info.plist` |
+| Linux `deb` and `snap` | the package lists them all in the `.desktop` file it installs |
+| Linux `AppImage` | not at all. It installs nothing, so no link opens it |
+| Windows `nsis` | the installer takes no list. The app writes them into the registry each time it starts |
+
+- An installed app has a new link type from its next release on.
 
 ## Raw `electronBuilder` overrides (escape hatch)
 

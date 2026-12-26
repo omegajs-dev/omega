@@ -54,8 +54,6 @@ export default async ({ ctx, omega, data }) => {
   storage.set(ipPath, ipData).write();
   storage.set(emailPath, emailData).write();
 
-  ctx.log('Storage:', storage.getState()['api:general:email']);
-
   // Check spam thresholds
   if (ipData.count >= emailPayload.spamFilter.ip || emailData.count >= emailPayload.spamFilter.email) {
     ctx.error(`Spam filter triggered ip=${ipData.count}, email=${emailData.count}`);
@@ -67,7 +65,8 @@ export default async ({ ctx, omega, data }) => {
     emailPayload = mergeValue(emailPayload, { payload: { sendAt: Math.round((Date.now() + emailPayload.delay) / 1000) } });
   }
 
-  ctx.log('Email payload:', emailPayload);
+  ctx.log(`Email payload: id=${data.id}, sendAt=${emailPayload.payload.sendAt}`);
+  ctx.debug('Email payload:', emailPayload);
 
   // Send email directly via library
   const email = ctx.email;

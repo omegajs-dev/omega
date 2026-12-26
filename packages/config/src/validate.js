@@ -5,9 +5,9 @@
  * target's refinements, the sections that must hold an object, the `targets`
  * sanity (each key a dir-safe NAME, each entry a known `type`), `repo` and
  * web-only `hosting`, the brand's own authDomain, the price and feature shapes,
- * each connection provider's `max`, a line that takes the unsubscribe groups away,
- * and secret-shaped keys. The schema is STRICT: a path no rule declares is an
- * error, naming `omega migrate`, the one code that knows an old name.
+ * each connection provider's `max`, each desktop `protocols` entry, a line that takes
+ * the unsubscribe groups away, and secret-shaped keys. The schema is STRICT: a path no
+ * rule declares is an error, naming `omega migrate`, the one code that knows an old name.
  */
 
 const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
@@ -106,6 +106,8 @@ function runSchema(config, schema) {
       if (isRequired) {
         const why = rule.description ? ` — ${rule.description}` : '';
         errors.push(`config.${rule.path} is required${why}`);
+      } else if (value === null && rule.nullable === false) {
+        errors.push(wrongTypeLine(rule.path, value, rule.type));
       }
       // Absent + not required → nothing else to check.
       continue;
@@ -413,6 +415,29 @@ function validateConnectionLimits(config) {
 }
 
 /**
+ * Every entry of a desktop app's `protocols` names the link types it adds: one word, or a
+ * list of words. The packager and the app read `schemes` alone, so an entry without any
+ * is a type nobody opens.
+ *
+ * @param {object} config - The resolved config object.
+ * @returns {string[]} Errors; empty when the config passes.
+ */
+function validateLinkTypes(config) {
+  const protocols = config ? getAtPath(config, 'protocols') : undefined;
+
+  if (!Array.isArray(protocols)) {
+    return [];
+  }
+
+  return protocols.flatMap((entry, index) => {
+    const schemes = [entry?.schemes ?? []].flat();
+    const named = schemes.length > 0 && schemes.every((scheme) => typeof scheme === 'string' && scheme);
+
+    return named ? [] : [`config.${itemPath('protocols', index)} names no link type in \`schemes\`: write \`{ name: 'Mail', schemes: ['mailto'] }\``];
+  });
+}
+
+/**
  * The unsubscribe groups of every email, account and payment email included, live under the
  * marketing section, so a `false` or `null` on the way to them would stop those emails too.
  * The one section whose `false` is no short form of its `enabled: false`.
@@ -689,6 +714,9 @@ function validateConfig(config, options) {
 
   // ─── each connection provider's account limit ──────────────────────────
   validateConnectionLimits(config).forEach((error) => errors.push(error));
+
+  // ─── each link type a desktop app adds has a name ──────────────────────
+  validateLinkTypes(config).forEach((error) => errors.push(error));
 
   // ─── nothing takes the unsubscribe groups of every email away ──────────
   validateEmailGroups(config).forEach((error) => errors.push(error));

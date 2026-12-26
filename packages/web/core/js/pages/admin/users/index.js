@@ -14,6 +14,7 @@ import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
+import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
 // State
@@ -26,18 +27,6 @@ let currentSearch = '';
 let loadingMore = false;
 
 const PAGE_SIZE = 25;
-
-// Human labels for Firebase Auth provider ids
-const PROVIDER_LABELS = {
-  'password': 'Password',
-  'google.com': 'Google',
-  'apple.com': 'Apple',
-  'github.com': 'GitHub',
-  'facebook.com': 'Facebook',
-  'twitter.com': 'X',
-  'microsoft.com': 'Microsoft',
-  'phone': 'Phone',
-};
 
 // Module
 export default () => {
@@ -205,7 +194,7 @@ function renderRow(row) {
 
   // Sign-in cell (providers + last sign-in)
   const providers = (auth?.providers || [])
-    .map((id) => `<span class="omega-chip">${escape(PROVIDER_LABELS[id] || id)}</span>`)
+    .map((id) => `<span class="omega-chip">${escape(providerName(id))}</span>`)
     .join(' ');
   const lastSignIn = auth?.lastSignIn
     ? `<div class="text-muted mt-1" style="font-size: 0.7rem;">${escape(formatTimeAgo(new Date(auth.lastSignIn).getTime()))}</div>`
@@ -427,7 +416,7 @@ async function signInAsUser(uid, email) {
     const signinUrl = new URL(siteUrl('/signin'), window.location.origin);
     signinUrl.searchParams.set('authSignout', 'true');
     signinUrl.searchParams.set('authCustomToken', token);
-    signinUrl.searchParams.set('returnUrl', siteUrl('/dashboard/account'));
+    signinUrl.searchParams.set('returnUrl', '/dashboard/account');
 
     showSignInAsModalReady(email, signinUrl.toString());
   } catch (error) {

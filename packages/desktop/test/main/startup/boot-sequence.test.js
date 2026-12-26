@@ -5,7 +5,7 @@ const { describe, inApp } = require('@omega.js/desktop/test');
 
 // Every library src/main.js assigns, by its property name
 const LIBS = [
-  'storage', 'theme', 'fontawesome', 'sentry', 'protocol', 'deepLink', 'authFlow', 'appState',
+  'storage', 'theme', 'fontawesome', 'sentry', 'protocol', 'deepLink', 'appState',
   'ipc', 'autoUpdater', 'tray', 'menu', 'contextMenu', 'startup', 'auth', 'windows', 'context',
   'usage', 'remoteConfig', 'remoteScripts', 'analytics', 'restartManager',
 ];
@@ -20,7 +20,7 @@ describe('boot sequence (main)', () => {
       assert.ok(brandId);
     });
 
-    // The 22 libraries, each a plain property of the one instance and each
+    // The 21 libraries, each a plain property of the one instance and each
     // brought up by initialize(). `auth` is the main-side auth (lib/auth.js);
     // the instance holds no `omega` property.
     test('every library is on the instance and initialized', () => ({
@@ -31,7 +31,7 @@ describe('boot sequence (main)', () => {
     }), ({ missing, uninitialized, count, nested }) => {
       assert.deepStrictEqual(missing, []);
       assert.deepStrictEqual(uninitialized, [], `not initialized by the boot: ${uninitialized.join(', ')}`);
-      assert.strictEqual(count, 22);
+      assert.strictEqual(count, 21);
       assert.strictEqual(nested, 'undefined');
     });
 

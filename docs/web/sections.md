@@ -236,6 +236,8 @@ validation is warn-only: unknown args warn with did-you-mean, type
 mismatches warn, nothing throws. Schema names are API — renames follow
 deprecation discipline.
 
+- A `section.json5` that cannot be read is no warning: it fails the build, naming the file and the reason. In `omega dev` the save is reported and the watch goes on.
+
 **Defaults ownership**: a single-page section lifts that page's default copy
 into its json5 (hero). A section SHARED by multiple pages (testimonials, cta,
 newsletter-cta) keeps json5 defaults NEUTRAL — mechanical knobs only — and

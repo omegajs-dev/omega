@@ -18,10 +18,11 @@ npm install @omega.js/backend
 ```
 
 **Requirements:**
-- Node.js 24 on your machine (omega writes it into your project's `.nvmrc` and `package.json`; Cloud Functions runs the Node 22 runtime)
+- Node.js 24 on your machine (omega writes it into your project's `.nvmrc` and `package.json`; Cloud Functions runs Node 24 too)
+- The Firebase CLI, 15.34.1 or newer, on your machine (`npx omega status` names what is missing)
 - Firebase project with Firestore and Authentication enabled
 - `service-account.json` - Firebase service account credentials
-- `config/omega.json5` - OMEGA configuration file (in your functions directory)
+- `config/omega.json5` - OMEGA configuration file (at the brand root, or in the project's own folder for a backend used alone)
 
 ## Quick Start
 
@@ -34,14 +35,18 @@ omega.initialize({
   identity: true,
 });
 
-// Create a custom function
-omega.functions.myEndpoint = omega.firebase.functions
-  .runWith({ memory: '256MB', timeoutSeconds: 120 })
-  .region(omega.project.resourceZone)
-  .https.onRequest((req, res) => omega.routes.run('myEndpoint', { req, res }, { /* options */ }));
+// Create a custom function (Cloud Functions v2)
+const { https } = omega.firebase.functions;
+
+omega.functions.myEndpoint = https.onRequest(
+  { timeoutSeconds: 120 },
+  (req, res) => omega.routes.run('myEndpoint', { req, res }, { /* options */ }),
+);
 
 module.exports = omega.functions;
 ```
+
+- Region, memory (512 MB) and the account it runs as come from omega: [what omega sets for every function](../../docs/backend/routes.md#what-omega-sets-for-every-function).
 
 Create `src/routes/myEndpoint/index.js`:
 
@@ -81,7 +86,7 @@ omega.initialize(options);
 | Option | Default | Description |
 |--------|---------|-------------|
 | `projectType` | `targets.backend.projectType` (default `'firebase'`) | `'firebase'` for Cloud Functions, `'custom'` for an Express server on `PORT`. The brand's `config/omega.json5` is the switch; pass it here only to override the config |
-| `identity` | `true` | Wire the blocking auth functions (`beforeCreate`, `beforeSignIn`) |
+| `identity` | `true` | Wire the blocking auth functions (`omega_authBeforeCreate`, `omega_authBeforeSignIn`) |
 | `routes` | `'/routes'` | Directory for custom route handlers |
 | `schemas` | `'/schemas'` | Directory for schema definitions |
 | `resourceZone` | `'us-central1'` | Firebase/GCP region |
@@ -90,7 +95,7 @@ omega.initialize(options);
 | `serviceAccountPath` | `'service-account.json'` | Path to Firebase service account (local scripts only) |
 | `checkNodeVersion` | `true` | Validate Node.js version on startup |
 | `uniqueAppName` | none | The Firebase Admin app name |
-| `cwd` | `process.cwd()` | The functions directory |
+| `cwd` | `process.cwd()` | The folder the backend runs from: the built `dist/`, live and on the local emulator |
 | `logSavePath` | `false` | A file the logger also writes to |
 | `useFirebaseLogger` | `true` | Route `console` to Cloud Logging in production |
 | `express.bodyParser.json` | `{ limit: '100kb' }` | Express JSON body parser options |
@@ -100,7 +105,9 @@ The test runner calls `initialize({ runnerHost: true })`: that alone turns off t
 
 ## Configuration File
 
-Create `config/omega.json5` in your functions directory (the first verb scaffolds it from the template). Shared sections (`brand`, `cloud`, `analytics`, `payment`, `monitoring`, `connections`) sit at the top level with identical spelling in every OMEGA project; backend-specific settings live under `targets.backend`. Secrets NEVER go in this file — they belong in `.env` (the loader hard-fails on secret-shaped keys).
+In a brand the file is `config/omega.json5` at the brand root. A backend used alone has one in its own folder, which the first verb scaffolds from the template.
+
+Shared sections (`brand`, `cloud`, `analytics`, `payment`, `monitoring`, `marketing`, `connections`) sit at the top level with identical spelling in every OMEGA project; backend-specific settings live under `targets.backend`. Secrets NEVER go in this file: they belong in `.env` (the loader hard-fails on secret-shaped keys).
 
 ```json5
 {
@@ -133,7 +140,7 @@ Create `config/omega.json5` in your functions directory (the first verb scaffold
     provider: 'firebase',
     config: {
       apiKey: 'xxx',
-      authDomain: 'your-brand.com', // brand host — the web build self-hosts /__/auth/*
+      authDomain: 'example.com', // the host of brand.url: the website serves /__/auth/* itself
       projectId: 'project-id',
       storageBucket: 'project-id.appspot.com',
       messagingSenderId: '123456789',
@@ -142,12 +149,10 @@ Create `config/omega.json5` in your functions directory (the first verb scaffold
     },
   },
   repo: { provider: 'github', owner: 'your-org' }, // the CMS commits to <brand.id>-omega under it
+  marketing: { /* campaigns, newsletter, prune: `omega manage` reads these shared lines alone */ },
+  reviews: { sites: ['trustpilot.com'] },
   targets: {
-    backend: {
-      type: 'backend',
-      marketing: { /* campaigns, newsletter, prune */ },
-      reviews: { enabled: true, sites: ['trustpilot.com'] },
-    },
+    backend: { type: 'backend' },
   },
 }
 ```
@@ -282,16 +287,19 @@ The main API endpoint serves the framework's built-in routes and the MCP endpoin
 
 | Function | Trigger | Description |
 |----------|---------|-------------|
-| `omega_authBeforeCreate` | `beforeUserCreated` | Runs before user creation, can block signup |
-| `omega_authBeforeSignIn` | `beforeUserSignedIn` | Runs before sign-in, can block login |
-| `omega_authOnCreate` | `onCreate` | Runs after user creation, creates user document |
-| `omega_authOnDelete` | `onDelete` | Runs when user is deleted, cleanup |
+| `omega_authBeforeCreate` | `beforeUserCreated` | The gate: a throwaway address, too many sign-ups from one IP, then your `before-create` hook. Can block the sign-up |
+| `omega_authBeforeSignIn` | `beforeUserSignedIn` | Runs your `before-signin` hook and nothing else. Can block the sign-in |
+| `omega_authOnCreate` | `onUserCreated` | Writes the account's whole base record, then runs your `on-create` hook |
+| `omega_authOnDelete` | `onUserDeleted` | Deletes the record, takes the address off the mailing lists, then your `on-delete` hook |
 
 ### Firestore Events
 
 | Function | Trigger | Description |
 |----------|---------|-------------|
-| `omega_notificationsOnWrite` | `onWrite` | Triggers on `notifications/{id}` changes |
+| `omega_notificationsOnWrite` | `onDocumentWritten` | A write in `notifications/{token}` |
+| `omega_paymentsWebhookOnWrite` | `onDocumentWritten` | Processes a payment event in `payments-webhooks/{eventId}` |
+| `omega_paymentsDisputeOnWrite` | `onDocumentWritten` | Processes a dispute in `payments-disputes/{alertId}` |
+| `omega_usersSignupOnWrite` | `onDocumentWritten` | The slow work of a finished sign-up, `users-signups/{uid}`: the name, the referral, the lists, the mails, then your `on-signup` hook |
 
 ### Cron Jobs
 
@@ -317,12 +325,15 @@ export default async ({ ctx, omega, context }) => {
 A trigger of your own runs its handler through the framework with `omega.events.run(name, payload)`; the handler receives `{ ctx, omega, user, context, change, snapshot }`:
 
 ```javascript
-omega.functions.usersOnCreate = omega.firebase.functions
-  .auth.user()
-  .onCreate((user, context) => omega.events.run('users/on-create', { user, context }));
+const { firestore } = omega.firebase.functions;
+
+omega.functions.itemsOnCreate = firestore.onDocumentCreated(
+  'items/{id}',
+  ({ snapshot, context }) => omega.events.run('items/on-create', { snapshot, context }),
+);
 ```
 
-`'users/on-create'` loads `src/events/users/on-create.js` (staged to `dist/events/`).
+`'items/on-create'` loads `src/events/items/on-create.js` (staged to `dist/events/`).
 
 ## Email System
 
@@ -330,7 +341,7 @@ Unified MJML-based email rendering for transactional, marketing, and newsletter 
 
 - **Unified pipeline** — shared `prepare.js` layer for brand, sender, content, signoff, categories, unsubscribe URL
 - **Composable template system** — `base.js` provides building blocks (skeleton, logo, card wrapper, signoff, button, footer); templates compose what they need
-- **4 email templates** — `card` (default workhorse), `plain` (personal email feel), `order` (all 9 payment event types), `feedback` (rating faces)
+- **The email templates**: `card` (default workhorse), `plain` (personal email feel), `order` (every payment email), `feedback` (rating faces)
 - **MJML compilation** — templates return MJML strings, compiled to email-safe HTML via the `mjml` package
 - **Hidden ASM + category tags** — baked into the skeleton to suppress SendGrid's auto-unsubscribe and enable email sorting
 
@@ -356,18 +367,18 @@ Built-in marketing system with multi-provider support (SendGrid + Beehiiv + FCM 
 - **Recurring campaigns** — seasonal sales, newsletters with automatic sendAt advancement
 - **Newsletter generator** — AI-assembled newsletters from parent server content sources
 - **Newsletter-driven blog articles** — `content.article.enabled` expands the newsletter's lead section into a full blog post (via Ghostii → `admin/post`) and links to it with a "Read the full article" CTA
-- **Segment SSOT** — 22 segment definitions resolved to provider IDs at runtime
-- **UTM auto-tagging** — brand domain links tagged automatically in marketing + transactional emails
+- **Segment SSOT**: one list of segment definitions, resolved to provider IDs at runtime
+- **UTM auto-tagging**: every link of a marketing or transactional email gets the brand's `utm_` values
 - **Contact pruning** — monthly 2-stage re-engagement + deletion of inactive contacts
 - **Template variables** — `{brand.name}`, `{holiday.name}`, `{season.name}`, `{date.*}` resolved at send time
 
-Configure via the `marketing` section under `targets.backend` in `config/omega.json5`. See [docs/backend/marketing-campaigns.md](../../docs/backend/marketing-campaigns.md) and [docs/backend/marketing-fields.md](../../docs/backend/marketing-fields.md) for full documentation.
+Configure it in the shared `marketing` section of `config/omega.json5`, never under `targets.backend`: `omega manage` reads the shared lines alone. See [docs/backend/marketing-campaigns.md](../../docs/backend/marketing-campaigns.md) and [docs/backend/marketing-fields.md](../../docs/backend/marketing-fields.md) for full documentation.
 
 ## Marketing Consent
 
 GDPR/CASL-compliant consent capture and cross-provider unsubscribe sync.
 
-- **Two-checkbox signup form** — separate legal (required) and marketing (optional) consent
+- **Two boxes on the sign-up page**: legal (required) and marketing (optional). A signed-in person who has not agreed meets the same two on `/agree`
 - **Canonical user-doc shape** — `consent.{legal,marketing}.{status, grantedAt, revokedAt}` with full audit metadata (timestamp, source, IP, exact label text)
 - **Server-authoritative timestamps** — client timestamps ignored, defending against clock manipulation
 - **Account-page toggle** — `/account` notifications section lets logged-in users opt in/out, hits both SendGrid + Beehiiv
@@ -376,7 +387,7 @@ GDPR/CASL-compliant consent capture and cross-provider unsubscribe sync.
 - **Parent forwarder** — single public webhook endpoint (`/marketing/webhook/forward`) on the parent @omega.js/backend fans out to every brand's child @omega.js/backend so each one updates its own Firestore
 - **Library-level consent gate** — `email.add()` and `email.sync()` skip users whose `consent.marketing.status === 'revoked'` (covers every call site: payment syncs, admin re-syncs, newsletter form); admin contact DELETE mirrors `revoked` back to the user doc so removals stick
 
-See [docs/backend/consent.md](../../docs/backend/consent.md) for the full architecture, source enum reference, migration script template, and provider configuration steps.
+See [docs/backend/consent.md](../../docs/backend/consent.md) for the full architecture, the source of each answer, the users migration, and the provider configuration steps.
 
 ## Context and Services
 
@@ -439,6 +450,7 @@ user.active;          // an active paid plan (including trialing and cancelling)
 user.trialing;
 user.cancelling;
 user.everPaid;
+user.agreed;          // the person agreed to the terms (true for a service's account too)
 user.profile;         // { displayName, photoURL, emailVerified } from the ID token
 user.toJSON();        // the stored document alone
 
@@ -451,11 +463,13 @@ user.toJSON();        // the stored document alone
     expires: { timestamp, timestampUNIX },
     trial: { claimed, expires: {...} },
     cancellation: { pending, date: {...} },
-    limits: {},
     payment: { provider, resourceId, frequency, startDate, updatedBy }
   },
   roles: { admin, betaTester, developer },
-  affiliate: { code, referrals, referrer },
+  flags: { signupProcessed },
+  affiliate: { code, referrals },
+  attribution: { affiliate, first, last },
+  consent: { legal, marketing },
   metadata: { created, updated },
   activity: { geolocation, client },
   api: { clientId, privateKey },
@@ -666,40 +680,42 @@ The pipeline authenticates once per request before the route runs; `ctx.authenti
 
 ## CLI Commands
 
-@omega.js/backend includes a CLI for development and deployment:
+- The package brings the `omega` command. In a brand, run it at the brand's root and name the backend. A project that is a backend alone drops `--target`:
 
 ```bash
-# Install globally or use npx
-npm install -g @omega.js/backend
-# or
-npx @omega.js/backend <command>
+npx omega <command> --target=backend
 ```
+
+- There is no setup command: a command that works on the project first brings its framework files up to date.
+- The full table, with every flag: [docs/backend/index.md](../../docs/backend/index.md#cli).
 
 | Command | Description |
 |---------|-------------|
-| `mgr setup` | Run Firebase project setup and validation |
-| `mgr serve` | Start local Firebase emulator |
-| `mgr deploy` | Deploy functions to Firebase |
-| `mgr test [paths...]` | Run integration tests |
-| `mgr emulator` | Start Firebase emulator (keep-alive mode; HTTPS proxy on the public port, `--no-https` for plain http) |
-| `mgr stripe` | Start Stripe CLI webhook forwarding to local server |
-| `mgr version`, `mgr v` | Show @omega.js/backend version |
-| `mgr clear` | Clear cache and temp files |
-| `mgr install`, `mgr i` | Install @omega.js/backend (local — links every `@omega.js/*` dep from the Omega monorepo — or production) |
-| `mgr clean` | Clean and reinstall npm modules (alias `clean:npm`) |
-| `mgr help`, `mgr -h` | Print the command listing; bare `mgr` runs `setup`, unknown commands print the listing and exit 1 |
-| `mgr firestore:indexes:get` | Get Firestore indexes |
-| `mgr cwd` | Show current working directory |
-| `mgr firestore:get <path>` | Read a Firestore document |
-| `mgr firestore:set <path> '<json>'` | Write/merge a Firestore document (emulator unless `--production`) |
-| `mgr firestore:query <collection>` | Query a Firestore collection |
-| `mgr firestore:delete <path>` | Delete a Firestore document (emulator unless `--production`) |
-| `mgr auth:get <uid-or-email>` | Get an Auth user by UID or email |
-| `mgr auth:list` | List Auth users |
-| `mgr auth:delete <uid-or-email>` | Delete an Auth user (emulator unless `--production`) |
-| `mgr auth:set-claims <uid-or-email> '<json>'` | Set custom claims on an Auth user (emulator unless `--production`) |
-| `mgr logs:read` | Fetch Cloud Function logs from Google Cloud Logging |
-| `mgr logs:tail` | Stream live Cloud Function logs |
+| `omega dev` | The dev loop, what `npm start` runs: the project's checks, then the whole emulator suite |
+| `omega emulator` | Start the Firebase emulators and keep them running (HTTPS proxy on the public port, `--no-https` for plain http) |
+| `omega serve` | Serve the functions locally with Firebase's own `serve` |
+| `omega watch` | Reload the functions when a file changes |
+| `omega build` | Stage `src/` into `dist/` |
+| `omega clean` | Empty `dist/`, the build output, and touch nothing else |
+| `omega test [paths...]` | Run the project's checks, then its test suites |
+| `omega deploy` | Deploy the functions to Firebase through GitHub, or from this computer with `--direct` |
+| `omega update` | Bring the dependencies up to date. `--dry-run` only names them |
+| `omega stripe` | Forward Stripe webhooks to the local server |
+| `omega indexes` | Write the live Firestore indexes into `firestore.indexes.json` |
+| `omega firestore:get <path>` | Read a Firestore document |
+| `omega firestore:set <path> '<json>'` | Write or merge a Firestore document |
+| `omega firestore:query <collection>` | Query a Firestore collection |
+| `omega firestore:delete <path>` | Delete a Firestore document |
+| `omega auth:get <uid-or-email>` | Get an Auth user |
+| `omega auth:list` | List Auth users |
+| `omega auth:delete <uid-or-email>` | Delete an Auth user |
+| `omega auth:set-claims <uid-or-email> '<json>'` | Set custom claims on an Auth user |
+| `omega auth:token <uid-or-email>` | Make a sign-in token for a user, with a link that signs in |
+| `omega logs:read` | Fetch the functions' logs from Google Cloud Logging |
+| `omega logs:tail` | Stream the functions' logs live |
+| `omega mcp` | Start the MCP server, for Claude |
+| `omega version`, `omega cwd`, `omega clear` | Print the version, print the project's folder, clear the terminal |
+| `omega help` | Print the list of commands, as `omega` alone does. An unknown command prints it too and exits 1 |
 
 Every Firestore/Auth subcommand, reads and writes alike, targets the local emulator by default and reaches live only with `--production` (one rule, no exceptions; `--emulator` is accepted but just names the default). A delete under `--production` asks first, and `--yes` approves it ([Questions and --yes](../../docs/devkit/index.md#questions-and---yes)). All of them support `--raw` for compact JSON output, and every one prints the stack it hit.
 
@@ -707,7 +723,7 @@ Logs commands support `--fn <name>` (function name filter), `--severity <level>`
 
 ## Environment Variables
 
-Set these in your `functions/.env` file:
+Set these in the brand's `.env`, or in the project's own for a backend used alone:
 
 | Variable | Description |
 |----------|-------------|
@@ -739,7 +755,14 @@ npx omega test
 
 `npx omega emulator` **seeds the test personas on boot** (same wipe-and-create pass the test runner uses), so an emulator-connected dev site is signin-able immediately — any persona email + the deterministic `TEST_ACCOUNT_PASSWORD` (`omega-test-password`). Pass `--no-seed` to boot without seeding. Seeding is non-fatal: if it fails (e.g. missing config), the emulator keeps running. See [docs/backend/test-framework.md](../../docs/backend/test-framework.md#personas-n6).
 
-**Ports auto-allocate (N7)**: boot resolves each emulator port from firebase.json, bumping +1 when taken — so a second brand's emulator runs ALONGSIDE the first instead of killing it (bumped runs boot via a generated, gitignored `firebase.resolved.json`; the committed firebase.json never changes). The resolved map publishes to `.temp/ports.json` (sibling processes — `omega test` reads it automatically) and `OMEGA_<NAME>_PORT` env (URL getters). Pin a port explicitly with the config `ports` section — pins never bump (busy pin = hard error). Single-brand dev on free defaults behaves exactly as before. `mgr serve` and `mgr emulator` allocate the same way (`--port` pins) and publish `https` (the mkcert proxy on the public port) + `hosting` (the internal plain-http port) so siblings — including `omega dev`'s page chrome — follow even a bumped run; Stripe forwarding targets the resolved plain-http port. A port another program takes while the stack comes up is named at once: `omega emulator` and `omega test` start once more on a free one, `omega serve` ends with exit code 1. Hosting never takes port 5001, which Firebase does not serve it on: a bump passes over it, and a pin is refused ([docs/shared/config.md](../../docs/shared/config.md#port-auto-allocation-n7)). Plain-http requests to the public port get a 307 redirect to https (typing `http://localhost:5002` lands in the right place). Pass `--no-https` (or run without mkcert installed) for plain http on the public port; the emulator an `omega test` run auto-starts is always plain.
+**The ports find their own place** ([docs/shared/config.md](../../docs/shared/config.md#port-auto-allocation-n7)):
+
+- Each emulator takes its port from `firebase.json`, or the next free one, so two brands run side by side. The committed `firebase.json` never changes: such a run starts from a generated, gitignored `firebase.resolved.json`.
+- `omega serve` and `omega emulator` do the same. `--port`, or the config's `ports` section, pins one: a pin never moves, and a busy one is an error.
+- The ports in use are written to `.temp/ports.json`, which `omega test` reads, and to the `OMEGA_<NAME>_PORT` variables. Stripe's webhooks are sent to the plain `http` one.
+- A port another program takes while the stack comes up is named at once. `omega emulator` and `omega test` start once more on a free one, and `omega serve` ends with exit code 1.
+- Hosting never takes port 5001, which Firebase does not serve it on: the search passes over it, and a pin is refused.
+- The public port speaks https through a local proxy, and plain `http://localhost:5002` is sent there. With `--no-https`, or with no mkcert on the computer, it speaks plain http. The emulator an `omega test` run starts by itself always does.
 
 ### Extended Mode (real APIs)
 
@@ -789,7 +812,7 @@ Every log is truncated on each run (`logs/` is gitignored; `dist/` output is git
 ### Test Locations
 
 - **@omega.js/backend core tests:** `test/` in the package
-- **Project tests:** `test/` at the target root (not inside `functions/`)
+- **Project tests:** `test/` at the target root, beside `src/`
 
 Name each file `<concern>.test.js`, mirroring the source path it tests (`src/routes/notes/` → `test/routes/notes/post.test.js`): the suffix is how the runner finds a suite, and a `_`-prefixed file or folder is support code that never runs.
 
@@ -859,15 +882,18 @@ See [docs/backend/test-framework.md](../../docs/backend/test-framework.md) for t
 
 ### Product Configuration
 
-Products are defined in `config.payment.products` with flat prices and per-provider IDs:
+Products are defined in `config.payment.products` with flat prices and per-provider IDs. Each names only its value of a feature. The feature itself is defined once, in the top-level `features` catalog ([docs/shared/config.md](../../docs/shared/config.md#the-features-catalog-features-and-a-products-values--647)):
 
 ```javascript
+features: {
+  requests: { name: 'Requests', usage: {} }, // `usage` makes it a counted one
+},
 payment: {
   products: [
-    { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 10 } },
+    { id: 'basic', name: 'Basic', type: 'subscription', features: { requests: 10 } },
     {
       id: 'plus', name: 'Plus', type: 'subscription',
-      limits: { requests: 100 }, trial: { days: 14 },
+      features: { requests: 100 }, trial: { days: 14 },
       prices: { monthly: 28, annually: 276 },  // also supports 'weekly' and 'daily'
       stripe: { productId: 'prod_xxx' },
       paypal: { productId: 'PROD-abc123' },

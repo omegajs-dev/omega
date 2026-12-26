@@ -8,7 +8,7 @@ Routes live at `src/routes/{path}/{method}.js` (staged to `dist/` by `omega buil
 
 A route is an **ES module whose one default export is an async function receiving one object**, which the request pipeline builds (`src/omega/pipeline.js`):
 
-- Every handler file (routes, schemas, events, cron jobs, auth hooks, payment transitions) loads through ONE loader, `loadHandler(filePath)` (`src/omega/libraries/load-handler.js`), which reads the default export.
+- Every handler file (routes, schemas, events, cron jobs, auth hooks, payment transitions) loads through ONE loader, `loadHandler(filePath)` (`src/omega/libraries/load-handler.js`), which reads the default export. A route goes through `loadRoute(filePath)` beside it, which also reads what the route says of [its body](#a-route-whose-body-is-somebody-elses-words).
 - A file still in the CommonJS form (`module.exports = ...`) is refused by name: `<file> must be an ES module with one default export (export default async (...) => {})`. There is no second read.
 - The consumer `mcp.js` is read by the same devkit check with the array kind (`src/mcp/utils.js`); its refusal: [mcp.md](mcp.md#consumer-mcp-tools).
 - Inside a handler, packages and helpers come in with `import`, and the file's own folder is `import.meta.dirname`. A helper module beside it may stay CommonJS; the handler imports it.
@@ -86,6 +86,21 @@ Immutable fields (`id`, `owner`, `stats`, `metadata.created`) should NOT be edit
 - `admin.firestore().doc('collection/id')` shorthand for Firestore access ([firestore.md](firestore.md))
 - Timestamps under `metadata.{created,updated}` ([firestore.md](firestore.md#document-metadata))
 
+### A route whose body is somebody else's words
+
+- The pipeline writes each request's input to the log with credentials and people hidden ([logging.md](../shared/logging.md#pii-and-secrets)). It knows a person by an address or by a field's name.
+- The body of another service's webhook names a person in fields of its own. A route that takes such a body, or a mail somebody wrote, says so beside its handler:
+
+  ```javascript
+  export const privateBody = true;
+
+  export default async ({ ctx, data }) => { };
+  ```
+
+- Its log lines then hold the names of the body's fields and the event's id and type, never a value.
+- omega's own webhooks, `POST /admin/email` and the admin's Firestore query say it already. A webhook of your own needs the line.
+- A route that does not exist, or does not load, is logged the same way.
+
 ### The `test/` route folder is development-only
 
 `routes/test/*` (the framework's own routes AND any a consumer adds under that folder) answers **404 in production**. The guard lives once, as the request pipeline's `guardDevOnly` step (`src/omega/pipeline.js`, `isDevOnlyRouteBlocked()`), the single place every request path converges (the deployed `omega_api` function, a consumer's own function through `omega.routes.run()`, and the custom server), so a NEW test route is gated the day it lands. Under the emulator (`isDevelopment()`/`isTesting()`) every one of them serves normally.
@@ -114,9 +129,14 @@ Both the gate and the module loader read the route path **normalized** (`path.po
 
 `omega manage`'s live API check reads it on a real host (`@omega.js/manager`'s testing service) and the test runner reads it to confirm the emulator's project and mode. `test/health` still serves the same handler in dev/testing for anything that has not moved yet, but it is a `test/` route — **404 in production** like the rest of the folder. Point liveness checks at `/omega/health`.
 
+### `POST /restart` ends every request on that instance
+
+- `POST /omega/restart` is an admin's way to end one running copy of `omega_api`. One copy serves many requests at once, so the others running on it end with it.
+
 ### Functions entry point (`src/index.js`)
 
-The package's main export is the ONE instance; a consumer never writes `new`. `initialize()` is synchronous (Firebase reads the file's exports at module load) and returns the instance. `omega.functions` is the Cloud Functions map the framework filled (`omega_api`, the auth and Firestore triggers, the cron schedules); a function of your own joins it, and the map is the file's export:
+- The package's main export is the ONE instance; a consumer never writes `new`. `initialize()` is synchronous (Firebase reads the file's exports at module load) and returns the instance.
+- `omega.functions` is the Cloud Functions map the framework filled (`omega_api`, the auth and Firestore triggers, the cron schedules). A function of your own joins it, and the map is the file's export:
 
 ```javascript
 const omega = require('@omega.js/backend');
@@ -124,6 +144,8 @@ const omega = require('@omega.js/backend');
 omega.initialize({
   identity: false,
 });
+
+const { https } = omega.firebase.functions;
 
 /**
  * @route /items
@@ -134,17 +156,35 @@ omega.initialize({
  * @method PUT    /items/:itemId    - Update an item
  * @method DELETE /items/:itemId    - Delete an item
  */
-omega.functions.items = omega.firebase.functions
-  .runWith({ memory: '256MB', timeoutSeconds: 120 })
-  .region(omega.project.resourceZone)
-  .https.onRequest((req, res) => omega.routes.run('items', { req, res }));
+omega.functions.items = https.onRequest(
+  { timeoutSeconds: 120 },
+  (req, res) => omega.routes.run('items', { req, res }),
+);
 
 module.exports = omega.functions;
 ```
 
-`omega.firebase.functions` is the `firebase-functions/v1` SDK. `omega.routes.run(name, { req, res }, options)` runs the request through the same pipeline `omega_api` does, against the consumer's `routes/<name>/`. The schema defaults to the route name (`omega.routes.run('items', { req, res })` loads `src/schemas/items/`). The function's region must be `omega_api`'s, `omega.project.resourceZone`, because the hosting rewrite below reaches a function in that one region.
+- `omega.firebase.functions` is the `firebase-functions/v2` SDK: `https`, `firestore`, `scheduler`, `pubsub`, `identity`, `tasks` and the rest.
+- `omega.routes.run(name, { req, res }, options)` runs the request through the same pipeline `omega_api` does, against the consumer's `routes/<name>/`. The schema defaults to the route name (`omega.routes.run('items', { req, res })` loads `src/schemas/items/`).
+- A consumer route is reachable ONLY through its own function and its own rewrite, at its own path (`/items`, never `/omega/items`): `omega_api` and `/omega/*` serve the framework's routes and the MCP endpoint, nothing else.
 
-A consumer route is reachable ONLY through its own function and its own rewrite, at its own path (`/items`, never `/omega/items`): `omega_api` and `/omega/*` serve the framework's routes and the MCP endpoint, nothing else.
+### What omega sets for every function
+
+- `initialize()` sets what all functions share, a brand's own included. The first argument of a function says only what differs.
+
+| Setting | Value |
+|---|---|
+| Region | `omega.project.resourceZone`. The hosting rewrite below reaches a function in that one region |
+| Memory | `512MiB`. Another size is written `'1GiB'`; the form `'1GB'` is dropped without a word |
+| Processor | A whole one, Firebase's default |
+| Requests at once | 80 in one copy, Firebase's default |
+| Account | The project's Firebase Admin account, the one `service-account.json` names |
+
+- **Never call `setGlobalOptions()` in a brand.** A second call replaces these settings whole, the account included.
+- **Keep nothing of a request in a variable outside the handler.** One copy serves many requests at once, so another request reads it. `{ concurrency: 1 }` on a function turns that off for it.
+- **A web function is open to everybody**, and its route checks the caller. The Firebase CLI opens each one when it creates it.
+  - One whose opening failed at its first deploy answers 403 and stays closed. Give it `{ invoker: 'public' }`, which every deploy then sets.
+- **A task function** (`tasks.onTaskDispatched`) is not open to the web.
 
 ### The pipeline options
 
@@ -218,25 +258,35 @@ export default async ({ ctx, omega, change, context }) => {
 };
 ```
 
-Which payload keys carry a value is the TRIGGER's business: auth events bring `user` (the Auth `UserRecord`) and `context`, Firestore document triggers bring `change` (or `snapshot`) and `context`; the rest arrive `undefined`. `ctx` (a fresh `Context` per event, with `ctx.request` null) and `omega` always ride. When `omega.handlers[<function name>]` is set, the dispatcher calls it as `hook(args, 'pre')` before the handler and `hook(args, 'post')` after it (the name is the running function's, `ctx.meta.name`).
-
-The framework wires its own triggers in `src/omega/index.js`, each through the dispatcher:
-
-```javascript
-functions.omega_notificationsOnWrite = fn({memory: '256MB', timeoutSeconds: 60})
-  .firestore.document('notifications/{token}')
-  .onWrite((change, context) => event('firestore/notifications/on-write.js', { change, context }));
-```
-
-A **consumer project** wires its own trigger to `omega.events.run(name, payload)`, which runs the handler through the same dispatcher. The payload is whatever the trigger hands over (`{ user, context }`, `{ snapshot, context }`, `{ change, context }`):
+- Which payload keys carry a value is the TRIGGER's business: auth events bring `user` (the Auth `UserRecord`) and `context`, Firestore document triggers bring `change` (or `snapshot`) and `context`; the rest arrive `undefined`.
+- `ctx` (a fresh `Context` per event, with `ctx.request` null) and `omega` always ride.
+- When `omega.handlers[<function name>]` is set, the dispatcher calls it as `hook(args, 'pre')` before the handler and `hook(args, 'post')` after it (the name is the running function's, `ctx.meta.name`).
+- The framework wires its own triggers in `src/omega/index.js`, each through the dispatcher. A **consumer project** wires its own trigger to `omega.events.run(name, payload)`, which runs the handler through the same dispatcher:
 
 ```javascript
-omega.functions.usersOnCreate = omega.firebase.functions
-  .auth.user()
-  .onCreate((user, context) => omega.events.run('users/on-create', { user, context }));
+const { firestore } = omega.firebase.functions;
+
+omega.functions.itemsOnCreate = firestore.onDocumentCreated(
+  'items/{id}',
+  ({ snapshot, context }) => omega.events.run('items/on-create', { snapshot, context }),
+);
 ```
 
-A relative name loads `${omega.cwd}/events/<name>.js`, the STAGED copy (`dist/events/`, the deployed functions source), so author it at `src/events/users/on-create.js` and let `omega build` stage it. A name starting with `/` is used verbatim, which is how the framework points at its own.
+- The payload is what the trigger's event hands over under these names:
+
+| Trigger | The call | What its event hands over |
+|---|---|---|
+| A new document | `firestore.onDocumentCreated(path, handler)` | `{ snapshot, context }` |
+| Any write of a document | `firestore.onDocumentWritten(path, handler)` | `{ change, context }` |
+| A new account | `identity.onUserCreated(handler)` | `{ user, context }` |
+| A Pub/Sub message | `pubsub.onMessagePublished(topic, handler)` | `{ message, context }` |
+| A schedule | `scheduler.onSchedule(schedule, handler)` | `{ context }` |
+
+- `omega.events.run()` hands on `user`, `context`, `change` and `snapshot` alone, so a Pub/Sub or a scheduled function runs its own code.
+- `context.eventId` of a scheduled run is the schedule's name, the same on every run. It cannot tell two runs apart.
+- A function still written in the form of Cloud Functions v1 fails as it loads, with `runWith is not a function` or the like. The table of old and new forms: [breaking-changes.md](../shared/breaking-changes.md#2026-12-25-every-backend-function-runs-on-cloud-functions-v2-1533).
+
+A relative name loads `${omega.cwd}/events/<name>.js`, the STAGED copy (`dist/events/`, the deployed functions source), so author it at `src/events/items/on-create.js` and let `omega build` stage it. A name starting with `/` is used verbatim, which is how the framework points at its own.
 
 Throwing is the error contract: an `HttpsError` or an explicit numeric 4xx `code` rejects untouched (the trigger's client fault), and anything else is reported (logged AND captured to Sentry) as a server fault.
 

@@ -9,7 +9,7 @@ import extension from './lib/extension.js';
 import { createLogger } from './lib/logger-lite.js';
 import Messaging from './lib/messaging.js';
 import { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } from './utils/mode-helpers.js';
-import { getApiUrl } from './utils/url-helpers.js';
+import { getApiUrl, getWebsiteUrl } from './utils/url-helpers.js';
 
 /**
  * The members every extension context carries, built for one context name.
@@ -92,6 +92,16 @@ class Omega {
    */
   getApiUrl(environment, options) {
     return getApiUrl(this, environment, options);
+  }
+
+  /**
+   * The website's address (the local site in development and testing), for every link out to it.
+   * @param {string} [environment] - an override of the running environment.
+   * @param {object} [options] - See getApiUrl.
+   * @returns {string} the website's address.
+   */
+  getWebsiteUrl(environment, options) {
+    return getWebsiteUrl(this, environment, options);
   }
 }
 

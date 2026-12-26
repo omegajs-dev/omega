@@ -7,11 +7,11 @@
 | Command | Aliases | Purpose |
 |---|---|---|
 | `build` | `-b`, `--build` | Production build: clean, then the gulp `build` task with `OMEGA_BUILD_MODE=true` set in-process. The verb OWNS the pipeline — the synced `build` project script is the thin `omega build` alias, so the verb never shells back to it ([#81](https://github.com/omegajs-dev/omega/issues/81)) |
-| `clean` | `-c`, `--clean` | Remove `dist/`, `packaged/`, `.cache/`, `.temp/` |
+| `clean` | `-c`, `--clean` | Empty `dist/`, `packaged/` and `.temp/` |
 | `install` | `-i`, `i`, `--install` | Install peer deps (gulp, etc.) |
 | `deploy` | `-d`, `--deploy` | Dispatch the extension's CI publish workflow — `publish.yml` standalone, the composed `<target>-publish.yml` inside a brand monorepo ([defaults.md](defaults.md#brand-monorepos); see docs/shared/deploys.md in the Omega repo) |
 | `test` | `-t`, `--test` | Run the target's own test suites; `--scope=framework` runs the framework's shipped suites against it, `--scope=all` both. A path or quoted glob, read from the folder the command runs in, picks files; `--filter` matches test names; `--extended` enables real-external-API tests. See [test-framework.md](test-framework.md). |
-| `update` | `-u`, `--update` | Dependency freshness (installed/wanted/latest + patch/minor/major, a release your own npm would refuse as too new QUARANTINED). A bare run installs the non-breaking non-quarantined set via `npu install` (plain npm + loud note without npu); `--major` opts into breaking; `--force-fresh` passes your npm's wait for one run. `file:` specs skipped. Shared devkit implementation: see docs/shared/updates.md in the Omega repo. |
+| `update` | `-u`, `--update` | Dependency freshness (installed/wanted/latest + patch/minor/major, a release your own npm would refuse as too new QUARANTINED). A bare run installs the non-breaking non-quarantined set, through npu, else Socket Firewall, else plain npm with one warning; `--dry-run` installs nothing and names what a real run would; `--major` opts into breaking; `--force-fresh` passes your npm's wait for one run. `file:` specs skipped. Shared devkit implementation: see docs/shared/updates.md in the Omega repo. |
 | `version` | `-v`, `--version` | Print @omega.js/extension, Node, peer-dep versions |
 | `help` | `-h`, `--help` | Command listing (router built-in, generated from this table's live aliases) |
 

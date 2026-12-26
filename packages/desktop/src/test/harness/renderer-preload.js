@@ -130,7 +130,13 @@ let buildError = null;
 // Electron's preload loader has no require(esm) (a production renderer is
 // esbuild-bundled, so it never needs one): each is loaded through import() first
 // and seated in require's cache, and the require() that wants it finds it there.
-const RENDERER_ESM = ['@omega.js/client', '@omega.js/client/modules/request.js', '@omega.js/client/modules/dev-ports.js', './assets/js/core/app-shell.js'];
+const RENDERER_ESM = [
+  '@omega.js/client',
+  '@omega.js/client/modules/request.js',
+  '@omega.js/client/modules/dev-ports.js',
+  '@omega.js/client/modules/site-page.js',
+  './assets/js/core/app-shell.js',
+];
 
 async function buildInstance() {
   const Module = require('module');

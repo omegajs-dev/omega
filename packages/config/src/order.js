@@ -22,7 +22,7 @@ const CANONICAL_TOP_LEVEL_ORDER = [
   'enabled', 'brand', 'url', 'type', 'company', 'socials', 'account', 'local', 'ports', 'node',
   'repo', 'domain',
   'edge', 'cloud', 'captcha', 'analytics',
-  'monitoring', 'advertising', 'features', 'payment', 'connections', 'sponsorships',
+  'monitoring', 'advertising', 'features', 'payment', 'auth', 'connections', 'sponsorships',
   'marketing', 'blog', 'devlog', 'reviews', 'seo', 'search',
   'dataRequest', 'forms', 'inbound',
   'server', 'assets', 'directory',

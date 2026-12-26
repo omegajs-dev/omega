@@ -7,11 +7,11 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const fs = require('fs');
-const JSON5 = require('json5');
 const { parseArgv } = require('@omega.js/devkit/argv');
 const { spawn } = require('child_process');
 const { force } = require('node-powertools');
 const { setEnvironment, buildLaneEnvironment } = require('@omega.js/config/environment');
+const { readConfigFile } = require('@omega.js/config/load');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('./utils/mode-helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON } = require('./utils/package-root.js');
@@ -109,9 +109,11 @@ function actLikeProduction({ env = process.env } = {}) {
 // word as `config.environment`: an extension context has no process.env.
 setEnvironment(buildLaneEnvironment(isBuildMode()));
 
-// getManifest: requires and parses config.yml
+// getManifest: the consumer's src/manifest.json, `{}` when it is missing or empty
 function getManifest() {
-  return JSON5.parse(jetpack.read('src/manifest.json') || '{}');
+  const file = path.join(process.cwd(), 'src', 'manifest.json');
+
+  return jetpack.read(file) ? readConfigFile(file) : {};
 }
 
 // getConfig: the consumer's RESOLVED config/omega.json5 via @omega.js/config:
@@ -147,7 +149,7 @@ function getConfig({ env = process.env } = {}) {
 function getPackage(type) {
   if (type !== 'project') return PACKAGE_JSON
 
-  return JSON5.parse(jetpack.read(path.join(process.cwd(), 'package.json')))
+  return readConfigFile(path.join(process.cwd(), 'package.json'))
 }
 
 // getRootPath: returns the root path of the project or package

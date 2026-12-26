@@ -12,6 +12,7 @@ const { renderNewsletter } = require('../../../dist/omega/libraries/email/genera
 const { listNewsletterTemplates: listTemplates, resolveNewsletterTemplate: resolveTemplate } = require('../../../dist/omega/libraries/email/generators/lib/templates/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, steps } = require('@omega.js/backend/test');
+const { linkOf } = require('../../lib/_mail-links.js');
 
 const TEST_BRAND = {
   id: 'testco',
@@ -221,6 +222,16 @@ describe('Newsletter template fixture suite', () => {
       const noSponsors = await render(templateName, {}, { sponsorships: [] });
       assert.ok(!noSponsors.html.includes('Try TestCo'), `${templateName}: omits sponsor content when none configured`);
     }
+  }));
+
+  test('a sponsor\'s link to another site has the brand\'s utm_ values, so the sponsor sees who sent the visit', step(async () => {
+    const { html } = await render('clean', {}, { sponsorships: [{ ...SPONSORSHIPS[0], url: 'https://partner.example/offer' }] });
+
+    assert.deepStrictEqual(linkOf(html, 'Start free'), {
+      address: 'https://partner.example/offer',
+      values: {},
+      utm: { utm_source: 'testco', utm_medium: 'email', utm_campaign: 'fixture', utm_content: 'marketing' },
+    });
   }));
 
   test('signoff renders without dramatic dark-block treatment', step(async () => {

@@ -36,6 +36,9 @@ const off = window.desktop.storage.onChange(key, ({ value, previous }) => { ... 
 off();
 ```
 
+- The app's own pages (the files in its `dist`) and the brand's website use this store.
+- A page of another site, one in a web view of yours included, is refused every call and hears of no change. The call rejects, and the log says why. A value such a page needs goes over a message of your own ([ipc.md](ipc.md#zero-trust-payloads)).
+
 ## Dot-notation paths
 
 Keys support dot-notation for nested objects natively:
@@ -47,9 +50,28 @@ omega.storage.get('window.main.bounds.w');   // → 800
 
 ## Change broadcasts
 
-Every `set` / `delete` / `clear` in main broadcasts an `desktop:storage:change` IPC event to all renderer windows. The renderer's `window.desktop.storage.onChange` filters by key locally.
+Every `set` / `delete` / `clear` in main broadcasts a `desktop:storage:change` IPC event to every page that may use the store. The renderer's `window.desktop.storage.onChange` filters by key locally.
 
 In main, `omega.storage.onChange(key, fn)` registers a callback fired with `(value, previous)`.
+
+## The keys main keeps for itself
+
+- Two keys are main's own:
+  - `auth`: the small copy of the person signed in, for a start that cannot read their account ([client/modules.md](../client/modules.md#the-saved-copy)). No token and no key is in it.
+  - `signIn`: the one-time value of a sign-in that waits. It opens nothing by itself, but whoever could write it would make the app take an answer it never asked for ([client/modules.md](../client/modules.md#sign-in-of-an-app-sign-injs)).
+- No window can read, change or hear of either, not even one that shows the app's own pages:
+
+| A window's call | What it answers for one of the two, however the key is spelled |
+|---|---|
+| `get` | the default it was given |
+| `has` | `false` |
+| `set`, `delete` | an error that names the key |
+| `clear` | every other key goes, these two stay |
+| `onChange` | nothing: no change of them is told |
+
+- A key that is no text is refused the same way.
+- Main code of your own leaves both alone, and names a value of its own anything else.
+- The page store of a window, `omega.storage`, has an `auth` of its own ([client/modules.md](../client/modules.md#the-saved-copy)). That is another store.
 
 ## Implementation notes
 

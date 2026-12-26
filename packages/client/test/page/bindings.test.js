@@ -72,4 +72,112 @@ describe('bindings', () => {
     ), ['pro', true, false]);
     assert.deepStrictEqual(await bound(), ['basic', false, true]);
   });
+
+  test('Bindings @value > should follow the account in a field nobody typed in, and keep what a person typed in one, before the first value too', async () => {
+    const field = '<input data-omega-bind="@value auth.user.personal.name.first">';
+    const { call, page } = await clientPage({ html: `${field}${field}${field}`, modules, config: PAGE_CONFIG });
+    const shownAfter = (first) => call(({ omega, account }, name) => {
+      omega.bindings.update({ auth: { user: new account.User({ personal: { name: { first: name } } }, { uid: 'user-1' }) } });
+      return Array.from(document.querySelectorAll('input'), ($field) => $field.value);
+    }, first);
+
+    await page.type('input:nth-of-type(1)', 'Early');
+    assert.deepStrictEqual(await shownAfter('Ada'), ['Early', 'Ada', 'Ada']);
+
+    await page.$eval('input:nth-of-type(2)', ($field) => $field.select());
+    await page.keyboard.type('Grace');
+    assert.deepStrictEqual(await shownAfter('Ada'), ['Early', 'Grace', 'Ada']);
+    assert.deepStrictEqual(await shownAfter('Eve'), ['Early', 'Grace', 'Eve']);
+  });
+
+  test('Bindings @value > should never keep for a second person what the first one typed, and keep it through a sign-out and for the first one again', async () => {
+    const { call, page } = await clientPage({ html: '<input data-omega-bind="@value auth.user.email">', modules, config: PAGE_CONFIG });
+    const shownFor = (identity) => call(({ omega, account }, who) => {
+      omega.bindings.update({ auth: { user: new account.User({}, who) } });
+      return document.querySelector('input').value;
+    }, identity);
+    const [ada, bob] = ['ada', 'bob'].map((uid) => ({ uid, email: `${uid}@brand.test` }));
+
+    await page.type('input', 'other@brand.test');
+    assert.strictEqual(await shownFor(null), 'other@brand.test');
+    assert.strictEqual(await shownFor(ada), 'other@brand.test', 'a first sign-in is still the one who typed');
+    assert.strictEqual(await shownFor(null), 'other@brand.test');
+    assert.strictEqual(await shownFor(ada), 'other@brand.test');
+    assert.strictEqual(await shownFor(null), 'other@brand.test');
+    assert.strictEqual(await shownFor(bob), 'bob@brand.test');
+  });
+
+  // Chrome fills a page again after Back alone; Firefox does so after a reload too.
+  test('Bindings @value > should write a field the browser filled again after Back, which can hold the last person\'s', async () => {
+    const { call, load, page } = await clientPage({
+      html: `<textarea data-omega-bind="@value user.bio"></textarea>
+        <select data-omega-bind="@value user.theme"><option>light</option><option>dark</option><option>system</option></select>`,
+      routes: { 'GET /other': { body: 'Another page' } },
+    });
+    const shownFor = (user) => call(({ omega }, bound) => {
+      const fields = Array.from(document.querySelectorAll('[data-omega-bind]'));
+      const found = fields.map(($field) => $field.value);
+      omega.bindings.update({ user: bound });
+      return { found, shown: fields.map(($field) => $field.value) };
+    }, user);
+    assert.deepStrictEqual((await shownFor({ bio: 'I am Ada', theme: 'dark' })).shown, ['I am Ada', 'dark']);
+
+    // Chrome keeps no page alive that listens for its own end, so Back reads this one again
+    await call(() => { window.addEventListener('unload', () => {}); });
+    await page.goto('https://brand.test/other');
+    await page.goBack();
+    await load();
+
+    assert.deepStrictEqual(await shownFor({ bio: 'I am Grace', theme: 'system' }), { found: ['I am Ada', 'dark'], shown: ['I am Grace', 'system'] });
+  });
+
+  test('Bindings @value > should keep what a person typed after a reload, when it turns out that nobody is signed in', async () => {
+    const { call, load, page } = await clientPage({ html: '<input data-omega-bind="@value auth.user.email">', modules });
+    await page.reload();
+    await load(modules);
+    await page.type('input', 'visitor@brand.test');
+
+    assert.strictEqual(await call(({ omega, account }) => {
+      omega.bindings.update({ auth: { user: new account.User() } });
+      return document.querySelector('input').value;
+    }), 'visitor@brand.test');
+  });
+
+  test('Bindings @value > should keep the first entry of a menu once a person has picked it, and have a reset go back to the bound one', async () => {
+    const { call, page } = await clientPage({
+      html: '<form><select data-omega-bind="@value settings.theme"><option>light</option><option>dark</option><option>system</option></select></form>',
+      config: PAGE_CONFIG,
+    });
+    const shownFor = (theme) => call(({ omega }, bound) => {
+      omega.bindings.update({ settings: { theme: bound } });
+      return document.querySelector('select').value;
+    }, theme);
+    assert.strictEqual(await shownFor('dark'), 'dark');
+
+    await page.select('select', 'light');
+    assert.strictEqual(await shownFor('dark'), 'light');
+    assert.strictEqual(await shownFor('system'), 'light');
+
+    assert.strictEqual(await call(() => {
+      document.querySelector('form').reset();
+      return document.querySelector('select').value;
+    }), 'system');
+  });
+
+  test('Bindings @value > should follow the data in a slider, a color and a menu, which hold a value of their own before anybody touches them', async () => {
+    const { call } = await clientPage({
+      html: `<input type="range" data-omega-bind="@value settings.volume">
+        <input type="color" data-omega-bind="@value settings.tint">
+        <select data-omega-bind="@value settings.theme"><option>light</option><option>dark</option><option>system</option></select>`,
+      config: PAGE_CONFIG,
+    });
+
+    assert.deepStrictEqual(await call(({ omega }) => [
+      { volume: 80, tint: '#ff0000', theme: 'dark' },
+      { volume: 20, tint: '#00ff00', theme: 'system' },
+    ].map((settings) => {
+      omega.bindings.update({ settings });
+      return Array.from(document.querySelectorAll('[data-omega-bind]'), ($field) => $field.value);
+    })), [['80', '#ff0000', 'dark'], ['20', '#00ff00', 'system']]);
+  });
 });

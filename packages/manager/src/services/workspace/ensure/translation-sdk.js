@@ -1,8 +1,8 @@
 /**
  * Ensure a web target that translates with the `claude` provider declares and
  * installs the Claude translation SDK. `@omega.js/web` leaves it to the consumer,
- * as an OPTIONAL PEER, because it is heavy and translation is opt-in; backend and
- * extension declare it themselves.
+ * as an OPTIONAL PEER, because it is heavy and translation is opt-in; the extension
+ * declares it itself.
  *
  * A spec the consumer already chose is never overwritten, and turning translation
  * off never REMOVES the dep: uninstalling on a config flip is riskier.
@@ -51,7 +51,8 @@ function sdkRange(targetPath) {
  * @returns {boolean}
  */
 function wantsClaudeTranslation(entry, { env }) {
-  const { config } = loadConfig(entry.path, entry.target, { env });
+  // Only a read, so no line in the machine's brand list (ensure/config.js)
+  const { config } = loadConfig(entry.path, entry.target, { record: false, env });
   const settings = resolveTranslationSettings(config);
 
   return settings.enabled && settings.provider === 'claude';
@@ -105,7 +106,7 @@ module.exports = async ({ brandRoot, targets, options = {}, runCommand }) => {
 
   if (options.dryRun) {
     return withFindings(dryRunPlan(
-      `add the translation SDK (${summary}) and run npm install`,
+      `add the translation SDK (${summary}) and install it`,
       { output: { translationSdk: 'planned' } },
     ));
   }
@@ -118,14 +119,14 @@ module.exports = async ({ brandRoot, targets, options = {}, runCommand }) => {
 
   // One install at the brand root, since npm workspaces cover every target (the
   // same shape the update service's install phase uses)
-  console.log(`      ${chalk.dim('→')} npm install ${chalk.dim(`(${SDK})`)}`);
+  console.log(`      ${chalk.dim('→')} Installing dependencies ${chalk.dim(`(${SDK})`)}`);
   const result = await npmInstall(brandRoot, runCommand, { env: options.env });
 
   const added = drifted.map(({ entry }) => entry.name);
 
   if (!result.success) {
-    console.log(`      ${chalk.yellow('⚠')} npm install failed (${result.error}); the dep is declared, so install it by hand`);
-    return withFindings({ status: 'warned', reason: 'npm install failed: install the SDK by hand', output: { translationSdk: { added, installed: false, error: result.error } } });
+    console.log(`      ${chalk.yellow('⚠')} The install failed (${result.error}); the dep is declared, so install it by hand`);
+    return withFindings({ status: 'warned', reason: 'the install failed: install the SDK by hand', output: { translationSdk: { added, installed: false, error: result.error } } });
   }
 
   return withFindings({ output: { translationSdk: { added, installed: true } } });

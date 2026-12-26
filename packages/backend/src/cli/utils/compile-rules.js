@@ -47,7 +47,8 @@ function defaultWarn(message) {
 /**
  * The index just past the comment or string literal starting at `index`, or -1
  * when code starts there. The ONE place the parser knows what is not code, so a
- * `// }` never closes a block and a `'match /x'` never opens one.
+ * `// }` never closes a block and a `'match /x'` never opens one. A quote behind
+ * a backslash does not end its string.
  * @param {string} source
  * @param {number} index
  * @returns {number}
@@ -65,8 +66,14 @@ function skipNonCode(source, index) {
     return end === -1 ? source.length : end + 2;
   }
   if (char === '\'' || char === '"') {
-    const end = source.indexOf(char, index + 1);
-    return end === -1 ? source.length : end + 1;
+    for (let end = index + 1; end < source.length; end++) {
+      if (source[end] === '\\') {
+        end++;
+      } else if (source[end] === char) {
+        return end + 1;
+      }
+    }
+    return source.length;
   }
 
   return -1;

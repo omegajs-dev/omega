@@ -2,10 +2,8 @@ let sanitizeHtml;
 
 const _ = require('lodash');
 const nanoId = require('nanoid');
-const { Timestamp } = require('firebase-admin/firestore');
-const { projectUserForLog } = require('../helpers/log-redaction.js');
+const { projectUserForLog, keyNames } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
-const Settings = require('./settings.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
 const { mapStrings } = require('@omega.js/config/map-strings');
 
@@ -309,16 +307,17 @@ class Utilities {
         return reject(document);
       }
 
-      // Log the document
+      // Log the document by its fields: it can hold a person's name and address
       if (options.log) {
-        console.log('Document:', document);
+        console.log(`Document: ${path}, fields: ${keyNames(document)}`);
+        self.omega.logger.debug(`Document: ${path}`, document);
       }
 
       // Resolve owner UID
       const ownerUID = _.get(document, options.owner);
 
       // Get the owner user
-      const user = admin.firestore().doc(`users/${ownerUID}`)
+      const user = await admin.firestore().doc(`users/${ownerUID}`)
         .get()
         .then((doc) => {
           const data = doc.data();
@@ -350,15 +349,18 @@ class Utilities {
 
       // Resolve with schema
       if (options.resolve.schema) {
+        // Heavy (it brings the schema checker), and only a resolved document needs it
+        const Settings = require('./settings.js');
         const documentResolved = new Settings(options.resolve.ctx).resolve({
           schema: options.resolve.schema,
           input: document,
           user: userResolved,
         });
 
-        // Log the resolved document
+        // Log the resolved document the same way
         if (options.log) {
-          console.log('Document (resolved):', documentResolved);
+          console.log(`Document (resolved): ${path}, fields: ${keyNames(documentResolved)}`);
+          self.omega.logger.debug(`Document (resolved): ${path}`, documentResolved);
         }
 
         // Return
@@ -429,6 +431,9 @@ class Utilities {
         if (options.log) {
           console.log('Read time:', timeLog);
         }
+
+        // Heavy (it brings Firestore's client), and only a read in the past needs it
+        const { Timestamp } = require('firebase-admin/firestore');
 
         // Loop docs
         admin.firestore().runTransaction(

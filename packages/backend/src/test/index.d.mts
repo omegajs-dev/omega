@@ -77,7 +77,7 @@ interface Emulator {
   http: HttpClient;
   accounts: Record<string, Account> | null;
   firestore: FirestoreHelper;
-  pubsub: { trigger(functionName: string): Promise<string> };
+  cron: { run(functionName: string): Promise<void> };
   admin: Admin;
   omega: any;
   ctx: any;

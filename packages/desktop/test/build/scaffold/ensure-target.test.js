@@ -14,8 +14,9 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, withOrigin } = require('@omega.js/desktop/test');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
-const { startRegistry } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
-const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { NO_REGISTRY } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
+const { omegaOut } = require('../../../dist/vendor/devkit/test/omega-out.js');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
 const package = build.getPackage('main');
 
@@ -46,20 +47,18 @@ async function ensuredBrand(node = '') {
   return { brandRoot, target };
 }
 
-// The line the framework check prints, whatever the registry answered.
-const FRESHNESS = `Checking if ${package.name} is up to date`;
-
 /**
  * A satisfied target of a brand checked out from its own repo, and its precheck run on
- * a laptop with no registry to reach, whose `gh`, `npm` and `sfw` are stand-ins. The
- * certificate is a URL, so the signing check asks no keychain.
+ * a laptop with no registry to reach, whose `gh`, `npu`, `sfw` and `npm` are stand-ins.
+ * The certificate is a URL, so the signing check asks no keychain.
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
  * @param {object} [vars] - More vars of that laptop's env
- * @returns {{projectDir: string, precheck: function(object=, object=): Promise<object>, ran: function(): string[], lines: string[], env: object}}
- *   `precheck(options, { dryRun })`, the precheck run in the target on `env`, `ran`, each call of a stand-in so far, and `lines`, all it logged
+ * @returns {{projectDir: string, precheck: function(object=): Promise<object>, ran: function(): string[], installs: function(): string[], lines: string[], env: object}}
+ *   `precheck(options)`, the precheck run in the target on `env`, `ran`, each `gh` call so far, `installs`, each install
+ *   started so far, and `lines`, all it logged
  */
 function deployable(answers = {}, vars = {}) {
-  const { env: { PATH }, ran } = recordTools({ gh: answers, npm: {}, sfw: {} });
+  const { env: { PATH }, ran } = recordTools({ gh: answers, ...INSTALL_TOOLS });
   const root = mkTmp('desktop-precheck-');
   const at = (name) => path.join(root, name);
   const projectDir = stageConsumer(at('targets/desktop'));
@@ -78,8 +77,7 @@ function deployable(answers = {}, vars = {}) {
     HOME: at('home'),
     OMEGA_HOME: at('home/.omega'),
     PATH,
-    // A port fetch itself refuses, so nothing is ever asked
-    npm_config_registry: 'http://127.0.0.1:1/',
+    ...NO_REGISTRY,
     GH_TOKEN: 'fixture',
     CSC_LINK: 'https://staged.example.com/dev-id.p12',
     CSC_KEY_PASSWORD: 'fixture',
@@ -90,8 +88,9 @@ function deployable(answers = {}, vars = {}) {
   const logger = { log: note, warn: note, error: note };
   return {
     projectDir,
-    precheck: (options = {}, { dryRun } = {}) => inProject(projectDir, ({ deployPrecheck }) => deployPrecheck({ projectDir, options, logger, dryRun, env }), 'commands/lib/deploy-precheck.js', { env }),
-    ran,
+    precheck: (options = {}) => inProject(projectDir, ({ deployPrecheck }) => deployPrecheck({ projectDir, options, logger, env }), 'commands/lib/deploy-precheck.js', { env }),
+    ran: () => ran().filter((command) => command.startsWith('gh ')),
+    installs: () => ran().filter((command) => command.includes(' install')),
     lines,
     env,
   };
@@ -199,15 +198,14 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.strictEqual(jetpack.read(path.join(tmp, '.gitignore')), ignoreFile);
   });
 
-  test('deploy precheck: --no-secrets runs no step, a bare deploy runs the four in order', { skip: NO_RECORDED_TOOLS }, async () => {
-    const { precheck, ran, lines } = deployable();
+  test('deploy precheck: --no-secrets runs no step, a bare deploy runs the four in order', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { projectDir, precheck, ran, env } = deployable();
+    Object.assign(env, (await omegaOut(t, projectDir, package.name, { installed: '1.0.0', latest: '1.0.0' })).setting);
 
     assert.deepStrictEqual(await precheck({ secrets: false }), { skipped: 'opt-out' });
     assert.deepStrictEqual(ran(), []);
-    assert.strictEqual(lines.some((line) => line.includes(FRESHNESS)), false);
 
-    assert.deepStrictEqual(await precheck(), { ran: ['framework-freshness', 'validate-certs', 'provision-repos', 'push-secrets'] });
-    assert.strictEqual(lines.some((line) => line.includes(FRESHNESS)), true);
+    assert.deepStrictEqual(await precheck(), { ran: ['omega-release', 'validate-certs', 'provision-repos', 'push-secrets'] });
     assert.deepStrictEqual(ran().map((call) => call.split(' ').slice(0, 4).join(' ')), [
       'gh api repos/acme/staged-brand-releases',
       'gh repo create acme/staged-brand-releases',
@@ -217,16 +215,17 @@ describe('ensure-target: the local half every verb runs', () => {
     ]);
   });
 
-  test('deploy precheck: a dry run over an omega that is behind installs nothing, and a line names the version a real one would install', { skip: NO_RECORDED_TOOLS }, async (t) => {
-    const registry = await startRegistry({ [package.name]: { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
-    t.after(() => registry.close());
-    const { projectDir, precheck, ran, lines } = deployable({}, { npm_config_registry: registry.url });
-    jetpack.write(path.join(projectDir, 'package.json'), `{ "name": "staged-app", "devDependencies": { "${package.name}": "1.0.0" } }`);
+  test('deploy precheck: a real deploy of an app that is behind says so, installs nothing and leaves package.json byte for byte as it was', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { projectDir, precheck, installs, lines, env } = deployable();
+    Object.assign(env, (await omegaOut(t, projectDir, package.name, { installed: '1.0.0', latest: '1.1.0' })).setting);
+    const manifest = path.join(projectDir, 'package.json');
+    const before = jetpack.read(manifest);
 
-    await precheck({}, { dryRun: true });
+    await precheck();
 
-    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh ')), []);
-    assert.match(lines.join('\n'), /would.*1\.1\.0/i);
+    assert.deepStrictEqual(installs(), []);
+    assert.strictEqual(jetpack.read(manifest), before);
+    assert.strictEqual(lines.some((line) => line.includes('omega 1.1.0 is out, and this target has 1.0.0')), true, lines.join('\n'));
   });
 
   // The CLI loaded the deploy's cascade at boot; the build module's own `development` picks no second overlay.
@@ -238,13 +237,11 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.strictEqual('DEV_ONLY_KEY' in env, false);
   });
 
-  test('deploy precheck: a failed framework check and a refused releases repo only warn', { skip: NO_RECORDED_TOOLS }, async () => {
-    const { projectDir, precheck, lines } = deployable({ 'repo create': { status: 1, stderr: 'HTTP 403: no access' } });
-    // A manifest that names no framework has no version to check
-    jetpack.write(path.join(projectDir, 'package.json'), '{ "name": "staged-app" }');
+  test('deploy precheck: a registry that does not answer and a refused releases repo only warn', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { precheck, lines } = deployable({ 'repo create': { status: 1, stderr: 'HTTP 403: no access' } });
 
     assert.deepStrictEqual(await precheck(), { ran: ['validate-certs', 'provision-repos', 'push-secrets'] });
-    assert.strictEqual(lines.some((line) => line.startsWith('framework-freshness failed during the deploy precheck (non-fatal)')), true);
+    assert.strictEqual(lines.some((line) => line.startsWith('omega-release failed during the deploy precheck (non-fatal)')), true, lines.join('\n'));
     assert.strictEqual(lines.some((line) => line.startsWith('provision-repos: ✗ acme/staged-brand-releases')), true);
   });
 

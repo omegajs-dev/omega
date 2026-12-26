@@ -28,10 +28,11 @@ const { publishToWebsite, renderPostFile } = require('./lib/publish-website.js')
  *
  * @param {string} startDir - Any directory inside a brand
  * @param {string} [explicitId] - Brand ID passed via --brand
- * @param {object} options - `env`, the environment the brand and its company load by
+ * @param {object} options - `env`, the environment the brand and its company load by, and `dryRun`,
+ *   which leaves the machine's brand list alone
  * @returns {{ brand: object, brands: Array }}
  */
-function resolveContext(startDir, explicitId, { env }) {
+function resolveContext(startDir, explicitId, { env, dryRun }) {
   const root = resolveBrandRoot(startDir);
 
   if (!root) {
@@ -41,7 +42,7 @@ function resolveContext(startDir, explicitId, { env }) {
     );
   }
 
-  const brand = loadBrand(root, { env });
+  const brand = loadBrand(root, { env, record: !dryRun });
 
   if (explicitId && explicitId !== brand.id) {
     throw new Error(`--brand=${explicitId} does not match this brand root (${brand.id})`);
@@ -66,7 +67,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   console.log('');
 
   const { env = process.env } = options;
-  const { brand, brands } = resolveContext(startDir, options.brand, { env });
+  const { brand, brands } = resolveContext(startDir, options.brand, { env, dryRun: options.dryRun });
 
   if (!brand.config.devlog.enabled) {
     throw new Error(`Devlog is disabled for ${brand.id}: set devlog.enabled: true`);

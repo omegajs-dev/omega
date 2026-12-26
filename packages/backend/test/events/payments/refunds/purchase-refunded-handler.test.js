@@ -4,9 +4,9 @@
  * and the refund details, and the customer is told through the same generator
  * its subscription twin uses (`order` template, `refunded` event).
  *
- * The handler is called directly: the dispatch that calls it is fire-and-forget
- * and skipped in testing mode, so the emulator journey cannot see either. It runs
- * on a real instance, and its mail through the real mailer up to the capture.
+ * The handler is called directly: the dispatch that calls it is skipped in testing
+ * mode, so the emulator journey cannot see either. It runs on a real instance, and
+ * its mail through the real mailer up to the capture.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-refunded.js'));

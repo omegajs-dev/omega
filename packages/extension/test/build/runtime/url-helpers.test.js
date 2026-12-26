@@ -103,6 +103,14 @@ describe('utils/url-helpers in the build\'s own Node process', () => {
     assert.deepStrictEqual(changedEnvNames(before), []);
   });
 
+  // The rule is the client's, whose site-page suite holds it: here, that this surface names its own writer
+  test('getWebsiteUrl: a local run with no website baked throws, naming the port and the extension\'s bundle task', () => {
+    assert.throws(
+      () => helpers.getWebsiteUrl({ config: { brand: BRAND } }, 'development', { env: ownEnv(['OMEGA_WEBSITE_PORT']) }),
+      { message: /dev port for `website`[^]*@omega\.js\/extension's bundle task/ },
+    );
+  });
+
   // No copy of the classic numbers lives in this module: they are defined once,
   // in @omega.js/config, and reach a browser context only through the map the
   // bundle task bakes.

@@ -135,7 +135,9 @@ config:
     <h1 class="omega-checkout__head-mark mb-0">
       <a href="/" class="omega-checkout__brand">
         {% include core/brandmark-src.html %}
-        <img src="{{ brandmark_src | omega_cachebreak }}" class="filter-adaptive" alt="{{ resolved.config.brand.name }} logo" width="24" height="24">
+        {% iftruthy brandmark_src %}
+          <img src="{{ brandmark_src | omega_cachebreak }}" class="filter-adaptive" alt="{{ resolved.config.brand.name }} logo" width="24" height="24">
+        {% endiftruthy %}
         <span class="fw-semibold">{{ resolved.config.brand.name }}</span>
       </a>
     </h1>
@@ -356,15 +358,17 @@ config:
                   <button class="btn btn-outline-adaptive px-3" type="button" id="apply-discount" data-action="apply-discount">Apply</button>
                 </div>
 
-                <!-- Discount Messages -->
-                <div class="mt-2 omega-quiet small" data-omega-bind="@show checkout.discount.loading" hidden>
-                  <i class="fa-solid fa-clock me-1"></i> Checking code...
-                </div>
-                <div class="mt-2 omega-checkout__row-ok small" data-omega-bind="@show checkout.discount.success" hidden>
-                  <i class="fa-solid fa-check-circle me-1"></i> <span data-omega-bind="@text checkout.discount.successMessage">Discount applied</span>
-                </div>
-                <div class="mt-2 omega-checkout__row-bad small" data-omega-bind="@show checkout.discount.error" hidden>
-                  <i class="fa-solid fa-times-circle me-1"></i> <span data-omega-bind="@text checkout.discount.errorMessage">Invalid discount code</span>
+                <!-- Discount Messages (they come by themselves, so a screen reader is told) -->
+                <div role="status">
+                  <div class="mt-2 omega-quiet small" data-omega-bind="@show checkout.discount.loading" hidden>
+                    <i class="fa-solid fa-clock me-1"></i> Checking code...
+                  </div>
+                  <div class="mt-2 omega-checkout__row-ok small" data-omega-bind="@show checkout.discount.success" hidden>
+                    <i class="fa-solid fa-check-circle me-1"></i> <span data-omega-bind="@text checkout.discount.successMessage">Discount applied</span>
+                  </div>
+                  <div class="mt-2 omega-checkout__row-bad small" data-omega-bind="@show checkout.discount.error" hidden>
+                    <i class="fa-solid fa-times-circle me-1"></i> <span data-omega-bind="@text checkout.discount.errorMessage">Invalid discount code</span>
+                  </div>
                 </div>
               </div>
 

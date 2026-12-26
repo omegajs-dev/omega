@@ -5,6 +5,7 @@
  * prints the report as one JSON object and nothing else on stdout.
  */
 const chalk = require('chalk').default;
+const { machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { brandState } = require('../lib/brand-state.js');
 
 // A gap list's label in the printed report, in the order a fix takes them
@@ -43,7 +44,7 @@ module.exports = async (options) => {
     if (report.missing[key].length === 0) continue;
     console.log(`  ${chalk.yellow(label)}:`);
     for (const item of report.missing[key]) {
-      console.log(`    ${chalk.dim('•')} ${item}`);
+      console.log(`    ${chalk.dim('•')} ${key === 'tools' ? machineToolLine(item) : item}`);
     }
   }
 

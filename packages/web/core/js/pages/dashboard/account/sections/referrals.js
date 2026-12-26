@@ -36,7 +36,7 @@ function updateReferralCode(code) {
 }
 
 // When a referral happened, in milliseconds. A signup appends `{ uid, timestamp }`
-// with an ISO STRING (@omega.js/backend routes/user/signup/post.js), so every read
+// with an ISO STRING (@omega.js/backend libraries/signup/referral.js), so every read
 // goes through here: subtracting the string itself gives NaN. `timestampUNIX`
 // still answers for a record that carries one.
 function getReferralTime(referral) {

@@ -1,12 +1,16 @@
+const path = require('path');
 const BaseCommand = require('./base-command');
-const { runProgram } = require('@omega.js/devkit/start-program');
+const { cleanDirs } = require('@omega.js/devkit/clean-dirs');
+const { STAGED_DIR } = require('../utils/stage-functions');
 
+/**
+ * `omega clean`: empty dist/, the target's build output, and touch nothing else.
+ * `.temp/` stays: a running emulator's record of itself is in there, no build output.
+ */
 class CleanCommand extends BaseCommand {
   async execute() {
-    const NPM_CLEAN_SCRIPT = 'rm -fr node_modules && rm -fr package-lock.json && npm cache clean --force && npm install && npm rb';
-    
-    // Execute
-    await runProgram(NPM_CLEAN_SCRIPT, { env: this.env });
+    this.log(`Cleaning ${STAGED_DIR}...`);
+    cleanDirs([path.join(this.firebaseProjectPath, STAGED_DIR)]);
   }
 }
 

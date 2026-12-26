@@ -4,7 +4,7 @@
  * its root the brand folder, and `push-folder.js` puts it on the deploy ref; the
  * one write to a DEFAULT branch is `pushWorkflowFiles`. What rides is what the
  * brand's ignore rules allow, plus the paths force-added past them (the staged
- * install, the resolved company layer).
+ * install, the resolved company layer), or for a push check those paths alone.
  * The full contract: docs/shared/deploys.md § The snapshot push.
  */
 
@@ -34,14 +34,14 @@ const POLL_INTERVAL_MS = 3000;
 /**
  * Push the brand folder to `<owner>/<repo>` at `ref` as a snapshot chained on the re-rooted tip.
  * @param {object} options - Required: `brandRoot`, `owner`, `repo`, `ref` and `token` (carried in the env).
- * @param {string} [options.message] - The snapshot commit's message.
+ *   The commit's `message`, and `stop`, the run's hearStop, are pushTree's; so are the seams `execFn`, `fetchFn`
+ *   and `refWait` (tests).
  * @param {string[]} [options.require] - Brand-relative paths force-added when present.
- * @param {object} [options.refWait] - `{ attempts, delayMs }`, bounding the re-root's wait (tests).
- * @param {Function} [options.execFn] - The command runner (tests).
- * @param {Function} [options.fetchFn] - Injectable fetch, for the re-root (tests).
+ * @param {boolean} [options.packedOnly] - The snapshot holds those paths and the company layer alone.
+ * @param {function(): Promise<void>} [options.onTree] - Run once git holds it all, ahead of the first call to GitHub.
  * @param {object} [options.env] - The environment git runs in and the company layer resolves by (default: process.env).
  * @returns {Promise<string>} The pushed commit sha.
- * @throws {Error} As pushTree; stopError's once the push has landed, for a stop that came during it.
+ * @throws {Error} As pushTree; for a stop that came during a push that landed, stopError's, with `finished` on it.
  */
 async function pushSnapshot(options) {
   const {
@@ -51,6 +51,9 @@ async function pushSnapshot(options) {
     ref,
     token,
     message = SNAPSHOT_MESSAGE,
+    packedOnly = false,
+    onTree = async () => {},
+    stop,
     execFn,
     fetchFn,
     refWait,
@@ -69,9 +72,12 @@ async function pushSnapshot(options) {
   const git = (...args) => runGit(args, local, execFn);
 
   const companyLayer = [];
+  const removeCompanyLayer = () => {
+    for (const entry of companyLayer.splice(0)) jetpack.remove(path.join(brandRoot, entry));
+  };
   try {
     // Resolved HERE, received THERE: generated before the tree is staged, removed
-    // the moment the push is done.
+    // the moment git holds it.
     writeCompanyLayer(brandRoot, companyLayer, { env });
 
     const toplevel = git('rev-parse', '--show-toplevel');
@@ -79,14 +85,16 @@ async function pushSnapshot(options) {
     // the enclosing repo's tree into the brand's own.
     const prefix = path.relative(toplevel, path.resolve(brandRoot)).split(path.sep).join('/');
 
-    // Seed the temporary index from HEAD, then stage the brand folder into it:
-    // `git add` writes only the index GIT_INDEX_FILE names, and seeding is what
-    // keeps a tracked-but-ignored file (there ON PURPOSE) in the snapshot.
-    // A brand whose repo has no commit yet has nothing to seed from.
-    if (hasCommit(git)) {
-      git('read-tree', 'HEAD');
+    if (!packedOnly) {
+      // Seed the temporary index from HEAD, then stage the brand folder into it:
+      // `git add` writes only the index GIT_INDEX_FILE names, and seeding is what
+      // keeps a tracked-but-ignored file (there ON PURPOSE) in the snapshot.
+      // A brand whose repo has no commit yet has nothing to seed from.
+      if (hasCommit(git)) {
+        git('read-tree', 'HEAD');
+      }
+      git('add', '-A', '--', '.');
     }
-    git('add', '-A', '--', '.');
 
     // What the runner cannot make rides by force past any ignore rule: the
     // staged install and the company answer.
@@ -96,7 +104,11 @@ async function pushSnapshot(options) {
       git('add', '-f', '--', ...forced);
     }
 
-    const tree = git('write-tree');
+    const whole = git('write-tree');
+    const tree = prefix ? subtreeOf(git, whole, prefix) : whole;
+    removeCompanyLayer();
+    await onTree();
+
     // Chained on the previous snapshot made parentless, never on HEAD: the ref
     // holds the root, this snapshot and any admin publishes since, and the tree
     // it was cut from stays off the brand's repo.
@@ -108,18 +120,19 @@ async function pushSnapshot(options) {
       owner,
       repo,
       ref,
-      tree: prefix ? subtreeOf(git, tree, prefix) : tree,
+      tree,
       message,
       token,
       refWait,
+      stop,
       fetchFn,
       execFn,
     });
-    if (stopped !== null) throw stopError(stopped);
+    if (stopped !== null) throw Object.assign(stopError(stopped), { finished: true });
 
     return sha;
   } finally {
-    for (const entry of companyLayer) jetpack.remove(path.join(brandRoot, entry));
+    removeCompanyLayer();
     scratch.remove();
   }
 }
@@ -230,7 +243,7 @@ async function defaultBranchOf({ owner, repo, token, fetchFn = fetch }) {
     return null;
   }
   if (response.status !== 200) {
-    throw await fail(response, (detail) => `Could not read ${owner}/${repo}'s default branch ${detail}. The deploy needs it to know where the composed workflows go.`);
+    throw await fail(response, (detail) => `Could not read ${owner}/${repo}'s default branch ${detail}. Nothing is pushed before it is known.`);
   }
 
   return (await response.json()).default_branch || null;

@@ -1,4 +1,7 @@
-// Main-process tests for lib/deep-link.js: pattern matching, dispatch pipeline, built-ins, override semantics.
+// Main-process tests for lib/deep-link.js: omega's own routes, what a second launch hands a
+// route, the main window a link brings up, and a quit held for a forwarded launch. The
+// patterns, the order and the wait are the client's (test/runtime/deep-link.test.js there);
+// a link into the real built app is test/boot/link-launch.test.js.
 
 const { spawn } = require('child_process');
 const { app } = require('electron');
@@ -17,18 +20,30 @@ async function forwardedLaunch() {
   return { pid: child.pid, alive: () => child.exitCode === null, end: () => { child.stdin.end(); return exited; } };
 }
 
+// The second-instance event of a launch with this start line and these fields beside it
+function secondLaunch(argv, beside = {}) {
+  app.emit('second-instance', {}, argv, '/x', { argv, cwd: '/x', ...beside });
+}
+
 // The second-instance event a duplicate with this pid sends the holder
 function forward(pid) {
-  app.emit('second-instance', {}, ['/bin/app'], '/x', { argv: ['/bin/app'], cwd: '/x', pid });
+  secondLaunch(['/bin/app'], { pid });
 }
 
 // Swap app methods for counters for the length of `fn`: the real ones would end the harness.
+// `fn` is handed the counts, and what each method was given last.
 async function withAppCounts(names, fn) {
   const real = Object.fromEntries(names.map((name) => [name, app[name]]));
   const counts = Object.fromEntries(names.map((name) => [name, 0]));
-  names.forEach((name) => { app[name] = () => { counts[name] += 1; }; });
+  const given = {};
+  names.forEach((name) => {
+    app[name] = (value) => {
+      counts[name] += 1;
+      given[name] = value;
+    };
+  });
   try {
-    return await fn(counts);
+    return await fn(counts, given);
   } finally {
     names.forEach((name) => { app[name] = real[name]; });
   }
@@ -43,166 +58,16 @@ const ctxFacts = (c) => c && {
   query: c.query, source: c.source, argv: c.argv, cwd: c.cwd,
 };
 
+// How a link, or a launch with none, reaches an app that is open.
+const ARRIVALS = {
+  'an open-url': (url) => app.emit('open-url', { preventDefault() {} }, url),
+  'a second launch with a link': (url) => secondLaunch(['/bin/app', url]),
+  'a second launch without a link': () => secondLaunch(['/bin/app']),
+};
+
 describe('deep-link (main)', () => {
-  inApp('main', ({ test, after, steps, waitFor, thrownBy, omega }) => {
-    const step = steps();
-    after(() => {
-      // Drop all consumer handlers we registered. Built-ins stay (they're idempotent).
-      omega.deepLink._handlers = omega.deepLink._handlers.filter((h) => h.builtin);
-    });
-
-    test('initialize ran during boot', step(() => {
-      return omega.deepLink._initialized;
-    }), (value) => assert.strictEqual(value, true));
-
-    test('built-in handlers are registered for auth/token, app/show, app/quit', step(() => {
-      const patterns = omega.deepLink.getHandlers().map((h) => h.pattern);
-      return { patterns };
-    }), ({ patterns }) => {
-      assert.ok(patterns.includes('auth/token'), `expected ${JSON.stringify(patterns)} to include ${JSON.stringify('auth/token')}`);
-      assert.ok(patterns.includes('app/show'), `expected ${JSON.stringify(patterns)} to include ${JSON.stringify('app/show')}`);
-      assert.ok(patterns.includes('app/quit'), `expected ${JSON.stringify(patterns)} to include ${JSON.stringify('app/quit')}`);
-    });
-
-    test('_parseUrl extracts scheme, route, query for a flat path', step(() => {
-      const parsed = omega.deepLink._parseUrl('myapp://auth/token?token=abc&x=1');
-      return { parsed };
-    }), ({ parsed }) => {
-      assert.strictEqual(parsed.scheme, 'myapp');
-      assert.strictEqual(parsed.route, 'auth/token');
-      assert.deepStrictEqual(parsed.query, { token: 'abc', x: '1' });
-    });
-
-    test('_parseUrl handles nested paths', step(() => {
-      const parsed = omega.deepLink._parseUrl('myapp://user/profile/42');
-      return parsed.route;
-    }), (value) => assert.strictEqual(value, 'user/profile/42'));
-
-    test('_parseUrl returns null for malformed urls', step(() => {
-      return omega.deepLink._parseUrl('not a url');
-    }), (value) => assert.strictEqual(value, null));
-
-    test('_matchPattern: exact match returns empty params', step(() => {
-      return omega.deepLink._matchPattern('auth/token', 'auth/token');
-    }), (value) => assert.deepStrictEqual(value, {}));
-
-    test('_matchPattern: param match returns named params', step(() => ({
-      one: omega.deepLink._matchPattern('user/profile/42', 'user/profile/:id'),
-      two: omega.deepLink._matchPattern('org/foo/repo/bar', 'org/:slug/repo/:repo'),
-    })), ({ one, two }) => {
-      assert.deepStrictEqual(one, { id: '42' });
-      assert.deepStrictEqual(two, { slug: 'foo', repo: 'bar' });
-    });
-
-    test('_matchPattern: mismatched length or static segment returns null', step(() => ({
-      length: omega.deepLink._matchPattern('auth/token', 'auth/token/extra'),
-      segment: omega.deepLink._matchPattern('user/x/42', 'user/profile/:id'),
-    })), ({ length, segment }) => {
-      assert.strictEqual(length, null);
-      assert.strictEqual(segment, null);
-    });
-
-    test('_matchPattern: wildcard always matches', step(() => {
-      return omega.deepLink._matchPattern('anything/at/all', '*');
-    }), (value) => assert.deepStrictEqual(value, {}));
-
-    test('on() registers a handler and returns an unsubscribe fn', step(() => {
-      const before = omega.deepLink.getHandlers().length;
-      const off = omega.deepLink.on('test/route', () => {});
-      const registered = omega.deepLink.getHandlers().length;
-      off();
-      return { before, registered, unsubscribed: omega.deepLink.getHandlers().length };
-    }), ({ before, registered, unsubscribed }) => {
-      assert.strictEqual(registered, before + 1);
-      assert.strictEqual(unsubscribed, before);
-    });
-
-    test('on() validates inputs', step(() => ({
-      emptyPattern: thrownBy(() => omega.deepLink.on('', () => {})),
-      nullHandler: thrownBy(() => omega.deepLink.on('x', null)),
-    })), ({ emptyPattern, nullHandler }) => {
-      assert.match(emptyPattern, /non-empty string/);
-      assert.match(nullHandler, /must be a function/);
-    });
-
-    test('dispatch() fires the matching handler with parsed ctx', step(() => {
-      let received;
-      const off = omega.deepLink.on('user/profile/:id', (c) => { received = ctxFacts(c); });
-      omega.deepLink.dispatch('myapp://user/profile/42?ref=tray');
-      off();
-
-      return { received };
-    }), ({ received }) => {
-      assert.ok(received);
-      assert.strictEqual(received.url, 'myapp://user/profile/42?ref=tray');
-      assert.strictEqual(received.scheme, 'myapp');
-      assert.strictEqual(received.route, 'user/profile/42');
-      assert.strictEqual(received.pattern, 'user/profile/:id');
-      assert.deepStrictEqual(received.params, { id: '42' });
-      assert.deepStrictEqual(received.query, { ref: 'tray' });
-      assert.strictEqual(received.source, 'manual');
-    });
-
-    test('multiple handlers for the same route fire in order', step(() => {
-      const calls = [];
-      const off1 = omega.deepLink.on('foo/bar', () => { calls.push('a'); });
-      const off2 = omega.deepLink.on('foo/bar', () => { calls.push('b'); });
-      omega.deepLink.dispatch('myapp://foo/bar');
-      off1(); off2();
-      return calls;
-    }), (value) => assert.deepStrictEqual(value, ['a', 'b']));
-
-    test('consumer handler runs BEFORE built-in for the same route', step(() => {
-      const calls = [];
-      const off = omega.deepLink.on('app/show', () => { calls.push('consumer'); });
-      // Built-in for app/show calls omega.windows.show: temporarily stub to record the call.
-      const origShow = omega.windows.show;
-      omega.windows.show = () => { calls.push('builtin'); };
-
-      try {
-        omega.deepLink.dispatch('myapp://app/show');
-        return calls;
-      } finally {
-        omega.windows.show = origShow;
-        off();
-      }
-    }), (calls) => assert.deepStrictEqual(calls, ['consumer', 'builtin']));
-
-    test('ctx.handled = true suppresses subsequent handlers (including built-ins)', step(() => {
-      const calls = [];
-      const off = omega.deepLink.on('app/show', (c) => {
-        calls.push('consumer');
-        c.handled = true;
-      });
-      const origShow = omega.windows.show;
-      omega.windows.show = () => { calls.push('builtin'); };
-
-      try {
-        omega.deepLink.dispatch('myapp://app/show');
-        return calls;
-      } finally {
-        omega.windows.show = origShow;
-        off();
-      }
-    }), (calls) => assert.deepStrictEqual(calls, ['consumer']));
-
-    test('wildcard handler runs only when no concrete handler matched', step(() => {
-      const calls = [];
-      const offWild     = omega.deepLink.on('*', () => { calls.push('wild'); });
-      const offConcrete = omega.deepLink.on('foo/bar', () => { calls.push('concrete'); });
-
-      // Concrete match → wildcard does NOT fire.
-      omega.deepLink.dispatch('myapp://foo/bar');
-
-      // No concrete match → wildcard fires.
-      omega.deepLink.dispatch('myapp://nothing/here');
-
-      offWild(); offConcrete();
-
-      return calls;
-    }), (value) => assert.deepStrictEqual(value, ['concrete', 'wild']));
-
-    test('built-in app/show calls omega.windows.show with query.window', step(() => {
+  inApp('main', ({ test, waitFor, omega }) => {
+    test('omega\'s own app/show calls omega.windows.show with query.window', () => {
       let shownName = null;
       const orig = omega.windows.show;
       omega.windows.show = (name) => { shownName = name; };
@@ -217,104 +82,76 @@ describe('deep-link (main)', () => {
       } finally {
         omega.windows.show = orig;
       }
-    }), ({ named, unnamed }) => {
+    }, ({ named, unnamed }) => {
       assert.strictEqual(named, 'settings');
       assert.strictEqual(unnamed, 'main');
     });
 
-    test('built-in auth/token calls auth.handleToken when available', step(() => {
-      let receivedToken = null;
-      const origHandler = omega.auth.handleToken;
-      omega.auth.handleToken = (token) => { receivedToken = token; };
+    // app.quit is stubbed, as the real one would end the harness.
+    test('omega\'s own app/quit quits the app', () => {
+      const allowQuit = omega._allowQuit;
+      return withAppCounts(['quit'], (counts) => {
+        omega.deepLink.dispatch('myapp://app/quit');
+        omega._allowQuit = allowQuit;
+        return { ...counts };
+      });
+    }, (counts) => assert.deepStrictEqual(counts, { quit: 1 }));
+
+    // What a sign-in makes of an address is its own suite's (main/auth/sign-in.test.js).
+    test('omega\'s own auth/token hands the whole address to auth.finishSignIn, once', () => {
+      const handed = [];
+      const { finishSignIn } = omega.auth;
+      omega.auth.finishSignIn = async (url) => {
+        handed.push(url);
+        return false;
+      };
 
       try {
-        omega.deepLink.dispatch('myapp://auth/token?authToken=abc123');
-        return receivedToken;
+        omega.deepLink.dispatch('myapp://auth/token?state=a-value&authToken=abc123');
+        return handed;
       } finally {
-        omega.auth.handleToken = origHandler;
+        omega.auth.finishSignIn = finishSignIn;
       }
-    }), (receivedToken) => assert.strictEqual(receivedToken, 'abc123'));
-
-    // MODERN shape only: ?authToken= (what the website's token page sends).
-    // Older formats (?token=, ?payload=) are ignored.
-    test('built-in auth/token reads ONLY ?authToken= (?token= and ?payload= ignored)', step(() => {
-      let called = false;
-      const origHandler = omega.auth.handleToken;
-      omega.auth.handleToken = () => { called = true; };
-
-      try {
-        omega.deepLink.dispatch('myapp://auth/token?token=legacy1');
-        const payload = encodeURIComponent(JSON.stringify({ token: 'legacy2' }));
-        omega.deepLink.dispatch(`myapp://auth/token?payload=${payload}`);
-        return called;
-      } finally {
-        omega.auth.handleToken = origHandler;
-      }
-    }), (called) => assert.strictEqual(called, false));
-
-    test('_extractUrlFromArgv finds the url in argv', step(() => {
-      const argv = ['/path/to/electron', 'main.js', '--flag', 'myapp://auth/token?token=x'];
-      return omega.deepLink._extractUrlFromArgv(argv);
-    }), (value) => assert.strictEqual(value, 'myapp://auth/token?token=x'));
-
-    test('_extractUrlFromArgv returns null when no scheme matches', step(() => {
-      const argv = ['/path/to/electron', 'main.js', '--flag', 'https://example.com'];
-      return omega.deepLink._extractUrlFromArgv(argv);
-    }), (value) => assert.strictEqual(value, null));
-
-    // A cold-start auth/token must wait for auth to boot Firebase, or the token is dropped.
-    test('dispatches before markOmegaReady() are queued and drained on it', step(() => {
-      const dl = omega.deepLink;
-      const calls = [];
-      const off = dl.on('queued/route', (c) => calls.push(c.query.v));
-      const origReady = dl._omegaReady;
-      try {
-        dl._omegaReady = false;
-        dl._handle('myapp://queued/route?v=early', 'cold-start');
-        const held = { calls: [...calls], queued: dl._bootQueue.length };
-
-        dl.markOmegaReady();
-        return { held, drained: { calls, queued: dl._bootQueue.length, ready: dl._omegaReady } };
-      } finally {
-        dl._omegaReady = origReady;
-        off();
-      }
-    }), ({ held, drained }) => {
-      assert.deepStrictEqual(held.calls, []);            // held, not dispatched
-      assert.strictEqual(held.queued, 1);
-      assert.deepStrictEqual(drained.calls, ['early']);  // drained in order
-      assert.strictEqual(drained.queued, 0);
-      assert.strictEqual(drained.ready, true);
-    });
+    }, (handed) => assert.deepStrictEqual(handed, ['myapp://auth/token?state=a-value&authToken=abc123']));
 
     // Ahead of every second-instance case here; app.quit is stubbed, as the real one would end the harness.
-    test('omega.quit() outside a second-instance event quits at once', step(() => {
-      const realQuit = app.quit;
+    test('omega.quit() outside a second-instance event quits at once', () => {
       const allowQuit = omega._allowQuit;
-      let quits = 0;
-      app.quit = () => { quits += 1; };
-
-      try {
+      return withAppCounts(['quit'], (counts) => {
         omega.quit();
-        return quits;
-      } finally {
-        app.quit = realQuit;
         omega._allowQuit = allowQuit;
-      }
-    }), (quits) => assert.strictEqual(quits, 1));
+        return counts.quit;
+      });
+    }, (quits) => assert.strictEqual(quits, 1));
+
+    // The person comes back from the browser, or clicks the app's icon again: the app shows itself.
+    for (const [how, arrive] of Object.entries(ARRIVALS)) {
+      test(`${how} brings the hidden main window up`, async () => {
+        const win = await omega.windows.create('main', { show: false });
+        const off = omega.deepLink.on('window/up', () => {});
+        try {
+          const before = win.isVisible();
+          arrive(`${omega.config.brand.id}://window/up`);
+          return { before, after: await waitFor(() => win.isVisible()) };
+        } finally {
+          off();
+          win.destroy();
+        }
+      }, (visible) => assert.deepStrictEqual(visible, { before: false, after: true }));
+    }
 
     // Electron re-serializes the duplicate's command line before second-instance fires
     // (switches first, values detached at the end), so the duplicate's REAL argv rides
     // along in additionalData. The event list below carries no url on purpose, so the
     // case can only pass by reading the fourth argument.
-    test('second-instance reads argv/cwd from additionalData when it rides along', step(() => {
+    test('second-instance reads argv/cwd from additionalData when it rides along', () => {
       const brandId = omega.config.brand.id;
       const url = `${brandId}://dup/launch?k=v`;
       let received;
       const off = omega.deepLink.on('dup/launch', (c) => { received = ctxFacts(c); });
 
       try {
-        omega.protocol._electron.app.emit(
+        app.emit(
           'second-instance',
           {},
           ['/bin/app', '--title', '--message', '--allow-file-access-from-files', 'B', 'two'],
@@ -326,7 +163,7 @@ describe('deep-link (main)', () => {
       } finally {
         off();
       }
-    }), ({ received, url }) => {
+    }, ({ received, url }) => {
       assert.ok(received);
       assert.strictEqual(received.url, url);
       assert.strictEqual(received.route, 'dup/launch');
@@ -337,20 +174,20 @@ describe('deep-link (main)', () => {
     });
 
     // A duplicate that passes no additionalData object still dispatches from the event's own argv.
-    test('second-instance falls back to the event argv when no additionalData rides along', step(() => {
+    test('second-instance falls back to the event argv when no additionalData rides along', () => {
       const brandId = omega.config.brand.id;
       const url = `${brandId}://dup/fallback?k=v`;
       let received;
       const off = omega.deepLink.on('dup/fallback', (c) => { received = ctxFacts(c); });
 
       try {
-        omega.protocol._electron.app.emit('second-instance', {}, ['/bin/app', url], '/z');
+        app.emit('second-instance', {}, ['/bin/app', url], '/z');
 
         return { received, url };
       } finally {
         off();
       }
-    }), ({ received, url }) => {
+    }, ({ received, url }) => {
       assert.ok(received);
       assert.strictEqual(received.url, url);
       assert.deepStrictEqual(received.argv, ['/bin/app', url]);
@@ -358,22 +195,22 @@ describe('deep-link (main)', () => {
     });
 
     // The harness registers its brand listener before the framework module loads.
-    test('the framework hears second-instance before a brand listener registered ahead of it', step(() => {
+    test('the framework hears second-instance before a brand listener registered ahead of it', () => {
       const order = global.__omegaTestSecondInstanceOrder;
       const url = `${omega.config.brand.id}://dup/order`;
       const off = omega.deepLink.on('dup/order', () => { order.push('framework'); });
 
       try {
         order.length = 0;
-        omega.protocol._electron.app.emit('second-instance', {}, ['/bin/app', url], '/x', { argv: ['/bin/app', url], cwd: '/x' });
+        secondLaunch(['/bin/app', url]);
         return [...order];
       } finally {
         off();
       }
-    }), (order) => assert.deepStrictEqual(order, ['framework', 'brand']));
+    }, (order) => assert.deepStrictEqual(order, ['framework', 'brand']));
 
     // The fake schedule runs each look at once and adds up the time it was asked to wait.
-    test('a held quit whose forwarded launch never exits quits anyway at the 5 s limit, logging one line', step(async () => {
+    test('a held quit whose forwarded launch never exits quits anyway at the 5 s limit, logging one line', async () => {
       const launch = await forwardedLaunch();
       // The app door hands no captureConsole, so the warning is caught by hand and handed back.
       const realWarn = console.warn;
@@ -402,13 +239,13 @@ describe('deep-link (main)', () => {
         console.warn = realWarn;
         await launch.end();
       }
-    }), ({ quitAt, alive, protocolWarnings }) => {
+    }, ({ quitAt, alive, protocolWarnings }) => {
       assert.strictEqual(quitAt !== null && quitAt >= 5000, true);
       assert.strictEqual(alive, true);
       assert.strictEqual(protocolWarnings, 1);
     });
 
-    test('a quit asked while the forwarded launch is alive is held, and runs once it has exited', step(async () => {
+    test('a quit asked while the forwarded launch is alive is held, and runs once it has exited', async () => {
       const launch = await forwardedLaunch();
       return withAppCounts(['quit'], async (counts) => {
         forward(launch.pid);
@@ -422,9 +259,9 @@ describe('deep-link (main)', () => {
         await waitFor(() => counts.quit === 1, { timeout: 2000 });
         return heldQuits;
       });
-    }), (heldQuits) => assert.strictEqual(heldQuits, 0));
+    }, (heldQuits) => assert.strictEqual(heldQuits, 0));
 
-    test('omega.relaunch() asked while the forwarded launch is alive is held the same way', step(async () => {
+    test('omega.relaunch() asked while the forwarded launch is alive is held the same way', async () => {
       const launch = await forwardedLaunch();
       return withAppCounts(['quit', 'relaunch'], async (counts) => {
         forward(launch.pid);
@@ -437,21 +274,29 @@ describe('deep-link (main)', () => {
         await waitFor(() => counts.quit === 1, { timeout: 2000 });
         return { held, relaunches: counts.relaunch };
       });
-    }), ({ held, relaunches }) => {
+    }, ({ held, relaunches }) => {
       assert.deepStrictEqual(held, { quit: 0, relaunch: 0 });
       assert.strictEqual(relaunches, 1);
     });
 
-    test('handler errors do not stop subsequent handlers', step(() => {
-      const calls = [];
-      const off1 = omega.deepLink.on('error/route', () => { throw new Error('boom'); });
-      const off2 = omega.deepLink.on('error/route', () => { calls.push('after-error'); });
-
-      // Should not throw to the caller.
-      omega.deepLink.dispatch('myapp://error/route');
-      off1(); off2();
-
-      return calls;
-    }), (value) => assert.deepStrictEqual(value, ['after-error']));
+    // Windows and Linux put the link that starts the app on its start line, which the next start would open again.
+    for (const [road, relaunch] of Object.entries({
+      'omega.relaunch()': () => omega.relaunch(),
+      'the menu\'s Relaunch': () => omega.menu.find('main/relaunch').click(),
+    })) {
+      test(`${road} starts the app again with its start line, but for the app's own links`, () => (
+        withAppCounts(['quit', 'exit', 'relaunch'], async (counts, given) => {
+          // A process has one start line: the case has its own there while it asks, and the real one goes back
+          const { argv } = process;
+          process.argv = ['/bin/app', '.', '--flag', `${omega.config.brand.id}://user/9`, 'https://other.test/user/9'];
+          try {
+            relaunch();
+          } finally {
+            process.argv = argv;
+          }
+          return { relaunches: counts.relaunch, args: given.relaunch?.args ?? null };
+        })
+      ), (value) => assert.deepStrictEqual(value, { relaunches: 1, args: ['.', '--flag', 'https://other.test/user/9'] }));
+    }
   });
 });

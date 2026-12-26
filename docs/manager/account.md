@@ -3,14 +3,16 @@
 The `account` service makes sure the configured admin accounts exist in the brand's Firebase
 Auth with the resolved passwords, carry the admin role and the highest plan on their Firestore
 user doc — and that NO ONE ELSE holds the admin role. It runs AFTER the update/deploy pass,
-because the signup and marketing calls it makes hit the live brand backend.
+because the calls it makes, for a new account and for marketing, reach the live brand backend.
 
 ## What it reconciles
 
 One operation, `users`. Per configured entry:
 
-- **`account: true`, no account yet**: the auth user is made, then `roles.admin` and the highest plan are set on its user doc, then `POST /user/signup` completes the flow. Each comes only when the one before was made.
-  - When the role was refused, sign-up is not called, and no later run calls it: omega calls sign-up only for an account it just made.
+- **`account: true`, no account yet**: the brand's deployed backend makes it, asked with the admin key (`POST /omega/admin/users`), then `roles.admin` and the highest plan are set on its user doc.
+  - It is a person's account like any other: they agree to the terms at their first visit, and get the welcome mail then.
+  - When the backend does not answer, no account is made, the step fails and says to deploy the backend first, and `omega manage` exits 1. The next run makes it.
+  - A refused role loses nothing either: the next run finds it missing and gives it.
 - **`account: true`, an account there**: the password is converged, `roles.admin` and the highest plan are set on the user doc, and the contact is synced to marketing when flagged.
   - The password is written only when Google says the one in place is wrong, since a write signs the admin out everywhere. With no Firebase key in the config it is not checked. A check Google refuses warns, and no answer ends the step.
 - **`marketing: true` only**: the contact is pushed to the marketing providers when the auth user

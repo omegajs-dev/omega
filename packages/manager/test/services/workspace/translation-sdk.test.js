@@ -4,13 +4,18 @@
 // @anthropic-ai/claude-agent-sdk and gets it installed, the same converge-to-
 // config way the other workspace ops reconcile brand files. Converged = zero
 // mutation, dry run plans without writing, translation off / provider chatgpt
-// is untouched, and the install runs through a recording fake (never npm).
+// is untouched, and the install runs through a recording fake (never npm) on a
+// machine that has npu.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
+const { recordTools, INSTALL_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 
 const fs = require('node:fs');
 const path = require('node:path');
+
+// The way an install goes is looked up on the PATH: once for this file's whole process, a stand-in for each
+applyEnv({ PATH: recordTools(INSTALL_TOOLS).env.PATH });
 
 const translationSdkOp = require('../../../src/services/workspace/ensure/translation-sdk.js');
 
@@ -79,7 +84,7 @@ describe('workspace-translation-sdk', () => {
     assert.strictEqual(pkg.dependencies[SDK], FALLBACK_RANGE, 'the fallback range (no web installed in this fixture)');
     assert.strictEqual(pkg.dependencies['@omega.js/web'], '^0.1.0', 'existing deps survive');
 
-    assert.deepStrictEqual(run.calls, [['npm', 'install --no-audit --no-fund', root]]);
+    assert.deepStrictEqual(run.calls, [['npu', 'install --no-audit --no-fund', root]], 'the way every install goes, in the brand\'s folder');
   });
 
   test('translation-sdk: the range comes from the INSTALLED web package\'s optional peer', async () => {

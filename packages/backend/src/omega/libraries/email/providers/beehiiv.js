@@ -10,6 +10,7 @@ const fetch = require('wonderful-fetch');
 const instance = () => require('../../../index.js');
 const { FIELDS, resolveFieldValues, fieldsForProvider } = require('../constants.js');
 const env = require('../../env.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 const BASE_URL = 'https://api.beehiiv.com/v2';
 
@@ -77,7 +78,7 @@ async function addSubscriber({ email, firstName, lastName, source, publicationId
       body.custom_fields = fields;
     }
 
-    console.log(`Beehiiv addSubscriber: ${email} → pub=${publicationId}, customFields=${fields.length}`);
+    console.log(`Beehiiv addSubscriber: pub=${publicationId}, customFields=${fields.length}`);
 
     const data = await fetch(`${BASE_URL}/publications/${publicationId}/subscriptions`, {
       method: 'post',
@@ -93,7 +94,7 @@ async function addSubscriber({ email, firstName, lastName, source, publicationId
 
     return { success: false, error: data.message || 'Unknown error' };
   } catch (e) {
-    console.error('Beehiiv addSubscriber error:', e);
+    console.error('Beehiiv addSubscriber error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -126,7 +127,7 @@ async function findSubscriber(email, publicationId) {
     if (e.status === 404) {
       return null;
     }
-    console.error('Beehiiv findSubscriber error:', e);
+    console.error('Beehiiv findSubscriber error:', redactTextForLog(e));
     return null;
   }
 }
@@ -161,7 +162,7 @@ async function removeSubscriber(email, publicationId) {
 
     return { success: true, deleted: true, subscriptionId };
   } catch (e) {
-    console.error('Beehiiv removeSubscriber error:', e);
+    console.error('Beehiiv removeSubscriber error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }

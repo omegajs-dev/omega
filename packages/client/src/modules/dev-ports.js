@@ -46,7 +46,7 @@ export function requiredPort(ports, name, writer, options) {
 }
 
 /**
- * The local API base. A resolved `https` port is `mgr serve`'s mkcert proxy,
+ * The local API base. A resolved `https` port is `omega serve`'s mkcert proxy,
  * whose cert is for localhost. Otherwise the hosting emulator: every plain-http
  * emulator answers on 127.0.0.1, because `localhost` can resolve to ::1 in Node
  * and miss it.

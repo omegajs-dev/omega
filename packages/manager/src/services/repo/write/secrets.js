@@ -11,6 +11,7 @@
  */
 const chalk = require('chalk').default;
 const { failedKeys } = require('@omega.js/devkit/actions-secrets');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { publishTargetSecrets } = require('@omega.js/devkit/target-secrets');
 const { change } = require('../../../lib/change.js');
 
@@ -62,7 +63,7 @@ module.exports = async function ensureSecrets(context) {
     }
 
     if (plan.skipped || options.dryRun) {
-      lines.filter((line) => !line.startsWith('DRY RUN')).forEach(say);
+      lines.filter((line) => !line.startsWith(dryRunLine(''))).forEach(say);
     }
     if (plan.skipped) {
       results[entry.name] = plan;

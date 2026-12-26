@@ -44,22 +44,14 @@ function initForm() {
     const email = data?.user?.email?.trim();
     const password = data?.user?.password;
 
-    // Create Firebase Auth user via a temporary app to avoid signing out the current admin
-    const { initializeApp, deleteApp } = await import('firebase/app');
-    const { getAuth, createUserWithEmailAndPassword } = await import('firebase/auth');
+    // The backend makes it: signing up here would sign this admin out. An account for a
+    // person meets the terms and gets its welcome mail at their own first visit
+    const { uid } = await omega.request('/omega/admin/users', {
+      method: 'POST',
+      timeout: 60000,
+      body: { kind: 'person', email, password },
+    });
 
-    const tempApp = initializeApp(omega.firebaseApp.options, '_temp_create_user_');
-    const tempAuth = getAuth(tempApp);
-
-    try {
-      const userCredential = await createUserWithEmailAndPassword(tempAuth, email, password);
-      const uid = userCredential.user.uid;
-
-      await tempAuth.signOut();
-
-      formManager.showSuccess(`User created: ${email} (${uid})`);
-    } finally {
-      await deleteApp(tempApp);
-    }
+    formManager.showSuccess(`User created: ${email} (${uid})`);
   });
 }

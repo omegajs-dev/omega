@@ -75,7 +75,7 @@ Every item in @omega.js/desktop's default template carries a stable id you can t
 | `main/hide` | Hide | |
 | `main/hide-others` | Hide Others | |
 | `main/show-all` | Show All | |
-| `main/relaunch` | Relaunch | Restarts the app |
+| `main/relaunch` | Relaunch | Restarts the app, without the link it was started with ([deep-link.md](deep-link.md#a-relaunch-opens-no-link-again)) |
 | `main/quit` | Quit | |
 
 ### File menu (win/linux equivalents of the App menu)

@@ -19,6 +19,7 @@ class GoogleSearchConsoleAPI {
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath,
+      brandRoot: options.brandRoot,
       companyRoot: options.companyRoot,
       scopes: GOOGLE_SCOPES,
       env,

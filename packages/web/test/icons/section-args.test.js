@@ -138,30 +138,6 @@ const SHADOWS = [
     ],
   },
   {
-    build: 'classy-proof', slug: 'signin', theme: 'base', layout: 'frontend/pages/auth/signin',
-    data: [
-      'social_signin:',
-      '  - id: "microsoft.com"',
-      '    name: "Microsoft"',
-      '    icon: "fa-brands fa-microsoft"',
-      '  - id: "bare.com"',
-      '    name: "Bare"',
-      '    icon: "paperclip"',
-    ],
-  },
-  {
-    build: 'classy-proof', slug: 'signup', theme: 'base', layout: 'frontend/pages/auth/signup',
-    data: [
-      'social_signup:',
-      '  - id: "gitlab.com"',
-      '    name: "GitLab"',
-      '    icon: "fa-brands fa-gitlab"',
-      '  - id: "bare.com"',
-      '    name: "Bare"',
-      '    icon: "syringe"',
-    ],
-  },
-  {
     build: 'classy-proof', slug: 'team', theme: 'base', layout: 'frontend/pages/team/index',
     data: [
       'principles:',
@@ -342,8 +318,6 @@ const CASES = [
   { what: 'the download layout', build: 'classy-proof', url: '/proof/download', brand: 'fa-brands fa-apple', bare: 'binoculars' },
   { what: 'the contact layout', build: 'classy-proof', url: '/proof/contact', brand: 'fa-brands fa-whatsapp', bare: 'trowel' },
   { what: 'the extension layout', build: 'classy-proof', url: '/proof/extension', brand: 'fa-brands fa-chrome', bare: 'scissors' },
-  { what: 'the signin layout', build: 'classy-proof', url: '/proof/signin', brand: 'fa-brands fa-microsoft', bare: 'paperclip' },
-  { what: 'the signup layout', build: 'classy-proof', url: '/proof/signup', brand: 'fa-brands fa-gitlab', bare: 'syringe' },
   { what: 'the team index layout', build: 'classy-proof', url: '/proof/team', brand: 'fa-brands fa-stripe', bare: 'ruler' },
   { what: 'the alternatives layout', build: 'classy-proof', url: '/proof/alternatives', brand: 'fa-brands fa-spotify', bare: 'toolbox' },
   { what: 'the account layout', build: 'classy-proof', url: '/proof/account', brand: 'fa-brands fa-bitbucket', bare: 'broom' },

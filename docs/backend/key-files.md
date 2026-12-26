@@ -19,6 +19,12 @@
 | Auth: on-create | `src/omega/events/auth/on-create.js` |
 | Auth: on-delete | `src/omega/events/auth/on-delete.js` |
 | Auth: shared utilities | `src/omega/events/auth/utils.js` |
+| The account's base record (its one writer) | `src/omega/libraries/user-doc.js` |
+| Making an account from code | `src/omega/libraries/create-account.js` |
+| The browser's part of a sign-up | `src/omega/routes/user/activity/post.js` |
+| The slow work of a sign-up, part by part | `src/omega/libraries/signup/`, run by `src/omega/events/firestore/users-signups/on-write.js` |
+| The claim on a job a trigger runs | `src/omega/libraries/take-job.js` |
+| The sweep of failed and lost jobs | `src/omega/events/cron/helpers/job-sweep.js` |
 | The starter config a backend used alone gets in its folder (examples to edit, read by nothing else) | `templates/config/omega.json5` |
 | CLI entry | `src/cli/index.js` |
 | CLI command table (dispatch order + generated help) | `src/cli/command-table.js` |

@@ -55,8 +55,8 @@ async function ordersPage(orders = []) {
 async function ordersList(orders) {
   const { call } = await ordersPage(orders);
 
-  return call(async ({ orders: section }) => {
-    await section.loadData();
+  return call(async ({ account, orders: section }, stored) => {
+    await section.loadData(account.userOf(stored));
 
     const $list = document.getElementById('orders-list');
     return {
@@ -64,7 +64,7 @@ async function ordersList(orders) {
       offered: [...$list.querySelectorAll('button[data-order-id]')].map(($button) => $button.dataset.orderId),
       badge: document.getElementById('orders-badge').textContent,
     };
-  });
+  }, FREE_ACCOUNT);
 }
 
 /** Which of the refund section's two blocks is shown, for a history of `orders`. */
@@ -177,7 +177,7 @@ describe('account-orders', () => {
       // list's delegated click, which is the handoff under test.
       orders.init();
 
-      await orders.loadData();
+      await orders.loadData(account.userOf(stored));
       await refund.loadData(account.userOf(stored));
 
       // The click hands the pick to the shared module and sends the page to the
@@ -211,7 +211,7 @@ describe('account-orders', () => {
       orders.init();
       refund.init();
 
-      await orders.loadData();
+      await orders.loadData(account.userOf(stored));
       await refund.loadData(account.userOf(stored));
 
       document.querySelector('#orders-list [data-order-id="8888-8888-8888"]').click();
@@ -247,7 +247,7 @@ describe('account-orders', () => {
     const { call, requests } = await ordersPage([orderSummary('7777-7777-7777')]);
 
     await call(async ({ account, orders, refund }, stored) => {
-      await orders.loadData();
+      await orders.loadData(account.userOf(stored));
       await refund.loadData(account.userOf(stored));
     }, FREE_ACCOUNT);
 

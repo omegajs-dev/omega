@@ -8,6 +8,7 @@
 const os         = require('os');
 const crypto     = require('crypto');
 const LoggerLite = require('./logger-lite.js');
+const { refuseForeign } = require('./_own-page.js');
 const fetch      = require('wonderful-fetch');
 // The device-id walk itself is the shared one — @omega.js/analytics owns it, and
 // @omega.js/client makes the same call with a browser's storage. This module
@@ -66,9 +67,13 @@ const context = {
     // Fire-and-forget; failures fall back to cached.
     context._fetchGeolocation().catch((e) => logger.warn(`geolocation fetch failed: ${e.message}`));
 
-    // IPC: renderer can read the full context block.
+    // IPC: renderer can read the full context block, the device's id and network address
+    // among it, so a page of another site cannot.
     omega.ipc.unhandle('desktop:context:get');
-    omega.ipc.handle('desktop:context:get', () => context.toJSON());
+    omega.ipc.handle('desktop:context:get', (_payload, event) => {
+      refuseForeign(omega, event, 'read about the device');
+      return context.toJSON();
+    });
 
     logger.log(`context initialized — session=${context.session.id} deviceId=${context.session.deviceId} platform=${context.client.platform}`);
   },

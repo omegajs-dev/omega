@@ -46,8 +46,14 @@ export function pushSupported() {
  * @returns {Promise<object>} the Firestore instance.
  */
 export async function loadFirestore(omega) {
-  const { initializeFirestore, connectFirestoreEmulator } = await import('firebase/firestore');
-  const firestore = initializeFirestore(omega.firebaseApp, {});
+  const {
+    initializeFirestore, connectFirestoreEmulator, memoryLocalCache, memoryEagerGarbageCollector,
+  } = await import('firebase/firestore');
+  // A record is forgotten with its last listener, so the next one hears at once that there is no
+  // connection. A record that was kept would be all it hears then (_followAccount in auth.js)
+  const firestore = initializeFirestore(omega.firebaseApp, {
+    localCache: memoryLocalCache({ garbageCollector: memoryEagerGarbageCollector() }),
+  });
 
   if (omega._localStack()) {
     const port = omega._devPort('firestore');

@@ -8,8 +8,9 @@
  * Used by:
  * - routes/marketing/contact/post.js (per-IP subscribe gate)
  * - routes/marketing/email-preferences/post.js (per-user and per-IP toggle gate)
+ * - routes/user/confirm-address/post.js (per-user gate of the mailed confirm link)
  */
 module.exports = {
-  // How many marketing-form calls one caller may make in a counting period
+  // How many calls one caller may make to each of these routes in a counting period
   MARKETING_RATE_LIMIT: 5,
 };

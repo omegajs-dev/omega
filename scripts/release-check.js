@@ -15,6 +15,7 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { installWords } = require('@omega.js/devkit/safe-install');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { scanTree } = require('./private-refs');
 
@@ -37,15 +38,6 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', ...options });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   return { ok: result.status === 0, output };
-}
-
-/**
- * Detect Socket Firewall once: scratch installs route through it when
- * present (same supply-chain lane as safeInstall()).
- * @returns {boolean}
- */
-function hasSfw() {
-  return spawnSync('sfw', ['--version'], { stdio: 'ignore' }).status === 0;
 }
 
 /**
@@ -108,8 +100,8 @@ function releaseCheck(args) {
   const scratchDir = makeTempDir('omega-release-check-');
   const scratchRoot = scratchDir.path();
   const tarballRoot = path.join(scratchRoot, 'tarballs');
-  const sfw = hasSfw();
-  console.log(`release-check: scratch ${scratchRoot} (${sfw ? 'sfw-guarded installs' : 'plain npm installs — sfw not found'})`);
+  const [installer, ...installerWords] = installWords();
+  console.log(`release-check: scratch ${scratchRoot} (each install starts as ${[installer, ...installerWords].join(' ')})`);
 
   // 1. Pack — everything being checked, plus the override tarballs
   const packList = [...new Set([...OVERRIDE_PACKAGES, ...checkList])];
@@ -154,10 +146,7 @@ function releaseCheck(args) {
     }, null, 2)}\n`);
 
     process.stdout.write(`${label} — install… `);
-    const installArgs = ['install', '--no-audit', '--no-fund', '--loglevel=error', tarballs[name]];
-    const install = sfw
-      ? run('sfw', ['npm', ...installArgs], { cwd: scratch })
-      : run('npm', installArgs, { cwd: scratch });
+    const install = run(installer, [...installerWords, '--no-audit', '--no-fund', '--loglevel=error', tarballs[name]], { cwd: scratch });
     result.install = install.ok;
     if (!install.ok) {
       console.log('FAILED');

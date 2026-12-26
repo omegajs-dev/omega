@@ -150,7 +150,7 @@ function stageFunctions(options) {
     license: targetPackage.license || 'UNLICENSED',
     main: 'index.js',
     // From config, never the target's manifest. A bare major: firebase-tools builds
-    // the runtime name from it (`nodejs22`) and refuses a range.
+    // the runtime name from it (`nodejs24`) and refuses a range.
     engines: { node: String(nodeVersions(projectDir, 'backend', { env }).runtime) },
     dependencies,
   };

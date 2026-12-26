@@ -146,7 +146,7 @@ For automated releases, store credentials as encrypted GitHub Actions secrets. A
     CHROME_CLIENT_SECRET:  ${{ secrets.CHROME_CLIENT_SECRET }}
     CHROME_REFRESH_TOKEN:  ${{ secrets.CHROME_REFRESH_TOKEN }}
     # ...same for FIREFOX_*, EDGE_*
-    GOOGLE_ANALYTICS_SECRET: ${{ secrets.GOOGLE_ANALYTICS_SECRET }}
+    GOOGLE_ANALYTICS_SECRET_EXTENSION: ${{ secrets.GOOGLE_ANALYTICS_SECRET_EXTENSION }}
   run: npm run build
 ```
 
@@ -158,7 +158,9 @@ The block is GENERATED from the env schema anyway, so a brand never types it.
   - The repo is the brand's ONE public releases repo, `<brand.id>-releases` under `repo.owner`: the same channel desktop distributes installers through, and where the site's download links point. Nothing names it: it derives from the config.
   - The transport is the `gh` CLI, so the credential is `GH_TOKEN`: the brand's cross-repo token, never the run-scoped `secrets.GITHUB_TOKEN`, which cannot reach another repo.
 
-**The store credentials are not the only secret CI needs.** A dispatched run has no `.env`, so `GOOGLE_ANALYTICS_SECRET` — the Measurement Protocol secret the build BAKES into `OMEGA_BUILD_JSON` — only reaches the build through the workflow env. Without it, a CI-published extension shipped an empty secret and sent no analytics events, silently ([#582](https://github.com/omegajs-dev/omega/issues/582)). The scaffolded `publish.yml` injects it, and a build-mode build of a brand that HAS `analytics.providers.google.id` fails loudly when the secret is empty rather than publishing a dead sender.
+- **The store credentials are not the only secret CI needs.** A dispatched run has no `.env`, so the Measurement Protocol secret the build BAKES into `OMEGA_BUILD_JSON` reaches the build through the workflow env alone.
+  - On GitHub and in the run it has the name it has in the brand's `.env`, `GOOGLE_ANALYTICS_SECRET_EXTENSION`. The build's own verb shortens it to `GOOGLE_ANALYTICS_SECRET`, the name the code reads.
+  - The scaffolded `publish.yml` injects it. A build-mode build of a brand that HAS `analytics.providers.google.id` fails loudly when the secret is empty rather than publishing a dead sender ([#582](https://github.com/omegajs-dev/omega/issues/582)).
 
 Same pattern EM uses for its desktop apps. Each store does its own review afterward (Chrome / Firefox: hours to a few days; Edge: typically same day).
 

@@ -2,24 +2,23 @@
  * `omega deploy` takes ONE lane, the same one every OMEGA target takes. The
  * DEFAULT is a dispatch of the brand's composed backend workflow: the runner
  * then runs this very verb with `--direct`, the firebase lane (license verdict,
- * stage, local-package staging, `firebase deploy`, public-invoker IAM).
+ * stage, local-package staging, `firebase deploy`).
  *
  * The bare verb dispatches and stages nothing; `--direct` is the firebase lane,
  * unchanged; a brand monorepo's target dispatches the composed
  * `backend-deploy.yml` at the brand root. Offline by construction: `--dry-run`
- * sends nothing, and the `firebase` and `gcloud` on PATH are stand-ins that note how they were run.
+ * sends nothing, the `firebase` and `gcloud` on PATH are stand-ins that note how
+ * they were run, and npm reads a registry on this machine.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 
-const powertools = require('node-powertools');
-const frameworkPackage = require('../../../package.json');
-
 const DEPLOY = require.resolve('../../../dist/cli/commands/deploy.js');
-const DeployCommand = require(DEPLOY);
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, captureConsole, assertStubsLoaded } = require('@omega.js/backend/test');
-const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { describe, test, ownEnv, captureConsole, withOrigin, assertStubsLoaded } = require('@omega.js/backend/test');
+const { targetDir, runDeploy } = require('../../lib/_deploy-lane.js');
+const { omegaOut } = require('../../../dist/vendor/devkit/test/omega-out.js');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 
 // The vendored devkit the command loads: the SAME instances, by the path the
@@ -31,75 +30,21 @@ const attachLogFile = require('../../../dist/vendor/devkit/attach-log-file.js');
 // records whether the network half was entered at all.
 const backendPrecheck = require('../../../dist/cli/utils/deploy-precheck.js');
 
-/**
- * A backend target on disk, in a brand that names its GitHub repo.
- *
- * @param {object} [options] - `brandRoot: true` nests the target under a brand;
- *   `version` is that brand root's number, which every target follows.
- *   The target stays at 0.0.0, so a different number here is a DRIFTED brand.
- *   `shared: true` is a brand pointed at a cloud project several brands own
- *   (`cloud.shared`). `refused: true` is a config the check finds two errors in.
- * @returns {{ root: string, dir: string }} The staged tree.
- */
-function targetDir({ brandRoot, version = '0.0.0', shared, refused } = {}) {
-  const root = fs.realpathSync(mkTmp('omega-deploy-lane-'));
-  const config = JSON.stringify({
-    brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
-    repo: { provider: 'github', owner: 'Fixture-Org' },
-    ...(shared ? { cloud: { shared: true } } : {}),
-    ...(refused ? { theme: { appearance: 'neon' }, marketing: { campaigns: { providers: { sendgrid: false } } } } : {}),
-    targets: { backend: { type: 'backend' } },
-  });
-
-  // A brand monorepo puts the config at the BRAND root and the target under
-  // targets/; a standalone target carries its own.
-  const dir = brandRoot ? path.join(root, 'targets', 'backend') : root;
-  fs.mkdirSync(path.join(brandRoot ? root : dir, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(brandRoot ? root : dir, 'config', 'omega.json5'), config);
-
-  // The brand root's version is the one every target follows: a deploy reads
-  // it before either lane, so the fixture carries one like a real brand.
-  if (brandRoot) {
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture-brand', version, private: true }));
-  }
-
-  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
-  // The peers declared, so the verb's alignment step installs nothing here
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture-backend', version: '0.0.0', dependencies: frameworkPackage.peerDependencies }));
-  fs.writeFileSync(path.join(dir, 'src', 'index.js'), '// fixture backend entry\n');
-
-  return { root, dir };
-}
-
-/** Run the command as on a laptop, over stand-in cloud tools, with its console captured and what it ran of those tools in `shell`. */
-async function runDeploy(t, dir, argv) {
-  const lines = captureConsole(t);
-  const { env: { PATH }, ran } = recordTools({ firebase: {}, gcloud: {}, gh: {} });
-  const env = { ...ownEnv(CI_FLAGS), PATH };
-  // The verb pushes a tee onto this process' writers, taken off at the case's end
-  t.after(attachLogFile.mark());
-  const start = lines.length;
-
-  const exitCode = await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {}, env }).execute();
-  return { output: lines.slice(start).join('\n'), shell: ran(), exitCode };
-}
-
 /** `dispatchAndFollow`'s answer for a run that ends well. */
 const endsGreen = async () => ({ dispatched: true, conclusion: 'success' });
 
 /**
- * Run the verb with devkit's `dispatchAndFollow` mocked for the case, so its
- * REAL dispatch lane runs up to that hand-off with nothing on the network. The
- * command DESTRUCTURES its devkit imports at load, so it is dropped from the
- * cache and re-required inside the mocks.
- *
+ * Run the verb with devkit's `dispatchAndFollow` mocked, so its REAL dispatch lane runs up to
+ * that hand-off with nothing on the network. The command DESTRUCTURES its devkit imports at
+ * load, so it is dropped from the cache and re-required inside the mocks.
  * @param {object} t - The case's context.
  * @param {string} dir - The staged target dir.
  * @param {Function} [dispatch] - What `dispatchAndFollow` does for this run.
  * @param {object} [argv] - Extra argv for this run (the fan-out's `--snapshot`).
+ * @param {object} [vars] - Vars over the verb's env.
  * @returns {Promise<{ handed: object[], prechecked: object[], error: Error|null, lines: string[] }>} The run's record.
  */
-async function runDispatchedDeploy(t, dir, dispatch = endsGreen, argv = {}) {
+async function runDispatchedDeploy(t, dir, dispatch = endsGreen, argv = {}, vars = {}) {
   const handed = [];
   const prechecked = [];
   const realPrecheck = backendPrecheck.deployPrecheck;
@@ -119,7 +64,7 @@ async function runDispatchedDeploy(t, dir, dispatch = endsGreen, argv = {}) {
 
   const restore = mocks.map(([module, key, value]) => t.mock.method(module, key, value).mock);
 
-  const lines = captureConsole(t);
+  const lines = captureConsole(t, ['log', 'warn']);
   const start = lines.length;
   delete require.cache[DEPLOY];
   // The verb tees this process' writers: hand them back before the next case
@@ -131,7 +76,7 @@ async function runDispatchedDeploy(t, dir, dispatch = endsGreen, argv = {}) {
     const Command = require(DEPLOY);
     // As on a laptop: the verb's log is declined under CI. A shell with no
     // GitHub token of its own, so the machine's never answers for a case.
-    await new Command({ firebaseProjectPath: dir, argv: { _: [], secrets: false, ...argv }, options: {}, env: ownEnv([...CI_FLAGS, 'GH_TOKEN', 'GITHUB_TOKEN']) }).execute();
+    await new Command({ firebaseProjectPath: dir, argv: { _: [], secrets: false, ...argv }, options: {}, env: { ...ownEnv([...CI_FLAGS, 'GH_TOKEN', 'GITHUB_TOKEN']), ...vars } }).execute();
   } catch (e) {
     error = e;
   } finally {
@@ -151,8 +96,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     // the dry run below sends nothing either way.
     const run = await runDeploy(t, dir, { dryRun: true, secrets: false });
 
-    assert.match(run.output, /DRY RUN/, 'a dry run prints the plan it would send');
-    assert.match(run.output, /actions\/workflows\/deploy\.yml\/dispatches/, 'the plan names the backend workflow');
+    assert.match(run.output, /⊘ Dry run: would send POST \S+\/actions\/workflows\/deploy\.yml\/dispatches /, 'a dry run prints the plan it would send, naming the backend workflow');
     assert.match(run.output, /Fixture-Org\/fixture-omega/, 'it dispatches on the brand repo the config names');
     assert.deepStrictEqual(run.shell, [], 'a dispatch runs no firebase command of its own');
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged here: the runner stages from its own checkout');
@@ -166,47 +110,27 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(fs.existsSync(path.join(root, '.github', 'workflows', 'backend-deploy.yml')), true, 'the verb composes it on the way past, so the dispatch can never name a file that is not there');
   });
 
-  test('a gcloud failure under CI FAILS the deploy by name instead of being swallowed', async (t) => {
-    const { dir } = targetDir();
-    const lines = captureConsole(t);
-
-    // The runner's shape: a project to fix bindings on, and a gcloud that
-    // cannot answer (not installed, or authenticated for nobody). On a
-    // laptop that stays silent; in CI the workflow set gcloud up itself, so
-    // the failure is the deploy's and the run goes red by name.
-    fs.writeFileSync(path.join(dir, '.firebaserc'), JSON.stringify({ projects: { default: 'fixture-project' } }));
-    t.mock.method(powertools, 'execute', async () => { throw new Error('gcloud: command not found'); });
-
-    const on = (env) => new DeployCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {}, env });
-
-    await assert.rejects(on({ ...ownEnv(CI_FLAGS), CI: 'true' }).ensurePublicInvoker(), (error) => /gcloud: command not found/.test(error.message) && /403/.test(error.message), 'CI fails with what broke and what it costs');
-
-    lines.length = 0;
-    await on(ownEnv(CI_FLAGS)).ensurePublicInvoker();
-
-    assert.strictEqual(lines.join('\n'), '', 'a laptop stays as quiet as it was');
-  });
-
   test('--direct --dry-run prints the plan and deploys nothing, like the other three', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir();
     const run = await runDeploy(t, dir, { direct: true, dryRun: true });
 
-    assert.match(run.output, /DRY RUN, would run: firebase deploy/, 'the plan names the command');
+    assert.match(run.output, /⊘ Dry run: would run firebase deploy.* on this computer/, 'the plan names the command');
     assert.deepStrictEqual(run.shell, [], 'and nothing shells out');
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged for a dry run');
   });
 
-  test('--direct is the firebase deploy, unchanged', { skip: NO_RECORDED_TOOLS }, async (t) => {
-    const { dir } = targetDir();
+  test('--direct is the firebase deploy, unchanged, and signs in to no gcloud', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { dir } = targetDir({ project: true });
     const run = await runDeploy(t, dir, { direct: true });
 
     assert.ok(run.shell.some((command) => command.startsWith('firebase deploy')), `--direct runs the deploy itself (ran: ${run.shell.join(', ')})`);
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'index.js')), true, 'and stages the upload first');
+    assert.deepStrictEqual(run.shell.filter((command) => command.startsWith('gcloud')), [], 'the Firebase CLI alone sends a whole deploy');
   });
 
   // A brand may declare codebases of its own beside the backend's, in any order
   test('--direct packs local packages into the staged dist/, never into another functions codebase', { skip: NO_RECORDED_TOOLS }, async (t) => {
-    const { dir } = targetDir();
+    const { dir } = targetDir({ project: true });
     fs.writeFileSync(path.join(dir, 'firebase.json'), JSON.stringify({
       hosting: { public: 'dist/public' },
       functions: [{ source: 'other', codebase: 'other' }, { source: 'dist', codebase: 'default' }],
@@ -260,6 +184,23 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     const run = await runDispatchedDeploy(t, dir, async () => { throw red; });
 
     assert.strictEqual(run.error, red);
+  });
+
+  test('a backend that is behind says so, installs nothing and is dispatched all the same', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { env: { PATH }, ran } = recordTools({ firebase: {}, gcloud: {}, gh: {}, ...INSTALL_TOOLS });
+    const { root, dir } = targetDir({ brandRoot: true });
+    const { setting } = await omegaOut(t, dir, '@omega.js/backend', { installed: '0.57.0', latest: '0.58.0' });
+    // What a publish of a backend's secrets refuses to go without
+    fs.writeFileSync(path.join(root, '.env'), ['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY'].map((key) => `${key}="made-up"\n`).join(''));
+    withOrigin(root, 'git@github.com:Fixture-Org/fixture-omega.git');
+
+    const run = await runDispatchedDeploy(t, dir, endsGreen, { secrets: true }, { ...setting, PATH });
+
+    assert.strictEqual(run.error, null, run.error && run.error.message);
+    assert.strictEqual(run.handed.length, 1);
+    const line = 'omega 0.58.0 is out, and this target has 0.57.0, which is what this deploy sends out.';
+    assert.strictEqual(run.lines.filter((said) => said.includes(line)).length, 1, run.lines.join('\n'));
+    assert.deepStrictEqual(ran().filter((command) => command.includes(' install')), []);
   });
 
   // The web, desktop and extension deploys read their GitHub token from the

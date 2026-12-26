@@ -46,11 +46,11 @@ const answers = ({ env, brandRoot, website, backend }) => ({
 });
 
 describe('node-versions', () => {
-  test('a brand that says nothing: 24 everywhere, and a runtime of 22 on the backend alone', () => {
+  test('a brand that says nothing: 24 everywhere, the runtime of its backend alike', () => {
     assert.deepStrictEqual(answers(brandFixture('silent')), {
       root: { toolchain: 24 },
       website: { toolchain: 24 },
-      backend: { toolchain: 24, runtime: 22 },
+      backend: { toolchain: 24, runtime: 24 },
     });
   });
 
@@ -60,19 +60,19 @@ describe('node-versions', () => {
     assert.deepStrictEqual(answers(brandFixture('company', { company })), {
       root: { toolchain: 26 },
       website: { toolchain: 26 },
-      backend: { toolchain: 26, runtime: 22 },
+      backend: { toolchain: 26, runtime: 24 },
     });
     assert.deepStrictEqual(answers(brandFixture('brand', { company, brand: 'node: { toolchain: 25 }' })), {
       root: { toolchain: 25 },
       website: { toolchain: 25 },
-      backend: { toolchain: 25, runtime: 22 },
+      backend: { toolchain: 25, runtime: 24 },
     });
   });
 
   test('targets.backend.node.runtime beats the default and leaves the toolchain alone', () => {
-    const { backend } = answers(brandFixture('runtime', { backend: 'node: { runtime: 24 }' }));
+    const { backend } = answers(brandFixture('runtime', { backend: 'node: { runtime: 22 }' }));
 
-    assert.deepStrictEqual(backend, { toolchain: 24, runtime: 24 });
+    assert.deepStrictEqual(backend, { toolchain: 24, runtime: 22 });
   });
 
   test('node.runtime is a backend key, and on a web target an undeclared one', () => {
@@ -112,7 +112,7 @@ describe('node-versions', () => {
     const { env } = ownHome({ home: path.join(dir, 'home') });
 
     assert.deepStrictEqual(nodeVersions(dir, undefined, { env }), { toolchain: 24 });
-    assert.deepStrictEqual(nodeVersions(dir, 'backend', { env }), { toolchain: 24, runtime: 22 });
+    assert.deepStrictEqual(nodeVersions(dir, 'backend', { env }), { toolchain: 24, runtime: 24 });
   });
 
   // The answer is written into committed files, so the machine it runs on must never change it

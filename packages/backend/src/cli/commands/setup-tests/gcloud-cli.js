@@ -3,7 +3,7 @@ const powertools = require('node-powertools');
 
 class GcloudCliTest extends BaseTest {
   getName() {
-    return 'gcloud CLI is installed (required by deploy)';
+    return 'gcloud CLI is installed (required by logs)';
   }
 
   getWarning() {

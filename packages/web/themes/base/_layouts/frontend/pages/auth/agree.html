@@ -1,0 +1,44 @@
+---
+layout: frontend/core/cover
+---
+
+<section class="col-12">
+  <div class="omega-auth" data-omega-reveal>
+    <div class="omega-auth__card">
+      <!-- Logo -->
+      <div class="omega-auth__brand">
+        {% include core/brandmark.html class="filter-adaptive" %}
+      </div>
+
+      <!-- Header -->
+      <h1 class="omega-auth__title">Before you continue</h1>
+      <p class="omega-auth__sub">Please agree to the terms to use your {{ resolved.config.brand.name }} account.</p>
+
+      <!-- Agree Form (its button waits until the page knows who is signed in) -->
+      <form id="auth-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
+        {% include frontend/auth/consent.html %}
+
+        <button type="submit" class="btn btn-adaptive w-100 mb-2 omega-hover-nudge">
+          <span class="button-text">Agree and continue</span>
+          <span class="omega-nudge ms-2"><i class="fa-solid fa-arrow-right fa-sm"></i></span>
+        </button>
+      </form>
+
+      <!-- What went wrong (it changes by itself, so a screen reader is told), and the way on -->
+      <div id="agree-error" class="alert alert-danger d-none mt-3 mb-2 text-start" role="alert"></div>
+      <button type="button" id="agree-retry" class="btn btn-outline-adaptive w-100 d-none"><i class="fa-solid fa-rotate-right fa-sm me-2"></i>Try again</button>
+
+      <!-- The ways out for somebody who does not agree -->
+      <div class="d-flex justify-content-center gap-2 mt-3">
+        <button type="button" class="btn btn-link btn-sm text-muted omega-signout">Sign out</button>
+        <form id="agree-delete-form" novalidate data-form-state="initializing" onsubmit="return false">
+          <button type="submit" class="btn btn-link btn-sm text-muted">
+            <span class="button-text">Delete my account</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{ content | omega_content_format }}

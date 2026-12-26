@@ -16,7 +16,7 @@ const childProcess = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { settlesWithin } = require('./settles-within.js');
 const { guardProgram, startGuard, endGuard, isGuard } = require('./guard.js');
-const { readProcessGroups, descendantsOf, signalOne, endProcesses, isAlive } = require('./process-tree.js');
+const { readProcessGroups, descendantsOf, signalOne, endProcesses, isAlive, STOP_GRACE_MS } = require('./process-tree.js');
 const { signalExitCode, tableForStop, survivorsOf, hearStop, stopError } = require('./stop-signals.js');
 
 // How long a program gets to end on the first ask: the emulator's teardown, its ports checked, fits in it.
@@ -124,9 +124,10 @@ function commandsFrom(rows, roots, asked) {
  * @param {object} child - The program, asked to stop.
  * @param {Promise<*>} exited - Settles at its exit.
  * @param {Set<number>} asked - passStop's, added to.
+ * @param {number} limit - Its time, in ms.
  */
-async function endInTime(child, exited, asked) {
-  while (!await settlesWithin(exited, STOP_LIMIT_MS)) {
+async function endInTime(child, exited, asked, limit) {
+  while (!await settlesWithin(exited, limit)) {
     if (hasExited(child)) continue;
     const rows = tableForStop();
     if (commandsFrom(rows, [child.pid], asked).length > 0) continue;
@@ -176,15 +177,16 @@ function exitInTime(code) {
  * Start a program and answer for its end, whatever ends this command.
  * @param {string} command - The executable, or the line with `shell: true`.
  * @param {string[]} args - Its arguments.
- * @param {object} [options] - spawn's own, and: `stop`, the hearStop of a run it is one step of; `ownGroup`,
- *   a group of its own, only where its input is closed, since one that asks a question stays in this command's;
- *   `finishes`, a publish step, which a stop lets go on and a second ends, in a session no Ctrl+C reaches (on
- *   Windows it stays on the console, where one does, and a second stop ends the step alone, not what is under it);
- *   `endWith`, the run's own ordered teardown of it, which a stop runs in place of the Ctrl+C.
- * @returns {{child: object, closed: Promise<{code: number, stopped: string|null}>}} `closed` is its exit
- *   code (the signal's once a stop ended it) and the stop it heard; it rejects when it could not start.
+ * @param {object} [options] - spawn's own, and: `stop`, the hearStop of a run it is one step of; `ownGroup`, a group of its
+ *   own, only where its input is closed, since one that asks a question stays in this command's; `finishes`, a publish step,
+ *   which a stop lets go on and a second ends, in a session no Ctrl+C reaches (on Windows it stays on the console, where one
+ *   does, and a second stop ends the step alone, not what is under it); `endWith`, the run's own ordered teardown of it, which
+ *   a stop runs in place of the Ctrl+C; `signal`, whose abort ends it as a stop does, only sooner, while this command goes on.
+ * @returns {{child: object, closed: Promise<{code: number, stopped: string|null}>}} `closed` is its exit code (the signal's
+ *   once a stop ended it) and the stop it heard; it rejects when it could not start, and with an abort's reason once it is gone.
  */
-function startProgram(command, args, { stop = null, ownGroup = false, finishes = false, endWith = null, ...spawnOptions } = {}) {
+function startProgram(command, args, { stop = null, ownGroup = false, finishes = false, endWith = null, signal = null, ...spawnOptions } = {}) {
+  signal?.throwIfAborted();
   const run = stop || hearStop();
   startGuard();
 
@@ -201,7 +203,7 @@ function startProgram(command, args, { stop = null, ownGroup = false, finishes =
 
   const ended = new Promise((resolve, reject) => {
     child.on('error', reject);
-    child.on('close', (code, signal) => resolve(code === null ? signalExitCode(signal) : code));
+    child.on('close', (code, endedBy) => resolve(code === null ? signalExitCode(endedBy) : code));
   });
   // One that never started has no exit to wait for
   const exited = new Promise((resolve) => (child.pid === undefined ? resolve() : child.on('exit', resolve)));
@@ -209,7 +211,7 @@ function startProgram(command, args, { stop = null, ownGroup = false, finishes =
   let over = false;
   let stopped = null;
   let cleared = null;
-  const clear = async (ask) => {
+  const clear = async (ask, limit) => {
     let teardown = null;
     let passed = { asked: new Set(), strays: [] };
     if (finishes) {
@@ -221,7 +223,7 @@ function startProgram(command, args, { stop = null, ownGroup = false, finishes =
       teardown = endWith();
     } else {
       passed = passStop(child, ask, leads);
-      endInTime(child, exited, passed.asked);
+      endInTime(child, exited, passed.asked, limit);
     }
     await exited;
     try {
@@ -230,22 +232,31 @@ function startProgram(command, args, { stop = null, ownGroup = false, finishes =
       await endLeft(child, ask.rows, ended.catch(() => {}), passed);
     }
   };
+  // One end, whichever asks first: a stop that comes during an abort's finds the program asked already
+  const end = (ask, limit) => {
+    cleared ??= clear(ask, limit);
+    // `closed` hears of it
+    cleared.catch(() => {});
+  };
   run.asked.then((ask) => {
     if (over) return;
     stopped = ask.signal;
-    cleared = clear(ask);
-    // `closed` hears of it
-    cleared.catch(() => {});
+    end(ask, STOP_LIMIT_MS);
   });
+  // No Ctrl+C reached the program with an abort, so it is asked whatever terminal it is on
+  const giveUp = () => end({ signal: 'SIGTERM', rows: tableForStop() }, STOP_GRACE_MS);
+  signal?.addEventListener('abort', giveUp);
 
   const closed = (async () => {
     try {
       const code = await ended;
-      if (stopped === null) return { code, stopped };
       await cleared;
-      return { code: finishes ? code : signalExitCode(stopped), stopped };
+      if (stopped !== null) return { code: finishes ? code : signalExitCode(stopped), stopped };
+      if (cleared !== null) throw signal.reason;
+      return { code, stopped };
     } finally {
       over = true;
+      signal?.removeEventListener('abort', giveUp);
       running -= 1;
       release();
       if (stopped !== null) await endGuard();

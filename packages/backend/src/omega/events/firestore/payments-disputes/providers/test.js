@@ -48,6 +48,8 @@ module.exports = {
       return null;
     }
 
+    ctx.debug(`Test dispute provider: the customer email of alert ${alert.id}:`, email);
+
     const snapshot = await admin.firestore()
       .collection('users')
       .where('auth.email', '==', email)
@@ -55,7 +57,7 @@ module.exports = {
       .get();
 
     if (snapshot.empty) {
-      ctx.log(`Test dispute provider: no user with email ${email}`);
+      ctx.log(`Test dispute provider: no user has the customer email of alert ${alert.id}`);
       return null;
     }
 
@@ -66,7 +68,7 @@ module.exports = {
     // Amount is half the real provider's match, and the half that makes an
     // unrelated alert miss rather than land on whoever shares the card.
     if (Math.round(price * 100) !== Math.round(parseFloat(alert.amount) * 100)) {
-      ctx.log(`Test dispute provider: ${email} paid $${price}, the alert names $${alert.amount} — no match`);
+      ctx.log(`Test dispute provider: uid=${uid} paid $${price}, alert ${alert.id} names $${alert.amount}: no match`);
       return null;
     }
 

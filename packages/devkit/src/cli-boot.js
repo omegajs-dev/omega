@@ -19,7 +19,7 @@ async function bootCli({ packageName, booleans, multiples, fromDir }) {
   await require('./local.js').freshnessBoot({ packageName, fromDir });
 
   const args = process.argv.slice(2);
-  require('./preludes/index.js').runPreludes({ args, targetDir: process.cwd() });
+  require('./preludes/index.js').runPreludes({ args, packageName, targetDir: process.cwd() });
   return require('./argv.js').parseArgv(args, { booleans, multiples });
 }
 

@@ -23,6 +23,8 @@ const { createSanitizeFix } = require('../lib/sanitize-strings.js');
 const { createAttributionFoldFix } = require('../lib/attribution-touch.js');
 const { DEFAULT_USER, USER_VALIDATION, RESET_DEFAULTS, nullableStringFields } = require('../lib/user-schema.js');
 
+const DAY_SECONDS = 24 * 60 * 60;
+
 // The branches whose legacy defaults wrote '' and the old sentinels
 const SENTINEL_FIELDS = [...nullableStringFields('activity'), ...nullableStringFields('personal')];
 
@@ -65,6 +67,14 @@ function splitOneLevelConnection(entry) {
   }
 
   return { old, beside };
+}
+
+/**
+ * Whether an account is so new that its sign-up can still be under way: what its record does
+ * not say yet, the person's own browser is about to.
+ */
+function isSigningUp(data) {
+  return Date.now() / 1000 - data.metadata?.created?.timestampUNIX < DAY_SECONDS;
 }
 
 /**
@@ -415,12 +425,12 @@ module.exports = async function ensureUsers(context) {
         };
       },
 
-      // Fix 11: Backfill consent for existing users (implicit grant at signup).
-      // Runs before the defaults backfill so derived values aren't overwritten
-      // by DEFAULT_USER nulls. metadata.created is finalized by Fix 7/8;
-      // activity.geolocation.ip is on the doc or null.
+      // Fix 11: Backfill consent for an account from before there was a consent record: its
+      // sign-up was the agreement. A status, "revoked" too, is an answer, and none is written
+      // over. Runs before the defaults backfill, whose empty values would read as one;
+      // metadata.created is finalized by Fix 7/8.
       (data) => {
-        if (data.consent?.legal?.status === 'granted') {
+        if (data.consent?.legal?.status || isSigningUp(data)) {
           return null;
         }
 
@@ -438,19 +448,32 @@ module.exports = async function ensureUsers(context) {
           'consent.legal.grantedAt.source': 'signup',
           'consent.legal.grantedAt.ip': ip,
           'consent.legal.grantedAt.text': legalText,
-          'consent.marketing.status': 'granted',
-          'consent.marketing.grantedAt.timestamp': createdTimestamp,
-          'consent.marketing.grantedAt.timestampUNIX': createdTimestampUNIX,
-          'consent.marketing.grantedAt.source': 'signup',
-          'consent.marketing.grantedAt.ip': ip,
-          'consent.marketing.grantedAt.text': marketingText,
+          ...(data.consent?.marketing?.status ? {} : {
+            'consent.marketing.status': 'granted',
+            'consent.marketing.grantedAt.timestamp': createdTimestamp,
+            'consent.marketing.grantedAt.timestampUNIX': createdTimestampUNIX,
+            'consent.marketing.grantedAt.source': 'signup',
+            'consent.marketing.grantedAt.ip': ip,
+            'consent.marketing.grantedAt.text': marketingText,
+          }),
         };
       },
 
-      // Fix 12: Reconcile consent.{legal,marketing}.grantedAt against metadata.created.
-      // Existing granted consents were backfilled from whatever metadata.created was at
-      // the time — now that Fix 8 pulls the canonical creation time from Firebase Auth,
-      // any pre-existing grantedAt timestamps that don't match should be corrected.
+      // Fix 11b: An account that agreed is a finished one: a sign-up writes both at once, so one
+      // without the flag is from before it, and its next visit would send a new account's mails.
+      (data) => {
+        const isFinished = data.flags?.signupProcessed === true;
+
+        if (data.consent?.legal?.status !== 'granted' || isFinished || isSigningUp(data)) {
+          return null;
+        }
+
+        return { 'flags.signupProcessed': true };
+      },
+
+      // Fix 12: Reconcile the date of an agreement made at sign-up against metadata.created,
+      // which Fix 8 has just corrected: the two are one moment. One made later, on the terms
+      // page or the account page, keeps the date it was made.
       (data) => {
         const createdTimestamp = data.metadata?.created?.timestamp;
         const createdTimestampUNIX = data.metadata?.created?.timestampUNIX;
@@ -461,7 +484,7 @@ module.exports = async function ensureUsers(context) {
         const updates = {};
         for (const kind of ['legal', 'marketing']) {
           const grantedAt = data.consent?.[kind]?.grantedAt;
-          if (!grantedAt) {
+          if (grantedAt?.source !== 'signup') {
             continue;
           }
           if (grantedAt.timestampUNIX !== createdTimestampUNIX) {

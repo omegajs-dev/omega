@@ -188,7 +188,7 @@ async function downloadImage(ctx, src, alt) {
 
   // Request a server-side resize from supported CDNs so we never download
   // a massive original (e.g. 5184×3456 → ~71MB decoded). This keeps peak
-  // memory well within Cloud Functions limits even at 256MB.
+  // memory well within the function's 512 MB, which other requests share.
   const url = applyImageCDNParams(src);
 
   ctx.log(`downloadImage(): src=${src}, url=${url}, alt=${alt}, hyphenated=${hyphenated}`);

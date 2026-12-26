@@ -16,10 +16,14 @@ const notes = require(path.join(__dirname, '..', '..', 'src', 'lib', 'notes.js')
 
 const COUNT_KEY = 'notes.count';
 
-// Wire, run, and always tear down (a second handle() on one channel throws)
+const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+
+// Wire, run, and always tear down (a second handle() on one channel throws). listen() first
+// catches up with this harness's signed-out account, which clears the count: `fn` runs after it.
 async function withNotes(omega, fn) {
   const teardown = notes.initialize(omega);
   try {
+    await turn();
     return await fn();
   } finally {
     teardown();
@@ -73,28 +77,22 @@ describe('notes: main-process IPC, app store and auth', () => {
       return omega.storage.get(COUNT_KEY);
     })), (value) => assert.strictEqual(value, 2));
 
-    test('a sign-out clears the count; the signed-out catch-up at boot does not', step(() => withNotes(omega, async () => {
-      const auth = omega.auth;
-      const User = auth.user.constructor;
+    test('a sign-in keeps the count, and a sign-out clears it', step(() => withNotes(omega, async () => {
+      // Land an account, then nobody, the way the framework's own auth suite drives listeners
+      const land = async (identity) => {
+        await omega.auth.begin(identity)({ document: {} });
+        await turn();
+      };
 
       omega.storage.set(COUNT_KEY, 4);
-
-      // listen() delivers its catch-up (signed out, in this harness) a
-      // microtask later: that must leave the count alone
-      await Promise.resolve();
-      const afterCatchUp = omega.storage.get(COUNT_KEY);
-
-      // Land a signed-in state, then a signed-out one, the way the framework's
-      // own auth suite drives listeners
-      auth._land(new User({}, { uid: 'notes-test', email: 'notes@example.com' }));
+      await land({ uid: 'notes-test', email: 'notes@example.com' });
       const afterSignIn = omega.storage.get(COUNT_KEY);
 
-      auth._land(new User());
+      await land(null);
       const keptAfterSignOut = omega.storage.has(COUNT_KEY);
 
-      return { afterCatchUp, afterSignIn, keptAfterSignOut };
-    })), ({ afterCatchUp, afterSignIn, keptAfterSignOut }) => {
-      assert.strictEqual(afterCatchUp, 4);
+      return { afterSignIn, keptAfterSignOut };
+    })), ({ afterSignIn, keptAfterSignOut }) => {
       assert.strictEqual(afterSignIn, 4);
       assert.strictEqual(keptAfterSignOut, false);
     });

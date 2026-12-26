@@ -18,6 +18,9 @@ const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 
 const RECAPTCHA = 'GET https://www.google.com/recaptcha/api.js';
 
+// A plan that sells no trial, whose order is priced with nothing to ask.
+const NO_TRIAL = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+
 const orderPaints = ({ paints }) => paints.filter((paint) => paint.order);
 
 describe('checkout-paint', () => {
@@ -139,9 +142,7 @@ describe('checkout-paint', () => {
     // an authed round trip, plus the skeleton wait, for a question already
     // decided. A trial-less plan is a one-time buy's twin here, so
     // `noTrialToAsk()` answers it.
-    const checkout = await bootCheckout(t, {
-      product: { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
-    });
+    const checkout = await bootCheckout(t, { product: NO_TRIAL });
 
     // Auth settles on its own turn, and the eligibility question waits for it,
     // so the question this test says is never asked gets every chance to be.
@@ -154,5 +155,19 @@ describe('checkout-paint', () => {
     assert.strictEqual(orders[0].order.total, '$100.00', 'and it quotes the full amount due today');
     assert.strictEqual(orders[0].order.trial.show, false, 'with no trial note');
     assert.deepStrictEqual([seen.form, seen.armed], ['ready', true], 'the pay buttons arm with no wait');
+  });
+
+  test('an order priced before anyone is known to be signed in leaves the person on the page alone', async (t) => {
+    // Until the session lands the client's User is a signed-out one: a paint that
+    // published it would blank the email the page shows already.
+    const checkout = await bootCheckout(t, { product: NO_TRIAL, holdAuth: true });
+
+    const { paints } = await checkout.until((seen) => assert.strictEqual(orderPaints(seen).length, 1, 'the order is priced'));
+    assert.strictEqual(await checkout.call(({ omega }) => omega.auth.state), null, 'the premise: no session has landed');
+
+    assert.deepStrictEqual(paints.filter((paint) => 'auth' in paint), [], 'no paint carries the person');
+    const emails = await checkout.page.$$eval('[data-omega-bind="@text auth.user.email"]', ($parts) => $parts.map(($part) => $part.textContent));
+    assert.notStrictEqual(emails.length, 0, 'the premise: the page shows an email');
+    assert.deepStrictEqual(emails.filter((email) => email === ''), [], 'and no email on it is empty');
   });
 });

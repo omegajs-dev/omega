@@ -1,10 +1,12 @@
 // src/api-address.js is the one home of a brand's API address: `api.<host>` for a
 // host the brand owns, the Cloud Functions address of its project on a default
-// Pages host, and nothing when neither can be named.
+// Pages host, and nothing when neither can be named. Beside it, the name Google
+// runs a function under.
 
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
+const { runServiceName } = require('@omega.js/config');
 const { apiAddress } = require('@omega.js/config/api-address');
 
 describe('api-address', () => {
@@ -25,5 +27,9 @@ describe('api-address', () => {
     assert.strictEqual(apiAddress('https://ian.github.io', undefined), '');
     assert.strictEqual(apiAddress('', 'p'), '');
     assert.strictEqual(apiAddress('not-a-valid-url', 'p'), '', 'the schema requires an absolute url');
+  });
+
+  test('runServiceName: a function\'s name as Google\'s logs spell it, small letters and dashes', () => {
+    assert.strictEqual(runServiceName('omega_paymentsWebhookOnWrite'), 'omega-paymentswebhookonwrite');
   });
 });

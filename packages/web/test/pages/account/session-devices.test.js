@@ -11,9 +11,17 @@ const { describe, test } = require('@omega.js/web/test');
 const { sessionRows } = require('../../lib/account-page.js');
 
 /** The current session's activity, as the stored document holds it. */
-const activityOf = (client) => ({ client, created: { timestamp: '2026-01-01T00:00:00.000Z', timestampUNIX: 1767225600 } });
+const activityOf = (client) => ({ client });
 
 describe('security-session-devices', () => {
+  test('the current session is dated by when the account was last active', async (t) => {
+    const updated = { timestamp: '2026-03-05T12:00:00.000Z', timestampUNIX: 1772712000 };
+
+    const [current] = await sessionRows(t, activityOf({ platform: 'mac' }), {}, { updated });
+
+    assert.match(current.text, /\bMar(ch)? 5\b|\b3\/5\/(20)?26\b/, 'midday in UTC is the same day in most zones');
+  });
+
   test('another session on platform `mac` reads macOS and draws the apple brand mark', async (t) => {
     const rows = await sessionRows(
       t,

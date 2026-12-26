@@ -3,7 +3,8 @@
 //   1. The OS-level lock, so one copy of the app runs at a time. Losing it means the app
 //      is already open, and the OS hands our argv to that copy's second-instance event
 //      (handled by lib/deep-link.js).
-//   2. `<brand.id>://` URLs, routed to this app. The scheme is always brand.id, no config knob.
+//   2. The app's link types, routed to this app: `<brand.id>://`, and each one the brand
+//      adds under `protocols`. What a packaged app lists: gulp/tasks/build-config.js.
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -26,7 +27,6 @@ const protocol = {
   _omega:       null,
   _electron:    null,
   _hasLock:     true,
-  _schemes:     [],
   _forwarding:  new Set(),      // pids of duplicates a second-instance event named, until they exit
 
   initialize(omega) {
@@ -70,13 +70,12 @@ const protocol = {
       jetpack.write(holderFile, String(process.pid));
     }
 
-    // Register custom URL scheme. Always derived from brand.id — `<brand.id>://...` is
-    // the one and only scheme. No config knob; if you need multiple schemes for the same app,
-    // call `app.setAsDefaultProtocolClient(extra)` yourself in main.js.
-    const schemes = [omega.config.brand.id];
-    protocol._schemes = schemes;
+    // Ask the system for the app's link types. On a Mac and on Linux the package lists
+    // them all, and the app claims its own alone: claiming an extra one, `mailto` say,
+    // would take it from the app the person uses. No Windows installer lists any.
+    const claimed = process.platform === 'win32' ? protocol.getSchemes() : [omega.config.brand.id];
     if (omega.isProduction()) {
-      schemes.forEach((scheme) => {
+      claimed.forEach((scheme) => {
         if (process.platform === 'win32' || process.platform === 'linux') {
           app.setAsDefaultProtocolClient(scheme, process.execPath, [process.cwd()]);
         } else {
@@ -84,7 +83,7 @@ const protocol = {
         }
       });
     }
-    logger.log(`registered schemes=${JSON.stringify(schemes)}`);
+    logger.log(`link types=${JSON.stringify(protocol.getSchemes())} claimed=${JSON.stringify(omega.isProduction() ? claimed : [])}`);
 
     protocol._initialized = true;
   },
@@ -147,14 +146,20 @@ const protocol = {
     schedule(look, FORWARD_POLL_MS);
   },
 
+  // The app's link types: `brand.id`, then those of the brand's `protocols`. None before
+  // the boot has read the config.
   getSchemes() {
-    return protocol._schemes.slice();
+    if (!protocol._omega) return [];
+    const { brand, protocols } = protocol._omega.config;
+    return [...new Set([brand.id, ...(protocols || []).flatMap((entry) => entry.schemes)])];
   },
 
-  // Returns true if the given URL begins with one of our registered schemes.
+  // Returns true if the given URL is of one of the app's link types. No `//` is asked
+  // for: an extra type can be one without, such as `mailto:ada@brand.com`.
   isOurScheme(url) {
     if (typeof url !== 'string') return false;
-    return protocol._schemes.some((scheme) => url.startsWith(`${scheme}://`));
+    const link = url.toLowerCase();
+    return protocol.getSchemes().some((scheme) => link.startsWith(`${scheme.toLowerCase()}:`));
   },
 };
 

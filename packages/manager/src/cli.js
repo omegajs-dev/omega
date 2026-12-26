@@ -14,11 +14,10 @@ const { MANAGER } = require('@omega.js/devkit/omega-bin');
 const { VERBS } = require('@omega.js/devkit/verbs');
 const { passThroughRow, runPassThrough } = require('./lib/verb-passthrough.js');
 
-// Command name → positional/flag aliases, read off every registry row the manager owns.
-// A `passThrough` alias stays unclaimed, so it reaches the fallback below.
+// Command name → positional/flag aliases, read off every registry row the manager owns
 const ALIASES = Object.fromEntries(VERBS
   .filter((entry) => entry.owners.includes(MANAGER))
-  .map((entry) => [entry.name, entry.aliases.filter((alias) => !entry.passThrough.includes(alias))]));
+  .map((entry) => [entry.name, entry.aliases]));
 
 module.exports = createCliRouter({
   commandsDir: path.join(__dirname, 'commands'),

@@ -33,6 +33,9 @@ const CONFIG_TIME_MODULES = [
       'fileExists: (file) => fs.existsSync', // template time: the file_exists Liquid filter
     ],
   },
+  // The data files themselves are read by config's one reader, each under a folder
+  // the helper's walk has recorded.
+  { file: 'data-includes.js', snippets: [] },
   { file: 'layers.js', snippets: [] },
   // The layered LAYOUTS: virtual mode bakes each winning file's content into
   // the config, so the read is a config dependency like any other (its dirs

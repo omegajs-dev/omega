@@ -7,9 +7,9 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { setEnvironment, buildLaneEnvironment } = require('@omega.js/config/environment');
+const { readConfigFile } = require('@omega.js/config/load');
 const { isPlainObject } = require('@omega.js/config/merge');
 const fs = require('fs');
-const JSON5 = require('json5');
 const { force } = require('node-powertools');
 const { parseArgv } = require('@omega.js/devkit/argv');
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('./utils/mode-helpers.js');
@@ -129,17 +129,13 @@ function getConfig({ env = process.env } = {}) {
   return config;
 }
 
-// package.json
+// The project's package.json, `{}` when it is missing or empty, or the framework's own
 function getPackage(type) {
   if (type !== 'project') return PACKAGE_JSON;
 
-  const raw = jetpack.read(path.join(process.cwd(), 'package.json'));
+  const file = path.join(process.cwd(), 'package.json');
 
-  if (!raw) {
-    return {};
-  }
-
-  return JSON5.parse(raw);
+  return jetpack.read(file) ? readConfigFile(file) : {};
 }
 
 // Root path

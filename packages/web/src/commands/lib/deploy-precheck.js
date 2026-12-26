@@ -1,6 +1,6 @@
 /**
  * deploy-precheck: web's STEPS before a deploy dispatch, run by the shared
- * `@omega.js/devkit/deploy-precheck`. The one step publishes the .env cascade's
+ * `@omega.js/devkit/deploy-precheck`. Web's one step publishes the .env cascade's
  * keys as repo Actions secrets, which the scaffolded workflow's env block reads.
  *
  * It is FATAL on all four frameworks: the runner builds with what it sends, so a
@@ -35,7 +35,7 @@ const STEPS = [
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */
 function deployPrecheck({ projectDir, options, logger, dryRun, env = process.env }) {
-  return runDeployPrecheck({ projectDir, options, logger, steps: STEPS, dryRun, env });
+  return runDeployPrecheck({ projectDir, framework: '@omega.js/web', options, logger, steps: STEPS, dryRun, env });
 }
 
 module.exports = { deployPrecheck };

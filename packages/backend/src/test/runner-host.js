@@ -18,13 +18,23 @@ const { emulatorAdmin } = require('./emulator-admin.js');
 async function bootRunnerHost(config, { env = process.env } = {}) {
   const { projectId, storageBucket } = config.cloud.config;
   const admin = await emulatorAdmin(projectId, config.emulatorPorts, storageBucket);
-
-  // Config and the services load; the Firebase init, the function wiring, the server and Sentry stay off
-  const omega = require('../omega/index.js').initialize({ cwd: path.join(config.projectDir, 'dist'), runnerHost: true, env });
+  const omega = bootInstance(config.projectDir, { env });
   const Context = require('../omega/context.js');
   const ctx = new Context(omega, {}, { functionName: 'backend-test-runner', accept: 'json' });
 
   return { admin, omega, ctx };
 }
 
-module.exports = { bootRunnerHost };
+/**
+ * Boot the instance alone: config and the services load, while the Firebase init, the
+ * function wiring, the server and Sentry stay off.
+ * @param {string} projectDir - The target, whose staged `dist/` it reads.
+ * @param {object} options
+ * @param {object} options.env - The env object it boots on.
+ * @returns {object} The instance.
+ */
+function bootInstance(projectDir, { env }) {
+  return require('../omega/index.js').initialize({ cwd: path.join(projectDir, 'dist'), runnerHost: true, env });
+}
+
+module.exports = { bootRunnerHost, bootInstance };

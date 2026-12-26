@@ -12,7 +12,8 @@ const { ensureTarget, PROJECT_SCRIPTS } = require('../../dist/commands/lib/ensur
 const { verbScripts } = require('../../dist/vendor/devkit/verb-scripts.js');
 const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 const { ENV_FILE } = require('../../dist/vendor/devkit/env-file.js');
-const { recordTools, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');
+const { NO_REGISTRY } = require('../../dist/vendor/devkit/test/loopback-registry.js');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');
 const { deployPrecheck } = require('../../dist/commands/lib/deploy-precheck.js');
 const Main = require('../../dist/cli.js');
 const { webTarget, WEB } = require('../lib/web-target.js');
@@ -42,12 +43,12 @@ function tmpConsumer() {
 
 /**
  * A target with two secrets to publish, checked out from its brand's own repo, and the env
- * of a laptop whose `gh` is the stand-in.
+ * of a laptop with no registry to reach, whose `gh`, `npu`, `sfw` and `npm` are stand-ins.
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
  * @returns {{projectDir: string, env: object, ran: function(): string[]}} `ran`, each `gh` call so far
  */
 function deployable(answers = {}) {
-  const { env: { PATH }, ran } = recordTools({ gh: answers });
+  const { env: { PATH }, ran } = recordTools({ gh: answers, ...INSTALL_TOOLS });
   const projectDir = webTarget({
     'config/omega.json5': `{
       brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
@@ -59,7 +60,11 @@ function deployable(answers = {}) {
   withOrigin(projectDir, 'git@github.com:acme/fixture-omega.git');
 
   const HOME = path.join(projectDir, 'home');
-  return { projectDir, env: { ...ownEnv(CI_FLAGS), HOME, OMEGA_HOME: path.join(HOME, '.omega'), PATH }, ran };
+  return {
+    projectDir,
+    env: { ...ownEnv(CI_FLAGS), ...NO_REGISTRY, HOME, OMEGA_HOME: path.join(HOME, '.omega'), PATH },
+    ran: () => ran().filter((command) => command.startsWith('gh ')),
+  };
 }
 
 describe('ensure-target', () => {
@@ -178,7 +183,7 @@ describe('ensure-target', () => {
     assert.strictEqual(fs.readFileSync(manifestPath, 'utf8'), before, 'the manifest is byte-identical');
   });
 
-  test('deploy precheck: --no-secrets runs no step, a bare deploy publishes the secrets', { skip: NO_RECORDED_TOOLS }, async () => {
+  test('deploy precheck: --no-secrets runs no step, a bare deploy looks for a newer omega, then publishes the secrets', { skip: NO_RECORDED_TOOLS }, async () => {
     const { projectDir, env, ran } = deployable();
 
     const skipped = await deployPrecheck({ projectDir, options: { secrets: false }, logger: quiet, env });
@@ -186,7 +191,7 @@ describe('ensure-target', () => {
     assert.deepStrictEqual(ran(), [], '--no-secrets publishes nothing');
 
     const result = await deployPrecheck({ projectDir, options: {}, logger: quiet, env });
-    assert.deepStrictEqual(result, { ran: ['push-secrets'] });
+    assert.deepStrictEqual(result, { ran: ['omega-release', 'push-secrets'] });
     assert.deepStrictEqual(ran(), ['gh api user', 'gh secret set MY_KEY --repo acme/fixture-omega', 'gh secret set MY_OTHER_KEY --repo acme/fixture-omega']);
   });
 

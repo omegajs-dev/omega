@@ -1,0 +1,10 @@
+{%- comment -%} The brand where its logo stands alone: the logo, or the brand's name when it has none.
+  A page that prints the name beside the logo leaves the image out instead, as the nav does.
+  Params: class (the image's own). {%- endcomment -%}
+{%- include core/brandmark-src.html -%}
+{%- iftruthy brandmark_src -%}
+  <img src="{{ brandmark_src | omega_cachebreak }}"{% if include.class %} class="{{ include.class }}"{% endif %} alt="{{ resolved.config.brand.name }} Logo"/>
+{%- endiftruthy -%}
+{%- iffalsy brandmark_src -%}
+  <span class="fw-semibold">{{ resolved.config.brand.name }}</span>
+{%- endiffalsy -%}

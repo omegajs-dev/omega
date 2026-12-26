@@ -14,9 +14,11 @@ The expectation is that you sanitize at the **HTML-insertion site** (in the temp
 
 ```javascript
 // In src/index.js: enable the HTML strip for a specific function
-omega.functions.myRoute = omega.firebase.functions
-  .region(omega.project.resourceZone)
-  .https.onRequest((req, res) => omega.routes.run('my-route', { req, res }, { sanitize: true }));
+const { https } = omega.firebase.functions;
+
+omega.functions.myRoute = https.onRequest(
+  (req, res) => omega.routes.run('my-route', { req, res }, { sanitize: true }),
+);
 ```
 
 When enabled, every string in `data` is run through `sanitize-html` (strip all tags) unless the schema marks the field with `sanitize: false`.

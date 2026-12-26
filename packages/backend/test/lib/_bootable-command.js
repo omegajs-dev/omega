@@ -9,9 +9,10 @@ const jetpack = require('fs-jetpack');
 const { mkTmp, ownEnv } = require('@omega.js/backend/test');
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const { freePins, emulatorsOn } = require('./_backend-target.js');
+const { firebaseScript } = require('./_firebase-stand-in.js');
 
 // A `firebase emulators:start` that comes up, and goes half a second later.
-const FIREBASE_READY_THEN_EXITS = '#!/bin/sh\necho "All emulators ready!"\nsleep 0.5\n';
+const FIREBASE_READY_THEN_EXITS = firebaseScript('echo "All emulators ready!"\nsleep 0.5\n');
 
 /**
  * The command over a throwaway project whose firebase.json names ports nothing

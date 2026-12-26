@@ -11,6 +11,7 @@ const { findVerb, verbOf, isReadOnlyVerb } = require('../verbs.js');
 const PRELUDES = [
   require('./origin-heal.js'),
   require('./docs-sync.js'),
+  require('./omega-release.js'),
 ];
 
 /**
@@ -39,6 +40,7 @@ function targetsVerb(prelude, verb) {
  * Run every prelude the verb selects, in list order.
  * @param {object} options - Beside the keys below, `env`, handed to every prelude (default: process.env).
  * @param {string[]} options.args - The invocation's arguments; the verb about to run is the one verbOf reads.
+ * @param {string} [options.packageName] - The framework whose CLI boots.
  * @param {string} [options.targetDir] - The invocation's directory (default: cwd).
  * @param {string|null} [options.brandRoot] - The brand root; resolved from `targetDir` when absent.
  * @param {object} [options.config] - The composed omega config, when the caller already has it.
@@ -61,7 +63,7 @@ function runPreludes(options) {
 
   for (const prelude of selected) {
     try {
-      prelude.run({ verb, brandRoot, targetDir, config: options.config, env });
+      prelude.run({ verb, brandRoot, targetDir, packageName: options.packageName, config: options.config, env });
     } catch (error) {
       console.error(`omega: ${error.message}`);
       process.exit(1);

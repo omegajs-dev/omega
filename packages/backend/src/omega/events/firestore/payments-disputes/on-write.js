@@ -1,5 +1,6 @@
 import path from 'path';
 import loadProvider from '../../../libraries/load-provider.js';
+import { takeJob } from '../../../libraries/take-job.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { sendDisputeEmail } from './send-dispute-email.js';
 
@@ -17,21 +18,23 @@ export default async ({ ctx, context, change }) => {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
 
-  const dataAfter = change.after.data();
-
   // Short-circuit: deleted doc or non-pending status
-  if (!dataAfter || dataAfter.status !== 'pending') {
+  if (change.after.data()?.status !== 'pending') {
     return;
   }
 
   const alertId = context.params.alertId;
   const disputeRef = admin.firestore().doc(`payments-disputes/${alertId}`);
 
-  // Set status to processing
-  await disputeRef.set({ status: 'processing' }, { merge: true });
+  const dispute = await takeJob(admin, disputeRef);
+
+  if (!dispute) {
+    ctx.log(`Dispute ${alertId}: another run has it`);
+    return;
+  }
 
   try {
-    const alert = dataAfter.alert;
+    const alert = dispute.alert;
     const provider = alert.provider || 'stripe';
 
     ctx.log(`Processing dispute ${alertId}: provider=${provider}, amount=${alert.amount}, card=****${alert.card.last4}, date=${alert.transactionDate}, chargeId=${alert.chargeId || 'none'}, paymentIntentId=${alert.paymentIntentId || 'none'}`);

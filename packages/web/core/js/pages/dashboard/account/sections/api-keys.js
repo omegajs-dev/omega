@@ -131,6 +131,7 @@ function setupResetApiKeyForm() {
       throw new Error('API key reset cancelled.');
     }
 
+    const { uid } = omega.auth.user;
     const serverApiURL = `${omega.getApiUrl()}/omega/user/api-keys`;
 
     const response = await omega.request(serverApiURL, {
@@ -143,7 +144,11 @@ function setupResetApiKeyForm() {
       throw new Error(response.message || 'Failed to reset API key');
     }
 
-    updateApiKey(response.privateKey);
+    // Somebody else can have come to the page since: the key is not theirs to see
+    if (omega.auth.user.uid === uid) {
+      updateApiKey(response.privateKey);
+    }
+
     formManager.showSuccess('API key has been reset successfully!');
   });
 }

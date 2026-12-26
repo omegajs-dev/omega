@@ -156,11 +156,8 @@ describe('Usage tracking API', () => {
   }));
 
   // Test 9: Cron resets daily counters for authenticated users
-  // omega_cronDaily runs all daily jobs serially; reset-usage is at the end of
-  // the alphabetical sequence. In EXTENDED mode the real-API jobs ahead of
-  // it can take ~50s combined.
-  test('cron-resets-daily-counters', step(async (t) => {
-    const { accounts, firestore, pubsub } = await emulator();
+  test('cron-resets-daily-counters', step(async () => {
+    const { accounts, firestore, cron } = await emulator();
     // Verify daily counter is > 0 before cron
     const beforeDoc = await firestore.get(`users/${accounts.basic.uid}`);
     assert.ok(beforeDoc?.usage?.requests?.daily > 0, 'Daily counter should be > 0 before cron');
@@ -169,16 +166,11 @@ describe('Usage tracking API', () => {
     state.monthlyBeforeCron = beforeDoc.usage.requests.monthly;
     state.totalBeforeCron = beforeDoc.usage.requests.total;
 
-    // Trigger cron via PubSub
-    await pubsub.trigger('omega_cronDaily');
+    // Every daily job in turn, reset-usage among them; it ends when they have
+    await cron.run('omega_cronDaily');
 
-    // Wait for cron to reset the daily counter: omega_cronDaily runs every daily
-    // job in turn, and in EXTENDED mode the real-API jobs can take 40-50s before
-    // reset-usage (alphabetical tail) runs. 70s is that headroom.
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`users/${accounts.basic.uid}`);
-      assert.strictEqual(doc?.usage?.requests?.daily, 0, 'Daily counter should be reset to 0 by cron');
-    }, { timeout: 70000, interval: 500 });
+    const afterDoc = await firestore.get(`users/${accounts.basic.uid}`);
+    assert.strictEqual(afterDoc?.usage?.requests?.daily, 0, 'Daily counter should be reset to 0 by cron');
   }));
 
   // Test 10: Cron preserves monthly and total counters (non-1st of month)
@@ -196,13 +188,11 @@ describe('Usage tracking API', () => {
   }));
 
   // Test 11: Cron deletes unauthenticated usage collection
-  test('cron-deletes-unauthenticated-usage', step(async (t) => {
+  test('cron-deletes-unauthenticated-usage', step(async () => {
     const { firestore } = await emulator();
-    // The cron was already triggered in test 9, so the usage collection should be deleted
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`usage/${state.unauthKey}`);
-      assert.ok(!doc, 'Usage collection doc should be deleted by cron');
-    }, { timeout: 10000, interval: 500 });
+    // The cron already ran in test 9, so the usage collection should be deleted
+    const doc = await firestore.get(`usage/${state.unauthKey}`);
+    assert.ok(!doc, 'Usage collection doc should be deleted by cron');
   }));
 
   // Test 12: Daily counter accumulates after cron reset

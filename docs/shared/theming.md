@@ -76,10 +76,12 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
     - Only its lightness moves, so a yellow is drawn as a dark gold. Its hover and active shades go further the same way.
   - The hover and the active shade of a color that is not moved are each checked on all three. One that can be seen stays. One that cannot goes the other way: lighter in dark mode, darker in light mode.
     - So a deep color can get darker under the mouse and lighter when pressed.
-    - The fill's own two (`--omega-accent-fill-hover` and `-active`) are never moved, since a filled button is read by its words.
+  - The fill's own two (`--omega-accent-fill-hover` and `-active`) are each checked against the words on it, since a filled button is read by its words. One that reaches 4.5 to 1 stays (WCAG 1.4.3). One that does not goes the other way by the same step.
+    - So a button with dark words gets lighter under the mouse where a darker shade would hide them.
   - `--omega-accent-ring` follows the accent, and `--omega-accent-subtle` is a light tint of the fill.
   - `--omega-accent-ink` is the color of the words on the fill: dark or white, whichever reads better on it by contrast.
-  - With no `brand.color` the fill is the accent. The token sheet says so once, so no theme sets it.
+  - With no `brand.color` the fill is the accent, and the token sheet says so once for every theme. A theme sets only the fill's hover and active shade, and only where its words cannot be read on the accent's own two.
+    - Classy does, for dark mode, in `themes/classy/css/base/_root.scss`: `#749cf2` and `#87a9f4`. They must be the two shades `composeBrandTokens('#2563EB')` gives, and a case in `packages/web/test/styles/tokens.test.js` holds them to it.
 - **Which one a rule reads**: a shape with words in `--omega-accent-ink` on it reads the fill. Everything else reads the accent.
 
   | The fill | The accent |
@@ -656,6 +658,8 @@ way, the nav, the sidebar, the topbar (its notifications bell included), the pag
 header (its title's `theme.header.title.icon` included), the account dropdown,
 the account section header and the footer, and any family the set carries is
 reachable. The mechanism behind the markup: [icons.md](icons.md).
+
+- The account dropdown and the auth-bound rows show the signed-in person from a page's first frame. A menu of a brand's own does too, when it keeps to four things: [client/bindings.md § An account menu of your own](../client/bindings.md#an-account-menu-of-your-own).
 
 ## The app shell markup
 

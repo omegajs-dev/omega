@@ -15,7 +15,9 @@ const jetpack = require('fs-jetpack');
 
 const { resolveBrandRoot } = require('@omega.js/config');
 const Logger = require('./logger.js');
+const { isManifest, lockKeyFor } = require('./lock-layout.js');
 const { writeJson } = require('./write-json.js');
+const { dryRunLine } = require('./dry-run.js');
 const { isRegistrySpec, resolveWanted } = require('./update.js');
 
 const defaultLogger = new Logger('brand-version');
@@ -91,6 +93,18 @@ function listTargetPackages({ brandRoot }) {
 }
 
 /**
+ * The one read of a folder's `package-lock.json`.
+ *
+ * @param {string} dir - The folder.
+ * @returns {{ lockPath: string, lock: object|null }} Where it stands, and what it holds: null for no lock.
+ * @throws {Error} For a lock that is no JSON.
+ */
+function readLock(dir) {
+  const lockPath = path.join(dir, 'package-lock.json');
+  return { lockPath, lock: jetpack.exists(lockPath) === 'file' ? jetpack.read(lockPath, 'json') : null };
+}
+
+/**
  * The next release number for a kind.
  *
  * @param {string} previous - The brand's current version.
@@ -143,11 +157,12 @@ function withVersion(content, next) {
  * @param {object} options
  * @param {string} options.brandRoot - Brand monorepo root.
  * @param {'patch'|'minor'|'major'} options.kind - Which digit moves.
+ * @param {boolean} [options.dryRun] - Refuse what a real run would, else name each file it would write, and write none.
  * @param {object} [options.logger] - Where the per-file lines go.
  * @returns {{ previous: string, next: string, files: string[] }} Paths relative to the brand root.
  * @throws {Error} A refusal on an unknown kind, a missing root version, or a prerelease one.
  */
-function bumpBrandVersion({ brandRoot, kind, logger = defaultLogger }) {
+function bumpBrandVersion({ brandRoot, kind, dryRun = false, logger = defaultLogger }) {
   if (!KINDS.includes(kind)) {
     throw refusal(`\`omega bump\` takes ${KINDS.join(', ')}, and "${kind}" is none of them.`);
   }
@@ -158,26 +173,25 @@ function bumpBrandVersion({ brandRoot, kind, logger = defaultLogger }) {
 
   // One line per file, always `<old> -> <new>`; a file that had no version
   // says so rather than printing an empty left-hand side.
-  const write = (file, old) => {
+  const write = (file, content, old) => {
     const relative = path.relative(brandRoot, file);
+    const line = `${relative} ${old || '(none)'} -> ${next}`;
     files.push(relative);
-    logger.log(`${relative} ${old || '(none)'} -> ${next}`);
+    if (!dryRun) writeJson(file, content);
+    logger.log(dryRun ? dryRunLine(`write ${line}`) : line);
   };
 
   const rootManifest = path.join(brandRoot, 'package.json');
-  writeJson(rootManifest, withVersion(jetpack.read(rootManifest, 'json'), next));
-  write(rootManifest, previous);
+  write(rootManifest, withVersion(jetpack.read(rootManifest, 'json'), next), previous);
 
   const targets = listTargetPackages({ brandRoot });
 
   for (const target of targets) {
     const content = jetpack.read(target.manifest, 'json');
-    writeJson(target.manifest, withVersion(content, next));
-    write(target.manifest, content.version);
+    write(target.manifest, withVersion(content, next), content.version);
   }
 
-  const lockPath = path.join(brandRoot, 'package-lock.json');
-  const lock = jetpack.exists(lockPath) === 'file' ? jetpack.read(lockPath, 'json') : null;
+  const { lockPath, lock } = readLock(brandRoot);
 
   if (lock && lock.packages) {
     for (const target of targets) {
@@ -191,8 +205,7 @@ function bumpBrandVersion({ brandRoot, kind, logger = defaultLogger }) {
     if (lock.version) lock.version = next;
     if (lock.packages[''] && lock.packages[''].version) lock.packages[''].version = next;
 
-    writeJson(lockPath, lock);
-    write(lockPath, previous);
+    write(lockPath, lock, previous);
   }
 
   return { previous, next, files };
@@ -244,21 +257,6 @@ const SCOPE = '@omega.js/';
 const REGISTRY_RESOLVED = /^https?:\/\//;
 
 /**
- * The lock entry npm would use for `name` as declared by the manifest at
- * `where`: its own nested copy first, then the hoisted one at the root, the
- * order node resolves in.
- *
- * @param {object} packages - The lock's `packages` map.
- * @param {string} where - The manifest's dir relative to the root ('' for the root).
- * @param {string} name - The dependency name.
- * @returns {string|null} The lock key, or null when neither slot exists.
- */
-function lockKeyFor(packages, where, name) {
-  const keys = where ? [`${where}/node_modules/${name}`, `node_modules/${name}`] : [`node_modules/${name}`];
-  return keys.find((key) => packages[key]) || null;
-}
-
-/**
  * Why a lock entry cannot satisfy a registry spec on a runner, or null when it
  * does.
  *
@@ -288,7 +286,7 @@ function entryDrift(entry, spec) {
  */
 function staleLockPaths({ root, packages }) {
   return Object.keys(packages).filter((key) => key !== ''
-    && !key.split('/').includes('node_modules')
+    && isManifest(key)
     && !jetpack.exists(path.join(root, key)));
 }
 
@@ -304,8 +302,7 @@ function staleLockPaths({ root, packages }) {
  *   `lock` is null when the root has none; `manifest` is the declaring dir, `package.json` for the root.
  */
 function brandLockfileDrift({ root }) {
-  const lockPath = path.join(root, 'package-lock.json');
-  const lock = jetpack.exists(lockPath) === 'file' ? jetpack.read(lockPath, 'json') : null;
+  const { lockPath, lock } = readLock(root);
   const packages = (lock && lock.packages) || {};
 
   const manifests = [
@@ -377,6 +374,7 @@ function assertBrandLockfile({ root }) {
 module.exports = {
   readBrandVersion,
   listTargetPackages,
+  readLock,
   bumpBrandVersion,
   assertBrandVersion,
   staleLockPaths,

@@ -5,17 +5,33 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { signInWithEmail } from '__main_assets__/js/libs/auth/email.js';
 import { extractBlockingFunctionMessage, isUserError } from '__main_assets__/js/libs/auth/errors.js';
 import { markOrphanedAccount } from '__main_assets__/js/libs/auth/orphan.js';
+import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
+import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
+import { pageOf } from '__main_assets__/js/libs/auth/routes.js';
 import { trackLogin, trackSignup } from '__main_assets__/js/libs/auth/tracking.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
-// The import is inside the block, so production strips it with the simulated error.
+// The import is inside the block, so production strips it with the simulation.
 import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 /* @dev-only:end */
 
 const logger = createLogger('auth:oauth');
+
+// The providers a person signs in with, by Firebase's id: the class of each in the SDK
+const SDK_CLASSES = {
+  'google.com': 'GoogleAuthProvider',
+  'facebook.com': 'FacebookAuthProvider',
+  'twitter.com': 'TwitterAuthProvider',
+  'github.com': 'GithubAuthProvider',
+};
+
+// Firebase's refusal of a provider whose address has an account that signs in another way
+const ACCOUNT_EXISTS = 'auth/account-exists-with-different-credential';
+const SIGN_IN_ANOTHER_WAY = 'An account already exists with the same email address but different sign-in credentials. Try signing in with a different provider.';
 
 // The one-shot marker that says "this tab left for an OAuth redirect". Written
 // before signInWithRedirect, read on the way back: a return with no redirect
@@ -92,13 +108,6 @@ export async function reverseAccidentalSignup(ctx, newUser) {
     logger.error('Failed to sign out after accidental signup:', e);
   }
 
-  // Strip returnUrl so the next attempt doesn't redirect them away from /signin
-  const url = new URL(window.location.href);
-  if (url.searchParams.has('returnUrl')) {
-    url.searchParams.delete('returnUrl');
-    window.history.replaceState({}, document.title, url.toString());
-  }
-
   if (ctx.formManager) {
     ctx.formManager.showError(`This account doesn't exist. Try signing up first or use a different account.`);
     ctx.formManager.ready();
@@ -108,6 +117,90 @@ export async function reverseAccidentalSignup(ctx, newUser) {
   // with user=null. Future state changes (e.g. user re-clicks Continue
   // with Google after seeing the error) get normal listener processing.
   window.__OMEGA_REVERSING_SIGNUP = false;
+}
+
+/**
+ * A refused provider sign-in whose address has an account. Firebase does not say whether that one
+ * has a password, so the page names both ways on: the way the person signed in before, its
+ * button as usable as ever, or the password, which the form's next submit hands to
+ * connectPendingProvider().
+ *
+ * @param {object} ctx - the page's flow context; `ctx.pending` holds what waits to be connected
+ * @param {Error} error - Firebase's refusal
+ * @returns {Promise<string|null>} what the page asks, null when the refusal does not say enough
+ */
+async function askForPassword(ctx, error) {
+  const sdk = await import('@firebase/auth');
+  const email = error.customData?.email;
+  const providerId = error.customData?._tokenResponse?.providerId;
+  const credential = sdk[SDK_CLASSES[providerId]]?.credentialFromError(error);
+  const $email = ctx.formManager.$form.querySelector('[name="email"]');
+  const $password = ctx.formManager.$form.querySelector('[name="password"]');
+
+  if (!email || !credential || !$email || !$password) {
+    return null;
+  }
+
+  if (!ctx.pending) {
+    // The form is closed while it works, and a closed field takes no focus. Opening says
+    // `ready` a moment before its fields open, hence the wait
+    ctx.formManager.on('statechange', async ({ state }) => {
+      if (state === 'ready') {
+        await null;
+        $password.focus();
+      }
+    });
+  }
+
+  const name = providerName(providerId);
+  ctx.pending = { email, credential, name };
+
+  $email.value = email;
+  $email.readOnly = true;
+  $email.removeAttribute('autofocus');
+
+  const question = `You already have an account with this address. Sign in the way you did before, or, if it has a password, enter it once and we connect ${name} to it.`;
+
+  // The line under the heading stays on the page, where the notification goes away
+  const $line = document.querySelector('.omega-auth__sub');
+  if ($line) {
+    $line.textContent = question;
+  }
+
+  return question;
+}
+
+/**
+ * Sign in to the password account and connect the provider that waits (askForPassword).
+ * A wrong password is told on its field and connects nothing.
+ */
+export async function connectPendingProvider(ctx, formData) {
+  const { email, credential, name } = ctx.pending;
+
+  // The listener in core/auth.js would leave the page the moment the password signs in, with
+  // nothing connected yet. This handler leaves it itself
+  window.__OMEGA_CONNECTING_PROVIDER = true;
+
+  let user;
+
+  try {
+    user = await signInWithEmail(ctx, { email, password: formData.password }, { password: 'Incorrect password' });
+  } catch (error) {
+    window.__OMEGA_CONNECTING_PROVIDER = false;
+    throw error;
+  }
+
+  try {
+    const { linkWithCredential } = await import('@firebase/auth');
+    await linkWithCredential(user, credential);
+    ctx.formManager.showSuccess(`${name} is connected to your account.`);
+  } catch (error) {
+    // They are signed in to their own account all the same, and can connect it on the account page
+    logger.error(`Could not connect ${name}:`, error);
+    omega.sentry.captureException(new Error('Failed to connect a pending provider', { cause: error }));
+  }
+
+  followReturnUrl();
 }
 
 /**
@@ -164,7 +257,7 @@ export async function handleRedirectResult(ctx) {
 
     /* @dev-only:start */
     if (simulateRedirect === 'error') {
-      throw errorWithCode('Simulated: An account already exists with different credentials', 'auth/account-exists-with-different-credential');
+      throw errorWithCode('Simulated: An account already exists with different credentials', ACCOUNT_EXISTS);
     }
     /* @dev-only:end */
 
@@ -192,7 +285,7 @@ export async function handleRedirectResult(ctx) {
 
     const isNewUser = additionalUserInfo?.isNewUser;
     const pagePath = document.documentElement.getAttribute('data-page-path');
-    const isSignupPage = pagePath === '/signup';
+    const isSignupPage = pageOf(pagePath || '') === '/signup';
     logger.warn('redirect additionalUserInfo:', additionalUserInfo, 'isNewUser:', isNewUser, 'pagePath:', pagePath, 'isSignupPage:', isSignupPage, 'operationType:', result.operationType);
 
     // Google quirk: if a new account was auto-created during a signin attempt
@@ -203,11 +296,12 @@ export async function handleRedirectResult(ctx) {
       return true;
     }
 
-    if (isNewUser || isSignupPage) {
+    // Somebody who has an account and presses the button on /signup is signing in
+    if (isNewUser) {
       trackSignup(providerId, result.user);
       ctx.formManager.showSuccess('Account created successfully!');
     } else {
-      trackLogin(providerId, result.user);
+      trackLogin(providerId);
       ctx.formManager.showSuccess('Successfully signed in!');
     }
 
@@ -215,13 +309,8 @@ export async function handleRedirectResult(ctx) {
     // In simulation mode, handle the redirect ourselves since the auth
     // state listener won't fire (no real Firebase login happened).
     if (simulateRedirect) {
-      const returnUrl = url.searchParams.get('returnUrl');
-      const redirectTo = returnUrl && omega.isValidRedirectUrl(returnUrl)
-        ? returnUrl
-        : '/dashboard/account';
-      logger.log('Simulated redirect to:', redirectTo);
       await new Promise(resolve => setTimeout(resolve, 1500));
-      window.location.href = redirectTo;
+      followReturnUrl();
     }
     /* @dev-only:end */
 
@@ -240,8 +329,8 @@ export async function handleRedirectResult(ctx) {
     const blockingMessage = extractBlockingFunctionMessage(error);
     if (blockingMessage) {
       ctx.formManager.showError(blockingMessage);
-    } else if (error.code === 'auth/account-exists-with-different-credential') {
-      ctx.formManager.showError('An account already exists with the same email address but different sign-in credentials. Try signing in with a different provider.');
+    } else if (error.code === ACCOUNT_EXISTS) {
+      ctx.formManager.showError(await askForPassword(ctx, error) || SIGN_IN_ANOTHER_WAY);
     } else if (error.code === 'auth/popup-blocked') {
       ctx.formManager.showError('Popup was blocked. Please allow popups for this site and try again.');
     } else if (error.code === 'auth/operation-not-allowed') {
@@ -259,40 +348,23 @@ export async function handleRedirectResult(ctx) {
  * Sign in (or up) with an OAuth provider — popup when ctx.useAuthPopup,
  * redirect otherwise, with popup→redirect fallback on blockers.
  */
-export async function signInWithProvider(ctx, providerName, action = 'signin') {
+export async function signInWithProvider(ctx, providerId, action = 'signin') {
   try {
+    if (!SDK_CLASSES[providerId]) {
+      throw new Error(`Unsupported provider: ${providerId}`);
+    }
+
     // Import Firebase auth functions and providers
-    const {
-      getAuth,
-      signInWithPopup,
-      signInWithRedirect,
-      getAdditionalUserInfo,
-      GoogleAuthProvider,
-      FacebookAuthProvider,
-      TwitterAuthProvider,
-      GithubAuthProvider,
-    } = await import('@firebase/auth');
+    const sdk = await import('@firebase/auth');
+    const { getAuth, signInWithPopup, signInWithRedirect, getAdditionalUserInfo } = sdk;
 
     const auth = getAuth();
+    const provider = new sdk[SDK_CLASSES[providerId]]();
 
-    let provider;
-
-    // Create provider based on provider name
-    switch (providerName) {
-      case 'google.com':
-        provider = new GoogleAuthProvider();
-        break;
-      case 'facebook.com':
-        provider = new FacebookAuthProvider();
-        break;
-      case 'twitter.com':
-        provider = new TwitterAuthProvider();
-        break;
-      case 'github.com':
-        provider = new GithubAuthProvider();
-        break;
-      default:
-        throw new Error(`Unsupported provider: ${providerName}`);
+    // Somebody who switches accounts (switchAccount): Google signs its last account straight
+    // back in unless it is asked to show the list
+    if (providerId === 'google.com' && omega.storage.session.get('chooseAccount', false)) {
+      provider.setCustomParameters({ prompt: 'select_account' });
     }
 
     // Use popup if query parameter is set, otherwise use redirect
@@ -317,11 +389,12 @@ export async function signInWithProvider(ctx, providerName, action = 'signin') {
           return;
         }
 
-        if (isNewUser || action === 'signup') {
-          trackSignup(providerName, result.user);
+        // Somebody who has an account and presses the button on /signup is signing in
+        if (isNewUser) {
+          trackSignup(providerId, result.user);
           ctx.formManager.showSuccess('Account created successfully!');
         } else {
-          trackLogin(providerName, result.user);
+          trackLogin(providerId);
           ctx.formManager.showSuccess('Successfully signed in!');
         }
       } catch (popupError) {
@@ -367,8 +440,8 @@ export async function signInWithProvider(ctx, providerName, action = 'signin') {
     const blockingMessage = extractBlockingFunctionMessage(error);
     if (blockingMessage) {
       throw new Error(blockingMessage);
-    } else if (error.code === 'auth/account-exists-with-different-credential') {
-      throw new Error('An account already exists with the same email address but different sign-in credentials. Try signing in with a different provider.');
+    } else if (error.code === ACCOUNT_EXISTS) {
+      throw new Error(await askForPassword(ctx, error) || SIGN_IN_ANOTHER_WAY);
     } else if (error.code === 'auth/invalid-credential') {
       throw new Error('Invalid credentials. Please try again.');
     } else if (error.code === 'auth/operation-not-allowed') {

@@ -6,7 +6,7 @@ user-invocable: true
 
 # OMEGA Desktop (@omega.js/desktop)
 
-`@omega.js/desktop` builds Electron desktop apps: one ready-made `omega` instance per Electron process (`const omega = require('@omega.js/desktop/main'); omega.initialize()`), a modular lib layer on that instance (windows, tray, menu, context-menu, ipc, storage, theme, fontawesome, deep-link, protocol, app-state, auto-updater, auth, auth-flow, auth-persistence, analytics, usage, remote-config, remote-scripts, restart-manager) extended by file-based definitions, a multi-platform build/sign/notarize/release pipeline, and a built-in test framework. It is the EM successor.
+`@omega.js/desktop` builds Electron desktop apps: one ready-made `omega` instance per Electron process (`const omega = require('@omega.js/desktop/main'); omega.initialize()`), a modular lib layer on that instance (windows, tray, menu, context-menu, ipc, storage, theme, fontawesome, deep-link, protocol, app-state, auto-updater, auth, auth-persistence, analytics, usage, remote-config, remote-scripts, restart-manager) extended by file-based definitions, a multi-platform build/sign/notarize/release pipeline, and a built-in test framework. It is the EM successor.
 
 ## Where the knowledge lives
 

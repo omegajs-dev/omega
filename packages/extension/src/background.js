@@ -10,7 +10,9 @@ import { createLogger } from './lib/logger-lite.js';
 import { Omega as BaseOmega } from './omega.js';
 import { BackgroundAuth } from './lib/background-auth.js';
 import { createRequest } from '@omega.js/client/modules/request.js';
-import { isTesting } from './utils/mode-helpers.js';
+import { createDeepLink } from '@omega.js/client/modules/deep-link.js';
+import { sitePage } from '@omega.js/client/modules/site-page.js';
+import { resolvedBrandHost, resolvedBrandPath } from '@omega.js/config/brand-host';
 
 // Variables
 const serviceWorker = self;
@@ -34,7 +36,7 @@ setupGlobalHandlers();
 /**
  * The background service worker's runtime: the extension base plus the auth
  * source of truth (`auth`, a BackgroundAuth), the API fetch (`request()`), the
- * worker's own message event, the page cache and livereload.
+ * links (`deepLink`), the worker's own message event, the page cache and livereload.
  */
 class Omega extends BaseOmega {
   constructor() {
@@ -60,6 +62,20 @@ class Omega extends BaseOmega {
     this._request = createRequest({
       getApiUrl: () => this.getApiUrl(),
       getIdToken: (force) => this.auth.getIdToken(force),
+      hasBackend: () => this.config.backend,
+    });
+
+    // The one link listener, desktop main's `omega.deepLink`. A link here is a page of
+    // the website that loaded in a tab (setupGlobalHandlers): offered to the routes,
+    // never kept, since a person visits many pages that are no link to the extension.
+    // The host is never authDomain, an auth concern that must stay free to change.
+    this.deepLink = createDeepLink({
+      accepts: () => {
+        const url = websiteOf(this);
+        return { schemes: [], host: resolvedBrandHost({ url }), path: resolvedBrandPath({ url }) };
+      },
+      keep: false,
+      logger: createLogger('deep-link'),
     });
   }
 
@@ -80,9 +96,11 @@ class Omega extends BaseOmega {
     // Setup instance-specific message handlers
     this.setupInstanceHandlers();
 
-    // The auth lane: the page contexts' sync and sign-out messages, the
-    // website sign-in redirect, the persisted session
-    this.auth.initialize();
+    // The auth lane: the page contexts' sync and sign-out messages, the route of
+    // the website's sign-in page, the persisted session. The links wait for that
+    // session as the messages do, and a restore that failed (the messenger logs it)
+    // lets both go.
+    this.auth.initialize().catch(() => {}).then(() => this.deepLink.ready());
 
     // Setup livereload
     this.setupLiveReload();
@@ -244,6 +262,11 @@ class Omega extends BaseOmega {
   }
 }
 
+// Helper: the website this build opens and hears of, or null for a brand that has none
+function websiteOf(context) {
+  return context.isProduction() && !context.config.brand?.url ? null : context.getWebsiteUrl();
+}
+
 // Helper: Setup global listeners
 // This is called at top-level before any async operations to ensure listeners are registered first
 function setupGlobalHandlers() {
@@ -259,15 +282,13 @@ function setupGlobalHandlers() {
       return;
     }
 
-    // Get website URL from config
-    const config = serviceWorker.OMEGA_BUILD_JSON?.config || {};
-    const website = config?.brand?.url;
-
     // A test run loads the build afresh per file, and each load counts as an install
-    if (isTesting.call({ config })) {
+    if (omega.isTesting()) {
       installLogger.log('Testing build, skipping install page');
       return;
     }
+
+    const website = websiteOf(omega);
 
     // Skip if no website configured
     if (!website) {
@@ -276,7 +297,7 @@ function setupGlobalHandlers() {
     }
 
     // Open the installed page
-    const installedUrl = `${website}/extension/installed`;
+    const installedUrl = sitePage(website, '/extension/installed').href;
     installLogger.log('Opening install page:', installedUrl);
 
     extension.tabs.create({ url: installedUrl });
@@ -284,6 +305,14 @@ function setupGlobalHandlers() {
 
   serviceWorker.addEventListener('activate', (event) => {
     event.waitUntil(serviceWorker.clients.claim());
+  });
+
+  // The road of a link: a page that has loaded in a tab. Chrome wakes a stopped worker
+  // for it only when the listener is there on the worker's first turn.
+  extension.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.status === 'complete' && tab.url) {
+      omega.deepLink.take(tab.url, { tab: { id: tabId } });
+    }
   });
 
   // Handle clicks on notifications

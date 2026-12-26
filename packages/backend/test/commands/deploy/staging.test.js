@@ -6,7 +6,7 @@
  * The local-package PACK is `@omega.js/devkit/pack-local`, whose algorithm cases
  * live in `packages/devkit/test/commands/deploy/pack-local.test.js`. Here is the DEPLOY-level
  * contract: a staging failure exits the verb nonzero, naming the package it
- * could not stage.
+ * could not stage, and a deploy of functions uploads the brand's own lock.
  */
 
 const fs = require('fs');
@@ -16,10 +16,17 @@ const jetpack = require('fs-jetpack');
 
 const { stageFunctions } = require('../../../dist/cli/utils/stage-functions.js');
 const { loadConfig } = require('../../lib/_shared-config.js');
+const { SERVICE_ACCOUNT, LOCKED_PEERS, cloudTools, targetDir, lockBrand, runDeploy } = require('../../lib/_deploy-lane.js');
+const { peerDependencies } = require('../../../package.json');
+const { NO_REGISTRY } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
+const { NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 const BACKEND_BIN = path.resolve(__dirname, '../../../bin/omega');
+
+// An upload that keeps what it was handed: the deploy puts `dist/` back once it is done
+const KEEPS_THE_UPLOAD = 'cp -R dist uploaded';
 
 function makeTmp() {
   return mkTmp('backend-stage-');
@@ -42,7 +49,7 @@ function stageNodeTarget(entry = {}) {
 describe('Deploy staging: the functions upload is self-contained', () => {
   // The exit code IS the contract: a run that prints the ✗ must not read as
   // a success. Spawn the real bin; nothing else pins an exit code.
-  test('deploy-exits-nonzero-when-staging-fails', async () => {
+  test('deploy-exits-nonzero-when-staging-fails', { skip: NO_RECORDED_TOOLS }, async () => {
     const tmp = makeTmp();
 
     const targetRoot = path.join(tmp, 'app');
@@ -50,26 +57,51 @@ describe('Deploy staging: the functions upload is self-contained', () => {
       name: 'exit-code-backend',
       version: '0.0.1',
       private: true,
-      // A local dep whose directory carries no package.json: staging fails
-      // before npm is ever reached, so the exit code is all this measures
-      dependencies: { '@omega.js/brokenpkg': 'file:../brokenpkg' },
+      // The peers declared, so the verb's alignment step installs nothing here, and a local
+      // dep whose directory carries no package.json, which the stage stops at ahead of its pack
+      dependencies: { ...peerDependencies, '@omega.js/brokenpkg': 'file:../brokenpkg' },
     }, null, 2));
     jetpack.write(path.join(targetRoot, 'src', 'index.js'), 'module.exports = 1;\n');
     jetpack.write(path.join(targetRoot, 'config', 'omega.json5'), '{ brand: { id: \'exit-code\', name: \'Exit Code\' }, targets: { backend: { type: "backend" } } }');
     jetpack.write(path.join(targetRoot, 'firebase.json'), JSON.stringify({ functions: { source: 'dist' } }, null, 2));
+    jetpack.write(path.join(targetRoot, 'service-account.json'), SERVICE_ACCOUNT);
     jetpack.dir(path.join(tmp, 'brokenpkg'));
 
     // `--direct` IS the staging lane: the bare verb dispatches CI.
     const run = spawnSync(process.execPath, [BACKEND_BIN, 'deploy', '--direct'], {
       cwd: targetRoot,
       encoding: 'utf8',
-      env: { ...process.env, OMEGA_SKIP_FRESHNESS: '1' },
+      env: { ...process.env, ...NO_REGISTRY, PATH: cloudTools().PATH, OMEGA_SKIP_FRESHNESS: '1' },
     });
 
     assert.notStrictEqual(run.status, 0, `a failed staging exits nonzero (got ${run.status})`);
-    assert.ok(/brokenpkg/.test(run.stdout + run.stderr), 'the failure names the package it could not stage');
+    assert.match(run.stdout + run.stderr, /Local dependency @omega\.js\/brokenpkg has no package\.json/, 'the failure names the package it could not stage');
 
     jetpack.remove(tmp);
+  });
+
+  // The registry holds a newer release of each peer than the brand locked
+  test('an-unlinked-brand-uploads-a-lock-with-the-versions-its-own-lock-names', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { root, dir } = targetDir({ brandRoot: true, project: true });
+    await lockBrand(t, root);
+
+    const run = await runDeploy(t, dir, { direct: true }, { upload: KEEPS_THE_UPLOAD });
+
+    const lock = jetpack.read(path.join(dir, 'uploaded', 'package-lock.json'), 'json');
+    assert.ok(lock, `the upload holds a lock\n${run.output}`);
+    const uploaded = Object.keys(LOCKED_PEERS).map((name) => [name, lock.packages[`node_modules/${name}`]?.version]);
+    assert.deepStrictEqual(Object.fromEntries(uploaded), LOCKED_PEERS);
+  });
+
+  test('a-deploy-of-hosting-alone-runs-no-npm-and-uploads-no-lock', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { root, dir } = targetDir({ brandRoot: true, project: true });
+    await lockBrand(t, root);
+
+    const run = await runDeploy(t, dir, { direct: true, only: 'hosting' }, { upload: KEEPS_THE_UPLOAD, tools: { npm: {} } });
+
+    assert.strictEqual(jetpack.exists(path.join(dir, 'uploaded')), 'dir', run.output);
+    assert.deepStrictEqual(run.shell.filter((command) => command.startsWith('npm')), []);
+    assert.strictEqual(jetpack.exists(path.join(dir, 'uploaded', 'package-lock.json')), false);
   });
 
   test('stage-functions-carries-the-composed-config-across-the-upload-boundary', async () => {
@@ -122,7 +154,7 @@ describe('Deploy staging: the functions upload is self-contained', () => {
     const manifest = jetpack.read(path.join(distDir, 'package.json'), 'json');
     assert.strictEqual(manifest.name, 'acme-backend-functions');
     assert.strictEqual(manifest.main, 'index.js');
-    assert.strictEqual(manifest.engines.node, '22');
+    assert.strictEqual(manifest.engines.node, '24');
     // The target's license rides into the artifact, so the uploaded
     // package states the same thing the target does
     assert.strictEqual(manifest.license, 'UNLICENSED', "the target manifest's license carries into the staged one");
@@ -160,13 +192,13 @@ describe('Deploy staging: the functions upload is self-contained', () => {
   test('the-staged-engines-node-is-the-default-runtime-whatever-the-target-manifest-says', () => {
     const { distDir } = stageNodeTarget();
 
-    assert.deepStrictEqual(jetpack.read(path.join(distDir, 'package.json'), 'json').engines, { node: '22' });
+    assert.deepStrictEqual(jetpack.read(path.join(distDir, 'package.json'), 'json').engines, { node: '24' });
   });
 
   test('the-staged-engines-node-follows-node-runtime-in-config', () => {
-    const { distDir } = stageNodeTarget({ node: { runtime: 24 } });
+    const { distDir } = stageNodeTarget({ node: { runtime: 26 } });
 
-    assert.deepStrictEqual(jetpack.read(path.join(distDir, 'package.json'), 'json').engines, { node: '24' });
+    assert.deepStrictEqual(jetpack.read(path.join(distDir, 'package.json'), 'json').engines, { node: '26' });
   });
 
   test('stage-functions-composes-the-artifact-for-ONE-environment', async () => {

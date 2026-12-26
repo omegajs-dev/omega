@@ -2,6 +2,9 @@ import _ from 'lodash';
 import powertools from 'node-powertools';
 import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 
+// The name or the address a query looks for
+export const privateBody = true;
+
 /**
  * POST /admin/firestore/query - Query Firestore collections
  * Admin-only endpoint to run complex queries
@@ -21,7 +24,8 @@ export default async ({ ctx, omega, user, data }) => {
 
   const queries = powertools.arrayify(data.queries).map((query) => ({ ...query, filter: parseFilters(query?.filter) }));
 
-  ctx.log('main(): Queries', queries);
+  ctx.log('main(): Queries', queries.map(describeQuery));
+  ctx.debug('main(): Queries', queries);
 
   // Run all queries
   const docs = [];
@@ -87,6 +91,16 @@ export default async ({ ctx, omega, user, data }) => {
 
   return ctx.respond(docs);
 };
+
+// A query as a log line may carry it: its collection and its fields, never a value it looks for
+function describeQuery({ collection, where, filter }) {
+  const fields = [
+    ...powertools.arrayify(where || []).map((clause) => clause?.field),
+    ...filter.flatMap((entry) => entry.fields),
+  ];
+
+  return `${collection} by ${fields.join(', ') || '(none)'}`;
+}
 
 // A query's filters, each `matches` parsed before anything runs: one the parser refuses is the caller's fault
 function parseFilters(filters) {

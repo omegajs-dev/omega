@@ -229,10 +229,10 @@ export default async ({ ctx, omega, user, data }) => {
   ctx.log(`Updated payments-intents/${orderId}: intentId=${result.id}`);
 
   // Tell the abandoned-cart sweep this shopper is mid-checkout, so it never mails them
-  // about the cart they are paying for. Fire-and-forget, and an `update` on purpose: a
-  // checkout reached without the page's cart tracker has no cart, and this must never
-  // CREATE one the sweep would then chase.
-  admin.firestore().doc(`${CART_COLLECTION}/${uid}`).update({ lastActivityAt: now.timestampUNIX })
+  // about the cart they are paying for: waited for, since a function that has answered may do
+  // nothing more. An `update` on purpose: a checkout without the page's cart tracker has no
+  // cart, and this must never CREATE one the sweep would then chase.
+  await admin.firestore().doc(`${CART_COLLECTION}/${uid}`).update({ lastActivityAt: now.timestampUNIX })
     .then(() => ctx.log(`Updated ${CART_COLLECTION}/${uid}: lastActivityAt=${now.timestampUNIX}`))
     .catch((e) => {
       // Not-found is the ordinary case above, not a fault

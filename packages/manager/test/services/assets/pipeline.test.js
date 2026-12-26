@@ -1,17 +1,16 @@
 /**
  * Assets service tests — the REAL pipeline (sharp, png2icons, opentype.js)
  * against temp brand roots; nothing is faked because nothing leaves the
- * machine. Proves skip semantics, full generation from a brandmark, the
- * mtime idempotency that replaced omega-manager's --onboarding gate
- * (converged rerun = zero writes), staleness regeneration, the dry-run
- * zero-write guarantee, wordmark/combomark generation from a
- * programmatically-built font (missing-only — never overwritten), the
- * de-ITW'd no-packaged-font behavior, the svg-to-black conversion, and the
- * `--reset-assets` force refresh that clears the cache so a converged brand
- * rebuilds anyway.
+ * machine. Proves skip semantics, the starter logo of a brand with none, full
+ * generation from a brandmark, the mtime idempotency (converged rerun = zero
+ * writes), staleness regeneration, the dry-run zero-write guarantee,
+ * wordmark/combomark generation from a programmatically-built font
+ * (missing-only, never overwritten, none with no brand.font), the svg-to-black
+ * conversion, and the `--reset-assets` force refresh that clears the cache so
+ * a converged brand rebuilds anyway.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, applyEnv, needs } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, applyEnv, captureConsole, needs } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const opentype = require('opentype.js');
@@ -20,8 +19,11 @@ const { recordBrand } = require('@omega.js/config');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { convertSvgToBlack } = require('../../../src/services/assets/lib/svg-to-black.js');
+const { MRLOGO_KEYS } = require('../../../src/services/assets/lib/brandmark-api.js');
 const service = require('../../../src/services/assets/index.js');
+const { wordsAfter } = require('../../lib/changes.js');
 const { startProjects } = require('../../lib/emulator-projects.js');
+const { snapshot } = require('../../lib/tree-snapshot.js');
 
 const BRANDMARK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" rx="16" fill="#e63946"/></svg>';
 
@@ -38,9 +40,10 @@ function stageBrand({ brandmark = true } = {}) {
   return root;
 }
 
-function brandConfig({ assets = {}, font } = {}) {
+/** The brand's resolved config: everything but `assets` is a key of its `brand`. */
+function brandConfig({ assets = {}, ...brand } = {}) {
   return {
-    brand: { id: 'fixture-brand', name: 'AB', url: 'https://fixture-brand.test', ...(font ? { font } : {}) },
+    brand: { id: 'fixture-brand', name: 'AB', url: 'https://fixture-brand.test', ...brand },
     assets: assets === false ? false : { ...structuredClone(DEFAULTS.assets), ...assets },
     targets: { web: { type: 'web' } },
   };
@@ -200,25 +203,40 @@ async function pixelAt(pngPath, x, y) {
   return [...raw];
 }
 
+// ─── The starter logo ────────────────────────────────────────────────────────
+
+const RED = '#e63946';
+const RED_PAINT = [230, 57, 70];
+
+// Two places on the step's 1024px drawing of the brandmark: the middle of the letter, and the square left of it
+const MIDDLE = 512;
+const BESIDE_LETTER = 150;
+
+/** The step's own drawing of the brand's brandmark. */
+const brandmarkPng = (root) => path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-1024.png');
+
 // ─── AI brandmark generation (MrLogo product ladder) ────────────────────────
 
 const http = require('node:http');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
 // Tests must never see real MrLogo credentials from the shell environment
-applyEnv(['MRLOGO_SERVICE_ACCOUNT', 'MRLOGO_API_KEY', 'MRLOGO_API_URL', 'LOGO_API_ID_TOKEN']);
+applyEnv([...MRLOGO_KEYS, 'MRLOGO_API_URL']);
 
 const GENERATED_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#1d3557"/></svg>';
 
-/** A local logo API: POST /logos → mono SVG URL; GET /mono.svg → the SVG. */
-function startLogoApi() {
+/** A local logo API: POST /logos → mono SVG URL; GET /mono.svg → the SVG. With `refuse`, every call is a 403. */
+function startLogoApi({ refuse = false } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: body ? JSON.parse(body) : null });
-      if (req.method === 'POST' && req.url === '/logos') {
+      if (refuse) {
+        res.statusCode = 403;
+        res.end('refused');
+      } else if (req.method === 'POST' && req.url === '/logos') {
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ iteration: { files: { monoSvg: { url: `http://127.0.0.1:${server.address().port}/mono.svg` } } } }));
       } else if (req.url === '/mono.svg') {
@@ -266,12 +284,69 @@ describe('assets', () => {
     assert.match(result.reason, /assets\.enabled/);
   });
 
-  test('assets: no brandmark.svg skips the service with guidance', async () => {
+  // ─── The starter logo ────────────────────────────────────────────────────────
+  for (const [what, brand, paint] of [['its brand.color', { color: RED }, RED_PAINT], ['omega\'s blue, for it names no color', {}, [37, 99, 235]]]) {
+    test(`starter: a brand with no logo gets one in ${what}, the other files from it in the same run, and nobody is called`, async (t) => {
+      const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('a starter logo needs no network'); });
+      const root = stageBrand({ brandmark: false });
+
+      const result = await runService(root, brandConfig(brand));
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(fetch.mock.callCount(), 0);
+      assert.deepStrictEqual(await pixelAt(brandmarkPng(root), BESIDE_LETTER, MIDDLE), paint);
+
+      const drawn = fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8');
+      assert.strictEqual(fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8'), drawn);
+      const files = derivedFiles(root);
+      for (const expected of ['app/mac/icon.icns', 'app/windows/icon.ico', 'social/brandmark/color-2048.png']) {
+        assert.ok(files.includes(expected), `missing ${expected}`);
+      }
+    });
+  }
+
+  test('starter: a second run writes neither the logo nor a file made from it', async () => {
     const root = stageBrand({ brandmark: false });
+    await runService(root, brandConfig());
+    const written = snapshot(root);
+
     const result = await runService(root, brandConfig());
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(snapshot(root), written);
+  });
+
+  test('starter: its letter comes from the brand\'s own font', async () => {
+    const root = stageBrand({ brandmark: false });
+    stageFont(root);
+
+    const result = await runService(root, brandConfig({ color: RED, font: 'TestFont-Regular' }));
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(await pixelAt(brandmarkPng(root), BESIDE_LETTER, MIDDLE), RED_PAINT, 'the square is painted');
+    // An A of omega's own font has its counter there, painted like the square. The test font's A is a plain box
+    assert.notDeepStrictEqual(await pixelAt(brandmarkPng(root), MIDDLE, MIDDLE), RED_PAINT, 'its middle is cut out');
+  });
+
+  test('starter: a brand whose logo is an address in brand.images gets none, and the step skips', async () => {
+    const root = stageBrand({ brandmark: false });
+    const before = snapshot(root);
+
+    const result = await runService(root, brandConfig({ images: { brandmark: 'https://fixture-brand.test/brandmark.png' } }));
+
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /brandmark\.svg/);
-    assert.deepStrictEqual(derivedFiles(root), []);
+    assert.deepStrictEqual(snapshot(root), before);
+  });
+
+  test('starter: a dry run plans the logo and writes nothing', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const root = stageBrand({ brandmark: false });
+    const before = snapshot(root);
+
+    await runService(root, brandConfig(), { options: { dryRun: true } });
+
+    assert.match(wordsAfter('Dry run: would ', lines).join('\n'), /starter|brandmark\.svg/);
+    assert.deepStrictEqual(snapshot(root), before);
   });
 
   // ─── Full real generation ────────────────────────────────────────────────────
@@ -302,9 +377,10 @@ describe('assets', () => {
     assert.ok(blackSvg.includes('fill="#000000"'));
     assert.ok(!blackSvg.includes('#e63946'));
 
-    // The color variant is the source verbatim
+    // The color variant is the source verbatim, and the source itself stays as the brand drew it
     const colorSvg = fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8');
     assert.strictEqual(colorSvg, BRANDMARK_SVG);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), BRANDMARK_SVG);
 
     // Container formats carry their magic bytes
     const icns = fs.readFileSync(path.join(root, '.omega', 'assets', 'app', 'mac', 'icon.icns'));
@@ -646,24 +722,20 @@ describe('assets', () => {
     }
   });
 
-  test('brandmark: no credentials skips with the ladder guidance — no API call', async () => {
-    const api = await startLogoApi();
+  test('brandmark: a key the logo API refuses warns and leaves no file in its place, so the next run asks again', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const api = await startLogoApi({ refuse: true });
+    t.after(() => api.server.close());
     const root = stageBrand({ brandmark: false });
+    const before = snapshot(root);
 
-    // No MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN → nothing to mint with
-    const tty = openTtyPrompt();
-    try {
-      const result = await runService(root, brandConfig(), { options: { env: ownEnv({ MRLOGO_API_URL: api.url }) } });
+    const options = { env: ownEnv({ MRLOGO_API_URL: api.url, MRLOGO_API_KEY: 'k'.repeat(43) }) };
+    await runService(root, brandConfig(), { options });
+    await runService(root, brandConfig(), { options });
 
-      assert.strictEqual(result.status, 'skipped');
-      assert.match(result.reason, /brandmark\.svg/);
-      assert.match(result.reason, /MRLOGO_SERVICE_ACCOUNT/);
-      assert.strictEqual(api.requests.length, 0);
-      assert.ok(!fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
-    } finally {
-      tty.close();
-      api.server.close();
-    }
+    assert.match(lines.join('\n'), /⚠.*403/);
+    assert.strictEqual(api.requests.length, 2);
+    assert.deepStrictEqual(snapshot(root), before);
   });
 
   test('brandmark: dry runs never generate; non-interactive runs GENERATE when credentialed', async () => {
@@ -710,26 +782,68 @@ describe('assets', () => {
     }
   });
 
-  test('brandmark: a brand with none derives its files from its company\'s logos, and no API call mints one', async () => {
-    const api = await startLogoApi();
+  for (const [held, key] of [['a', 'k'.repeat(43)], ['no', undefined]]) {
+    test(`brandmark: with ${held} MrLogo key, a brand with none derives its files from its company's logos, and gets none of its own`, async () => {
+      const api = await startLogoApi();
+      const root = stageBrand({ brandmark: false });
+      const companyRoot = mkTmp('omega-assets-company-logos-');
+      for (const name of ['brandmark', 'wordmark']) {
+        fs.mkdirSync(path.join(companyRoot, 'assets', 'logo'), { recursive: true });
+        fs.writeFileSync(path.join(companyRoot, 'assets', 'logo', `${name}.svg`), BRANDMARK_SVG);
+      }
+
+      try {
+        const env = ownEnv({ MRLOGO_API_URL: api.url, MRLOGO_API_KEY: key });
+        const result = await runService(root, brandConfig(), { options: { env }, companyRoot });
+
+        assert.strictEqual(result.status, 'success');
+        assert.deepStrictEqual(api.requests, []);
+        assert.deepStrictEqual(fs.readdirSync(path.join(root, 'assets', 'logo')), []);
+        assert.strictEqual(fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8'), BRANDMARK_SVG);
+        // The company's wordmark derives its ladder too, and the reconcile keeps it
+        assert.ok(derivedFiles(root).some((file) => file.startsWith('logo/wordmark/')));
+        assert.strictEqual(result.output.reconcile.removed, 0);
+      } finally {
+        api.server.close();
+      }
+    });
+  }
+
+  test('starter: a brand whose company is not on this machine gets none and is told why, and once the folder is back the company\'s logo is used', async () => {
     const root = stageBrand({ brandmark: false });
-    const companyRoot = mkTmp('omega-assets-company-logos-');
-    for (const name of ['brandmark', 'wordmark']) {
-      fs.mkdirSync(path.join(companyRoot, 'assets', 'logo'), { recursive: true });
-      fs.writeFileSync(path.join(companyRoot, 'assets', 'logo', `${name}.svg`), BRANDMARK_SVG);
-    }
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-assets-home-') });
+    writeBrandConfig(root, { company: { id: 'away-co' } });
+    const config = { ...brandConfig(), company: { id: 'away-co' } };
+    const before = snapshot(root);
 
+    const away = await runService(root, config, { options: { env }, companyRoot: null });
+
+    assert.strictEqual(away.status, 'skipped');
+    assert.match(away.reason, /away-co|not on this machine/);
+    assert.deepStrictEqual(snapshot(root), before);
+
+    const companyBrandRoot = writeTree({ 'company/assets/logo/brandmark.svg': BRANDMARK_SVG }, 'omega-assets-away-');
+    recordBrand({ id: 'away-co', root: companyBrandRoot, name: 'Away Co', url: 'https://away-co.test' }, { env });
+    const back = await runService(root, config, { options: { env }, companyRoot: path.join(companyBrandRoot, 'company') });
+
+    assert.strictEqual(back.status, 'success');
+    assert.deepStrictEqual(fs.readdirSync(path.join(root, 'assets', 'logo')), []);
+    assert.strictEqual(fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8'), BRANDMARK_SVG);
+  });
+
+  test('brandmark: a brand whose company is not on this machine asks MrLogo for none, for that logo would beat the company\'s', async () => {
+    const api = await startLogoApi();
     try {
-      const env = ownEnv({ MRLOGO_API_URL: api.url, MRLOGO_API_KEY: 'k'.repeat(43) });
-      const result = await runService(root, brandConfig(), { options: { env }, companyRoot });
+      const root = stageBrand({ brandmark: false });
+      const env = ownEnv({ OMEGA_HOME: mkTmp('omega-assets-home-'), MRLOGO_API_URL: api.url, MRLOGO_API_KEY: 'k'.repeat(43) });
+      writeBrandConfig(root, { company: { id: 'away-co' } });
+      const before = snapshot(root);
 
-      assert.strictEqual(result.status, 'success');
+      const result = await runService(root, { ...brandConfig(), company: { id: 'away-co' } }, { options: { env }, companyRoot: null });
+
+      assert.strictEqual(result.status, 'skipped');
       assert.deepStrictEqual(api.requests, []);
-      assert.deepStrictEqual(fs.readdirSync(path.join(root, 'assets', 'logo')), []);
-      assert.strictEqual(fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8'), BRANDMARK_SVG);
-      // The company's wordmark derives its ladder too, and the reconcile keeps it
-      assert.ok(derivedFiles(root).some((file) => file.startsWith('logo/wordmark/')));
-      assert.strictEqual(result.output.reconcile.removed, 0);
+      assert.deepStrictEqual(snapshot(root), before);
     } finally {
       api.server.close();
     }

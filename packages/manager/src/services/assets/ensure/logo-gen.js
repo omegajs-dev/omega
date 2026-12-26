@@ -43,20 +43,15 @@ module.exports = async function ensureLogoGen(context) {
     );
   }
 
-  const loaded = loadFont(fontName, brandRoot, { companyRoot, env: options?.env });
-  if (!loaded) {
-    console.log(`      ${chalk.red('✗')} Font ${chalk.cyan(fontName)} not found in the brand's or the company's ${chalk.dim('assets/fonts/')} or the system font dirs`);
-    return { status: 'error', error: `font "${fontName}" not found` };
-  }
-
+  const { font, fontPath } = loadFont(fontName, brandRoot, { companyRoot, env: options?.env });
   const generated = [];
 
   for (const [name, source] of missing) {
     // An unusable outline throws and the runner turns that into a
     // service error: a wordmark carrying NaN is never written
     const svg = name === 'wordmark'
-      ? generateWordmark(brandName, loaded.font, loaded.fontPath)
-      : generateCombomark(brandName, jetpack.read(brandmarkPath), loaded.font, loaded.fontPath);
+      ? generateWordmark(brandName, font, fontPath)
+      : generateCombomark(brandName, jetpack.read(brandmarkPath), font, fontPath);
     jetpack.write(join(brandRoot, source), svg);
     console.log(`      ${chalk.green('✓')} Generated ${chalk.cyan(`${name}.svg`)}`);
     generated.push(name);

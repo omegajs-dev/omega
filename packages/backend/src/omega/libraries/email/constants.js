@@ -93,6 +93,10 @@ function senderFrom(key, { brandName, domain }) {
 // SendGrid limit for scheduled emails (72 hours, but use 71 for buffer)
 const SEND_AT_LIMIT = 71;
 
+// How long one call to SendGrid may take. It answers in under 2 s but spikes past 10 s in
+// its hiccups, where a shorter limit dropped sign-ups with no word.
+const SENDGRID_TIMEOUT_MS = 60000;
+
 // --- Campaign scheduling helpers (SSOT, used by both cron jobs) ---
 const moment = require('moment');
 
@@ -337,6 +341,37 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
+/**
+ * Escape a person's own words for the markdown of an email: a link, a heading or a
+ * picture written in them is shown as the characters they typed.
+ */
+function escapeMarkdown(s) {
+  return String(s ?? '')
+    // Four spaces at the start of a line make it code, where a backslash would show
+    .replace(/^[^\S\n]+/gm, '')
+    .replace(/[!-/:-@[-`{-~]/g, '\\$&');
+}
+
+// What a name in a mail is made of. A mail turns a bare host into a link, so a dot counts only
+// where no host has one: at the end, before a space (`St. John`), or between initials (`J.R.`).
+// The middle dots and the joiners stand inside names of Catalan, Japanese, Persian and Sinhala.
+const MAIL_NAME = /^(?:[\p{L}\p{M} '’·・\u200C\u200D-]|\.(?=$| |\p{L}(?:$|[. ]))){1,40}$/u;
+
+/**
+ * A person's name as a mail may say it. Whoever opens an account, or asks for a mail, writes
+ * the name and nobody has proved that the address is theirs, so any other text could be a
+ * stranger's link or message to somebody else.
+ *
+ * @param {*} name - The name as stored or sent
+ * @returns {string} The name, '' for any other text: the mail then greets as it greets a person with no name
+ */
+function mailName(name) {
+  // Any space counts as one, a non-breaking or a Japanese one too
+  const text = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+
+  return MAIL_NAME.test(text) ? text : '';
+}
+
 // The only URL schemes allowed to reach an email href. Everything outside this list
 // (javascript:, data:, vbscript:, file:) is a script vector in whichever client
 // doesn't happen to block it.
@@ -530,6 +565,9 @@ function resolveFieldValues(userDoc, config) {
       value = _.get(config, fieldConfig.path);
     } else if (fieldConfig.source === 'resolved') {
       value = resolvedValues[fieldConfig.path];
+    } else if (fieldConfig.path.startsWith('personal.name.')) {
+      // A campaign may greet by it
+      value = mailName(_.get(userDoc, fieldConfig.path)) || null;
     } else {
       value = _.get(userDoc, fieldConfig.path);
     }
@@ -570,9 +608,12 @@ module.exports = {
   tempSegmentPrefix,
   isTempSegmentOf,
   SEND_AT_LIMIT,
+  SENDGRID_TIMEOUT_MS,
   sanitizeImagesForEmail,
   encode,
   escapeHtml,
+  escapeMarkdown,
+  mailName,
   safeUrl,
   fieldsForProvider,
   resolveFieldValues,

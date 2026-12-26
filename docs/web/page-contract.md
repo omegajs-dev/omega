@@ -25,6 +25,10 @@ disabled or deleted account leaves an `authenticated` page for sign-in with no
 reload ([the session probe](../client/index.md#the-session-probe-omegaauthprobesession),
 [#798](https://github.com/omegajs-dev/omega/issues/798)).
 
+- It runs at each change of the account, in the middle of a visit too. An admin whose role is taken away leaves the admin page at once.
+- What is asked once for each person is asked at their first account on the page alone: the question about notifications, and the check for an account left over from a sign-up that could not be undone.
+- An account that could not be read (`stale`, [client/modules.md](../client/modules.md#an-account-that-cannot-be-read)) sends nobody away for a missing role, and deletes nobody: both wait for one that was read. The backend refuses an admin page's data by itself.
+
 ## 2. User data arrives through bindings
 
 Anything that depends on the signed-in user renders through
@@ -35,6 +39,14 @@ work.
 
 Page code awaits auth for exactly one reason: to make a request that needs the
 user. Never to decide whether to draw something.
+
+- The picture, the name and the email of the person this browser knows are there in the first frame, from the copy it keeps, and the bindings correct them in place ([the early script](../client/bindings.md#the-early-script)).
+- The page follows the account, so the bindings fill again at each change of it. A page that draws from the account in code does so in `omega.auth.listen()`, which is called at each change too.
+- A change never writes over what a person has typed. A form fills from the account while nobody has touched it, and for a new person; else its text stays until it is saved. The account page is the worked example (`core/js/pages/dashboard/account/sections/profile.js`).
+- **One person can follow another with nobody signed in between.** A sign-in link opened in another tab does that. The worked examples are `modules/orders.js` and `modules/sessions.js` of the account page, with the sections that read them. Code that keeps something of a person:
+  - keeps whose it is;
+  - takes it off the page at once for the next one;
+  - draws no answer that was asked for somebody else.
 
 ## 3. An answer the visitor acts on resolves ONCE
 
@@ -54,6 +66,8 @@ Checkout is the worked example: its build-config half publishes `checkout`, and
 the money line and trial spot live under `order`, written once when eligibility
 answers.
 
+- Who is signed in is not one of these answers: it may be shown early and corrected. Where a person acts on it, the action waits for the landed state, as the pay buttons of the checkout and the "Allow" question of `/token` do.
+
 ## 4. Every wait has a deadline and a named fallback
 
 A network wait behind user-visible copy gets a timeout, a constant that names
@@ -61,6 +75,9 @@ it, and a fallback state that is a decision rather than an accident. The
 fallback is logged as a warning when it fires.
 
 Pick the fallback that keeps the page's promises.
+
+- The payment confirmation page waits 30 seconds from the moment it opens for the account to carry the purchase (`VERIFY_TIMEOUT_MS`). It follows the account and asks nothing again. Then it points the buyer at support. An account that could not be read confirms no purchase.
+- `/agree` waits 15 seconds to hear who is signed in (`ACCOUNT_TIMEOUT_MS`), since both of its forms act for that person. Then it says that it could not check and offers to load again. The wait goes on behind it, so a slow answer still opens the forms.
 
 Checkout's trial check has THREE answers, not two: yes, no, and unknown. A
 check that timed out or failed is unknown, and the page splits that answer in

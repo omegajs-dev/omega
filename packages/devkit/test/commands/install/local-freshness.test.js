@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, start, alive, pidIn, applyEnv, ownEnv, captureConsole, describeRun, escapeRegex, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { spawn, spawnSync } = require('node:child_process');
@@ -735,6 +736,19 @@ describe('local-freshness', () => {
     const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(lockDir), false);
+  });
+
+  // No process outlives a start of the computer, so the pid in such a file is a stranger's: here this process's own
+  test('a lock or marker from before the last start of the computer is nobody\'s, though its pid runs: a run that must hold the lock gets it, and no watch or pass is up', async () => {
+    const root = path.join(mkTmp('omega-freshness-'), 'monorepo');
+    const owner = { pid: process.pid, startedAt: new Date(Date.now() - (os.uptime() + 3600) * 1000).toISOString() };
+    const heldBefore = [path.join(local.HEAL_LOCK, 'owner.json'), local.WATCH_LOCK, local.VENDOR_PROPAGATION_LOCK].map((file) => path.join(root, file));
+    heldBefore.forEach((file) => jetpack.write(file, owner));
+
+    assert.strictEqual(await local.withHealLock(root, async () => 'ran', { mustHold: true }), 'ran');
+    assert.strictEqual(local.readLiveWatchPid(root), null);
+    assert.strictEqual(local.vendorPropagationActive(root), false);
+    assert.deepStrictEqual(heldBefore.filter((file) => fs.existsSync(file)), []);
   });
 
   test('a stop during the rebuild ends the prepare it started, releases the heal lock and runs no command', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, async (t) => {

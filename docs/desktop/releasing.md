@@ -99,7 +99,7 @@ npx omega build
 `npx omega deploy` adds the network half as a precheck (`--no-secrets` opts out):
 
 - Validates signing prereqs (`validate-certs`, fatal): an error, such as an expired or unreadable certificate, stops the deploy. A warning does not.
-- Creates the public releases repo, or brings its visibility and description up to date, in one `provision-repos:` line: `created <slug>`, `<slug> already exists`, `<slug> updated: <changes>`, or `DRY RUN, planned: <changes>` on a dry run that would write.
+- Creates the public releases repo, or brings its visibility and description up to date, in one `provision-repos:` line: `created <slug>`, `<slug> already exists`, `<slug> updated: <changes>`, or on a dry run that would write, `⊘ Dry run: would update the releases repo: <changes>`.
 - Pushes the composed `.env` → GitHub Actions secrets over the `gh` CLI (`gh auth login`; a CI run, an empty cascade, or no GitHub remote skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line, `origin is <slug> but config derives <derived>: fix repo.owner in config/omega.json5 or move the repo`, [#934](https://github.com/omegajs-dev/omega/issues/934)).
 
 ### The signing files and keys

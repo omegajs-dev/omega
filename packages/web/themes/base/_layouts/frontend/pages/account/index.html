@@ -48,14 +48,6 @@ sections:
     name: "Refund"
     icon: "fa-solid fa-rotate-left"
 
-signin_methods:
-  - id: "password"
-    name: "Password"
-    icon: "fa-solid fa-key"
-  - id: "google"
-    name: "Google"
-    logo: "https://cdn.itwcreativeworks.com/assets/general/images/brands/color/google.svg"
-
 badges:
   - id: "member"
     name: "Member"
@@ -97,6 +89,9 @@ config:
 
 {% assign hidden_sections = "delete,data-request,refund" | split: "," %}
 
+<!-- Named for a screen reader alone: each section shows its own title, one at a time -->
+<h1 class="visually-hidden">Account</h1>
+
 <!-- Mobile Navigation Dropdown (signing out lives in the topbar avatar menu) -->
 <div class="d-lg-none mb-4">
   <select class="form-select" id="mobile-nav-select" aria-label="Select account section">
@@ -121,13 +116,12 @@ config:
     <nav class="col-lg-3 d-none d-lg-block hairline-end" aria-label="Account navigation">
       <div class="position-sticky" style="top: 1rem;">
         <span class="omega-side__label mt-0">Settings</span>
-        <ul class="list-unstyled mb-0" id="account-nav" role="tablist" aria-label="Account sections">
+        <ul class="list-unstyled mb-0" id="account-nav">
           {% for section in resolved.sections %}
             <li class="{% if hidden_sections contains section.id %}d-none{% endif %}" id="{{ section.id }}-nav-item">
               <a class="nav-link omega-side__item {% if forloop.first %}active{% endif %}"
                 href="#{{ section.id }}"
-                data-section="{{ section.id }}"
-                role="tab">
+                data-section="{{ section.id }}">
                 <span class="omega-side__icon"><i class="{{ section.icon }} fa-sm" aria-hidden="true"></i></span>
                 <span>{{ section.name }}</span>
               </a>
@@ -163,7 +157,7 @@ config:
               <div id="avatar-container" class="me-3 position-relative d-flex align-items-center">
                 <!-- Avatar always available from the User's profile -->
                 <div class="avatar avatar-lg rounded-circle overflow-hidden border">
-                  <img src="{{ site.omega.placeholder.src }}" data-omega-bind="@attr src auth.user.profile.photoURL" class="object-fit-cover w-100 h-100" alt="{{ resolved.config.brand.name }} profile picture"/>
+                  <img src="{{ site.omega.placeholder.src }}" data-omega-bind="@attr src auth.user.profile.photoURL" class="object-fit-cover w-100 h-100" alt=""/>
                 </div>
                 <!-- Active status indicator -->
                 <span class="position-absolute bottom-0 end-0 p-1 bg-success border border-2 border-white avatar avatar-2xs rounded-circle mb-0">
@@ -481,6 +475,7 @@ config:
                 </div>
                 <div class="col-md-6">
                   <label for="phone-input" class="form-label small text-muted">Phone</label>
+                  <label for="phone-country-code" class="visually-hidden">Phone country code</label>
                   <div class="input-group">
                     <select class="form-select flex-shrink-1" id="phone-country-code" name="personal.telephone.countryCode" autocomplete="tel-country-code" style="max-width: 140px;" data-omega-no-translate>
                       <option value="+1">+1 (USA/CAN)</option>
@@ -715,29 +710,46 @@ config:
             <p class="text-muted mb-0">Manage how you sign in to your account. You can connect multiple methods for added convenience and security.</p>
 
             <div id="signin-methods-list">
-              {% for method in resolved.signin_methods %}
+              {% comment %} The address and the password every account has, then Google while the
+                brand's config has it on. The other sign-in providers have no row here. {% endcomment %}
+              {% assign google = resolved.config.auth.providers.google %}
+              {% assign method_ids = "address,password" %}
+              {% if google.enabled %}{% assign method_ids = "address,password,google" %}{% endif %}
+              {% assign method_ids = method_ids | split: "," %}
+              {% for method_id in method_ids %}
+                {% case method_id %}
+                  {% when "address" %}{% assign method_name = "Email address" %}{% assign method_icon = "fa-solid fa-envelope" %}
+                  {% when "password" %}{% assign method_name = "Password" %}{% assign method_icon = "fa-solid fa-key" %}
+                  {% when "google" %}{% assign method_name = google.name %}{% assign method_icon = "" %}
+                {% endcase %}
                 <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-3 py-3 {% unless forloop.first %}border-top{% endunless %}">
                   <div class="d-flex align-items-center">
-                    <div class="d-flex align-items-center justify-content-center me-3 flex-shrink-0 {% iftruthy method.icon %}text-muted{% endiftruthy %} fa fa-3xl">
-                      {% iftruthy method.icon %}
-                        <i class="{{ method.icon }} fa-3xl" aria-hidden="true"></i>
+                    <div class="d-flex align-items-center justify-content-center me-3 flex-shrink-0 {% iftruthy method_icon %}text-muted{% endiftruthy %} fa fa-3xl">
+                      {% iftruthy method_icon %}
+                        <i class="{{ method_icon }} fa-3xl" aria-hidden="true"></i>
                       {% endiftruthy %}
-                      {% iftruthy method.logo %}
-                        <img src="{{ method.logo | omega_cachebreak }}" class="object-fit-contain" alt="{{ method.name }} Logo"/>
-                      {% endiftruthy %}
+                      {% iffalsy method_icon %}
+                        {% include frontend/components/provider-logo.html logo=google.logo name=google.name %}
+                      {% endiffalsy %}
                     </div>
                     <div>
-                      <h6 class="mb-0">{{ method.name }}</h6>
-                      <div class="text-muted small" id="{{ method.id }}-email"></div>
+                      <h6 class="mb-0">{{ method_name }}</h6>
+                      <div class="text-muted small" id="{{ method_id }}-email" tabindex="-1"></div>
                     </div>
                   </div>
                   <div class="flex-shrink-0">
-                    <form id="signin-method-{{ method.id }}-form" class="d-grid d-sm-inline-block" novalidate data-form-state="initializing" onsubmit="return false">
-                      <input type="hidden" name="method" value="{{ method.id }}">
-                      {% if method.id == "password" %}
+                    <form id="signin-method-{{ method_id }}-form" class="d-grid d-sm-inline-block" novalidate data-form-state="initializing" onsubmit="return false">
+                      <input type="hidden" name="method" value="{{ method_id }}">
+                      {% if method_id == "password" %}
                         <button type="submit" class="btn btn-adaptive btn-sm" data-action="change">
                           <i class="fa-solid fa-key me-1"></i>
                           <span class="button-text">Change</span>
+                        </button>
+                      {% elsif method_id == "address" %}
+                        <!-- Shown for an address that is not confirmed -->
+                        <button type="submit" class="btn btn-adaptive btn-sm d-none" data-action="confirm">
+                          <i class="fa-solid fa-paper-plane me-1"></i>
+                          <span class="button-text">Confirm</span>
                         </button>
                       {% else %}
                         <!-- Connect button -->
@@ -824,7 +836,7 @@ config:
                   <p class="mb-2">Type the following phrase exactly to confirm you understand the risks:</p>
                   <p class="mb-2"><code id="signin-link-confirm-phrase">I will not share this link</code></p>
 
-                  <input type="text" class="form-control" id="signin-link-confirm-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type the phrase above">
+                  <input type="text" class="form-control" id="signin-link-confirm-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type the phrase above" aria-label="Type the phrase above">
                 </div>
 
                 <!-- Result view (hidden until generated) -->
@@ -1408,6 +1420,8 @@ config:
             </form>
           </div>
         </div>
+        {% comment %} Read as the browser reads it (the client's `notifications.isOn()`), so a page with the card can ask {% endcomment %}
+        {% iftruthy resolved.config.client.pushNotifications.enabled %}
         <div class="card mt-3">
           <div class="card-header d-flex justify-content-between align-items-center">
             <h6 class="mb-0 d-inline-flex align-items-center"><i class="fa-solid fa-bell fa-md me-2"></i> Push notifications</h6>
@@ -1429,7 +1443,7 @@ config:
               </a>
               <div class="collapse mt-2" id="push-token-details">
                 <div class="input-group input-group-sm">
-                  <input type="text" class="form-control font-monospace bg-body-tertiary" id="push-token-value" readonly value="No token" style="font-size: 0.65rem;">
+                  <input type="text" class="form-control font-monospace bg-body-tertiary" id="push-token-value" aria-label="Push token" readonly value="No token" style="font-size: 0.65rem;">
                   <button type="button" class="btn btn-outline-adaptive" id="copy-push-token-btn" data-omega-copy aria-label="Copy push token">
                     <i class="fa-solid fa-copy"></i>
                   </button>
@@ -1438,6 +1452,7 @@ config:
             </div>
           </div>
         </div>
+        {% endiftruthy %}
       </section>
 
       <!-- API Keys Section -->
@@ -1541,7 +1556,7 @@ config:
                   <ol class="small text-muted mb-0">
                     <li class="mb-2">Open your terminal and run:
                       <div class="input-group mt-1 mb-1">
-                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-claude" readonly data-mcp-cmd="claude" value="Loading...">
+                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-claude" aria-label="Claude command" readonly data-mcp-cmd="claude" value="Loading...">
                         <button type="button" class="btn btn-outline-adaptive btn-sm" data-omega-copy="#mcp-cmd-claude" aria-label="Copy the Claude command"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
@@ -1595,7 +1610,7 @@ config:
                   <ol class="small text-muted mb-0">
                     <li class="mb-2">Open your terminal and run:
                       <div class="input-group mt-1 mb-1">
-                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-codex" readonly data-mcp-cmd="codex" value="Loading...">
+                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-codex" aria-label="Codex command" readonly data-mcp-cmd="codex" value="Loading...">
                         <button type="button" class="btn btn-outline-adaptive btn-sm" data-omega-copy="#mcp-cmd-codex" aria-label="Copy the Codex command"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
@@ -1614,7 +1629,7 @@ config:
                     <li class="mb-2">Save the file and restart Gemini CLI.</li>
                     <li class="mb-2">Authenticate by running:
                       <div class="input-group mt-1 mb-1">
-                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-gemini-auth" readonly data-mcp-cmd="gemini-auth" value="Loading...">
+                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-gemini-auth" aria-label="Gemini CLI authentication command" readonly data-mcp-cmd="gemini-auth" value="Loading...">
                         <button type="button" class="btn btn-outline-adaptive btn-sm" data-omega-copy="#mcp-cmd-gemini-auth" aria-label="Copy the Gemini CLI authentication command"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
@@ -1633,7 +1648,7 @@ config:
                     <li class="mb-2">Save the file and restart OpenCode.</li>
                     <li class="mb-2">Authenticate by running:
                       <div class="input-group mt-1 mb-1">
-                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-opencode-auth" readonly data-mcp-cmd="opencode-auth" value="Loading...">
+                        <input type="text" class="form-control form-control-sm font-monospace bg-dark text-light" id="mcp-cmd-opencode-auth" aria-label="OpenCode authentication command" readonly data-mcp-cmd="opencode-auth" value="Loading...">
                         <button type="button" class="btn btn-outline-adaptive btn-sm" data-omega-copy="#mcp-cmd-opencode-auth" aria-label="Copy the OpenCode authentication command"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
@@ -1735,7 +1750,7 @@ config:
               <li>Data is provided as a downloadable JSON file</li>
             </ul>
 
-            <p id="data-request-form-trigger" class="card-text small text-muted mb-0">
+            <p id="data-request-form-trigger" class="card-text small text-muted mb-0" tabindex="-1">
               If you have read and understood all of the information above and still wish to proceed with your data subject access request, you may proceed to <button type="button" class="accordion-trigger small text-muted text-decoration-underline" data-bs-toggle="collapse" data-bs-target="#data-request-form-accordion" aria-expanded="false" aria-controls="data-request-form-accordion">submit your request &rarr;</button>.
             </p>
           </div>
@@ -1747,7 +1762,7 @@ config:
             <div class="card-header">
               <h6 class="mb-0 d-inline-flex align-items-center">
                 <i class="fa-solid fa-clock fa-md me-2"></i>
-                <span id="data-request-status-title">Request status</span>
+                <span id="data-request-status-title" tabindex="-1">Request status</span>
               </h6>
             </div>
             <div class="card-body">

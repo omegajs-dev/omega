@@ -80,33 +80,4 @@ async function signInPersona({ apiBase, authPort, firebaseConfig, localpart }) {
   return user;
 }
 
-/**
- * Sign the lane's persona in and have the backend mint its sign-in custom token
- * at POST /omega/user/token: what a surface's own sign-in receives from the website.
- * @param {object} options
- * @param {string} options.apiBase - The hosting emulator origin.
- * @param {number} options.authPort - The auth emulator port.
- * @param {{ apiKey: string, projectId: string }} options.firebaseConfig - The emulator project.
- * @param {string} options.localpart - The persona's localpart.
- * @returns {Promise<{ uid: string, email: string, token: string }>} The persona and its custom token.
- */
-async function mintPersonaToken({ apiBase, authPort, firebaseConfig, localpart }) {
-  const user = await signInPersona({ apiBase, authPort, firebaseConfig, localpart });
-  const response = await fetch(`${apiBase}/omega/user/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${await user.getIdToken(true)}` },
-    body: JSON.stringify({}),
-  });
-  if (response.status !== 200) {
-    throw new Error(`POST /omega/user/token should 200 (got ${response.status})`);
-  }
-
-  const { token } = await response.json();
-  if (typeof token !== 'string') {
-    throw new Error('the backend minted no custom token');
-  }
-
-  return { uid: user.uid, email: user.email, token };
-}
-
-module.exports = { personaEmail, fetchRosterPersona, signInPersona, mintPersonaToken };
+module.exports = { personaEmail, fetchRosterPersona, signInPersona };

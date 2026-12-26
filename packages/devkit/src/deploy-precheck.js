@@ -1,6 +1,7 @@
 /**
  * runDeployPrecheck: the shared runner for `omega deploy`'s NETWORK checks, run
- * before the dispatch. The steps are each framework's own list.
+ * before the dispatch. The steps are `omega-release`, which names a newer omega and
+ * moves nothing, then each framework's own list.
  *
  *   - `--no-secrets` (parsed as `secrets: false`) skips the whole precheck.
  *   - A throwing step is a warning and the run continues. A step marked `fatal`
@@ -10,10 +11,27 @@
  *   - A DRY RUN runs the precheck too: each step is a read or a plan under `dryRun`.
  */
 const { failedKeys } = require('./actions-secrets.js');
+const { newerRelease, releaseLine } = require('./update.js');
+
+/**
+ * The step every target starts with: one line when `omega update` would find a newer omega.
+ * @param {string} framework - The target's framework package.
+ * @returns {{ name: string, run: function }}
+ */
+function releaseStep(framework) {
+  return {
+    name: 'omega-release',
+    run: async ({ projectDir, log, env }) => {
+      const release = await newerRelease({ dir: projectDir, name: framework, env });
+      if (release) log(releaseLine(release, ', which is what this deploy sends out'));
+    },
+  };
+}
 
 /**
  * @param {object} input
  * @param {string} input.projectDir - The target root.
+ * @param {string} input.framework - The target's framework package (e.g. '@omega.js/web').
  * @param {object} [input.options] - The parsed CLI options (`secrets: false` = opted out).
  * @param {object} input.logger - `{ log, warn, error }`.
  * @param {boolean} [input.dryRun] - Plan only; handed to every step.
@@ -21,7 +39,7 @@ const { failedKeys } = require('./actions-secrets.js');
  * @param {Array<{ name: string, run: function, fatal?: boolean }>} input.steps - The framework's step list.
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */
-async function runDeployPrecheck({ projectDir, options, logger, steps, dryRun, env = process.env }) {
+async function runDeployPrecheck({ projectDir, framework, options, logger, steps, dryRun, env = process.env }) {
   // The parse turns `--no-secrets` into `secrets: false` (src/argv.js).
   if (options && options.secrets === false) {
     logger.log('Skipping the network prechecks (--no-secrets)');
@@ -32,7 +50,7 @@ async function runDeployPrecheck({ projectDir, options, logger, steps, dryRun, e
   const warn = (line) => logger.warn(line);
   const ran = [];
 
-  for (const step of steps) {
+  for (const step of [releaseStep(framework), ...steps]) {
     try {
       const answer = await step.run({ projectDir, log, warn, dryRun: dryRun === true, env });
       if (answer?.failed?.length) throw new Error(failedKeys(answer.failed));

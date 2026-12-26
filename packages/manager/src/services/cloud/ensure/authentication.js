@@ -1,6 +1,7 @@
 /**
  * Ensure Firebase Authentication is configured, each setting diffed via the
- * Identity Toolkit API, plus Google sign-in.
+ * Identity Toolkit API, plus Google sign-in while a website of the brand has it on.
+ * The other sign-in providers are set up by hand: one line names each that is on.
  *
  * Google sign-in's OAuth client CANNOT be created programmatically, so a missing
  * one prints the console steps and warns. Its redirect URIs have no API either:
@@ -16,6 +17,7 @@ const { GOOGLE_OAUTH_REL } = require('@omega.js/devkit/service-account');
 const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { canPrompt } = require('../../../lib/run-gates.js');
+const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
 const { alreadyThere, needsBlaze } = require('../lib/refusals.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
@@ -109,15 +111,19 @@ module.exports = async function ensureAuthentication(context) {
     },
   });
 
-  // === Google sign-in ===
-  const googleConfig = planned ? null : await api.getIdpConfig(projectId, 'google.com');
+  // === Google sign-in: a brand with it off leaves the project's alone, since another brand may share it ===
+  const { google, ...others } = projectSignInProviders(brandConfig);
+  const googleOn = google.enabled;
+  const googleConfig = googleOn && !planned ? await api.getIdpConfig(projectId, 'google.com') : null;
   let googleClientId = null;
 
   // OAuth client IDs start with the project number: a mismatch means the
   // wrong project's credentials got attached
-  const projectNumber = await api.getProjectNumber(projectId);
+  const projectNumber = googleOn ? await api.getProjectNumber(projectId) : null;
 
-  if (googleConfig?.enabled && googleConfig.clientId && googleConfig.clientSecret) {
+  if (!googleOn) {
+    console.log(`      ${chalk.dim('⊘ Google sign-in is off (auth.providers.google)')}`);
+  } else if (googleConfig?.enabled && googleConfig.clientId && googleConfig.clientSecret) {
     const clientProjectNumber = googleConfig.clientId.split('-')[0];
 
     if (clientProjectNumber !== projectNumber) {
@@ -166,6 +172,12 @@ module.exports = async function ensureAuthentication(context) {
       console.log(`      ${chalk.dim('→')} ${chalk.cyan(firebaseAuthUrl)}`);
     }
     warnings.push('Google sign-in not enabled: one-time manual setup');
+  }
+
+  // === The other providers: each needs an app at the provider, so a page can show one nobody has set up ===
+  const byHand = Object.values(others).filter((provider) => provider.enabled).map(({ name, id }) => `${name} (${id})`);
+  if (byHand.length > 0) {
+    console.log(`      ${chalk.dim('→')} Sign-in with ${byHand.join(', ')} is set up by hand in the Firebase console: ${chalk.cyan(firebaseAuthUrl)}`);
   }
 
   // === OAuth client redirect URIs (no API — instructions + confirm until done) ===

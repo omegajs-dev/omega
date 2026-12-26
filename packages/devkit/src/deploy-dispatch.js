@@ -11,6 +11,7 @@ const { targetNameFromDir } = require('@omega.js/config');
 const { deployViaDispatch, laneLabel, resolveToken } = require('./deploy.js');
 const { followRun } = require('./deploy-follow.js');
 const { recordDeploy } = require('./deploy-record.js');
+const { dryRunLine } = require('./dry-run.js');
 
 /**
  * Dispatch a target's workflow, then print the plan of a dry run, or record the deploy and follow its run.
@@ -31,8 +32,7 @@ async function dispatchAndFollow(options) {
   const { plan, dispatched, lane, sha } = await deployViaDispatch({ workflow, owner, repo, dir, ref, inputs, snapshot, dryRun, logger, env, fetchFn, steps });
 
   if (!dispatched) {
-    logger.log(`DRY RUN (${laneLabel(lane)}), would send:`);
-    logger.log(`  ${plan.method} ${plan.url}`);
+    logger.log(dryRunLine(`send ${plan.method} ${plan.url} (${laneLabel(lane)})`));
     logger.log(`  body: ${JSON.stringify(plan.body)}`);
     logger.log(`  then watch: ${plan.runsUrl}`);
     return { dispatched, conclusion: null };

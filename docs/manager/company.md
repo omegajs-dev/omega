@@ -94,6 +94,7 @@ byte of what is there. The config layer it writes is brand-AGNOSTIC: commented p
 for the sections a company usually owns (identity contact, `account.admins`, the GA account,
 the Sentry org, the Apple `bundleIdPrefix`) and nothing about the brand the folder sits inside.
 
+- `--dry-run` names each file and folder it would create, and creates nothing.
 - A README that is already there keeps its text, so an older company tree does not gain the lines on the sign-in, the key files and the two text files. They are in the table [below](#inheritance-is-one-rule).
 
 Joining is not a command: a brand types `company: { id }` in its own config, and `omega
@@ -160,7 +161,7 @@ Today's readers:
 | Owner hooks | `company/config/hooks/<point>.js` | `levelFile`: the brand's own hook, else the company's |
 | Worker scripts | `company/workers/<script>` | `levelFile` in the edge service's `workers` operation: the brand's own `workers/`, else the company's, else the framework's ([edge.md](edge.md)) |
 | PSD templates | `company/assets/templates/<name>.psd` | `levelFile` in the assets `templates` operation and its reconcile: the brand's own PSD, else the company's, exported in place and never copied into the brand ([assets.md](assets.md)) |
-| Brand fonts | `company/assets/fonts/<brand.font>.otf\|.ttf\|.woff` | `levelFile` in the assets `logo-gen` operation: the brand's own font, else the company's, else the machine's system font folders ([assets.md](assets.md)) |
+| Brand fonts | `company/assets/fonts/<brand.font>.otf\|.ttf\|.woff` | `levelFile` in the assets service, for the wordmark and [the starter logo](assets.md#the-starter-logo): the brand's own font, else the company's, else omega's one, else the machine's system font folders |
 | Logo sources | `company/assets/logo/*.svg` | `levelFile` in the assets service, for the brandmark, wordmark and combomark alike, and in the live favicon check: the brand's own, else the company's. One is generated only when no level holds it, into the brand ([assets.md](assets.md)) |
 | The brand image of a build | `company/assets/logo/brandmark.svg` | `resolveBrandImage` in every web, desktop and extension build: the target's own file, then the brand's brandmark, then the company's, then the framework default |
 | Website themes | `company/themes/<id>/` | `levelDir` in the web's theme layers: the target's `src/themes/<id>`, else the brand's `themes/<id>`, else the company's, else the packaged one ([../shared/theming.md](../shared/theming.md)) |
@@ -237,7 +238,7 @@ Today's readers:
 
 ## Where the company IS: the machine registry
 
-Membership is config; LOCATION is a cache. Every `loadConfig()` writes or refreshes its own brand's line in `~/.omega/brands.json`:
+Membership is config; LOCATION is a list on this machine, `~/.omega/brands.json`, one line per brand. Every `loadConfig()` writes its own brand's line where there is none, where the brand's name or address changed, or where the folder the line names no longer holds the brand:
 
 ```json5
 {
@@ -245,7 +246,24 @@ Membership is config; LOCATION is a cache. Every `loadConfig()` writes or refres
 }
 ```
 
-Nobody maintains it: run any omega verb inside a brand once and its line is there (a line whose root has vanished is pruned on the next write). `OMEGA_HOME` moves the home, which is how the test lanes keep fixtures out of a developer's real registry.
+- Nobody maintains it: run any omega verb inside a brand once and its line is there. A line whose folder is gone is dropped on the next write. A dry run of a manager verb, and a bare `omega bump`, write no line. One of `omega deploy` does: each target's own deploy reads its config like any run.
+- `OMEGA_HOME` moves the home, which is how the test lanes keep fixtures out of a developer's real list.
+
+### A brand in two folders
+
+- **A line keeps its folder for as long as that folder still holds the brand**, so a copy, a second clone or a git worktree never takes it. The other brands of a company go on reading the right config, keys and files.
+- A run in the other folder says so once, with both paths, and goes on. A copy may build, test and deploy:
+
+```
+Brand acme is in two folders on this machine. brands.json keeps /work/acme; this run is in /tmp/acme. To use this one, delete or rename the other, then run any omega verb here.
+```
+
+- omega cannot know which of the two is the copy. Where a copy ran first, the real folder gets this line, and it says how to put it right.
+- A copy reads its own files, and its company's from the folder the company's line names. A copy of the company brand itself reads the `company/` folder inside the copy.
+- **To move a brand**: move the folder, then run any omega verb in the new place. Where you copied it instead, delete or rename the old folder, or delete the brand's line in `~/.omega/brands.json`, then run any omega verb in the new one.
+- A `config/omega.json5` that cannot be read right now counts as holding the brand, so a typing mistake hands the line to nobody.
+
+### What a run says of the company
 
 Every manage run states the answer in its header, always: membership is a fact of the brand, and "none" is an answer:
 
@@ -259,6 +277,12 @@ A company that is not on this machine also prints ONE line per run and keeps goi
 
 ```
 Company itw-creative-works is not on this machine: inheritance off. Clone it and run any omega verb inside it once.
+```
+
+- A company whose line names a folder that is gone, or that holds no `config/omega.json5`, prints one line too. The run goes on with the name and the address the line holds, and reads a `company/` folder that is still there:
+
+```
+Company itw-creative-works is no longer at /work/itw: its config and keys can be missing. Run any omega verb inside it once, where it is now.
 ```
 
 ## Off-laptop: the machine that dispatches resolves, the runner receives

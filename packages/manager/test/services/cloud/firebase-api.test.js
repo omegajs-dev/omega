@@ -181,6 +181,22 @@ describe('firebase-api', () => {
     assert.strictEqual(api.calls.length, 1, 'the failure comes from the PATCH response itself, never a poll');
   });
 
+  // ─── The account a Google service works as ───────────────────────────────────
+  test('generateServiceIdentity: asks Google once to make the service\'s own account, and a refusal throws', async () => {
+    // The Service Usage API may be asked by the project's number, a read of its own
+    const google = (answer) => stubbedApi((url, { method = 'GET' } = {}) => (method === 'GET' ? { projectNumber: '1' } : answer()));
+    const api = google(() => ({ done: true, response: { email: 'service-1@gcp-sa-pubsub.iam.gserviceaccount.com' } }));
+
+    await api.generateServiceIdentity('fixture-proj', 'pubsub.googleapis.com');
+
+    const posts = api.calls.filter(({ method }) => method === 'POST').map(({ url }) => url);
+    assert.strictEqual(posts.length, 1);
+    assert.match(posts[0], /^https:\/\/serviceusage\.googleapis\.com\/v1beta1\/projects\/(?:1|fixture-proj)\/services\/pubsub\.googleapis\.com:generateServiceIdentity$/);
+
+    const [, refused] = REFUSED;
+    await assert.rejects(google(() => { throw refused; }).generateServiceIdentity('fixture-proj', 'pubsub.googleapis.com'), { message: refused.message });
+  });
+
   // ─── A read of what may not be there ─────────────────────────────────────────
   for (const [read, { absent, asked = [] }] of Object.entries(READS)) {
     test(`${read}: a read Google refuses says the thing is not there, and one it does not answer throws`, async () => {

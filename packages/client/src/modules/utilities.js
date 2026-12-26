@@ -239,7 +239,7 @@ class Utilities {
     return out.join('');
   }
 
-  // Show notification
+  // Show notification. Answers its element: one with no timeout is the caller's to remove.
   showNotification = (message, options = {}) => {
     // Handle different input types
     let text = message;
@@ -262,6 +262,8 @@ class Utilities {
 
     const $notification = document.createElement('div');
     $notification.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
+    // A screen reader reads what went wrong at once, and the rest once it is through with its line
+    $notification.setAttribute('role', ['danger', 'warning'].includes(type) ? 'alert' : 'status');
     $notification.style.cssText = 'z-index: 9999; top: 1rem; left: 50%; transform: translateX(-50%); width: calc(100% - 2rem); max-width: 500px;';
 
     const $text = document.createElement('span');
@@ -270,6 +272,7 @@ class Utilities {
     const $closeBtn = document.createElement('button');
     $closeBtn.type = 'button';
     $closeBtn.className = 'btn-close';
+    $closeBtn.setAttribute('aria-label', 'Close');
     $closeBtn.setAttribute('data-bs-dismiss', 'alert');
 
     $notification.appendChild($text);
@@ -283,6 +286,8 @@ class Utilities {
         $notification.remove();
       }, timeout);
     }
+
+    return $notification;
   }
 
   // Get platform (OS)

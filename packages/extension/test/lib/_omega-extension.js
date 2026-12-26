@@ -2,38 +2,51 @@
  * The framework's own contexts in a real Chrome: a scratch target with a consumer's
  * one-line entry per context, bundled by the real `bundle` task and loaded unpacked
  * behind the run's offline switch. Each entry leaves its instance and class on
- * `globalThis`, so a suite runs code against the real worker and the real pages.
+ * `globalThis`, so a suite runs code against the real worker and the real pages, and
+ * devkit's `stagedSession` beside them, for a case that stages a Firebase session there.
  */
 const path = require('node:path');
-const { ownEnv, callPage, evaluateInWorker } = require('@omega.js/extension/test');
+const assert = require('node:assert/strict');
+const { ownEnv, callPage, evaluateInWorker, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { closeChrome } = require('../../dist/vendor/devkit/test/browser.js');
 const { inProject } = require('../../dist/test/utils/package-project.js');
 const { loadPuppeteer } = require('../../dist/test/runners/helpers.js');
 const { OFFLINE_ARGS } = require('../../dist/vendor/devkit/test/offline-args.js');
+const { stagedSession } = require('../../dist/vendor/devkit/test/staged-session.js');
 const { launchBuilt } = require('../../dist/test/runners/boot-app.js');
-const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('../../dist/test/runners/service-worker.js');
+const { attachLiveWorker, consoleText, SW_LIVE_TIMEOUT_MS } = require('../../dist/test/runners/service-worker.js');
 const { extensionTarget } = require('./_extension-target.js');
 
 // The contexts that run in a document, each on a page `<name>.html` of the extension.
 const PAGES = ['popup', 'options', 'sidepanel', 'page', 'content', 'offscreen'];
 
-const entry = (name) => `import omega, { Omega } from '@omega.js/extension/${name}';
+// Runs on an object the worker printed: one that holds itself has no text of its own.
+const WRITTEN_OUT = 'function () { try { return JSON.stringify(this); } catch { return ""; } }';
 
-Object.assign(globalThis, { omega, Omega });
-`;
+// `origin` is the local website every context is told of, in a production build too, which
+// has no `dev` of its own: whether it reads it is what a suite asks.
+const entry = (name, origin) => `import omega, { Omega } from '@omega.js/extension/${name}';
 
-// No `cloud`, so no session is restored, and a `brand.url` only when one is asked for.
-// A page never initializes itself: its boot pings the local API, which the suite names first.
-const scratchFiles = (url) => ({
-  'config/omega.json5': `{
-    brand: { id: 'scratch', name: 'Scratch'${url ? `, url: '${url}'` : ''} },
-    targets: { extension: { type: 'extension' } },
-  }`,
-  'src/assets/js/components/background/index.js': `${entry('background')}
+${stagedSession}
+
+Object.assign(globalThis, { omega, Omega, stagedSession });
+${origin ? `globalThis.OMEGA_BUILD_JSON.config.dev = { ...globalThis.OMEGA_BUILD_JSON.config.dev, origin: ${JSON.stringify(origin)} };\n` : ''}`;
+
+// A `brand.url` and a `cloud` only when one is asked for: with no `cloud` no session is restored.
+// Background starts itself, or runs `top`, what a brand's own file does in its place, and listens
+// for a reload on the suite's own port, never to a watcher the developer has running. A page never
+// initializes itself: its boot pings the local API, which the suite names first.
+const scratchFiles = ({ url, origin, cloud, ports, manifest = {}, top = 'omega.initialize();' }) => ({
+  'config/omega.json5': JSON.stringify({
+    brand: { id: 'scratch', name: 'Scratch', url },
+    cloud,
+    targets: { extension: { type: 'extension' }, api: { type: 'backend' } },
+  }),
+  'src/assets/js/components/background/index.js': `${entry('background', origin)}
 globalThis.unhandled = [];
 self.addEventListener('unhandledrejection', (event) => { globalThis.unhandled.push(String(event.reason?.message || event.reason)); });
-
-omega.initialize();
+${ports ? `omega.config.dev = { ...omega.config.dev, ...${JSON.stringify({ ports, liveReloadPort: ports.hosting })} };\n` : ''}
+${top}
 `,
   'dist/manifest.json': JSON.stringify({
     manifest_version: 3,
@@ -43,23 +56,30 @@ omega.initialize();
     action: { default_popup: 'popup.html' },
     permissions: ['storage', 'tabs'],
     host_permissions: ['http://127.0.0.1/*'],
+    ...manifest,
   }),
   ...Object.fromEntries(PAGES.flatMap((name) => [
-    [`src/assets/js/components/${name}/index.js`, entry(name)],
+    [`src/assets/js/components/${name}/index.js`, entry(name, origin)],
     [`dist/${name}.html`, `<!doctype html>\n<title>${name}</title>\n<body></body>\n<script src="/build.js"></script>\n<script src="/assets/js/components/${name}.bundle.js"></script>\n`],
   ])),
 });
 
 /**
  * A scratch target whose strict-JSON `dist/` holds the extension the real `bundle` task built.
- * @param {{url?: string, environment?: string, files?: object}} [options] - The brand's `brand.url`, the
- *   environment the build bakes (`testing` by default), and more `{ relativePath: content }` files of the target
+ * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, manifest?: object, environment?: string, files?: object}} [options] -
+ *   The brand's `brand.url` and `cloud`, the local website's address, the `dev.ports` its background talks to, what that
+ *   background runs in place of `omega.initialize()`, manifest keys laid over the scratch ones, the environment the build
+ *   bakes (`testing` by default), and more `{ relativePath: content }` files of the target
  * @returns {Promise<string>} The target's folder
  */
-async function bundledTarget({ url, environment = 'testing', files = {} } = {}) {
-  const dir = extensionTarget({ ...scratchFiles(url), ...files });
+async function bundledTarget({ environment = 'testing', files = {}, ...scratch } = {}) {
+  const dir = extensionTarget({ ...scratchFiles(scratch), ...files });
   // No license key, so a production build asks no license server.
-  const env = ownEnv({ OMEGA_ENVIRONMENT: environment, OMEGA_BUILD_MODE: undefined, OMEGA_LICENSE_KEY: undefined });
+  const env = ownEnv({
+    OMEGA_ENVIRONMENT: environment,
+    OMEGA_BUILD_MODE: environment === 'production' ? 'true' : undefined,
+    OMEGA_LICENSE_KEY: undefined,
+  });
   const failure = await inProject(dir, (task) => new Promise((resolve) => task.bundleTask(resolve)), 'gulp/tasks/bundle.js', { env });
   if (failure) throw failure;
   return dir;
@@ -67,28 +87,93 @@ async function bundledTarget({ url, environment = 'testing', files = {} } = {}) 
 
 /**
  * Bundle and load the scratch extension as a testing build, for one suite file's `before`.
- * @param {{url?: string}} [options] - The brand's `brand.url`, none by default
- * @returns {Promise<{inWorker: Function, openPage: Function, close: Function}>} `inWorker(fn, ...args)` answers
- *   what `fn` answers in the live worker; `openPage(t, context)` opens a page of case `t`'s own on one of
- *   PAGES, whose `run(fn, ...args)` does the same there; `close()` ends Chrome.
+ * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, built?: string}} [options] - What bundledTarget takes,
+ *   none by default, or `built`, a folder it answered, for a Chrome of a case's own on a build its suite shares
+ * @returns {Promise<object>} `inWorker(fn, ...args)` answers what `fn` answers in the live worker, and
+ *   `workerLines()` what that worker printed since it started, as `{ type, text }`, `workerConsole()` the same lines with
+ *   every object written out, asked for while that worker is up; `openPage(t, context)` opens
+ *   a page of case `t`'s own on one of PAGES, whose `run(fn, ...args)` does the same there; `visit(t, address)`
+ *   loads a website's page in a tab, served here; `stopWorker(t)` stops the worker as Chrome does an idle one,
+ *   and `attachWorker()` attaches the next, once something woke it; `close()` ends Chrome.
  */
-async function omegaExtension({ url } = {}) {
-  const root = path.join(await bundledTarget({ url }), 'dist');
+async function omegaExtension({ built = null, ...options } = {}) {
+  const root = path.join(built ?? await bundledTarget(options), 'dist');
   const { browser, loaded } = await launchBuilt(loadPuppeteer(), { dir: root, manifestPath: path.join(root, 'manifest.json'), args: OFFLINE_ARGS });
+  let session = null;
+  let lines = [];
+  let control = null;
+
+  // Enabling tells every line the worker printed since it started, then each new one.
+  async function attachWorker() {
+    session = await attachLiveWorker(browser, loaded.id, SW_LIVE_TIMEOUT_MS);
+    const printed = [];
+    lines = printed;
+    session.on('Runtime.consoleAPICalled', ({ type, args }) => printed.push({ type, text: consoleText(args), args }));
+    await session.send('Runtime.enable');
+  }
+
+  // One argument of a line as a person reads it in the console: an object with all that is in it
+  async function readArgument({ objectId, value, description }) {
+    if (!objectId) return String(value ?? description);
+    const { result } = await session.send('Runtime.callFunctionOn', { objectId, functionDeclaration: WRITTEN_OUT, returnByValue: true });
+    return `${description} ${result.value}`;
+  }
+
+  // A page of the extension that runs no code of its own, kept open: a page that opens wakes the worker.
+  async function controlSession() {
+    const page = await browser.newPage();
+    await page.goto(`chrome-extension://${loaded.id}/manifest.json`);
+    return page.createCDPSession();
+  }
+
+  // Background or the case may have closed the page itself, and a Chrome of the case's own takes it along
+  const closeAfter = (t, page) => t.after(() => page.close().catch(() => {}));
+
   // The suite holds no `close` until this answers, so a failed attach closes its Chrome here.
-  const session = await attachLiveWorker(browser, loaded.id, SW_LIVE_TIMEOUT_MS).catch(async (error) => {
+  await attachWorker().catch(async (error) => {
     await closeChrome(browser);
     throw error;
   });
 
   return {
     inWorker: (fn, ...args) => evaluateInWorker(session, loaded.id, `(${fn})(...${JSON.stringify(args)})`),
+    workerLines: () => lines.map(({ type, text }) => ({ type, text })),
+    workerConsole: () => Promise.all(lines.map(async ({ args }) => (await Promise.all(args.map(readArgument))).join(' '))),
     async openPage(t, context) {
       const page = await browser.newPage();
-      t.after(() => page.close());
+      closeAfter(t, page);
       await page.goto(`chrome-extension://${loaded.id}/${context}.html`, { waitUntil: 'load' });
       return { run: (fn, ...args) => callPage(page, fn, ...args) };
     },
+    async visit(t, address) {
+      const page = await browser.newPage();
+      const gone = () => page.isClosed();
+      closeAfter(t, page);
+      await page.setBypassServiceWorker(true);
+      await page.setRequestInterception(true);
+      page.on('request', (request) => (request.isNavigationRequest()
+        ? request.respond({ status: 200, contentType: 'text/html', body: '<!doctype html>' })
+        : request.abort()));
+      // Background may close the tab before its load is told, which rejects the goto
+      await page.goto(address).catch((error) => { if (!gone()) throw error; });
+      return page;
+    },
+    async stopWorker(t) {
+      control ??= await controlSession();
+      // A worker that starts again pauses while an old session stays on it
+      await session.detach();
+      let stopped = false;
+      const hear = ({ versions }) => {
+        if (versions.some(({ scriptURL, runningStatus }) => scriptURL.startsWith(`chrome-extension://${loaded.id}/`) && runningStatus === 'stopped')) stopped = true;
+      };
+      control.on('ServiceWorker.workerVersionUpdated', hear);
+      await control.send('ServiceWorker.enable');
+      await control.send('ServiceWorker.stopAllWorkers');
+      await t.waitFor(() => assert.ok(stopped, 'the worker never reported stopped'), { timeout: SPAWN_TIMEOUT });
+      control.off('ServiceWorker.workerVersionUpdated', hear);
+      await control.send('ServiceWorker.disable');
+    },
+    attachWorker,
     close: () => closeChrome(browser),
   };
 }

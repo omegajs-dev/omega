@@ -2,7 +2,8 @@
  * stripStrings: a source with each string literal's text blanked, so a scan
  * reads code alone. A template's `${}` stays code, every line break stays, and
  * a quote inside a comment opens no string. stripComments walks the same code,
- * so a `//` inside a template's `${}` is no comment.
+ * so a `//` inside a template's `${}` is no comment. bareSpecifiers names a
+ * package only where the code itself loads one.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -84,10 +85,12 @@ describe('load-forms', () => {
     assert.strictEqual(lines.length, 5, 'every line break stays, the one inside the template included');
   });
 
-  test('a quote inside a template\'s ${} that never closes on its line is no string, so the template closes and later comments are blanked', () => {
-    const ghost = "const q = `${x.replace(/\"/g, '')}`;\n}\n// require('ghost-pkg')\nconst y = `z`;";
+  test('a quote inside a template\'s ${}, in a regex or never closed on its line, opens no string, so the template closes and later comments are blanked', () => {
+    for (const held of ["x.replace(/\"/g, '')", 'x " y']) {
+      const ghost = `const q = \`\${${held}}\`;\n}\n// require('ghost-pkg')\nconst y = \`z\`;`;
 
-    assert.deepStrictEqual(bareSpecifiers(ghost).map((found) => found.specifier), [], 'a require inside a later comment is not read');
+      assert.deepStrictEqual(bareSpecifiers(ghost).map((found) => found.specifier), [], `a require inside a later comment is not read: ${ghost}`);
+    }
 
     const source = [
       'function escape(x) {',
@@ -108,19 +111,109 @@ describe('load-forms', () => {
     assert.strictEqual(lines.length, 7, 'every line break stays');
   });
 
-  test('a top-level quote that never closes on its line takes the rest of that line, so a backtick after it opens no template', () => {
-    const source = [
-      "const re = /[\"'`]/;",
-      '// a real comment',
-      'run(re);',
-      '',
-    ].join('\n');
+  test('quotes in a regex, or a top-level quote never closed on its line, leave a backtick after them opening no template', () => {
+    for (const line of ["const re = /[\"'`]/;", 'const re = " `;']) {
+      const lines = stripComments([line, '// a real comment', 'run(re);', ''].join('\n')).split('\n');
 
-    const lines = stripComments(source).split('\n');
+      assert.deepStrictEqual(lines, [line, '                 ', 'run(re);', ''], 'only the comment is blanked');
+    }
+  });
+});
 
-    assert.strictEqual(lines[0], "const re = /[\"'`]/;", 'the regex line stays as written');
-    assert.strictEqual(lines[1], '                 ', 'the comment on the next line is blanked');
-    assert.strictEqual(lines[2], 'run(re);', 'the code after the comment stays');
-    assert.strictEqual(lines.length, 4, 'every line break stays');
+describe('bareSpecifiers: a load is named only where the code makes one', () => {
+  test('a sentence holding from "x" loads nothing, in a template, a quoted text or a text inside a ${}', () => {
+    for (const source of [
+      'const a = `cannot move it from "${stored.status}" to "${status}"`;',
+      'const b = "moved it from \'here-pkg\' to there";',
+      "const c = 'moved it from \"here-pkg\" to there';",
+      'const d = `done${ moved ? "; it came from \'here-pkg\'" : "" }`;',
+    ]) {
+      assert.deepStrictEqual(bareSpecifiers(source), [], source);
+    }
+  });
+
+  test('a load written inside a text loads nothing, on one line or in a template that holds a whole file', () => {
+    for (const source of [
+      'say("add require(\'x-pkg\') to it");',
+      "say('add import(\"x-pkg\") to it');",
+      "const file = `import a from 'x-pkg';\nimport 'y-pkg';\nconst z = require('z-pkg');\n`;",
+    ]) {
+      assert.deepStrictEqual(bareSpecifiers(source), [], source);
+    }
+  });
+
+  test('a require or import method of an object loads nothing', () => {
+    for (const source of [
+      "const key = omega.env.require('NAME');",
+      "const line = `vault:${omega.env.require('NAME')}`;",
+      "const jetpack = desktop.require('fs-jetpack');",
+      "const a = omega?.require('x-pkg');",
+      "const b = omega\n  .require('x-pkg');",
+      "const c = omega.\n  require('x-pkg');",
+      "const d = loader.import('x-pkg');",
+    ]) {
+      assert.deepStrictEqual(bareSpecifiers(source), [], source);
+    }
+  });
+
+  test('each real load is named, at the place its word stands', () => {
+    for (const [source, word] of [
+      ["const list = [...require('x-pkg')];", 'require'],
+      ["const text = `it holds ${ require('x-pkg').length } rows`;", 'require'],
+      ["const later = () => import('x-pkg');", 'import'],
+      ["import 'x-pkg';", 'import'],
+      ["import a from 'x-pkg';", 'from'],
+      ["export { a } from 'x-pkg';", 'from'],
+    ]) {
+      assert.deepStrictEqual(bareSpecifiers(source), [{ specifier: 'x-pkg', index: source.indexOf(word) }], source);
+    }
+  });
+
+  // A regex opens no text, whichever mark it holds, and ends at its own last slash
+  for (const [what, regexes] of [
+    ['a backtick', ['/`/g', '/[`]/', '/a`b/i']],
+    ['a quote', ['/"/g', "/'/", '/["\']/']],
+    ['an escaped slash', ['/^https?:\\/\\//', '/\\/`/', '/\\/"/']],
+    ['a slash inside [...]', ['/[/`]/', '/[/"]/', '/[/*]/']],
+  ]) {
+    test(`a real load after a regex that holds ${what} is named, on the same line and on the next lines`, () => {
+      for (const regex of regexes) {
+        for (const line of [
+          `const re = ${regex};`,
+          `const kept = text.replace(${regex}, '');`,
+          `if (text) return ${regex};`,
+          `if (text) ${regex}.test(text);`,
+          `for await (const text of texts) ${regex}.test(text);`,
+          `const all = [...${regex}.exec(text)];`,
+        ]) {
+          const source = `${line} const a = require('x-pkg');\nconst b = require('y-pkg');\nimport 'z-pkg';\n`;
+
+          assert.deepStrictEqual(bareSpecifiers(source).map((load) => load.specifier), ['x-pkg', 'y-pkg', 'z-pkg'], source);
+        }
+      }
+    });
+  }
+
+  // Read as a regex, the first slash would take all the code up to the next one
+  test('a division hides no load, before it or between two of them', () => {
+    for (const source of [
+      "const share = a / b / c; const x = require('x-pkg');",
+      "const share = a / b; const x = require('x-pkg'); const half = share / 2;",
+      "const share = (a + b) / c; const x = require('x-pkg'); const half = list[0] / 2;",
+      "const share = 10 / count; const x = require('x-pkg'); const half = sum() / 2;",
+    ]) {
+      assert.deepStrictEqual(bareSpecifiers(source), [{ specifier: 'x-pkg', index: source.indexOf('require') }], source);
+    }
+  });
+
+  test('a load that is only text in a string loads nothing, after a regex or a division too', () => {
+    for (const source of [
+      "const kept = text.replace(/`/g, ''); say(\"add require('x-pkg') to it\");",
+      "const re = /[\"/]/; say(`add import 'x-pkg' to it`);",
+      "const share = a / b; say(\"add require('x-pkg') to it\"); const half = share / 2;",
+      "say(\"split on /`/, then require('x-pkg')\");",
+    ]) {
+      assert.deepStrictEqual(bareSpecifiers(source), [], source);
+    }
   });
 });

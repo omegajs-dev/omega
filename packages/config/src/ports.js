@@ -17,6 +17,7 @@ const net = require('net');
 const path = require('path');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { refusal } = require('@omega.js/devkit/scaffold-guard');
+const { isGone } = require('@omega.js/devkit/process-tree');
 const { findBrandRoot } = require('./load.js');
 // The env-var name and the port check are browser-safe, so they live beside
 // the missing-fact error the browser chain also reads.
@@ -273,16 +274,8 @@ function readPortsData(projectDir) {
   }
 
   // Stale check: the allocator deletes the file on clean shutdown, so a
-  // surviving file with a dead pid is a crash leftover — ignore it.
-  if (parsed.pid) {
-    try {
-      process.kill(parsed.pid, 0);
-    } catch (error) {
-      return null;
-    }
-  }
-
-  return parsed;
+  // surviving file whose writer is gone is a crash leftover: ignore it.
+  return parsed.pid && isGone(parsed) ? null : parsed;
 }
 
 /**

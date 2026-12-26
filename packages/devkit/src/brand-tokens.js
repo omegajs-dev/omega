@@ -26,6 +26,9 @@ const DARK_LIGHTNESS_CEIL = 0.78;
 // WCAG 1.4.11: the contrast a shape needs against its background to be seen
 const VISIBLE_CONTRAST = 3;
 
+// WCAG 1.4.3: the contrast words need against the shape behind them to be read
+const READABLE_CONTRAST = 4.5;
+
 // How far the lightness of a shade that cannot be seen moves per try
 const LIGHTNESS_STEP = 0.005;
 
@@ -184,20 +187,56 @@ function shiftLightness(hsl, amount) {
 }
 
 /**
+ * Which way a color's own states go.
+ * @param {{ h: number, s: number, l: number }} hsl - base color
+ * @returns {number} 1 for a darker color, which brightens, and -1 for every other one, which deepens
+ */
+function stateDirection(hsl) {
+  return hsl.l < HOVER_LIGHTEN_THRESHOLD ? 1 : -1;
+}
+
+/**
  * One color with its channels and its states.
  * @param {{ r: number, g: number, b: number }} rgb - the color's channels
  * @param {{ h: number, s: number, l: number }} hsl - same color in HSL
- * @param {number} [direction] - 1 brightens the states, -1 deepens them; by default a
- *   darker color brightens and everything else deepens
+ * @param {number} [direction] - 1 brightens the states, -1 deepens them; the color's own way by default
  * @returns {object} { color, channels, hover, active }
  */
-function composeStates(rgb, hsl, direction = hsl.l < HOVER_LIGHTEN_THRESHOLD ? 1 : -1) {
+function composeStates(rgb, hsl, direction = stateDirection(hsl)) {
   return {
     color: toHex(rgb),
     channels: `${rgb.r}, ${rgb.g}, ${rgb.b}`,
     hover: shiftLightness(hsl, direction * 0.07),
     active: shiftLightness(hsl, direction * 0.11),
   };
+}
+
+/**
+ * One color with each of its states checked on its own: one that passes stays, and one that
+ * does not gives way to the same state of the other.
+ * @param {object} own - composeStates() of the color
+ * @param {object} other - composeStates() that went another way
+ * @param {function({ r: number, g: number, b: number }): boolean} passes - the check of one state
+ * @returns {object} { color, channels, hover, active }
+ */
+function checkStates(own, other, passes) {
+  const checked = (state) => (passes(parseHex(own[state])) ? own[state] : other[state]);
+
+  return { ...own, hover: checked('hover'), active: checked('active') };
+}
+
+/**
+ * The fill: the brand's own color, for a shape that carries words. A state its words cannot be
+ * read on goes the other way by the same step, so a shape with dark words gets lighter.
+ * @param {{ r: number, g: number, b: number }} rgb - the fill's channels
+ * @param {{ h: number, s: number, l: number }} hsl - same color in HSL
+ * @param {string} ink - the color of the words on it
+ * @returns {object} { color, channels, hover, active }
+ */
+function composeFill(rgb, hsl, ink) {
+  const turned = composeStates(rgb, hsl, -stateDirection(hsl));
+
+  return checkStates(composeStates(rgb, hsl), turned, (state) => contrast(state, parseHex(ink)) >= READABLE_CONTRAST);
 }
 
 /**
@@ -223,10 +262,7 @@ function composeDrawn(rgb, hsl, { grounds, direction }) {
     return moved;
   }
 
-  const own = composeStates(rgb, hsl);
-  const seen = (state) => (isVisible(parseHex(own[state]), grounds) ? own[state] : moved[state]);
-
-  return { ...own, hover: seen('hover'), active: seen('active') };
+  return checkStates(composeStates(rgb, hsl), moved, (state) => isVisible(state, grounds));
 }
 
 /**
@@ -238,7 +274,8 @@ function composeDrawn(rgb, hsl, { grounds, direction }) {
  *   accentFill, accentFillRgb, accentFillHover, accentFillActive }
  */
 function composeRamp(rgb, hsl, mode) {
-  const fill = composeStates(rgb, hsl);
+  const ink = pickInk(rgb);
+  const fill = composeFill(rgb, hsl, ink);
   const drawn = composeDrawn(rgb, hsl, mode);
 
   return {
@@ -247,7 +284,7 @@ function composeRamp(rgb, hsl, mode) {
     accentHover: drawn.hover,
     accentActive: drawn.active,
     accentSubtle: `rgba(${fill.channels}, ${mode.subtleAlpha})`,
-    accentInk: pickInk(rgb),
+    accentInk: ink,
     accentRing: `rgba(${drawn.channels}, 0.35)`,
     accentFill: fill.color,
     accentFillRgb: fill.channels,

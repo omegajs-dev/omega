@@ -12,7 +12,7 @@
 const { isPlainObject } = require('@omega.js/config/merge');
 const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 const { BUILT_IN_COLLECTIONS } = require('./collections.js');
-const { CONFIG_SECTIONS, SITE_FACT_KEYS } = require('./config-sections.js');
+const { PAGE_CONFIG_SECTIONS, SITE_FACT_KEYS } = require('./config-sections.js');
 
 // The listing's default page size — the blog's `per_page` (defaults/pages/blog.md).
 const DEFAULT_SIZE = 6;
@@ -86,7 +86,7 @@ function readCollection(name, value) {
     );
   }
 
-  if (CONFIG_SECTIONS.has(name)) {
+  if (PAGE_CONFIG_SECTIONS.has(name)) {
     throw new Error(
       `${at} is already a config section — omega.json5's ${name} block is what templates read as `
       + `resolved.config.${name}, so this collection's own \`site.${name}\` reads would fail the build instead. `

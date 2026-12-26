@@ -10,6 +10,7 @@
  */
 const path = require('path');
 const EventEmitter = require('events');
+const jetpack = require('fs-jetpack');
 const firebaseAdmin = require('firebase-admin');
 const { hasOmegaConfig, loadConfig, schemaDefaults, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const environment = require('@omega.js/config/environment');
@@ -17,15 +18,13 @@ const { resolvedConfigValues } = require('./helpers/resolved-config.js');
 const printAs = require('./helpers/print-as.js');
 const { envReader, guardIsAdvisory, instanceEnv } = require('./libraries/env.js');
 const Context = require('./context.js');
-const pipeline = require('./pipeline.js');
-const router = require('./router.js');
 const events = require('./events.js');
 const Analytics = require('./services/analytics.js');
 const Utilities = require('./services/utilities.js');
 const UserService = require('./services/user.js');
 const Storage = require('./services/storage.js');
-const Email = require('./libraries/email/index.js');
-const AI = require('./libraries/ai/index.js');
+const { createAccount } = require('./libraries/create-account.js');
+const { SIGNUP_JOBS } = require('./libraries/user-doc.js');
 const { watchTestMode } = require('../test/utils/test-mode-file.js');
 const { PACKAGE_JSON } = require('../utils/package-root.js');
 
@@ -88,10 +87,50 @@ function resolveProjectPackage(dir) {
 }
 
 /**
+ * Define a property its first read makes. It is listed like any other, as the deploy lists
+ * the functions map, and a brand may still set its own.
+ * @param {object} target - the object it goes on.
+ * @param {string} name - its name.
+ * @param {function(): *} make - its value, made once.
+ */
+function defineLazy(target, name, make) {
+  const settle = (value) => Object.defineProperty(target, name, { value, enumerable: true, configurable: true, writable: true });
+
+  Object.defineProperty(target, name, {
+    enumerable: true,
+    configurable: true,
+    get: () => settle(make())[name],
+    set: settle,
+  });
+}
+
+/**
+ * The `firebase-functions/v2` SDK, its parts loaded one by one on their first read: the whole
+ * of it brings Firestore's client, which a function that touches no document never needs.
+ * @returns {object} what `require('firebase-functions/v2')` answers, by name.
+ */
+function functionsSdk() {
+  const sdk = {};
+
+  defineLazy(sdk, 'setGlobalOptions', () => require('firebase-functions/v2/options').setGlobalOptions);
+  defineLazy(sdk, 'https', () => require('firebase-functions/v2/https'));
+  defineLazy(sdk, 'identity', () => require('firebase-functions/v2/identity'));
+  defineLazy(sdk, 'scheduler', () => require('firebase-functions/v2/scheduler'));
+  defineLazy(sdk, 'firestore', () => require('firebase-functions/v2/firestore'));
+
+  // Every other part is a brand's own to use, and comes with the whole
+  return new Proxy(sdk, {
+    get: (parts, name) => (name in parts || typeof name === 'symbol' ? parts[name] : require('firebase-functions/v2')[name]),
+  });
+}
+
+/**
  * The backend runtime. One instance per process: the package's main export.
  */
 class Omega extends EventEmitter {
   #storage = null;
+  #email = null;
+  #ai = null;
 
   constructor() {
     super();
@@ -115,11 +154,12 @@ class Omega extends EventEmitter {
     // missing req or res is a programmer error, thrown by name.
     this.routes = { run: (name, { req, res } = {}, options) => {
       if (!req || !res) { throw new Error(`[@omega.js/backend:index] omega.routes.run('${name}', { req, res }) needs both req and res`); }
-      return pipeline.run(this, name, req, res, options);
+      // Heavy, and only a function that answers a request needs it
+      return require('./pipeline.js').run(this, name, req, res, options);
     } };
 
     // A consumer's own trigger runs its handler through the framework:
-    // `.onCreate((user, context) => omega.events.run('users/on-create', { user, context }))`.
+    // `identity.onUserCreated(({ user, context }) => omega.events.run('users/on-create', { user, context }))`.
     // A relative name loads `${cwd}/events/<name>.js`; a leading `/` is verbatim.
     this.events = { run: (name, payload) => events.run(this, name, payload) };
   }
@@ -204,7 +244,7 @@ class Omega extends EventEmitter {
     this.firebase = {
       admin: firebaseAdmin,
       app: null,
-      functions: options.projectType === 'firebase' ? require('firebase-functions/v1') : null,
+      functions: options.projectType === 'firebase' ? functionsSdk() : null,
     };
 
     // Config-DERIVED values: `config.resolved.github.repo` and the rest,
@@ -237,12 +277,12 @@ class Omega extends EventEmitter {
       console.warn(`[@omega.js/backend:index] ${e.message}`);
     }
 
-    // The process services, built once
+    // The process services, built once; email and ai on their first read (the getters below)
     new UserService(this);
     this.#storage = new Storage(this);
     this.logger = new Context(this, {}, options.ctx);
-    this.email = new Email(this.logger);
-    this.ai = new AI(this.logger);
+    this.#email = null;
+    this.#ai = null;
 
     this.project.functionsUrl = this.getFunctionsUrl();
     this.project.apiUrl = this.getApiUrl();
@@ -382,55 +422,90 @@ class Omega extends EventEmitter {
   // auth and Firestore triggers, and the two cron schedules
   #wireFunctions(options) {
     const functions = this.functions;
-    const fn = (runtimeOptions) => this.firebase.functions.runWith(runtimeOptions).region(options.resourceZone);
+    const sdk = this.firebase.functions;
+    const { setGlobalOptions, https, identity, scheduler } = sdk;
     const event = (file, payload) => events.run(this, `${EVENTS_DIR}/${file}`, payload);
 
-    functions.omega_api = fn({memory: '256MB', timeoutSeconds: 60 * 5})
-      .https.onRequest(async (req, res) => router.dispatch(this, req, res));
+    // What every function shares, a brand's own included: a second call replaces these
+    // whole. No `invoker` here: a brand's task function takes it too, and would be open to
+    // everybody. A web function needs none, since the Firebase CLI opens each one it makes.
+    const shared = {
+      region: options.resourceZone,
+      memory: '512MiB',
+      ...this.#runtimeAccount(),
+    };
 
-    // The blocking identity triggers (the `identity` option opts out)
+    setGlobalOptions(shared);
+
+    // A document trigger is declared as it is first read: the deploy and the emulator read
+    // them all, and a running function its own alone, so no other one loads Firestore for it.
+    // It names what it shares itself, since a brand may have set its own options by then.
+    const onWritten = (name, document, file, own) => defineLazy(functions, name, () => sdk.firestore.onDocumentWritten(
+      { ...shared, document, ...own },
+      ({ change, context }) => event(file, { change, context }),
+    ));
+
+    // Open to everyone, set again on every deploy: omega checks each caller itself. The router
+    // loads with the first request, as no other function has one
+    functions.omega_api = https.onRequest(
+      { timeoutSeconds: 60 * 5, invoker: 'public' },
+      (req, res) => require('./router.js').dispatch(this, req, res),
+    );
+
+    // The blocking identity triggers (the `identity` option opts out). Google stops
+    // waiting after 7 seconds. Their event has the user in `data`, the context beside it.
     if (options.identity) {
-      functions.omega_authBeforeCreate = fn({memory: '256MB', timeoutSeconds: 60})
-        .auth.user()
-        .beforeCreate((user, context) => event('auth/before-create.js', { user, context }));
+      functions.omega_authBeforeCreate = identity.beforeUserCreated(
+        { timeoutSeconds: 7 },
+        ({ data, ...context }) => event('auth/before-create.js', { user: data, context }),
+      );
 
-      functions.omega_authBeforeSignIn = fn({memory: '256MB', timeoutSeconds: 60})
-        .auth.user()
-        .beforeSignIn((user, context) => event('auth/before-signin.js', { user, context }));
+      functions.omega_authBeforeSignIn = identity.beforeUserSignedIn(
+        { timeoutSeconds: 7 },
+        ({ data, ...context }) => event('auth/before-signin.js', { user: data, context }),
+      );
     }
 
-    functions.omega_authOnCreate = fn({memory: '256MB', timeoutSeconds: 60})
-      .auth.user()
-      .onCreate((user, context) => event('auth/on-create.js', { user, context }));
+    functions.omega_authOnCreate = identity.onUserCreated(
+      ({ user, context }) => event('auth/on-create.js', { user, context }),
+    );
 
-    functions.omega_authOnDelete = fn({memory: '256MB', timeoutSeconds: 60})
-      .auth.user()
-      .onDelete((user, context) => event('auth/on-delete.js', { user, context }));
+    // It waits for the mailing lists, whose providers get a minute for each of their two calls
+    functions.omega_authOnDelete = identity.onUserDeleted(
+      { timeoutSeconds: 60 * 5 },
+      ({ user, context }) => event('auth/on-delete.js', { user, context }),
+    );
 
-    functions.omega_notificationsOnWrite = fn({memory: '256MB', timeoutSeconds: 60})
-      .firestore.document('notifications/{token}')
-      .onWrite((change, context) => event('firestore/notifications/on-write.js', { change, context }));
+    // It waits for the ad platforms, which get two tries of a minute
+    onWritten('omega_notificationsOnWrite', 'notifications/{token}', 'firestore/notifications/on-write.js', { timeoutSeconds: 60 * 3 });
+    // It waits for the order email, the ad platforms and the lists, which get a minute a try
+    onWritten('omega_paymentsWebhookOnWrite', 'payments-webhooks/{eventId}', 'firestore/payments-webhooks/on-write.js', { timeoutSeconds: 60 * 5 });
+    onWritten('omega_paymentsDisputeOnWrite', 'payments-disputes/{alertId}', 'firestore/payments-disputes/on-write.js');
 
-    functions.omega_paymentsWebhookOnWrite = fn({memory: '256MB', timeoutSeconds: 60})
-      .firestore.document('payments-webhooks/{eventId}')
-      .onWrite((change, context) => event('firestore/payments-webhooks/on-write.js', { change, context }));
+    // The slow work of a finished sign-up: the name guess alone may take a minute
+    onWritten('omega_usersSignupOnWrite', `${SIGNUP_JOBS}/{uid}`, 'firestore/users-signups/on-write.js', { timeoutSeconds: 60 * 5 });
 
-    functions.omega_paymentsDisputeOnWrite = fn({memory: '256MB', timeoutSeconds: 60})
-      .firestore.document('payments-disputes/{alertId}')
-      .onWrite((change, context) => event('firestore/payments-disputes/on-write.js', { change, context }));
+    functions.omega_cronDaily = scheduler.onSchedule(
+      { schedule: '0 0 * * *', timeZone: 'Etc/UTC', timeoutSeconds: 60 * 5 },
+      ({ context }) => events.run(this, `${CRON_DIR}/daily.js`, { context }),
+    );
 
-    functions.omega_cronDaily = fn({memory: '256MB', timeoutSeconds: 60 * 5})
-      .pubsub.schedule('0 0 * * *')
-      .timeZone('Etc/UTC')
-      .onRun((context) => events.run(this, `${CRON_DIR}/daily.js`, { context }));
+    // Frequent cron runs the inline newsletter generator (AI structure + section images
+    // + article + uploads); past 10 minutes a run would meet the next one. One that times out
+    // or OOMs before a campaign's send started is retried by the lease reclaim; after it,
+    // the campaign is never sent again by itself.
+    functions.omega_cronFrequent = scheduler.onSchedule(
+      { schedule: '*/10 * * * *', timeoutSeconds: 60 * 9 },
+      ({ context }) => events.run(this, `${CRON_DIR}/frequent.js`, { context }),
+    );
+  }
 
-    // Frequent cron runs the inline newsletter generator (AI structure + section
-    // images + article + uploads), so it needs the v1 max timeout. A run that times
-    // out or OOMs before a campaign's send started is retried by the lease reclaim;
-    // after it, the campaign is never sent again by itself.
-    functions.omega_cronFrequent = fn({memory: '256MB', timeoutSeconds: 540})
-      .pubsub.schedule('*/10 * * * *')
-      .onRun((context) => events.run(this, `${CRON_DIR}/frequent.js`, { context }));
+  // The account every function runs as: the one its staged key names. An emulator
+  // may have no key; `omega deploy` refuses to upload functions without one.
+  #runtimeAccount() {
+    const key = jetpack.read(this.project.serviceAccountPath, 'json');
+
+    return key?.client_email ? { serviceAccount: key.client_email } : {};
   }
 
   // Custom-server mode: the same routes on an express app listening on PORT,
@@ -439,9 +514,34 @@ class Omega extends EventEmitter {
     require('./server.js').start(this, options);
   }
 
+  // Transactional and marketing email, logging through the instance: built on its first
+  // read, since it brings every mail library with it
+  get email() {
+    this.#email = this.#email || new (require('./libraries/email/index.js'))(this.logger);
+
+    return this.#email;
+  }
+
+  // The AI surface, built on its first read the same way
+  get ai() {
+    this.#ai = this.#ai || new (require('./libraries/ai/index.js'))(this.logger);
+
+    return this.#ai;
+  }
+
   // A named local JSON store (services/storage.js), memoized per name
   storage(options) {
     return this.#storage.get(options);
+  }
+
+  /**
+   * Make an account from code (libraries/create-account.js), for a brand's own backend.
+   * @param {object} account - { kind, email, password, uid, displayName, emailVerified }, where
+   *   `kind` is 'person' or 'service' and has no default.
+   * @returns {Promise<{ uid: string, doc: object }>} the account, and its record.
+   */
+  createAccount(account) {
+    return createAccount({ ctx: this.logger, admin: this.firebase.admin }, account);
   }
 
   // The framework's own module context: a brand cannot resolve its dependencies

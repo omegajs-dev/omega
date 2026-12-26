@@ -3,9 +3,15 @@
  * deploys and server-side content-publish. Pins: remote-url parsing, token
  * layering, the dispatch plan shape (dry-run = the plan, nothing sent),
  * success/failure against an injected fetch, and the no-token error.
+ * The snapshotBrand cases pack a linked brand with real npm and push it with
+ * real git, to a bare repo that git is told to use for the one on GitHub.
  */
-const { describe, test, mkTmp, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withOrigin, applyEnv, ownEnv, runOk, start, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
+const { npmEnv, writeLock } = require('@omega.js/devkit/test/loopback-registry');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const jetpack = require('fs-jetpack');
 
 const {
   parseRemoteUrl,
@@ -15,7 +21,17 @@ const {
   buildDispatch,
   dispatchWorkflow,
   deployViaDispatch,
+  resolveDeployLane,
+  snapshotBrand,
 } = require('../../../src/deploy.js');
+const { TOKEN, bareMirror, mirrorApi, revOf, treeOf } = require('../../lib/_mirror.js');
+const { askedStop } = require('../../lib/_asked-stop.js');
+
+// git has a home and a config of this file's own, so it reads nobody's name, signing key, hooks folder or credentials
+const HOME = mkTmp('omega-executor-home-');
+const GITCONFIG = path.join(HOME, 'gitconfig');
+jetpack.write(GITCONFIG, '[user]\n\tname = Fixture\n\temail = fixture@example.com\n');
+applyEnv({ HOME, XDG_CONFIG_HOME: undefined, GIT_CONFIG_GLOBAL: GITCONFIG, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' });
 
 // ---- resolveDeployLane + the snapshot lane
 
@@ -59,6 +75,124 @@ function laneSteps(order) {
     workflows: async (options) => { order.push(`workflows:${options.branch}`); return { pushed: [], sha: null }; },
   };
 }
+
+// ---- snapshotBrand over a real linked brand
+
+// What a check is sent of linkedWorld's brand: the files a runner lacks, and no other
+const PACKED = ['omega_modules/omega.js-web-1.0.0.tgz', 'package-lock.json', 'package.json', 'targets/site/package.json'];
+
+// The options of a check's snapshot and of a deploy's, beside the ones every snapshot takes
+const CHECK = { ref: 'omega-checks', message: 'chore(checks): snapshot', packedOnly: true };
+const DEPLOY = { ref: 'omega-deploy', message: 'chore(deploy): snapshot' };
+
+/**
+ * A brand linked to a checkout beside it and committed whole to a repo of its own, its lockfile, a file of
+ * its site and an .env included; the bare repo standing for the one on GitHub, whose deploy branch holds a
+ * commit already; and the env of a machine whose npm has no registry to reach.
+ * @param {{ company?: boolean }} [options] - Whether the brand is of a company on that machine, which shares a theme
+ * @returns {{ brandRoot: string, repo: string, bare: string, env: object }}
+ */
+function linkedWorld({ company = false } = {}) {
+  const base = mkTmp('omega-checks-');
+  const brandRoot = path.join(base, 'brand');
+  const web = { name: '@omega.js/web', version: '1.0.0', main: 'index.js' };
+  const files = {
+    'packages/web/package.json': web,
+    'packages/web/index.js': 'module.exports = 1;\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, ${company ? 'company: { id: \'acme-co\' }, ' : ''}targets: { site: { type: 'web' } } }\n`,
+    'brand/package.json': { name: 'acme', version: '0.0.1', private: true, workspaces: ['targets/*'], devDependencies: { '@omega.js/web': 'file:../packages/web' } },
+    'brand/targets/site/package.json': { name: 'acme-site', version: '0.0.1', private: true, dependencies: { '@omega.js/web': 'file:../../../packages/web' } },
+    'brand/targets/site/src/page.md': 'committed\n',
+    'brand/.env': 'FIXTURE_KEY="tracked"\n',
+    ...(company && {
+      'parent/config/omega.json5': '{ brand: { id: \'acme-co\', name: \'Acme Co\', url: \'https://acme.test\' }, company: { id: \'self\' } }\n',
+      'parent/company/config/omega.json5': '{}\n',
+      'parent/company/themes/acme/_theme.js': 'export default {};\n',
+      'parent/company/.env': 'FIXTURE_COMPANY_KEY="stays"\n',
+      'home/brands.json': { 'acme-co': { root: path.join(base, 'parent'), name: 'Acme Co', url: 'https://acme.test' } },
+    }),
+  };
+  for (const [file, contents] of Object.entries(files)) jetpack.write(path.join(base, file), contents);
+  writeLock(brandRoot, null, { '../packages/web': web, 'node_modules/@omega.js/web': { resolved: '../packages/web', link: true } });
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-qm', 'the brand']]) runOk('git', args, { cwd: brandRoot });
+
+  const repo = `${path.basename(base)}-omega`;
+  const bare = bareMirror(base);
+  jetpack.append(GITCONFIG, `[url "${pathToFileURL(bare).href}"]\n\tinsteadOf = https://github.com/acme/${repo}.git\n`);
+  runOk('git', ['fetch', '-q', brandRoot, 'refs/heads/main:refs/heads/omega-deploy'], { cwd: bare });
+  return { brandRoot, repo, bare, env: { ...npmEnv(), OMEGA_HOME: path.join(base, 'home') } };
+}
+
+/** Send a world's brand through the real pack and the real push, <options> being the ones a deploy and a check differ by. */
+function send({ brandRoot, repo, bare, env }, options) {
+  return snapshotBrand({
+    lane: resolveDeployLane({ dir: brandRoot }), owner: 'acme', repo, token: TOKEN, logger: { log: () => {} }, fetchFn: mirrorApi(bare).fetchFn, env, ...options,
+  });
+}
+
+/** Each path a ref's tree carries, to git's id of its bytes. */
+function blobsOf(bare, ref) {
+  const lines = runOk('git', ['ls-tree', '-r', ref], { cwd: bare }).trim().split('\n');
+  return Object.fromEntries(lines.map((line) => {
+    const [, sha, file] = /^\S+ blob (\S+)\t(.+)$/.exec(line);
+    return [file, sha];
+  }));
+}
+
+// One run on the brand it stands in, in a process of its own: a deploy or a check, by its NAME. Its pack respells
+// a manifest as the real one does, and its push waits for the file GO where the case names one.
+const RUN = `const fs = require('node:fs');
+const { setTimeout: delay } = require('node:timers/promises');
+const { snapshotBrand, resolveDeployLane } = require(${JSON.stringify(require.resolve('../../../src/deploy.js'))});
+const { NAME, ORDER, GO } = process.env;
+const note = (what) => fs.appendFileSync(ORDER, NAME + ' ' + what + '\\n');
+const stage = async () => {
+  note('packs');
+  const before = fs.readFileSync('package.json', 'utf8');
+  fs.writeFileSync('package.json', before.replace('file:../packages/web', 'file:omega_modules/web.tgz'));
+  return { staged: ['@omega.js/web'], restore: async () => { fs.writeFileSync('package.json', before); note('put the files back'); } };
+};
+const push = async () => {
+  while (GO && !fs.existsSync(GO)) await delay(20);
+  return 'a'.repeat(40);
+};
+note('starts');
+snapshotBrand({
+  lane: resolveDeployLane({ dir: process.cwd() }), owner: 'acme', repo: 'acme-omega', ref: 'omega-' + NAME, token: 'tok', message: NAME,
+  packedOnly: NAME === 'checks', logger: { log: () => {} }, env: process.env, steps: { stage, push },
+}).catch((error) => { console.error(error); process.exitCode = 1; });`;
+
+// One deploy of the brand it stands in, in a process of its own, with the real pack. Where the case names the file
+// STAGED, its push notes there that the files are staged, then ends the process (EXITS) or waits for good.
+const HELD = `const fs = require('node:fs');
+const { snapshotBrand, resolveDeployLane } = require(${JSON.stringify(require.resolve('../../../src/deploy.js'))});
+const push = () => new Promise(() => {
+  fs.writeFileSync(process.env.STAGED, '');
+  if (process.env.EXITS) process.exit(3);
+  setInterval(() => {}, 1000);
+});
+snapshotBrand({
+  lane: resolveDeployLane({ dir: process.cwd() }), owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: 'tok', message: 'held',
+  env: process.env, steps: process.env.STAGED ? { push } : {},
+}).catch((error) => { console.error(error.message); process.exitCode = error.exitCode || 1; });`;
+
+/** What git sees changed, new or gone in a brand that was committed whole. */
+const uncommitted = (brandRoot) => runOk('git', ['status', '--porcelain'], { cwd: brandRoot }).trim();
+
+// What a brand can hold uncommitted that a check would pass on: the file, and how the case leaves it
+const UNCOMMITTED = {
+  'the root manifest, changed': ['package.json', (file) => jetpack.append(file, '\n')],
+  'a target\'s manifest, changed and staged': ['targets/site/package.json', (file, git) => {
+    jetpack.append(file, '\n');
+    git('add', '-A');
+  }],
+  'the manifest of a new target': ['targets/app/package.json', (file) => jetpack.write(file, { name: 'acme-app', version: '0.0.1', private: true })],
+  'the lockfile, changed': ['package-lock.json', (file) => jetpack.append(file, '\n')],
+  'the lockfile, in no commit': ['package-lock.json', (file, git) => {
+    git('rm', '-q', '--cached', 'package-lock.json');
+    git('commit', '-qm', 'no lockfile');
+  }],
+};
 
 describe('deploy', () => {
   test('parseRemoteUrl: ssh, https, and .git-less forms', () => {
@@ -407,7 +541,7 @@ describe('deploy', () => {
             ...options,
             // Real git's answer, injected: `merge-base --is-ancestor` exits
             // nonzero exactly when the remote branch is not in this history.
-            execFn: (args) => {
+            execFn: (file, args) => {
               if (args[0] === 'merge-base') throw Object.assign(new Error('exit 1'), { status: 1 });
               return '';
             },
@@ -425,16 +559,16 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, [], 'the refusal is before the workflow push and before the snapshot');
   });
 
-  test('assertNotBehind: a fetch that fails for any reason but a missing remote or ref REFUSES', () => {
+  test('assertNotBehind: a fetch that fails for any reason but a missing remote or ref REFUSES', async () => {
     const { assertNotBehind } = require('../../../src/deploy.js');
-    const fetchFailing = (said) => (args) => {
-      if (args[0] === 'fetch') throw Object.assign(new Error('Command failed'), { status: 128, stderr: said });
+    const fetchFailing = (said) => (file, args) => {
+      if (args[0] === 'fetch') throw Object.assign(new Error(`Command failed: git fetch origin main\n${said}`), { status: 128 });
       return '';
     };
 
     // A token that cannot read the repo would otherwise deploy as "nothing to be
     // behind", pushing a stale checkout as the snapshot over everything the branch carries.
-    assert.throws(() => assertNotBehind({ cwd: '/brand', branch: 'main', execFn: fetchFailing('fatal: Authentication failed for \'https://github.com/acme/acme-omega.git/\'\n') }), (error) => {
+    await assert.rejects(assertNotBehind({ cwd: '/brand', branch: 'main', execFn: fetchFailing('fatal: Authentication failed for \'https://github.com/acme/acme-omega.git/\'\n') }), (error) => {
         assert.match(error.message, /Authentication failed/, 'git\'s own words ride the refusal');
         assert.match(error.message, /origin\/main/);
         return true;
@@ -442,13 +576,13 @@ describe('deploy', () => {
 
     // The two answers that really are nothing to be behind.
     const lines = [];
-    assertNotBehind({
+    await assertNotBehind({
       cwd: '/brand',
       branch: 'main',
       logger: { log: (line) => lines.push(line) },
       execFn: fetchFailing('fatal: couldn\'t find remote ref main\n'),
     });
-    assertNotBehind({
+    await assertNotBehind({
       cwd: '/brand',
       branch: 'main',
       logger: { log: (line) => lines.push(line) },
@@ -868,4 +1002,185 @@ describe('deploy', () => {
         return true;
       });
   });
+
+  // ---- The one snapshot of a deploy and of a check
+  test('snapshotBrand: a check is sent the packed files and the company layer alone, whatever else the brand folder holds, and the deploy branch stays', async () => {
+    const world = linkedWorld({ company: true });
+    const { brandRoot, bare } = world;
+    jetpack.write(path.join(brandRoot, 'targets', 'site', 'src', 'page.md'), 'edited and not committed\n');
+    jetpack.write(path.join(brandRoot, 'notes.txt'), 'never added\n');
+    const deployed = revOf(bare, 'omega-deploy');
+
+    const sha = await send(world, CHECK);
+
+    assert.strictEqual(revOf(bare, 'omega-checks'), sha);
+    assert.deepStrictEqual(treeOf(bare, 'omega-checks'), ['config/company-resolved.json5', 'config/company-resolved/themes/acme/_theme.js', ...PACKED]);
+    const manifest = JSON.parse(runOk('git', ['show', 'omega-checks:targets/site/package.json'], { cwd: bare }));
+    assert.deepStrictEqual(manifest.dependencies, { '@omega.js/web': 'file:../../omega_modules/omega.js-web-1.0.0.tgz' }, 'the manifest names the tarball beside it');
+    assert.strictEqual(revOf(bare, 'omega-deploy'), deployed);
+  });
+
+  test('snapshotBrand: a deploy and a check of one brand send the same packed packages, manifests and lockfile, byte for byte', async () => {
+    const world = linkedWorld();
+
+    await send(world, DEPLOY);
+    await send(world, CHECK);
+
+    const deployed = blobsOf(world.bare, 'omega-deploy');
+    assert.deepStrictEqual(blobsOf(world.bare, 'omega-checks'), Object.fromEntries(PACKED.map((file) => [file, deployed[file]])));
+  });
+
+  test('snapshotBrand: a check started during a deploy of the same brand packs only once the deploy has put the files back', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const { brandRoot } = linkedWorld();
+    const notes = mkTmp('omega-two-runs-');
+    const [ORDER, GO] = ['order', 'go'].map((name) => path.join(notes, name));
+    const order = () => (jetpack.read(ORDER) ?? '').trim().split('\n');
+    const begin = (NAME, extra = {}) => {
+      const one = start(process.execPath, ['-e', RUN], { cwd: brandRoot, env: ownEnv({ NAME, ORDER, ...extra }) });
+      t.after(() => one.end('SIGKILL'));
+      return one;
+    };
+
+    const deploy = begin('deploy', { GO });
+    await t.waitFor(() => assert.ok(order().includes('deploy packs'), deploy.output()), { timeout: SPAWN_TIMEOUT });
+    const checks = begin('checks');
+    await t.waitFor(() => assert.ok(order().includes('checks starts'), checks.output()), { timeout: SPAWN_TIMEOUT });
+    // A window for a check that waits for nobody: it would pack, or refuse the manifest the deploy has respelled
+    await happensWithin(t, () => assert.ok(order().includes('checks packs') || checks.child.exitCode !== null), { timeout: 1500, interval: 50 });
+    jetpack.write(GO, '');
+    const ends = [await deploy.done, await checks.done];
+
+    assert.deepStrictEqual(ends.map(({ status }) => status), [0, 0], `${deploy.output()}\n${checks.output()}`);
+    assert.deepStrictEqual(order(), ['deploy starts', 'deploy packs', 'checks starts', 'deploy put the files back', 'checks packs', 'checks put the files back']);
+  });
+
+  for (const [what, options] of [['a deploy', DEPLOY], ['a check', CHECK]]) {
+    test(`snapshotBrand: ${what} has put the brand's files back by its first call to GitHub, the company layer gone, and leaves alone what is saved after`, async () => {
+      const world = linkedWorld({ company: true });
+      const { fetchFn } = mirrorApi(world.bare);
+      const atFirst = [];
+
+      await send(world, {
+        ...options,
+        fetchFn: (...call) => {
+          if (atFirst.length === 0) {
+            atFirst.push(uncommitted(world.brandRoot));
+            jetpack.append(path.join(world.brandRoot, 'package.json'), '\n');
+          }
+          return fetchFn(...call);
+        },
+      });
+
+      assert.deepStrictEqual(atFirst, ['']);
+      assert.strictEqual(uncommitted(world.brandRoot), 'M package.json');
+      assert.ok(treeOf(world.bare, options.ref).includes('omega_modules/omega.js-web-1.0.0.tgz'), 'the snapshot holds the packed files all the same');
+    });
+  }
+
+  test('snapshotBrand: a run killed with the files staged leaves them to the next one, which puts them back, says so in one line, and sends no old tarball', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const world = linkedWorld();
+    const { brandRoot, bare, env } = world;
+    const STAGED = path.join(mkTmp('omega-killed-'), 'staged');
+    const killed = start(process.execPath, ['-e', HELD], { cwd: brandRoot, env: { ...env, STAGED } });
+    t.after(() => killed.end('SIGKILL'));
+    await t.waitFor(() => assert.strictEqual(jetpack.exists(STAGED), 'file', killed.output()), { timeout: SPAWN_TIMEOUT });
+    await killed.end('SIGKILL');
+    assert.notStrictEqual(uncommitted(brandRoot), '', 'the brand still stands staged');
+    jetpack.write(path.join(brandRoot, '..', 'packages', 'web', 'index.js'), 'module.exports = 2;\n');
+    const said = [];
+
+    await send(world, { ...DEPLOY, logger: { log: (line) => said.push(line) } });
+
+    assert.strictEqual(uncommitted(brandRoot), '');
+    assert.strictEqual(said.filter((line) => line.includes('put back')).length, 1, said.join('\n'));
+    const packed = runOk('sh', ['-c', 'git show omega-deploy:omega_modules/omega.js-web-1.0.0.tgz | tar -xzOf - package/index.js'], { cwd: bare });
+    assert.strictEqual(packed, 'module.exports = 2;\n');
+    assert.deepStrictEqual(treeOf(bare, 'omega-deploy').filter((file) => file.startsWith('.omega/')), [], 'no record of a stage rides');
+  });
+
+  test('snapshotBrand: a process that ends with the files staged puts them back on its way out, and lets go of the brand\'s lock', async () => {
+    const { brandRoot, env } = linkedWorld();
+    const STAGED = path.join(mkTmp('omega-ended-'), 'staged');
+
+    const ended = start(process.execPath, ['-e', HELD], { cwd: brandRoot, env: { ...env, STAGED, EXITS: '1' } });
+    const { status } = await ended.done;
+
+    assert.strictEqual(status, 3, ended.output());
+    assert.strictEqual(jetpack.exists(STAGED), 'file', 'the files were staged');
+    assert.strictEqual(uncommitted(brandRoot), '');
+    assert.deepStrictEqual(jetpack.list(path.join(brandRoot, '.omega')), []);
+  });
+
+  // A git that adds the files holds the whole process, so no program of omega's is there to pass the stop on
+  test('snapshotBrand: a Ctrl+C while git holds the process puts the files back, and ends the run as a stop', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows', timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const { brandRoot, env } = linkedWorld();
+    const tmp = mkTmp('omega-ctrl-c-');
+    const [ADDING, GO] = ['adding', 'go'].map((name) => path.join(tmp, name));
+    const git = path.join(tmp, 'bin', 'git');
+    jetpack.write(git, `#!/bin/sh\nif [ "$1" = add ]; then : > "$ADDING"; while [ ! -e "$GO" ]; do sleep 0.05; done; fi\nexec "${runOk('sh', ['-c', 'command -v git']).trim()}" "$@"\n`, { mode: '755' });
+    const deploy = start(process.execPath, ['-e', HELD], { cwd: brandRoot, detached: true, env: { ...env, ADDING, GO, PATH: `${path.dirname(git)}${path.delimiter}${process.env.PATH}` } });
+    t.after(async () => {
+      jetpack.write(GO, '');
+      await deploy.end('SIGKILL');
+    });
+    await t.waitFor(() => assert.strictEqual(jetpack.exists(ADDING), 'file', deploy.output()), { timeout: SPAWN_TIMEOUT });
+
+    process.kill(-deploy.child.pid, 'SIGINT');
+    const { status } = await deploy.done;
+
+    assert.strictEqual(status, 130, deploy.output());
+    assert.strictEqual(uncommitted(brandRoot), '');
+  });
+
+  test('deliverLane: the run\'s stop reaches each step that starts a program, and ends the wait for a GitHub that never answers', async () => {
+    const { deliverLane } = require('../../../src/deploy.js');
+    const stop = askedStop();
+    const handed = [];
+
+    await assert.rejects(deliverLane({
+      lane: { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: true, repo: true, brandRoot: mkTmp('omega-stopped-lane-') },
+      owner: 'acme',
+      repo: 'acme-omega',
+      token: 'tok',
+      stop,
+      fetchFn: () => {
+        stop.stopNow('SIGINT');
+        return new Promise(() => {});
+      },
+      steps: {
+        ...laneSteps([]),
+        behind: (options) => handed.push(options.stop),
+        stage: async (options) => {
+          handed.push(options.stop);
+          return { staged: [], restore: async () => {} };
+        },
+        push: async (options) => {
+          handed.push(options.stop);
+          return 'a'.repeat(40);
+        },
+      },
+    }), { stopped: 'SIGINT', exitCode: 130 });
+
+    assert.strictEqual(handed.length, 3);
+    assert.ok(handed.every((one) => one === stop));
+  });
+
+  for (const [what, [file, leave]] of Object.entries(UNCOMMITTED)) {
+    test(`snapshotBrand: a check refuses ${what}: it names the file, and packs and sends nothing`, async () => {
+      const world = linkedWorld();
+      const git = (...args) => runOk('git', args, { cwd: world.brandRoot }).trim();
+      leave(path.join(world.brandRoot, file), git);
+      const ran = [];
+
+      await assert.rejects(send(world, {
+        ...CHECK,
+        steps: {
+          stage: async () => { ran.push('stage'); return { staged: [], restore: async () => {} }; },
+          push: async () => { ran.push('push'); return 'a'.repeat(40); },
+        },
+      }), { message: `${file} is not committed as it stands, so no packed omega was sent for ${git('rev-parse', 'HEAD').slice(0, 7)}.` });
+
+      assert.deepStrictEqual(ran, []);
+    });
+  }
 });

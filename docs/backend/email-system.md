@@ -54,12 +54,12 @@ Both transactional and marketing paths share the same preparation layer:
 |---|---|
 | `resolveBrand(omega)` | Clones brand config, sanitizes images (SVG→PNG via CDN naming) |
 | `resolveSender({ sender, from, group }, brand, brandDomain, omega)` | Resolves sender from/display-name by category key (through `senderFrom`), and the ASM group id from config (`marketing.campaigns.providers.sendgrid.groups.<key>`); see [Unsubscribe groups](#unsubscribe-groups) |
-| `renderContent({ content, html, trusted }, utmOptions)` | Markdown→HTML via markdown-it, applies UTM link tagging. Raw HTML in `content` is DISABLED unless `trusted` is set — see [Content trust](#content-trust) |
+| `renderContent({ content, html, trusted }, utmOptions)` | Markdown→HTML via markdown-it, applies [UTM link tagging](#utm-auto-tagging) with `utmOptions` (`{ brandId, campaign, type, utm }`). Raw HTML in `content` is DISABLED unless `trusted` is set: see [Content trust](#content-trust) |
 | `resolveSignoff(signoff)` | The caller's signoff, passed through untouched; none is the team signoff (`{ type: 'team' }`). Nothing is filled from config |
 | `buildCategories(type, brandId, extra)` | Builds categories array: `['transactional', brandId, ...extra]` |
 | `buildUnsubscribeUrl({ email, groupId, template, websiteUrl, env })` | HMAC-signed one-click unsubscribe URL |
 | `buildTemplateData({ brand, subject, ... })` | Deep-merges system defaults with caller data into the template data tree |
-| `render({ brand, template, data, utm })` | Compiles MJML template to email-safe HTML via `renderEmail()` |
+| `render({ brand, template, data, utmOptions })` | Compiles MJML template to email-safe HTML via `renderEmail()`, its own links tagged with the same `utmOptions` as the text |
 | `normalizeSendAt(sendAt)` | The one reader of a send time, for transactional mail, campaigns and `sendCampaign`: unix seconds, milliseconds (a number or digit string past 2100) or an ISO 8601 string, one with no offset read as UTC. Empty, `'now'` or 0 answers null: send now. Any other string throws a coded 400 naming it, never a guessed date, and nothing is sent |
 
 ### Identity is config, or it is an error
@@ -86,6 +86,8 @@ Email bodies arrive from two very different places, so `renderContent()` has two
 |---|---|---|
 | **Untrusted** (default) | AI-authored campaign/newsletter bodies, user-submitted fields, anything arriving over a route or the MCP `send_email`/`create_campaign` tools | `html: false` — smuggled `<script>`/`<img onerror>` renders as inert text |
 | **Trusted** (`trustedContent: true` on the send settings) | First-party callers that hand-build markup: the dispute alert (`events/firestore/payments-disputes/send-dispute-email.js`) and the newsletter report email (`generators/newsletter.js`) | `html: true` |
+
+- **A name a person wrote goes into a mail through `mailName()`, and any other words of theirs through `escapeMarkdown()`** (`constants.js`), such as the reason of a data request. Markdown has links of its own, on both lanes, and the address may be somebody else's.
 
 Rules for the trusted lane:
 
@@ -141,7 +143,9 @@ Steps inside `build()`:
 5. **Render** — `prepare.render()` → MJML template → compiled HTML → UTM-tag all links
 6. **Assemble** — SendGrid Mail Send object with `content: [{ type: 'text/html', value: html }]`
 
-After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h → queue), and persists an audit trail to `emails/{messageId}`.
+- After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h → queue), and ends once the record in `emails/{messageId}` is written. A queue write that fails is a send that failed.
+- What SendGrid says of a refused mail is filtered before it is printed or thrown, since it can quote the address it refused.
+- **Its log line names nobody**: `to=uid:<id>` for a user, `to=2 addresses` for the rest, and never the subject, which can open with a name. The address is in a `debug` line ([logging.md](../shared/logging.md#pii-and-secrets)).
 
 ### Queued emails (`cron/frequent/email-queue.js`)
 
@@ -241,7 +245,7 @@ data: {
 }
 ```
 
-Template variables (`{brand.name}`, `{discount.code}`, `{holiday.name}`, etc.) are resolved across the entire settings object before rendering.
+- The names in braces (`{brand.name}`, `{discount.code}`, `{holiday.name}` and the like) are filled in over the whole settings object before rendering, by `resolveTemplateVars()` in `libraries/email/template-vars.js`. The newsletter generator fills in its links' names the same way.
 
 ## Template System
 
@@ -325,7 +329,7 @@ Handles ALL 9 order event types in one template. Event from `data.content.event`
 | `_summary()` | Product/price/discount/total table (only for `SUMMARY_EVENTS`) |
 | `_details()` | Date, provider, frequency, account email |
 | `_explanation()` | Conditional paragraphs: trial notice, promo code, cancellation reason, etc. |
-| `_ctaButton()` | CTA pointing to dashboard/billing/pricing depending on event |
+| `_ctaButton()` | CTA pointing to dashboard/billing/pricing depending on event. The cart reminder's opens the checkout with the cart's product and term |
 | `_helpText()` | "Questions? Contact support" |
 
 **Event types:**
@@ -358,10 +362,12 @@ Newsletter templates are separate from email templates — different input shape
 
 ## UTM Auto-Tagging
 
-`utm.js` → `tagLinks()` auto-tags **all HTTP/HTTPS links** in email HTML — not just brand-domain links. Applied at two levels:
-
-1. **Content rendering** — `prepare.renderContent()` tags links in the markdown→HTML body
-2. **MJML compilation** — `renderEmail()` tags links in the compiled template HTML (CTA buttons, footer links, signoff links, etc.)
+- `tagLinks()` in `utm.js` adds `utm_` values to **every `http` and `https` link** of a mail, whoever's site it leads to. So a brand, a partner and a sponsor each see which mail a visit came from. It happens at two levels:
+  1. **The text**: `prepare.renderContent()` tags the links written in markdown.
+  2. **The whole mail**: `renderEmail()` and `renderNewsletter()` tag what the template adds, such as buttons, the footer and the signoff. A generated newsletter's links are tagged here alone.
+- **A link is read as a browser reads it**, `&amp;` as `&`, and written back in HTML's codes. So every value a link carries arrives under its own name, and the second pass changes nothing.
+- **A value the link has already stays.** A `mailto:` link and one with a SendGrid tag (`<%...%>`) are left alone.
+- **A signed link breaks.** The address of a file at Amazon or Google can carry a code made from the whole address, and an added value makes the other side refuse it. Put such a file on a page of your own site and link to that page.
 
 Default UTM params (auto-derived, no manual setup needed):
 
@@ -372,15 +378,16 @@ Default UTM params (auto-derived, no manual setup needed):
 | `utm_campaign` | First caller category (transactional) or campaign name (marketing) | `account_welcome`, `summer_sale_free_users` |
 | `utm_content` | `transactional` or `marketing` | `transactional` |
 
-Existing UTM params on a URL are never overwritten. Callers can pass `utm: { utm_term: '...' }` for additional params. Values are sanitized to lowercase alphanumeric + underscores.
+- A caller, or a campaign, can pass `utm: { utm_term: '...' }` for more values, or for another value of one above. They reach the links of the text, the button and the footer alike.
+- Values are written in small letters, digits and underscores.
 
 ## Transition Handler Email Convention
 
-All payment transition handlers pass `template: 'order'` + `data.content` to the `send-email` utility:
+- Every order mail goes through one helper, `sendOrderEmail()` in `transitions/send-email.js`, with `template: 'order'` and `data.content`. The payment transitions call it, and so does the cron of the [abandoned cart reminders](payment-system.md#abandoned-cart-reminders), which sends as `marketing` and with no copy to the brand:
 
 ```js
 // In transitions/subscription/new-subscription.js:
-sendOrderEmail({
+return sendOrderEmail({
   template: 'order',
   subject: 'Your order #...',
   categories: ['order/confirmation'],
@@ -390,13 +397,34 @@ sendOrderEmail({
 });
 ```
 
-The order template reads `data.content` for all rendering decisions. No per-event template files — the single `order.js` handles everything.
+- It rejects when the send fails. The dispatch logs that, and the payment stands.
+- Its caller waits for it, since a function that has ended may send nothing more.
+
+The order template reads `data.content` for all rendering decisions. The single `order.js` handles every event, with no template file per event.
 
 ### Personalization
 
 Recipient display name in Gmail comes from the `to` field: `{ email: 'user@example.com', name: 'Taylor Trial' }`. In the email body, templates use `data.personalization.name` for greetings like "Hey Taylor".
 
-Names are resolved during recipient normalization in the transactional pipeline — the user's `personal.name.first` from their Firestore doc is used when available.
+- Names are resolved during recipient normalization in the transactional pipeline, from the user's `personal.name.first`.
+- The name on the record is used when it is one: letters and marks of any language, spaces, apostrophes, hyphens and the dots of initials, up to 40 characters. With anything else the mail greets as it greets a person with no name.
+
+## The mails of a new account
+
+- Each is a part of [the sign-up's slow work](auth-hooks.md#the-steps-of-a-sign-up), in `libraries/signup/mails.js`. They go out once the person has agreed to the terms:
+
+| Mail | When |
+|---|---|
+| Welcome | At once. It carries the button "Confirm your address" while the address is not confirmed |
+| A code in exchange for a reply | After 24 hours |
+| How it is going | After 5 days |
+| Feedback | After 10 days |
+
+- **A mail is marked before it is sent**, and the mark is taken back when the send fails. A run that dies in between costs one mail and never sends a second one.
+- **With no `SENDGRID_API_KEY` the mails are skipped** and marked done, with one log line each. A provider that is there and refuses is a failure, and is tried again.
+- **Confirming an address** is one flow behind two buttons (`libraries/confirm-address.js`): the welcome mail's, and the account page's, which asks `POST /omega/user/confirm-address`.
+  - The link is Firebase's own and leads back to the account page. omega never marks an address confirmed itself.
+  - A confirmed address gets no mail, and the route takes 5 tries in a counting period.
 
 ## Sender Categories
 
@@ -443,7 +471,7 @@ Outside extended mode, `Transactional.send()` **records** the email instead of d
 **The gate is the library's, not the caller's.** `isCapturing(ctx)` (`src/omega/libraries/capture-gate.js`) is the one gate, true on a testing run without `--extended`, read from the instance's [env object](index.md#the-env-object):
 
 - Asked by the libraries: the mailer, the push library ([test-framework.md](test-framework.md#push-notifications-are-captured-too)), the marketing library's `add`/`sync`/`remove`, the newsletter generator and the blog auto-publisher.
-- Asked by a handler for its own outside work: signup's marketing sync, the marketing contact, email-preferences and webhook routes, and the payment transition handlers.
+- Asked by a handler for its own outside work: the sign-up's mailing lists and its mails, the marketing contact, email-preferences and webhook routes, and the payment transition handlers.
 - Do not add an `isTesting()` check around a new `send()` call: the seam already covers it.
 - Not covered: a send scheduled past `SEND_AT_LIMIT` is queued to `emails-queue` before the seam is reached (assert it there), and extended mode still sends real mail.
 - Stricter: four steps ask `ctx.isTesting()`, so extended mode holds them back too:
@@ -460,36 +488,38 @@ Outside extended mode, `Transactional.send()` **records** the email instead of d
 const capture = require('../../dist/test/utils/email-capture.js');
 
 capture.clearCaptured(omega);                // before the act
-await http.as('signup-emails').post('omega/user/signup', {});
+await http.as('signup-emails').post('omega/user/activity', { consent });
+// The job of the sign-up sends them: wait until users-signups/{uid} reads `completed`
 capture.readCaptured(omega);                 // [{ to, template, subject, summary, sendAt }]
 ```
 
-The record's `summary` is the rendered body reduced to visible text — where a test finds the product name a receipt exists to state. Field table and the fire-and-forget caveat: [test-framework.md](test-framework.md#testing-mode-email-capture--how-a-test-reads-what-was-sent).
+The record's `summary` is the rendered body reduced to visible text, where a test finds the product name a receipt exists to state. The field table, and what the capture is not: [test-framework.md](test-framework.md#testing-mode-email-capture--how-a-test-reads-what-was-sent).
 
 All email tests live under `test/email/`, mirroring the source at `src/omega/libraries/email/`:
 
 | Test file | What it tests | Extended? |
 |---|---|---|
-| `content/templates.test.js` | MJML rendering for all 4 email templates (11 tests) | No |
+| `content/templates.test.js` | MJML rendering for card/plain/order/feedback | No |
+| `content/link-values.test.js` | [The values of every link](#utm-auto-tagging) in a finished mail and newsletter: the brand's own, the `utm_` ones, the names in braces | No |
 | `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
-| `testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam (6 tests) | No |
+| `testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam | No |
 | `transactional.test.js` | Transactional email building (assertions on output shape) | No |
-| `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks (55 tests) | No |
+| `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
 | `transactional-send.test.js` | Single transactional email send via SendGrid | Yes |
-| `campaigns/send.test.js` | One real campaign through SendGrid, and [the clear](test-framework.md#a-live-campaign) that leaves nothing of it there. The clear's own cases run on the harness's fake (5 tests) | Only its two live cases |
+| `campaigns/send.test.js` | One real campaign through SendGrid, and [the clear](test-framework.md#a-live-campaign) that leaves nothing of it there. The clear's own cases run on the harness's fake | Only its two live cases |
 | `campaigns/provider-off.test.js` | A due campaign or newsletter [whose roles are off](marketing-campaigns.md#a-campaign-whose-roles-are-off), and one with no key | No |
 | `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
-| `newsletter/templates.test.js` | Newsletter MJML rendering (16 tests) | No |
+| `newsletter/templates.test.js` | Newsletter MJML rendering | No |
 | `newsletter/theme.test.js` | [The newsletter's colors](marketing-campaigns.md#the-newsletters-colors), in its pictures, links and button | No |
 | `newsletter/generate.test.js` | Full AI newsletter generation pipeline (5min timeout) | Yes |
 | `marketing/contact-lifecycle.test.js` | Contact lifecycle (add/sync/remove) | Yes |
 | `marketing/consent-lifecycle.test.js` | Consent webhook round-trip | Yes |
-| `content/render-content.test.js` | The [content-trust](#content-trust) render lanes (15 tests) | No |
-| `identity.test.js` | Config-driven identity + the loud failures (16 tests) | No |
-| `validation/case-corpus.test.js` | Address corpus for the free checks + NeverBounce parsing (69 tests) | No |
-| `content/sanitize-images.test.js` | Brand-image absolutization (5 tests) | No |
-| `marketing/consent-gate.test.js` | The marketing consent gate (21 tests) | No |
-| `unsubscribe-groups.test.js` | [Unsubscribe groups](#unsubscribe-groups) resolve from config, with marketing email off too, and a missing id fails loudly (8 tests) | No |
+| `content/render-content.test.js` | The [content-trust](#content-trust) render lanes | No |
+| `identity.test.js` | Config-driven identity + the loud failures | No |
+| `validation/case-corpus.test.js` | Address corpus for the free checks + NeverBounce parsing | No |
+| `content/sanitize-images.test.js` | Brand-image absolutization | No |
+| `marketing/consent-gate.test.js` | The marketing consent gate | No |
+| `unsubscribe-groups.test.js` | [Unsubscribe groups](#unsubscribe-groups) resolve from config, with marketing email off too, and a missing id fails loudly | No |
 
 - Extended tests (`TEST_EXTENDED_MODE`) send real emails to `_test-*@{domain}` addresses, and the live campaign to omega's own test address. See [test-framework.md](test-framework.md) for the full test framework reference.
 

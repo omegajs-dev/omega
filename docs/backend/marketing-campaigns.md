@@ -157,11 +157,12 @@ All campaign emails are rendered server-side via the unified MJML template syste
 
 Campaign content is **markdown** — converted to HTML via `renderContent()`, then passed to the resolved email template (default: `card`). The rendered HTML goes into SendGrid's `html_content` field on the Single Send.
 
-See [docs/backend/email-system.md](email-system.md) for the full template system reference (composable base blocks, template registry, all 4 email templates).
+See [docs/backend/email-system.md](email-system.md) for the full template system reference (composable base blocks, template registry, the email templates).
 
 ## Template Variables
 
-Resolved at send time via `powertools.template()`. Single braces `{var}` for campaign-level.
+- Filled in at send time by `resolveTemplateVars()` of `libraries/email/template-vars.js`, for the send and for a generated newsletter's links alike. Single braces `{var}` for campaign-level.
+- The dates, the season and the holiday are UTC's.
 
 | Variable | Example Output |
 |----------|---------------|
@@ -176,19 +177,18 @@ Resolved at send time via `powertools.template()`. Single braces `{var}` for cam
 
 ## UTM Auto-Tagging
 
-`libraries/email/utm.js` scans HTML for `<a href>` matching the brand's domain and appends UTM params. Applied to both marketing campaigns and transactional emails.
-
-Defaults: `utm_source=brand.id`, `utm_medium=email`, `utm_campaign=name`, `utm_content=type`. Override via `settings.utm` object.
+- Every link of a campaign and of a newsletter gets the brand's `utm_` values, and a campaign's own `settings.utm` wins over them: [email-system.md § UTM Auto-Tagging](email-system.md#utm-auto-tagging) is the rule's one home.
 
 ## Segments SSOT
 
-`SEGMENTS` dictionary in `constants.js` — 22 segment definitions. OMEGA creates them in SendGrid, @omega.js/backend resolves keys to provider IDs at runtime via `resolveSegmentIds()` (cached).
+The `SEGMENTS` dictionary in `constants.js` holds every definition. OMEGA creates them in SendGrid, @omega.js/backend resolves keys to provider IDs at runtime via `resolveSegmentIds()` (cached).
 
 | Category | Segments |
 |----------|----------|
-| Subscription (9) | `subscription_free`, `subscription_paid`, `subscription_trialing`, `subscription_cancelling`, `subscription_suspended`, `subscription_cancelled`, `subscription_churned`, `subscription_ever_paid`, `subscription_never_paid` |
-| Lifecycle (5) | `lifecycle_7d`, `lifecycle_30d`, `lifecycle_90d`, `lifecycle_6m`, `lifecycle_1y` |
-| Engagement (5) | `engagement_active_30d`, `engagement_active_90d`, `engagement_inactive_90d`, `engagement_inactive_5m`, `engagement_inactive_6m` |
+| Subscription | `subscription_free`, `subscription_paid`, `subscription_trialing`, `subscription_cancelling`, `subscription_suspended`, `subscription_cancelled`, `subscription_churned_paid`, `subscription_churned_trial`, `subscription_ever_paid`, `subscription_never_paid` |
+| Lifecycle | `lifecycle_7d`, `lifecycle_30d`, `lifecycle_90d`, `lifecycle_6m`, `lifecycle_1y` |
+| Engagement | `engagement_active_30d`, `engagement_active_90d`, `engagement_inactive_90d`, `engagement_inactive_5m`, `engagement_inactive_6m` |
+| Test | `test_admin` |
 
 Campaigns reference segments by SSOT key: `segments: ['subscription_free']`. Auto-translated to each role's provider IDs.
 
@@ -283,7 +283,7 @@ Pipeline:
 1. Resolve sources: `resolveSources({ sources, count: sourceCount || 6, categories })` — the unified blog/newsletter resolver (source-resolver.js). Each pick is a RANDOM source from the entry's `sources` array; failures follow the type hierarchy ($feed → other feeds → $parent; $parent → other parent items; nothing falls to $brand). Firestore-checked so used items never repeat, session-checked so one issue never gets duplicates. See [docs/backend/ghostii.md](ghostii.md#source-picking--fallback-hierarchy) for the full hierarchy.
 2. **structure.js** — Generic dispatcher. Resolves the active template, merges `BASE_SCHEMA` (universal fields: subject, preheader, signoff, citations) with the template's own `schema` fragment, calls the template's `buildPrompt({brand, newsletterConfig, sources})` to get the AI brief, runs the AI call, and normalizes the result via the template's optional `normalize()`. Default provider: `openai` (a brand picks another with `content.provider.structure`).
 3. **image-illustrator.js** (default): one flat-vector PNG per section in parallel (`Promise.all`), generated directly via `ctx.ai.image()` → `gpt-image-2`. Iterates `structure.sections`; templates whose content shape isn't section-based (e.g. field-report uses `dispatches`) populate `sections` in their `normalize()` step so this loop keeps working unchanged. The prompt enforces a clean flat 2D vector style (Stripe / Linear / undraw.co aesthetic) built from [the newsletter's colors](#the-newsletters-colors), on a white background, no text. **Legacy method:** set `marketing.newsletter.content.method.image = 'svg'` to use the older `svg-illustrator.js` (AI authors an `<svg>`, rasterized via `@resvg/resvg-js`). Both methods return the same `{ png: Buffer, fallback, meta }` contract.
-4. **mjml-template.js** — Resolves the template by name from `templates/index.js`, calls `template.build({structure, imagePaths, theme, ...})` for the MJML, compiles to email-safe HTML via the `mjml` package. Brand-domain links get UTM-tagged via the existing `tagLinks()` utility.
+4. **mjml-template.js**: resolves the template by name from `templates/index.js`, calls `template.build({structure, imagePaths, theme, ...})` for the MJML, compiles to email-safe HTML via the `mjml` package. Its links get [their `utm_` values](email-system.md#utm-auto-tagging) here, the names in braces in them filled in first.
 5. Mark used: `trackContentSource()` per source into the local `content-sources` collection — ONLY after generation succeeds. No PUT to the parent; the child tracks its own usage.
 
 > **Step 3 runs concurrently with the linked-article build** (see below) when `article.enabled` is on — both are slow AI calls, so they share one `Promise.all`. The article URL is stamped onto the lead section before steps 4/5 render.

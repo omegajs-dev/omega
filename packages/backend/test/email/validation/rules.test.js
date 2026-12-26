@@ -10,7 +10,7 @@ const dgram = require('node:dgram');
 const dns = require('node:dns');
 const { validate, isDisposable, isCorporate, DEFAULT_CHECKS, ALL_CHECKS } = require('../../../dist/omega/libraries/email/validation.js');
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, ownEnv, captureConsole } = require('@omega.js/backend/test');
 
 const HAS_MAILBOX_API_KEY = !!(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY);
 
@@ -456,6 +456,28 @@ describe('Email validation', () => {
     assert.notStrictEqual(result.checks.mailbox, undefined, 'Should have mailbox check');
     assert.strictEqual(result.checks.mailbox.skipped, true, 'Should be marked as skipped');
   });
+
+  // Each service answers with the person it was asked about, and this answer has no verdict
+  const ANSWERS_WITH_NO_VERDICT = {
+    NEVERBOUNCE_API_KEY: { status: 'success', address_info: { original_email: 'quentin.featherstone@example.com' } },
+    ZEROBOUNCE_API_KEY: { address: 'quentin.featherstone@example.com', firstname: 'Quentin', lastname: 'Featherstone' },
+  };
+
+  for (const [key, answer] of Object.entries(ANSWERS_WITH_NO_VERDICT)) {
+    test(`mailbox-answer-with-no-verdict-passes-the-address-and-is-logged-by-its-fields-alone (${key})`, async (t) => {
+      const env = ownEnv({ NEVERBOUNCE_API_KEY: undefined, ZEROBOUNCE_API_KEY: undefined, [key]: 'made-up-key' });
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      // The service is a cloud that costs money
+      t.mock.method(globalThis, 'fetch', async () => Response.json(answer));
+
+      const { valid } = await validate('quentin.featherstone@example.com', { checks: ['mailbox'], env });
+
+      const said = lines.join('\n');
+      assert.strictEqual(valid, true);
+      assert.ok(said.includes(Object.keys(answer).join(', ')), `a line names the fields: ${said}`);
+      assert.doesNotMatch(said, /quentin|featherstone/i);
+    });
+  }
 
   // --- Mailbox verification API checks (require TEST_EXTENDED_MODE + mailbox API key) ---
   test('mailbox-valid-email-passes', { skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY

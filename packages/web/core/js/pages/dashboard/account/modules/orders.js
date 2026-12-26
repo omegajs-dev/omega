@@ -1,4 +1,4 @@
-// The account's purchase history: ONE fetch per page load, read by both the
+// The account's purchase history: ONE request for each person, read by both the
 // Orders list and the Refund form.
 //
 // `payments-orders` is admin-only to clients and a one-time purchase writes
@@ -6,10 +6,9 @@
 // this route.
 import omega from '@omega.js/web/runtime';
 
-// The in-flight (or settled) request. Two sections ask for the same history in
-// the same breath — the account page loads every section's data at once — and
-// the answer does not change between them.
-let pending = null;
+// Whose history was asked for last, `{ uid, rows }`, or null. Two sections ask for the
+// same one in the same breath: the account page loads every section's data at once.
+let asked = null;
 
 // The order the customer picked "Request a refund" on, held from the click in
 // the Orders list until the Refund section is on screen. A section cannot write
@@ -18,31 +17,43 @@ let pending = null;
 let refundIntent = null;
 
 /**
- * The caller's own orders, newest first.
+ * This person's orders, newest first. The account can change while the answer is on its way,
+ * so a section asks whether it still shows this person before it draws them.
  *
+ * @param {string} uid - The account a section is drawn for
  * @param {object} [options]
  * @param {boolean} [options.refresh] - Ask the server again (after a refund went through)
  * @returns {Promise<object[]>} The order summaries the route hands back
  */
-export function fetchOrders({ refresh = false } = {}) {
-  if (refresh) {
-    pending = null;
+export async function fetchOrders(uid, { refresh = false } = {}) {
+  if (refresh || asked?.uid !== uid) {
+    asked = { uid, rows: fetchRows() };
   }
 
-  pending ||= omega.request(`${omega.getApiUrl()}/omega/user/orders`, {
+  const mine = asked;
+
+  try {
+    return await mine.rows;
+  } catch (error) {
+    // A failed history is not a page failure: the sections that read it say so
+    // themselves, and the next call asks again. A newer question stays.
+    if (asked === mine) {
+      asked = null;
+    }
+
+    throw error;
+  }
+}
+
+// A brand with no backend sells nothing: there are none, and nobody is asked
+async function fetchRows() {
+  const response = omega.config.backend && await omega.request(`${omega.getApiUrl()}/omega/user/orders`, {
     method: 'GET',
     timeout: 30000,
     tries: 2,
-  })
-    .then((response) => response?.orders || [])
-    .catch((error) => {
-      // A failed history is not a page failure: the sections that read it say so
-      // themselves. Clearing the memo lets the next section retry.
-      pending = null;
-      throw error;
-    });
+  });
 
-  return pending;
+  return response?.orders || [];
 }
 
 /**

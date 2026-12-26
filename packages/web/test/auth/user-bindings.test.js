@@ -3,20 +3,26 @@
  * @omega.js/account. A User is always truthy, so "signed in" is
  * `auth.user.authenticated`, and the sign-in identity is `auth.user.profile`.
  *
- * These pins run the REAL built markup in a page, under the client's own bindings
- * and the chrome's own first-paint script, over a real User.
+ * These pins run the REAL built markup in a page: under the client's own bindings
+ * over a real User, under the early script of the head alone, which shows the person
+ * the browser saved, and across the moment the main script lands.
  */
 const assert = require('node:assert/strict');
-const { describe, test, casePage } = require('@omega.js/web/test');
+const { describe, test, casePage, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const cheerio = require('cheerio');
-const { User } = require('../../dist/vendor/account/index.js');
+const { paintIdentity } = require('@omega.js/client/modules/identity-paint.js');
+const { callPage } = require('../../dist/vendor/devkit/test/page-call.js');
 
+const { authSite, ORIGIN } = require('../lib/auth-site.js');
 const { buildWith, buildSite, miniData } = require('../lib/build.js');
+const { googleAuth, AUTH } = require('../lib/google-auth.js');
 
 const SELECTOR_FIXTURE = path.join(__dirname, '..', 'fixtures', 'selector-site');
 const ACCOUNT = path.join(__dirname, '..', 'lib', 'page', 'account.js');
+
+const wait = { timeout: SPAWN_TIMEOUT };
 
 const ADA = {
   uid: 'u1',
@@ -24,11 +30,21 @@ const ADA = {
   displayName: 'Ada Lovelace',
   photoURL: 'https://img.brand.test/ada.png',
 };
+const PICTURE = { [`GET ${ADA.photoURL}`]: { body: '' } };
+
+// What the browser keeps of ADA from one page to the next.
+const SAVED = {
+  auth: { user: { authenticated: true, uid: ADA.uid, email: ADA.email, profile: { displayName: ADA.displayName, photoURL: ADA.photoURL } } },
+};
 
 const SIGNED_IN_ONLY = '[data-omega-bind="@show auth.user.authenticated"]';
 const SIGNED_OUT_ONLY = '[data-omega-bind="@hide auth.user.authenticated"]';
 const NAME = '[data-omega-bind="@text auth.user.profile.displayName"]';
+const EMAIL = '[data-omega-bind="@text auth.user.email"]';
 const AVATAR = '[data-omega-bind="@attr src auth.user.profile.photoURL"]';
+
+// The stock nav's own corner: the "Sign up" button beside the account menu.
+const NAV_CORNER = `:has(> ${SIGNED_IN_ONLY}):has(> ${SIGNED_OUT_ONLY})`;
 
 let pagesBuilding = null;
 
@@ -55,7 +71,7 @@ function markup(html, selector) {
  * null for nobody; answers what each `read` selector's first element shows after each.
  */
 async function bind(html, identities, read) {
-  const { load, call } = await casePage({ html, routes: { 'GET https://img.brand.test/ada.png': { body: '' } } });
+  const { load, call } = await casePage({ html, routes: PICTURE });
   await load({ account: ACCOUNT });
 
   return call(({ omega, account }, users, selectors) => users.map((identity) => {
@@ -67,23 +83,123 @@ async function bind(html, identities, read) {
   }), identities, read);
 }
 
+// Runs in the page: what it shows of its person, each part's values over the whole page.
+function partsOf() {
+  const values = (binding, read) => [...new Set(Array.from(document.querySelectorAll(`[data-omega-bind="${binding}"]`), read))];
+  const shown = ($element) => !$element.hidden;
+
+  return {
+    signedIn: values('@show auth.user.authenticated', shown),
+    signUp: values('@hide auth.user.authenticated', shown),
+    picture: values('@attr src auth.user.profile.photoURL', ($img) => $img.getAttribute('src')),
+    name: values('@text auth.user.profile.displayName', ($name) => $name.textContent),
+    email: values('@text auth.user.email', ($email) => $email.textContent),
+  };
+}
+
 /**
- * Load the built page's nav and its first-paint script, with `stored` as the
- * client's `_manager` storage blob; answers which of the two nav halves is hidden.
+ * What a built page shows in a browser whose client storage holds <stored>, with no module
+ * script of its own: only the config it reads and its inline scripts are left on it.
  */
-async function firstPaint(page, stored) {
-  const $ = cheerio.load(page);
-  const script = $('script:not([src])').toArray().map((element) => $(element).html()).find((text) => text.includes('Process binds'));
-  assert.ok(script, 'the page carries the first-paint nav script');
+async function firstLook(pages, address, stored) {
+  const $ = cheerio.load(pages.get(address));
+  $('script[src]').not('[src^="/build.js"]').remove();
+  $('link, iframe, video, source').remove();
+  $('img').not('[src^="data:"]').removeAttr('src').removeAttr('srcset');
 
-  const { call, page: tab } = await casePage({ html: `${markup(page, `:has(> ${SIGNED_IN_ONLY}):has(> ${SIGNED_OUT_ONLY})`)}<script>${script}</script>` });
-  await call((loaded, blob) => { localStorage.setItem('_manager', JSON.stringify(blob)); }, JSON.parse(JSON.stringify(stored)));
-  await tab.reload();
+  const { call, page } = await casePage({
+    url: `${ORIGIN}/start`,
+    routes: { [`GET ${address}`]: { body: $.html() }, 'GET /build.js': { body: pages.get('/build.js') }, ...PICTURE },
+  });
+  await call((loaded, held) => { localStorage.setItem('_manager', JSON.stringify(held)); }, stored);
+  await page.goto(`${ORIGIN}${address}`);
 
-  return call((loaded, shown, hidden) => ({
-    signedInOnly: document.querySelector(shown).hidden,
-    signedOutOnly: document.querySelector(hidden).hidden,
-  }), SIGNED_IN_ONLY, SIGNED_OUT_ONLY);
+  return page.evaluate(partsOf);
+}
+
+// In every page, ahead of its scripts: each value a part has had in a frame, in the order they came.
+function recordFrames(source) {
+  const read = (0, eval)(source);
+  window.__frames = {};
+  const look = () => {
+    for (const [part, values] of Object.entries(read())) {
+      window.__frames[part] = [...new Set([...(window.__frames[part] ?? []), ...values])];
+    }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}
+
+/** What each part has shown in the frames of this page so far, those of its present state included. */
+const framesOf = (page) => callPage(page, () => new Promise((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__frames)));
+}));
+
+const savedOn = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('_manager')).auth);
+
+/** Wait until the main script has written the account on this page. */
+const landed = (page) => page.waitForSelector(`${EMAIL}.omega-bound`, wait);
+
+/**
+ * Google's answer to what each page load asks it: whose session the browser kept. `given` is
+ * what it says of the person now, `ended` that nobody has that session, and `hold()`
+ * keeps the next answers back until the function it answers is called.
+ */
+function sessionCheck() {
+  const answered = googleAuth()[AUTH.lookup];
+  let held = Promise.resolve();
+  const check = {
+    given: {},
+    ended: false,
+    hold() {
+      const { promise, resolve } = Promise.withResolvers();
+      held = promise;
+      return resolve;
+    },
+    async route(request) {
+      await held;
+      if (check.ended) return { status: 400, json: { error: { code: 400, message: 'USER_NOT_FOUND' } } };
+      const [user] = answered(request).json.users;
+      return { json: { users: [{ ...user, ...check.given }] } };
+    },
+  };
+
+  return check;
+}
+
+/**
+ * A person signed in on a site whose plain pages carry the stock nav.
+ * @returns {Promise<object>} Their `tab`, `google`, the session check, `person`, what a landed page shows of
+ *   them, and `openWaiting(address)`: opens a page Google has not answered yet, and answers what its frames
+ *   showed until then (`before`) and the function that lets Google answer.
+ */
+async function signedInSite(t) {
+  const google = sessionCheck();
+  const nav = markup((await miniPages()).get('/'), NAV_CORNER);
+  const { tab, requests } = await authSite(t, {
+    pages: { '/': nav, '/blog': nav, '/pricing': nav },
+    routes: { [AUTH.lookup]: google.route, ...PICTURE },
+  });
+  const { page } = tab;
+  await page.evaluateOnNewDocument(recordFrames, `(${partsOf})`);
+  await tab.open('/signin');
+  await tab.signIn(ADA.email);
+  await tab.lands('/');
+  await landed(page);
+
+  const person = await page.evaluate(partsOf);
+  assert.deepStrictEqual([person.signedIn, person.signUp, person.email], [[true], [false], [ADA.email]], 'the premise: they are signed in');
+
+  async function openWaiting(address) {
+    const answer = google.hold();
+    const asked = requests(AUTH.lookup).length;
+    await tab.open(address);
+    await t.waitFor(() => assert.ok(requests(AUTH.lookup).length > asked, 'the main script runs, and asks'), wait);
+
+    return { before: await framesOf(page), answer };
+  }
+
+  return { tab, page, google, person, openWaiting };
 }
 
 describe('user-bindings', () => {
@@ -112,20 +228,89 @@ describe('user-bindings', () => {
     assert.strictEqual(name.text, 'Ada Lovelace');
   });
 
-  test('the first-paint nav script reads the stored User and flips the nav before boot', async () => {
+  // ─── Before any module script has run ───
+  test('a saved person is on the stock nav, the app sidebar and the account page before any module script has run', async () => {
     const pages = await miniPages();
-    const page = pages.get('/');
-    assert.ok(page, 'home page built');
+    const own = { signedIn: [true], picture: [ADA.photoURL], name: [ADA.displayName], email: [ADA.email] };
+    // The account page holds two of the three, and no "Sign up" button
+    for (const part of ['aside.omega-shell__sidebar', '#profile-form']) {
+      assert.ok(cheerio.load(pages.get('/dashboard/account'))(`${part} ${NAME}`).length > 0, `the premise: ${part} shows the name`);
+    }
 
-    // The client stores its auth state as-is, and a User serializes to its document
-    assert.deepStrictEqual(await firstPaint(page, { auth: { user: new User({}, ADA), denied: false } }), {
-      signedInOnly: false,
-      signedOutOnly: true,
-    }, 'the account dropdown shows for a stored signed-in User, and the sign-up button hides');
+    assert.deepStrictEqual(await firstLook(pages, '/', SAVED), { ...own, signUp: [false] });
+    assert.deepStrictEqual(await firstLook(pages, '/dashboard/account', SAVED), { ...own, signUp: [] });
+  });
 
-    assert.deepStrictEqual(await firstPaint(page, { auth: { user: new User(), denied: false } }), {
-      signedInOnly: true,
-      signedOutOnly: false,
-    }, 'a stored signed-out User leaves the dropdown hidden, and the sign-up button showing');
+  test('with nobody saved, the same pages are signed out from the start', async () => {
+    const pages = await miniPages();
+
+    // A browser nobody signed in on, and one somebody signed out on
+    for (const stored of [{}, { auth: null }]) {
+      const home = await firstLook(pages, '/', stored);
+      const account = await firstLook(pages, '/dashboard/account', stored);
+
+      assert.deepStrictEqual([home.signedIn, home.signUp, account.signedIn], [[false], [true], [false]], JSON.stringify(stored));
+    }
+  });
+
+  test('every built page holds one early script, in its head', async () => {
+    const early = String(paintIdentity);
+    // A feed and the config snapshot are no pages
+    const pages = [...await miniPages()].filter(([, content]) => String(content).includes('data-theme-id'));
+    const held = pages.map(([address, html]) => {
+      const $ = cheerio.load(html);
+      const holding = (place) => $(`${place} script`).toArray().filter((script) => $(script).html().includes(early)).length;
+      return { address, head: holding('head'), body: holding('body') };
+    });
+
+    assert.ok(held.length > 1, 'the site has pages');
+    assert.deepStrictEqual(held.filter(({ head, body }) => head !== 1 || body !== 0), []);
+  });
+
+  // ─── When the main script lands ───
+  test('the main script lands the same person with no part empty or signed out on the way', async (t) => {
+    const { page, person, openWaiting } = await signedInSite(t);
+
+    const { before, answer } = await openWaiting('/blog');
+    answer();
+    await landed(page);
+
+    assert.deepStrictEqual(before, person, 'ahead of the landing');
+    assert.deepStrictEqual(await framesOf(page), person, 'and with it');
+  });
+
+  test('a new name and a new picture change in place, and are saved', async (t) => {
+    const { page, google, person, openWaiting } = await signedInSite(t);
+    google.given = { displayName: ADA.displayName, photoUrl: ADA.photoURL };
+
+    const { before, answer } = await openWaiting('/blog');
+    answer();
+    await landed(page);
+
+    assert.deepStrictEqual(before, person, 'the page opens with what was saved');
+    assert.deepStrictEqual(await framesOf(page), {
+      ...person, name: [...person.name, ADA.displayName], picture: [...person.picture, ADA.photoURL],
+    });
+    assert.deepStrictEqual((await savedOn(page)).user.profile, { displayName: ADA.displayName, photoURL: ADA.photoURL });
+  });
+
+  test('a session that has ended turns the page signed out in place, and the next page is signed out from the start', async (t) => {
+    const { tab, page, google, person, openWaiting } = await signedInSite(t);
+    google.ended = true;
+
+    const { before, answer } = await openWaiting('/blog');
+    answer();
+    await landed(page);
+    const now = await page.evaluate(partsOf);
+
+    assert.deepStrictEqual(before, person, 'the person shows until Google has answered');
+    assert.deepStrictEqual([now.signedIn, now.signUp], [[false], [true]]);
+    assert.strictEqual(await savedOn(page), null);
+
+    await tab.open('/pricing');
+    await landed(page);
+    const next = await framesOf(page);
+    assert.deepStrictEqual([next.signedIn, next.signUp], [[false], [true]]);
+    assert.deepStrictEqual([...next.name, ...next.email].filter((word) => [...person.name, ...person.email].includes(word)), []);
   });
 });

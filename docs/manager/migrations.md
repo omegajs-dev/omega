@@ -22,6 +22,10 @@ An unknown `--migration=<name>` lists the available ones and skips.
 | `payments-intents` | The same fold on `payments-intents`, the upstream copy of the same degradation. |
 | `payment-provider` | The [#428](https://github.com/omegajs-dev/omega/issues/428) word rename's DATA half: the stored `processor` field → `provider`, across all five payment-touching collections (`users.subscription.payment.processor`, `payments-orders.processor`, `payments-intents.processor`, `payments-webhooks.processor`, `payments-disputes.alert.processor`). |
 
+- **What `users` does with the terms**: it fills in an agreement only for an account whose record says nothing about them, one from before there was a consent record. It never writes over "not agreed" ([consent.md](../backend/consent.md#legacy-user-migration)).
+  - It marks every account that agreed as finished, and leaves an account made in the last day alone.
+  - Run it with the backend's deploy: until then an old account without the mark is taken for a new one at its next visit, and gets the welcome mails.
+
 Register a new one by adding a handler in `src/services/migrations/ensure/` and an entry in
 `operations.js`'s `OPERATIONS.migrations`.
 

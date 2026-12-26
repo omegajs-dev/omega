@@ -91,7 +91,8 @@
   --omega-ease: cubic-bezier(0.25, 0.5, 0.35, 1);
 
   // The brand's own color, for a shape with words in --omega-accent-ink on it; whatever is
-  // drawn reads --omega-accent. One color until brand.color's ramp tells them apart.
+  // drawn reads --omega-accent. One color until brand.color's ramp tells them apart, or a
+  // theme does: classy's own sheet (css/base/_root.scss) sets the last two in dark mode.
   --omega-accent-fill: var(--omega-accent);
   --omega-accent-fill-rgb: var(--omega-accent-rgb);
   --omega-accent-fill-hover: var(--omega-accent-hover);

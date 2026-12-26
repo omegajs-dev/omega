@@ -7,7 +7,7 @@ import { sendOrderEmail, formatDate } from '../send-email.js';
 export default async function ({ ctx, before, after, order, uid, userDoc }) {
   ctx.log(`Transition [subscription/payment-failed]: uid=${uid}, product=${after.product?.id}, previousStatus=${before?.status}`);
 
-  sendOrderEmail({
+  return sendOrderEmail({
     template: 'order',
     subject: `Payment failed for order #${order?.id || ''}`,
     categories: ['order/payment-failed'],

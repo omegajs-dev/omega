@@ -7,13 +7,17 @@
  * (status, body, omega-properties header) is the route round-trip suites'.
  *
  * Every case builds its Context on a REAL Omega instance booted from the
- * bundled fixture (test/lib/_boot-omega.js), so the file runs with or
- * without an emulator.
+ * bundled fixture (test/lib/_boot-omega.js). The cases of a signed-in request
+ * alone read a project of their own on the emulator.
  */
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
+const { Omega: ClientOmega } = require('@omega.js/client');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega } = require('../lib/_own-omega.js');
+const { idTokenOf } = require('../lib/_signup-lane.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -184,5 +188,39 @@ describe('Context shape + report() + one-door error semantics', () => {
     assert.strictEqual(ctx.constant, undefined, 'the pastTime constant is gone');
     assert.strictEqual(ctx.settings, undefined, 'ctx.data replaces ctx.settings');
     assert.strictEqual(ctx.parseMultipartFormData, undefined, 'parseMultipart() replaces it');
+  });
+});
+
+describe('the profile of a request\'s person', () => {
+  // An account with no name and no picture
+  const ADA = { uid: 'ada-lovelace', email: 'ada@example.com' };
+  const API_KEY = 'the-api-key-of-the-case';
+
+  /** Who `ctx.user` is on a request that carries the credential `bearerOf` answers for the case's project. */
+  async function personBehind(bearerOf) {
+    const { admin, projectId } = await ownFirestore({
+      docs: { [`users/${ADA.uid}`]: { auth: { ...ADA }, api: { clientId: 'client-of-ada', privateKey: API_KEY } } },
+      authUsers: [{ ...ADA, emailVerified: true }],
+    });
+    const req = { method: 'GET', headers: { authorization: `Bearer ${bearerOf(projectId)}` }, path: '', query: {}, body: {} };
+    const ctx = new Context(ownOmega({ admin }), { req });
+    await ctx.authenticate();
+
+    return ctx.user;
+  }
+
+  test('a-person-with-no-picture-has-the-one-a-page-shows-them', async () => {
+    const { profile } = await personBehind((projectId) => idTokenOf(ADA, projectId));
+    const onPage = new ClientOmega().auth._identity({ ...ADA, displayName: null, photoURL: null, emailVerified: true, providerData: [] });
+
+    assert.strictEqual(new URL(profile.photoURL).hostname, 'ui-avatars.com');
+    assert.deepStrictEqual([profile.displayName, profile.photoURL], [onPage.displayName, onPage.photoURL]);
+  });
+
+  test('a-request-with-an-api-key-has-an-empty-profile', async () => {
+    const user = await personBehind(() => API_KEY);
+
+    assert.strictEqual(user.uid, ADA.uid, 'the key names the account');
+    assert.deepStrictEqual(user.profile, { displayName: null, photoURL: null, emailVerified: false });
   });
 });

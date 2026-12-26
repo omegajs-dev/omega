@@ -1,3 +1,5 @@
+import { mailName } from '../../../libraries/email/constants.js';
+
 /**
  * GET /user/data-request - Check data request status or download data
  *
@@ -173,8 +175,8 @@ export default async ({ ctx, omega, user, data }) => {
 
   ctx.log(`Data request ${requestId} downloaded by user ${uid} (download #${downloads})`);
 
-  // Send download confirmation email (fire-and-forget)
-  sendDownloadEmail(ctx, user, requestId, downloads);
+  // Before the answer: a function that has answered may send nothing more
+  await sendDownloadEmail(ctx, user, requestId, downloads);
 
   return ctx.respond({
     request: { id: requestId, ...request, downloads: downloads },
@@ -183,17 +185,16 @@ export default async ({ ctx, omega, user, data }) => {
 };
 
 /**
- * Send data download confirmation email (fire-and-forget)
+ * Send data download confirmation email. It never rejects: the data goes out without its mail.
  */
 function sendDownloadEmail(ctx, user, requestId, downloads) {
-  const omega = ctx.omega;
   const mailer = ctx.email;
   const uid = user.auth.uid;
-  const firstName = user.personal?.name?.first;
+  const firstName = mailName(user.personal?.name?.first);
   const greeting = firstName ? `Hey ${firstName}, your` : 'Your';
   const downloadDate = ctx.meta.startTime.timestamp;
 
-  mailer.send({
+  return mailer.send({
     to: user,
     sender: 'account',
     categories: ['account/data-request-download'],

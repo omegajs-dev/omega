@@ -51,6 +51,7 @@ describe('storage', () => {
 
 - **`clientPage({ config, modules, stubs, ...casePage options })`** opens the case's page with the client loaded, and calls `omega.initialize(config)` when a config is named. It answers what `casePage` answers.
 - **`PAGE_CONFIG`** turns off every service that starts requests or timers of its own. A case spreads it and names what it needs: `{ ...PAGE_CONFIG, environment: 'production' }`.
+  - Its brand has a backend. A case about a brand with none says `backend: false`, and one about push notifications turns `pushNotifications` on.
 - Every page starts with empty storage and cookies, and closes when its case ends, so no hook clears or disposes anything.
 - An error a case raises in its page on purpose needs the page's own `preventDefault()` on it, since one outside a `call` fails the case.
 
@@ -70,8 +71,15 @@ describe('the signed-in account', { skip: needs('firebase', 'java') }, () => {
 
 - The emulators, the accounts, the hand-on routes and the client `config` on their ports are devkit's `startFirebase` ([docs/devkit/index.md](../devkit/index.md#test-modules-srctest)), the one home every package's Firebase SDK suites boot on.
 - `account({ doc })` signs up an account of the case's own, with its `users/{uid}` document. `seed`, `disable` and `remove` change what the server holds, and `read` answers a document as it stands.
+- The `doc` is laid over a settled one, a person who signed up, agreed to the terms and has just been seen (devkit's `settledDoc`), so the page has nothing to tell the backend by itself. `doc: null` writes none at all.
+- `page(options)` answers the page's own `POST /omega/user/activity` that the person has agreed. A case about that request names the route itself.
 - `page(options)` is a `clientPage` booted on these emulators: the real Firebase SDK runs in it, and each of its calls is handed on from Node.
 - A route the case names takes that one call's place, for an answer the emulator never gives (a server fault, an expired token). Its key is one of devkit's (`TOKEN`, `LOOKUP`, `LISTEN`), from `@omega.js/devkit/test/firebase-emulator`.
+- `refuse(uid, refused)` makes the rules deny a person's document from then on, or allow it again. `account({ refused: true })` starts that way.
+- `returning(account)` is the page of a visitor who comes back with a saved session, the client loaded and not booted.
+- `restoring(t, account)` is that page booted, while Firebase still waits for the Auth server's answer about the session. The case lets it through with `answer()`.
+- `connection()`, from the same file, takes the page's connection to Firestore away (`drop()`) and gives it back (`restore()`): name its `route` for `LISTEN`.
+- In the page, `test/lib/page/auth.js` watches the listener on the account: `readsOf(omega)` records each read it lands, and `holdReads(omega)` holds them until `release()`.
 
 ## See also
 

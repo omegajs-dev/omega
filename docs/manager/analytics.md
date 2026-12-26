@@ -43,6 +43,7 @@ brand `.env` as `GOOGLE_ANALYTICS_SECRET_{TARGET}`
 ([#434](https://github.com/omegajs-dev/omega/issues/434)). The delivery step composes it into the
 runtime env of the backend, the desktop app and the extension as `GOOGLE_ANALYTICS_SECRET`.
 
+- On GitHub each keeps its long name, in the repo's secrets and in the run: `GOOGLE_ANALYTICS_SECRET_BACKEND`, `_DESKTOP` and `_EXTENSION`. So no target takes another's.
 - The website's secret stays in the brand's `.env`: a web page reports through its own Google tag, so no deploy sends it or asks for it.
 
 ## Near-zero input

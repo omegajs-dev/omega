@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const {
   workflowSecretKeys, renderSecretsBlock, bakeKeys, publishSecretKeys,
   envFileKeys, renderEnvFileKeys, artifactEnvValues,
-  WORKFLOW_OWNED_KEYS, DELIVERY_MODES, deliveredKeys,
+  WORKFLOW_OWNED_KEYS, DELIVERY_MODES, deliveredKeys, ENV_SCHEMA,
 } = require('../../src/index.js');
 
 // A miniature schema: one entry per rule the renderer applies.
@@ -22,7 +22,7 @@ const FIXTURE = [
   { name: 'GH_TOKEN',        owner: 't', targets: ['web'],              group: 'github',           secret: true,  required: false, delivery: { web: 'ci' },                   description: 'The workflow template declares this one itself.' },
   { name: 'WEB_CI',          owner: 't', targets: ['web'],              group: 'captcha',          secret: false, required: false, delivery: { web: 'ci' },                   description: 'Injected into the web build step.' },
   { name: 'MACHINE_PATH',    owner: 't', targets: ['web'],              group: 'fontawesome',      secret: false, required: false, delivery: { web: 'ci' }, machineLocal: true, description: 'A developer-machine path — never published.' },
-  { name: 'STREAM_SECRET_WEB', owner: 't', targets: ['web'],            group: 'machine',          secret: true,  required: false, delivery: { web: 'ci' }, deliverAs: 'STREAM_SECRET', description: 'Delivered under its runtime name.' },
+  { name: 'STREAM_SECRET_WEB', owner: 't', targets: ['web'],            group: 'machine',          secret: true,  required: false, delivery: { web: 'ci' }, deliverAs: 'STREAM_SECRET', description: 'Sent under its `.env` name, read under the short one.' },
   { name: 'BAKED',           owner: 't', targets: ['extension'],        group: 'machine',          secret: true,  required: false, delivery: { extension: 'bake' }, publicAtRest: true, description: 'Written into the shipped artifact.' },
   { match: /^DYNAMIC_.+$/,   owner: 't', targets: ['backend'],          group: 'backend-services', secret: true,  required: false, delivery: { backend: 'env' },              description: 'A pattern family — no fixed name to render.' },
 ];
@@ -52,10 +52,10 @@ describe('env-delivery', () => {
 
   test('workflowSecretKeys(): ci and bake, sorted, machine-local dropped', () => {
     // BACKEND_ONLY is 'env' (it never reaches a runner); MACHINE_PATH is a
-    // developer-machine value; STREAM_SECRET_WEB rides its deliverAs name
+    // developer-machine value; STREAM_SECRET_WEB keeps its `.env` name on GitHub
     assert.deepStrictEqual(workflowSecretKeys('web', { schema: FIXTURE }), [
       'GH_TOKEN',
-      'STREAM_SECRET',
+      'STREAM_SECRET_WEB',
       'WEB_CI',
     ]);
 
@@ -70,7 +70,7 @@ describe('env-delivery', () => {
     const block = renderSecretsBlock('web', { schema: FIXTURE });
 
     assert.strictEqual(block, [
-      'STREAM_SECRET: ${{ secrets.STREAM_SECRET }}',
+      'STREAM_SECRET_WEB: ${{ secrets.STREAM_SECRET_WEB }}',
       'WEB_CI: ${{ secrets.WEB_CI }}',
     ].join('\n  '));
 
@@ -83,7 +83,7 @@ describe('env-delivery', () => {
   test('renderSecretsBlock(): the indent is the caller\'s, and an empty block is still valid YAML', () => {
     const indented = renderSecretsBlock('web', { schema: FIXTURE, indent: '      ' });
     assert.strictEqual(indented, [
-      'STREAM_SECRET: ${{ secrets.STREAM_SECRET }}',
+      'STREAM_SECRET_WEB: ${{ secrets.STREAM_SECRET_WEB }}',
       'WEB_CI: ${{ secrets.WEB_CI }}',
     ].join('\n      '));
 
@@ -144,13 +144,42 @@ describe('env-delivery', () => {
     assert.deepStrictEqual(bakeKeys('web'), [], 'the web build bakes nothing — the client blob reads the runner env');
   });
 
-  // The website's secret composes under the one name the desktop app and the extension send
-  // theirs under, so one sent from here would write over theirs in the repo.
+  // A page reports through its own Google tag, so no run of the website has a use for it
   test('web: a filled Analytics secret is neither sent nor injected, under either of its names', () => {
     const values = { GOOGLE_ANALYTICS_SECRET: 'x', GOOGLE_ANALYTICS_SECRET_WEB: 'x' };
 
     assert.deepStrictEqual(publishSecretKeys('web', { values }), ['CLOUDFLARE_TOKEN', 'GH_TOKEN', 'OMEGA_LICENSE_KEY']);
     assert.strictEqual(renderSecretsBlock('web', { values }), 'OMEGA_LICENSE_KEY: ${{ secrets.OMEGA_LICENSE_KEY }}');
+  });
+
+  test('each target\'s run is handed the Analytics secret of its own stream, and no other target\'s', () => {
+    // A composed env holds the secret under the short name, which is no key of the brand's own
+    const values = { GOOGLE_ANALYTICS_SECRET: 'x' };
+    const lines = (target) => renderSecretsBlock(target, { values }).split('\n').map((line) => line.trim()).filter((line) => line.includes('ANALYTICS'));
+
+    assert.deepStrictEqual(lines('backend'), ['GOOGLE_ANALYTICS_SECRET_BACKEND: ${{ secrets.GOOGLE_ANALYTICS_SECRET_BACKEND }}']);
+    assert.deepStrictEqual(lines('desktop'), ['GOOGLE_ANALYTICS_SECRET_DESKTOP: ${{ secrets.GOOGLE_ANALYTICS_SECRET_DESKTOP }}']);
+    assert.deepStrictEqual(lines('extension'), ['GOOGLE_ANALYTICS_SECRET_EXTENSION: ${{ secrets.GOOGLE_ANALYTICS_SECRET_EXTENSION }}']);
+
+    // The backend's workflow writes its .env from what the run holds, so both use one name
+    assert.deepStrictEqual(envFileKeys('backend', { values }).filter((key) => key.includes('ANALYTICS')), ['GOOGLE_ANALYTICS_SECRET_BACKEND']);
+  });
+
+  /** The names GitHub holds one entry of the real schema under, whichever targets send it. */
+  const sentAs = (entry) => [...new Set(Object.keys(entry.delivery || {}).flatMap((target) => publishSecretKeys(target, { schema: [entry] })))];
+
+  // One repo holds the secrets of every target, so a shared name is one key written over another
+  test('no two keys of the schema are sent to GitHub under one name', () => {
+    const names = ENV_SCHEMA.flatMap(sentAs);
+
+    assert.deepStrictEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+  });
+
+  test('a key of the schema with one name is sent to GitHub under it', () => {
+    const others = ENV_SCHEMA.filter(({ name, deliverAs }) => name && !deliverAs)
+      .flatMap((entry) => sentAs(entry).filter((sent) => sent !== entry.name).map((sent) => `${entry.name}: ${sent}`));
+
+    assert.deepStrictEqual(others, []);
   });
 
   test('a workflow-owned key is PUBLISHED and never re-rendered, so the workflow holds no duplicate mapping key', () => {
@@ -177,7 +206,7 @@ describe('env-delivery', () => {
 
     // The other three targets are untouched: their artifacts carry no .env, so
     // an `env` delivery there would be a key nothing reads.
-    assert.deepStrictEqual(workflowSecretKeys('web', { schema: FIXTURE }), ['GH_TOKEN', 'STREAM_SECRET', 'WEB_CI']);
+    assert.deepStrictEqual(workflowSecretKeys('web', { schema: FIXTURE }), ['GH_TOKEN', 'STREAM_SECRET_WEB', 'WEB_CI']);
     assert.deepStrictEqual(workflowSecretKeys('extension', { schema: FIXTURE }), ['BAKED']);
   });
 
@@ -213,6 +242,9 @@ describe('env-delivery', () => {
 
     assert.deepStrictEqual(composed.BACKEND_RUNNER, 'runner-only', 'it filters, it never mutates the composed map');
     assert.deepStrictEqual(artifactEnvValues('web', composed, { schema: FIXTURE }), composed, 'a target with no `ci` claim on these keys keeps them all');
+
+    // Composed values hold a renamed key under its short name, so that is the name it is stripped by
+    assert.deepStrictEqual(artifactEnvValues('web', { STREAM_SECRET: 'runner-only', OWN_KEY: 'kept' }, { schema: FIXTURE }), { OWN_KEY: 'kept' });
   });
 
   test('backend: the real inventory the workflow injects and writes', () => {
@@ -252,7 +284,7 @@ describe('env-delivery', () => {
       'DIGICERT_API_KEY',
       'DIGICERT_KEYPAIR_ALIAS',
       'GH_TOKEN',
-      'GOOGLE_ANALYTICS_SECRET',
+      'GOOGLE_ANALYTICS_SECRET_DESKTOP',
       'OMEGA_LICENSE_KEY',
       'SIGNTOOL_PATH',
       'SNAPCRAFT_STORE_CREDENTIALS',
@@ -280,7 +312,7 @@ describe('env-delivery', () => {
       'FIREFOX_API_KEY',
       'FIREFOX_API_SECRET',
       'GH_TOKEN',
-      'GOOGLE_ANALYTICS_SECRET',
+      'GOOGLE_ANALYTICS_SECRET_EXTENSION',
       'OMEGA_LICENSE_KEY',
     ]);
 
@@ -400,13 +432,13 @@ describe('env-delivery', () => {
 
     // web: no file mode, so the custom key is a runner value only
     assert.deepStrictEqual(deliveredKeys('web', ['ci', 'bake'], { schema: FIXTURE, values }), [
-      'CUSTOM_THING', 'GH_TOKEN', 'STREAM_SECRET', 'WEB_CI',
+      'CUSTOM_THING', 'GH_TOKEN', 'STREAM_SECRET_WEB', 'WEB_CI',
     ]);
     assert.deepStrictEqual(deliveredKeys('web', ['env'], { schema: FIXTURE, values }), []);
 
     // A family member the schema delivers elsewhere stays there
     assert.deepStrictEqual(deliveredKeys('web', ['ci', 'bake'], { schema: FIXTURE, values: { DYNAMIC_THING: 'x' } }), [
-      'GH_TOKEN', 'STREAM_SECRET', 'WEB_CI',
+      'GH_TOKEN', 'STREAM_SECRET_WEB', 'WEB_CI',
     ]);
   });
 });

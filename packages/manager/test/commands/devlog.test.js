@@ -6,9 +6,10 @@
  * resolution + dry-run path. No live GitHub or Ghostii calls.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, runOk, ownEnv, applyEnv, changedEnvNames } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk, ownEnv, applyEnv, captureConsole, changedEnvNames } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 
 const { recordBrand } = require('@omega.js/config');
 
@@ -62,6 +63,14 @@ function fakeApi(routes) {
     },
   };
 }
+
+/** The error of a failed `gh` call: GitHub's own words, which `gh` prints on stderr. */
+function ghError(words) {
+  const stderr = `${words}\n`;
+  return Object.assign(new Error(`gh api failed: ${stderr}`), { status: 1, stderr });
+}
+
+const NOT_FOUND = 'gh: Not Found (HTTP 404)';
 
 /** A gh commits-endpoint entry. */
 function ghCommit(message, { login = 'ian', authorName = 'Ian' } = {}) {
@@ -210,7 +219,7 @@ describe('devlog', () => {
         ],
       },
       { match: /repos\/fixture-org\/active\/commits/, body: [ghCommit('feat: ship the thing')] },
-      { match: /repos\/other-org\/brand-repo\/commits/, body: new Error('gh command failed: 404') },
+      { match: /repos\/other-org\/brand-repo\/commits/, body: ghError(NOT_FOUND) },
     ]);
 
     const { commits, repos } = collectCommits({
@@ -222,7 +231,7 @@ describe('devlog', () => {
       includePrivate: false,
     });
 
-    // Only `active` produced commits; the missing brand repo skipped quietly
+    // Only `active` produced commits; GitHub has no such brand repo yet
     assert.deepStrictEqual(repos, ['fixture-org/active']);
     assert.strictEqual(commits.length, 1);
     assert.strictEqual(commits[0].message, 'feat: ship the thing');
@@ -264,6 +273,74 @@ describe('devlog', () => {
     const { commits } = collectCommits({ api, brandRepos: [{ owner: 'o', repo: 'r' }], since: SINCE() });
 
     assert.deepStrictEqual(commits.map((c) => c.message), ['feat: page one', 'feat: page two']);
+  });
+
+  // An article without that repo's work would go live, and a second run writes a second one
+  for (const [what, body, words] of [
+    ['a server error', ghError('gh: Internal Server Error (HTTP 500)'), /HTTP 500/],
+    ['too many requests', ghError('gh: API rate limit exceeded (HTTP 429)'), /HTTP 429/],
+    ['a refusal', ghError('gh: Resource not accessible by personal access token (HTTP 403)'), /HTTP 403/],
+    ['no answer at all', ghError('error connecting to api.github.com'), /error connecting to api\.github\.com/],
+    ['a body that is not JSON', '<html>Bad gateway</html>', /JSON/],
+  ]) {
+    test(`devlog: ${what} for one repo's commits stops the run, and the writer is never called`, async () => {
+      const brandRoot = stageBrandDir(mkTmp('omega-devlog-unread-'), 'brand-b', { config: devlogConfig('brand-b') });
+      const written = [];
+
+      await assert.rejects(runDevlog(brandRoot, { dryRun: true }, {
+        githubApi: fakeApi([
+          { match: /^orgs\/fixture-org\/repos/, body: [{ name: 'tool', archived: false, private: false, pushed_at: FRESH() }] },
+          { match: /repos\/fixture-org\/tool\/commits/, body: [ghCommit('feat: sharpen the tool')] },
+          { match: /repos\/fixture-org\/brand-b-omega\/commits/, body },
+        ]),
+        generatePost: async ({ commits }) => {
+          written.push(commits);
+          return POST;
+        },
+      }), { message: words });
+
+      assert.deepStrictEqual(written, []);
+    });
+  }
+
+  for (const [what, words, says] of [
+    ['a repo GitHub does not have', NOT_FOUND, /o\/gone: not on GitHub/],
+    ['a repo with no commit yet', 'gh: Git Repository is empty. (HTTP 409)', /o\/gone: empty/],
+  ]) {
+    test(`devlog: ${what} is named as that, and the other repos' commits are kept`, (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const api = fakeApi([
+        { match: /repos\/o\/gone\/commits/, body: ghError(words) },
+        { match: /repos\/o\/here\/commits/, body: [ghCommit('feat: kept')] },
+      ]);
+
+      const { commits, repos } = collectCommits({ api, brandRepos: [{ owner: 'o', repo: 'gone' }, { owner: 'o', repo: 'here' }], since: SINCE() });
+
+      assert.deepStrictEqual(repos, ['o/here']);
+      assert.deepStrictEqual(commits.map((c) => c.message), ['feat: kept']);
+      assert.match(stripVTControlCharacters(lines.join('\n')), says);
+    });
+  }
+
+  // For an organization the person's list holds the public repos alone, so the private ones would drop out unsaid
+  test('devlog: an organization\'s list that fails stops the run, and the person\'s list is never asked', () => {
+    const api = fakeApi([{ match: /^orgs\/fixture-org\/repos/, body: ghError('gh: Internal Server Error (HTTP 500)') }]);
+
+    assert.throws(() => collectCommits({ api, orgs: ['fixture-org'], since: SINCE() }), { message: /HTTP 500/ });
+
+    assert.deepStrictEqual(api.calls.filter((call) => call.startsWith('api users/')), []);
+  });
+
+  test('devlog: an owner that is no organization is read from the person\'s list', () => {
+    const api = fakeApi([
+      { match: /^orgs\/a-person\/repos/, body: ghError(NOT_FOUND) },
+      { match: /^users\/a-person\/repos/, body: [{ name: 'tool', archived: false, private: false, pushed_at: FRESH() }] },
+      { match: /repos\/a-person\/tool\/commits/, body: [ghCommit('feat: sharpen the tool')] },
+    ]);
+
+    const { repos } = collectCommits({ api, orgs: ['a-person'], since: SINCE() });
+
+    assert.deepStrictEqual(repos, ['a-person/tool']);
   });
 
   test('devlog: generate groups the digest by repo, labels mapped projects, and grounds links in real work', async () => {
@@ -479,10 +556,11 @@ describe('devlog', () => {
     const api = fakeApi([
       { match: /^orgs\/fixture-org\/repos/, body: [{ name: 'tool', archived: false, private: false, pushed_at: FRESH() }] },
       { match: /repos\/fixture-org\/tool\/commits/, body: [ghCommit('feat: sharpen the tool')] },
-      { match: /repos\/fixture-org\/brand-b\/commits/, body: new Error('404') },
+      { match: /repos\/fixture-org\/brand-b-omega\/commits/, body: ghError(NOT_FOUND) },
     ]);
 
-    const report = await runDevlog(brandRoot, { dryRun: true }, {
+    const home = path.join(tmp, 'home');
+    const report = await runDevlog(brandRoot, { dryRun: true, env: ownEnv({ OMEGA_HOME: home }) }, {
       githubApi: api,
       generatePost: async ({ commits, projectMap }) => {
         assert.deepStrictEqual(Object.keys(projectMap).sort(), ['brand-b-omega']);
@@ -495,6 +573,7 @@ describe('devlog', () => {
     assert.strictEqual(report.commits, 1);
     assert.strictEqual(report.previewPath, path.join(brandRoot, '.omega', 'devlog', 'sharpen-the-tool.md'));
     assert.ok(fs.readFileSync(report.previewPath, 'utf8').includes('layout: blueprint/blog/post'));
+    assert.strictEqual(fs.existsSync(home), false, 'nothing of the machine\'s own is written');
   });
 
   // the company layer is a layer likeany other: the shared `.env` inside

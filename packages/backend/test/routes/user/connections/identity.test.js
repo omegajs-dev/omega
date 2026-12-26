@@ -20,9 +20,12 @@ const spotify = require('../../../../dist/omega/routes/user/connections/provider
 const twitch = require('../../../../dist/omega/routes/user/connections/providers/twitch.js');
 const kick = require('../../../../dist/omega/routes/user/connections/providers/kick.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { connectionsLane } = require('../../../lib/_connections-lane.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+
+// No code is traded for a service with no client id
+applyEnv({ CONNECTIONS_IDENTITY_FIXTURE_793_CLIENT_ID: 'client-id-793' });
 
 const PROVIDER_ID = 'identity-fixture-793';
 const OWNER_UID = 'owner-793';

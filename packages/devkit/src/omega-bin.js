@@ -419,7 +419,8 @@ async function updateMonorepo({ root, args }) {
 
   // Loaded here alone: no other verb the dispatcher routes needs them
   const { parseArgv } = require('./argv.js');
-  const { detectNpu, readHold, runUpdate, updateFlags } = require('./update.js');
+  const { installRoute } = require('./safe-install.js');
+  const { readHold, runUpdate, updateFlags } = require('./update.js');
   const { collectManifests } = require('./workspaces.js');
   const flags = updateFlags(parseArgv(rest));
   const manifest = readPackage(root);
@@ -430,10 +431,10 @@ async function updateMonorepo({ root, args }) {
     : packages.filter((pkg) => tokens.some((token) => picks(token, pkg)));
 
   // Every package installs from this one root, so npm is asked once for them all
-  const hasNpu = detectNpu();
+  const route = installRoute();
   let hold = null;
   try {
-    if (!flags.forceFresh) hold = await readHold({ dir: root, hasNpu });
+    if (!flags.forceFresh) hold = await readHold({ dir: root, route });
   } catch (error) {
     if (error.stopped) return error.exitCode;
     console.error(`omega: ${error.message}`);
@@ -444,7 +445,7 @@ async function updateMonorepo({ root, args }) {
   for (const { dirName, dir, manifest: { name = dirName } } of picked) {
     console.error(`omega: ${name}: omega update ${rest.join(' ')}`.trimEnd());
     try {
-      await runUpdate({ dir, skip, ...flags, hasNpu, hold });
+      await runUpdate({ dir, skip, ...flags, route, hold });
     } catch (error) {
       if (error.stopped) return error.exitCode;
       console.error(`omega: ${name}: ${error.message}`);

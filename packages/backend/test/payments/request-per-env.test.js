@@ -14,7 +14,7 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const assert = require('node:assert/strict');
-const { describe, test, before, after, applyEnv, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, before, after, applyEnv, emulator } = require('@omega.js/backend/test');
 
 const onWrite = loadHandler(require.resolve('../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 const route = (action, provider) => require(`../../dist/omega/routes/payments/${action}/providers/${provider}.js`);
@@ -173,7 +173,7 @@ describe('Each provider request carries the key of its own instance', () => {
     assert.strictEqual(onSandbox.every(Boolean), true, 'every request goes to the host the instance logged in at');
   });
 
-  test('chargebee, the webhook backfill included', async (t) => {
+  test('chargebee, the webhook backfill included', async () => {
     const { admin } = await ownFirestore({
       docs: { [`payments-webhooks/${EVENT_ID}`]: webhook, [`users/${UID}`]: { subscription: { payment: { resourceId: RESOURCE_ID } } } },
       authUids: [UID],
@@ -189,8 +189,8 @@ describe('Each provider request carries the key of its own instance', () => {
         const snapshot = { data: () => webhook };
 
         await onWrite({ ctx, change: { before: snapshot, after: snapshot }, context: { params: { eventId: EVENT_ID } } });
-        // The backfill runs beside the webhook, and the customer is its last write
-        await t.waitFor(() => assert.strictEqual(calls.some(({ pathname }) => pathname.endsWith('/customers/cus-1')), true, 'the backfill reaches the customer'), { timeout: SPAWN_TIMEOUT });
+        // The customer is the backfill's last write, and the webhook ends after it
+        assert.strictEqual(calls.some(({ pathname }) => pathname.endsWith('/customers/cus-1')), true, 'the backfill reaches the customer');
       },
       'a discounted subscription intent': () => route('intent', 'chargebee').createIntent(asked({ product: SUBSCRIPTION, productId: 'premium', discount: DISCOUNT })),
       'a one-time intent': () => route('intent', 'chargebee').createIntent(asked({ product: ONE_TIME, productId: 'kit' })),

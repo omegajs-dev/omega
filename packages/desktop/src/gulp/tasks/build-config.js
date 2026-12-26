@@ -292,6 +292,12 @@ function baseConfig(config, extras = {}) {
       '!.cache/**',
       '!.gh-runners/**',
       '!test/**',
+      // Nothing of the DEV panel ships: the brand's sections, and the page and script a
+      // development build leaves in dist/. Nor does this list, which only the packager reads.
+      '!src/integrations/dev-palette/**',
+      '!dist/views/dev-palette/**',
+      '!dist/assets/js/components/dev-palette.*',
+      '!dist/electron-builder.yml',
     ],
 
     asar: true,
@@ -388,14 +394,20 @@ function baseConfig(config, extras = {}) {
     };
   }
 
-  // fileAssociations + protocols passthrough. framework-side `protocols` is ADDITIVE — the
-  // brand.id:// scheme is registered automatically (handled by lib/protocol.js at runtime
-  // and by Info.plist generation at build time elsewhere); this is for additional schemes.
   if (Array.isArray(config.fileAssociations) && config.fileAssociations.length > 0) {
     out.fileAssociations = config.fileAssociations;
   }
-  if (Array.isArray(config.protocols) && config.protocols.length > 0) {
-    out.protocols = config.protocols;
+
+  // The link types of every package: the brand's own, then each one it adds. A Mac opens
+  // only a type its Info.plist lists, and Linux one its .desktop file does; the Windows
+  // installer takes no list, so lib/protocol.js registers there when the app starts.
+  const protocols = [
+    // Only a bare test config has no brand id: the validator requires one
+    ...(config.brand.id ? [{ name: productName, schemes: [config.brand.id] }] : []),
+    ...(config.protocols || []),
+  ];
+  if (protocols.length > 0) {
+    out.protocols = protocols;
   }
 
   // Wire entitlements.

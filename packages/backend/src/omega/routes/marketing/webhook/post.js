@@ -15,6 +15,9 @@ import loadProvider from '../../../libraries/load-provider.js';
 import safeCompare from '../../../helpers/safe-compare.js';
 import env from '../../../libraries/env.js';
 
+// The mailing service's words about who reads
+export const privateBody = true;
+
 export default async ({ ctx, omega }) => {
   const query = ctx.request.query;
 

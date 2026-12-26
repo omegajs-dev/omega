@@ -32,7 +32,8 @@ module.exports = async ({ brand, targets, options = {} }) => {
     if (!entry.target || !hasOmegaConfig(entry.path)) continue;
 
     try {
-      const { errors } = loadConfig(entry.path, entry.target, { env: options.env });
+      // Only a read: the walk's own load wrote the machine's brand list, or its dry run left it alone
+      const { errors } = loadConfig(entry.path, entry.target, { record: false, env: options.env });
       for (const error of errors) {
         findings.push(`${entry.name}: ${error}`);
       }

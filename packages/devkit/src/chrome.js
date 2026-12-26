@@ -2,19 +2,36 @@
  * Which Chrome an omega program starts: `resolveChrome()` is the one answer, for
  * the test lanes, `omega audit`, the mcp-router launcher and a brand's own scripts.
  * It never searches for a system Chrome: a person who wants theirs names it in
- * CHROME_PATH. Node's own modules only, so any package can vendor it alone.
+ * CHROME_PATH. Nothing here needs an npm package, so any package can vendor it.
  */
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createRequire } = require('node:module');
+const { resolvePackageRealDir } = require('./installed-package.js');
 
 // The dependency that identifies a BRAND root: every brand installs it, and it carries puppeteer.
 const BRAND_DEPENDENCY = '@omega.js/manager';
 
 /**
- * The directory puppeteer resolves from: the nearest package.json declaring
+ * Does this folder's package.json declare @omega.js/manager? One that cannot be read does not.
+ *
+ * @param {string} dir - The folder
+ * @returns {boolean}
+ */
+function declaresManager(dir) {
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  } catch (e) {
+    return false;
+  }
+  return ['dependencies', 'devDependencies', 'peerDependencies'].some((field) => Boolean(manifest?.[field]?.[BRAND_DEPENDENCY]));
+}
+
+/**
+ * The directory the look-up of puppeteer starts at: the nearest package.json declaring
  * @omega.js/manager, else the NEAREST package.json above `from`. Never the
  * outermost: node climbs from the nearest to every install above it, and the
  * outermost would skip a nearer copy a nested install put there.
@@ -27,20 +44,9 @@ function puppeteerRoot(from) {
   let nearest = null;
 
   while (true) {
-    const manifestPath = path.join(dir, 'package.json');
-    if (fs.existsSync(manifestPath)) {
+    if (fs.existsSync(path.join(dir, 'package.json'))) {
       if (nearest === null) nearest = dir;
-      let manifest = null;
-      try {
-        manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      } catch (e) {
-        manifest = null; // an unreadable manifest is not a brand root, keep walking
-      }
-      const declares = manifest && ['dependencies', 'devDependencies', 'peerDependencies']
-        .some((field) => manifest[field] && manifest[field][BRAND_DEPENDENCY]);
-      if (declares) {
-        return dir;
-      }
+      if (declaresManager(dir)) return dir;
     }
 
     const parent = path.dirname(dir);
@@ -52,12 +58,12 @@ function puppeteerRoot(from) {
 }
 
 /**
- * The brand root's puppeteer, the driver alone: whether a Chrome is there is
- * `resolveChrome`'s answer.
+ * The puppeteer the manager loads, or the nearest package's own where no brand is above `from`:
+ * the driver alone, since whether a Chrome is there is `resolveChrome`'s answer.
  *
  * @param {string} [from] - Directory to walk up from (default: cwd)
  * @returns {object} The puppeteer module
- * @throws {Error} When no package.json is above `from`, or puppeteer is not installed there
+ * @throws {Error} When no package.json is above `from`, or the manager or puppeteer is not installed
  */
 function resolvePuppeteer(from) {
   const root = puppeteerRoot(from);
@@ -65,10 +71,21 @@ function resolvePuppeteer(from) {
     throw new Error(`no package.json above ${path.resolve(from || process.cwd())}: puppeteer cannot be resolved`);
   }
 
+  // The manager's REAL folder: npm puts what a linked package needs beside that, never in the brand
+  const home = declaresManager(root) ? resolvePackageRealDir(BRAND_DEPENDENCY, root) : root;
+  if (!home) {
+    throw new Error(`${BRAND_DEPENDENCY} is not installed at ${root}, and puppeteer comes with it: run npm install there`);
+  }
+
   try {
-    return createRequire(path.join(root, 'package.json'))('puppeteer');
+    return createRequire(path.join(home, 'package.json'))('puppeteer');
   } catch (error) {
-    throw new Error(`puppeteer is not installed at ${root} (${BRAND_DEPENDENCY} carries it: run npm install)`);
+    // A puppeteer that is there and fails to load says its own reason
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+
+    // npm install mends nothing inside a node_modules: the folder that holds it is the one to name
+    const [installFolder] = home.split(`${path.sep}node_modules${path.sep}`);
+    throw new Error(`puppeteer is not installed at ${installFolder} (${BRAND_DEPENDENCY} carries it: run npm install there)`);
   }
 }
 

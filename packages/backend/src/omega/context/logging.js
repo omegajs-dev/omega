@@ -81,7 +81,8 @@ const methods = {
       } else if (!self.isProduction()) {
         console.log.apply(console, logs);
       } else {
-        self.omega.firebase.functions.logger.write({
+        // Production alone writes through it, a custom server's too, so it loads here
+        require('firebase-functions/logger').write({
           severity: LOG_LEVELS[level].toUpperCase(),
           message: logs,
         });

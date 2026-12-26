@@ -2,16 +2,19 @@
 // its puppeteer comes from, and the scan of puppeteer's download folder.
 //
 // The resolution runs for REAL against staged trees (a brand root declaring
-// @omega.js/manager, a fixture puppeteer in its node_modules, a download folder
-// laid out as puppeteer writes one), each case with its own three and an env
-// object of its own. No Chrome is ever started here.
+// @omega.js/manager, a manager in its node_modules with a fixture puppeteer
+// beside it, a download folder laid out as puppeteer writes one), each case with
+// its own three and an env object of its own. One case alone starts a Chrome:
+// the page case of a brand with a linked manager.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, writeTree } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, runKitFixture, marked } = require('@omega.js/devkit/test');
+const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { resolveChrome, newestChromeForTesting, puppeteerRoot, resolvePuppeteer } = require('../../../src/chrome.js');
+const { chromeMissing } = require('../../../src/test/browser.js');
 const { stageBrand } = require('../../lib/_stage-brand.js');
 
 // The executable inside one version folder, for each system, as puppeteer lays it out.
@@ -181,16 +184,71 @@ describe('chrome', () => {
   });
 
   // ---- resolvePuppeteer
-  test('resolvePuppeteer loads the brand root\'s puppeteer from a lane deep inside it', () => {
+  test('resolvePuppeteer loads the puppeteer beside the brand\'s manager from a lane deep inside the brand', () => {
     const puppeteer = resolvePuppeteer(path.join(stageBrand(), 'test', 'e2e'));
     assert.strictEqual(typeof puppeteer.launch, 'function');
     assert.strictEqual(puppeteer.executablePath(), process.execPath);
   });
 
-  test('a brand root with no puppeteer installed throws, naming the root and the carrier', () => {
+  test('a manager with a puppeteer of its own inside loads that one, never the brand\'s', () => {
+    const root = stageBrand({ puppeteer: 'nested' });
+    assert.strictEqual(resolvePuppeteer(root), require(path.join(root, 'node_modules', '@omega.js', 'manager', 'node_modules', 'puppeteer')));
+  });
+
+  test('a linked manager answers every asker with the puppeteer beside its real folder', () => {
+    const root = stageBrand({ manager: 'linked' });
+    const { env } = downloads();
+
+    assert.strictEqual(resolvePuppeteer(root).executablePath(), process.execPath);
+    assert.strictEqual(resolveChrome({ from: root, env }), process.execPath);
+    assert.strictEqual(chromeMissing(root, { env }), false);
+  });
+
+  test('a page case in a brand with a linked manager runs in a real Chrome, never skipped', { skip: chromeMissing(__dirname) }, () => {
+    const root = stageBrand({ manager: 'linked', puppeteer: 'real' });
+    jetpack.write(path.join(root, 'test', 'page.test.js'), `
+const door = require(${JSON.stringify(require.resolve('@omega.js/devkit/test'))});
+const { createCasePage } = require(${JSON.stringify(require.resolve('@omega.js/devkit/test/case-page'))});
+const { skipMissingApp } = require(${JSON.stringify(require.resolve('@omega.js/devkit/test/missing-app'))});
+const casePage = createCasePage({ bundle: async () => ({ code: '', sourced: (stack) => stack }) });
+
+skipMissingApp(door).test('opens a page', async () => {
+  const { call } = await casePage({ url: 'https://shop.test/pricing' });
+  if (await call(() => location.href) !== 'https://shop.test/pricing') throw new Error('not in its page');
+});
+`);
+
+    const { output } = runKitFixture(root);
+
+    assert.ok(marked(output, '✓', 'opens a page'), output);
+  });
+
+  test('a brand whose manager is not installed is told so at its root, whatever puppeteer it has', () => {
+    const root = stageBrand({ manager: 'absent' });
+    const reason = chromeMissing(root, { env: downloads().env });
+
+    assert.match(reason, /@omega\.js\/manager/);
+    assert.match(reason, /npm install/);
+    assert.ok(reason.includes(root), reason);
+  });
+
+  test('a linked manager with no puppeteer names the folder it really stands in, the one to install at', () => {
+    const root = stageBrand({ manager: 'linked', puppeteer: 'absent' });
+    const reason = chromeMissing(root, { env: downloads().env });
+
+    assert.match(reason, /puppeteer/);
+    assert.match(reason, /npm install/);
+    assert.ok(reason.includes(fs.realpathSync(path.join(root, 'node_modules', '@omega.js', 'manager'))), reason);
+  });
+
+  test('a manager in the brand\'s own node_modules with no puppeteer names the brand\'s root, never a folder inside node_modules', () => {
     const root = stageBrand({ puppeteer: 'absent' });
-    assert.throws(() => resolvePuppeteer(root), { message: new RegExp(`puppeteer is not installed at ${root}`) });
-    assert.throws(() => resolvePuppeteer(root), { message: /@omega\.js\/manager carries it/ });
+    const reason = chromeMissing(root, { env: downloads().env });
+
+    assert.match(reason, /puppeteer is not installed/);
+    assert.match(reason, /npm install/);
+    assert.ok(reason.includes(root), reason);
+    assert.ok(!reason.includes(path.join(root, 'node_modules')), reason);
   });
 
   test('a puppeteer whose own Chrome is missing still loads, so a Chrome named elsewhere can be driven', () => {

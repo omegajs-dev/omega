@@ -1,9 +1,9 @@
 /**
  * Canonical schema for config/omega.json5: pure data, no logic. An entry:
- *   { path, type, itemType, required, answerLevel, min, max, match, enum, itemEnum, default, open, description }
- * `itemType` is the type of every item of an ARRAY, `itemEnum` its allowed members, `type`
- * may be a union ('string|boolean'), `answerLevel: 'company'` has the manager save the
- * owner's answer for every brand of a company, and `description` says what the key does.
+ *   { path, type, itemType, nullable, required, answerLevel, min, max, match, enum, itemEnum, default, open, description }
+ * `itemType` is the type of every item of an ARRAY, `itemEnum` its allowed members, `type` may be
+ * a union ('string|boolean'), `nullable: false` refuses a `null`, which any other rule takes as
+ * no value, and `answerLevel: 'company'` has the manager save the answer for a whole company.
  *
  * Rules run against the RESOLVED config, so targets.desktop.platforms validates as
  * `platforms`. Never give a `default:` to a section whose PRESENCE switches a service on
@@ -13,6 +13,7 @@
 
 // Rule sets kept in their own files, one concern each.
 const { MANAGER_RULES } = require('./schema-manager.js');
+const { AUTH_RULES } = require('./schema-auth.js');
 const { CLIENT_SECTIONS, CLIENT_RULES } = require('./schema-client.js');
 const { CLOUD_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
@@ -89,7 +90,7 @@ function backendProjectType(entry) {
 // omega-manager's disperse enumerates THIS list instead of hardcoding
 // per-target mapping blocks. (`targets` itself is the scoping key, not a
 // shared section; `theme` is project-owned but shared-shaped.)
-const SHARED_SECTIONS = ['brand', 'cloud', 'repo', 'edge', 'captcha', 'search', 'forms', 'inbound', 'analytics', 'advertising', 'features', 'payment', 'monitoring', 'connections', 'theme', 'translation'];
+const SHARED_SECTIONS = ['brand', 'cloud', 'repo', 'edge', 'captcha', 'search', 'forms', 'inbound', 'analytics', 'advertising', 'features', 'payment', 'monitoring', 'auth', 'connections', 'theme', 'translation'];
 
 // brand.id's slug rule — the ONE home for the pattern. Anything that gates a
 // caller-supplied brand id (the backend verts routes' normalizeBrandId) imports
@@ -161,7 +162,7 @@ const SHARED_SCHEMA = [
     path:        'brand.font',
     type:        'string',
     required:    false,
-    description: "Display font NAME (no extension, 'CromaSans-ExtraBold') the assets service renders the wordmark + combomark from, resolved against the brand's assets/fonts/ then the system font dirs. Unset = those two logo variants are skipped, not generated with a substitute face.",
+    description: "Display font NAME (no extension, 'CromaSans-ExtraBold') the assets service renders the wordmark + combomark from, and the letter of the starter logo a brand with no logo gets. Resolved against assets/fonts/ of the brand, then of its company, then omega's own font (Inter-Bold), then the system font dirs. Unset = the two logo variants are skipped, not generated with a substitute face, and the starter logo takes omega's own font.",
   },
   {
     path:        'brand.contact.email',
@@ -549,6 +550,9 @@ const SHARED_SCHEMA = [
     },
     description: "Per-provider user-connection settings, keyed by provider name (`connections: { twitch: {…} }`), public values only, never client secrets (those are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The set of providers is OPEN (a brand ships its own as `src/connections/<name>.js`), so the section stays free-form; the keys every entry may carry are `enabled` (the packaged providers default to false, so set it true to offer one; a brand's own provider is on unless this is false), `max` (a positive whole number, default 1: the most accounts of this provider one user may link, the default a brand's own provider reads too), `scope` (an array that wins over the provider module's default), `name` and `logo` (what the account page's card draws; the CONFIG is the only card list, and `logo` is the name of a mark @omega.js/web ships in core/logos/brandmarks/original, rendered inline, or a full URL rendered as an img), and `description` (the line under the card's title). The five packaged providers carry all three by default, so enabling one is one line. docs/backend/connections.md",
   },
+
+  // ── auth (the sign-in providers): its own file ───────────────────────────
+  ...AUTH_RULES.shared,
 
   // ── repo (where the brand hosts its source) ─────────────────────────────
   // Two keys, and block PRESENCE is the switch. Every repo NAME derives from
@@ -1172,14 +1176,7 @@ const TARGET_SCHEMAS = {
       enum:        BACKEND_PROJECT_TYPES,
       description: "How this backend RUNS and deploys. 'firebase' (default) exports Cloud Functions; 'custom' runs the same app as an Express server on `PORT` for a container host (Render & co), with no Functions deploy, no emulator lane, and the target's own `deploy` script as the publish lane. Everything else (the auth middleware, the routes, the schemas, every helper) is identical in both modes.",
     },
-    {
-      path:        'auth.signup.maxPerIpPerDay',
-      type:        'integer',
-      required:    false,
-      min:         1,
-      default:     2,
-      description: 'Signups allowed per client IP per day (beforeUserCreated blocks the rest). Default 2. Raise it when the audience shares egress (NAT/CGNAT/VPN, offices, campuses).',
-    },
+    ...AUTH_RULES.backend,
   ],
 
   // The per-OS key is `platforms` (avoids targets.desktop.targets).
@@ -1230,7 +1227,7 @@ const TARGET_SCHEMAS = {
       path:        'omega.authPersistence',
       type:        'string',
       required:    false,
-      description: "Where @omega.js/client's auth session is kept in the main process: `safeStorage` (the default, the OS keychain through Electron safeStorage), `none` (in-memory, the explicit opt-out), or the name of a strategy the consumer registered before `initialize()`. A test run is always `none`, whatever this says.",
+      description: "Where @omega.js/client's auth session is kept in the main process: `safeStorage` (the default, the OS keychain through Electron safeStorage), or `none` (in-memory, the explicit opt-out). A test run is always `none`, whatever this says.",
     },
     // ── the shipping declaration ─────────────────────────────────────────
     // The SAME shape the extension target declares below: every platform and format

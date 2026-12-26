@@ -112,6 +112,18 @@ describe('build module: config / manifest / package / environment getters', () =
     }, BUILD_PATH);
   }));
 
+  // Every gulp task reads both files as it loads, so the message is all a build prints
+  for (const [reader, file] of [['getManifest', path.join('src', 'manifest.json')], ['getPackage', 'package.json']]) {
+    test(`${reader} names ${file} and the reason when it holds a typo`, step(async () => {
+      const tmp = stageProject({ files: { [file]: '{ "name": Test }' } });
+      await inProject(tmp, (build) => {
+        assert.throws(() => build[reader]('project'), {
+          message: `Failed to parse ${path.join(process.cwd(), file)}: JSON5: invalid character 'T' at 1:11`,
+        });
+      }, BUILD_PATH);
+    }));
+  }
+
   test('getPackage("project") reads cwd package.json', step(async () => {
     const tmp = stageProject({ pkg: `{ "name": "test-ext", "version": "2.0.0" }` });
     await inProject(tmp, (build) => {

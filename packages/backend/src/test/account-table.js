@@ -8,7 +8,6 @@ const { resolveSeededSubscription } = require('./persona-subscription.js');
 const { USAGE_SPREAD, resolveSeededUsage } = require('./persona-usage.js');
 const { seededProfile, fillMissing } = require('./persona-profile.js');
 const { buildReferralFixtures, buildInboundReferral } = require('./persona-referrals.js');
-const { seededConsent } = require('./persona-consent.js');
 const { STATIC_ACCOUNTS } = require('./static-accounts.js');
 const { SIGNUP_ACCOUNTS } = require('./signup-accounts.js');
 const { PAYMENT_JOURNEY_ACCOUNTS } = require('./payment-journey-accounts.js');
@@ -34,9 +33,9 @@ const JOURNEY_ACCOUNTS = {
  * Google picker personas: the Auth emulator's "Sign in with Google" picker lists
  * only accounts whose auth record carries a google.com provider. IMPORT-ONLY
  * (importUsers with providerData; the emulator refuses imports over an existing
- * uid, so they never go through createAccount), with NO user doc at seed time:
- * the first popup sign-in fires auth:on-create like a production Google user.
- * Not part of TEST_ACCOUNTS: they exist for the picker, not API-credentialed flows.
+ * uid, so they never go through createAccount), then signed up like every standing
+ * persona. Not part of TEST_ACCOUNTS: they exist for the picker, not
+ * API-credentialed flows.
  */
 const GOOGLE_ACCOUNTS = {
   'google-one': {
@@ -80,7 +79,7 @@ function getAccountTable(extraAccounts) {
  * @param {object} [extraAccounts] - Project-defined accounts from test/_init.js,
  *   keyed by id, each `{ id, uid, email, properties }`. Merged after the built-in
  *   accounts; a project account may override a built-in one by reusing its key.
- * @returns {object} Account definitions with resolved emails
+ * @returns {object} Account definitions with resolved emails, and how each is made (howMade)
  */
 function getAccountDefinitions(domain, config, extraAccounts) {
   const accounts = {};
@@ -89,6 +88,14 @@ function getAccountDefinitions(domain, config, extraAccounts) {
 
   for (const [key, account] of Object.entries(all)) {
     const properties = JSON.parse(JSON.stringify(account.properties || {}));
+    const { uid, id } = account;
+    const email = (account.email || '').replace('{domain}', domain);
+
+    // Signing up is what the suites of these test, so the seed leaves them at the start of it
+    if (SIGNUP_ACCOUNTS[key]) {
+      accounts[key] = { id, uid, email, ...howMade(key), properties };
+      continue;
+    }
 
     // Resolve the seeded subscription against the brand catalog: the real paid
     // product, and (for a persona that bought one) its price, cadence and the
@@ -127,24 +134,45 @@ function getAccountDefinitions(domain, config, extraAccounts) {
       properties.attribution = { ...(properties.attribution || {}), affiliate: referredBy };
     }
 
-    // STATIC personas are ESTABLISHED users, signup-processed with granted legal
-    // consent (source 'seed'), so the frontend consent guard accepts every auth
-    // flow. JOURNEY accounts stay untouched: their tests exercise the signup
-    // pipeline and seed their own flag/consent states.
-    if (STATIC_ACCOUNTS[key]) {
-      properties.flags = { signupProcessed: true, ...(properties.flags || {}) };
-      properties.consent = properties.consent || seededConsent();
-    }
-
-    accounts[key] = {
-      id: account.id,
-      uid: account.uid,
-      email: (account.email || '').replace('{domain}', domain),
-      properties,
-    };
+    accounts[key] = { id, uid, email, ...howMade(key), properties };
   }
 
   return accounts;
+}
+
+/**
+ * How the seed makes an account (account-create.js): `kind`, who `omega.createAccount()` is
+ * told it is for, and `signsUp`, whether it then goes through a real sign-up.
+ *
+ * The standing personas are people, so they sign up as a person does. The rest, a project's
+ * own among them, only need to be whole: a service is, at once, and gets no mail.
+ */
+function howMade(key) {
+  if (STATIC_ACCOUNTS[key]) {
+    return { kind: 'person', signsUp: true };
+  }
+
+  return { kind: SIGNUP_ACCOUNTS[key] ? 'person' : 'service', signsUp: false };
+}
+
+/**
+ * The Google picker personas as the seed makes them: people who signed up, under the name
+ * their Google account gives them.
+ * @param {string} domain - Domain for email addresses
+ * @returns {object} Definitions with resolved emails, keyed by id
+ */
+function getGoogleDefinitions(domain) {
+  return Object.fromEntries(Object.entries(GOOGLE_ACCOUNTS).map(([key, account]) => {
+    const [first, last] = account.name.split(' ');
+
+    return [key, {
+      ...account,
+      email: account.email.replace('{domain}', domain),
+      kind: 'person',
+      signsUp: true,
+      properties: fillMissing({ personal: { name: { first, last } } }, seededProfile(key, domain)),
+    }];
+  }));
 }
 
 module.exports = {
@@ -154,4 +182,5 @@ module.exports = {
   TEST_ACCOUNTS,
   getAccountTable,
   getAccountDefinitions,
+  getGoogleDefinitions,
 };

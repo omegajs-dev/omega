@@ -4,9 +4,9 @@
  * `{ id, name, url, images, credit, cloud: { config }, webhooks }`, one shape
  * at every level. A brand with no company resolves to its own name, url and
  * `cloud.config` under a null id, and `credit` says whether a parent is named.
- * `file(relPath)` reads the company level alone (its `company/` tree); which
- * level's file wins is levels.js's `levelFile`. The machine registry
- * `~/.omega/brands.json` says where the parent sits; off this laptop the
+ * `file(relPath)` reads the company level alone (its `company/` tree); which level's
+ * file wins is levels.js's `levelFile`. `~/.omega/brands.json` says where the parent sits,
+ * and a line keeps its folder while that folder holds the brand; off this laptop the
  * deploy's generated `config/company-resolved.json5` and folder stand in for it.
  * The contract: docs/manager/company.md.
  */
@@ -47,8 +47,8 @@ const PARENT_SECTIONS = ['cloud.config'];
 // The `company` keys the LOADER fills: never typed, always resolved.
 const RESOLVED_COMPANY_KEYS = ['name', 'url', 'images', 'credit', ...new Set(PARENT_SECTIONS.map((dotted) => dotted.split('.')[0]))];
 
-// One warning per company id per process: a missing parent is a state a whole
-// build runs in, never a per-call event.
+// One warning per key per process: a missing parent, or a brand in two folders, is
+// a state a whole build runs in, never a per-call event.
 const warned = new Set();
 
 // The brand roots whose parent is loading in this process: a brand reached
@@ -115,10 +115,26 @@ function liveRoot(line) {
 }
 
 /**
+ * Whether a folder still holds a brand: its config names that id. A config that is there
+ * and cannot be read counts, or one typing mistake in it would hand the line to a copy.
+ * @param {string} root - The folder a registry line names.
+ * @param {string} id - The brand's id.
+ * @returns {boolean}
+ */
+function holdsBrand(root, id) {
+  // lazy require: load.js depends on this module (resolveCompany)
+  const { resolveConfigPath } = require('./load.js');
+  if (!resolveConfigPath(root)) return false;
+
+  const config = readBrandConfig(root);
+  return !config || (config.brand || {}).id === id;
+}
+
+/**
  * Record (or refresh) ONE brand's line in the machine registry, and PRUNE the lines whose
- * root is gone. It NEVER throws: a registry that misses is inheritance-off, never a
- * failed load. A file that is THERE but will not parse is never rewritten, because that
- * would drop every other brand, and `replaceJson` keeps a racing reader off half a file.
+ * root is gone. While the folder a line names still holds the brand, a run in a copy warns
+ * and writes nothing. It NEVER throws: a miss is inheritance-off, never a failed load. A
+ * file that will not parse is never rewritten: that would drop every other brand.
  * @param {object} entry - The brand's own facts: `id` (`brand.id`, the key), `root` (its
  *   root on this machine), `name` and `url` (`brand.name`, `brand.url`).
  * @param {object} [options]
@@ -144,6 +160,15 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
     const line = { root, name: name || null, url: url || null };
 
     if (current && current.root === line.root && (current.name || null) === line.name && (current.url || null) === line.url) {
+      return false;
+    }
+
+    // The native call, so a link and another case of the letters are both the same folder
+    const listed = liveRoot(current);
+    if (listed && holdsBrand(listed, id) && fs.realpathSync.native(listed) !== fs.realpathSync.native(root)) {
+      if (firstWarning(`copy:${root}`)) {
+        logger.warn(`Brand ${id} is in two folders on this machine. ${REGISTRY_FILE} keeps ${listed}; this run is in ${root}. To use this one, delete or rename the other, then run any omega verb here.`);
+      }
       return false;
     }
 
@@ -182,8 +207,7 @@ function isDir(dir) {
 }
 
 /**
- * Whether a key's warning is still unprinted in this process, marking it
- * printed: a parent's state is one a whole build runs in, never a per-call event.
+ * Whether a key's warning is still unprinted in this process, marking it printed.
  * @param {string} key - What the line is about.
  * @returns {boolean}
  */
@@ -196,10 +220,14 @@ function firstWarning(key) {
 /**
  * The one line a missing parent prints, once per company id per process.
  * @param {string} id
+ * @param {string} [root] - The folder its registry line names, when it has a line: that
+ *   folder is gone, or holds no config.
  */
-function warnMissing(id) {
+function warnMissing(id, root) {
   if (firstWarning(id)) {
-    console.warn(`Company ${id} is not on this machine: inheritance off. Clone it and run any omega verb inside it once.`);
+    console.warn(root
+      ? `Company ${id} is no longer at ${root}: its config and keys can be missing. Run any omega verb inside it once, where it is now.`
+      : `Company ${id} is not on this machine: inheritance off. Clone it and run any omega verb inside it once.`);
   }
 }
 
@@ -224,8 +252,8 @@ function carried(source) {
  * The parent brand's whole config, read by the SAME loader as the brand's own:
  * every layer and the schema defaults, no target, the production view, and no
  * line written in the machine registry. Its schema errors are the parent's, not
- * the child's; a load that throws, or a cycle back to a brand already loading,
- * answers null, and the brands-file line stands in.
+ * the child's; a folder with no config, a load that throws, or a cycle back to a
+ * brand already loading answers null, and the brands-file line stands in.
  * @param {string} parentRoot - The parent's brand root on this machine.
  * @param {string|null} root - The child's brand root.
  * @param {string} id - The company id, for the warning.
@@ -236,7 +264,13 @@ function loadParent(parentRoot, root, id, { env }) {
   if (loading.has(parentRoot)) return null;
 
   // lazy require: load.js depends on this module (resolveCompany)
-  const { loadConfig, assertNoTypedCompany } = require('./load.js');
+  const { loadConfig, assertNoTypedCompany, resolveConfigPath } = require('./load.js');
+
+  if (!resolveConfigPath(parentRoot)) {
+    warnMissing(id, parentRoot);
+    return null;
+  }
+
   loading.add(root);
 
   try {
@@ -397,6 +431,7 @@ function resolveCompany(brandRoot, brandConfig, { env = process.env } = {}) {
   // Known in the registry but the folder is gone: the cached public facts still
   // stand, the tree does not.
   if (line) {
+    warnMissing(id, line.root);
     return reply({ id, name: line.name, url: line.url });
   }
 

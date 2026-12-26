@@ -15,6 +15,7 @@ const { stripeAccount, withStripe, CONFIG } = require('../../lib/_webhook-harnes
 const { subscriptionItems } = require('../../../dist/omega/libraries/payment/providers/test.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { meetAtReads } = require('../../lib/_firestore-faults.js');
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 
@@ -118,8 +119,11 @@ function subscriber() {
   };
 }
 
-/** Run the real dispute trigger over the pending alert, Stripe answering from `stripe` */
-async function runDispute(stripe, transactionDate) {
+/**
+ * Run the real dispute trigger over the pending alert, Stripe answering from `stripe`; `deliveries`
+ * is how often Google hands the one event over, all at the same moment
+ */
+async function runDispute(stripe, { transactionDate, deliveries = 1 } = {}) {
   const dispute = pendingDispute(transactionDate);
   const own = await ownFirestore({
     docs: { [`payments-disputes/${ALERT_ID}`]: dispute, [`users/${UID}`]: subscriber() },
@@ -127,11 +131,13 @@ async function runDispute(stripe, transactionDate) {
   });
   const { ctx } = ownContext(ownOmega({ config: CONFIG, admin: own.admin }));
 
-  await withStripe(stripe, () => onWrite({
+  if (deliveries > 1) meetAtReads(own.admin, deliveries, [`payments-disputes/${ALERT_ID}`]);
+
+  await withStripe(stripe, () => Promise.all(Array.from({ length: deliveries }, () => onWrite({
     ctx,
     change: { before: { data: () => undefined, exists: false }, after: { data: () => dispute, exists: true } },
     context: { params: { alertId: ALERT_ID } },
-  }));
+  }))));
 
   return (await own.all()).get(`payments-disputes/${ALERT_ID}`);
 }
@@ -162,12 +168,21 @@ describe('A Stripe dispute alert reaches the charge and the subscription behind 
     assert.notStrictEqual(dispute.actions.cancel, 'success', 'and the alert records none');
   });
 
+  test('an alert whose event is handed over twice at once is worked off once', async () => {
+    const stripe = subscriptionAccount();
+    const dispute = await runDispute(stripe, { deliveries: 2 });
+
+    assert.strictEqual(dispute.status, 'resolved', `the alert is resolved, got ${dispute.status}: ${dispute.error || 'no error'}`);
+    assert.strictEqual(refundsOfTheCharge(stripe).length, 1, 'Stripe is asked for one refund');
+    assert.strictEqual(stripe.called('subscriptions.cancel').length, 1, 'and for one cancellation');
+  });
+
   test('the charge search spans two UTC days either side of the transaction date, wherever the machine sits', async (t) => {
     // The zone belongs to the whole process, so the case sets it and puts it back
     t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
     const stripe = oneTimeAccount();
 
-    await runDispute(stripe, '2026-01-10');
+    await runDispute(stripe, { transactionDate: '2026-01-10' });
 
     assert.deepStrictEqual(stripe.called('charges.search').map(({ args: [params] }) => params.query), [
       'amount:999 AND created>1767830400 AND created<1768176000',

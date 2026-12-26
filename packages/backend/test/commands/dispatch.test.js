@@ -1,8 +1,8 @@
 /**
  * CLI dispatch pins, the tail of Main.process()'s dispatch loop: help never
  * falls through to a command, the unknown path names the command and sets a
- * failing exit code, a bare invocation prints the listing (no entry claims the
- * default slot), and `clean` is accepted bare alongside `clean:npm`.
+ * failing exit code, and a bare invocation prints the listing (no entry claims
+ * the default slot).
  *
  * Help is GENERATED from the command table both halves read, so a command can
  * never dispatch without appearing in the listing.
@@ -38,13 +38,15 @@ describe('CLI dispatch — help, unknown-command, and default-verb behavior', ()
   });
 
   test('unknown-command-prints-listing-and-returns-exit-code-1', async (t) => {
-    const { err, exitCode } = await captured(t, () => dispatch('dpeloy'));
-    assert.ok(err.includes('Unknown command "dpeloy"'), 'names the unknown command');
-    assert.ok(err.includes('Usage: omega <command>'), 'prints the command listing');
-    assert.strictEqual(exitCode, 1, 'unknown command is a failing exit');
+    for (const typed of ['dpeloy', 'clean:npm']) {
+      const { err, exitCode } = await captured(t, () => dispatch(typed));
+      assert.ok(err.includes(`Unknown command "${typed}"`), `names the unknown command\n${err}`);
+      assert.ok(err.includes('Usage: omega <command>'), 'prints the command listing');
+      assert.strictEqual(exitCode, 1, 'unknown command is a failing exit');
+    }
   });
 
-  test('bare-invocation-prints-help-and-clean-is-accepted-bare', async (t) => {
+  test('bare-invocation-prints-help', async (t) => {
     // The terminal branch runs whatever the table marks default. Nothing
     // claims the slot, so a bare `omega` prints the listing instead of
     // silently running a command.
@@ -54,10 +56,6 @@ describe('CLI dispatch — help, unknown-command, and default-verb behavior', ()
     const { out, exitCode } = await captured(t, () => dispatch());
     assert.ok(out.includes('Usage: omega <command>'), 'a bare invocation prints the listing');
     assert.strictEqual(exitCode, 0, 'a bare invocation is not an error');
-
-    const clean = table.COMMANDS.find((command) => command.name === 'clean');
-    assert.ok(clean, 'bare `clean` is a dispatchable command');
-    assert.ok(table.tokensOf(clean).includes('clean:npm'), '`clean:npm` dispatches the same command');
   });
 
   test('every-dispatchable-token-appears-in-the-help-listing', async () => {

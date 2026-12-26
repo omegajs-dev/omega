@@ -28,7 +28,7 @@ const version = require('wonderful-version');
 const { bundle, formatBytes } = require('@omega.js/devkit/bundle');
 const { emptyModulesPlugin } = require('@omega.js/devkit/empty-modules-plugin');
 const { resolveThemeId } = require('../../lib/theme.js');
-const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, envPorts, clientConfig, targetNameFromDir, missingEnvKeys } = require('@omega.js/config');
+const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, envPorts, clientConfig, targetNameFromDir, hasTargetOfType, missingEnvKeys } = require('@omega.js/config');
 const { bakeKeys } = require('@omega.js/config/env-delivery');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { isInside } = require('@omega.js/devkit/typed-path');
@@ -262,6 +262,8 @@ function buildFacts() {
     buildTime: Date.now(),
     // WHICH target this artifact IS, by name
     target: targetNameFromDir(rootPathProject) || 'extension',
+    // Whether the brand runs a backend this extension can call
+    backend: hasTargetOfType(config, 'backend'),
     ...(dev ? { dev } : {}),
   };
 }

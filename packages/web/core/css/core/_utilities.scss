@@ -10,6 +10,10 @@
   display: none !important;
 }
 
+// What submits a form that is not ready. A button submits unless its type says otherwise, and
+// a published page has no `type` on one that does: the minifier drops the default
+$submit-not-ready: 'form[data-form-state]:not([data-form-state="ready"]) :is(button:not([type="button"], [type="reset"]), input[type="submit"])';
+
 // Interaction guard: block clicks on disabled elements while allowing cursor feedback
 .disabled,
 [disabled],
@@ -17,11 +21,18 @@
 [aria-disabled="true"],
 [data-page-loading] button.btn,
 [data-page-loading] .btn-action,
-form[data-form-state]:not([data-form-state="ready"]) [type="submit"] {
+#{$submit-not-ready} {
   cursor: not-allowed !important;
   pointer-events: all !important;
+}
 
-  // Children get pointer-events:none so click events bubble to the guarded parent
+// Their children get pointer-events:none so click events bubble to the guarded parent. The
+// ones of a button or a link have it always, below
+.disabled,
+[disabled],
+:disabled,
+[aria-disabled="true"],
+[data-page-loading] .btn-action {
   * {
     pointer-events: none !important;
   }
@@ -30,7 +41,7 @@ form[data-form-state]:not([data-form-state="ready"]) [type="submit"] {
 // Visual guard: match Bootstrap's native :disabled appearance before JS sets the attribute
 [data-page-loading] button.btn,
 [data-page-loading] .btn-action,
-form[data-form-state]:not([data-form-state="ready"]) [type="submit"] {
+#{$submit-not-ready} {
   opacity: var(--bs-btn-disabled-opacity);
   color: var(--bs-btn-disabled-color);
   background-color: var(--bs-btn-disabled-bg);

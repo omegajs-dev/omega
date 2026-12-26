@@ -64,6 +64,12 @@ class Notifications {
     document.addEventListener('click', handleClick);
   }
 
+  // Whether the brand asks for notifications at all (`client.pushNotifications.enabled`).
+  // Every ask reads it here, a brand's own included, so no caller checks it first
+  isOn() {
+    return Boolean(this.omega.config.pushNotifications?.enabled);
+  }
+
   // Check if notifications are supported: the browser's own support and a
   // configured Firebase, answered without loading the messaging SDK
   isSupported() {
@@ -86,8 +92,13 @@ class Notifications {
     }
   }
 
-  // Subscribe to push notifications
+  // Subscribe to push notifications. With them off it answers, and asks nothing
   async subscribe(options = {}) {
+    if (!this.isOn()) {
+      logger.log('Not asking: notifications are off for this brand');
+      return { subscribed: false, token: null };
+    }
+
     try {
       if (!this.isSupported()) {
         throw new Error('Push notifications are not supported');
@@ -178,8 +189,12 @@ class Notifications {
     }
   }
 
-  // Request permission (without subscribing)
+  // Request permission (without subscribing). With notifications off it is a plain no
   async requestPermission() {
+    if (!this.isOn()) {
+      return false;
+    }
+
     try {
       if (!this.isSupported()) {
         throw new Error('Notifications not supported');
@@ -382,6 +397,9 @@ class Notifications {
       const context = this.omega.utilities.getContext();
       const clientData = context.client;
 
+      // The answer in effect now, as the account's own request gives it (activity.js)
+      const trackingConsent = this.omega.getTrackingConsent?.() ?? null;
+
       // Reference to the notification document (ID is the token)
       const notificationDoc = firestore.doc(`notifications/${token}`);
 
@@ -392,7 +410,10 @@ class Notifications {
       // Determine if we need to update
       const currentUid = user.uid;
       const existingOwner = existingData?.owner || null;
-      const needsUpdate = existingOwner !== currentUid;
+      const existingConsent = existingData?.trackingConsent;
+      const hasNewAnswer = Object.keys({ ...existingConsent, ...trackingConsent })
+        .some((key) => existingConsent?.[key] !== trackingConsent?.[key]);
+      const needsUpdate = existingOwner !== currentUid || hasNewAnswer;
 
       // Create or update the document as needed
       if (!existingData) {
@@ -402,6 +423,7 @@ class Notifications {
           owner: currentUid,
           tags: ['general'],
           attribution: storage.get('attribution', {}),
+          trackingConsent,
           context: { client: clientData },
           metadata: {
             created: now,
@@ -409,10 +431,11 @@ class Notifications {
           },
         });
       } else if (needsUpdate) {
-        // Existing subscription needs update (userId changed)
+        // Existing subscription needs update (its owner, or their answer on tracking, changed)
         // Use dot-notation to avoid overwriting metadata.created
         await notificationDoc.update({
           owner: currentUid,
+          trackingConsent,
           context: { client: clientData },
           'metadata.updated': now,
         });

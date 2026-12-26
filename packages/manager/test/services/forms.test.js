@@ -12,6 +12,7 @@ const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs, shownPie
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
+const { newAccount } = require('@omega.js/account');
 const opener = require('@omega.js/devkit/open');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
@@ -485,6 +486,41 @@ describe('forms', () => {
       assert.strictEqual(user.auth.email, CONTACT);
       assert.match(user.api.privateKey, /^[A-Za-z0-9]{43}$/, 'a whole account document, with its own api key');
       assert.strictEqual((await project.read(`forms/${formIdOf(brandRoot)}`)).owner, uid);
+    });
+
+    /** What the product's record says of the brand's account: who agreed to the terms, and whether it is finished. */
+    const standing = ({ consent, flags }) => [consent.legal.status, consent.legal.grantedAt.source, consent.marketing.status, flags.signupProcessed];
+    const SERVICE = ['granted', 'service', 'revoked', true];
+
+    test('forms 2b: the brand\'s account on the product is a service: agreed and finished, on no mailing list', async () => {
+      const project = await projectWithDonor();
+
+      const result = await runService(createConfig(), { project, brandRoot: rootWith('{ enabled: true, templateFormId: "tmplForm1" }') });
+
+      assert.strictEqual(result.status, 'success');
+      const user = await project.read(`users/${await project.signIn(CONTACT, PASSWORD)}`);
+      assert.deepStrictEqual(standing(user), SERVICE);
+    });
+
+    test('forms 2b: so it is when the product\'s own function wrote a person\'s record for it first, whose api key stays', async () => {
+      const project = await projectWithDonor();
+      let landed = false;
+      project.refuse = async ({ path: docPath }) => {
+        if (landed || !docPath.startsWith('users/')) return null;
+        landed = true;
+        const person = newAccount({ uid: docPath.split('/')[1], email: CONTACT, kind: 'person' }, { generators: { uuid: () => 'c1', randomId: () => 'r1', apiKey: () => 'the-first-key' } });
+        await project.seed(docPath, JSON.parse(JSON.stringify(person)));
+        return null;
+      };
+
+      const result = await runService(createConfig(), { project, brandRoot: rootWith('{ enabled: true, templateFormId: "tmplForm1" }') });
+
+      assert.strictEqual(landed, true, 'the function came first');
+      assert.strictEqual(result.status, 'success');
+      const user = await project.read(`users/${await project.signIn(CONTACT, PASSWORD)}`);
+      assert.deepStrictEqual(standing(user), SERVICE);
+      assert.strictEqual(user.api.privateKey, 'the-first-key');
+      assert.strictEqual(user.subscription.product.id, 'grandmaster', 'and it is on the configured plan');
     });
 
     test('forms 2b: an existing product user is reused: no account created, its document and password kept', async () => {

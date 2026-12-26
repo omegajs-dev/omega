@@ -54,6 +54,20 @@ module.exports = function htmlTask(done) {
   const pageTemplateContent = jetpack.read(templatePath);
   const cacheBust = String(Date.now());
 
+  // Two-pass render: first the body (so it can use {{ brand.name }} etc.), then the outer page.
+  const renderPage = (pageName, body) => {
+    const innerVars = templating.buildPageVars(pageName, { cacheBust }, build);
+    const renderedBody = templating.render(body, innerVars);
+    const outerVars = templating.buildPageVars(pageName, { cacheBust, content: renderedBody }, build);
+    return templating.render(pageTemplateContent, outerVars);
+  };
+
+  const emit = (rel, pageName, page) => {
+    const dest = path.join(outputRoot, 'views', rel);
+    jetpack.write(dest, page);
+    logger.log(`emitted ${shownFile(dest)} (page=${pageName})`);
+  };
+
   for (const src of files) {
     const rel = path.relative(viewsDir, src);
     // Page name = directory under views/, OR the file basename if at views/ root.
@@ -71,13 +85,7 @@ module.exports = function htmlTask(done) {
       pageName = `${dir.replace(/\\/g, '/')}/${base}`;
     }
 
-    const bodyContent = jetpack.read(src);
-
-    // Two-pass render: first the body (so it can use {{ brand.name }} etc.), then the outer page.
-    const innerVars = templating.buildPageVars(pageName, { cacheBust }, build);
-    const renderedBody = templating.render(bodyContent, innerVars);
-    const outerVars = templating.buildPageVars(pageName, { cacheBust, content: renderedBody }, build);
-    const final = templating.render(pageTemplateContent, outerVars);
+    const final = renderPage(pageName, jetpack.read(src));
 
     // A token nothing resolves would ship literally in the page
     const leftover = unresolvedTokens(final);
@@ -85,9 +93,13 @@ module.exports = function htmlTask(done) {
       return done(unresolvedTokensError(shownFile(src).replace(/\\/g, '/'), leftover));
     }
 
-    const dest = path.join(outputRoot, 'views', rel);
-    jetpack.write(dest, final);
-    logger.log(`emitted ${shownFile(dest)} (page=${pageName})`);
+    emit(rel, pageName, final);
+  }
+
+  // The DEV panel's page, in a development build alone. Its body is empty: the bundle of
+  // that name draws all of it.
+  if (build.isDevelopment()) {
+    emit(path.join('dev-palette', 'index.html'), 'dev-palette', renderPage('dev-palette', ''));
   }
 
   done();

@@ -14,9 +14,12 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
 const jetpack = require('fs-jetpack');
 const { loadConfig, recordBrand } = require('@omega.js/config');
+const { parseArgv } = require('@omega.js/devkit/argv');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega. Tests that need their own
@@ -159,6 +162,28 @@ describe('company-init', () => {
     for (const [file, state] of before) {
       assert.deepStrictEqual(snapshot(root).get(file), state, `${file} was left alone`);
     }
+  });
+
+  test('company init --dry-run: every file and folder it would create is named, and nothing is written', async (t) => {
+    const dir = mkTmp('omega-company-init-');
+    const lines = captureConsole(t, ['log', 'error']);
+    const root = stageBrand(dir, 'fixture-co', 'self');
+    // One folder of the tree stands already, so the plan leaves it out
+    jetpack.dir(path.join(root, 'company', 'assets', 'templates'));
+    const cwd = process.cwd();
+    process.chdir(root);
+    t.after(() => process.chdir(cwd));
+
+    const code = await companyCommand({ ...parseArgv(['company', 'init', '--dry-run']), env: homeEnv(dir) });
+
+    assert.strictEqual(code, undefined, lines.join('\n'));
+    assert.deepStrictEqual(jetpack.list(path.join(root, 'company')), ['assets'], 'only what stood there');
+    const planned = lines.map((line) => stripVTControlCharacters(line).trim()).filter((line) => line.startsWith(dryRunLine('')));
+    assert.deepStrictEqual(planned.sort(), [
+      'config/omega.json5', '.gitignore', '.env', 'README.md',
+      '.omega/certificates/apple/certificates/', '.omega/certificates/apple/csr/',
+    ].map((file) => dryRunLine(`create ${file}`)).sort());
+    assert.doesNotMatch(lines.join('\n'), /Next steps/, 'steps on a tree that is not there');
   });
 
   test('company init: what it scaffolds is what a brand of the company inherits', (t) => {

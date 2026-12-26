@@ -4,6 +4,9 @@ import loadProvider from '../../../libraries/load-provider.js';
 import safeCompare from '../../../helpers/safe-compare.js';
 import env from '../../../libraries/env.js';
 
+// The payment service's words about who paid
+export const privateBody = true;
+
 /**
  * POST /payments/webhook?provider=stripe&key=XXX
  * Receives payment provider webhooks, validates them, and saves to Firestore

@@ -112,6 +112,19 @@ describe('lib/messaging: a real worker and a real popup', { skip: chromeMissing(
     assert.deepStrictEqual(await popup.run(() => window.heard), ['mine', 'everyone', 'raw', 'last']);
   });
 
+  // What a message carries can be a sign-in's token, and a console is what a person copies when they ask for help.
+  test('a message nobody is there for is one line in the log with its receiver and its command, and nothing it carried', async () => {
+    const before = extension.workerLines().length;
+
+    await extension.inWorker(async () => { await omega.messenger.send({ destination: 'popup', command: 'unheard', payload: { token: 'a-token-1' } }); });
+
+    const said = (await extension.workerConsole()).slice(before);
+    const told = said.filter((line) => line.includes('unheard'));
+    assert.strictEqual(told.length, 1, JSON.stringify(said));
+    assert.ok(told[0].includes('popup'), told[0]);
+    assert.deepStrictEqual(said.filter((line) => line.includes('a-token-1')), []);
+  });
+
   test('a handler returning true keeps the channel open for an async answer; the unsubscribe removes it', async (t) => {
     const popup = await extension.openPage(t, 'popup');
     await listenAs('async-answer');
@@ -222,16 +235,6 @@ describe('lib/messaging: a real worker and a real popup', { skip: chromeMissing(
 });
 
 describe('lib/messaging: every context\'s own sender, and the auth lane on it (source pins)', () => {
-  // background.js watches the brand.url host, so a sign-in URL built from
-  // authDomain never completes the round trip. Both ends speak brand.url.
-  test('auth.openPage derives the sign-in URL from brand.url, never authDomain (source pin)', () => {
-    const source = read('lib', 'extension-auth.js');
-    const fnSource = source.slice(source.indexOf('  openPage(options = {}) {'));
-    assert.strictEqual(fnSource.includes('config.brand?.url'), true);
-    // Never authDomain (comments may NAME it to warn it off)
-    assert.strictEqual(fnSource.includes('config.authDomain'), false);
-  });
-
   test('contextMembers builds the one Messaging, and every context names itself (source pin)', () => {
     assert.strictEqual(read('omega.js').includes('messenger: new Messaging({ sender: name }),'), true);
     // Both classes take the members from that one home

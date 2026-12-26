@@ -54,8 +54,6 @@ async function initializeConfirmation() {
   // account itself carries the purchase. One that opened already answered has
   // rendered its receipt above.
   if (state.status === 'processing') {
-    await new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
-
     // ONE reveal: the update that answers the page is the update that brings
     // the order details with it, and the celebration rides that same flip:
     // numbers arriving seconds before the confetti read as broken.

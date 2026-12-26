@@ -2,6 +2,7 @@
 import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { isSitePath } from '@omega.js/client/modules/site-path.js';
+import { takeCredential } from '__main_assets__/js/libs/auth/address-credentials.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
 // Where the callback lands when nothing named a destination
@@ -38,8 +39,8 @@ async function handleOAuthCallback() {
 
   try {
     const urlParams = new URLSearchParams(window.location.search);
-    const code = urlParams.get('code');
-    const encryptedState = urlParams.get('state');
+    const code = takeCredential('code');
+    const encryptedState = takeCredential('state');
     const error = urlParams.get('error');
     const errorDescription = urlParams.get('error_description');
 

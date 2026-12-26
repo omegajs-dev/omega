@@ -200,10 +200,10 @@ The brand's `instructions` field is injected into both templates and can overrid
 
 ```bash
 # In packages/backend
-npm test -- test/content/feed-parser.test.js          # 32 tests: RSS/Atom/JSON parsing, edge cases
-npm test -- test/content/ghostii-write-article.test.js # 15 tests: override pass-through, sourceContent
-npm test -- test/content/blog-auto-publisher.test.js   # 25+ tests: source detection, feed processing, tracking
-npm test -- test/content/ghostii-blocks.test.js        # 8 tests: blocksToPost()
+npm test -- test/content/feed-parser.test.js          # RSS/Atom/JSON parsing, edge cases
+npm test -- test/content/ghostii-write-article.test.js # override pass-through, sourceContent
+npm test -- test/content/blog-auto-publisher.test.js   # source detection, feed processing, tracking
+npm test -- test/content/ghostii-blocks.test.js        # blocksToPost()
 ```
 
 ### Blog generation (full AI pipeline)

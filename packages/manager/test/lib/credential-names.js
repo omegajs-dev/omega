@@ -2,6 +2,7 @@
  * The credential names a suite clears for its whole run, so a fixture brand
  * never reaches a real external account through a shell-exported value.
  */
+const { MRLOGO_KEYS } = require('../../src/services/assets/lib/brandmark-api.js');
 
 const APPLE_CREDENTIAL_NAMES = ['APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', 'CSC_KEY_PASSWORD', 'APPLE_KEYCHAIN_PASSWORD'];
 
@@ -12,6 +13,7 @@ const CREDENTIAL_NAMES = [
   'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
   ...APPLE_CREDENTIAL_NAMES,
   'ACCOUNT_PASSWORD_SEED', 'SENTRY_AUTH_TOKEN',
+  ...MRLOGO_KEYS,
 ];
 
 module.exports = { CREDENTIAL_NAMES, APPLE_CREDENTIAL_NAMES };

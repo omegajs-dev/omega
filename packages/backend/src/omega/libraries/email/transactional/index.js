@@ -11,12 +11,13 @@ const powertools = require('node-powertools');
 const pushid = require('pushid');
 const { mergeValue } = require('@omega.js/config/merge');
 
-const { SEND_AT_LIMIT } = require('../constants.js');
+const { SEND_AT_LIMIT, SENDGRID_TIMEOUT_MS, mailName } = require('../constants.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const prepare = require('../prepare.js');
 const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
 const { User } = require('../../../helpers/account.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const { recordCaptured } = require('../../../../test/utils/email-capture.js');
 
 function Transactional(ctx) {
@@ -129,7 +130,6 @@ Transactional.prototype.build = async function (settings) {
   // Render markdown content to HTML (if provided)
   const utmCampaign = (settings.categories && settings.categories[0]) || settings.sender || templateName;
   const utmOptions = {
-    brandUrl: brand.url,
     brandId: brand.id,
     campaign: utmCampaign,
     type: 'transactional',
@@ -174,7 +174,7 @@ Transactional.prototype.build = async function (settings) {
   }
 
   // Render through MJML template
-  const rendered = await prepare.render({ brand, template: templateName, data: templateData });
+  const rendered = await prepare.render({ brand, template: templateName, data: templateData, utmOptions });
 
   // --- 4. Assemble SendGrid object ---
   const sendAt = prepare.normalizeSendAt(settings.sendAt);
@@ -221,9 +221,14 @@ Transactional.prototype.send = async function (settings) {
   const admin = self.admin;
   const ctx = self.ctx;
 
-  ctx.log(`Email.send(): to=${describeRecipients(settings.to)}, subject=${settings.subject}, template=${settings.template}`);
+  const to = describeRecipients(settings.to);
+
+  // Never the subject: it can open with the reader's name
+  ctx.log(`Email.send(): to=${to}, template=${resolveTemplateName(settings)}, category=${powertools.arrayify(settings.categories)[0] || '(none)'}`);
 
   const email = await self.build(settings);
+
+  ctx.debug('Email.send():', { to: email.to, subject: email.subject });
 
   // If scheduled beyond the limit, queue for later
   if (email.sendAt && email.sendAt >= moment().add(SEND_AT_LIMIT, 'hours').unix()) {
@@ -245,7 +250,7 @@ Transactional.prototype.send = async function (settings) {
       sendAt: email.sendAt || null,
     });
 
-    ctx.log(`Email.send(): captured (testing mode): to=${record.to.join(', ')}, template=${record.template}`);
+    ctx.log(`Email.send(): captured (testing mode): to=${to}, template=${record.template}`);
 
     return { status: 'captured', options: email, response: null };
   }
@@ -253,6 +258,8 @@ Transactional.prototype.send = async function (settings) {
   // Initialize SendGrid: its SDK loads for a real send alone, never a captured one
   const sendgrid = omega.require('@sendgrid/mail');
   sendgrid.setApiKey(omega.env.get('SENDGRID_API_KEY'));
+  // Its SDK waits for ever by itself, and whoever sends a mail waits for it
+  sendgrid.client.setDefaultRequest('timeout', SENDGRID_TIMEOUT_MS);
 
   // Send via SendGrid
   const send = await sendgrid.send(email).catch(e => e);
@@ -261,15 +268,16 @@ Transactional.prototype.send = async function (settings) {
     // SendGrid's own `errors` array is the diagnostic. A network-level failure rejects
     // with the raw axios error instead, whose `config` echoes the request (headers and
     // all, the API key included), so the fallback is the message, never the error whole.
-    const details = send?.response?.body?.errors || send?.response?.body || send.message;
+    // It is filtered, since a refusal can quote the address it refused.
+    const details = redactTextForLog(JSON.stringify(send?.response?.body?.errors || send?.response?.body || send.message));
     ctx.error('Email send failed:', details);
-    throw errorWithCode(`Failed to send email: ${JSON.stringify(details)}`, 500);
+    throw errorWithCode(`Failed to send email: ${details}`, 500);
   }
 
   const messageId = send[0].headers['x-message-id'];
   ctx.log('Email send succeeded:', messageId, send);
 
-  saveAuditTrail(email, messageId, admin, ctx);
+  await saveAuditTrail(email, messageId, admin, ctx);
 
   if (ctx.analytics) {
     ctx.analytics.event('admin/email', { status: 'sent' });
@@ -317,7 +325,7 @@ function normalizeRecipients(input) {
     } else if (typeof item === 'object' && item.auth?.email) {
       result.push({
         email: item.auth.email,
-        ...(item.personal?.name?.first && { name: item.personal.name.first }),
+        name: mailName(item.personal?.name?.first),
         _userDoc: item,
       });
     } else if (typeof item === 'object' && item.email) {
@@ -329,17 +337,21 @@ function normalizeRecipients(input) {
 }
 
 /**
- * Render recipients for a LOG line: addresses or uids only, never the object itself.
- * Callers may hand `to` a whole user document, which carries api.privateKey, and a
- * log line stays in Cloud Logging for the retention window.
+ * Render recipients for a LOG line: a user by uid, everybody else as a count. Never an
+ * address, and never the object itself: `to` can be a whole user document, which carries
+ * api.privateKey.
  *
  * @param {*} input - Whatever the caller passed as to/cc/bcc
- * @returns {string} Comma-joined addresses/uids, or '(none)'
+ * @returns {string} e.g. `uid:abc, 2 addresses`, or '(none)'
  */
 function describeRecipients(input) {
-  const described = normalizeRecipients(input)
-    .map(entry => entry.email || (entry._uid ? `uid:${entry._uid}` : null))
-    .filter(Boolean);
+  const recipients = normalizeRecipients(input).map((entry) => entry._uid || entry._userDoc?.auth?.uid || null);
+  const described = recipients.filter(Boolean).map((uid) => `uid:${uid}`);
+  const addresses = recipients.length - described.length;
+
+  if (addresses) {
+    described.push(`${addresses} ${addresses === 1 ? 'address' : 'addresses'}`);
+  }
 
   return described.length ? described.join(', ') : '(none)';
 }
@@ -382,7 +394,7 @@ async function resolveRecipients(recipients, admin, ctx) {
 
     resolved.push({
       email,
-      ...(data?.personal?.name?.first && { name: data.personal.name.first }),
+      name: mailName(data.personal?.name?.first),
       _userDoc: data,
     });
   }
@@ -434,20 +446,21 @@ async function saveToEmailQueue(settings, sendAt, admin, ctx) {
 
   ctx.log(`saveToEmailQueue(): Saving ${emailId}, sendAt=${sendAt}`);
 
-  await admin.firestore().doc(`emails-queue/${emailId}`)
-    .set({ settings: settingsCloned, sendAt })
-    .then(() => ctx.log(`saveToEmailQueue(): Success ${emailId}`))
-    .catch(e => ctx.error(`saveToEmailQueue(): Failed ${emailId}`, e));
+  // A write that fails is a send that failed, so it reaches the caller
+  await admin.firestore().doc(`emails-queue/${emailId}`).set({ settings: settingsCloned, sendAt });
+
+  ctx.log(`saveToEmailQueue(): Success ${emailId}`);
 }
 
-function saveAuditTrail(email, messageId, admin, ctx) {
+/** Keep what was sent. It never rejects: the mail is out all the same. */
+async function saveAuditTrail(email, messageId, admin, ctx) {
   const emailCloned = _.cloneDeepWith(email, (value) => {
     if (typeof value === 'undefined') {
       return null;
     }
   });
 
-  admin.firestore().doc(`emails/${messageId}`)
+  await admin.firestore().doc(`emails/${messageId}`)
     .set({
       id: messageId,
       request: emailCloned,

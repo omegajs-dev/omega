@@ -7,6 +7,7 @@
 // in at build time; without it this module warns and is a no-op.
 
 const LoggerLite = require('./logger-lite.js');
+const { refuseForeign } = require('./_own-page.js');
 const fetch      = require('wonderful-fetch');
 // The MP semantics live in ONE place, @omega.js/analytics' core: identity
 // math, payload + URL shape are shared with the browser engine and cannot drift.
@@ -39,6 +40,14 @@ const analytics = {
     if (analytics._initialized) return;
     analytics._initialized = true;
     analytics._omega = omega;
+
+    // A page asks for the status, of an app with no analytics too. Its client_id names
+    // this install, so a page of another site cannot read it.
+    omega.ipc.unhandle('desktop:analytics:status');
+    omega.ipc.handle('desktop:analytics:status', (_payload, event) => {
+      refuseForeign(omega, event, 'read about the device');
+      return analytics.toJSON();
+    });
 
     const cfg = omega.config.analytics || {};
 
@@ -125,10 +134,7 @@ const analytics = {
       analytics.event('app_launch');
     }
 
-    // IPC: renderer → main analytics calls. Forward fires-and-forgets via send;
-    // status query via invoke.
-    omega.ipc.unhandle('desktop:analytics:status');
-    omega.ipc.handle('desktop:analytics:status', () => analytics.toJSON());
+    // IPC: renderer → main analytics calls, sent and forgotten.
     // Use Set-deduped listener; named handler so re-init collapses duplicates.
     omega.ipc.on('desktop:analytics:event',               analytics._onIpcEvent);
     omega.ipc.on('desktop:analytics:set-user-properties', analytics._onIpcSetProps);
@@ -269,7 +275,8 @@ const analytics = {
       analytics.setUserId(newUid);
       analytics._userProperties = analytics._buildUserProperties();
       if (!previousAuthed) {
-        analytics.event('login', { method: snap?.providerId || 'unknown' });
+        const method = analytics._omega.auth._signInMethod();
+        analytics.event('login', method ? { method } : {});
       }
     } else if (prevUid) {
       analytics.event('logout');

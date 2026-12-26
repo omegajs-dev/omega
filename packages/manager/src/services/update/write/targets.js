@@ -100,10 +100,10 @@ module.exports = async ({ brandRoot, companyRoot, targets, options }) => {
     console.log(`      ${chalk.dim('⊘ install: all dependencies resolve')}`);
     installSteps.push({ phase: 'install', success: true, skipped: true });
   } else if (options.dryRun) {
-    dryRunPlan(`run npm install (missing: ${missing.join(', ')})`);
+    dryRunPlan(`install the brand's dependencies (missing: ${missing.join(', ')})`);
     installSteps.push({ phase: 'install', success: true, skipped: true, dryRun: true });
   } else {
-    console.log(`      ${chalk.dim('→')} npm install ${chalk.dim(`(missing: ${missing.join(', ')})`)}`);
+    console.log(`      ${chalk.dim('→')} Installing dependencies ${chalk.dim(`(missing: ${missing.join(', ')})`)}`);
     const result = await npmInstall(brandRoot, undefined, { env });
     installSteps.push({ phase: 'install', ...result });
     if (!result.success) {

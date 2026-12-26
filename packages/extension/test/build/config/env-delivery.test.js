@@ -10,6 +10,7 @@ const fs = require('fs');
 const { execFileSync } = require('child_process');
 
 const { publishSecretKeys, bakeKeys, renderSecretsBlock, WORKFLOW_OWNED_KEYS } = require('../../../dist/vendor/config/env-delivery.js');
+const { loadEnv } = require('../../../dist/vendor/config/index.js');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'dist');
 const { scaffoldDefaults } = require(path.join(SRC, 'gulp', 'tasks', 'defaults.js'));
@@ -81,7 +82,8 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     // A dispatched CI run has no `.env`, so the Measurement Protocol secret
     // only reaches the build through this block; without it every published
     // extension would bake an empty secret and send no events, silently.
-    assert.ok(workflow.includes('GOOGLE_ANALYTICS_SECRET: ${{ secrets.GOOGLE_ANALYTICS_SECRET }}'), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify('GOOGLE_ANALYTICS_SECRET: ${{ secrets.GOOGLE_ANALYTICS_SECRET }}')}`);
+    // The repo holds one per target, and this run gets the extension's alone.
+    assert.deepStrictEqual([...workflow.matchAll(/secrets\.(\w*ANALYTICS\w*)/g)].map(([, key]) => key), ['GOOGLE_ANALYTICS_SECRET_EXTENSION']);
 
     // GH_TOKEN is the BRAND's cross-repo token (workflow-owned, so the rendered
     // block never restates it), never the run-scoped `secrets.GITHUB_TOKEN`:
@@ -144,6 +146,16 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     assert.strictEqual(bundleTask.readBakedEnv({}, { config: {}, build: true, logger: quiet }).GOOGLE_ANALYTICS_SECRET, '');
   });
 
+  test('a runner that holds the Analytics secret under its .env name, with no .env there, builds the extension with it', () => {
+    const env = ownEnv({ GOOGLE_ANALYTICS_SECRET_EXTENSION: 'runner-stream', GOOGLE_ANALYTICS_SECRET: undefined });
+
+    // The load every extension verb opens with
+    loadEnv(tmpTarget(), { target: 'extension', env });
+
+    const baked = bundleTask.readBakedEnv(env, { config: { analytics: { providers: { google: { id: 'G-FIXTURE' } } } }, build: true, logger: quiet });
+    assert.strictEqual(baked.GOOGLE_ANALYTICS_SECRET, 'runner-stream');
+  });
+
   test('the secrets publish sends the schema set, valued from the composed env, on stdin', () => {
     const tmp = tmpTarget('CHROME_CLIENT_ID=chrome-id\nGH_TOKEN=brand-token\nGOOGLE_ANALYTICS_SECRET_EXTENSION=mp-secret\nMY_CUSTOM_THING=custom\n');
     declareRepo(tmp, 'acme');
@@ -158,17 +170,17 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
       execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
     });
 
-    // GOOGLE_ANALYTICS_SECRET_EXTENSION lands under its DELIVERED name; a key the
+    // GOOGLE_ANALYTICS_SECRET_EXTENSION is sent under its `.env` name; a key the
     // schema never declared is the CONSUMER's own and travels too. GH_TOKEN is the
     // extension's OWN delivery: the publish uploads its zips to `<brand.id>-releases`,
     // so this push arms the repo with the brand token itself.
-    assert.deepStrictEqual(result.published, ['CHROME_CLIENT_ID', 'GH_TOKEN', 'GOOGLE_ANALYTICS_SECRET', 'MY_CUSTOM_THING']);
+    assert.deepStrictEqual(result.published, ['CHROME_CLIENT_ID', 'GH_TOKEN', 'GOOGLE_ANALYTICS_SECRET_EXTENSION', 'MY_CUSTOM_THING']);
     assert.deepStrictEqual(gh.map((c) => c.args.join(' ')), [
       '--version',
       'api user',
       'secret set CHROME_CLIENT_ID --repo acme/my-brand-omega',
       'secret set GH_TOKEN --repo acme/my-brand-omega',
-      'secret set GOOGLE_ANALYTICS_SECRET --repo acme/my-brand-omega',
+      'secret set GOOGLE_ANALYTICS_SECRET_EXTENSION --repo acme/my-brand-omega',
       'secret set MY_CUSTOM_THING --repo acme/my-brand-omega',
     ]);
     assert.deepStrictEqual(gh.slice(2).map((c) => c.input), ['chrome-id', 'brand-token', 'mp-secret', 'custom']);

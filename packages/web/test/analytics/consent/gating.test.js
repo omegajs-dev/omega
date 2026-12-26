@@ -31,23 +31,26 @@ const IDS = { google: 'G-TEST123', meta: '1234567890', tiktok: 'TTTEST' };
 // The host each provider's script comes from.
 const SCRIPT_HOSTS = { 'www.googletagmanager.com': 'google', 'connect.facebook.net': 'meta', 'analytics.tiktok.com': 'tiktok' };
 
+/** A page's client config with these ids, a provider left out having none. */
+const configWith = (ids) => ({
+  ...PAGE_CONFIG,
+  // The build's own bake, so the provider rows ride it as analytics.capabilities
+  ...clientConfig({
+    analytics: {
+      providers: Object.fromEntries(Object.keys(IDS).map((provider) => [provider, ids[provider] ? { id: ids[provider] } : {}])),
+    },
+  }),
+});
+
 /** Boot the real loader in one region with one set of configured ids; `answer` is the visitor's, in a later click. */
-async function boot({ timeZone = 'America/New_York', ids = IDS, storage = {} } = {}) {
-  const { call, requests } = await brandPage({ timeZone, modules: MODULES });
+async function boot({ timeZone = 'America/New_York', ids = IDS, storage = {}, html } = {}) {
+  const { call, requests } = await brandPage({ timeZone, html, modules: MODULES });
 
   await call(async ({ loader, omega }, config, stored) => {
     omega.storage.set('', stored);
     await omega.initialize(config);
     loader.default({ omega });
-  }, {
-    ...PAGE_CONFIG,
-    // The build's own bake, so the provider rows ride it as analytics.capabilities
-    ...clientConfig({
-      analytics: {
-        providers: Object.fromEntries(Object.keys(IDS).map((provider) => [provider, ids[provider] ? { id: ids[provider] } : {}])),
-      },
-    }),
-  }, storage);
+  }, configWith(ids), storage);
 
   return {
     requests,
@@ -65,6 +68,36 @@ async function boot({ timeZone = 'America/New_York', ids = IDS, storage = {} } =
       };
     },
   };
+}
+
+// The scripts of the providers as this case answers them: each notes the address it finds, which is what it counts.
+const SCRIPTS = ['https://www.googletagmanager.com/gtag/js', 'https://connect.facebook.net/en_US/fbevents.js', 'https://analytics.tiktok.com/i18n/pixel/events.js'];
+const NOTES_ADDRESS = { headers: { 'content-type': 'text/javascript' }, body: 'window.counted = [...(window.counted ?? []), location.href];' };
+
+// What a page can be opened with that signs somebody in.
+const CREDENTIALS = ['authCustomToken', 'authPrivateKey', 'authToken'];
+
+/**
+ * Open a page with the query `opened`, and check that each provider counts it, and the visit keeps
+ * it as its first page, with the query `counted`. The real main.js, since what counts here is what
+ * a page runs first.
+ */
+async function countedAs(t, at, { opened, counted }) {
+  const { call } = await brandPage({
+    url: `https://brand.test${at}?${opened}`,
+    html: `<html data-page-path="${at}"><body></body></html>`,
+    timeZone: 'America/New_York',
+    routes: Object.fromEntries(SCRIPTS.map((address) => [address, NOTES_ADDRESS])),
+    modules: { main: path.join(CORE_JS, 'main.js') },
+    stubs: { '__theme__/_theme.js': "export { default } from '__main_assets__/themes/base/_theme.js';" },
+    config: { ...configWith(IDS), environment: 'production' },
+  });
+
+  await call(({ main, omega }, pagePath) => main.default({ omega, options: { paths: { pagePath } } }).then(() => {}), at);
+  const read = () => call(({ omega }) => ({ counted: window.counted ?? [], first: omega.storage.get('attribution.first.url') }));
+
+  const shown = `https://brand.test${at}?${counted}`;
+  await t.waitFor(async () => assert.deepStrictEqual(await read(), { counted: SCRIPTS.map(() => shown), first: shown }, opened), { timeout: SPAWN_TIMEOUT });
 }
 
 const DENIED = { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' };
@@ -137,6 +170,30 @@ describe('consent-gating', () => {
     assert.deepStrictEqual(tiktokCalls, [['page']], 'TikTok keeps its own documented method: the catalog names it and the TRANSPORT calls it');
 
     assert.deepStrictEqual(dataLayer.filter(([command]) => command === 'event'), [], 'GA4 counts the page view off its own `config` command, so nothing fires it a second time');
+  });
+
+  test('a page opened with a credential in its address is counted, and kept as the visit\'s first page, without it', async (t) => {
+    for (const name of CREDENTIALS) {
+      await countedAs(t, '/signin', { opened: `${name}=a-credential&returnUrl=%2Fpricing`, counted: 'returnUrl=%2Fpricing' });
+    }
+  });
+
+  test('so is a page whose own link carries something private, in any language, and any other page keeps the same names', async (t) => {
+    await countedAs(t, '/portal/email-preferences', { opened: 'email=YWRhQGJyYW5kLnRlc3Q&asmId=MjQwNzc&sig=signed', counted: 'asmId=MjQwNzc' });
+    await countedAs(t, '/connections/callback', { opened: 'code=one-time&state=sealed&scope=mail', counted: 'scope=mail' });
+    await countedAs(t, '/es/connections/callback', { opened: 'code=one-time&state=sealed&scope=mail', counted: 'scope=mail' });
+
+    const common = 'code=SPRING&state=CA&email=on&sig=blue';
+    await countedAs(t, '/pricing', { opened: common, counted: common });
+  });
+
+  // The extension's token stays in that page's address, and a pixel counts an address again when it changes.
+  test('no provider runs on /token, in any language, whatever the visitor agreed to', async () => {
+    for (const at of ['/token', '/es/token']) {
+      const { loaded, dataLayer, metaCalls, tiktokCalls } = await (await boot({ html: `<html data-page-path="${at}"><body></body></html>` })).read();
+
+      assert.deepStrictEqual({ loaded, dataLayer, metaCalls, tiktokCalls }, { loaded: [], dataLayer: null, metaCalls: [], tiktokCalls: [] }, at);
+    }
   });
 
   test('a page view is counted once per pixel, however often consent is re-saved', async () => {

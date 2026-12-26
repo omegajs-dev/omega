@@ -7,7 +7,7 @@ import { sendOrderEmail, formatDate } from '../send-email.js';
 export default async function ({ ctx, before, after, order, uid, userDoc }) {
   ctx.log(`Transition [subscription/cancellation-requested]: uid=${uid}, product=${after.product?.id}, cancelDate=${after.cancellation?.date?.timestamp}`);
 
-  sendOrderEmail({
+  return sendOrderEmail({
     template: 'order',
     subject: `Your cancellation is confirmed #${order?.id || ''}`,
     categories: ['order/cancellation-requested'],

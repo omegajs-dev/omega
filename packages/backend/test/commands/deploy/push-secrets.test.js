@@ -19,7 +19,8 @@ const { collectTargetSecrets, publishTargetSecrets } = require('../../../dist/ve
 const { serviceAccountSecret } = require('../../../dist/vendor/devkit/target-seams.js');
 const { deployPrecheck } = require('../../../dist/cli/utils/deploy-precheck.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
-const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { NO_REGISTRY } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
+const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
@@ -36,13 +37,13 @@ const REQUIRED_ENV = 'OMEGA_WEBHOOK_KEY="fixture-webhook"\n'
 
 /**
  * recordTools' stand-in tools on a laptop's env, whatever runs this suite: a runner publishes nothing.
- * `answers` is what that `gh` answers.
+ * `answers` is what that `gh` answers. The runner's own first step, the look for a newer omega, finds no registry.
  */
 function laptopTools(answers = {}) {
-  const { env, ran } = recordTools({ firebase: {}, gcloud: {}, gh: answers });
+  const { env, ran } = recordTools({ firebase: {}, gcloud: {}, gh: answers, ...INSTALL_TOOLS });
 
   for (const flag of CI_FLAGS) delete env[flag];
-  return { env, ran };
+  return { env: { ...env, ...NO_REGISTRY }, ran };
 }
 
 /** A brand root (config/omega.json5) with a targets/backend target under it. */
@@ -132,7 +133,7 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
   test('the-composed-brand-env-plus-the-key-file-is-the-published-set', async () => {
     const { root, targetDir } = seedBrand({
       owner: 'acme',
-      brandEnv: 'OMEGA_ADMIN_KEY="brand-admin"\nOMEGA_LICENSE_KEY="omg_live_brand"\n',
+      brandEnv: 'OMEGA_ADMIN_KEY="brand-admin"\nOMEGA_LICENSE_KEY="omg_live_brand"\nGOOGLE_ANALYTICS_SECRET_BACKEND="backend-stream"\n',
     });
     jetpack.write(path.join(root, '.omega', 'secrets', 'service-account.json'), '{"type":"service_account"}');
 
@@ -144,6 +145,7 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
 
       assert.strictEqual(secrets.OMEGA_ADMIN_KEY, 'brand-admin', 'the brand-root .env supplies the target');
       assert.strictEqual(secrets.OMEGA_LICENSE_KEY, 'omg_live_brand');
+      assert.strictEqual(secrets.GOOGLE_ANALYTICS_SECRET_BACKEND, 'backend-stream', 'under the name the workflow writes into the runner\'s .env');
       assert.strictEqual(secrets.OMEGA_SERVICE_ACCOUNT_JSON, '{"type":"service_account"}', 'the key FILE rides as one more secret');
     } finally {
       jetpack.remove(root);
@@ -195,7 +197,7 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
 
       const withSecrets = await deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env });
 
-      assert.deepStrictEqual(withSecrets, { ran: ['verify-deploy-roles', 'push-secrets'] }, 'the default runs both, the cheap read before the publish');
+      assert.deepStrictEqual(withSecrets.ran.slice(-2), ['verify-deploy-roles', 'push-secrets'], 'the default runs both, the cheap read before the publish');
       assert.ok(ran().includes('gh secret set OMEGA_ADMIN_KEY --repo acme/fixture-omega'), `and publishes, got: ${ran().join(' | ')}`);
     } finally {
       jetpack.remove(root);
@@ -223,7 +225,7 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
 
     try {
       await assert.rejects(deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env }), { message: /push-secrets failed during the deploy precheck: .*secret\(s\) this brand's config requires are empty/ });
-      assert.deepStrictEqual(ran(), [], 'and nothing was sent');
+      assert.deepStrictEqual(ran().filter((command) => command.startsWith('gh ')), [], 'and nothing was sent');
     } finally {
       jetpack.remove(root);
     }

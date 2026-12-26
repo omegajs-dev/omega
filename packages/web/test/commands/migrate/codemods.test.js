@@ -699,6 +699,17 @@ describe('migrate', () => {
     assert.ok(lines.includes('        id: "G-EXISTING"'), 'the existing block is untouched');
   });
 
+  // It says who may see the page, and the config section of that name holds other things. The build names its place.
+  test('rules: a page\'s bare `auth:` block stays as it is, while a section beside it moves', () => {
+    const access = ['auth:', '  config:', '    policy: authenticated'];
+    const { text } = applyRules(['---', 'layout: frontend/core/base', ...access, 'theme:', '  nav:', '    enabled: false', '---', ''].join('\n'), 'members.md');
+
+    const lines = text.split('\n');
+    const at = lines.indexOf('auth:');
+    assert.deepStrictEqual(lines.slice(at, at + access.length), access);
+    assert.deepStrictEqual(lines.slice(lines.indexOf('config:'), -2), ['config:', '  theme:', '    nav:', '      enabled: false']);
+  });
+
   // ---------------------------------------------------------------------------
   // Rule unit: the retired `append` flag
   // ---------------------------------------------------------------------------

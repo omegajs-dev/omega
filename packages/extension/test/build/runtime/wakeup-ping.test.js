@@ -33,13 +33,14 @@ function makeContext({ needsSync = false } = {}) {
       auth: {
         listen: (options, callback) => {
           timeline.push('auth-settle');
-          callback({ user: new User(), denied: false });
+          callback({ user: new User(), denied: false, stale: false });
         },
+        setSignInWaiting: () => {},
       },
       messenger: {
         send: async (message) => {
           timeline.push(message.command);
-          return { needsSync };
+          return { needsSync, signInWaiting: false };
         },
       },
     },

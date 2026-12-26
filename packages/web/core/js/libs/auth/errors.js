@@ -53,6 +53,8 @@ export function isUserError(errorCode) {
     'auth/too-many-requests',
     'auth/popup-closed-by-user',
     'auth/cancelled-popup-request',
+    // The page asks for the password and goes on (libs/auth/oauth.js)
+    'auth/account-exists-with-different-credential',
   ];
   return userErrors.includes(errorCode);
 }

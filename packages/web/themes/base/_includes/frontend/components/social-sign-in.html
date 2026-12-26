@@ -1,0 +1,24 @@
+{%- comment -%} The social buttons above an auth form, and the word "or" under them: one for each
+  provider the brand's config has on (`auth.providers`), nothing when it has none on.
+  Params: label ("Continue with", "Sign up with"), spinner (the page's own, shown until the
+  form is ready). `data-provider` is Firebase's own id, which the sign-in code asks for. {%- endcomment -%}
+{%- capture social_buttons -%}
+  {%- for entry in resolved.config.auth.providers -%}
+    {%- assign provider = entry[1] -%}
+    {%- if provider.enabled %}
+            <button type="submit" class="btn btn-outline-adaptive omega-auth__social w-100 mb-2 d-flex align-items-center justify-content-center" data-provider="{{ provider.id }}">
+              {{ include.spinner }}
+              <span class="d-inline-flex me-2" aria-hidden="true">{% include frontend/components/provider-logo.html logo=provider.logo name=provider.name %}</span>
+              <span class="button-text">{{ include.label }} {{ provider.name }}</span>
+            </button>
+    {%- endif -%}
+  {%- endfor -%}
+{%- endcapture -%}
+{%- if social_buttons != '' -%}
+          <div>
+            {{ social_buttons }}
+          </div>
+
+          <!-- Divider -->
+          <div class="omega-auth__divider">or</div>
+{%- endif -%}

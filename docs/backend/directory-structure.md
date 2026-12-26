@@ -25,16 +25,21 @@ src/
     helpers/
       schema.js                       # The one schema adapter (declaration to zod)
       account.js                      # @omega.js/account (User) for the backend
-      log-redaction.js                # Credential redaction for every log line
+      log-redaction.js                # Hides credentials and people in a log line
       resolved-config.js              # config.resolved.*
     libraries/
       env.js                          # The one env reader
+      user-doc.js                     # The one writer of an account's base record
+      create-account.js               # omega.createAccount()
+      confirm-address.js              # The link that confirms an address, by mail
+      take-job.js                     # The claim on a job a trigger runs, so two events run it once
+      signup/                         # The slow work of a sign-up, one file per part
       email/                          # Transactional and marketing email
       ai/                             # OpenAI and Anthropic
       analytics/                      # Server-side conversion delivery
         conversions.js                # The one send path (GA4 MP, Meta CAPI, TikTok Events API)
         match-data.js                 # Attribution + identity: one match table per platform
-        signup.js                     # The server half of sign_up (fired by routes/user/signup)
+        signup.js                     # The server half of sign_up (a part of the sign-up's job)
       payment/                        # Shared payment utilities
         order-id.js                   # Order ID generation (XXXX-XXXX-XXXX)
         providers/                   # Payment provider libraries
@@ -44,17 +49,18 @@ src/
     events/                             # All event-driven code
       auth/                             # Auth event handlers (hookable)
         before-create.js                # Disposable email blocking + IP rate limiting
-        before-signin.js                # Activity update + sign-in analytics
-        on-create.js                    # User doc creation
-        on-delete.js                    # User doc deletion + marketing cleanup
-        utils.js                        # Shared utilities (retryWrite, runAuthHook)
+        before-signin.js                # Runs the brand's hook, nothing else
+        on-create.js                    # The account's base record
+        on-delete.js                    # User doc and job deletion + marketing cleanup
+        utils.js                        # Shared utilities (runAuthHook, resolveSignupLimit)
       cron/                             # Cron schedules and their jobs
         daily.js                        # Daily cron entry point
         daily/{job}.js                  # Individual daily cron jobs (incl. trial-lapse-sweep.js, expire-paypal-cancellations.js)
         frequent.js                     # Frequent cron entry point
-        frequent/{job}.js               # Individual frequent cron jobs (incl. retry-failed-webhooks.js)
+        frequent/{job}.js               # Individual frequent cron jobs (incl. sweep-jobs.js)
         helpers/                        # The jobs' helpers: every file in a schedule's folder runs as a job
       firestore/                        # Firestore triggers
+        users-signups/on-write.js       # Runs the parts of a sign-up's job
         payments-webhooks/              # Webhook processing pipeline
           on-write.js                   # Orchestrator: fetch→transform→transition→write
           analytics.js                  # Payment analytics tracking (GA4, Meta, TikTok)
@@ -64,7 +70,11 @@ src/
             subscription/               # Subscription transition handlers
             one-time/                   # One-time payment transition handlers
     routes/                           # Built-in routes
+      user/
+        activity/post.js              # POST /user/activity - the browser's part of a sign-up
+        confirm-address/post.js       # POST /user/confirm-address - mail the confirm link
       admin/
+        users/post.js                 # POST /admin/users - make an account for somebody
         post/                         # POST /admin/post - Create blog posts via GitHub
           post.js                     # Extracts images, uploads to GitHub, rewrites body to @post/ format
           put.js                      # PUT /admin/post - Edit existing posts
@@ -111,8 +121,9 @@ src/
     test-accounts.js                  # The test-account door: re-exports the modules below
     account-table.js                  # The seed table: every persona group joined in seed order
     <group>-accounts.js               # The persona groups (static + one module per journey group)
-    persona-*.js                      # Each persona's derived profile, subscription, usage, referrals, consent
-    account-create.js                 # Creating the personas on the emulator
+    persona-*.js                      # Each persona's derived profile, subscription, usage, referrals
+    account-create.js                 # Creating the personas on the emulator, each through a real sign-up
+    cron-helper.js                    # emulator()'s cron.run(): runs a scheduled function
     account-wipe.js                   # The pre-test wipe (Firestore flush, auth clear)
     order-fixtures.js                 # A persona's payments-orders record
     session-fixtures.js               # A persona's active sessions (Realtime Database)
@@ -149,7 +160,8 @@ src/
     auth/
       before-create.js                # Custom pre-signup checks (can block)
       before-signin.js                # Custom pre-signin checks (can block)
-      on-create.js                    # Post-signup side effects (non-blocking)
+      on-create.js                    # Once the account exists (non-blocking)
+      on-signup.js                    # Once the person agreed and the sign-up is done
       on-delete.js                    # Post-deletion side effects (non-blocking)
     cron/
       daily/

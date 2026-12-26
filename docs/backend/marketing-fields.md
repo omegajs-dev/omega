@@ -13,6 +13,7 @@
 
 - **SendGrid**: `resolveFieldIds()` fetches field definitions from the SendGrid API, builds a name-to-ID cache, and maps values to SendGrid's auto-generated IDs (e.g., `brand_id` maps to `e35_T`). First/last name are on SendGrid's `nativeFields`: SendGrid keeps them in its own reserved contact columns, which `addContact()` writes natively, so they are never a custom field here.
 - **Beehiiv**: @omega.js/backend uses the field's display name as the custom field name, with no ID resolution. Country and UTM source are on Beehiiv's `nativeFields`: it tracks them itself.
+- **A first or last name that is no name stays off the lists**, since a campaign may greet by it. What counts as one: [email-system.md](email-system.md#personalization).
 - **OMEGA**: The `ensure/custom-fields.js` handlers are idempotent — they fetch existing fields and only create what is missing.
 
 ## Key Files

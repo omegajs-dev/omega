@@ -1,6 +1,6 @@
 /**
- * The platform cookies riding the checkout intent (the checkout's
- * `modules/api.js`). Meta's `_fbc`/`_fbp` and TikTok's `_ttp` let a SERVER
+ * The platform cookies and the tracking answer riding the checkout intent (the
+ * checkout's `modules/api.js`). Meta's `_fbc`/`_fbp` and TikTok's `_ttp` let a SERVER
  * conversion match the browser session that clicked the ad, so the intent
  * carries them, read FRESH at send time and never persisted: a stale value from
  * an earlier session would match the wrong click.
@@ -20,11 +20,12 @@ const STORED_ATTRIBUTION = {
   last: { clickIds: { fbclid: 'FB-CLICK' }, referrer: 'https://facebook.com/', url: 'https://brand.test/pricing', page: '/pricing', timestamp: '2026-08-01T00:00:00.000Z' },
 };
 
-/** Run the real intent call once over a cookie jar; hand back the payload sent and the attribution left in storage. */
-async function createIntent({ cookies = {}, attribution = STORED_ATTRIBUTION } = {}) {
+/** Run the real intent call once over a cookie jar, in a visitor's zone; hand back the payload sent and the attribution left in storage. */
+async function createIntent({ cookies = {}, attribution = STORED_ATTRIBUTION, timeZone } = {}) {
   const { call, requests } = await brandPage({
     url: 'https://brand.test/payment/checkout',
     cookies,
+    timeZone,
     routes: { [INTENT]: { json: { url: 'https://provider.test/checkout/abc' } } },
     modules: { api: API_ENTRY },
     config: { ...PAGE_CONFIG, environment: 'production' },
@@ -86,5 +87,15 @@ describe('checkout-attribution-cookies', () => {
     const { payload } = await createIntent({ cookies: { _ttp: 'TTP-COOKIE' }, attribution: {} });
 
     assert.deepStrictEqual(payload.attribution, { cookies: { ttp: 'TTP-COOKIE' } });
+  });
+});
+
+// The server's half of the purchase is sent by this answer, so it is the one in effect, asked for or not.
+describe('checkout-tracking-answer', () => {
+  test('a buyer in an opt-in region who never answered the banner is sent as a no to both', async () => {
+    const { payload } = await createIntent({ timeZone: 'Europe/Berlin' });
+
+    const { analytics, marketing } = payload.trackingConsent;
+    assert.deepStrictEqual({ analytics, marketing }, { analytics: false, marketing: false });
   });
 });

@@ -40,6 +40,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   advertising:    { providers: { adsense: { client, displaySlot, inArticleSlot, inFeedSlot, multiplexSlot }, inhouse: { source } }, fallback, tags: [] },   // C4 cp105; inhouse source: 'self' | 'company' | full URL (ads spec). #527: `client` is the ONE adsense switch — its presence drives the managed account, the ad units and the ads.txt record together (no `units`, no `enabled`). Role-level: `fallback: 'inhouse'` is the lane a provider miss falls through to (false/absent ends at the built-in promo), `tags` are the brand's contextual targeting tags
   payment:        { currency, providers: { stripe: { publishableKey }, paypal: { clientId }, chargebee: { site }, coinbase: { enabled } }, products: […], winback: { enabled, percent, amount, duration } },   // currency: the ISO 4217 code every price in `products` is quoted in, default `USD` (#850). One currency per brand, named by the pricing page's JSON-LD, the checkout and the backend's order history alike; the successor to the retired `targets.web.currency`. #642: coinbase (Coinbase Commerce, crypto, one-time purchases only) is the one provider switched by an explicit `enabled`, default OFF: its whole credential is the secret COINBASE_COMMERCE_API_KEY, so there is no public datum to gate on. winback = the cancel-flow save offer (#268), on by default at 50% off the next cycle; see below
   monitoring:     { enabled, providers: { sentry: { org, dsn, environment, sampleRate, tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, scrubEmail, attachScreenshot, bundlePatterns: [] } } },   // #425: the monitor is a KEY under `providers`. dsn presence IS the runtime enable signal; environment unset = the host's gate names it; scrubEmail defaults true (email OFF), attachScreenshot is desktop-only, bundlePatterns + the two replay rates browser-only (replay defaults to 0 — opt-in, #485). docs/shared/monitoring.md
+  auth:           { providers: { google | facebook | twitter | github: { enabled, id, name, logo } } },   // the ways to sign in beside an email and a password. Google is on, the other three are off. See "Sign-in providers" below
   connections:    { <provider>: { enabled, max, scope: [], name, logo, description } },   // #771/#788: per-provider USER-CONNECTION settings, keyed by provider name; public values only (the credentials are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The provider set is OPEN — a brand ships its own as `targets/backend/src/connections/<name>.js` — so the section stays free-form. See below
   theme:          { id, appearance },            // id: the theme every target is built with, default 'classy' (themes are per framework, so a target that ships another set names its own in `targets.<name>.theme.id`). appearance: the look a page starts in, 'system' (default, follows the OS) | 'light' | 'dark'. A new brand's file names neither
   translation:    { enabled, default, languages: [], providers: { claude: {} } | { chatgpt: {} }, model, include: [] }, // presence picks the engine; absent = claude, and `claude: false` with no other engine = off. `include` is the web route answer (#858): `true` (every route), `false` (none) or globs with `!` negation, read in .gitignore order, default ['**', '!blog/**'], a brand value REPLACES it, and a page overrides it for itself with `translation.include` in frontmatter: the same key, the same shape, one level down. docs/shared/translation.md
@@ -69,8 +70,8 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   // named for their type, which is the common case, not a rule: a second web
   // target is a sibling key with `type: 'web'` (see Targets below).
   targets: {
-    web:       { type: 'web', hosting: { provider: 'github' }, meta: { index }, imagemin, collections, client: { consent, … }, dev: { limitCollections } },   // `hosting` says who SERVES this target's built site (#883): web targets only, `github` by default, which publishes it to the target's own `<brand.id>-<name>` repo and serves it from Pages at the target's url. `meta` holds SITE-WIDE defaults for page-meta values, spelled exactly as a page spells them (#564; `index` is the only key today). No `redirects` key: #466 retired it; a TEMPLATED redirect is a Cloudflare redirect rule (edge.providers.cloudflare.rules.redirect), an enumerable one is a redirect PAGE (docs/web/index.md). client: the @omega.js/client runtime blob (auth, sentry, exitPopup, …): a settings bag the client normalizes, declared as an OPEN object; only the keys a BRAND authors are typed: `consent` (see "Consent" below), plus `auth.config.policy` ('authenticated' | 'unauthenticated' | 'disabled'; absent = no policy, and the auth/admin layouts set theirs in page frontmatter), `exitPopup.enabled` and `serviceWorker.enabled` (both default true) ([#650](https://github.com/omegajs-dev/omega/issues/650)). collections: the brand's OWN content collections: name → { field, size, title, description, permalink }; documents live in `_<name>/` and the engine generates the listing + one page per category of `field` (#207). dev.limitCollections: dev-only collection sampling: collection name → max documents ({ posts: 50 }) plus `randomize: true`; development builds only, production always ships the whole site (#190)
-    backend:   { type: 'backend', projectType, node: { runtime: 22 }, auth: { signup: { maxPerIpPerDay } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client IP per day, positive integer, default 2 (the schema's own `default:`; the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices)
+    web:       { type: 'web', hosting: { provider: 'github' }, meta: { index }, imagemin, collections, client: { consent, … }, dev: { limitCollections } },   // `hosting` says who SERVES this target's built site (#883): web targets only, `github` by default, which publishes it to the target's own `<brand.id>-<name>` repo and serves it from Pages at the target's url. `meta` holds SITE-WIDE defaults for page-meta values, spelled exactly as a page spells them (#564; `index` is the only key today). No `redirects` key: #466 retired it; a TEMPLATED redirect is a Cloudflare redirect rule (edge.providers.cloudflare.rules.redirect), an enumerable one is a redirect PAGE (docs/web/index.md). client: the @omega.js/client runtime blob (auth, sentry, exitPopup, …): a settings bag the client normalizes, an OPEN object; only the keys a BRAND authors are typed: `consent` (see "Consent" below), plus `auth.config.policy` ('authenticated' | 'unauthenticated' | 'disabled'; absent = no policy; the auth/admin layouts set theirs), `exitPopup.enabled`, `pushNotifications.enabled` and `serviceWorker.enabled` (all default true) ([#650](https://github.com/omegajs-dev/omega/issues/650)). collections: the brand's OWN content collections: name → { field, size, title, description, permalink }; documents live in `_<name>/` and the engine generates the listing + one page per category of `field` (#207). dev.limitCollections: dev-only collection sampling: collection name → max documents ({ posts: 50 }) plus `randomize: true`; development builds only, production always ships the whole site (#190)
+    backend:   { type: 'backend', projectType, node: { runtime: 24 }, auth: { signup: { maxPerIpPerDay } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client IP per day, positive integer, default 2 (the schema's own `default:`; the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices)
     desktop:   { type: 'desktop', omega: { authPersistence }, app: { appId, productName, copyright, category, languages, darkModeSupport },
                  platforms: { mac, windows, linux },
                  autoUpdate: { enabled, autoDownload, startupDelayMs, feedCheckIntervalMs, idleEvalIntervalMs, maxAgeMs },
@@ -184,6 +185,9 @@ schema defaults ← framework defaults ← company ← company.<environment> ←
   - A level that changes one entry of such a list also moves it to the end. To keep an order, that level names every entry, in the order it wants.
   - The `targets` map alone keeps the order the brand declares ([Targets](#targets-every-key-is-a-name-886)).
 - A writer whose format has no null (a plist, a browser manifest) leaves a null key out (`withoutNulls`): a null in a merged result means "no value" at every level, as an empty `.env` value does.
+- **What the levels of the config chain say is merged first, and laid over omega's defaults after.** So a thing one level turns off and a stronger one turns on again has omega's defaults, such as its id and its name.
+  - Nothing a level said below the `false` comes back.
+  - A page's own `config:` block is not one of those levels: it lies over the finished config.
 - `deepMerge(...layers)` folds whole layers (a falsy layer is skipped) and returns a copy sharing nothing with its inputs: the config chain.
 - `mergeValue(base, over)` merges two VALUES and never clones, so an untouched branch is shared: the per-page lanes, where a copy of the whole config on every render would cost a walk.
 - The sites that merge through it:
@@ -475,14 +479,14 @@ targets: {
 
 ```json5
 node: { toolchain: 24 },                    // every target, every machine
-targets: { backend: { type: 'backend', node: { runtime: 22 } } },
+targets: { backend: { type: 'backend', node: { runtime: 24 } } },
 ```
 
 - **`node.toolchain`** is what installs, omega commands, tests and CI run on, for every target.
   - It is written to the project root's `.nvmrc` (`v24`) and `package.json` (`devEngines.runtime`, `^24`), and to every target's workflow (`NODE_VERSION`).
   - npm itself refuses any other major.
   - It is one version for a whole brand, since one install at the root serves every target: a target that sets a different one is refused.
-- **`node.runtime`** is what Google runs the uploaded functions on. 1st gen functions run on nothing newer than 22.
+- **`node.runtime`** is what Google runs the uploaded functions on. It is a key of its own, since Google can offer a new version later than the toolchain moves to it.
   - It is written to `engines.node` of the backend's `dist/package.json` and nowhere else.
   - It exists on the backend alone: on any other target it is an undeclared key, which the strict schema refuses.
 - **Each is a whole number**, the major version. Both cascade like any key: framework, company, brand, then the target for `node.runtime`.
@@ -541,14 +545,11 @@ company: { id: 'self' },                 // the company brand itself, kept visib
 - **The company file is read like any layer.**
   - The loader drops only its `targets` entries the brand never declares; every other key reaches the merged config, so one the schema does not declare fails the load naming `npx omega migrate`.
   - A leftover `brands` (the discovery roots of an earlier company design) is such a key, and `omega migrate` in the company brand deletes it ([#1375](https://github.com/omegajs-dev/omega/issues/1375)).
-- **WHERE that repo is on this machine is a cache, never configuration**: `~/.omega/brands.json`
-  (`OMEGA_HOME` moves it), keyed by `brand.id`, which every `loadConfig()` refreshes for its
-  own brand, and nobody maintains it. A company that has never been loaded here prints ONE line
-  per run (`Company <id> is not on this machine: inheritance off…`) and the run continues with
-  no company layer. A write prunes only the lines whose root is missing on disk, checked by the
-  same test the reader resolves a parent with, lands as one atomic rename, and never rewrites a
-  registry file it cannot parse; `OMEGA_DEBUG` prints each write's caller and its kept and
-  pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
+- **WHERE that repo is on this machine is a cache, never configuration**: `~/.omega/brands.json` (`OMEGA_HOME` moves it), keyed by `brand.id`. A `loadConfig()` keeps its own brand's line right, and nobody maintains the file.
+  - A dry run of a manager verb, and a bare `omega bump`, leave the list as it is. One of `omega deploy` does not.
+  - A line keeps its folder while that folder still holds the brand. A run in a copy of a brand warns, naming both folders, and writes nothing. To use the copy, delete or rename the other folder, then run any omega verb in it ([company.md](../manager/company.md)).
+  - A company that has never been loaded here prints ONE line per run (`Company <id> is not on this machine: inheritance off…`), and one whose folder is gone or holds no config prints `Company <id> is no longer at <folder>: …`. The run continues with no company layer.
+  - A write prunes only the lines whose root is missing on disk, lands as one atomic rename, and never rewrites a registry file it cannot parse. `OMEGA_DEBUG` prints each write's caller and its kept and pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
 - **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves it, and the mirror push carries the answer and then removes it.
   - `config/company-resolved.json5` beside the brand config is `{ config, company }`, `company` the resolved section, `cloud` included. The loader reads it back whole when the registry has no line.
   - `config/company-resolved/` holds the shared files a build reads, the company's `themes/` and `assets/logo/brandmark.svg`. There it is the company tree every lookup asks.
@@ -857,6 +858,8 @@ own list derives from it, so a new key is **one entry**, never four edits.
   - The GA4 secrets carry one brand-level name per target because a brand holds one secret per stream, while a target only ever has one stream.
   - `applyDeliverAs` (`src/env.js`) is the one place the rename happens, on every verb: composed into `dist/.env` for the backend, loaded into `process.env` at CLI boot for every other target.
   - The fold applies it to one file at a time, so a renamed key is judged at its own level like every other key: the more specific file wins whichever of the two names it uses. Inside one file holding both, the runtime name is that file's answer, and the source name never reaches the result.
+  - On GitHub a key has its `.env` name, in the repo's secrets and in the run (`GOOGLE_ANALYTICS_SECRET_BACKEND`), so two targets never overwrite each other's secret. The run's own omega verb does the rename, as on a laptop.
+  - So every list `env-delivery` answers holds `.env` names. `bakeKeys` alone answers the name the code reads, and `deliveredName(key)` is that name for one key.
   - An entry with no `deliverAs` is delivered under its own name.
 - **`delivery:` says HOW a value reaches each target**
   ([#627](https://github.com/omegajs-dev/omega/issues/627)): `'env'` (read from the
@@ -1199,7 +1202,8 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   - Only a website's public port is held. The backend's cannot be: on macOS firebase-tools would read the socket as a taken port.
 - **Ports file** — `writePortsFile(projectDir, ports, facts)` /
   `readPortsFile/clearPortsFile(projectDir)`: `<projectDir>/.temp/ports.json`
-  (pid-stamped; readers ignore dead-pid leftovers). The allocator (the backend emulator
+  (pid-stamped; readers ignore a file whose writer is gone, one from before the last
+  start of the computer included). The allocator (the backend emulator
   boot) writes it; siblings of the same brand (`omega test` against a running emulator,
   the e2e harness) read it; cleared on clean shutdown. `facts` publishes the resolved
   NON-port facts beside the map — today `origin`, the website's dev origin
@@ -1252,7 +1256,7 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   there is no classic-defaults step under them any more, and no
   "assuming the classic …" warning, because nothing is assumed. Its dev
   `getApiUrl` speaks plain http to a mapped `hosting` (the emulator serves http)
-  and https to a mapped `https` (`mgr serve`'s mkcert proxy); neither mapped is
+  and https to a mapped `https` (`omega serve`'s mkcert proxy); neither mapped is
   the same loud error. Dev mode
   resolves the LOCAL stack for every source, including `source: 'company'` —
   `company.url` is a production concept, and dev deliberately makes no live server
@@ -1276,7 +1280,7 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   - The line that says a port was taken names the one this website wanted: `Port 4001 was taken, bumped to 4002`.
   - It publishes the file, and prints its `Dev server:` line, only once its servers listen on that port. One lost in between ends the command (the lost port, below).
   - With HTTPS on, the inner port Eleventy sits on is picked right before Eleventy starts and never lands on the public port. Nobody else is told it, so it cannot be lost: the HTTPS server forwards to the port Eleventy really took.
-- **Serve + per-target ports (cp90)** — `mgr serve` allocates through the same model
+- **Serve + per-target ports (cp90)**: `omega serve` allocates through the same model
   (`--port` pins, taken bumps — the old kill-the-incumbent check is gone) and PUBLISHES
   its map: `https` (the mkcert proxy) + `hosting` (the internal plain-http
   firebase-serve port), so `omega dev` bakes even a bumped serve into the chrome and
@@ -1349,6 +1353,7 @@ bare `.0` step is a key named `0`, never a position. A list with nothing declare
   - A section with a type rule of its own takes `false` only when it has that switch: `seo: false`, `blog: false` and `targets.web.imagemin: false` pass, and `marketing: false` or `client: false` fails as a wrong type. `true`, a number or text fails on all of them. `releases` alone is an object or a boolean.
   - `startup: false` has no switch of its own and still turns off opening at login ([desktop/config-schema.md](../desktop/config-schema.md#presence-driven-feature-flags-omegajsbackend-convention)).
   - `client.auth` has no `enabled` either, and `client.auth: false` is the short form of its policy `disabled`.
+  - `auth` takes neither `false` nor `null`, since the backend keeps its cap on sign-ups there. `auth.providers: false` turns every provider off.
 - **A list of text refuses an item that is not text** ([#1416](https://github.com/omegajs-dev/omega/issues/1416)), one line per item at its position: `config.translation.include[0] has wrong type: got number, expected string`.
   - The rule's `itemType` names the type. It runs only when the value is a list, so a key that also takes one word or a switch (`platforms.mac.arch`, `translation.include`) still does.
 - **`loadConfig` answers what the check found and throws none of it**, so the caller stops:
@@ -1372,11 +1377,12 @@ A key the code reads owes a rule; a key nothing reads is dead and goes. What sta
   `targets.desktop.windows` (per-window BrowserWindow options), `targets.desktop.cdp`,
   `targets.desktop.fileAssociations`, `targets.desktop.protocols`, and the backend's
   `targets.backend.mcp.authUrl`.
+  - Each `protocols` entry names its link types in `schemes`, one word or a list; an entry with none fails the load ([installer-options.md](../desktop/installer-options.md#file-associations--custom-protocols-uncommon)).
 - **The keys framework code writes**, never a brand: the `company.name` / `.url` / `.images` / `.credit` / `.cloud`
   the loader fills (a staged compose output carries them on purpose, and every load refuses a
   TYPED one in the brand root's file or the company file), and, only under `validateConfig(config, { decorated:
   true })`, the build facts a surface bakes (`runtime`, `environment`, `version`, `buildTime`,
-  `target`, `dev`). Only the desktop app's boot validates a baked config that way; an
+  `target`, `url`, `backend`, `dev`). Only the desktop app's boot validates a baked config that way; an
   authored load declares none of them, so a brand typing one, or a typo under `dev`, fails.
 - **The `targets` namespace, on a whole-file load**: a target entry's keys are judged by that
   target's OWN load, which hoists `targets.<name>.*` to the top level where the schema reads
@@ -1552,9 +1558,39 @@ which says exactly that.
 
 Secrets never live here: the credentials are the `CONNECTIONS_<PROVIDER>_CLIENT_ID` /
 `CONNECTIONS_<PROVIDER>_CLIENT_SECRET` pair in the `.env` (the provider name uppercased,
-dashes as underscores). The full provider contract — the module shape, the ONE context
-every step takes, `pkce: 'S256'`, the route-owned identity uniqueness, and the `type` every
-stored record carries — is `docs/backend/connections.md`.
+dashes as underscores). The full provider contract is `docs/backend/connections.md`: the
+module shape, the ONE context every step takes, `pkce: 'S256'`, the route-owned identity
+uniqueness, and the `type` every stored record carries.
+
+## Sign-in providers (`auth.providers`)
+
+- `auth.providers` names the ways to sign in beside an email and a password. `/signin`, `/signup`, the account page and `omega manage` all read it:
+
+```json5
+{
+  auth: {
+    providers: {
+      google: false,                // the short form of { enabled: false }
+      github: { enabled: true },
+    },
+  },
+}
+```
+
+| Key | What it does | `google` | `facebook` | `twitter` | `github` |
+|---|---|---|---|---|---|
+| `enabled` | Whether people can sign in with it | `true` | `false` | `false` | `false` |
+| `id` | Firebase's own id, which its button asks for | `google.com` | `facebook.com` | `twitter.com` | `github.com` |
+| `name` | What people read for it | `Google` | `Facebook` | `X` | `GitHub` |
+| `logo` | A mark `@omega.js/web` ships, by name, or a full URL, as in `connections` above | `google` | `facebook` | `x` | `github` |
+
+- **The set is closed**: the sign-in code knows these four, and another name fails the load.
+- The ordinary order decides: the brand's own value, else its company's, else omega's default. One website can differ, under `targets.<name>.auth.providers`, and one page, in its own `config:` block.
+- `google: false` takes the Google button off both pages and its row off the account page. With every provider off (`providers: false`) the word "or" goes too.
+- The account page has a row for the email address and the password, and one for Google while it is on. The other three have none.
+- **`omega manage` sets up Google sign-in alone**, and leaves it alone while no website of the brand has it on. Facebook, X and GitHub each need an app at the provider, set up by hand in the Firebase console ([manager/cloud.md](../manager/cloud.md#the-sign-in-providers)).
+- A person who only ever signed in with Google cannot press it any more once it is off. "Forgot password?" gives them a password.
+- A template reads four whole entries in `resolved.config.auth.providers`, in the config's order, whatever the brand wrote. `signInProviders(config)` is their one reader.
 
 ## The cancel-flow save offer (`payment.winback`) — #268
 
@@ -1739,7 +1775,7 @@ user's email instead of asking.
 
 `toSiteGlobal()` (the web build's `site.*`) strips the raw `targets` machinery and
 replaces it with a CURATED `site.targets` — an allow-list of display-safe facts per
-declared target, never a spread of the raw config: every entry carries `enabled: true`,
+declared target, never a spread of the raw config: every entry carries `enabled: true` and its `type`,
 desktop adds a derived `releasesUrl` plus the per-artifact `downloads` map once releases
 are opted in, extension adds its store `listings`.
 
@@ -1818,12 +1854,13 @@ decision, declared once and made once, and it is DELIVERED one way:
   `listings`, `monitoring`, `payment`, `theme` ride whole; `cloud` rides
   `['config', 'messaging.vapidKey']` (the Firebase WEB config is public, the GCP account
   facts beside it are not).
+  - `auth` rides `['providers']`, what a page calls each way to sign in, and never the backend's cap on sign-ups beside it.
   - `forms` rides `['providers.slapform.enabled', 'providers.slapform.formId']`, the contact form's switch and its id, and `inbound` the three chatsy leaves the widget reads.
   - A NEW section defaults to invisible, which fails as a missing feature rather than as a leak.
 - **The function** is `clientConfig(resolved)`
   ([src/client-config.js](../../packages/config/src/client-config.js)): the flagged
   sections, plus the build FACTS a surface composes onto the config before baking it
-  (`runtime`, `environment`, `version`, `buildTime`, `target`, `url`, `dev`). `runtime` is
+  (`runtime`, `environment`, `version`, `buildTime`, `target`, `url`, `backend`, `dev`). `runtime` is
   baked on every surface, including desktop (#896): a packaged Electron renderer is a
   browser with no Electron globals of its own, so nothing can sniff it from inside.
   `payment` comes out with its winback offer RESOLVED, so the dialog a customer reads and
@@ -1831,6 +1868,8 @@ decision, declared once and made once, and it is DELIVERED one way:
   section about to ship THROWS: that config should never have loaded, and this is the last
   place before it is published. A value a build is sanctioned to bake (`publicAtRest`,
   "Config or env?" above) is added by that build AFTER this gate, never carried through it.
+- **The fact `backend`** is `true` where the brand declares a target of the type `backend`, whatever its name. With `false` no page sends a wakeup or an activity request, and nobody is led to the terms page.
+  - A website used alone, whose backend lives in another repo, declares it by hand: `targets: { backend: { type: 'backend' } }`.
 - **The wrapper** is the same name and the same five keys on every surface:
   `OMEGA_BUILD_JSON = { config, package, mode, license, builtAt }`, reachable as
   `self.OMEGA_BUILD_JSON` in a window and in a worker alike. `config` is the subset; the
@@ -2487,7 +2526,7 @@ const {
   resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile, levelDir and levelTree
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
-  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates)
+  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line a loadConfig keeps right for its own brand, never from a copy of it, and not at all when it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates)
   readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
   COMPANY_RESOLVED_DIR,  // 'config/company-resolved': the shared files it hands beside it, the runner's company tree
@@ -2505,6 +2544,7 @@ const {
   runSchema,           // low-level rule walker (EM's proven engine)
   formatErrors,        // errors → numbered block
   assertValidConfig,   // (errors) → throws `config/omega.json5 is invalid:` and that block when the list holds an error: what a build or a deploy calls (Validation, above)
+  // `@omega.js/config/brand-host` alone: resolvedBrandPath(config) → the path the brand's site stands under, `/acme-web` for `https://acme.github.io/acme-web`, '' at the root of the host
   resolvedBrandHost,   // (config) → the BRAND's own host (`brand.url`, top-level `url` only as fallback), lowercased | '' — authDomain validation AND every persona address (#708). Home: `src/brand-host.js`, browser-safe and stdlib-only, also the `@omega.js/config/brand-host` subpath; a browser surface reaches it through `@omega.js/client/modules/brand-host.js` (client's build vendors it), which web's dev palette imports
   findSecretKeys,      // (object) → paths of secret-shaped keys, a list position `[0]`
   keyPath, itemPath,   // (parent, key) / (parent, index) → the one spelling of a config path (`seo.github.content[0].org`)
@@ -2531,6 +2571,7 @@ const {
   // The targets map (targets.js: every key is a NAME, #886)
   targetEntries,       // (config) → [{ name, type, …entry }] in config order; throws on a missing/unknown type
   targetsOfType,       // (config, 'web') → the same entries, that type only
+  hasTargetOfType,     // (config, 'backend') → whether a target of that type is declared, whatever its name; never throws
   targetPath,          // (config, 'community') → 'targets/community'; an undeclared name throws with the declared list
   targetNameFromDir,   // (projectDir) → the target root's basename inside a brand (functions//dist/ normalize up); null standalone
   targetUrl,           // (config, name) → entry url → entry brand.url → on a *.github.io brand: apiAddress for a backend, null for any other non-web target → brand.url when name IS the type → pagesAddress(config, name) for a web target on a *.github.io brand → https://<name>.<brand host> | null
@@ -2541,13 +2582,15 @@ const {
   isDefaultPagesHost,  // (host) → whether it is a GitHub default Pages host (`*.github.io`): an address, never a domain (home: `src/api-address.js`)
   defaultAddressReason, // (url) → the ONE skip reason of every domain-managing reader (edge, domain, search, cloud, account, campaigns, captcha, advertising, verify live gate, web purge) for a default Pages host | null
   apiAddress,          // (url, projectId, region = FUNCTIONS_REGION) → https://api.<hostname> | the functions address of omega_api on a *.github.io host (the backend passes its project.resourceZone) | '' (no url, or Pages with no project id). Home: `src/api-address.js`, browser-safe, also the `@omega.js/config/api-address` subpath and `@omega.js/client/modules/api-address.js`
+  runServiceName,      // (functionName) → the name Google's logs use for a deployed function, its Cloud Run service (`omega_api` → `omega-api`)
   FUNCTIONS_REGION,    // 'us-central1': the region apiAddress, the client's and desktop's getFunctionsUrl and the client's local functions url name (the backend reads its own `project.resourceZone`)
   TARGET_NAME_PATTERN, TARGET_TYPES, // the name slug rule and [web, backend, desktop, extension, mobile, custom]
   TARGET_TYPE_ROWS,    // one frozen row per target type, every per-type rule (target-types.js; see Targets)
   targetType,          // (id) → that type's row | null (`custom`, an unknown id)
   // The browser subset (#894): what a browser surface may see, and the one wrapper it is baked in
   clientConfig,        // (resolved + this build's facts) → the blob every browser surface bakes as OMEGA_BUILD_JSON.config
-  CLIENT_FACT_KEYS,    // the build facts that ride beside the client sections (runtime, environment, version, buildTime, target, url, dev)
+  CLIENT_FACT_KEYS,    // the build facts that ride beside the client sections (runtime, environment, version, buildTime, target, url, backend, dev)
+  signInProviders,     // (config) → the four sign-in providers, each whole and in the config's order, `enabled` read by its own default (Sign-in providers, above)
   TARGETS, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS,
 } = require('@omega.js/config');
 ```

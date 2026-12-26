@@ -1,6 +1,10 @@
 ---
 layout: frontend/core/cover
 
+# The panel beside the form: the line above the benefits, the benefits, and the note under
+# them. An empty text leaves its line out.
+benefits_title: "Everything you need to <em>ship</em>, from day one."
+benefits_note: "Free plan included · no credit card required"
 benefits:
   - title: "Free forever"
     description: "Start free, upgrade when you're ready"
@@ -11,11 +15,6 @@ benefits:
   - title: "24/7 support"
     description: "Real humans, whenever you need them"
     icon: "fa-solid fa-headset"
-
-social_signup:
-  - id: "google.com"
-    name: "Google"
-    logo: "google"
 ---
 
 <section class="col-12">
@@ -24,8 +23,7 @@ social_signup:
     <div class="omega-auth__card">
       <!-- Logo -->
       <div class="omega-auth__brand">
-        {% include core/brandmark-src.html %}
-        <img src="{{ brandmark_src | omega_cachebreak }}" class="filter-adaptive" alt="{{ resolved.config.brand.name }} Logo"/>
+        {% include core/brandmark.html class="filter-adaptive" %}
       </div>
 
       <!-- Header -->
@@ -40,29 +38,8 @@ social_signup:
         <!-- Hidden default submit button for Enter key -->
         <button type="submit" class="d-none" data-provider="email" aria-hidden="true" tabindex="-1"></button>
 
-        <!-- Social Signup (Optional) -->
-        {% if resolved.social_signup and resolved.social_signup.size > 0 %}
-          <div>
-            {% for provider in resolved.social_signup %}
-              <button type="submit" class="btn btn-outline-adaptive omega-auth__social w-100 mb-2 d-flex align-items-center justify-content-center" data-provider="{{ provider.id }}">
-                {{ initializing_spinner }}
-                {% comment %} `logo:` renders the provider's own brandmark in
-                FULL COLOR (core/logos, inlined by omega_logo); `icon:` is the
-                monochrome currentColor glyph for providers without one {% endcomment %}
-                {% iftruthy provider.logo %}
-                  <span class="d-inline-flex me-2" aria-hidden="true">{% omega_logo provider.logo, "brandmarks" %}</span>
-                {% endiftruthy %}
-                {% iffalsy provider.logo %}
-                  <i class="{{ provider.icon }} me-2" aria-hidden="true"></i>
-                {% endiffalsy %}
-                <span class="button-text">Sign up with {{ provider.name }}</span>
-              </button>
-            {% endfor %}
-          </div>
-
-          <!-- Divider -->
-          <div class="omega-auth__divider">or</div>
-        {% endif %}
+        <!-- Social Signup (what the brand's config has on) -->
+        {% include frontend/components/social-sign-in.html label="Sign up with" spinner=initializing_spinner %}
 
         <div class="mb-3 text-start">
           <label for="email" class="form-label">
@@ -84,25 +61,7 @@ social_signup:
           </div>
         </div>
 
-        {% comment %} TODO: in regions that allow pre-checked consent (e.g. US), default both to checked. {% endcomment %}
-        <div id="consent-group" class="omega-auth__consent mb-3 text-start p-2 rounded">
-          <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" id="consent-legal" name="consentLegal">
-            <label class="form-check-label small" for="consent-legal">
-              I agree to {{ resolved.config.brand.name }}'s
-              <a href="/terms" class="text-decoration-none" target="_blank">Terms of Service</a>
-              and
-              <a href="/privacy" class="text-decoration-none" target="_blank">Privacy Policy</a>, and I am at least 13 years old.
-            </label>
-          </div>
-          <div class="form-check">
-            <input class="form-check-input" type="checkbox" id="consent-marketing" name="consentMarketing">
-            <label class="form-check-label small" for="consent-marketing">
-              I agree to receive product updates, newsletters, and other marketing communications. Unsubscribe anytime.
-            </label>
-          </div>
-          <div id="consent-error" class="omega-auth__consent-error small mt-2 d-none"></div>
-        </div>
+        {% include frontend/auth/consent.html %}
 
         <button type="submit" class="btn btn-adaptive w-100 mb-2 omega-hover-nudge" data-provider="email">
           {{ initializing_spinner }}
@@ -120,9 +79,11 @@ social_signup:
 
     <!-- Ink pitch panel (lg+) -->
     <div class="omega-auth__aside omega-ink-panel omega-dotgrid" data-omega-dotfield aria-hidden="true">
-      <div class="omega-auth__aside-title">
-        Everything you need to <em>ship</em>, from day one.
-      </div>
+      {% iftruthy resolved.benefits_title %}
+        <div class="omega-auth__aside-title">
+          {{ resolved.benefits_title }}
+        </div>
+      {% endiftruthy %}
       <div>
         {% for benefit in resolved.benefits %}
           <div class="omega-auth__aside-row">
@@ -131,9 +92,11 @@ social_signup:
           </div>
         {% endfor %}
       </div>
-      <div class="omega-auth__aside-foot">
-        Free plan included · no credit card required
-      </div>
+      {% iftruthy resolved.benefits_note %}
+        <div class="omega-auth__aside-foot">
+          {{ resolved.benefits_note }}
+        </div>
+      {% endiftruthy %}
     </div>
   </div>
 </section>

@@ -173,7 +173,7 @@ async function runManage(startDir, options = {}) {
   // The company layer itself is folded by @omega.js/config off the same
   // `company: { id }`, like the .env chain above: loadBrand takes no company
   // argument, and what we resolved here is provenance.
-  const brand = loadBrand(brandRoot, { env });
+  const brand = loadBrand(brandRoot, { env, record: !options.dryRun });
 
   // The company TREE, resolved once for the whole run: a service hands it to each
   // levelFile lookup, and the workspace reads its own .env order and gitignore there

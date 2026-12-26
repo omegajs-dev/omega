@@ -79,7 +79,7 @@ function pick(pool, key, salt) {
 /**
  * The identity a persona would have if it had signed up like a real user: who
  * they are, where they signed up from, and on what device. These are the sections
- * `routes/user/signup` fills from the request and the user fills from the account
+ * `routes/user/activity` fills from the request and the user fills from the account
  * page, and which account creation alone leaves as a wall of nulls.
  *
  * @param {string} key - The persona key (its profile is derived from it)

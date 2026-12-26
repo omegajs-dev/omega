@@ -6,6 +6,7 @@
 const { composeBrandTokens, rampDeclarations } = require('@omega.js/devkit/brand-tokens');
 const { ogLocale } = require('@omega.js/devkit/translate');
 const { applyStagger } = require('@omega.js/client/modules/reveal-stagger.js');
+const { paintIdentity } = require('@omega.js/client/modules/identity-paint.js');
 const { installEarlyErrorBuffer } = require('@omega.js/monitoring/browser');
 
 /**
@@ -21,6 +22,9 @@ function registerHeadGlobals(eleventyConfig, { language }) {
   // The inline first-paint starter cannot import the motion engine, so it runs
   // the engine's own applyStagger, printed from its source.
   eleventyConfig.addGlobalData('revealStagger', String(applyStagger));
+  // The early script that draws the signed-in person, printed from its source for
+  // the same reason.
+  eleventyConfig.addGlobalData('identityPaint', String(paintIdentity));
   // The early-error buffer the head inlines when Sentry is on, printed from its
   // one home in the monitoring package, so it catches errors from before the
   // main script runs.

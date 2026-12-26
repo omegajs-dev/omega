@@ -170,7 +170,7 @@ function brandNext(missing) {
  * @param {object} [options]
  * @param {function} [options.execFn] - The machine-tool probe (test seam)
  * @param {object} [options.env] - The environment judged, and each tool is found on (default: process.env)
- * @returns {{ state: string, brandRoot: string|null, inTarget: string|null, brand: { id: string, name: string }|null, targets: Array<{ name: string, type: string }>, missing: { files: string[], targets: string[], config: string[], install: string[], env: Array<{ key: string, service: string, optional: boolean }>, tools: string[] }, next: string }}
+ * @returns {{ state: string, brandRoot: string|null, inTarget: string|null, brand: { id: string, name: string }|null, targets: Array<{ name: string, type: string }>, missing: { files: string[], targets: string[], config: string[], install: string[], env: Array<{ key: string, service: string, optional: boolean }>, tools: Array<object> }, next: string }} `tools` holds missingMachineTools's rows
  */
 function brandState(cwd, { execFn, env = process.env } = {}) {
   const dir = path.resolve(cwd);
@@ -202,7 +202,7 @@ function brandState(cwd, { execFn, env = process.env } = {}) {
   // Keys for going live are listed, but a brand runs locally without them: they never make it half-done.
   // Nor does a missing machine tool: `npm start` skips the target that needs it and boots the rest
   const keys = answers ? missingEnv(brandRoot, brand.config, { env }) : [];
-  const tools = answers ? [...new Set(missingMachineTools(answers.targets, { execFn, env }).map((miss) => miss.name))] : [];
+  const tools = answers ? missingMachineTools(answers.targets, { execFn, env }) : [];
 
   return report(gaps ? 'half-done' : 'brand', {
     inTarget,

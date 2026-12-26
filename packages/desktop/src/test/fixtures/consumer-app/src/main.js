@@ -10,7 +10,15 @@ if (process.env.OMEGA_TEST_FIXTURE_QUIT_ON_FORWARD === '1') app.on('second-insta
 
 const omega = require('@omega.js/desktop/main');
 
-omega.initialize()
+// Only a link suite asks for it: routes of this app, and links it sends itself. Its steps are the
+// suite's own file, loaded at run time by the path in the switch, so no built app holds them.
+const { OMEGA_TEST_FIXTURE_LINKS } = process.env;
+const links = OMEGA_TEST_FIXTURE_LINKS ? require(JSON.parse(OMEGA_TEST_FIXTURE_LINKS).file).linkSteps(omega) : null;
+
+const ready = omega.initialize(links?.config);
+links?.starting();
+
+ready
   .then(() => {
     const { windows, logger } = omega;
 
@@ -20,4 +28,5 @@ omega.initialize()
     if (process.env.OMEGA_TEST_FIXTURE_WINDOWLESS !== '1') windows.create('main', { show: false });
 
     logger.log('@omega.js/desktop fixture consumer main initialized!');
+    return links?.started();
   });

@@ -1,5 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { deliverConversion } from '../../../libraries/analytics/conversions.js';
+import { deliverConversion, delivered } from '../../../libraries/analytics/conversions.js';
 import { buildAttributionContext, buildIdentity } from '../../../libraries/analytics/match-data.js';
 
 /**
@@ -41,7 +41,7 @@ export default async ({ ctx, omega, context, change }) => {
         notifications: { total: FieldValue.increment(-1) },
       }, { merge: true });
 
-    trackNotification({
+    await trackNotification({
       omega: omega,
       ctx: ctx,
       event: 'notification_unsubscribe',
@@ -66,7 +66,7 @@ export default async ({ ctx, omega, context, change }) => {
         notifications: { total: FieldValue.increment(1) },
       }, { merge: true });
 
-    trackNotification({
+    await trackNotification({
       omega: omega,
       ctx: ctx,
       event: 'notification_subscribe',
@@ -81,28 +81,52 @@ export default async ({ ctx, omega, context, change }) => {
 };
 
 /**
- * Fire the canonical subscribe/unsubscribe conversion (non-blocking).
- * The dedupe id is `<event>.<token>`: `owner` is null on an anonymous subscribe, so an
- * id from the uid would collapse every anonymous device onto one.
+ * What the device's person answered about tracking, by its own record and by the account
+ * that owns it: a no in either one is the answer.
+ * @param {object} omega - The Omega instance.
+ * @param {object} data - The subscription doc.
+ * @returns {Promise<object|undefined>} Nothing where neither holds one
+ */
+async function answerOf(omega, data) {
+  const account = data.owner
+    ? await omega.firebase.admin.firestore().doc(`users/${data.owner}`).get()
+    : null;
+  // Google alone maps the two events, on the analytics half of an answer
+  const answers = [data.trackingConsent, account?.data()?.trackingConsent]
+    .filter((answer) => typeof answer?.analytics === 'boolean');
+
+  return answers.find((answer) => !answer.analytics) ?? answers[0];
+}
+
+/**
+ * Fire the canonical subscribe/unsubscribe conversion, and wait for the platforms. The
+ * dedupe id is `<event>.<token>`: an anonymous subscribe has no uid to make one from.
  * @param {object} options
  * @param {object} options.omega - The Omega instance.
  * @param {object} options.ctx - The event context.
  * @param {string} options.event - The canonical event name.
  * @param {string} options.token - The doc id, which is the push token.
- * @param {object} [options.data] - The subscription doc this is about.
- * @returns {void}
+ * @param {object} options.data - The subscription doc this is about.
+ * @returns {Promise<void>} Never rejects
  */
-function trackNotification({ omega, ctx, event, token, data }) {
+async function trackNotification({ omega, ctx, event, token, data }) {
   try {
-    deliverConversion({
+    const trackingConsent = await answerOf(omega, data);
+
+    if (!trackingConsent) {
+      ctx.log(`${event} not sent: neither the device nor its account holds an answer on tracking`);
+      return;
+    }
+
+    await delivered(deliverConversion({
       event: event,
-      attribution: buildAttributionContext(data?.attribution),
-      identity: buildIdentity({ uid: data?.owner }),
-      trackingConsent: data?.trackingConsent,
+      attribution: buildAttributionContext(data.attribution),
+      identity: buildIdentity({ uid: data.owner }),
+      trackingConsent: trackingConsent,
       eventId: `${event}.${token}`,
       ctx: ctx,
       omega: omega,
-    });
+    }));
   } catch (e) {
     ctx.error(`Notification ${event} tracking failed for ${token}:`, e);
   }

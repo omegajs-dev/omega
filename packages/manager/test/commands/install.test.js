@@ -3,12 +3,13 @@
  * the whole brand, handed the brand root, and never writes the user's own Claude
  * settings. Devkit's two flips are stubbed at their module boundary
  * (commands/dev/boot-sequence.test.js's pattern), because the real ones run an npm install; the stubs
- * leave the manager link the real ones leave, and their own behavior is
+ * leave the manager link and the specs the real ones leave, and their own behavior is
  * devkit's commands/install/local-linking.test.js. `claude` is a fake machine (test/lib/fake-claude.js).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv, captureConsole, stubModule, withOrigin } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 // A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.claude
@@ -20,6 +21,18 @@ const MONOREPO = path.join(__dirname, '..', '..', '..', '..');
 
 const managerLink = (dir) => path.join(dir, 'node_modules', '@omega.js', 'manager');
 
+// git reads no config of the machine's: no hooks folder it names
+applyEnv({ HOME: mkTmp('mgr-install-home-'), XDG_CONFIG_HOME: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' });
+
+/** Spell each omega package that stageBrand's two manifests ask for as <specOf> answers for its name. */
+function respell(dir, specOf) {
+  for (const [file, block] of [['package.json', 'devDependencies'], ['targets/web/package.json', 'dependencies']]) {
+    const manifest = readJson(path.join(dir, file));
+    manifest[block] = Object.fromEntries(Object.keys(manifest[block]).map((name) => [name, specOf(name)]));
+    fs.writeFileSync(path.join(dir, file), JSON.stringify(manifest));
+  }
+}
+
 const calls = [];
 stubModule(require.resolve('@omega.js/devkit/local'), {
   ...require('@omega.js/devkit/local'),
@@ -30,6 +43,7 @@ stubModule(require.resolve('@omega.js/devkit/local'), {
       fs.mkdirSync(path.dirname(managerLink(options.dir)), { recursive: true });
       fs.rmSync(managerLink(options.dir), { recursive: true, force: true });
       fs.symlinkSync(path.join(MONOREPO, 'packages', 'manager'), managerLink(options.dir));
+      respell(options.dir, (name) => `file:${path.join(MONOREPO, 'packages', name.slice('@omega.js/'.length))}`);
     }
     return [{ action: 'link' }];
   },
@@ -39,6 +53,7 @@ stubModule(require.resolve('@omega.js/devkit/local'), {
       fs.rmSync(managerLink(options.dir), { recursive: true, force: true });
       fs.mkdirSync(managerLink(options.dir), { recursive: true });
       fs.writeFileSync(path.join(managerLink(options.dir), 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: '1.0.0' }));
+      respell(options.dir, () => '1.0.0');
     }
     return [{ action: 'flip' }];
   },
@@ -137,16 +152,34 @@ describe('install-command', () => {
     }
   });
 
+  test('in a brand that uses workkit, omega i local writes the push hook and the check\'s line, and omega i live takes both away', async (t) => {
+    const root = withOrigin(stageBrand(), 'https://github.com/acme/fixture-brand-omega.git');
+    const settings = path.join(root, '.workkit', 'settings.json');
+    fs.mkdirSync(path.dirname(settings));
+    fs.writeFileSync(settings, '{ "enabled": true }\n');
+    const written = () => ({
+      hook: fs.existsSync(path.join(root, '.git', 'hooks', 'pre-push')),
+      lines: (readJson(settings).hooks?.beforeInstall ?? []).filter(({ command }) => command.includes('omega-checks')).length,
+    });
+
+    await omega(t, root, ['i', 'local']);
+    assert.deepStrictEqual(written(), { hook: true, lines: 1 });
+
+    await omega(t, root, ['i', 'live']);
+    assert.deepStrictEqual(written(), { hook: false, lines: 0 });
+  });
+
   test('--dry-run reaches the flip as its plan-only switch, and writes no settings and changes no machine', async (t) => {
     const fake = createMachine(PUBLISHED_INSTALLED);
     const root = stageBrand();
     const { lines } = await omega(t, root, ['i', 'live', '--dry-run'], fake);
 
     assert.strictEqual(calls[0].dryRun, true);
-    assert.match(lines, /Would restore 1 spec\(s\)/);
+    assert.match(lines, /⊘ Dry run: would restore 1 spec\(s\) to registry versions/);
     assert.strictEqual(fs.existsSync(path.join(root, '.claude')), false);
 
-    await omega(t, root, ['i', 'local', '--dry-run'], fake);
+    const linking = await omega(t, root, ['i', 'local', '--dry-run'], fake);
+    assert.match(linking.lines, /⊘ Dry run: would link 1 package\(s\)/);
     assert.strictEqual(fs.existsSync(path.join(root, '.claude')), false);
     assert.deepStrictEqual(fake.mutations(), []);
   });

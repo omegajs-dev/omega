@@ -15,7 +15,7 @@ const jetpack = require('fs-jetpack');
 
 const { auditDist, FRAMEWORK_HASH_ROUTES } = require('../../../dist/dist-audit.js');
 const { loadExceptions, loadLinkExceptions, EXCEPTIONS_FILE } = require('../../../dist/link-resolver.js');
-const { auditCheckFailures } = require('../../../dist/test/smoke.js');
+const { auditCheckFailures, linkCheckFailures } = require('../../../dist/test/smoke.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
 /** A target root with a `dist/` written from `{ relativePath: contents }`. */
@@ -112,6 +112,16 @@ describe('dist-audit', () => {
       'about.html → #pricing (linked from index.html)',
       'index.html → #nowhere (linked from index.html)',
     ]);
+  });
+
+  test('a link that writes an & as &amp; is read as the page it names, so its missing part is found', () => {
+    const { out } = tmpTarget({
+      ...CLEAN,
+      'index.html': page('Home', '<a href="/r&amp;d#team">the team</a><a href="/r&amp;d#pricing">pricing</a>'),
+      'r&d.html': page('Research', '<h2 id="team">Team</h2>'),
+    });
+
+    assert.deepStrictEqual(auditDist({ distDir: out }).fragments.offenders, ['r&d.html → #pricing (linked from index.html)']);
   });
 
   test("a fragment on a page the build never wrote is the LINK check's business", () => {
@@ -388,6 +398,37 @@ describe('dist-audit', () => {
     // turns the declaration off silently.
     jetpack.write(path.join(root, EXCEPTIONS_FILE), { 'legal/eula.html': { images: ['/assets/x.png'] } });
     assert.throws(() => loadExceptions(root), { message: /images/ });
+  });
+
+  test('`true` for a page\'s links excuses every one of them, and its other faults and another page\'s dead link are still reported', () => {
+    const { root, out } = tmpTarget({
+      'index.html': page('Home', '<a href="/faulty">faulty</a><a href="/gone">gone</a>'),
+      'faulty.html': '<html><head></head><body><a href="/gone">gone</a><a href="/lost">lost</a><a href="#nowhere">self</a><img src="/assets/seal.png"/></body></html>',
+      'assets/seal.png': 'pixels',
+      'sitemap.xml': sitemap('/'),
+    });
+    const read = { distDir: out, targetRoot: root };
+    jetpack.write(path.join(root, EXCEPTIONS_FILE), { 'faulty.html': { links: true } });
+
+    assert.deepStrictEqual(linkCheckFailures(read), [
+      'dead internal link: /gone (linked from index.html); add the page or the file, or fix the link',
+    ]);
+    assert.deepStrictEqual(auditCheckFailures(read).map((line) => line.split(':')[0]), [
+      'missing page meta',
+      'missing page meta',
+      'dead anchor fragment',
+      'image without alt',
+      'page missing from sitemap.xml',
+    ]);
+  });
+
+  test('a typo in the exception file fails `omega test`, naming the file and the reason', () => {
+    const { root, out } = tmpTarget(CLEAN);
+    jetpack.write(path.join(root, EXCEPTIONS_FILE), "{ 'index.html': ['/x' }\n");
+
+    assert.throws(() => auditCheckFailures({ distDir: out, targetRoot: root }), {
+      message: "config/link-exceptions.json5 cannot be read: JSON5: invalid character '}' at 1:23",
+    });
   });
 
   test('`omega test` surfaces all four checks as smoke-check failures', () => {

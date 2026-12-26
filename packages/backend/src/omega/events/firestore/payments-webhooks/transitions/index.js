@@ -288,13 +288,14 @@ async function settleClaim({ admin, claim, status }) {
 }
 
 /**
- * Dispatch a transition handler (fire-and-forget)
+ * Run a transition's handler. It never rejects: a mail that failed undoes no payment.
  *
  * @param {string} transitionName - e.g., 'new-subscription', 'payment-failed'
  * @param {string} category - 'subscription' or 'one-time'
  * @param {object} context - Full context passed to the handler
+ * @returns {Promise<void>} Ends once the handler's email is out, or has failed
  */
-function dispatch(transitionName, category, context) {
+async function dispatch(transitionName, category, context) {
   const { ctx } = context;
   const handlerPath = path.join(__dirname, category, `${transitionName}.js`);
 
@@ -313,10 +314,11 @@ function dispatch(transitionName, category, context) {
     return;
   }
 
-  // Fire-and-forget: don't block the main webhook processing
-  Promise.resolve(handler(context)).catch((e) => {
-    ctx.error(`Transition handler [${category}/${transitionName}] failed: ${e.message}`, e);
-  });
+  try {
+    await handler(context);
+  } catch (e) {
+    ctx.error(`Transition handler [${category}/${transitionName}] of ${context.uid} failed: ${e.message}`, e);
+  }
 }
 
 // ─── Helpers ───

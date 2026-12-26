@@ -24,7 +24,7 @@ const appState = {
   // True = previous launch never wrote `lastQuitAt` → it crashed.
   _recoveredFromCrash: false,
 
-  // Set by lib/deep-link.initialize when argv contains a deep-link payload.
+  // Set by lib/deep-link when a link of the app's own came in before the app was ready.
   _launchedFromDeepLink: false,
 
   async initialize(omega) {
@@ -52,7 +52,6 @@ const appState = {
     // package.json in packaged builds) and falls back to project package.json.
     const currentVersion  = omega.config.app?.version
                          || omega.getVersion()
-                         || tryGetVersionFromPackage()
                          || null;
     const previousVersion = previous.version || null;
     const versionChanged  = currentVersion && previousVersion && currentVersion !== previousVersion;
@@ -163,7 +162,7 @@ const appState = {
     return appState._launchedFromDeepLink;
   },
 
-  // Hook for lib/deep-link to call when it parses a cold-start deep link from argv.
+  // Hook for lib/deep-link to call when a link started the app, by any road.
   setLaunchedFromDeepLink(value) {
     appState._launchedFromDeepLink = Boolean(value);
   },
@@ -177,14 +176,5 @@ const appState = {
     appState._launchedFromDeepLink = false;
   },
 };
-
-function tryGetVersionFromPackage() {
-  // Last-resort fallback used only when omega.getVersion() is unavailable.
-  // Reads via build.js's getPackage helper which already handles "no package.json
-  // at projectRoot" by returning null — no try/catch needed.
-  const build = require('../build.js');
-  const pkg = build.getPackage('project');
-  return pkg?.version || null;
-}
 
 module.exports = appState;

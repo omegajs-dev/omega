@@ -9,11 +9,10 @@ import { askBackground } from './notes.js';
 
 /**
  * Wire the notes list, its create form and its delete buttons.
- * @param {object} options - { omega, onCreated }: the page's instance, and an
- *   optional step to run after each create.
+ * @param {object} options - { omega }: the page's instance.
  * @returns {Function} the loader, to redraw the list on demand.
  */
-export function mountNotes({ omega, onCreated }) {
+export function mountNotes({ omega }) {
   const $form = document.getElementById('notes-form');
   const $list = document.getElementById('notes-list');
   const $empty = document.getElementById('notes-empty');
@@ -49,15 +48,20 @@ export function mountNotes({ omega, onCreated }) {
   form.on('submit', async ({ data }) => {
     await askBackground(omega, 'notes:create', { text: data.text });
     await load();
-
-    if (onCreated) {
-      await onCreated();
-    }
   });
 
-  // Every landed auth state: a signed-in user gets their list, a signed-out
-  // one an empty list (the view's bindings show the sign-in prompt)
+  // Whose list is on the page: null for nobody, undefined before the first state
+  let shownFor;
+
+  // A signed-in user gets their list, a signed-out one an empty list (the view's
+  // bindings show the sign-in prompt). A change of the same account loads nothing.
   omega.auth.listen(({ user }) => {
+    if (user.uid === shownFor) {
+      return;
+    }
+
+    shownFor = user.uid;
+
     if (!user.authenticated) {
       renderNotes({ omega, $list, $empty, notes: [] });
       return;

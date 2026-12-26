@@ -12,7 +12,7 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
   const isTrial = after.trial?.claimed;
   const hasFutureExpiry = !isTrial && after.expires?.timestamp && new Date(after.expires.timestamp) > new Date();
 
-  sendOrderEmail({
+  return sendOrderEmail({
     template: 'order',
     subject: `Your subscription has been cancelled #${order?.id || ''}`,
     categories: ['order/cancelled'],

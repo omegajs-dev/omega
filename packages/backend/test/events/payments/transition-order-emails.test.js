@@ -16,6 +16,7 @@ const checkoutDeclined = loadHandler(require.resolve('../../../dist/omega/events
 const capture = require('../../../dist/test/utils/email-capture.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
+const { ownMailer } = require('../../lib/_own-omega.js');
 
 const UID = '_test-transition-order-emails';
 const USER_DOC = {
@@ -23,12 +24,17 @@ const USER_DOC = {
   personal: { name: { first: 'Ordell' } },
 };
 
-// The handlers dispatch their send fire-and-forget (on-write.js never awaits one),
-// so a case waits for the record to land, the way the pipeline's own caller sees it.
-const CAPTURE_WAIT = { timeout: 10000, interval: 50 };
+/** The customer's one email. A handler ends once its email is out, so nothing is waited for. */
+function theOneCaptured(omega) {
+  const records = capture.readCaptured(omega).filter(({ to }) => to.includes(USER_DOC.auth.email));
+
+  assert.strictEqual(records.length, 1, `the handler ended with its receipt out, got ${records.length} record(s)`);
+
+  return records[0];
+}
 
 describe('Payment transitions send the order email their customer is owed', () => {
-  test('a-new-subscription-emails-the-receipt-that-names-the-plan', async (t) => {
+  test('a-new-subscription-emails-the-receipt-that-names-the-plan', async () => {
     const { omega, ctx } = await emulator();
     capture.clearCaptured(omega);
 
@@ -52,11 +58,7 @@ describe('Payment transitions send the order email their customer is owed', () =
       ctx,
     });
 
-    const [record] = await t.waitFor(() => {
-      const records = capture.readCaptured(omega);
-      assert.ok(records.length >= 1, `the receipt was captured, got ${records.length} record(s)`);
-      return records;
-    }, CAPTURE_WAIT);
+    const record = theOneCaptured(omega);
     const brandName = omega.config.brand.name;
 
     assert.deepStrictEqual(record.to, [USER_DOC.auth.email], 'the receipt goes to the subscriber');
@@ -72,7 +74,7 @@ describe('Payment transitions send the order email their customer is owed', () =
     capture.clearCaptured(omega);
   });
 
-  test('a-one-time-purchase-emails-the-receipt-that-names-the-product', async (t) => {
+  test('a-one-time-purchase-emails-the-receipt-that-names-the-product', async () => {
     const { omega, ctx } = await emulator();
     capture.clearCaptured(omega);
 
@@ -96,11 +98,7 @@ describe('Payment transitions send the order email their customer is owed', () =
       ctx,
     });
 
-    const [record] = await t.waitFor(() => {
-      const records = capture.readCaptured(omega);
-      assert.ok(records.length >= 1, `the receipt was captured, got ${records.length} record(s)`);
-      return records;
-    }, CAPTURE_WAIT);
+    const record = theOneCaptured(omega);
     const brandName = omega.config.brand.name;
 
     assert.deepStrictEqual(record.to, [USER_DOC.auth.email], 'the receipt goes to the buyer');
@@ -116,12 +114,32 @@ describe('Payment transitions send the order email their customer is owed', () =
     capture.clearCaptured(omega);
   });
 
+  // The person writes the name on their record, and nobody has to have proved the address
+  for (const [what, first, greeting] of [['the-name', 'Ordell', 'Hey Ordell, thanks for subscribing'], ['no-name-where-a-host-stands-in-its-place', 'evil.example.com', 'Thanks for subscribing']]) {
+    test(`a-receipt-greets-by-${what}`, async () => {
+      const { ctx, mails } = ownMailer();
+      const after = { product: { id: 'premium', name: 'Premium' }, payment: { price: 4.99, frequency: 'monthly', provider: 'test' }, status: 'active' };
+
+      await newSubscription({
+        before: null,
+        after,
+        order: { id: '_test-order-greeting', type: 'subscription', unified: after, discount: null },
+        uid: UID,
+        userDoc: { ...USER_DOC, personal: { name: { first } } },
+        ctx,
+      });
+
+      const [{ to, content: [{ value: html }] }] = await mails();
+      assert.ok(html.includes(greeting), `the receipt opens with "${greeting}"`);
+      assert.strictEqual(html.includes('evil'), false);
+      assert.strictEqual(to[0].name, first === 'Ordell' ? first : undefined, 'and is addressed the same way');
+    });
+  }
+
   test('a-transition-that-owes-no-email-sends-none', async (t) => {
     const { omega, ctx } = await emulator();
     capture.clearCaptured(omega);
 
-    // A send is dispatched inside the handler and lands later, so the case
-    // counts dispatches, the step's own signal, instead of waiting out a landing.
     const send = t.mock.method(ctx.email, 'send');
 
     // checkout-declined is log-only on purpose: the customer is standing at the

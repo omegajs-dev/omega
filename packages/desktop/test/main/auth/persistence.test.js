@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 const authPersistence = require('../../../dist/lib/auth-persistence.js');
 const { User } = require('../../../dist/vendor/account/index.js');
+const { stagedSession } = require('../../../dist/vendor/devkit/test/staged-session.js');
 
 function fakeStrategy() {
   const store = new Map();
@@ -169,7 +170,7 @@ describe('auth-persistence (main)', () => {
       }
     });
 
-    test('auth account-resolved intake: uid-guarded, lands a User, broadcasts { document } once per change, dropped on sign-out', step(async () => {
+    test('auth account-resolved intake: uid-guarded, lands a User, broadcasts { document } once per change, kept in the app\'s store, dropped on sign-out', step(async () => {
       const auth = omega.auth;
       const origAuth = auth._firebaseAuth;
       const origBroadcast = omega.ipc.broadcast;
@@ -183,12 +184,12 @@ describe('auth-persistence (main)', () => {
 
       try {
         // Main signed out → any push is rejected, `user` stays signed out.
-        auth._firebaseAuth = { currentUser: null };
+        auth._firebaseAuth = stagedSession(null);
         let res = await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'u1', document: DOCUMENT, identity: IDENTITY });
         const signedOut = { accepted: res.accepted, user: userFacts(auth.user) };
 
         // Matching uid → main builds its User from the WHOLE document + broadcasts it.
-        auth._firebaseAuth = { currentUser: { uid: 'u1', email: 'x@y.z' } };
+        auth._firebaseAuth = stagedSession({ uid: 'u1', email: 'x@y.z' });
         res = await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'u1', document: DOCUMENT, identity: IDENTITY });
         const matched = {
           accepted: res.accepted,
@@ -196,6 +197,7 @@ describe('auth-persistence (main)', () => {
           broadcasts: broadcasts.length,
           firstBroadcast: broadcasts[0],
           stored: { document: auth.user.toJSON() },
+          kept: omega.storage.get('auth'),
         };
 
         // Identical push → accepted but NO second broadcast.
@@ -214,7 +216,9 @@ describe('auth-persistence (main)', () => {
 
         // Sign-out drops the account.
         auth._handleAuthStateChange(null);
-        return { signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut: userFacts(auth.user) };
+        return {
+          signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut: { ...userFacts(auth.user), kept: omega.storage.get('auth', null) },
+        };
       } finally {
         // A case that failed midway still leaves main signed out for the suites after it
         if (auth.user.authenticated) auth._handleAuthStateChange(null);
@@ -233,6 +237,9 @@ describe('auth-persistence (main)', () => {
       assert.strictEqual(matched.user.displayName, 'X');
       assert.strictEqual(matched.broadcasts, 1);
       assert.deepStrictEqual(matched.firstBroadcast, matched.stored);
+      // What main starts on where it cannot read: no API key and no token is in the app's store
+      assert.deepStrictEqual(Object.keys(matched.kept.user).sort(), ['authenticated', 'email', 'profile', 'roles', 'subscription', 'uid', 'usage']);
+      assert.deepStrictEqual([matched.kept.user.uid, matched.kept.user.subscription.product.id], ['u1', 'premium']);
 
       assert.strictEqual(repeatBroadcasts, 1);
       assert.strictEqual(brandKeyBroadcasts, 2, 'a new brand key is a change');
@@ -243,6 +250,7 @@ describe('auth-persistence (main)', () => {
 
       assert.strictEqual(afterSignOut.authenticated, false);
       assert.strictEqual(afterSignOut.plan, 'basic');
+      assert.strictEqual(afterSignOut.kept, null);
     });
   });
 });

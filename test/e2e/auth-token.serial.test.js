@@ -1,23 +1,26 @@
 /**
- * The fast WIRE suite for the sign-in custom token, library code called from
- * node against the playground emulator.
- * The emulator seeds its personas; this suite's own (from the roster, signed in
- * with the test password, scripts/roster-persona.js) hands its ID token to the
- * REAL desktop `lib/auth.js` `_fetchCustomToken`, which trades it for a custom
- * token at POST /omega/user/token; that token must sign a second app instance
- * in on the SAME uid. The route's own wire contract lives in the backend's
- * route suite (test/routes/user/token.test.js); the real-surface proofs are
+ * The WIRE suite for the sign-in custom token, against the playground emulator:
+ * each of the two ways the app comes by one must sign a second app instance in on
+ * the persona's own uid. The REAL desktop `lib/auth.js` `_fetchCustomToken`, called
+ * from node, trades the persona's ID token at POST /omega/user/token; and a person
+ * in a real Chrome signs in at the app's own address and presses "Allow" on `/token`.
+ * The route's own wire contract lives in the backend's route suite
+ * (test/routes/user/token.test.js); the real-surface proofs are
  * test/e2e/desktop-auth.serial.test.js and test/e2e/extension-auth.serial.test.js.
- * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason).
+ * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason), and no Chrome the site's cases.
  */
 const assert = require('node:assert/strict');
 const path = require('path');
 const { createRequire } = require('module');
 const { describe, test, after, steps, applyEnv } = require('@omega.js/devkit/test');
+const { stopChild } = require('@omega.js/devkit/test/boot-child');
+const { chromeMissing } = require('@omega.js/devkit/test/browser');
 const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { valueOf } = require('@omega.js/devkit/test/sign-in-trips');
 
 const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, EMULATOR_CASE_TIMEOUT } = require('./_emulator');
-const { signInPersona } = require('../../scripts/roster-persona');
+const { startPlaygroundWebsite, appAddress, allowApp, WEBSITE_CASE_TIMEOUT } = require('./_website');
+const { fetchRosterPersona, signInPersona } = require('../../scripts/roster-persona');
 
 const ROOT = path.join(__dirname, '..', '..');
 const DESKTOP_SRC = path.join(ROOT, 'packages', 'desktop', 'src');
@@ -26,11 +29,28 @@ const LOG_DIR = path.join(ROOT, '.temp', 'auth-token-e2e');
 // This suite's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.auth-token-e2e';
 
+const NO_CHROME = chromeMissing(ROOT);
+
 describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e2eSkipReason(process.env) }, () => {
   const state = {};
   const step = steps();
+  const apiBase = () => `http://127.0.0.1:${state.ports.hosting}`;
+
+  /** The uid a custom token signs a fresh app instance in on, `name` its own. */
+  async function uidSignedInBy(customToken, name) {
+    // Real firebase client SDK, resolved from @omega.js/client's dependency tree
+    const clientRequire = createRequire(path.join(ROOT, 'packages', 'client', 'package.json'));
+    const { initializeApp } = clientRequire('firebase/app');
+    const { getAuth, connectAuthEmulator, signInWithCustomToken } = clientRequire('firebase/auth');
+
+    const auth = getAuth(initializeApp({ apiKey: 'fake-api-key', projectId: state.projectId }, name));
+    connectAuthEmulator(auth, `http://127.0.0.1:${state.ports.auth}`, { disableWarnings: true });
+
+    return (await signInWithCustomToken(auth, customToken)).user.uid;
+  }
 
   after(async () => {
+    await stopChild(state.website?.child);
     await stopPlaygroundEmulator(state.emulator);
   });
 
@@ -41,12 +61,18 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
     console.log(`    hosting :${ports.hosting}, auth :${ports.auth}`);
   }));
 
+  // Ahead of the desktop case, whose testing environment is none of the site's.
+  test('the playground website serves through the real `omega dev`', { timeout: WEBSITE_CASE_TIMEOUT, skip: NO_CHROME }, step(async () => {
+    state.website = await startPlaygroundWebsite({ logDir: LOG_DIR });
+    console.log(`    ${state.website.siteUrl}`);
+  }));
+
   test('the roster\'s persona signs in against the auth emulator with the test password', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
     const { ports } = state;
     state.projectId = playgroundProjectId();
 
     state.user = await signInPersona({
-      apiBase: `http://127.0.0.1:${ports.hosting}`,
+      apiBase: apiBase(),
       authPort: ports.auth,
       firebaseConfig: { apiKey: 'fake-api-key', projectId: state.projectId },
       localpart: PERSONA_LOCALPART,
@@ -96,17 +122,15 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
   }));
 
   test('the custom token signs in a second app instance on the SAME uid', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
-    const { ports, user, projectId, customToken } = state;
-    // Real firebase client SDK, resolved from @omega.js/client's dependency tree
-    const clientRequire = createRequire(path.join(ROOT, 'packages', 'client', 'package.json'));
-    const { initializeApp } = clientRequire('firebase/app');
-    const { getAuth, connectAuthEmulator, signInWithCustomToken } = clientRequire('firebase/auth');
+    assert.strictEqual(await uidSignedInBy(state.customToken, 'auth-e2e-secondary'), state.user.uid, 'round-tripped uid should match the original user');
+  }));
 
-    const app = initializeApp({ apiKey: 'fake-api-key', projectId }, 'auth-e2e-secondary');
-    const auth = getAuth(app);
-    connectAuthEmulator(auth, `http://127.0.0.1:${ports.auth}`, { disableWarnings: true });
+  test('a person who signs in at the app\'s own address and presses "Allow" hands the app a token for that uid', { timeout: E2E_CASE_TIMEOUT, skip: NO_CHROME }, step(async () => {
+    const persona = await fetchRosterPersona({ apiBase: apiBase(), localpart: PERSONA_LOCALPART });
+    const opened = await appAddress(state.website.siteUrl);
+    const { searchParams } = new URL(await allowApp(opened, persona));
 
-    const credential = await signInWithCustomToken(auth, customToken);
-    assert.strictEqual(credential.user.uid, user.uid, 'round-tripped uid should match the original user');
+    assert.strictEqual(searchParams.get('state'), valueOf(opened), 'with the value the app started with');
+    assert.strictEqual(await uidSignedInBy(searchParams.get('authToken'), 'auth-e2e-allowed'), state.user.uid);
   }));
 });

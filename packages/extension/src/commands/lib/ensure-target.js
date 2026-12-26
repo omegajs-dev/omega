@@ -3,7 +3,7 @@
  * `defaults` task included. The manifest edits come first, before anything can
  * throw. The defaults tree is the gulp task's scaffoldDefaults, the ONE scaffold
  * implementation, and the bare-require nudge is docs/shared/local-dev.md's.
- * Framework freshness needs the network, so it is a deploy precheck
+ * What needs the network, such as the look for a newer omega, is a deploy precheck
  * (deploy-precheck.js), never a step here.
  */
 const path = require('path');

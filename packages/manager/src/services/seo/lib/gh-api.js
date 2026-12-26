@@ -6,10 +6,7 @@
  * falling back to the default `gh` auth.
  * Tests fake this surface method for method via context.seoApi.
  */
-const { gh, ghJson, httpStatus, isNotFound } = require('@omega.js/devkit/github-repo');
-
-// What GitHub answers for the files of a repo that has none: no such branch yet, an empty repo
-const NO_FILES = [404, 409];
+const { gh, ghJson, isMissingOrEmpty, isNotFound } = require('@omega.js/devkit/github-repo');
 
 /**
  * The GitHub surface the seo service's step calls.
@@ -58,7 +55,7 @@ function createSeoApi({ env = process.env } = {}) {
       try {
         answer = read(`repos/${slug}/git/trees/${encodeURIComponent(branch)}?recursive=1`, token);
       } catch (error) {
-        if (NO_FILES.includes(httpStatus(error))) return [];
+        if (isMissingOrEmpty(error)) return [];
         throw error;
       }
 

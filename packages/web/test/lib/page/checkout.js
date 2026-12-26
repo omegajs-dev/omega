@@ -18,7 +18,7 @@ const paints = [];
  * @returns {Promise<void>} resolves once the page module says it is initialized
  */
 export async function boot(config, buyer) {
-  // This buyer has no account document written yet
+  // This buyer's account has bought nothing yet
   answerAccount(async () => ({}));
   omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
   install();

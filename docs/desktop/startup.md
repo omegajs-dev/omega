@@ -30,7 +30,9 @@ Standard app behavior. Your `main.js` calls `windows.create('main', { show: !sta
 
 App launches **completely invisible**: no dock icon, no Cmd+Tab presence, no taskbar entry. Tray + notifications + networking + IPC + auto-update all still work — only the visible UI is suppressed. Production builds inject `LSUIElement: true` into `Info.plist` (via `gulp/build-config`) so macOS treats the process as a background agent from launch — **zero dock bounce**.
 
-The `main` window is still created (just with `show: false`) so it sits in @omega.js/desktop's window registry. When the user double-clicks the running app's icon, @omega.js/desktop's `app.on('activate')` (macOS) / `app.on('second-instance')` (win/linux) handler finds `main` in the registry and calls `windows.show('main')` — which auto-runs `app.dock.show()` so the dock icon appears alongside the window. Same thing happens when the consumer manually surfaces UI from a tray click / deep-link / IPC event via `windows.show('main')`. The reverse is automatic too: hiding the last visible window (including the hide-on-close X) re-runs `app.dock.hide()`, so a hidden-mode app never strands a dock icon after its UI is dismissed.
+- The `main` window is still created (just with `show: false`), so it sits in @omega.js/desktop's window registry.
+- When the user double-clicks the running app's icon or opens a link of the app, omega finds `main` there and brings it up. That runs `app.dock.show()`, so the dock icon appears alongside the window. The same happens when your own code calls `windows.show('main')`, from a tray click or an IPC event.
+- The reverse is automatic too: hiding the last visible window (including the hide-on-close X) re-runs `app.dock.hide()`, so a hidden-mode app never strands a dock icon after its UI is dismissed.
 
 Use this for: menubar apps, agent apps (clipboard managers, time trackers, system monitors), apps that should be invisible at boot but available on demand.
 
@@ -76,7 +78,7 @@ Don't conditionally skip `create()` for hidden launches — without `main` in th
 
 `startup.applyEarly()` is the **first** call in `omega.initialize()`: before `whenReady`, before any other lib. The goal: spend as little time as possible in the dock-bounce window.
 
-Sequence: applyEarly → before-quit hook → ipc → storage → theme → fontawesome → sentry → protocol → deep-link → auth-flow → app-state → context → usage → whenReady → updater → tray/menu/contextMenu → startup.initialize → auth → remote-config → remote-scripts → analytics → restart-manager → windows.initialize (full list: [boot-sequence.md](boot-sequence.md)). **@omega.js/desktop does not auto-create the main window**: your `main.js` does that inside the `.then()` callback after `initialize()` resolves.
+Sequence: applyEarly → before-quit hook → ipc → storage → theme → fontawesome → sentry → protocol → deep-link → app-state → context → usage → whenReady → updater → tray/menu/contextMenu → startup.initialize → auth → remote-config → remote-scripts → analytics → restart-manager → windows.initialize (full list: [boot-sequence.md](boot-sequence.md)). **@omega.js/desktop does not auto-create the main window**: your `main.js` does that inside the `.then()` callback after `initialize()` resolves.
 
 ## How zero-bounce works on macOS
 
@@ -95,12 +97,12 @@ The injection is YAML-text-level (preserves comments, idempotent, merges with ex
 
 ## Re-surfacing on user re-launch
 
-When the user double-clicks a running hidden-mode app (or clicks its dock icon on macOS), @omega.js/desktop transparently surfaces the main window — no consumer wiring needed. Mechanisms:
-
-- **macOS**: `window-manager.initialize()` registers `app.on('activate')` which calls `windows.show('main')` if `main` is in the registry.
-- **Windows / Linux**: the `second-instance` listener `deepLink.listenFirst()` prepends when the main module loads (ahead of every brand listener) does the same once `deep-link.initialize()` has run. (The OS spawns a duplicate process, the single-instance lock kills it, and forwards its argv to the original instance.)
-
-Both handlers are no-ops if `main` isn't in the registry, so consumers who genuinely never want a window can omit `windows.create('main', ...)` entirely. Otherwise, with the canonical pattern (`windows.create('main', { show: !isLaunchHidden() })`), hidden-mode apps come back to life on a second click — like CleanMyMac, Rectangle, etc.
+- When the user double-clicks a running hidden-mode app, clicks its dock icon on macOS or opens a link of the app, @omega.js/desktop brings the main window up, with nothing to wire. All of them go through one call, `omega.windows.surfaceMain(reason)`:
+  - **A dock click on macOS**: `app.on('activate')`, which `window-manager.initialize()` registers.
+  - **A link on macOS**: `app.on('open-url')`.
+  - **A second launch on Windows and Linux**, with a link or without one: `app.on('second-instance')`. The OS spawns a duplicate process, the single-instance lock kills it, and its argv goes to the original instance.
+  - **A link that opens the closed app** brings the window up when a route takes it, in a hidden start too.
+- `omega.windows.surfaceMain()` does nothing but log a line if `main` isn't in the registry, so consumers who genuinely never want a window can omit `windows.create('main', ...)` entirely.
 
 ## Testing the login-launch path locally
 

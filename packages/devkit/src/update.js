@@ -9,12 +9,16 @@
  */
 const path = require('node:path');
 const fs = require('node:fs');
-const { execSync } = require('node:child_process');
-const { findInstallRoot, resolvePackageRealDir } = require('./local.js');
+const { dryRunLine } = require('./dry-run.js');
+const { findInstallRoot, isLocalCheckout, resolvePackageRealDir } = require('./local.js');
 const { packageUrl } = require('./npm-registry.js');
+const { installRoute, installWords, lookForRoute } = require('./safe-install.js');
 const { runProgram } = require('./start-program.js');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+// How long newerRelease looks before it gives up: the command that asked is waiting to get on
+const LOOK_LIMIT_MS = 10 * 1000;
 
 // The first npm that holds a min-release-age, and the first that reads its list: an
 // older one answers what is written and heeds none of it
@@ -24,6 +28,9 @@ const LIST_SINCE = '11.17.0';
 // What makes npm write a spec back in the shape it had; with neither it writes `^<version>`
 const SAVE_TILDE = ' --save-prefix="~"';
 const SAVE_EXACT = ' --save-exact';
+
+// What a run with no update to make says, a dry one too
+const NOTHING_DUE = 'Nothing to install.';
 
 // Specs with no registry story: local links, git, tarball URLs, and the
 // bare `owner/repo` GitHub shorthand (never a valid version range).
@@ -228,14 +235,15 @@ function parseHold(answer, { now = Date.now() } = {}) {
  * `--no-workspaces`: npm refuses the question in a workspace folder.
  * @param {object} options
  * @param {string} options.dir - target directory
- * @param {boolean} options.hasNpu - the install runs through npu, which adds a wait of its own
+ * @param {'npu'|'sfw'|'npm'} options.route - the way the install goes (installRoute): npu adds a wait of its own
  * @param {object} [options.env] - the environment npm runs in and is found on (default: process.env)
+ * @param {AbortSignal} [options.signal] - ends the question, and the npm that was asked with all it started
  * @returns {Promise<{ before: Date|null, exempt: string[] }>} as parseHold
  * @throws {Error} npm's own message: the install after it would fail too
  */
-async function readHold({ dir, hasNpu, env = process.env }) {
-  const question = `${hasNpu ? 'npu npm' : 'npm'} config get npm-version before min-release-age min-release-age-exclude --no-workspaces`;
-  return parseHold(await runProgram(question, { cwd: findInstallRoot(dir), stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, env }));
+async function readHold({ dir, route, env = process.env, signal }) {
+  const question = `${route === 'npu' ? 'npu npm' : 'npm'} config get npm-version before min-release-age min-release-age-exclude --no-workspaces`;
+  return parseHold(await runProgram(question, { cwd: findInstallRoot(dir), stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, env, signal }));
 }
 
 /**
@@ -323,11 +331,13 @@ function findInstalledVersion(name, dir) {
  * @param {string} name - package name
  * @param {object} [options]
  * @param {object} [options.env] - the environment npm's registry setting is read from (default: process.env)
+ * @param {AbortSignal} [options.signal] - ends the lookup
  * @returns {Promise<{ latest: string|null, versions: string[], time: object }>}
  */
-async function fetchPackument(name, options) {
-  const response = await fetch(packageUrl(name, options), {
+async function fetchPackument(name, { env, signal } = {}) {
+  const response = await fetch(packageUrl(name, { env }), {
     headers: { Accept: 'application/json' },
+    signal,
   });
   if (response.status === 404) {
     // Zero publishes so far for @omega.js/* (HARD RULE 2) — a 404 is expected
@@ -353,10 +363,11 @@ async function fetchPackument(name, options) {
  * @param {string[]} [options.skip] - leave these package names out: no lookup and no row
  * @param {object|null} [options.hold] - as isHeld takes it
  * @param {object} [options.env] - the environment npm's registry setting is read from (default: process.env)
+ * @param {AbortSignal} [options.signal] - ends the lookups, each left as its row's error
  * @returns {Promise<{ project: string, rows: object[], locals: object[] }>}
  */
 async function buildUpdateReport(options) {
-  const { dir, hold, env = process.env } = options;
+  const { dir, hold, env = process.env, signal } = options;
 
   const manifestPath = path.join(dir, 'package.json');
   if (!fs.existsSync(manifestPath)) {
@@ -397,7 +408,7 @@ async function buildUpdateReport(options) {
 
     let packument;
     try {
-      packument = await fetchPackument(name, { env });
+      packument = await fetchPackument(name, { env, signal });
     } catch (e) {
       row.error = e.message;
       return;
@@ -464,22 +475,54 @@ function selectUpdates(rows, options = {}) {
 }
 
 /**
- * Whether npu (node-power-user — the Socket-firewalled npm wrapper) exists
- * on this machine.
- * @param {object} [options]
- * @param {function} [options.execFn] - injectable exec
- * @param {object} [options.env] - the environment npu is found on (default: process.env)
- * @returns {boolean}
+ * The release of one package `omega update` could move a target to, a breaking one included:
+ * the installed copy, npm's registry and what the person's npm takes, read as that verb reads them.
+ * @param {object} options
+ * @param {string} options.dir - target directory
+ * @param {string} options.name - package name
+ * @param {object} [options.env] - as buildUpdateReport and readHold take it (default: process.env)
+ * @returns {Promise<{ installed: string, latest: string, isBreaking: boolean }|null>} null when the target
+ *   is current or works on a checkout of the package, or the person's npm would hold what is out
+ * @throws {Error} `unanswered` on it when the registry or npm failed, or gave no answer in LOOK_LIMIT_MS
  */
-function detectNpu(options = {}) {
-  const { env = process.env } = options;
-  const execFn = options.execFn || ((cmd, opts) => execSync(cmd, opts));
+async function newerRelease({ dir, name, env = process.env }) {
+  // A checkout is ahead of every release, whatever version the manifest names
+  if (isLocalCheckout(resolvePackageRealDir(name, dir))) return null;
+
+  const signal = AbortSignal.timeout(LOOK_LIMIT_MS);
+  const { rows: [row] } = await buildUpdateReport({ dir, only: [name], env, signal });
+  if (!row) return null;
+  const noAnswer = (why) => Object.assign(new Error(`no answer about ${name}: ${why}`), { unanswered: true });
+  if (row.error) throw noAnswer(row.error);
+
+  const installed = row.installed ?? row.current;
+  const pick = (hold) => {
+    const { to } = pickTarget(row, { major: true, hold });
+    return compareVersions(to, installed) > 0 ? to : null;
+  };
+
+  // npm is asked what it holds only when something newer is out: a start of npm costs the most here
+  if (pick(null) === null) return null;
+  let hold;
   try {
-    execFn('npu --version', { stdio: ['ignore', 'pipe', 'ignore'], env });
-    return true;
-  } catch (e) {
-    return false;
+    hold = await readHold({ dir, route: await lookForRoute({ env, signal }), env, signal });
+  } catch (error) {
+    // A stop is the command's, and an error with neither an exit code nor the limit behind it is a fault here
+    if (error.stopped || (error.exitCode === undefined && !signal.aborted)) throw error;
+    throw noAnswer(error.message);
   }
+  const latest = pick(hold);
+  return latest === null ? null : { installed, latest, isBreaking: isBreaking(installed, latest, name) };
+}
+
+/**
+ * The one line that names a newer omega.
+ * @param {{ installed: string, latest: string, isBreaking: boolean }} release - newerRelease's answer
+ * @param {string} [aside] - the command's own words on the installed version, after it
+ * @returns {string}
+ */
+function releaseLine({ installed, latest, isBreaking: breaks }, aside = '') {
+  return `omega ${latest} is out, and this target has ${installed}${aside}. To move every target: npx omega update${breaks ? ' --major' : ''} at the project's root.`;
 }
 
 /**
@@ -497,18 +540,19 @@ function saveFlag(name, spec) {
 }
 
 /**
- * Build the install command(s) for a selected update set, through `npu install` (the
- * Socket firewall) when npu exists: one per dep group (npm relocates a dev dep to
- * dependencies without --save-dev) and per save flag, which npm applies to a whole command.
+ * Build the install command(s) for a selected update set, started as safe-install.js starts
+ * every install: one per dep group (npm relocates a dev dep to dependencies without
+ * --save-dev) and per save flag, which npm applies to a whole command.
  * @param {object[]} updates - selectUpdates().updates
- * @param {object} options
- * @param {boolean} options.hasNpu
+ * @param {object} [options]
+ * @param {'npu'|'sfw'|'npm'} [options.route] - as installWords takes it
+ * @param {object} [options.env] - as installWords takes it
  * @param {boolean} [options.forceFresh] - pass the person's own wait, npm's and npu's, for these installs
  * @returns {Array<{ command: string, group: string }>}
  */
-function buildInstallCommands(updates, options) {
-  const bin = options.hasNpu ? 'npu install' : 'npm install';
-  const fresh = options.forceFresh ? ' --min-release-age=0' : '';
+function buildInstallCommands(updates, { route, env, forceFresh } = {}) {
+  const bin = installWords({ env, route }).join(' ');
+  const fresh = forceFresh ? ' --min-release-age=0' : '';
   const commands = [];
 
   for (const [group, flag] of [['prod', ''], ['dev', ' --save-dev']]) {
@@ -593,8 +637,9 @@ function updateFlags({ dryRun, major, forceFresh }) {
 /**
  * The one verb body every wrapper calls: ask npm what it holds, report, then install.
  * @param {object} [options] - buildUpdateReport's own (`dir` defaults to the cwd, and npm runs in `env`
- *   too), `logger` (log/warn, default console), and the seams (tests): `execFn`, `hasNpu` and `hold`
- * @param {boolean} [options.dryRun] - report only, install nothing
+ *   too), `logger` (log/warn, default console), `route` (installRoute's answer, looked up when left out),
+ *   `hold` (readHold's, the same) and the test seam `execFn`, which runs each install
+ * @param {boolean} [options.dryRun] - report, name what a real run would install, and install nothing
  * @param {boolean} [options.major] - allow breaking jumps
  * @param {boolean} [options.forceFresh] - pass the person's own wait: ask nothing and hold nothing
  * @returns {Promise<{ report: object, selection: object|null, commands: object[] }>}
@@ -602,23 +647,21 @@ function updateFlags({ dryRun, major, forceFresh }) {
 async function runUpdate(options = {}) {
   const dir = options.dir || process.cwd();
   const logger = options.logger || console;
-  const { env = process.env, major, forceFresh } = options;
-
-  const hasNpu = options.hasNpu ?? detectNpu({ execFn: options.execFn, env });
-  const { hold = await readHold({ dir, hasNpu, env }) } = forceFresh ? { hold: null } : options;
+  const { env = process.env, route = installRoute({ env }), major, forceFresh } = options;
+  const { hold = await readHold({ dir, route, env }) } = forceFresh ? { hold: null } : options;
 
   const report = await buildUpdateReport({ dir, env, hold, only: options.only, skip: options.skip });
   logger.log(`Dependency report for ${report.project}:`);
   for (const line of formatReport(report, { major, hold })) logger.log(line);
 
+  const selection = selectUpdates(report.rows, { major, hold });
+
   if (options.dryRun) {
-    if (report.rows.length > 0) {
-      logger.log('Dry run (--dry-run): nothing installed; a bare `omega update` installs the non-quarantined, non-breaking set (--major for breaking).');
-    }
+    const releases = selection.updates.map(({ name, to }) => `${name}@${to}`);
+    logger.log(releases.length > 0 ? dryRunLine(`install ${releases.join(', ')}`) : NOTHING_DUE);
+    // No selection: a caller acts on what an install moved
     return { report, selection: null, commands: [] };
   }
-
-  const selection = selectUpdates(report.rows, { major, hold });
 
   for (const held of selection.quarantined) {
     const instead = held.instead ? `, installing ${held.instead} instead` : '';
@@ -629,15 +672,11 @@ async function runUpdate(options = {}) {
   }
 
   if (selection.updates.length === 0) {
-    logger.log('Nothing to install.');
+    logger.log(NOTHING_DUE);
     return { report, selection, commands: [] };
   }
 
-  if (!hasNpu) {
-    logger.warn('npu (node-power-user) is NOT on this machine: installing via plain `npm install`, WITHOUT the Socket supply-chain firewall.');
-  }
-
-  const commands = buildInstallCommands(selection.updates, { hasNpu, forceFresh });
+  const commands = buildInstallCommands(selection.updates, { route, env, forceFresh });
   const install = options.execFn || runProgram;
   for (const entry of commands) {
     logger.log(`Running: ${entry.command}`);
@@ -664,7 +703,9 @@ module.exports = {
   fetchPackument,
   buildUpdateReport,
   selectUpdates,
-  detectNpu,
+  newerRelease,
+  releaseLine,
+  saveFlag,
   buildInstallCommands,
   formatReport,
   updateFlags,

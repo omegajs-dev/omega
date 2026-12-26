@@ -52,9 +52,9 @@ function hashEmail(email) {
 // https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/customer-information-parameters
 // ---------------------------------------------------------------------------
 
-// The 2-character ANSI abbreviation Meta's `st` asks for, by the name a geolocation
-// header writes it under (`cf-region` sends "California", `x-appengine-region`
-// "ca"): a US state sent as its name matches nobody. Non-US states fall through.
+// The 2-character ANSI abbreviation Meta's `st` asks for, by the name the
+// geolocation header writes (`cf-region` sends "California"): a US state sent as
+// its name matches nobody. Non-US states fall through.
 const US_STATE_CODES = {
   alabama: 'al', alaska: 'ak', arizona: 'az', arkansas: 'ar', california: 'ca',
   colorado: 'co', connecticut: 'ct', delaware: 'de', 'district of columbia': 'dc',

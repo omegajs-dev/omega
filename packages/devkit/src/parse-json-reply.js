@@ -8,7 +8,6 @@
 const JSON5 = require('json5');
 
 const CLOSING = { '{': '}', '[': ']' };
-const QUOTED_LENGTH = 200;
 
 /**
  * Read the JSON out of a reply. Whatever stands before the first bracket and after
@@ -18,6 +17,7 @@ const QUOTED_LENGTH = 200;
  * @param {string} provider - The name the error shows, e.g. `openai`.
  * @returns {object|Array} The parsed answer.
  * @throws {Error} When the reply is empty, or holds no object or array that reads whole.
+ *   Its message quotes none of the reply, which can name a person: that is on its `reply`.
  */
 function parseJsonReply(text, provider) {
   const reply = (text || '').trim();
@@ -44,7 +44,10 @@ function parseJsonReply(text, provider) {
 }
 
 function unreadable(provider, reason, reply) {
-  return new Error(`${provider} sent no readable JSON: ${reason}. The reply starts: "${reply.slice(0, QUOTED_LENGTH)}"`);
+  const error = new Error(`${provider} sent no readable JSON: ${reason}`);
+
+  // Not enumerable, so a print of the error, and what Sentry reads off it, leave it out
+  return Object.defineProperty(error, 'reply', { value: reply });
 }
 
 module.exports = { parseJsonReply };

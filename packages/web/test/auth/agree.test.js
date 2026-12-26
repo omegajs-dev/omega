@@ -1,0 +1,190 @@
+/**
+ * The one rule about the terms: a signed-in person who has not agreed is sent to `/agree`,
+ * whatever page they are on, and comes back to it after (docs/web/libs.md, the auth cluster).
+ *
+ * A case walks the built pages as a person does, over the real client and the real Firebase
+ * SDK. The page acts on the backend's answer alone, so a case is mostly about what that is.
+ */
+const assert = require('node:assert/strict');
+const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { authSite, tokenFor, ACTIVITY } = require('../lib/auth-site.js');
+const { notAgreed, askedToAgree, agree, BUTTON } = require('../lib/terms.js');
+
+const wait = { timeout: SPAWN_TIMEOUT };
+// A short look for a page that must not change
+const briefly = { timeout: 750, interval: 1 };
+
+const PERSON = 'p@brand.test';
+const DELETE = '#agree-delete-form button';
+
+// The pages a person may read before they have agreed.
+const OPEN = ['/terms', '/privacy', '/cookies', '/contact', '/portal/email-preferences'];
+
+const PAGES = {
+  '/dashboard': { body: '', policy: 'authenticated' },
+  ...Object.fromEntries(OPEN.map((address) => [address, ''])),
+};
+
+/** Sign the person in, to land on this address. */
+async function signInTo(tab, address) {
+  await tab.open(`/signin?${new URLSearchParams({ returnUrl: address })}`);
+  await tab.signIn(PERSON);
+}
+
+/** Whether the tab is sent to `/agree` in a short while, once the backend was asked `count` times. */
+async function sentAway(t, { tab, requests }, count = 1) {
+  await t.waitFor(() => assert.ok(requests(ACTIVITY).length >= count), wait);
+
+  return happensWithin(t, () => assert.strictEqual(new URL(tab.page.url()).pathname, '/agree'), briefly);
+}
+
+describe('auth-agree', () => {
+  for (const [named, address] of [
+    ['a page for signed-in people', '/dashboard'],
+    ['a page anyone may read, its query and the address it names itself kept', '/blog?tag=news&returnUrl=%2Fpricing'],
+  ]) {
+    test(`agree: a person who has not agreed is sent there from ${named}, and back`, async (t) => {
+      const { tab, requests } = await authSite(t, { pages: PAGES, ...notAgreed() });
+
+      await signInTo(tab, address);
+      await askedToAgree(t, tab, address);
+      await agree(tab);
+      await tab.lands(address);
+
+      const { consent } = requests(ACTIVITY).map(({ body }) => body).find((body) => body.consent);
+      assert.strictEqual(consent.source, 'agree');
+      assert.strictEqual(consent.legal.granted, true);
+      assert.ok(consent.legal.text, 'the words the person agreed to');
+      assert.strictEqual(consent.marketing.granted, false, 'a box nobody ticked');
+      assert.strictEqual(await sentAway(t, { tab, requests }), false, 'and is left alone from there');
+    });
+  }
+
+  test('agree: with the first box not ticked an error shows, and nothing is sent', async (t) => {
+    const { tab, requests } = await authSite(t, notAgreed());
+    await signInTo(tab, '/blog');
+    await askedToAgree(t, tab, '/blog');
+    const before = requests(ACTIVITY).length;
+
+    await tab.press(BUTTON);
+
+    await t.waitFor(async () => assert.ok(await tab.page.evaluate(() => (
+      [...document.querySelectorAll('.is-invalid, .invalid-feedback, .alert')].some(($mark) => $mark.checkVisibility())
+    )), 'the person sees what is missing'), wait);
+    assert.strictEqual(await happensWithin(t, () => assert.ok(requests(ACTIVITY).length > before), briefly), false);
+
+    const spoken = () => tab.page.$eval('#consent-legal', ($box) => ({
+      invalid: $box.ariaInvalid, why: document.getElementById($box.getAttribute('aria-describedby'))?.textContent ?? null,
+    }));
+    const { invalid, why } = await spoken();
+    assert.strictEqual(invalid, 'true');
+    assert.match(why, /Terms of Service/);
+    await tab.press('#consent-legal');
+    assert.deepStrictEqual(await spoken(), { invalid: null, why: null });
+  });
+
+  const signOut = (tab) => tab.press('.omega-signout');
+  const deleteAccount = (tab) => tab.press(DELETE);
+  // As the client does once Firebase says that the session is over
+  const endsElsewhere = (tab) => tab.page.evaluate(() => { window.__omega.auth.signOut(); });
+
+  // `answers` are the ones to the confirm and the prompt that ask once more, in order, null for a cancel
+  for (const [named, { presses, answers = [], lands, counted }] of Object.entries({
+    'who agrees is counted as that': { presses: [agree], lands: '/dashboard', counted: ['agree'] },
+    'who signs out is counted as that': { presses: [signOut], answers: [''], lands: '/signup', counted: ['sign_out'] },
+    'who deletes the account is counted as that alone': { presses: [deleteAccount], answers: ['DELETE'], lands: '/signup', counted: ['delete'] },
+    'who takes the sign-out back is not counted': { presses: [signOut], answers: [null], lands: '/agree', counted: [] },
+    'who takes the sign-out back and deletes the account is counted as the last alone': { presses: [signOut, deleteAccount], answers: [null, 'DELETE'], lands: '/signup', counted: ['delete'] },
+    'who takes the sign-out back and whose session then ends elsewhere is not counted': { presses: [signOut, endsElsewhere], answers: [null], lands: '/signup', counted: [] },
+  })) {
+    test(`agree: a person ${named}`, async (t) => {
+      const { account, routes } = notAgreed();
+      const { tab } = await authSite(t, { pages: PAGES, account, routes: { ...routes, 'DELETE /omega/user': { json: { success: true } } } });
+      let asked = 0;
+      tab.page.on('dialog', (dialog) => {
+        const said = answers[asked];
+        asked += 1;
+        return said === null ? dialog.dismiss() : dialog.accept(said);
+      });
+      await signInTo(tab, '/dashboard');
+      await askedToAgree(t, tab, '/dashboard');
+
+      for (const press of presses) await press(tab);
+
+      await t.waitFor(() => assert.strictEqual(asked, answers.length), wait);
+      await t.waitFor(() => assert.strictEqual(new URL(tab.page.url()).pathname, lands), wait);
+      await t.waitFor(async () => assert.deepStrictEqual(await tab.counted('user_terms_action'), counted.map((action) => ({ action }))), wait);
+    });
+  }
+
+  test('agree: a person who has agreed already is sent on', async (t) => {
+    const { tab } = await authSite(t);
+    await signInTo(tab, '/blog');
+    await tab.lands('/blog');
+
+    await tab.open('/agree?returnUrl=/pricing');
+
+    await tab.lands('/pricing');
+  });
+
+  test('agree: a person whose paid plan keeps their account from being deleted is led to /contact, and one whose backend broke is not', async (t) => {
+    const CONTACT = 'a[href*="/contact"]';
+    const { account, routes } = notAgreed();
+    const broken = { status: 500, body: 'Failed to delete user' };
+    const paid = { status: 400, body: 'This account cannot be deleted because it has a paid subscription attached to it.' };
+    let answer = broken;
+    const { tab } = await authSite(t, { pages: PAGES, account, routes: { ...routes, 'DELETE /omega/user': () => answer } });
+    // Nobody sits at the prompt that asks once more
+    tab.page.on('dialog', (dialog) => dialog.accept('DELETE'));
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+    const refusedWith = async ({ body }) => {
+      // The form takes a press again only once it is through with the last one
+      await t.waitFor(async () => assert.strictEqual(await tab.page.$eval(DELETE, ($button) => $button.disabled), false), wait);
+      await tab.press(DELETE);
+      await t.waitFor(async () => assert.ok((await tab.messages()).some((message) => message.includes(body))), wait);
+    };
+
+    await refusedWith(broken);
+    assert.strictEqual(await tab.shows(CONTACT), false);
+
+    answer = paid;
+    await refusedWith(paid);
+    assert.strictEqual(await tab.shows(CONTACT), true);
+    await tab.press(CONTACT);
+    await tab.lands('/contact');
+  });
+
+  test('agree: the terms can be read, and a mail preference changed, without agreeing', async (t) => {
+    const site = await authSite(t, { pages: PAGES, ...notAgreed() });
+    await signInTo(site.tab, OPEN[0]);
+
+    for (const [index, address] of OPEN.entries()) {
+      if (index > 0) await site.tab.open(address);
+      assert.strictEqual(await sentAway(t, site, index + 1), false, address);
+      await site.tab.lands(address);
+    }
+  });
+
+  for (const [named, options] of [
+    ['a missing record, or a read that failed, while the backend has not answered', { account: () => null, routes: { [ACTIVITY]: () => new Promise(() => {}) } }],
+    ['a request that failed', { account: notAgreed().account, routes: { [ACTIVITY]: { status: 500, body: 'Internal error' } } }],
+  ]) {
+    test(`agree: nobody is sent there for ${named}`, async (t) => {
+      const site = await authSite(t, options);
+      await signInTo(site.tab, '/blog');
+
+      assert.strictEqual(await sentAway(t, site), false);
+      assert.strictEqual(await site.tab.who(), PERSON, 'nor signed out');
+    });
+  }
+
+  test('agree: an admin who signs in as a person who has not agreed meets it as that person would', async (t) => {
+    const { tab } = await authSite(t, notAgreed());
+
+    await tab.open(`/signin?${new URLSearchParams({ authCustomToken: tokenFor(PERSON), returnUrl: '/blog' })}`);
+
+    await askedToAgree(t, tab, '/blog');
+    assert.strictEqual(await tab.who(), PERSON);
+  });
+});

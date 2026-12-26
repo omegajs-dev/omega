@@ -16,17 +16,39 @@ export default async ({ ctx, user }) => {
 
 `ctx.authenticate()` resolves the caller into `ctx.user` for code that runs outside the pipeline, and settles once per request.
 
-### A missing user doc heals here
+### An account always has its record
 
-A verified ID token whose `users/{uid}` doc is gone is a database out of sync with Auth, not a caller to turn away ([#405](https://github.com/omegajs-dev/omega/issues/405)). `authenticate()` recreates the doc `auth:on-create` writes at signup, built from the Auth record by the one shared builder in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js), warns naming the uid, and then authenticates the caller normally, so every signed-in surface heals at the same seam. A doc that exists but carries no `auth.uid` counts as missing **to the heal**: that is the residue `auth:before-signin` leaves on a doc-less account, and it is what the heal completes into a real account doc. Whether the caller authenticates is a separate question with an unchanged answer: a doc that exists at all authenticates its caller, healed or not. The healed doc is stamped `metadata.tag: 'auth:heal'` and `flags.signupProcessed: true`, since an established account must not be sent back through the signup flow (welcome emails, affiliate credit, marketing sync) on its next page load.
+- `ensureUserDoc()` in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js) is the one writer of an account's base record, `users/{uid}`. Two places call it, so no single missed call leaves an account without one:
+  - `omega_authOnCreate`, once the account exists;
+  - `authenticate()`, on the first request of a person whose record is missing. A token this project signed proves that the account is real.
+- **A record that is there is left as it is.** A missing one is made in one transaction, and what a document without an `auth.uid` holds already, such as the role `omega manage` gave it, wins over the defaults.
+- **A read that fails is tried again**, three times in all, and never taken as "no record".
+- The base record says "not agreed" and "not finished". The browser's part comes after it ([the steps of a sign-up](auth-hooks.md#the-steps-of-a-sign-up)).
+- **An account more than a day old whose record is missing has lost it.** The new record is finished, so nobody is welcomed twice, and the person is asked for the terms again.
+- `metadata.tag` says who wrote it: `auth:on-create`, `auth:first-request`, `account:create` or `admin/users/sync`.
 
-Three accounts are never healed, so the heal only ever completes an account that should already have a doc:
+Two kinds of callers get no record:
 
-- **A signup still in flight.** Within `SIGNUP_WINDOW_MS` (two minutes) of the Auth record being created, the heal stands down. That first write is `auth:on-create`'s: it runs the consumer hook, and it would be skipped for good if a heal wrote the doc first. `POST /user/signup` arrives inside this window with nothing but sign-in residue on its doc, authenticates on it exactly as it did before the heal existed, and polls for the doc `auth:on-create` is about to write.
-- **Anonymous accounts**, which get no user doc anywhere in the framework.
-- **A uid with no Auth user**, which keeps the opposite direction refused (see [payment-system.md](payment-system.md#a-payment-never-creates-a-user-doc)).
+- **An anonymous visitor.** A route that needs an account refuses one.
+- **A uid with no account in Firebase Auth.** The other direction is refused too: [a payment never creates a user doc](payment-system.md#a-payment-never-creates-a-user-doc).
 
-A declined heal changes nothing about the request: the caller is answered on the doc they arrived with, which is the pre-heal lane byte for byte. Outside the window the write is a transaction and existing values win over schema defaults: there is one doc per uid and never a duplicate account, whichever of the two writers arrives second finds the doc and leaves it alone, and nothing already on the doc is edited. Reshaping existing docs stays the manual users migration's job alone.
+## Make an account from code
+
+- Firebase does not say who made an account, so the code that makes one says what it is for:
+
+```javascript
+const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.com', password });
+```
+
+| `kind` | Its record says | For |
+|---|---|---|
+| `'person'` | Not agreed and not finished. The person agrees at their first visit and gets the welcome mail then | An account made for somebody |
+| `'service'` | Agreed, with the source `service`, and finished. No mail, no referral, no mailing list | An account only programs use |
+
+- `kind` has no default. A call without it is refused and makes no account.
+- The other fields are Firebase's own: `email`, `password`, `uid`, `displayName`, `emailVerified`. The answer is `{ uid, doc }`, `doc` the account's record.
+- Over HTTP it is `POST /omega/admin/users`, for the admin key or an admin alone. It answers `{ uid }`, and 409 for an address that has an account.
+- An account made around it, with `admin.auth().createUser()`, counts as a person who has not agreed.
 
 ## Read/Write Firestore
 

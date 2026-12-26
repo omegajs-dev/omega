@@ -24,9 +24,11 @@
 
 ## Payment Configuration
 
-Payment config shape mirrors OMEGA (the SSOT) — same key names used in @omega.js/backend, UJM, and @omega.js/desktop:
-- `providers`: Stripe, PayPal, Chargebee, Coinbase (publishable keys / client IDs)
-- `products`: Array of `{ id, name, type, limits: { feature: N }, prices, trial, paypal, stripe, chargebee }` — used to resolve usage limits on the frontend AND drive checkout flows
+The payment config is the brand's own, from `config/omega.json5`, under the same names on every surface:
+
+- `payment.providers`: Stripe, PayPal, Chargebee, Coinbase (publishable keys / client IDs)
+- `payment.products`: an array of `{ id, name, type, features: { <feature id>: value }, prices, trial, paypal, stripe, chargebee }`. The usage bindings and the checkout read it
+- `features`: the catalog that says what each feature is. A counted feature's value in a product is its limit for a month, `-1` for none ([config.md](../shared/config.md#the-features-catalog-features-and-a-products-values--647))
 
 ## Adding a Data Binding Action
 

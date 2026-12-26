@@ -22,6 +22,7 @@ const VERBS = [
   ['omega update', 'dependency-freshness fan-out over the targets'],
   ['omega bump', "the brand's one version: `patch|minor|major` moves the root and every target"],
   ['omega install', '`i local` links every @omega.js dep to the local monorepo, `i live` restores the registry, brand-wide'],
+  ['omega snapshot', 'send the packed omega of this commit to `omega-checks`, where the checks of a linked brand install it; a git hook runs it on each push'],
   ['omega migrate', 'report each retired config and `.env` key, then what the frozen aid finds in each target (`--execute` converts; the rest moves by hand)'],
   ['omega pipeline', 'the live full-cycle test: manage → deploy → verify'],
   ['omega devlog', "the manager's own development log"],

@@ -59,9 +59,10 @@ function ciPublishLegs() {
  * The scaffold (an install) and the publish (a signed build) are stand-ins: each takes minutes.
  * @param {object} t - The case's context.
  * @param {object|boolean} releases - The target's `releases`.
- * @returns {Promise<string[]>} Every line the verb printed, in order.
+ * @param {object} [options] - More of the verb's options.
+ * @returns {Promise<{ lines: string[], published: number }>} Every line the verb printed, in order, and how often it published.
  */
-async function directLines(t, releases) {
+async function deployDirect(t, releases, options = {}) {
   const brandRoot = writeTree({
     'package.json': '{ "name": "acme-brand", "version": "1.0.0" }',
     'config/omega.json5': JSON.stringify({
@@ -72,23 +73,24 @@ async function directLines(t, releases) {
     'targets/desktop/package.json': '{ "name": "acme-desktop", "version": "1.0.0" }',
   }, 'desktop-direct-');
   const lines = captureConsole(t, ['log', 'info', 'warn', 'error']);
+  let published = 0;
 
   await inProject(path.join(brandRoot, 'targets', 'desktop'), async () => {
     const restores = [
       stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => {} }),
-      stubModule(path.join(COMMANDS, 'publish.js'), async () => {}),
+      stubModule(path.join(COMMANDS, 'publish.js'), async () => { published += 1; }),
       // The verb tees this process' writers, through the copy this run loaded
       require('../../../../dist/vendor/devkit/attach-log-file.js').mark(),
     ];
 
     try {
-      await require(DEPLOY)({ direct: true });
+      await require(DEPLOY)({ direct: true, ...options });
     } finally {
       for (const restore of restores) restore();
     }
   }, 'build.js');
 
-  return lines;
+  return { lines: lines.map(stripVTControlCharacters), published };
 }
 
 describe('deploy --direct: the host platform, and only the host platform', () => {
@@ -234,9 +236,16 @@ describe('deploy --direct says at its end whether anything was published', () =>
     ['releases on', {}, `Deployed from the LOCAL publish (${host}).`],
   ]) {
     test(`${world}: the last line is "${ending}"`, async (t) => {
-      const last = stripVTControlCharacters((await directLines(t, releases)).at(-1));
+      const last = (await deployDirect(t, releases)).lines.at(-1);
 
       assert.ok(last.endsWith(ending), `the last line is ${JSON.stringify(last)}`);
     });
   }
+
+  test('a dry run plans the publish in one line, and publishes nothing', async (t) => {
+    const { lines, published } = await deployDirect(t, {}, { dryRun: true });
+
+    assert.strictEqual(lines.filter((line) => /⊘ Dry run: would run .*omega publish --local.* on this computer/.test(line)).length, 1, lines.join('\n'));
+    assert.strictEqual(published, 0);
+  });
 });

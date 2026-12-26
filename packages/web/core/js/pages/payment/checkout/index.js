@@ -10,7 +10,7 @@ import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/abandoned-cart.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
-import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+import { switchAccount } from '__main_assets__/js/libs/auth/return-url.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
@@ -72,10 +72,10 @@ function paintStatic() {
 // own bindings root is what kept those skeletons up through the paint above,
 // so this writes them ONCE, with the answer already in (page-contract.md, rule 3).
 function paintOrder() {
-  const { order, auth } = buildBindingsState();
+  const { order } = buildBindingsState();
 
   orderPainted = true;
-  omega.bindings.update({ order, auth });
+  omega.bindings.update({ order });
 }
 
 // Show fatal error and hide checkout content
@@ -383,8 +383,10 @@ function setupForm() {
   // Switch account link
   const $switchAccountLink = document.getElementById('switch-account');
   if ($switchAccountLink) {
-    const currentUrl = encodeURIComponent(window.location.href);
-    $switchAccountLink.href = siteUrl(`/signin?authSignout=true&returnUrl=${currentUrl}`);
+    $switchAccountLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchAccount();
+    });
   }
 
   // Help button: the pay-stack capture renders once per viewport, so

@@ -33,8 +33,8 @@ function executable(file, body) {
 
 /**
  * A template copy with the manager installed the way npm installs it, a fake
- * `npm` wherever a script could find one, and a fake `gh` and `claude` ahead of
- * any real one.
+ * `npm` wherever a script could find one, and a fake `npu` (the way omega's own
+ * installs go), `gh` and `claude` ahead of any real one.
  * @returns {{ root: string, clone: string, fakeBin: string, npmLog: string }}
  */
 function stageTemplateCopy() {
@@ -51,6 +51,7 @@ function stageTemplateCopy() {
   const fakeNpm = 'printf "%s|%s\\n" "$(pwd -P)" "$*" >> "$OMEGA_TEST_NPM_LOG"\nexit 0';
   const fakeBin = path.join(root, 'bin');
   executable(path.join(fakeBin, 'npm'), fakeNpm);
+  executable(path.join(fakeBin, 'npu'), fakeNpm);
   executable(path.join(clone, 'node_modules', '.bin', 'npm'), fakeNpm);
   executable(path.join(fakeBin, 'gh'), 'echo "To get started with GitHub CLI, please run:  gh auth login" >&2\nexit 4');
   executable(path.join(fakeBin, 'claude'), 'exit 127');

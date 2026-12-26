@@ -4,20 +4,23 @@
 // real `npm install` runs where npm's own resolution IS the behavior (the
 // tree-wide link, and the brand lockfile inside an outer workspace). Offline by
 // construction: file: specs, and a registry stub on an ephemeral 127.0.0.1 port.
+// Every npm runs on npmEnv's PATH, which holds no npu and no Socket Firewall.
 
 const { describe, test, mkTmp, writeLinkedTree, start, ownEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { startRegistry, npmEnv } = require('@omega.js/devkit/test/loopback-registry');
+const { recordTools, NO_RECORDED_TOOLS, OWN_NPM } = require('@omega.js/devkit/test/recorded-tools');
 const local = require('../../../src/local');
 const { assertBrandLockfile } = require('../../../src/brand-version');
 const { regenerateLockfile } = require('../../../src/lockfile');
-const { commandOnPath } = require('../../../src/command-path.js');
-const { day, agedPackage, npmEnv, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../../lib/_aged-package.js');
+const { day, agedPackage, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../../lib/_aged-package.js');
 
 const MONOREPO_ROOT = fs.realpathSync(path.resolve(__dirname, '..', '..', '..', '..', '..'));
 const FIXTURES = path.join(__dirname, '..', '..', 'fixtures', 'local');
@@ -145,6 +148,18 @@ async function lockWithNpm(brand, env, ...flags) {
   assert.strictEqual((await npm.done).status, 0, npm.output());
 }
 
+/** An environment whose registry runs `save` when npm asks it for a package, and fails npm with its answer. */
+async function failingRegistry(t, save) {
+  const registry = http.createServer((request, response) => {
+    save();
+    response.writeHead(404).end();
+  });
+  t.after(() => registry.close());
+  registry.listen(0, '127.0.0.1');
+  await once(registry, 'listening');
+  return { ...npmEnv(), npm_config_registry: `http://127.0.0.1:${registry.address().port}/` };
+}
+
 /** The lock the local era left behind: @omega.js/client a LINK into a checkout. */
 function writeStaleLinkLock(brand, linkTarget) {
   fs.writeFileSync(path.join(brand, 'package-lock.json'), JSON.stringify({
@@ -180,6 +195,26 @@ function makeLinkedBrand(dependencies = {}) {
   }));
   writeStaleLinkLock(brand, '../../linked-client');
   return { scratch, outer, brand, targetA, linked };
+}
+
+/** The two flips of a brand's specs, each with a brand that it flips and the `dep`s its target has beside. */
+const FLIPS = [
+  {
+    verb: 'omega i local',
+    brandOf: (dependencies) => standalone(makeNestedBrand({ '@omega.js/client': '*', ...dependencies })),
+    flip: (options) => local.linkLocalPackages({ monorepoRoot: FAKE_MONOREPO, ...options }),
+  },
+  {
+    verb: 'omega i live',
+    brandOf: (dependencies) => standalone(makeLinkedBrand(dependencies)),
+    flip: (options) => local.restoreRegistrySpecs(options),
+  },
+];
+
+/** The text of each manifest a brand has, and of its lock, by its path; none for a file that is not there. */
+function brandFiles(brand) {
+  const files = ['package.json', ...fs.readdirSync(path.join(brand, 'targets')).map((name) => `targets/${name}/package.json`), 'package-lock.json'];
+  return Object.fromEntries(files.filter((file) => fs.existsSync(path.join(brand, file))).map((file) => [file, fs.readFileSync(path.join(brand, file), 'utf8')]));
 }
 
 describe('local', () => {
@@ -359,7 +394,7 @@ describe('local', () => {
     }));
 
     // Every spec is a folder, so npm asks no registry
-    const env = npmEnv(process);
+    const env = npmEnv();
     const actions = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env });
     assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
       { name: '@omega.js/client', action: 'link' },
@@ -666,8 +701,8 @@ describe('local', () => {
       { name: '@omega.js/client', spec: '0.3.0', action: 'flip' },
     ]);
 
-    // The planned spec IS the string the flip writes (setDependencySpec takes
-    // it verbatim); the write leg itself stays out of this test because its
+    // The planned spec IS the string the flip writes (it takes it
+    // verbatim); the write leg itself stays out of this test because its
     // install resolves the family from the REGISTRY, which no offline run can
     // do for an unpublished version.
 
@@ -678,7 +713,7 @@ describe('local', () => {
 
   test('linkLocalPackages writes the BRAND\'s own lockfile when the brand sits inside an outer workspace', async () => {
     const { outer, brand, targetA } = makeNestedBrand({ '@omega.js/client': '*' });
-    await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env: npmEnv(process) });
+    await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env: npmEnv() });
 
     const spec = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8')).dependencies['@omega.js/client'];
     const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
@@ -836,18 +871,10 @@ describe('local', () => {
     }, youngReleases(), WAITS_BUT_OWN);
   });
 
-  test('regenerateLockfile locks a day-old release where nothing sets a wait', async (t) => {
+  test('regenerateLockfile locks a day-old release where nothing sets a wait', async () => {
     const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
-    const plain = standalone(makeNestedBrand({ dep: '^1.0.0' })).brand;
 
     await withRegistry(async ({ env }) => {
-      // A wrapper named npm can hold a wait that no setting shows, so npm's own lock tells
-      await lockWithNpm(plain, env);
-      if (lockedVersions(plain, 'dep').dep !== '1.1.0') {
-        t.skip(`${commandOnPath('npm', { env })} adds a wait of its own`);
-        return;
-      }
-
       await regenerateLockfile({ root: brand, env });
       assert.deepStrictEqual(lockedVersions(brand, 'dep'), { dep: '1.1.0' });
     }, youngReleases());
@@ -877,5 +904,101 @@ describe('local', () => {
       await assert.rejects(regenerateLockfile({ root: brand, env }), { message: /\bdep@\^1\.1\.0/ });
       assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), old);
     }, youngReleases(), `before=${day(7)}\n`);
+  });
+
+  test('regenerateLockfile that fails leaves a lock a person saved while npm ran as it is, and one line says so', async (t) => {
+    const { brand } = makeNestedBrand({ dep: '^1.0.0' });
+    const lockFile = path.join(brand, 'package-lock.json');
+    writeStaleLinkLock(brand, 'gone');
+    const saved = '{ "lockfileVersion": 3, "packages": {} }\n';
+    const env = await failingRegistry(t, () => fs.writeFileSync(lockFile, saved));
+    const lines = [];
+
+    await assert.rejects(regenerateLockfile({ root: brand, env, log: (line) => lines.push(line) }), { message: /\bE404\b/ });
+
+    assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), saved);
+    assert.strictEqual(lines.filter((line) => line.includes('package-lock.json was saved while npm ran')).length, 1, lines.join('\n'));
+  });
+
+  // ---- A flip ahead of a manifest that cannot be read
+  for (const { verb, brandOf, flip } of FLIPS) {
+    test(`${verb} stops before it changes the first target when a later one has a package.json that does not parse, and names the file`, async () => {
+      const { brand, targetA } = brandOf();
+      const broken = path.join(brand, 'targets', 'target-b', 'package.json');
+      jetpack.write(broken, '{ "name": "nested-target-b", ');
+      const before = brandFiles(brand);
+      const lines = [];
+      const say = (line) => lines.push(line);
+
+      await withRegistry(async ({ env }) => {
+        await assert.rejects(flip({ dir: targetA, env, logger: { log: say, warn: say } }), (error) => error.message.includes(broken));
+      });
+
+      assert.deepStrictEqual(brandFiles(brand), before);
+      assert.deepStrictEqual(lines, [], 'no target was flipped, so nothing went back');
+    });
+  }
+
+  // ---- A flip whose install fails
+  for (const { verb, brandOf, flip } of FLIPS) {
+    test(`${verb} whose install fails leaves what a person saved while npm ran, one line names each, and every other file goes back`, async (t) => {
+      const { brand, targetA } = brandOf({ dep: '^1.0.0' });
+      const targetB = path.join(brand, 'targets', 'target-b');
+      fs.cpSync(targetA, targetB, { recursive: true });
+      fs.writeFileSync(path.join(targetB, 'package.json'), fs.readFileSync(path.join(targetB, 'package.json'), 'utf8').replace('target-a', 'target-b'));
+      const before = brandFiles(brand);
+      const saved = {
+        'targets/target-a/package.json': '{ "name": "nested-target-a", "version": "0.0.2", "private": true }\n',
+        'package-lock.json': '{ "lockfileVersion": 3, "packages": {} }\n',
+      };
+      const env = await failingRegistry(t, () => Object.entries(saved).forEach(([file, text]) => fs.writeFileSync(path.join(brand, file), text)));
+      const lines = [];
+      const say = (line) => lines.push(line);
+
+      await assert.rejects(flip({ dir: targetA, env, logger: { log: say, warn: say } }), { message: /npm install/ });
+
+      assert.deepStrictEqual(brandFiles(brand), { ...before, ...saved });
+      const stays = lines.filter((line) => line.includes('was saved while npm ran'));
+      assert.deepStrictEqual(stays.map((line) => line.split(' ')[0]).sort(), Object.keys(saved).sort(), lines.join('\n'));
+    });
+
+    test(`${verb} whose install fails after npm wrote the lock leaves the brand as it was`, async () => {
+      const { brand, targetA } = brandOf();
+      // npm runs the brand's own install script last of all, with its lock in place
+      const root = path.join(brand, 'package.json');
+      fs.writeFileSync(root, JSON.stringify({ ...JSON.parse(fs.readFileSync(root, 'utf8')), scripts: { postinstall: 'cp package-lock.json npms-own.json && exit 7' } }));
+      const before = brandFiles(brand);
+
+      await withRegistry(async ({ env }) => {
+        await assert.rejects(flip({ dir: targetA, env }));
+      });
+
+      assert.ok(fs.existsSync(path.join(brand, 'npms-own.json')), 'npm had written its lock');
+      assert.deepStrictEqual(brandFiles(brand), before);
+    });
+  }
+
+  // ---- The way each of the three installs goes, npm's own work behind every stand-in
+  test('with npu on the PATH, every install of a link, a restore and a lock is npu\'s', { skip: NO_RECORDED_TOOLS }, async () => {
+    const linked = standalone(makeNestedBrand({ '@omega.js/client': '*' }));
+    const restored = standalone(makeLinkedBrand());
+    const locked = standalone(makeNestedBrand({ '@omega.js/client': '0.1.0' }));
+    const install = { install: { runs: OWN_NPM } };
+
+    await withRegistry(async (registry) => {
+      for (const [name, run] of Object.entries({
+        linkLocalPackages: (env) => local.linkLocalPackages({ dir: linked.targetA, monorepoRoot: FAKE_MONOREPO, env }),
+        restoreRegistrySpecs: (env) => local.restoreRegistrySpecs({ dir: restored.targetA, env }),
+        regenerateLockfile: (env) => regenerateLockfile({ root: locked.brand, env }),
+      })) {
+        const { env: { PATH }, ran } = recordTools({ npu: install, sfw: {}, npm: install });
+
+        await run({ ...registry.env, PATH });
+
+        const installs = ran().filter((command) => command.includes(' install'));
+        assert.ok(installs.length > 0, `${name} installed nothing`);
+        assert.deepStrictEqual(installs.filter((command) => !command.startsWith('npu install')), [], name);
+      }
+    });
   });
 });

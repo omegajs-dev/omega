@@ -19,7 +19,7 @@ The function receives the request's raw parts by name and returns the declaratio
 | `path` | The request path (`/items/abc`) |
 | `method` | The HTTP method (`POST`) |
 | `headers` | The request headers |
-| `geolocation` | `{ ip, continent, country, region, city, latitude, longitude }` |
+| `geolocation` | `{ ip, continent, country, region, city, latitude, longitude }`. The address and the country come from Cloudflare, else from Firebase Hosting; the rest is known through Cloudflare alone |
 
 The route receives the VALIDATED merge of `body` and `query` as `data`; the schema reads the raw parts.
 

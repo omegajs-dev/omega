@@ -89,6 +89,47 @@ function sentDesktopSecrets({ targetDir, env }) {
   return sent;
 }
 
+/** The three targets with an Analytics secret of their own, and the name each has in the brand's `.env`. */
+const STREAM_KEYS = {
+  backend: 'GOOGLE_ANALYTICS_SECRET_BACKEND',
+  desktop: 'GOOGLE_ANALYTICS_SECRET_DESKTOP',
+  extension: 'GOOGLE_ANALYTICS_SECRET_EXTENSION',
+};
+
+/** Every other key a deploy of those three refuses to go without, made up. */
+const OWED = {
+  GH_TOKEN: 'brand-token',
+  OMEGA_ADMIN_KEY: 'admin',
+  OMEGA_WEBHOOK_KEY: 'hook',
+  OMEGA_NAMESPACE: 'ns',
+  UNSUBSCRIBE_HMAC_KEY: 'hmac',
+  WIN_EV_TOKEN_PATH: 'a'.repeat(40),
+  WIN_CSC_KEY_PASSWORD: 'win-pin',
+  SNAPCRAFT_STORE_CREDENTIALS: 'snap-login',
+};
+
+/**
+ * A brand with an Analytics id, those three targets and a checkout of its declared repo.
+ * `brandEnv` is its `.env`, as an object; `files` land beside it, by path.
+ */
+function tmpStreamBrand(brandEnv, files = {}) {
+  const brand = writeTree({
+    'config/omega.json5': `{
+      brand: { id: 'my-brand', name: 'My Brand' },
+      repo: { owner: 'acme' },
+      analytics: { providers: { google: { id: 'G-ACME123' } } },
+      targets: { backend: { type: 'backend' }, desktop: { type: 'desktop' }, extension: { type: 'extension' } },
+    }`,
+    '.env': serializeEnv(brandEnv),
+    'package.json': JSON.stringify({ name: 'my-brand', private: true, workspaces: ['targets/*'] }),
+    ...Object.fromEntries(Object.keys(STREAM_KEYS).map((target) => [`targets/${target}/package.json`, JSON.stringify({ name: `my-brand-${target}`, private: true })])),
+    ...files,
+  }, 'devkit-target-secrets-streams-');
+  withOrigin(brand, 'git@github.com:acme/my-brand-omega.git');
+
+  return brand;
+}
+
 describe('target-secrets', () => {
   // the `.env.<environment>` overlay reaches this lane too. What a runner
   // builds is a RELEASE, so the publish composes PRODUCTION: a developer machine's
@@ -115,13 +156,13 @@ describe('target-secrets', () => {
       brandEnv: 'CHROME_CLIENT_ID=chrome-id\nGOOGLE_ANALYTICS_SECRET_EXTENSION=mp-secret\nMY_CUSTOM_THING=custom\n',
     });
 
-    // The brand-level GOOGLE_ANALYTICS_SECRET_EXTENSION arrives under its
-    // DELIVERED name; the key the schema does not know is the consumer's own
-    // and travels too, because their workflow step is the only thing that
-    // reads it.
+    // GOOGLE_ANALYTICS_SECRET_EXTENSION travels under its `.env` name, though
+    // the composed env holds it under the short one; the key the schema does
+    // not know is the consumer's own and travels too, because their workflow
+    // step is the only thing that reads it.
     assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'extension' }), {
       CHROME_CLIENT_ID: 'chrome-id',
-      GOOGLE_ANALYTICS_SECRET: 'mp-secret',
+      GOOGLE_ANALYTICS_SECRET_EXTENSION: 'mp-secret',
       MY_CUSTOM_THING: 'custom',
     });
 
@@ -220,6 +261,56 @@ describe('target-secrets', () => {
       const { published } = publishTargetSecrets({ targetDir: path.join(brand, 'targets', 'web'), target: 'web', logger: quiet, env: ownEnv(CI_FLAGS), execFn: () => '' });
 
       assert.deepStrictEqual(published, ['OMEGA_LICENSE_KEY'], line || 'no secret in the .env');
+    }
+  });
+
+  // One repo holds all three, so a shared name leaves each run with whichever was sent last
+  test('publish: the backend, the desktop app and the extension each send their own Analytics secret, under a name of its own', () => {
+    const brand = tmpStreamBrand({
+      ...OWED,
+      GOOGLE_ANALYTICS_SECRET_BACKEND: 'backend-stream',
+      GOOGLE_ANALYTICS_SECRET_DESKTOP: 'desktop-stream',
+      GOOGLE_ANALYTICS_SECRET_EXTENSION: 'extension-stream',
+    });
+    const sent = [];
+
+    for (const target of Object.keys(STREAM_KEYS)) {
+      publishTargetSecrets({
+        targetDir: path.join(brand, 'targets', target),
+        target,
+        logger: quiet,
+        env: ownEnv(CI_FLAGS),
+        execFn: (file, args, options) => {
+          if (args[0] === 'secret' && args[2].includes('ANALYTICS')) sent.push([args[2], options.input]);
+          return '';
+        },
+      });
+    }
+
+    assert.deepStrictEqual(sent, [
+      ['GOOGLE_ANALYTICS_SECRET_BACKEND', 'backend-stream'],
+      ['GOOGLE_ANALYTICS_SECRET_DESKTOP', 'desktop-stream'],
+      ['GOOGLE_ANALYTICS_SECRET_EXTENSION', 'extension-stream'],
+    ]);
+  });
+
+  test('collect: a plain GOOGLE_ANALYTICS_SECRET in a target\'s own .env is sent under that target\'s name, over the brand\'s value', () => {
+    for (const [target, key] of Object.entries(STREAM_KEYS)) {
+      const brand = tmpStreamBrand({ [key]: 'brand-stream' }, { [`targets/${target}/.env`]: 'GOOGLE_ANALYTICS_SECRET="own-stream"\n' });
+
+      assert.deepStrictEqual(collectTargetSecrets({ targetDir: path.join(brand, 'targets', target), target }), { [key]: 'own-stream' });
+    }
+  });
+
+  test('publish: a target with an Analytics id and no secret is refused by its own key, though the other targets have theirs', () => {
+    for (const [target, key] of Object.entries(STREAM_KEYS)) {
+      const others = Object.values(STREAM_KEYS).filter((other) => other !== key);
+      const brand = tmpStreamBrand({ ...OWED, ...Object.fromEntries(others.map((other) => [other, 'other-stream'])) });
+
+      assert.throws(() => publishTargetSecrets({ targetDir: path.join(brand, 'targets', target), target, logger: quiet, env: ownEnv(CI_FLAGS), execFn: noExec }), (error) => {
+        assert.deepStrictEqual(error.message.match(/GOOGLE_ANALYTICS_SECRET\w*/g), [key], error.message);
+        return true;
+      });
     }
   });
 
@@ -621,8 +712,9 @@ describe('target-secrets', () => {
     });
 
     assert.deepStrictEqual(result.planned.sort(), ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET']);
-    const plan = lines.find((line) => line.includes('DRY RUN'));
-    assert.ok(plan.includes('CHROME_CLIENT_ID'), 'the plan names the keys');
+    const plan = lines.find((line) => line.includes('⊘ Dry run: would publish 2 secret(s) for extension: '));
+    assert.ok(plan, `no plan was printed\n${lines.join('\n')}`);
+    for (const key of result.planned) assert.ok(plan.includes(key), `the plan names ${key}`);
     assert.ok(!lines.some((line) => line.includes('client-secret')), 'and never a value');
   });
 
@@ -700,7 +792,7 @@ describe('target-secrets', () => {
         dryRun: true,
         execFn: noExec,
       }), { message: /^origin is stranger\/other but config derives acme\/my-brand-omega: / }, 'the preview carries the refusal, naming the checkout it is standing in');
-    assert.ok(!lines.some((line) => line.includes('DRY RUN')), 'no plan is printed for a publish that would not happen');
+    assert.ok(!lines.some((line) => line.includes('Dry run: would')), 'no plan is printed for a publish that would not happen');
 
     // A brand naming no repo at all skips the same way under a dry run
     lines.length = 0;
@@ -714,6 +806,6 @@ describe('target-secrets', () => {
     });
 
     assert.deepStrictEqual(undeclared, { skipped: 'no-declared-repo' });
-    assert.ok(!lines.some((line) => line.includes('DRY RUN')));
+    assert.ok(!lines.some((line) => line.includes('Dry run: would')));
   });
 });

@@ -276,7 +276,7 @@ describe('Firestore security rules for user documents', () => {
     const uid = accounts.basic.uid;
     const db = rules.asAccount('basic');
 
-    // The banner's answer reaches the user doc through /user/signup ONLY:
+    // The banner's answer reaches the user doc through /user/activity ONLY:
     // the client SENDS the snapshot, the server is what writes it. A direct
     // client write is a user granting themselves a consent they refused
     // (or, worse, someone else's snapshot pasted over theirs).

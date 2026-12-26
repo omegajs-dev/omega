@@ -81,7 +81,7 @@ Wire the behavior from the view's script (`src/assets/js/components/<component>/
 import omega from '@omega.js/extension/popup';
 import { createShell } from '__main_assets__/js/core/app-shell.js';
 
-await omega.initialize();
+omega.initialize();
 const shell = createShell(omega);
 ```
 

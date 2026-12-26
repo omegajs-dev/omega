@@ -5,14 +5,17 @@
  *   - a bare run REPORTS the brand's version and writes nothing;
  *   - `patch` moves the root, every target and the brand lock, at exact numbers;
  *   - an unknown token is refused naming the three kinds, writing nothing;
+ *   - `--dry-run` names each file it would write and writes none;
  *   - outside a brand the verb refuses rather than bumping the nearest manifest.
  *
  * Real files on disk, run through the real command: nothing is stubbed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { parseArgv } = require('@omega.js/devkit/argv');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 const bumpCommand = require('../../src/commands/bump.js');
@@ -61,15 +64,19 @@ function versions(brand) {
   };
 }
 
-/** Run the command from `cwd` with the case <t>'s console captured and cwd restored; `code` is the exit code it returns. */
+/**
+ * Run the command from `cwd` on a machine of its own, with the case <t>'s console captured and cwd restored;
+ * `code` is the exit code it returns, `machine` each file it wrote in the machine's omega folder.
+ */
 async function runBump(t, cwd, ...tokens) {
   const cwd0 = process.cwd();
   const lines = captureConsole(t, ['log', 'error']);
+  const home = mkTmp('mgr-bump-home-');
   process.chdir(cwd);
 
   try {
-    const code = await bumpCommand({ _: ['bump', ...tokens] });
-    return { text: lines.join('\n'), code };
+    const code = await bumpCommand({ ...parseArgv(['bump', ...tokens]), env: ownEnv({ OMEGA_HOME: home }) });
+    return { text: lines.join('\n'), code, machine: fs.readdirSync(home) };
   } finally {
     process.chdir(cwd0);
   }
@@ -80,11 +87,12 @@ describe('bump-command', () => {
     const brand = stageBrand();
     const before = fs.readFileSync(path.join(brand, 'package.json'), 'utf8');
 
-    const { text, code } = await runBump(t, brand);
+    const { text, code, machine } = await runBump(t, brand);
 
     assert.strictEqual(text.trim(), 'fixture-brand v0.1.0', 'the brand id and the one version, nothing else');
     assert.strictEqual(code, undefined, 'a report exits clean');
     assert.strictEqual(fs.readFileSync(path.join(brand, 'package.json'), 'utf8'), before, 'a bare run is a read');
+    assert.deepStrictEqual(machine, [], 'on the machine too');
   });
 
   test('`patch` moves the root AND every target AND the lock, together', async (t) => {
@@ -119,6 +127,24 @@ describe('bump-command', () => {
     assert.match(text, /patch, minor, major/, 'the error names what the verb does take');
     assert.strictEqual(code, 1);
     assert.strictEqual(versions(brand).root, '1.0.0', 'a refused token writes nothing');
+  });
+
+  test('`patch --dry-run` names every file and both numbers in the one dry-run wording, and writes none', async (t) => {
+    const brand = stageBrand();
+    const files = ['package.json', 'targets/desktop/package.json', 'targets/web/package.json', 'package-lock.json'];
+    const held = () => files.map((file) => fs.readFileSync(path.join(brand, file), 'utf8'));
+    const before = held();
+
+    const { text, code, machine } = await runBump(t, brand, 'patch', '--dry-run');
+
+    assert.deepStrictEqual(held(), before);
+    assert.deepStrictEqual(machine, [], 'the machine\'s brand list among them');
+    assert.strictEqual(code, undefined);
+    for (const file of files) {
+      assert.ok(text.includes(dryRunLine(`write ${path.normalize(file)} 0.1.0 -> 0.1.1`)), `${file} in:\n${text}`);
+    }
+    assert.ok(text.includes(dryRunLine('move fixture-brand 0.1.0 -> 0.1.1')), text);
+    assert.doesNotMatch(text, /✓/, 'nothing is said to be done');
   });
 
   test('outside a brand it refuses: there is no nearest manifest to bump instead', async (t) => {

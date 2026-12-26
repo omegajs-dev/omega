@@ -7,7 +7,7 @@
  *   2. MRLOGO_API_KEY: an existing account's api.privateKey.
  *   3. LOGO_API_ID_TOKEN: a pasted Firebase ID token, last since it expires hourly.
  *
- * With none of them the assets service skips with guidance.
+ * With none of them the assets service makes a starter logo instead (../index.js).
  */
 const { randomUUID } = require('node:crypto');
 const chalk = require('chalk').default;
@@ -21,6 +21,10 @@ const { createPasswordResolver } = require('../../account/lib/resolve-password.j
 // api). Env override is a test/staging seam, not brand config.
 const MRLOGO_API_URL = 'https://api.mrlogo.ai/backend-manager/logos';
 const MRLOGO_URL = 'https://mrlogo.ai';
+
+// The `.env` names of the credentials, strongest first. Any one that is set asks MrLogo.
+const MRLOGO_KEYS = ['MRLOGO_SERVICE_ACCOUNT', 'MRLOGO_API_KEY', 'LOGO_API_ID_TOKEN'];
+const [ACCOUNT_KEY, ...TOKEN_KEYS] = MRLOGO_KEYS;
 
 function apiUrl({ env = process.env } = {}) {
   return env.MRLOGO_API_URL || MRLOGO_API_URL;
@@ -40,14 +44,14 @@ async function resolveLogoAuth(context) {
   const { env = process.env } = context.options || {};
 
   // Tier 1, operator SA: mint/reuse the brand's own product user
-  if (env.MRLOGO_SERVICE_ACCOUNT) {
-    const serviceAccount = loadServiceAccount(env.MRLOGO_SERVICE_ACCOUNT, { brandRoot, companyRoot });
+  if (env[ACCOUNT_KEY]) {
+    const serviceAccount = loadServiceAccount(env[ACCOUNT_KEY], { brandRoot, companyRoot });
     const db = new FirestoreREST(serviceAccount);
     const authAdmin = createAuthAdmin(serviceAccount);
     const brand = brandConfig.brand || {};
     const email = brand.contact?.email;
     if (!email) {
-      throw new Error('MRLOGO_SERVICE_ACCOUNT is set but brand.contact.email is missing: the brand\'s product user needs it');
+      throw new Error(`${ACCOUNT_KEY} is set but brand.contact.email is missing: the brand's product user needs it`);
     }
 
     // The picture is an extra: a refused account is the caller's warning, so only a made one joins the run's list
@@ -74,20 +78,12 @@ async function resolveLogoAuth(context) {
     if (!privateKey) {
       throw new Error(`MrLogo user ${email} (${uid}) has no api.privateKey in its user doc`);
     }
-    return { token: privateKey, source: 'MRLOGO_SERVICE_ACCOUNT' };
+    return { token: privateKey, source: ACCOUNT_KEY };
   }
 
-  // Tier 2 — an existing account's api.privateKey, used directly
-  if (env.MRLOGO_API_KEY) {
-    return { token: env.MRLOGO_API_KEY, source: 'MRLOGO_API_KEY' };
-  }
-
-  // Tier 3 — pasted Firebase ID token (expires hourly)
-  if (env.LOGO_API_ID_TOKEN) {
-    return { token: env.LOGO_API_ID_TOKEN, source: 'LOGO_API_ID_TOKEN' };
-  }
-
-  return null;
+  // Tiers 2 and 3: the value is the token itself, sent as it is
+  const source = TOKEN_KEYS.find((key) => env[key]);
+  return source ? { token: env[source], source } : null;
 }
 
 /**
@@ -140,4 +136,4 @@ async function generateBrandmark({ brandConfig, brandmarkPath, direction, token,
   return true;
 }
 
-module.exports = { resolveLogoAuth, generateBrandmark, MRLOGO_URL };
+module.exports = { resolveLogoAuth, generateBrandmark, MRLOGO_KEYS, MRLOGO_URL };

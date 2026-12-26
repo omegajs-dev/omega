@@ -63,14 +63,9 @@ describe('PayPal expiry cron: the order flips with the subscription, and a newer
     assert.strictEqual(seeded.unified.status, 'active', 'The order starts alive alongside the subscription');
   }));
 
-  test('the-order-flips-with-the-subscription', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
-    const { firestore, pubsub } = await emulator();
-    await pubsub.trigger('omega_cronDaily');
-
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`users/${EXPIRE_UID}`);
-      assert.ok(doc?.subscription?.status === 'cancelled');
-    }, { timeout: CASE_TIMEOUT, interval: 1000 });
+  test('the-order-flips-with-the-subscription', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async () => {
+    const { firestore, cron } = await emulator();
+    await cron.run('omega_cronDaily');
 
     const user = await firestore.get(`users/${EXPIRE_UID}`);
     const order = await firestore.get(`payments-orders/${EXPIRE_ORDER}`);

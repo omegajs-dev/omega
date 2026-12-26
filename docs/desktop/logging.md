@@ -143,12 +143,12 @@ The `via:` annotation on `wasLaunchedAtLogin()` distinguishes a real login launc
 **App lifecycle events** (logged from `main.js`):
 
 ```
-app event: before-quit (entering quit sequence — close events bypass hide-on-close)
+app event: before-quit (entering quit sequence: close events bypass hide-on-close)
 app event: will-quit
 app event: quit code=0
 app event: window-all-closed
-app event: activate (macOS — dock click or app re-launch)
-app event: open-url url=myapp://auth/token?...
+app event: activate (macOS: dock click or app re-launch)
+app event: open-url url=myapp://auth/token
 app event: render-process-gone reason=crashed exitCode=139
 app event: child-process-gone type=GPU reason=killed exitCode=9
 process exit code=0
@@ -173,14 +173,27 @@ window "main": close allowed (hideOnClose=true, allowQuit=false, isQuitting=true
 window "main": closed (destroyed)
 ```
 
-**Re-surface handlers**:
+**Links, and what brings the main window up** ([deep-link.md](deep-link.md#the-main-window)):
 
 ```
-activate (macOS) — surfacing main (visible=false, minimized=false)
+handing out myapp://auth/token (cold-start)
+no route takes myapp://user/profile/42: it waits for one
+dropped a link that is not this app's: other-app://user/9
+open-url: main comes up once it has drawn its page
+activate: surfacing main (visible=false, minimized=false)
 _ensureDockVisible — calling dock.show()
 _ensureDockVisible — dock already visible
 second-instance argv=["..."] eventArgv=["..."] cwd=/...
 second-instance: surfacing main (visible=false, minimized=false)
+```
+
+- Every line that names a link stops before its `?` or `#`, since what follows can be a sign-in token.
+- A sign-in ([auth.md](auth.md#signing-in)) writes lines such as these, none with its token or its one-time value:
+
+```
+opened https://mybrand.com/signin in the browser
+answers of a development run come to 127.0.0.1:52011
+refused a sign-in this app is not waiting for: myapp://auth/token
 ```
 
 **Single-instance lock and boot guard** ([deep-link.md](deep-link.md#single-instance-behavior), [boot-sequence.md](boot-sequence.md#boot-guard)):

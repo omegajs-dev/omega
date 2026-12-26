@@ -2,11 +2,11 @@
  * The seams the onboard wizard's tests drive it through. Require this BEFORE
  * the onboard source, so every binding it takes from child_process is the seam's.
  *
- * - The process seam: an `npm install` and any `dev` verb never really run;
- *   each is recorded and answers success. Every other child runs for real.
+ * - The process seam: an install, `npm`'s or `npu`'s, and any `dev` verb never
+ *   really run; each is recorded and answers success. Every other child runs for real.
  * - The suite's env, set once on `process.env`: a fake `gh` (fake-gh.js), signed
- *   out, and a fake `claude` (fake-claude.js) first on PATH. `useGh` and
- *   `withoutGh` answer an env of a case's own, to pass as `env`.
+ *   out, a fake `claude` (fake-claude.js) and a stand-in `npu` first on PATH.
+ *   `useGh` and `withoutGh` answer an env of a case's own, to pass as `env`.
  * - The fixture folders, console capture, and the prompt drivers.
  */
 const childProcess = require('node:child_process');
@@ -19,6 +19,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const JSON5 = require('json5');
 const { mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const { scrubCredentialEnv } = require('@omega.js/devkit/test/credential-scrub');
+const { recordTools, INSTALL_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 
 const { installedMachine } = require('./fake-claude.js');
@@ -29,7 +30,7 @@ const { ghOnPath } = require('./fake-gh.js');
 /** Every intercepted child: `{ kind: 'install'|'dev', argv, cwd, packageJson }`. */
 const calls = [];
 
-const isNpm = (word) => /(^|\/)npm(-cli\.js)?$/.test(word);
+const isNpm = (word) => /(^|\/)(npm(-cli\.js)?|npu)$/.test(word);
 
 /** The words a call runs, shell strings split, so `sh -c "npm install"` reads the same. */
 function words(command, args) {
@@ -120,8 +121,10 @@ for (const [name, fake] of Object.entries(FAKES)) {
 
 // Set once for the whole process and never put back: no machine credential rides
 // along, every CLI's config home is a throwaway one, `claude` already has the plugin
-// (so no run meets the install offer) and `gh` is signed out.
-const scrubbed = scrubCredentialEnv(process.env, mkTmp('omega-onboard-homes-'));
+// (so no run meets the install offer) and `gh` is signed out. An install goes npu's
+// way on every machine, so what the seam sees is the same everywhere.
+const { env: withNpu } = recordTools({ npu: INSTALL_TOOLS.npu });
+const scrubbed = scrubCredentialEnv(withNpu, mkTmp('omega-onboard-homes-'));
 const { env, useGh, withoutGh, ghCalls } = ghOnPath(installedMachine().claudeOnPath(scrubbed));
 replaceEnv(env);
 

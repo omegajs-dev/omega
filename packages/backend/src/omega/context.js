@@ -16,8 +16,6 @@ const { User } = require('./helpers/account.js');
 const Usage = require('./services/usage.js');
 const Analytics = require('./services/analytics.js');
 const Metadata = require('./services/metadata.js');
-const Email = require('./libraries/email/index.js');
-const AI = require('./libraries/ai/index.js');
 const { instanceEnv } = require('./libraries/env.js');
 const printAs = require('./helpers/print-as.js');
 const logging = require('./context/logging.js');
@@ -115,14 +113,16 @@ class Context {
 
   /** Transactional and marketing email, logging through this context (libraries/email). */
   get email() {
-    this._services.email = this._services.email || new Email(this);
+    // Heavy, and most invocations send nothing
+    this._services.email = this._services.email || new (require('./libraries/email/index.js'))(this);
 
     return this._services.email;
   }
 
   /** The provider-agnostic AI surface, logging through this context (libraries/ai). */
   get ai() {
-    this._services.ai = this._services.ai || new AI(this);
+    // Heavy, and most invocations ask nothing
+    this._services.ai = this._services.ai || new (require('./libraries/ai/index.js'))(this);
 
     return this._services.ai;
   }

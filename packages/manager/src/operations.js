@@ -17,6 +17,7 @@ const OPERATIONS = {
     { name: 'agents', ensure: true },     // AGENTS.md manager import
     { name: 'claude-settings', ensure: true }, // The brand's .claude settings turn the omega plugin on and declare no marketplace; the machine install is checked
     { name: 'workflows', ensure: true },  // Composed .github/workflows/<target>-*.yml for targets the config does not enable are removed
+    { name: 'push-checks', ensure: true }, // A linked brand that uses workkit: the pre-push hook and the settings line its checks on GitHub install omega by
     { name: 'env-keys', ensure: true },   // Brand-generated keys (the OMEGA_* trio + UNSUBSCRIBE_HMAC_KEY) minted into the brand .env when the cascade has none
     { name: 'env-order', ensure: true },  // Brand/company .env converged onto its Default/Custom marker sections
     { name: 'env-rules', ensure: true },  // Keys the brand's own config makes mandatory (the schema's requiredWhen): WARNS, never fails

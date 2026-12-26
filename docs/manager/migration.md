@@ -103,6 +103,8 @@ One target at a time. A target is DONE when it builds, its suites are green, the
 
 1. Rename `assistant` to `ctx` at every call site, and DELETE `respond()`'s `{ sentry: true }` option: codes at or above 500 auto-capture now.
 2. Consumer backends are src-first: legacy `functions/{routes,schemas,lib}` becomes `src/{routes,schemas,lib}`, and `dist/` is staged output.
+   - Each function the brand declares itself moves from Cloud Functions v1 to v2: [the table of old and new forms](../shared/breaking-changes.md#2026-12-25-every-backend-function-runs-on-cloud-functions-v2-1533).
+   - The older framework's own functions (`bm_*`) have other names and may stay beside omega's until phase 6. A brand's own v1 function that keeps its name has to be deleted first: `omega deploy` stops on it and prints the command.
 3. Rename every ported test file to `<concern>.test.js`. The runner matches `*.test.js` only, and a plain `.js` suite reports zero tests with no error ([#481](https://github.com/omegajs-dev/omega/issues/481)).
 4. Convert declarative schemas whose fields are named `types` / `default` / `min` and friends to the zod `fields` form: the leaf detection collided with those names and resolved the whole schema to `{}`, so every request 400'd ([#256](https://github.com/omegajs-dev/omega/issues/256)).
 5. Trace the middleware order before ruling that a port changed a route's surface. A consumer route with no settings schema 500s BEFORE its handler in BEM and in OMEGA alike (an empty `schemas/` throws, it does not pass through). Entry-shape drift is the sibling class: a stale cron doc shape means the job silently never runs ([#495](https://github.com/omegajs-dev/omega/issues/495)).

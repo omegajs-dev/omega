@@ -1,9 +1,9 @@
 /**
  * `omega migrate` at a brand root: the ONE verb that converts a legacy brand.
- * A bare run reports and writes nothing; `--execute` converts; `--target=`
- * narrows the target walk. A report exits 1 while anything is due or refused;
- * `--execute` exits 1 on a refusal, on a key the strict schema still refuses,
- * or on a config the loader refuses.
+ * A bare run reports and writes nothing; `--execute` converts, unless
+ * `--dry-run` stands beside it; `--target=` narrows the target walk. A report
+ * exits 1 while anything is due or refused; `--execute` exits 1 on a refusal, on
+ * a key the strict schema still refuses, or on a config the loader refuses.
  *
  * The rule set, src/migrate/, is the only code that knows an old name. The
  * passes and their order: docs/manager/index.md.
@@ -33,8 +33,10 @@ module.exports = async (options = {}) => {
   const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
-  const execute = options.execute === true;
-  console.log(chalk.bold(`\nOMEGA migrate: ${brandRoot} ${chalk.dim(execute ? '(converting)' : '(report only: --execute converts)')}`));
+  // A dry run vetoes the conversion, as it does on the migrations service
+  const execute = options.execute === true && !options.dryRun;
+  const report = options.dryRun ? '(report only: --dry-run)' : '(report only: --execute converts)';
+  console.log(chalk.bold(`\nOMEGA migrate: ${brandRoot} ${chalk.dim(execute ? '(converting)' : report)}`));
 
   const baseFile = resolveConfigPath(brandRoot);
   const authoredFiles = authoredConfigFiles(baseFile, targets);

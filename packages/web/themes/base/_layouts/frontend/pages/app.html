@@ -91,10 +91,12 @@ app:
 <section class="col-12 col-md-8 col-lg-6 col-xl-5 mw-sm">
   <div class="omega-launch">
     <!-- Brand mark -->
-    <span class="omega-launch__mark">
-      {% include core/brandmark-src.html %}
-      <img src="{{ brandmark_src | omega_cachebreak }}" alt="{{ resolved.config.brand.name }} Logo"/>
-    </span>
+    {% include core/brandmark-src.html %}
+    {% iftruthy brandmark_src %}
+      <span class="omega-launch__mark">
+        <img src="{{ brandmark_src | omega_cachebreak }}" alt="{{ resolved.config.brand.name }} Logo"/>
+      </span>
+    {% endiftruthy %}
 
     <!-- Header -->
     <h1 class="omega-launch__title">Opening <em>{{ resolved.config.brand.name }}</em></h1>

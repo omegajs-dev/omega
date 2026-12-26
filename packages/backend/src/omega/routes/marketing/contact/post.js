@@ -6,6 +6,7 @@ import { isCapturing } from '../../../libraries/capture-gate.js';
 import recaptcha from '../../../libraries/recaptcha.js';
 import { instanceEnv } from '../../../libraries/env.js';
 import { validate as validateEmail, ALL_CHECKS } from '../../../libraries/email/validation.js';
+import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
 import { inferContact } from '../../../libraries/infer-contact.js';
 import rateLimits from '../../../libraries/rate-limits.js';
 
@@ -121,8 +122,9 @@ export default async ({ ctx, data, analytics }) => {
     });
   }
 
-  // Log result
-  ctx.log('marketing/contact result:', {
+  // Log result: the person at debug alone
+  ctx.log(`marketing/contact result: ${summarizeResults(providerResults)}, name ${nameInferred ? `inferred (${nameInferred.method})` : 'sent'}`);
+  ctx.debug('marketing/contact result:', {
     email,
     providers: providerResults,
     validation,

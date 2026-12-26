@@ -15,6 +15,13 @@
 import omega from '@omega.js/web/runtime';
 import { loadCharts, chart } from '__main_assets__/js/libs/charts.js';
 
+// What the sign-up form's two boxes send (core's js/libs/auth/terms.js): the terms, and no mails
+const SIGNUP_TICKS = {
+  source: 'signup',
+  legal: { granted: true, text: 'I agree to the Terms of Service and Privacy Policy.' },
+  marketing: { granted: false, text: 'I agree to receive product updates, newsletters, and other marketing communications.' },
+};
+
 function setStatus(text) {
   const element = document.getElementById('status');
   if (element) {
@@ -85,13 +92,26 @@ window.__omega = {
   isReady: false,
   drawCharts,
 
-  // Signup is page-side in the real stack too: pages create the Firebase auth
-  // user directly (core's own `js/libs/auth/email.js` does exactly this), and
-  // @omega.js/backend's auth onCreate trigger then writes the Firestore doc.
+  // Page-side in the real stack too: a page makes the Firebase auth user (core's own
+  // `js/libs/auth/email.js`), and @omega.js/backend's onCreate trigger its Firestore doc.
+  // No form here, so the hook sends the ticks of one: without them the page guard leaves
+  // for /agree, as it does with anybody who has not agreed.
   async signUp(email, password) {
     const { createUserWithEmailAndPassword } = await import('@firebase/auth');
-    const credential = await createUserWithEmailAndPassword(omega.firebaseAuth, email, password);
-    return credential.user.uid;
+    const { user: { uid } } = await createUserWithEmailAndPassword(omega.firebaseAuth, email, password);
+
+    // Sent as the new account's state is heard, which makes it the one request of that state:
+    // the client sends its own, with no ticks, only after every listener has heard
+    await new Promise((resolve, reject) => {
+      const stop = omega.auth.listen({}, ({ user }) => {
+        if (user.uid === uid) {
+          stop();
+          omega.auth.sendActivity({ consent: SIGNUP_TICKS }).then(resolve, reject);
+        }
+      });
+    });
+
+    return uid;
   },
   signIn(email, password) {
     return omega.auth.signInWithEmailAndPassword(email, password)

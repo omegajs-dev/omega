@@ -358,6 +358,9 @@ function initializeAccountForm($form) {
 
     renderAccountCards(data.provider);
     updateConnectCard(data.provider, connectionsConfig?.[data.provider]);
+
+    // The card that had the focus is gone, and the provider's own offers to connect again
+    formManager.moveFocus(document.getElementById(`${data.provider}-connection-description`));
   });
 }
 

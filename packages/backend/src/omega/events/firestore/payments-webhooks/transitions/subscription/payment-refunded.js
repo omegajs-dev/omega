@@ -13,7 +13,7 @@ import { sendOrderEmail, formatDate } from '../send-email.js';
 export default async function ({ ctx, before, after, order, uid, userDoc, refundDetails }) {
   ctx.log(`Transition [subscription/payment-refunded]: uid=${uid}, product=${after?.product?.id}, amount=${refundDetails?.amount} ${refundDetails?.currency}, reason=${refundDetails?.reason || 'none'}`);
 
-  sendOrderEmail({
+  return sendOrderEmail({
     template: 'order',
     subject: `Your payment has been refunded #${order?.id || ''}`,
     categories: ['order/refunded'],

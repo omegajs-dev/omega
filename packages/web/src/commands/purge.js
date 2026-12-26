@@ -6,6 +6,7 @@
  * workflow runs it after the gh-pages publish when the repo has the token
  * secret. `--dry-run` resolves the zone and prints the plan.
  */
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const Logger = require('@omega.js/devkit/logger');
 const { consumerPaths, loadSiteData } = require('../consumer.js');
 const { purgeZoneCache } = require('../purge.js');
@@ -23,7 +24,7 @@ module.exports = async function (options) {
   if (result.status === 'skipped') {
     logger.log(`Purge skipped — ${result.reason}`);
   } else if (result.status === 'planned') {
-    logger.log(`[DRY RUN] Would purge Cloudflare zone ${result.zoneName || result.zone} (purge_everything)`);
+    logger.log(dryRunLine(`purge Cloudflare zone ${result.zoneName || result.zone} (purge_everything)`));
   } else {
     logger.log(`Cloudflare cache purged (zone ${result.zoneName || result.zone})`);
   }

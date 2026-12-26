@@ -23,6 +23,9 @@ const GRANT_DATE_ID = 'marketing-emails-grant-date';
 let formManager = null;
 let pushFormManager = null;
 
+// Whose choice the toggle holds
+let filledFor = null;
+
 export function init() {
   const $form = document.getElementById(FORM_ID);
   if (!$form) {
@@ -54,19 +57,10 @@ export function init() {
         ? 'Subscribed to email updates.'
         : 'Unsubscribed from email updates.'
     );
-
-    // Hide the grant-date line on unsubscribe (the displayed date was the OLD grant;
-    // informational only). loadData() will repopulate it on the next page load if
-    // the user re-subscribes.
-    if (!data.enabled) {
-      const $date = document.getElementById(GRANT_DATE_ID);
-      if ($date) {
-        $date.classList.add('d-none');
-      }
-    }
   });
 }
 
+// The first account, and each change of it: the grant date follows a Save by itself
 export function loadData(account) {
   if (!account.authenticated || !formManager) {
     return;
@@ -78,22 +72,35 @@ export function loadData(account) {
   }
 
   const isGranted = account.consent?.marketing?.status === 'granted';
-  $toggle.checked = isGranted;
+  const isNew = filledFor !== account.uid;
 
-  // Show the original grant date if known — gives the user context on what they agreed to.
-  const grantTimestamp = account.consent?.marketing?.grantedAt?.timestamp;
-  if (isGranted && grantTimestamp) {
-    const $date = document.getElementById(GRANT_DATE_ID);
-    if ($date) {
-      const date = new Date(grantTimestamp);
-      $date.textContent = `Subscribed ${date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}.`;
-      $date.classList.remove('d-none');
-    }
+  // A toggle the person has flipped stays so until it is saved, and is never somebody else's
+  if (isNew || !formManager.isDirty()) {
+    $toggle.checked = isGranted;
+    formManager.setDirty(false);
   }
 
-  formManager.ready();
+  // Show the original grant date if known: it tells the person what they agreed to, and when
+  const grantTimestamp = account.consent?.marketing?.grantedAt?.timestamp;
+  const isDated = Boolean(isGranted && grantTimestamp);
+  const $date = document.getElementById(GRANT_DATE_ID);
+  if ($date) {
+    $date.textContent = isDated
+      ? `Subscribed ${new Date(grantTimestamp).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}.`
+      : '';
+    $date.classList.toggle('d-none', !isDated);
+  }
 
-  initPushNotifications();
+  // Never out of a save that is running
+  if (formManager.state === 'initializing') {
+    formManager.ready();
+  }
+
+  // The push state is this browser's, not the account's: once for each person
+  if (isNew) {
+    filledFor = account.uid;
+    initPushNotifications();
+  }
 }
 
 function updatePushUI() {
@@ -145,8 +152,8 @@ async function initPushNotifications() {
   // Full sync: validates permission + token + Firestore, then updates localStorage
   await notifications.syncSubscription();
 
-  // Create the form (always starts disabled), then let updatePushUI control its state
-  if (notifications.isSupported() && $form) {
+  // Create the form once (always starts disabled), then let updatePushUI control its state
+  if (notifications.isSupported() && $form && !pushFormManager) {
     $form.style.display = '';
 
     pushFormManager = new FormManager(omega, '#push-subscribe-form', {

@@ -11,6 +11,7 @@
  */
 
 const { TARGETS, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, AMO_CATEGORIES } = require('./schema.js');
+const { signInProviders } = require('./schema-auth.js');
 const { clientConfig, CLIENT_FACT_KEYS } = require('./client-config.js');
 const { deepMerge } = require('./merge.js');
 const { findSecretKeys, SECRET_KEY_PATTERN } = require('./secrets.js');
@@ -18,11 +19,11 @@ const { chosenProvider } = require('./providers.js');
 const { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors, assertValidConfig } = require('./validate.js');
 const { resolvedBrandHost } = require('./brand-host.js');
 const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('./paths.js');
-const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
+const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, readConfigFile, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
 const { ENV_ENVIRONMENTS, ENVIRONMENT_VAR, getEnvironment, isDevelopment, isProduction, isTesting, setEnvironment, buildLaneEnvironment } = require('./environment.js');
 const { loadEnv, loadEnvFile, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv } = require('./env.js');
 const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
-const { WORKFLOW_OWNED_KEYS, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
+const { WORKFLOW_OWNED_KEYS, deliveredName, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
 const { resolveCompany, resolveCompanyRoot, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
@@ -42,7 +43,7 @@ const { EMAIL_PROVIDERS, emailProvider, emailProviderForRole } = require('./emai
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('./analytics-providers.js');
 const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, INTERVAL_PER_CADENCE, intervalFor, paypalIntervalFor, intervalFromPaypal, cadenceFor, daysFor, addInterval, soldCadences } = require('./payment-cadences.js');
 const { REPO_PROVIDERS, HOSTING_PROVIDERS, repoBlock, sourceRepo, repoDrift, repoMissing, releasesRepo, releasesOn, websiteRepo, hostingProvider, pagesHost, pagesAddress, defaultAddressReason, brandVisibility } = require('./repo.js');
-const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress } = require('./api-address.js');
+const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress, runServiceName } = require('./api-address.js');
 const { isDemoProject } = require('./demo.js');
 const { deriveBundleIdPrefix, composeBundleId } = require('./bundle-id.js');
 const { DEV_FACT_CHANNEL, devFactMissing } = require('./dev-facts.js');
@@ -58,6 +59,8 @@ module.exports = {
   resolveConfigPath,
   overlayPath,
   seoSidecarPath,
+  // The ONE read of a JSON5 file whose error names the file and the reason
+  readConfigFile,
   getEnabledTargets,
   findBrandRoot,
   findBrandConfigPath,
@@ -129,6 +132,7 @@ module.exports = {
   // bake list, and the set a push-secrets publisher sends. No framework keeps
   // a hand-written list, and a secret can never bake into an artifact
   WORKFLOW_OWNED_KEYS,
+  deliveredName,
   deliveredKeys,
   workflowSecretKeys,
   envFileKeys,
@@ -172,8 +176,8 @@ module.exports = {
   companySection,
   // A root's own company tree (`<root>/company`), else null
   companyDir,
-  // The machine registry `~/.omega/brands.json` every loadConfig refreshes its
-  // own line in, which is what makes a sibling's `company: { id }` resolvable
+  // The machine registry `~/.omega/brands.json`: a loadConfig keeps its own brand's
+  // line right, a copy of one excepted, so a sibling's `company: { id }` resolves
   recordBrand,
   readRegistry,
   registryFile,
@@ -328,6 +332,8 @@ module.exports = {
   // default Pages host) and the region it names
   apiAddress,
   FUNCTIONS_REGION,
+  // The name Google's logs use for a deployed function
+  runServiceName,
   // Visibility has ONE statement, the brand root's package.json `private`
   brandVisibility,
 
@@ -366,6 +372,10 @@ module.exports = {
   // The one provider shape, `role.providers.<provider>`, where key
   // presence is the pick and `false` is the deliberate off switch
   chosenProvider,
+
+  // The sign-in providers of a brand, each with what its button draws: the web build's
+  // site global and the manager's cloud service read them here
+  signInProviders,
 
   // Merge
   deepMerge,

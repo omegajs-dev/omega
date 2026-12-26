@@ -11,11 +11,13 @@
  * (docs/manager/cloud.md § The consent screen's audience).
  */
 const chalk = require('chalk').default;
+const { targetViews } = require('@omega.js/config/env-when');
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { change, firstLine } = require('../../../lib/change.js');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { confirmSetup, readTriState } = require('../../../lib/config-flow.js');
 const { googleTokenStorePath } = require('../../../lib/google-auth.js');
+const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
 const { alreadyThere } = require('../lib/refusals.js');
 
 // Where the gate's disable outcome lands the tri-state `false`.
@@ -72,6 +74,14 @@ async function ensureExternalAudience(context, brand) {
   // never warn again, just say why nothing happened
   if (readTriState(brandConfig, AUDIENCE_PATH).optedOut) {
     console.log(`      ${chalk.dim(`⊘ Consent audience: Internal (${AUDIENCE_PATH}: false; delete the line in omega.json5 to be asked again)`)}`);
+    return { audience: 'Internal' };
+  }
+
+  // The audience locks out only somebody Google asks: to sign in, or to connect their account.
+  // A website, and the backend behind a connection, can each say otherwise than the brand
+  const connects = ['web', 'backend'].flatMap((type) => targetViews(brandConfig, type)).some((view) => view.connections?.google?.enabled);
+  if (!projectSignInProviders(brandConfig).google.enabled && !connects) {
+    console.log(`      ${chalk.dim('⊘ Consent audience: Internal (this brand sends nobody to Google)')}`);
     return { audience: 'Internal' };
   }
 

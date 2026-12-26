@@ -7,10 +7,10 @@ Every check has a stable ID, a severity, and a scope. Findings are reported as `
 ## Protocol
 
 1. **Detect scope**: read `package.json` (consumer: the target root's `package.json`; `dist/package.json` is the staged copy): `name` is `@omega.js/backend` → **framework audit** (U + @omega.js/backend + F checks); `@omega.js/backend` in (dev)dependencies → **consumer audit** (U + @omega.js/backend checks).
-2. **Run the catalog** — every check matching the scope. Search with Grep/Glob/Read over `functions/` (`routes/`, `schemas/`, `hooks/`, `index.js`), `test/`, and config files; ALWAYS exclude `node_modules/`, `dist/`, `_legacy/`, `_backup/`. Record each finding as `ID @ file:line` + a one-line description.
-3. **Persist the report** — write the findings list to `functions/.temp/audit/claude-audit.md` (@omega.js/backend's `functions/`-local convention, like its logs) so a long fix loop survives session breaks. Summarize counts by severity in chat.
+2. **Run the catalog**: every check matching the scope. Search with Grep/Glob/Read over `src/` (`routes/`, `schemas/`, `hooks/`, `index.js`), `test/`, and config files; ALWAYS exclude `node_modules/`, `dist/`, `_legacy/`, `_backup/`. Record each finding as `ID @ file:line` + a one-line description.
+3. **Persist the report**: write the findings list to `.temp/audit/claude-audit.md` so a long fix loop survives session breaks. Summarize counts by severity in chat.
 4. **Fix loop** — TodoWrite per finding, highest severity first, ONE at a time: mark in-progress → root cause → fix → verify → complete. Ask before structural or destructive fixes (file deletions, schema reshapes, data migrations).
-5. **Re-verify** — re-run every check that produced findings until clean; finish with `npx omega test` from `functions/` (must be green — it auto-starts its own emulator if needed).
+5. **Re-verify**: re-run every check that produced findings until clean; finish with `npx omega test` in the target (must be green: it auto-starts its own emulator if needed).
 6. **Doc parity** — if fixes changed behavior, update README / the framework guide / `docs/backend/<topic>.md` / CHANGELOG in the same change set.
 
 Severity: **CRIT** security or broken functionality · **HIGH** hard-rule violation · **MED** convention drift · **LOW** optional improvement.
@@ -35,7 +35,7 @@ Mirrored across all four OMEGA frameworks (web, backend, extension, desktop): th
 | U-11 | MED | B | SSOT/DRY — no duplicated constants/config/logic; one authoritative home per value, imported everywhere else |
 | U-12 | MED | B | JS conventions — file structure, JSDoc, short-circuit returns, leading logical operators, `fs-jetpack`, one `module.exports` per file ([code-patterns.md](code-patterns.md) + global `js:patterns` skill) |
 | U-13 | MED | B | Dead code & stale patterns: no orphaned files nothing imports; no leftovers of migrated-away formats (constructor routes, tiered schemas, legacy config reads, see [migration.md](migration.md)); inventory TODO/FIXME (report only) |
-| U-14 | LOW | B | Dependency health — review `npm outdated` / `npm audit` (in `functions/`); apply fixes via the `general:update-packages` workflow (includes supply-chain checks) |
+| U-14 | LOW | B | Dependency health: review `npm outdated` / `npm audit` (at the project root); apply fixes via the `general:update-packages` workflow (includes supply-chain checks) |
 
 ## @omega.js/backend-specific checks
 
@@ -44,7 +44,7 @@ Mirrored across all four OMEGA frameworks (web, backend, extension, desktop): th
 | BKD-01 | HIGH | B | Every custom route has a name-matched schema; handlers are one-object exports (`async ({ ctx, omega, user, data }) => {}`), no legacy constructor routes ([routes.md](routes.md), [schemas.md](schemas.md)) |
 | BKD-02 | HIGH | B | Schema field rules — never `required: true` + `default` together (required is checked BEFORE defaults; use `min: 1` for path-extracted IDs); flat schema with in-function plan branching, no tier arrays ([schemas.md](schemas.md)) |
 | BKD-03 | HIGH | B | Route handlers — ownership checks on PUT/DELETE; plural-noun route names; `ctx.respond()` only (never `res.send()`) ([routes.md](routes.md), [common-operations.md](common-operations.md)) |
-| BKD-04 | HIGH | C | Wiring — every route exported in `functions/index.js`; `firebase.json` rewrites use bracket syntax, ordered most-specific-first ([routes.md](routes.md)) |
+| BKD-04 | HIGH | C | Wiring: every route has its function in `src/index.js`; `firebase.json` rewrites use bracket syntax, ordered most-specific-first ([routes.md](routes.md)) |
 | BKD-05 | HIGH | B | Firestore canon — NO subcollections; path-string `.doc('users/abc')`; batched collection reads (~500, cursor pagination); timestamps under `metadata.{created,updated}`; mirror-the-doc responses; delete-don't-redact ([firestore.md](firestore.md)) |
 | BKD-06 | HIGH | B | Usage — never read/write `{doc}.usage.*` manually, always the `usage` helper; expensive/abusable routes carry usage validation or rate limiting ([usage-rate-limiting.md](usage-rate-limiting.md)) |
 | BKD-07 | MED | B | Composite indexes — every compound query (`where` + `orderBy`, multiple `where`s) is registered in the required-indexes SSOT ([the framework guide](index.md) §File Conventions) |

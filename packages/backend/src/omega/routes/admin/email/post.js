@@ -9,6 +9,9 @@
 import prepare from '../../../libraries/email/prepare.js';
 import env from '../../../libraries/env.js';
 
+// The subject and the text of a mail to somebody
+export const privateBody = true;
+
 /**
  * How many recipients a send carries, across to/cc/bcc.
  *
@@ -58,10 +61,10 @@ export default async ({ ctx, user, data }) => {
     return ctx.respond('SendGrid API key not configured.', { code: 500 });
   }
 
-  // Metadata only — never the payload. The full settings object carries every
-  // recipient address and the body itself, and this line lands in Cloud Logging where
-  // it outlives the send.
-  ctx.log(`Request: recipients=${recipientCount(data)}, template=${data.template}, subject=${data.subject}`);
+  // Metadata only, never the payload: the full settings object carries every recipient
+  // address and the body itself, and a subject can open with the reader's name
+  ctx.log(`Request: recipients=${recipientCount(data)}, template=${data.template}`);
+  ctx.debug(`Request: subject=${data.subject}`);
 
   const email = ctx.email;
   const result = await email.send(data).catch(e => e);
@@ -70,5 +73,8 @@ export default async ({ ctx, user, data }) => {
     return ctx.respond(result.message, { code: result.code || 500 });
   }
 
-  return ctx.respond(result);
+  ctx.log('Response:', result.status);
+
+  // The answer is the whole built mail, its reader's name in the text, so no line repeats it
+  return ctx.respond(result, { log: false });
 };

@@ -100,11 +100,16 @@ function _header(event, order, data) {
 
   const v = variants[event] || variants['confirmation'];
 
+  // A cart is no order, so it has no number to show
+  const orderLine = order.id
+    ? `<p style="font-weight: 700; color: #718096; margin: 0 0 8px;">Order #${escape(order.id)}</p>`
+    : '';
+
   return `
         <mj-text padding="0" align="center">
           <p style="font-size: 48px; line-height: 1; margin: 0 0 12px;">${v.emoji}</p>
           <h2 style="font-size: 32px; line-height: 1.2; font-weight: 500; margin: 0 0 8px;">${v.title}</h2>
-          <p style="font-weight: 700; color: #718096; margin: 0 0 8px;">Order #${escape(order.id || '')}</p>
+          ${orderLine}
           <p style="color: #718096; margin: 0 0 0;">${v.subtitle}</p>
         </mj-text>`;
 }
@@ -293,9 +298,9 @@ function _explanation(event, order, data, brand) {
     case 'abandoned-cart': {
       const reminderN = computed.reminderNumber || 1;
       if (reminderN === 1) {
-        html = `<p style="color: #718096;">Your cart is still saved and we have a special discount waiting for you!</p>`;
+        html = `<p style="color: #718096;">Your cart is still saved, with <strong>${escape(brandName)} ${escape(productName)}</strong> in it.</p>`;
       } else if (reminderN >= 5) {
-        html = `<p style="color: #718096;">This is your last reminder &mdash; your cart and discount are still waiting for you.</p>`;
+        html = `<p style="color: #718096;">This is your last reminder: <strong>${escape(brandName)} ${escape(productName)}</strong> is still in your cart.</p>`;
       } else {
         html = `<p style="color: #718096;">Just a friendly reminder &mdash; your checkout is still waiting for you.</p>`;
       }

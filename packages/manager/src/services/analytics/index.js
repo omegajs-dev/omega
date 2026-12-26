@@ -57,6 +57,7 @@ module.exports.run = createServiceRunner({
     if (!analytics.providers?.google?.propertyId && haveGoogleAuth) {
       const flowApi = context.analyticsApi || new GoogleAnalyticsAPI({
         tokenStorePath: googleTokenStorePath(context),
+        brandRoot: context.brandRoot,
         companyRoot: context.companyRoot,
         env,
       });
@@ -103,6 +104,7 @@ module.exports.run = createServiceRunner({
       analyticsApi: needsGoogleApi
         ? (context.analyticsApi || new GoogleAnalyticsAPI({
           tokenStorePath: googleTokenStorePath(context),
+          brandRoot: context.brandRoot,
           companyRoot: context.companyRoot,
           env,
         }))

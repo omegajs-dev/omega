@@ -131,6 +131,12 @@ function hasOmegaConfig(projectDir) {
     && resolveConfigPath(path.dirname(path.resolve(projectDir))) !== null;
 }
 
+/**
+ * Read one JSON5 file a person edits. JSON5's own message names no file, this error does.
+ * @param {string} absolutePath
+ * @returns {*} What the file holds.
+ * @throws {Error} Naming the file and the reason, when it cannot be read or parsed.
+ */
 function readConfigFile(absolutePath) {
   try {
     return JSON5.parse(fs.readFileSync(absolutePath, 'utf8'));
@@ -508,8 +514,9 @@ function configLayers({ localPath, brandPath, hostRoot, environment, env }) {
 }
 
 /**
- * Merge the chain: the framework level's `defaults` whole, then each layer's
- * shared keys and its `targets[name]` entry, or each layer whole with no name.
+ * Merge the chain: each layer's shared keys and its `targets[name]` entry, or each layer
+ * whole with no name, then the result over the framework level's `defaults`. In that order,
+ * so a thing one layer turns off and a stronger one turns on again still has its defaults.
  * @param {object} options
  * @param {Array<object|undefined>} [options.defaults] - The framework level, weakest first.
  * @param {Array<{ layer: object|null }>} options.layers - configLayers()'s layers.
@@ -518,9 +525,9 @@ function configLayers({ localPath, brandPath, hostRoot, environment, env }) {
  */
 function foldLayers({ defaults = [], layers, name = null }) {
   const files = layers.map(({ layer }) => layer);
-  if (!name) return deepMerge(...defaults, ...files);
+  const said = name ? files.flatMap((layer) => [stripTargets(layer), targetLayerOf(layer, name)]) : files;
 
-  return deepMerge(...defaults, ...files.flatMap((layer) => [stripTargets(layer), targetLayerOf(layer, name)]));
+  return deepMerge(...defaults, deepMerge(...said));
 }
 
 /**
@@ -651,9 +658,9 @@ function loadConfig(projectDir, target, options) {
   // judges it.
   config.company = companyFacts(companyHostRoot(projectDir), config, { env });
 
-  // Every brand run writes its own line in the machine registry, which is what
-  // makes a sibling brand's `company: { id }` resolvable here without anyone
-  // maintaining a map. Never fails the load.
+  // A brand run writes its own line in the machine registry, which is what makes
+  // a sibling brand's `company: { id }` resolvable here without anyone maintaining
+  // a map. A copy leaves the real folder's line alone. Never fails the load.
   if (options.record !== false) {
     recordBrand({
       id: config.brand && config.brand.id,
@@ -731,4 +738,4 @@ function composeTargetConfig(projectDir, target, options) {
   return { config, files };
 }
 
-module.exports = { loadConfig, composeTargetConfig, assertNoTypedCompany, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS, TARGET_SUBDIRS };
+module.exports = { loadConfig, composeTargetConfig, assertNoTypedCompany, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, readConfigFile, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS, TARGET_SUBDIRS };

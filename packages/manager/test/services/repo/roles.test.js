@@ -24,7 +24,7 @@ const devkit = require('@omega.js/devkit/github-repo');
 const { OPERATIONS } = require('../../../src/config.js');
 const service = require('../../../src/services/repo/index.js');
 const { createGitHub } = require('../../../src/services/repo/lib/github.js');
-const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, wordsAfter, unsaid } = require('../../lib/changes.js');
 const { answer, createGh } = require('../../lib/fake-gh.js');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -836,7 +836,7 @@ describe('repo', () => {
     assert.match(result.error, /Allow public repositories/);
   });
 
-  test('secrets: a dry run plans the target\'s key NAMES and issues no gh call', async (t) => {
+  test('secrets: a dry run says the plan once and the target\'s key NAMES once, never the sender\'s own line beside them, and issues no gh call', async (t) => {
     const lines = captureConsole(t, ['log', 'warn', 'error']);
     const send = takesSecrets();
 
@@ -847,7 +847,8 @@ describe('repo', () => {
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(ended(result), ['planned']);
     assert.deepStrictEqual(unsaid(result, lines), []);
-    assert.match(lines.join('\n'), /CHROME_CLIENT_ID/);
+    assert.deepStrictEqual(wordsAfter('Dry run: would ', lines).filter((words) => words.includes('secret')), wordsOf(result, 'planned'), lines.join('\n'));
+    assert.strictEqual(lines.filter((line) => line.includes('CHROME_CLIENT_ID')).length, 1, lines.join('\n'));
     assert.deepStrictEqual(send.calls, [], 'a dry run sends nothing');
   });
 

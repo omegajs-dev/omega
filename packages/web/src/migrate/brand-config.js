@@ -7,8 +7,9 @@
  * config/omega.json5 is its override layer and is never read or written here.
  */
 const fs = require('node:fs');
-const JSON5 = require('json5');
-const { applyConfigEdits, writeConfigFileValues, undeclaredAuthoredPaths, planMerge, setAtPath, pathSteps } = require('@omega.js/config');
+const {
+  applyConfigEdits, writeConfigFileValues, undeclaredAuthoredPaths, planMerge, setAtPath, pathSteps, readConfigFile,
+} = require('@omega.js/config');
 const { removePath } = require('./config-convert.js');
 
 /**
@@ -50,7 +51,7 @@ function brandShape(converted, name) {
  */
 function mergeIntoBrand(brandFile, { name, converted, execute }) {
   const source = fs.readFileSync(brandFile, 'utf8');
-  const { added, kept } = planMerge(brandShape(converted, name), JSON5.parse(source));
+  const { added, kept } = planMerge(brandShape(converted, name), readConfigFile(brandFile));
   const edits = Object.fromEntries(added.map((entry) => [entry.path, entry.value]));
   if (execute && added.length > 0) writeConfigFileValues(brandFile, edits);
 

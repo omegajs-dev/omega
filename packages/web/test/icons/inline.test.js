@@ -62,19 +62,6 @@ describe('icons-inline', () => {
     assert.match(out, /class="fa-solid fa-spinner fa-spin fa-2xl me-2"/, 'the author class list survives verbatim');
   });
 
-  test('an inlined icon never terminates a surrounding HTML comment', () => {
-    // body.html keeps the flash-sale alert COMMENTED OUT, and Font Awesome's own
-    // `<!--! … -->` license comment in an inlined SVG would end that outer comment
-    // early with its `-->`, rendering the dead banner (and a stray `-->`) on every
-    // page. The injected SVG must carry no comment at all.
-    const page = '<!-- <div class="sale"><i class="fa-solid fa-rocket"></i></div> --><p>after</p>';
-    const out = inlineIcons(page, load);
-
-    assert.ok(!out.includes('<!--!'), 'the FA license comment is stripped from the injected SVG');
-    assert.strictEqual(out.indexOf('-->'), out.lastIndexOf('-->'), 'only the author\'s own comment terminator remains');
-    assert.ok(out.indexOf('-->') > out.indexOf('</div>'), 'the commented-out block stays commented to its real close');
-  });
-
   test('a brands name resolves through the brands fallback', () => {
     const out = inlineIcons('<i class="fa-brands fa-github"></i>', load);
 
@@ -118,6 +105,17 @@ describe('icons-inline', () => {
     ].join('\n');
 
     assert.strictEqual(inlineIcons(html, load), html, 'italics, name-less modifier lists, filled wrappers and non-<i> tags pass through');
+  });
+
+  test('an icon written in an attribute, a script or a comment is text and stays as it is, beside a real one that is filled', () => {
+    const icon = '<i class="fa-solid fa-rocket"></i>';
+
+    for (const text of [`<button data-code='${icon}'>Copy</button>`, `<script>const card = '${icon}';</script>`, `<!-- ${icon} -->`]) {
+      const out = inlineIcons(`${text}<p>${icon}</p>`, load);
+
+      assert.strictEqual(out.slice(0, text.length), text);
+      assert.match(out.slice(text.length), /^<p><i [^>]*data-omega-fa="solid\/rocket"[^>]*><svg/);
+    }
   });
 
   test('the mini-site build inlines its chrome icons', async () => {

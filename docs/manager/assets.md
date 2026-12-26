@@ -33,19 +33,32 @@ web build share one social-square recipe (`makeSocialSquare`).
 
 - `assets.enabled: false` (or `assets: false`): skip.
 - `brand.font`: a font FILE NAME without extension, resolved from `assets/fonts/` at the
-  strongest level holding it (the brand's, else its company's), then the system font dirs. No font configured means nothing to
-  generate a wordmark with (noted and passed); configured but not found is an ERROR — the
-  config intent failed. There is no default: omega-manager packaged the company's licensed
-  fonts, this port ships none.
+  strongest level holding it (the brand's, else its company's, else omega's own), then the
+  system font dirs. omega ships one font, `Inter-Bold`. No font configured means nothing to
+  generate a wordmark with (noted and passed); configured but not found is an ERROR, since the
+  config intent failed.
 - `brand.name`, `brand.images.brandmark` and the other brand values the templates read.
 
 **Credentials** (optional): `MRLOGO_SERVICE_ACCOUNT` / `MRLOGO_API_KEY` / `LOGO_API_ID_TOKEN`
 are the product-service ladder for AI brandmark generation via MrLogo when neither the brand nor
 its company has an `assets/logo/brandmark.svg` yet; the new one is written to the brand. Zero config options by design: setting a credential IS the
 consent to spend the call. Interactive runs ask for optional art direction; dry runs never
-mint. With no credentials the service skips with guidance.
+mint.
 
 - `MRLOGO_SERVICE_ACCOUNT` is a path: a relative one is the brand's own file, else the one in its company's folder ([server.md](server.md#config-and-credentials)).
+- A MrLogo call that is refused leaves the brand without a logo, and the next run asks again.
+
+## The starter logo
+
+- A brand with no logo gets one, so its first website has no empty pictures: a rounded square in `brand.color` with the brand's first letter cut out of it. It needs no key and no network.
+- It is written once, to `assets/logo/brandmark.svg`, in the same run that makes everything else from it. A file that is there is never written over. Commit it, and put the real logo in its place whenever you have one.
+- It is made only when all of these hold:
+  - neither the brand nor its company has an `assets/logo/brandmark.svg`;
+  - `brand.images.brandmark` is not set, since such a brand has its logo at an address;
+  - no MrLogo key is set. To have MrLogo draw one after the starter, set the key, delete the file and run again;
+  - the brand's company is on this machine, since it may hold the logo. Where it is not, the service skips and says so.
+- The color is `brand.color`, else omega's blue. The letter is the first letter or digit of `brand.name` the font can draw, else of `brand.id`, in `brand.font` when one is named.
+- A dry run says that it would make one.
 
 ## The force refresh
 
@@ -57,8 +70,9 @@ to keep in sync.
 
 ## Gotchas
 
-- **The brandmark is the root of every derived asset.** No `assets/logo/brandmark.svg` at the
-  brand or its company, and no MrLogo credential, means the whole service skips.
+- **The brandmark is the root of every derived asset.** Where no level holds one and
+  [no starter is made](#the-starter-logo), the whole service skips.
+- **A website built by itself**, before `omega manage`, `npm start` or a brand-root deploy ran, has no logo yet, and neither does a website project outside a brand.
 - **A PSD stores each layer's raster.** Replaced TEXT content lands in the layer metadata and
   Photoshop re-renders it on open, so a text change appears in the exports only after the PSD
   is opened and saved once. The LOGO layers are re-rastered here, so they are always current.

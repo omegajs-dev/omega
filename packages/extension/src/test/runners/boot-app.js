@@ -10,6 +10,7 @@ const fs    = require('fs');
 const { closeChrome } = require('@omega.js/devkit/test/browser');
 const { chromeArgs } = require('@omega.js/devkit/test/offline-args');
 const { launchChrome, waitForTarget } = require('./helpers.js');
+const { readBakedBuildJson } = require('../../gulp/tasks/utils/build-json.js');
 
 // The bundled fixture extension: the package's own run boots it.
 const FIXTURE_PROJECT = path.join(__dirname, '..', 'fixtures', 'consumer-extension');
@@ -81,6 +82,29 @@ function bootBlocker(discovery) {
 }
 
 /**
+ * The build a run loads. One that `npm start` left says development, and its pages would
+ * show the DEV tab over what a suite clicks. So the run takes a copy that says testing, in
+ * `.omega/test-app/`, as the desktop's boot app. An OMEGA_TEST_BOOT_DIR is taken as it is.
+ * @param {object} discovery - resolveBootDir()'s result, a found build.
+ * @param {object} env - the environment naming the override.
+ * @returns {{dir: string, manifestPath: string}}
+ */
+function testBuild({ effectiveRoot, dir, manifestPath }, env) {
+  const snapshot = path.join(dir, 'build.js');
+
+  if (env.OMEGA_TEST_BOOT_DIR || !fs.existsSync(snapshot) || readBakedBuildJson(snapshot).config.environment !== 'development') {
+    return { dir, manifestPath };
+  }
+
+  const copy = path.join(effectiveRoot, '.omega', 'test-app');
+  fs.rmSync(copy, { recursive: true, force: true });
+  fs.cpSync(dir, copy, { recursive: true });
+  fs.appendFileSync(path.join(copy, 'build.js'), "self.OMEGA_BUILD_JSON.config.environment = 'testing';\n");
+
+  return { dir: copy, manifestPath: path.join(copy, 'manifest.json') };
+}
+
+/**
  * The built extension of one run, as the run's facts carry it (`boot`): the project
  * it belongs to and where it is, or why the boot layer skips (`skip`) or fails (`error`),
  * and the Chrome switches its launch adds (`args`): `chromeArgs(env)` from devkit's
@@ -92,7 +116,7 @@ function bootBlocker(discovery) {
  */
 function bootFacts(projectRoot, { env = process.env } = {}) {
   const discovery = resolveBootDir(projectRoot, { env });
-  const found = bootBlocker(discovery) || { projectRoot: discovery.effectiveRoot, dir: discovery.dir, manifestPath: discovery.manifestPath };
+  const found = bootBlocker(discovery) || { projectRoot: discovery.effectiveRoot, ...testBuild(discovery, env) };
   return { boot: { ...found, args: chromeArgs(env) } };
 }
 

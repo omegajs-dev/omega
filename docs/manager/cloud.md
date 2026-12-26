@@ -12,15 +12,15 @@ everything that depends on a backend.
 | Operation | What it does |
 |---|---|
 | `billing` | The Blaze plan. `cloud.billingAccount` set → linked; `false` → the user chose Spark, silently; missing → an interactive run picks from the accounts the authed user can see (or creates one) and saves the answer for every brand of the company ([company.md](company.md#where-an-answer-is-saved)). |
-| `services` | The required Google Cloud APIs (serviceusage first — the Firebase CLI's preflight needs it — then firebase, firestore, storage, hosting, database, identitytoolkit, cloudfunctions, cloudbuild, run, artifactregistry, iap, recaptchaenterprise, fcm) plus the compute service account's Cloud Functions deploy roles. Reads the enabled set first, so a converged project is a zero-mutation no-op. |
+| `services` | The required Google Cloud APIs (`REQUIRED_SERVICES` in `ensure/services.js`; serviceusage first, since the Firebase CLI's preflight needs it) and the rights of Google's compute and Pub/Sub accounts ([below](#the-rights-a-functions-deploy-needs)). Reads the enabled set first, so a converged project is written nothing. |
 | `project-settings` | The GCP display name matches `brand.name`, and a web app named "Web App" exists. Diffed before writing. |
 | `organization` | Where the project sits, compared with the organization `cloud.organizationId` names, on every run. A project in none moves only on a person's yes ([below](#the-organization-a-project-sits-in)). |
 | `oauth-consent` | The OAuth consent screen (IAP brand): application title, support email, and the AUDIENCE (below). |
-| `service-account` | The Admin SDK service account with `firebase.admin`, `firebaseauth.admin`, `datastore.owner`, `serviceusage.serviceUsageConsumer`, `cloudscheduler.admin`, its key downloaded, and `iam.serviceAccountUser` on the App Engine and compute default service accounts, the grant a runner's functions deploy needs to act as them ([#878](https://github.com/omegajs-dev/omega/issues/878)). Every IAM grant diffs the policy first. |
+| `service-account` | The project's Firebase Admin account, which deploys the functions and which they run as: made where it is missing, its rights granted ([below](#the-rights-a-functions-deploy-needs)), its key downloaded. Every IAM grant diffs the policy first. |
 | `hosting` | The default hosting site gets `api.{domain}`: ONE api domain, shared by every web target the brand runs ([#588](https://github.com/omegajs-dev/omega/issues/588)); DNS is written through Cloudflare. The main domain is NOT added: the website hosts on GitHub Pages. |
 | `firestore` | The Firestore database (nam5 US multi-region) with Point-in-Time Recovery. |
 | `database` | The default Realtime Database instance (`{projectId}-default-rtdb`, us-central1). |
-| `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy, authorized domains — all diffed via Identity Toolkit — plus Google sign-in. A project number that cannot be read stops the step. |
+| `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy and the authorized domains, all diffed via Identity Toolkit, plus [the sign-in providers](#the-sign-in-providers). |
 | `storage` | The default storage bucket, created and linked. |
 | `functions` | A read-only readiness check on cloudfunctions/cloudbuild/run. |
 | `cloud-messaging` | The FCM API plus a VAPID key pair — the PUBLIC half to `cloud.messaging.vapidKey`, the private half to `VAPID_PRIVATE_KEY` in the brand `.env`. |
@@ -68,8 +68,38 @@ everything that depends on a backend.
   - A new sign-in is saved in the company's folder, or in the brand's when it has no company on this machine. A refreshed one goes back to the file it was read from.
   - The file is written whole or not at all, `0600` in a `0700` folder. A folder of that name counts as no sign-in.
   - A brand's own copy wins even when it lacks an access omega needs, so that brand is asked again. Delete the copy to use the company's.
-  - When Google refuses to refresh a sign-in, the run names its file, and says that deleting the brand's own copy uses the company's when the company holds one.
+  - When Google refuses to refresh a sign-in, the run gives Google's own reason and the file: `Token refresh failed, need to re-authenticate: Google answered invalid_client, "The OAuth client was not found." (sign-in file: <file>)`. It says that deleting the brand's own copy uses the company's when the company holds one.
+- **With either key missing the sign-in stops and Google is not called**, even while a saved sign-in is still good: `Google sign-in stopped, Google was not called: no GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET in the .env of <brand folder> or <company folder>.` It holds for every service that signs in to Google.
 - **A sign-in works only with the Google app that made it.** A brand with a `GOOGLE_CLIENT_ID` of its own keeps a sign-in of its own: put an empty file at `.omega/auth/google-tokens.json` in that brand before its first one, or it is saved over the company's.
+
+## The rights a functions deploy needs
+
+- A deploy from GitHub signs in as the project's Firebase Admin account. Your own login is the project's owner, which hides each of these gaps on a laptop:
+
+| Whose right | On what | Roles | For |
+|---|---|---|---|
+| The Firebase Admin account | the project | `firebase.admin`, `firebaseauth.admin`, `datastore.owner` | The backend's own work |
+| the same | the project | `serviceusage.serviceUsageAdmin` | Every functions deploy asks Google for two of its service accounts |
+| the same | the project | `cloudscheduler.admin` | A scheduled function's job |
+| the same | the project | `pubsub.editor` | The topic of a brand's own Pub/Sub function, which its first deploy makes |
+| the same | the project | `cloudtasks.queueAdmin` | The queue of a brand's own task function: each deploy reads it, makes or updates it, and sets who may add to it |
+| the same | itself, the compute account, and App Engine's where there is one | `iam.serviceAccountUser` | To deploy functions that run as it. It counts on each account's own policy alone |
+| the same | itself | `iam.serviceAccountTokenCreator` | To sign the sign-in tokens of `POST /user/token` |
+| Google's compute account | the project | `storage.objectAdmin`, `cloudbuild.builds.builder`, `artifactregistry.writer`, `run.invoker`, `eventarc.eventReceiver` | To build the functions and carry their events |
+| Pub/Sub's own account | the project | `iam.serviceAccountTokenCreator` | The Firebase CLI asks for it before the first function |
+
+- The accounts a deploy acts as are one list, `deployActsAs()` in `@omega.js/config/runtime-accounts`. This step grants the right on each, and the backend deploy's precheck looks for it on the same ones.
+- Pub/Sub's account is made first, since Google refuses a role for an account that is not there.
+- **The functions run as the Firebase Admin account.** Code of a brand's own that calls another Google API runs as it too, and may need a right granted there by hand.
+- An account Google has not made yet warns with its name: run it again once it has.
+
+## The sign-in providers
+
+- Which ones a brand has on is `auth.providers` in its config ([config.md](../shared/config.md#sign-in-providers-authproviders)). One Firebase project serves every website of the brand, so a provider counts as on when any of them has it on.
+- **Google** is on by default. omega checks that it is enabled with an OAuth client of this very project, and saves that client's id and secret in the brand's `.omega/`. Where it is not enabled, the run warns and names the console page, since Google has no API for it.
+  - A project number that cannot be read stops the step.
+- **With Google off**, one line says so, `⊘ Google sign-in is off (auth.providers.google)`, and nothing is asked, checked or switched off in the project, which another brand may share.
+- **Facebook, X and GitHub** are set up by hand in the Firebase console, since each needs an app at the provider. One line names each that is on, with the page. Until it is set up, a press on its button ends in an error.
 
 ## The organization a project sits in
 
@@ -106,6 +136,7 @@ attempting a write that cannot exist:
   one-walk-finishes-the-job wait, so the flip lands in THIS run); **Skip for now** — and `s` at the poll —
   warns with the console URL and asks again next run; **Disable** lands `cloud.consentAudience: false` and
   nothing ever asks again (later runs print a dim `⊘` line).
+- **Internal, where the brand sends nobody to Google**: Google sign-in is off, and no website and no backend has `connections.google` on. One line says so, and the audience is left as it is.
 - **Internal, non-interactive** (CI, a piped `omega dev` boot) — the warn plus the console URL, `status:
   warned`. A dry run plans the stopper and touches nothing.
 

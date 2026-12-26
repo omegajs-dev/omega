@@ -44,6 +44,10 @@ const GOOGLE_SCOPES = [
 // instead of failing a service (and, downstream, a whole `omega dev` boot).
 const CONSENT_REQUIRED = 'OMEGA_CONSENT_REQUIRED';
 
+// The code of a refresh Google itself refused, its message the reason: a refresh
+// that got no answer from Google has no reason to print
+const REFRESH_REFUSED = 'OMEGA_REFRESH_REFUSED';
+
 // How long a printed consent url stays clickable (the loopback listener's life)
 const AUTH_WINDOW_MS = 300000;
 
@@ -107,7 +111,8 @@ class GoogleOAuth2Client {
     this.clientSecret = options.clientSecret;
     this.scopes = options.scopes || [];
     this.tokenStorePath = options.tokenStorePath || null;
-    // Read by the refresh-failure line alone: which store is used is the path's answer
+    // Read by the messages alone: which store is used is the path's answer
+    this.brandRoot = options.brandRoot || null;
     this.companyRoot = options.companyRoot || null;
     // Not enumerable: a client that is itself printed must show no env value
     Object.defineProperty(this, 'env', { value: options.env || process.env });
@@ -173,9 +178,32 @@ class GoogleOAuth2Client {
   }
 
   /**
+   * Refuse to sign in without a client id or secret, which Google would take as the
+   * word `undefined` and answer as if the sign-in were gone.
+   *
+   * @throws {Error} Each missing key and each folder whose `.env` was read, brand first
+   */
+  _assertKeys() {
+    const missing = [
+      ['GOOGLE_CLIENT_ID', this.clientId],
+      ['GOOGLE_CLIENT_SECRET', this.clientSecret],
+    ].filter(([, value]) => !value).map(([key]) => key);
+
+    if (missing.length) {
+      const folders = [this.brandRoot, this.companyRoot].filter(Boolean).join(' or ') || 'the brand or its company';
+      throw new Error(`Google sign-in stopped, Google was not called: no ${missing.join(', ')} in the .env of ${folders}.`);
+    }
+  }
+
+  /**
    * Get a valid access token (from cache, refresh, or new auth)
+   *
+   * @throws {Error} With no client id or secret, a sign-in that is still good included:
+   *   the same run would fail within the hour
    */
   async getAccessToken() {
+    this._assertKeys();
+
     const storedTokens = this.loadStoredTokens();
 
     // A cached token only counts when it was granted every scope this client
@@ -202,8 +230,8 @@ class GoogleOAuth2Client {
     if (this.refreshToken) {
       try {
         return await this.refreshAccessToken();
-      } catch {
-        refreshFailure = this._describeRefreshFailure();
+      } catch (error) {
+        refreshFailure = this._describeRefreshFailure(error.code === REFRESH_REFUSED ? error.message : null);
         console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(refreshFailure)}`);
       }
     }
@@ -212,13 +240,14 @@ class GoogleOAuth2Client {
   }
 
   /**
-   * The line for a sign-in that would not refresh: the file it is in, and the way
-   * back to the company's sign-in when a brand's own copy hides one.
+   * The line for a sign-in that would not refresh: Google's reason, the file it is in,
+   * and the way back to the company's sign-in when a brand's own copy hides one.
    *
-   * @returns {string} Paths only, never a token
+   * @param {string|null} reason - What Google answered, null for a failure it gave none for
+   * @returns {string} The reason and paths only, never a token
    */
-  _describeRefreshFailure() {
-    const failure = 'Token refresh failed, need to re-authenticate';
+  _describeRefreshFailure(reason) {
+    const failure = `Token refresh failed, need to re-authenticate${reason ? `: ${reason}` : ''}`;
     if (!this.tokenStorePath) {
       return failure;
     }
@@ -256,6 +285,12 @@ class GoogleOAuth2Client {
     return session;
   }
 
+  /**
+   * Trade the refresh token for a new access token, and save it.
+   *
+   * @throws {Error} Coded REFRESH_REFUSED when Google refused: its error and description,
+   *   and nothing else of the answer
+   */
   async refreshAccessToken() {
     const response = await fetch(GOOGLE_TOKEN_URL, {
       method: 'POST',
@@ -273,7 +308,8 @@ class GoogleOAuth2Client {
     const data = await response.json();
 
     if (data.error) {
-      throw new Error(`Token refresh failed: ${data.error_description || data.error}`);
+      const description = data.error_description ? `, "${data.error_description}"` : '';
+      throw errorWithCode(`Google answered ${data.error}${description}`, REFRESH_REFUSED);
     }
 
     this.accessToken = data.access_token;

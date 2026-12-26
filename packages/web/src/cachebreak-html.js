@@ -11,11 +11,11 @@
  * omega_cachebreak or author value wins).
  */
 
-const { mapSrcset } = require('./srcset.js');
+const { mapAttributes, mapAddresses } = require('./page-tags.js');
 
-const IMG_TAG_PATTERN = /<(?:img|source)\b[^>]*>/gi;
-// Lookbehind keeps data-src/data-srcset (and any *-src) out of scope
-const SRC_ATTR_PATTERN = /(?<![-\w])(src|srcset)=(?:"([^"]*)"|'([^']*)')/gi;
+// The tags whose picture is stamped, and the attributes that hold its address
+const PICTURE_TAGS = ['img', 'source'];
+const PICTURE_ATTRIBUTES = ['src', 'srcset'];
 
 /**
  * Whether a URL is a first-party asset this build owns.
@@ -55,16 +55,10 @@ function breakUrl(url, stamp) {
  * @returns {string}
  */
 function cachebreakHtml(html, stamp) {
-  return String(html).replace(IMG_TAG_PATTERN, (tag) => tag.replace(
-    SRC_ATTR_PATTERN,
-    (attr, name, doubleQuoted, singleQuoted) => {
-      const value = doubleQuoted !== undefined ? doubleQuoted : singleQuoted;
-      const broken = name.toLowerCase() === 'srcset'
-        ? mapSrcset(value, (url) => breakUrl(url, stamp))
-        : breakUrl(value, stamp);
-      const quote = doubleQuoted !== undefined ? '"' : "'";
-      return `${name}=${quote}${broken}${quote}`;
-    },
+  const isPicture = (name, element) => PICTURE_TAGS.includes(element) && PICTURE_ATTRIBUTES.includes(name);
+
+  return mapAttributes(html, (name, value, element) => (
+    isPicture(name, element) ? mapAddresses(name, value, (url) => breakUrl(url, stamp)) : value
   ));
 }
 

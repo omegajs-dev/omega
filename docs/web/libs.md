@@ -84,7 +84,7 @@ diagram, and do not add @tanstack/charts or mermaid to a target's dependencies.
 |---|---|---|
 | `admin-helpers.js` | Formatting and stat-cell helpers for the admin pages: relative timestamps, and writing a settled Firestore count-aggregation result (or an inline error) into a stat element. A chip's casing is `upperFirst` from `@omega.js/client/modules/text-case.js` ([client/index.md](../client/index.md)) | `formatTimeAgo`, `setStatValue`, `setStatSubValue` |
 | `alert-dismiss.js` | The site alerts' × ([#719](https://github.com/omegajs-dev/omega/issues/719)): one delegated `document` click handler hiding the `.main-alert` a pressed `.main-alert-close` sits in. `core/js/main.js` calls it, so every banner `core/_includes/core/body.html` ships is dismissible on every page, an alert injected after boot included | `setupAlertDismiss` |
-| `analytics.js` | The web HOST of the analytics facade ([#328](https://github.com/omegajs-dev/omega/issues/328)): it wires the page's three seams into `@omega.js/analytics` and is the ONE way core code counts anything. Detail below | `event`, `identify`, `reset`, `configureAnalytics`, `readPlatformCookies`, `PLATFORM_COOKIES` |
+| `analytics.js` | The web HOST of the analytics facade ([#328](https://github.com/omegajs-dev/omega/issues/328)): it wires the page's three seams into `@omega.js/analytics` and is the ONE way core code counts anything. Detail below | `event`, `identify`, `reset`, `configureAnalytics` |
 | `charts.js` | TanStack Charts behind framework helpers: lazy load, token colors, a slot to draw into, one `chart` entry for every kind. Detail below | `loadCharts`, `chartsReady`, `chartColors`, `resolveColor`, `chartSlot`, `chartDefinition`, `resolveDefinition`, `chart` |
 | `dev.js` | Development-only helpers, imported by `runtime/boot.js` only when `omega.isDevelopment()`: a click logger, a breakpoint logger on resize, and the palette's **Tools** section ("Log opening tags" and "Toggle theme"), the one home of those dev actions | default export: a function that installs all of it |
 | `graph.js` | mermaid behind framework helpers, on the charts contract: a definition in, an SVG out. Detail below | `loadGraph`, `graphReady`, `graphTheme`, `graphSlot`, `drawGraph` |
@@ -135,10 +135,7 @@ guarded the same way. `core/js/core/auth.js` calls them off the auth state. GA4'
 that one key on every runtime and sends the derived `uuidv5(uid, namespace)`
 value, so a raw uid written here would only clobber it.
 
-**`readPlatformCookies()`** is exported for the same SSOT reason: the checkout's
-intent payload needs the `_fbc`/`_fbp`/`_ttp` read at conversion time
-(`pages/payment/checkout/modules/api.js`), and one reader means a separator quirk
-cannot be fixed on one path and left on the other.
+- **The ad platforms' own cookies** (`_fbc`, `_fbp`, `_ttp`) have one reader, `readPlatformCookies()` in `@omega.js/client/modules/attribution.js`. This module, the checkout's intent payload (`pages/payment/checkout/modules/api.js`) and the sign-up's request read them there.
 
 **Why guarded at all**: `gtag`, `fbq` and `ttq` are page-level snippets, and an
 ad blocker does not stub them — it keeps them from ever being defined, so a BARE
@@ -276,31 +273,81 @@ error in it is a programmer error and says so instead of drawing nothing.
 
 ## The auth cluster (`libs/auth/`)
 
-The three auth pages (`/signin`, `/signup`, `/reset`) share nearly all of their
-logic, so the page modules import one orchestrator and the flows live in focused
-modules beside it. `auth/index.js` builds a shared context object
-(`{ formManager, useAuthPopup }`) and passes it explicitly to every flow that
-needs it.
+- The three auth pages (`/signin`, `/signup`, `/reset`) share nearly all of their logic, so the page modules import one orchestrator and the flows live in focused modules beside it.
+- `auth/index.js` builds a shared context object (`{ formManager, useAuthPopup, pending }`) and passes it explicitly to every flow that needs it.
+- The boot order is the orchestrator's whole job. Inside `omega.dom.ready()` it goes through these steps:
+  1. `?authSignout`, then `?authCustomToken`, then `?authPrivateKey`. It stops when either sign-in took over, since the page is leaving.
+  2. The page's form, from the `data-page-path` suffix, its fields disabled.
+  3. A returning OAuth redirect. It stops when one was handled.
+  4. The subdomain policy. Where a brand has it, it waits until the page knows who is signed in. It stops when the page moves to the brand's own host.
+  5. `formManager.ready()`.
 
-The boot order is the orchestrator's whole job, and it runs inside
-`omega.dom.ready()`: handle `?authSignout`, then `?authCustomToken`, then
-`?authPrivateKey` (return if either sign-in took over, the page is navigating),
-then build the page's form from the `data-page-path` suffix, disable the fields
-while checking for a returning OAuth redirect (return if one was handled), then
-check the subdomain policy, call
-`formManager.ready()`, and propagate `returnUrl` into the page's auth links.
+### The social buttons
+
+- `/signin` and `/signup` draw one button for each provider the brand has on, `auth.providers` in its config ([config.md](../shared/config.md#sign-in-providers-authproviders)), through one include, `frontend/components/social-sign-in.html`. With none on, the word "or" goes too.
+- A button carries Firebase's own id (`google.com`) as `data-provider`, which is what the sign-in code asks Firebase for.
+- Every message calls a provider what its button says: `providerName(id)` reads the same config.
+- **A provider is refused when its address has an account already.** Firebase does not say how that account signs in, so the page names both ways on. The person signs in the way they did before, or gives the password once and the provider is connected.
+
+### The way back after a sign-in
+
+- Any page names the page to come back to in `returnUrl`, on a link to an auth page: `/signin?returnUrl=/pricing`.
+- The auth page keeps that address for the browser tab the moment it opens, so no link inside the page has to carry it on. A new visitor who is told to sign up first lands on the right page after it.
+- A sign-in link that names no page leads back to the page it sits on, when that page is on the same site and is no auth page.
+- Every way of signing in ends in one call, `followReturnUrl()`. It checks the address, forgets the tab's copy and replaces the page, so Back never shows the form to somebody signed in.
+- An address counts only on this host, on one in `validRedirectHosts`, or as the brand's own app (`<brand.id>:`). In development one on this computer counts too. Any other address is refused and the page's `redirects.authenticated` is used.
+- `/reset` hands the address on in the mail, so the way back holds on another device.
+- `switchAccount()` leaves a page to sign in as somebody else: `/signin` signs the person out, Google shows its account list, and the way back leads to the whole address. The checkout's "Switch account" and `/token`'s "Use another account" both call it.
+- Back and Forward never show a form with an old answer: the pages somebody signs in through load again when the browser brings them out of its cache.
+
+### The `/token` page
+
+- The one page a program signs in through: the brand's desktop app and its browser extension get a sign-in token, an OAuth program (the MCP sign-in) a code.
+- It asks every time, somebody signed in already included: who wants to sign in, and as which account. Nothing is made or sent before the person presses "Allow". "Use another account" leads to `/signin` and back.
+- It names the program by the address the answer goes to, never by a name the program gave itself.
+- It refuses an address that is not a page to come back to (above). An OAuth program needs `https`, or an address on this computer. Inside a frame it shows no button at all.
+- With a `returnUrl` the token goes there as `?authToken=`. With none it stays in the page's own address, where the extension's background finds it.
+- The rest of that address is left alone. So the one-time value an app sent along comes back to it, and the app takes no other answer ([client/modules.md](../client/modules.md#sign-in-of-an-app-sign-injs)).
+- No analytics provider runs on it, since its address can hold a token ([analytics.md](../shared/analytics.md#consent)).
+
+### The terms
+
+- The backend says whether a person has agreed (`state.termsRequired`, [client/modules.md](../client/modules.md#the-activity-request-activityjs)). When they have not, `core/js/core/auth.js` leads them to `/agree` from whatever page they are on, and `/agree` leads back. On a brand with no backend nobody is led there.
+- These pages stay open before that: `/agree`, `/terms`, `/privacy`, `/cookies`, `/contact` and `/portal/email-preferences`, with their translated copies.
+- On `/agree` a person agrees, signs out or deletes the account. Its two boxes are the ones of `/signup`, one shared include (`frontend/auth/consent.html`).
+- The ticks of a sign-up wait in the tab, then under the new account's uid, until the backend has them. So on a shared computer they never count for somebody else.
+
+### The modules
 
 | Module | What it is | Key exports |
 |---|---|---|
 | `auth/index.js` | The orchestrator: owns the boot order above and picks the form by matching the final segment of `data-page-path`. Imported by the `/signin`, `/signup`, and `/reset` page modules | default export: a function |
-| `auth/forms.js` | FormManager wiring for the three forms (built with `autoReady: false`, since the boot sequence calls `ready()` itself), the shared validation that only checks email and password when the pressed button's `data-provider` is `email`, the provider-aware submit handler, and the signup consent UI: both checkboxes are outlined as one unit, and consent is stashed to `omega.storage` BEFORE any Firebase call so it survives the post-signup redirect for the backend's signup route | `initializeSigninForm`, `initializeSignupForm`, `initializeResetForm` |
-| `auth/email.js` | Email and password flows. Signup falls back to signing the user in when the address is already in use; reset reports success even for an unknown address, to avoid email enumeration; and each error lands on the field it belongs to (Firebase collapses wrong-email and wrong-password into one code, so both fields get the shared message) | `handleEmailSignin`, `handleEmailSignup`, `handlePasswordReset` |
-| `auth/oauth.js` | Provider flows: redirect by default, popup only inside an iframe or with `?authPopup=true`, with a popup-to-redirect fallback on blockers. Also the returning-redirect provider (a one-shot sessionStorage marker makes a redirect that came home empty loud instead of silent) and the accidental-signup reversal: Google auto-creates an account during a signin attempt, so the reversal deletes it, signs out, and shows an inline error — and marks the uid for `auth/orphan.js` when that delete fails | `shouldUseAuthPopup`, `handleRedirectResult`, `signInWithProvider`, `reverseAccidentalSignup` |
-| `auth/orphan.js` | The failed-delete backstop ([#703](https://github.com/omegajs-dev/omega/issues/703)): a reversal whose `.delete()` fails leaves a live account with no consent record, and nothing about the account says so afterwards (a self-read is always allowed, and every account is consent-less until the `/user/signup` post lands), so the browser that failed the delete marks the uid in `omega.storage`. `core/js/core/auth.js` retries the delete at auth-ready for THAT uid and nothing else: an account with legal consent on record is never touched, and a deliberate signup clears the markers before Firebase is called. A second failure signs the user out, reports it, and keeps the marker for the next visit | `markOrphanedAccount`, `clearOrphanMarkers`, `retryOrphanCleanup` |
-| `auth/session-params.js` | The URL-parameter session behaviors: `?authSignout=true` (sign out, then strip the param so reloads do not loop), `?authCustomToken=…` (admin impersonation and custom-token sign-in, which owns its own post-signin navigation), `?authPrivateKey=…` (the durable-URL lane for an OBS dock, a kiosk, or a bookmark: a custom token expires in an hour, so the key buys a fresh one at `POST /omega/user/token` on every load, is stripped from the address bar BEFORE the page moves, and is never logged, notified, or captured), `returnUrl` propagation into every auth link on the page, and the move to the brand's own host when `client.auth.config.allowSubdomainAuth` is false: a page on a subdomain of `brand.url`'s host goes to that host, path and query kept, and any other host stays, as every page does where no `brand.url` is known | `handleAuthSignout`, `handleCustomTokenSignin`, `handlePrivateKeySignin`, `updateReturnUrl`, `checkSubdomainAuth` |
+| `auth/forms.js` | FormManager wiring for the three forms (built with `autoReady: false`, since the boot sequence calls `ready()` itself), the shared validation that only checks email and password when the pressed button's `data-provider` is `email`, and the provider-aware submit handler. A sign-up keeps its ticks (`auth/terms.js`) BEFORE any Firebase call, so they survive the redirect after it | `initializeSigninForm`, `initializeSignupForm`, `initializeResetForm` |
+| `auth/email.js` | Email and password flows. Signup falls back to signing the user in when the address is already in use; reset reports success even for an unknown address, to avoid email enumeration; and each error lands on the field it belongs to (Firebase collapses wrong-email and wrong-password into one code, so both fields get the shared message) | `handleEmailSignin`, `signInWithEmail`, `handleEmailSignup`, `handlePasswordReset` |
+| `auth/oauth.js` | Provider flows: redirect by default, popup only inside an iframe or with `?authPopup=true`, with a popup-to-redirect fallback on blockers. Also the returning-redirect provider (a one-shot sessionStorage marker makes a redirect that came home empty loud instead of silent) and the accidental-signup reversal: Google auto-creates an account during a signin attempt, so the reversal deletes it, signs out, and shows an inline error, and marks the uid for `auth/orphan.js` when that delete fails. A provider refused because its address has an account already: the page names both ways on ([above](#the-social-buttons)) | `shouldUseAuthPopup`, `handleRedirectResult`, `signInWithProvider`, `connectPendingProvider`, `reverseAccidentalSignup` |
+| `auth/orphan.js` | The failed-delete backstop ([#703](https://github.com/omegajs-dev/omega/issues/703)). A reversal whose `.delete()` fails leaves a live account with no consent record, as every new account is until its ticks are sent, so the browser that failed the delete marks the uid in `omega.storage`. `core/js/core/auth.js` retries the delete for THAT uid alone, once its account was read: one with legal consent on record is never touched, and a deliberate signup clears the markers before Firebase is called. A second failure signs the user out, reports it, and keeps the marker for the next visit | `markOrphanedAccount`, `clearOrphanMarkers`, `retryOrphanCleanup` |
+| `auth/return-url.js` | The one way back after a sign-in (above): keeps the address for the tab, checks it, leaves for it. It also keeps, under `authPages`, the auth pages the tab has opened, a brand's own among them, so none of them is ever the page to come back to | `keepReturnUrl`, `keepPageBefore`, `readReturnUrl`, `followReturnUrl`, `switchAccount` |
+| `auth/routes.js` | The routes of omega's own sign-in pages and of the short links that lead to them (`/login`, `/join`, ...) | `AUTH_PAGES`, `isAuthRoute`, `pageOf` |
+| `auth/terms.js` | The terms (above): the two boxes, the ticks of a sign-up until the backend has them, and the pages open before a person agrees | `OPEN_BEFORE_TERMS`, `isOpenBeforeTerms`, `readTicks`, `keepTicks`, `claimTicks`, `validateConsent`, `clearConsentErrorOnChange` |
+| `auth/delete-account.js` | The form that deletes the account of the person signed in, behind the account page's own section and the link on `/agree`: it asks for `DELETE`, sends the request and signs out | `setupDeleteForm` |
+| `auth/session-params.js` | The URL-parameter session behaviors, below | `handleAuthSignout`, `handleCustomTokenSignin`, `handlePrivateKeySignin`, `checkSubdomainAuth` |
+| `auth/address-credentials.js` | Takes out of the page's address, before anything else on the page runs, what nobody else may read: a sign-in token or key, and what two pages' own links carry ([below](#sign-ins-by-address)). The page that needs one asks with `takeCredential(name)` | `holdsSignIn`, `takeCredential` |
+| `auth/provider-name.js` | What a person reads for a way to sign in, by Firebase's id: the name its button carries, else omega's own word for one no config names (`Password`, `Apple`), else the id | `providerName` |
 | `auth/errors.js` | Pure Firebase error translation, no DOM and no form state: which codes belong on the password field, the short message for each, which codes are user-caused and therefore never worth a Sentry capture, and pulling a `@omega.js/backend` blocking-function message (rate limit, disposable email) back out of the opaque `auth/internal-error` blob | `isPasswordError`, `passwordErrorMessage`, `isUserError`, `extractBlockingFunctionMessage` |
 | `auth/tracking.js` | GA4, Facebook Pixel, and TikTok Pixel events for the three auth outcomes | `trackLogin`, `trackSignup`, `trackPasswordReset` |
 | `auth/password-toggle.js` | The password eye, registered once as the `password-toggle` click trigger on `@omega.js/client`'s shared trigger registry ([#16](https://github.com/omegajs-dev/omega/issues/16)). `core/js/main.js` calls it, so it is armed on every page before any page module runs, and delegation covers input groups rendered after boot | `setupPasswordToggle` |
+
+### Sign-ins by address
+
+- `?authSignout=true` signs out, then takes the parameter off, so a reload does not loop.
+- `?authCustomToken=…` signs in with a custom token (an admin's "sign in as", `omega auth:token`). It leaves the page itself, for the address to come back to.
+- `?authPrivateKey=…` is the durable-URL lane, for an OBS dock, a kiosk or a bookmark. A custom token expires in an hour, so the key buys a fresh one at `POST /omega/user/token` on every load. It is never logged, notified or captured.
+- **Both credentials leave the address as the page's script loads**, on every page, ahead of all else it runs. So no analytics provider, no kept first page and no address to come back to ever holds one. An old `?authToken=` goes the same way.
+- **What two pages' own links carry leaves the address the same way**: `code` and `state` of `/connections/callback`, `email` and `sig` of `/portal/email-preferences`.
+  - The values stay in the page's history entry, so a reload still has them.
+  - The list is by page. Any other page keeps a `code` or an `email` of its own in its address.
+- A sign-in by address that fails shows why and gives the page back, so its form works.
+- `client.auth.config.allowSubdomainAuth: false` moves a page on a subdomain of `brand.url`'s host to that host, path, query and the address to come back to kept. Any other host stays, as every page does where no `brand.url` is known.
 
 ## See also
 

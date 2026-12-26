@@ -222,23 +222,16 @@ describe('url-helpers (cross-context)', () => {
 
     // The baked `dev.origin` (the live website's published origin, scheme
     // included) is the complete fact and outranks the env port, on the REAL
-    // main-process omega shape; getAuthUrl rides it by construction.
+    // main-process omega shape.
     test('getWebsiteUrl: dev follows the baked dev.origin over OMEGA_WEBSITE_PORT', step(() => {
       const origDev = omega.config.dev;
       try {
-        const env = ownEnv({ OMEGA_WEBSITE_PORT: '4001' });
         omega.config.dev = { origin: 'https://localhost:4123' };
-        return {
-          website: omega.getWebsiteUrl('development', { env }),
-          authOrigin: new URL(omega.getAuthUrl('development', undefined, { env })).origin,
-        };
+        return omega.getWebsiteUrl('development', { env: ownEnv({ OMEGA_WEBSITE_PORT: '4001' }) });
       } finally {
         if (origDev !== undefined) omega.config.dev = origDev; else delete omega.config.dev;
       }
-    }), ({ website, authOrigin }) => {
-      assert.strictEqual(website, 'https://localhost:4123');
-      assert.strictEqual(authOrigin, 'https://localhost:4123');
-    });
+    }), (website) => assert.strictEqual(website, 'https://localhost:4123'));
 
     test('getWebsiteUrl: prod returns config.brand.url', step(() => {
       omega.config.brand = omega.config.brand || {};
@@ -261,97 +254,6 @@ describe('url-helpers (cross-context)', () => {
     }), ({ threw, message }) => {
       assert.strictEqual(threw, true);
       assert.match(message, /brand\.url/);
-    });
-
-    // Assert by DECOMPOSING the URL with the same parsing the website performs
-    // (searchParams round-trip), not by string-matching encodings.
-    test('getAuthUrl: chains /signin → /token → <brand.id>://auth/token (dev)', step(() => {
-      omega.config.brand = omega.config.brand || {};
-      const origId = omega.config.brand.id;
-      omega.config.brand.id = 'demo';
-      try {
-        return withClassicBakedPorts(omega, () => {
-          const url = new URL(omega.getAuthUrl('development'));
-          const tokenUrl = new URL(url.searchParams.get('returnUrl'));
-          return {
-            origin: url.origin,
-            pathname: url.pathname,
-            tokenOrigin: tokenUrl.origin,
-            tokenPathname: tokenUrl.pathname,
-            returnUrl: tokenUrl.searchParams.get('returnUrl'),
-          };
-        });
-      } finally {
-        if (origId !== undefined) omega.config.brand.id = origId; else delete omega.config.brand.id;
-      }
-    }), ({ origin, pathname, tokenOrigin, tokenPathname, returnUrl }) => {
-      assert.strictEqual(origin, 'https://localhost:4000');
-      assert.strictEqual(pathname, '/signin');
-      assert.strictEqual(tokenOrigin, 'https://localhost:4000');
-      assert.strictEqual(tokenPathname, '/token');
-      assert.strictEqual(returnUrl, 'demo://auth/token');
-    });
-
-    test('getAuthUrl: prod rides brand.url', step(() => {
-      omega.config.brand = omega.config.brand || {};
-      const origId = omega.config.brand.id;
-      const origUrl = omega.config.brand.url;
-      omega.config.brand.id = 'demo';
-      omega.config.brand.url = 'https://example.com';
-      try {
-        const url = new URL(omega.getAuthUrl('production'));
-        const tokenUrl = new URL(url.searchParams.get('returnUrl'));
-        return {
-          origin: url.origin,
-          pathname: url.pathname,
-          tokenOrigin: tokenUrl.origin,
-          returnUrl: tokenUrl.searchParams.get('returnUrl'),
-        };
-      } finally {
-        if (origId !== undefined) omega.config.brand.id = origId; else delete omega.config.brand.id;
-        if (origUrl !== undefined) omega.config.brand.url = origUrl; else delete omega.config.brand.url;
-      }
-    }), ({ origin, pathname, tokenOrigin, returnUrl }) => {
-      assert.strictEqual(origin, 'https://example.com');
-      assert.strictEqual(pathname, '/signin');
-      assert.strictEqual(tokenOrigin, 'https://example.com');
-      assert.strictEqual(returnUrl, 'demo://auth/token');
-    });
-
-    // The dev loopback return channel (lib/auth-flow.js) swaps the final hop.
-    test('getAuthUrl: optional returnUrl overrides the final hop', step(() => {
-      omega.config.brand = omega.config.brand || {};
-      const origId = omega.config.brand.id;
-      omega.config.brand.id = 'demo';
-      try {
-        const loopback = 'http://127.0.0.1:49152/auth/token?state=abc';
-        return withClassicBakedPorts(omega, () => {
-          const url = new URL(omega.getAuthUrl('development', loopback));
-          const tokenUrl = new URL(url.searchParams.get('returnUrl'));
-          return { loopback, tokenPathname: tokenUrl.pathname, returnUrl: tokenUrl.searchParams.get('returnUrl') };
-        });
-      } finally {
-        if (origId !== undefined) omega.config.brand.id = origId; else delete omega.config.brand.id;
-      }
-    }), ({ loopback, tokenPathname, returnUrl }) => {
-      assert.strictEqual(tokenPathname, '/token');
-      assert.strictEqual(returnUrl, loopback);
-    });
-
-    test('getAuthUrl: throws when brand.id missing', step(() => {
-      const orig = omega.config.brand?.id;
-      if (omega.config.brand) delete omega.config.brand.id;
-      try {
-        return withClassicBakedPorts(omega, () => {
-          const message = thrownBy(() => omega.getAuthUrl('development'));
-          return { threw: message !== null, message };
-        });
-      } finally {
-        if (orig !== undefined) omega.config.brand.id = orig;
-      }
-    }), ({ threw, message }) => {
-      assert.strictEqual(threw, true);
-      assert.match(message, /brand\.id/);
     });
 
     // With no argument, the getters take the CURRENT environment, which is

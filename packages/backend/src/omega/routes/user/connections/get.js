@@ -1,5 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { buildContext, connectionRecords, resolveConnection, returnUrlError } from './_context.js';
+import { buildContext, connectionRecords, resolveConnection, returnUrlError, missingClientId } from './_context.js';
 import { disabledProviderError } from './_providers.js';
 import { generateCsrfToken, generatePkcePair, encryptState } from './_state.js';
 import { buildGrantContext, runStep } from './_grant.js';
@@ -56,8 +56,10 @@ async function processAuthorize(context) {
     return ctx.respond(invalidReturn.message, { code: invalidReturn.code });
   }
 
-  if (!clientId) {
-    return ctx.respond(`Missing client_id for ${data.provider} provider`, { code: 500 });
+  const noClientId = missingClientId(clientId, data.provider);
+
+  if (noClientId) {
+    return ctx.respond(noClientId.message, { code: noClientId.code });
   }
 
   // Generate CSRF token

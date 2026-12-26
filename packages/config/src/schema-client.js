@@ -13,6 +13,8 @@ const CLIENT_SECTIONS = {
   advertising: true,
   analytics: true,
   app:         true,
+  // What a page calls each way to sign in, and never the backend's cap on sign-ups beside it
+  auth:        ['providers'],
   brand:       true,
   captcha:     true,
   client:      true,
@@ -81,6 +83,13 @@ const CLIENT_RULES = [
     required:    false,
     default:     true,
     description: 'The exit-intent offer popup (default true). false ships no popup at all; its copy, timeout and avatars live under client.exitPopup.config.',
+  },
+  {
+    path:        'client.pushNotifications.enabled',
+    type:        'boolean',
+    required:    false,
+    default:     true,
+    description: 'Push notifications in the browser (default true). false asks nobody for them: no question after a sign-in, a payment or a while on the site, and no push card on the account page. How long the site waits before it asks lives under client.pushNotifications.config.',
   },
   {
     path:        'client.serviceWorker.enabled',

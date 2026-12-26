@@ -21,6 +21,7 @@ const { readProcessRow } = require('../../../dist/vendor/devkit/process-tree.js'
 const { describe, test, suiteTimeout, needs, mkTmp, ownEnv, changedEnvNames, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, holdPort, childEnv } = require('../../lib/_backend-target.js');
 const { bootableCommand } = require('../../lib/_bootable-command.js');
+const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
 const frameworkPackage = require('../../../package.json');
 
 // Ten cases that boot or start a program at the kit's own limit, and two at four spawns each, so a case ends on its own verdict first
@@ -233,22 +234,19 @@ async function withBumpedBoot(project, fn, env = ownEnv()) {
 
 // A firebase whose first boot dies as one does when Firestore itself loses its port (exit 1, no port named), once
 // `lost` exists beside it; its next boot comes up.
-const LOSING_FIREBASE = `#!/bin/sh
-here=$(dirname "$0")
+const LOSING_FIREBASE = firebaseScript(`here=$(dirname "$0")
 if [ -e "$here/booted" ]; then echo 'All emulators ready!'; exec sleep 60; fi
 : > "$here/booted"
 while [ ! -e "$here/lost" ]; do sleep 0.05; done
 echo 'firestore: Fatal error occurred: Firestore Emulator has exited with code: 1, stopping all running emulators'
 exit 1
-`;
+`);
 
 // A firebase that notes how it was run beside itself and comes up at once; a `--version` probe is no run.
-const NOTING_FIREBASE = `#!/bin/sh
-[ "$1" = "--version" ] && exit 0
-echo "$*" >> "$(dirname "$0")/ran"
+const NOTING_FIREBASE = firebaseScript(`echo "$*" >> "$(dirname "$0")/ran"
 echo 'All emulators ready!'
 exec sleep 60
-`;
+`);
 
 /**
  * `script` as the `firebase` an env finds first on its PATH.

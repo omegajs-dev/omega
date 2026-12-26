@@ -359,8 +359,8 @@ async function getVertById(omega, id, options) {
  * markup, css, and script contract. This function only maps the stored vert
  * shape onto the renderer's options; no template lives here.
  *
- * Node >=22.22 (the declared engines floor; the Functions runtime is 22)
- * loads the client's ESM module through require() directly.
+ * Node 24 (the declared engines floor) loads the client's ESM module through
+ * require() directly.
  */
 async function renderVertUnit(options) {
   const vert = options.vert || {};

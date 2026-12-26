@@ -6,10 +6,8 @@
  */
 
 const chalk = require('chalk').default;
-const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 
-const { writeConfigValues, resolveConfigPath, schemaRule, getAtPath, FILE_NAME } = require('@omega.js/config');
+const { writeConfigValues, resolveConfigPath, readConfigFile, schemaRule, getAtPath, FILE_NAME } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { answerHome, isShared, savedFor } = require('./answer-home.js');
 const { dryRunPlan } = require('./run-gates.js');
@@ -26,7 +24,7 @@ const CONFIG_FILE = `config/${FILE_NAME}`;
  */
 function writtenConfig(root) {
   const file = resolveConfigPath(root);
-  return file ? JSON5.parse(jetpack.read(file)) : null;
+  return file ? readConfigFile(file) : null;
 }
 
 /**

@@ -1,20 +1,14 @@
 /**
- * A target's dependency checks, split by when they run:
- *
- *   ensurePeerDependencies  on every verb, from each framework's `ensureTarget`:
- *                           the target cannot build without them
- *   updateManager           in the deploy precheck: asks the npm registry whether
- *                           the framework itself is stale
- *
- * What differs per framework is data passed in: the peer-dep install-location map
- * and the framework's own `safeInstall`.
+ * A target's peer dependencies, which it cannot build without: checked on every verb,
+ * from each framework's `ensureTarget`. What differs per framework is data passed in:
+ * the install-location map and the framework's own `safeInstall`.
  */
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const version = require('wonderful-version');
 const chalk = require('chalk').default;
-const { getLatestVersion } = require('./npm-registry.js');
+const { saveFlag } = require('./update.js');
 
 /**
  * The consumer manifest at `projectDir`, its two dependency sections normalized.
@@ -52,11 +46,11 @@ function isVersionSpec(spec) {
   return !!spec && spec !== 'latest' && spec !== '*' && !spec.startsWith('file:');
 }
 
-function install({ projectDir, project, log, safeInstall, pkg, ver, location, ignoreScripts, env }) {
+function install({ projectDir, project, log, safeInstall, pkg, ver, location, spec, env }) {
   ver = ver === 'latest' || !ver ? 'latest' : version.clean(ver);
 
-  const command = `npm install ${pkg}@${ver} ${location || '--save'}${ignoreScripts ? ' --ignore-scripts' : ''}`;
-  log(`Installing: ${command}`);
+  const command = `npm install ${pkg}@${ver} ${location || '--save'} --ignore-scripts${saveFlag(pkg, spec)}`;
+  log(`Installing: ${pkg}@${ver}`);
 
   // The target, never the process cwd: a brand-root fan-out scaffolds targets in-process.
   return safeInstall(command, { log: true, config: { cwd: projectDir }, env })
@@ -70,8 +64,8 @@ function install({ projectDir, project, log, safeInstall, pkg, ver, location, ig
 
 /**
  * Install any peer dependency the target is missing or behind on, lifecycle scripts
- * skipped. A MAJOR gap installs nothing and prints the by-hand command, so no verb
- * moves a brand across a major silently.
+ * skipped, each saved in the shape its manifest held. A MAJOR gap installs nothing and
+ * prints the by-hand command, so no verb moves a brand across a major silently.
  * @param {object} input - `projectDir`, the target root, and `log`, a line logger.
  * @param {object} input.package - The framework manifest (its peerDependencies).
  * @param {function} input.warn - Warning logger (the major-gap refusal).
@@ -106,53 +100,8 @@ async function ensurePeerDependencies({ projectDir, package: frameworkPackage, l
       continue;
     }
 
-    await install({ projectDir, project, log, safeInstall, pkg: dependency, ver, location, ignoreScripts: true, env });
+    await install({ projectDir, project, log, safeInstall, pkg: dependency, ver, location, spec: installedSpec, env });
   }
 }
 
-/**
- * Is the installed framework the latest published one? Hits the npm registry,
- * so it rides `omega deploy`'s network precheck, never a build.
- * @param {object} input
- * @param {string} input.projectDir - The target root.
- * @param {object} input.package - The framework manifest.
- * @param {function} input.log - Line logger.
- * @param {function} input.error - Error logger.
- * @param {function} input.safeInstall - The framework's install runner.
- * @param {boolean} [input.dryRun] - Say the version it would install, and install nothing.
- * @param {object} [input.env] - The environment npm's registry setting is read from and the install runs in (default: process.env).
- */
-async function updateManager({ projectDir, package: frameworkPackage, log, error, safeInstall, dryRun, env = process.env }) {
-  const project = readProject(projectDir);
-
-  // Either section counts: the framework is a build-time dep,
-  // but web/backend accept dependencies too; one rule everywhere.
-  const installedVersion = project.devDependencies[frameworkPackage.name] || project.dependencies[frameworkPackage.name];
-
-  if (!installedVersion) {
-    throw new Error(`No installed version of ${frameworkPackage.name} found in dependencies or devDependencies.`);
-  }
-
-  const latestVersion = (await getLatestVersion(frameworkPackage.name, { env })) || '0.0.0';
-
-  const isUpToDate = version.is(installedVersion, '>=', latestVersion);
-  const levelDifference = version.levelDifference(installedVersion, latestVersion);
-
-  logVersionCheck(log, frameworkPackage.name, installedVersion, latestVersion, isUpToDate);
-
-  if (installedVersion.startsWith('file:')) {
-    return;
-  }
-
-  if (!isUpToDate) {
-    if (levelDifference === 'major' && installedVersion !== 'latest') {
-      return error(`Major version difference detected. Please update to ${latestVersion} manually.`);
-    }
-    if (dryRun) {
-      return log(`DRY RUN, would install: ${frameworkPackage.name}@${latestVersion}`);
-    }
-    await install({ projectDir, project, log, safeInstall, pkg: frameworkPackage.name, ver: latestVersion, env });
-  }
-}
-
-module.exports = { readProject, ensurePeerDependencies, updateManager, logVersionCheck };
+module.exports = { readProject, ensurePeerDependencies, logVersionCheck };

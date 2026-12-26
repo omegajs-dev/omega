@@ -1,9 +1,11 @@
 // Main-process tests for the outside-link guard on every window the framework
 // makes: an http(s) or mailto: address goes to the system, never into the app, and
-// nothing else gets out. Pages are driven from main through executeJavaScript;
+// nothing else gets out. A window that shows the brand's own website moves within it.
+// Pages are driven from main through executeJavaScript;
 // only shell.openExternal is swapped, for a recorder, so nothing leaves the machine.
 
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const assert = require('node:assert/strict');
@@ -26,14 +28,21 @@ function stageView(name) {
   return dir;
 }
 
+// The staged folders go only when no other run still holds a view there.
+function removeViewsDir() {
+  for (const dir of [viewsDir(), path.dirname(viewsDir())]) {
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+  }
+}
+
 // Run `fn` with a named window on its own staged view, every shell.openExternal
-// call recorded, and every window and view the case made removed after it.
+// call recorded, and every window and view the case made removed after it. Every case
+// names a recorder of its own, so none is put back.
 async function withNamedWindow({ omega, waitFor }, label, fn) {
   const electron = require('electron');
   const name = `external-links-${process.pid}-${label}`;
   const dir = stageView(name);
   const opened = [];
-  const original = electron.shell.openExternal;
   const before = new Set(electron.BrowserWindow.getAllWindows());
   electron.shell.openExternal = async (url) => { opened.push(url); };
   try {
@@ -42,13 +51,44 @@ async function withNamedWindow({ omega, waitFor }, label, fn) {
     const extraWindows = () => electron.BrowserWindow.getAllWindows().filter((each) => !before.has(each) && each !== win);
     return await fn({ win, dir, opened, extraWindows });
   } finally {
-    electron.shell.openExternal = original;
     for (const each of electron.BrowserWindow.getAllWindows()) {
       if (!before.has(each) && !each.isDestroyed()) each.destroy();
     }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+// Run `fn` as withNamedWindow does, with the brand's website on a local server beside it: a page
+// at every path of `host`, one with `?to=` redirecting there, and the site itself at `site`,
+// which stands under the path `under`. Every case of that app names a site of its own to it.
+async function withWebsite(handed, label, fn, { under = '' } = {}) {
+  const server = http.createServer((request, response) => {
+    const to = new URL(request.url, 'http://127.0.0.1').searchParams.get('to');
+    if (to) return response.writeHead(302, { location: to }).end();
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<!doctype html><title>site</title>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const host = `http://127.0.0.1:${server.address().port}`;
+  const site = `${host}${under}`;
+  handed.omega.config.dev = { origin: site };
+  try {
+    return await withNamedWindow(handed, label, (named) => fn({ ...named, host, site }));
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+// Every move that goes out to the system browser, by the page the window is on and the link's address.
+// The path beside the site's own starts the same: a check of the text alone would let it through.
+const WAYS_OUT = {
+  'the app\'s own files to the website': { to: ({ site }) => `${site}/pricing` },
+  'the website to another site': { from: ({ site }) => `${site}/pricing`, to: () => `${OUTSIDE}/pricing` },
+  'the website to another path of its host, where it stands under one': {
+    under: '/repo', from: ({ site }) => `${site}/pricing`, to: ({ host }) => `${host}/repo-two/pricing`,
+  },
+};
 
 // Arm a watch for the window's next finished load; the function it returns
 // waits for that load under the shared timeout.
@@ -93,12 +133,7 @@ async function pageFacts(win, dir, page = 'index.html') {
 describe('outside links in a named window open in the system browser (main)', () => {
   inApp('main', ({ test, after, waitFor, omega }) => {
     const handed = { omega, waitFor };
-    after(() => {
-      // The staged folders go only when no other run still holds a view there.
-      for (const dir of [viewsDir(), path.dirname(viewsDir())]) {
-        if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-      }
-    });
+    after(removeViewsDir);
 
     test('window.open of an https address opens no window and asks the system browser once', () => withNamedWindow(handed, 'open', async ({ win, opened, extraWindows }) => {
       const url = `${OUTSIDE}/open`;
@@ -242,6 +277,78 @@ describe('outside links in a named window open in the system browser (main)', ()
       return { handle, opened };
     }), ({ handle, opened }) => {
       assert.strictEqual(handle, true, 'window.open answered a window');
+      assert.deepStrictEqual(opened, []);
+    });
+  });
+
+  // An app of its own: these say where the brand's website stands, which the app reads off its one config.
+  inApp('main', ({ test, after, waitFor, omega }) => {
+    const handed = { omega, waitFor };
+    after(removeViewsDir);
+
+    // The way back from the website's /signin, where a window is sent when the app's session changes.
+    test('a window that shows the brand\'s website moves within that website, and asks the system browser nothing', () => withWebsite(handed, 'site', async ({ win, site, opened }) => {
+      const url = `${site}/account?tab=billing`;
+      await win.loadURL(`${site}/signin?authSignout=true`);
+
+      const moved = nextLoad(waitFor, win);
+      await clickLink(win, url);
+      await moved();
+      return { url, shown: win.webContents.getURL(), opened };
+    }), ({ url, shown, opened }) => {
+      assert.strictEqual(shown, url);
+      assert.deepStrictEqual(opened, []);
+    });
+
+    for (const [at, [move, { under, from, to }]] of Object.entries(WAYS_OUT).entries()) {
+      test(`a plain link from ${move} leaves the window where it is and asks the system browser once`, () => withWebsite(handed, `way-out-${at}`, async ({ win, opened, ...site }) => {
+        if (from) await win.loadURL(from(site));
+        const [before, url] = [win.webContents.getURL(), to(site)];
+        await clickLink(win, url);
+
+        await waitFor(() => opened.length > 0);
+        return { before, after: win.webContents.getURL(), url, opened };
+      }, { under }), ({ before, after: shown, url, opened }) => {
+        assert.deepStrictEqual(opened, [url]);
+        assert.strictEqual(shown, before);
+      });
+    }
+
+    // An address of the server that redirects to `url`.
+    const redirect = (page, url) => `${page}?to=${encodeURIComponent(url)}`;
+
+    test('a page of the website that redirects to another site leaves the window where it is, and that site opens in the system browser once', () => withWebsite(handed, 'redirect-out', async ({ win, site, opened }) => {
+      const url = `${OUTSIDE}/after-a-redirect`;
+      await win.loadURL(`${site}/pricing`);
+      await clickLink(win, redirect(`${site}/go`, url));
+
+      await waitFor(() => opened.length > 0);
+      return { shown: win.webContents.getURL(), stays: `${site}/pricing`, url, opened };
+    }), ({ shown, stays, url, opened }) => {
+      assert.deepStrictEqual(opened, [url]);
+      assert.strictEqual(shown, stays);
+    });
+
+    test('a page of the website that redirects within it, by two steps, is followed in the window', () => withWebsite(handed, 'redirect-in', async ({ win, site, opened }) => {
+      const url = `${site}/account`;
+      await win.loadURL(`${site}/pricing`);
+
+      const moved = nextLoad(waitFor, win);
+      await clickLink(win, redirect(`${site}/first`, redirect(`${site}/second`, url)));
+      await moved();
+      return { url, shown: win.webContents.getURL(), opened };
+    }, { under: '/repo' }), ({ url, shown, opened }) => {
+      assert.strictEqual(shown, url);
+      assert.deepStrictEqual(opened, []);
+    });
+
+    // What a brand's main.js loads itself is its own order, wherever that site sends it.
+    test('another site that main loads in the window may redirect as it likes', () => withWebsite(handed, 'redirect-elsewhere', async ({ win, host, opened }) => {
+      const url = `${host}/their-page`;
+      await win.loadURL(redirect(`${host}/their-link`, url));
+      return { url, shown: win.webContents.getURL(), opened };
+    }, { under: '/repo' }), ({ url, shown, opened }) => {
+      assert.strictEqual(shown, url);
       assert.deepStrictEqual(opened, []);
     });
   });

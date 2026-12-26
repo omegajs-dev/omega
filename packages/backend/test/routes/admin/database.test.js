@@ -1,11 +1,12 @@
 /**
  * Test: GET/POST /admin/database
- * Tests the admin Realtime Database read/write endpoints
+ * Tests the admin Realtime Database read/write endpoints, and what a write logs
  * Requires admin authentication
  */
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { ADMIN, ownBackend, assertNoneHolds, assertOneHolds } = require('../../lib/_request-lines.js');
 const TEST_PATH = '_test/database-test';
 
 describe('Admin Realtime Database read/write operations', () => {
@@ -84,5 +85,28 @@ describe('Admin Realtime Database read/write operations', () => {
     });
 
     assertError(readResponse, 403, 'Database read should fail for non-admin user');
+  });
+});
+
+describe('An admin who writes a person\'s record to the Realtime Database', () => {
+  test('a-line-holds-the-path-and-the-field-names-and-none-what-stands-in-them', async (t) => {
+    const { admin } = await emulator();
+    const { ask, omega } = await ownBackend(t, { docs: ADMIN.docs });
+    // The run's own database, at a path of the case's own: ownFirestore has none
+    omega.firebase.admin.database = () => admin.database();
+    const ref = admin.database().ref('_test/database-lines');
+    t.after(() => ref.remove());
+    const document = {
+      auth: { uid: 'user-1', email: 'quentin.featherstone@example.com' },
+      personal: { name: { first: 'Quentin', last: 'Featherstone' } },
+      attribution: { source: 'footer' },
+    };
+
+    const { status, text, lines } = await ask({ path: '/omega/admin/database', method: 'POST', body: { path: '_test/database-lines', document }, key: ADMIN.key });
+
+    assert.deepStrictEqual([status, JSON.parse(text)], [200, document], 'the answer is what was written');
+    assert.deepStrictEqual((await ref.get()).val(), document, 'and it is written as it was sent');
+    assertOneHolds(lines, ['_test/database-lines', 'auth', 'personal', 'attribution']);
+    assertNoneHolds(lines, ['quentin', 'featherstone', ...ADMIN.named]);
   });
 });

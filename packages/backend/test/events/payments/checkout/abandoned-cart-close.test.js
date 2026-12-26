@@ -254,7 +254,9 @@ describe('Payment webhook trigger: only a completed purchase closes the owner\'s
     const first = await own.read(CART_PATH);
     assert.strictEqual(first.status, 'completed', `the first run closes the cart; it logged: ${logs.join(' | ').slice(0, 3000)}`);
 
+    await own.admin.firestore().doc(`payments-webhooks/${EVENT_ID}`).update({ status: 'pending' });
     await run({ ...webhookDoc, status: 'completed' });
+    assert.strictEqual((await own.read(`payments-webhooks/${EVENT_ID}`)).status, 'completed', 'the second run went to its end');
     assert.deepStrictEqual((await own.read(CART_PATH)).metadata.updated, first.metadata.updated, 'the second run writes nothing to the completed cart');
   });
 

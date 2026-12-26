@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
 const JSON5 = require('json5');
-const { findSecretKeys, undeclaredAuthoredPaths, pathSteps } = require('@omega.js/config');
+const { findSecretKeys, undeclaredAuthoredPaths, pathSteps, readConfigFile } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { excludeToInclude } = require('@omega.js/devkit/translation-include');
 
@@ -429,13 +429,13 @@ function readLegacyConfigs(root) {
 
   const jekyllPath = path.join(root, 'src', '_config.yml');
   if (fs.existsSync(jekyllPath)) {
-    jekyll = yaml.load(fs.readFileSync(jekyllPath, 'utf8')) || {};
+    jekyll = yaml.load(fs.readFileSync(jekyllPath, 'utf8'), { filename: jekyllPath }) || {};
     files.push(jekyllPath);
   }
 
   const ujmPath = path.join(root, 'config', 'ultimate-jekyll-manager.json');
   if (fs.existsSync(ujmPath)) {
-    ujm = JSON5.parse(fs.readFileSync(ujmPath, 'utf8'));
+    ujm = readConfigFile(ujmPath);
     files.push(ujmPath);
   }
 

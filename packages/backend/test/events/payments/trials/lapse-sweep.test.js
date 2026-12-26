@@ -18,7 +18,7 @@ const { CONFIG, subscriptionPayload, stripeAccount, withStripe, withPayPalReques
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps, applyEnv, happensWithin, CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const DAY = 24 * 60 * 60;
 
@@ -187,14 +187,9 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     assert.strictEqual(seeded.subscription.status, 'active', 'Every candidate starts active on a paid product');
   }));
 
-  test('the-sweep-lapses-what-the-provider-no-longer-has', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
-    const { firestore, pubsub } = await emulator();
-    await pubsub.trigger('omega_cronDaily');
-
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`users/${GONE_UID}`);
-      assert.ok(!!doc?.subscription?.trial?.outcome);
-    }, { timeout: CASE_TIMEOUT, interval: 1000 });
+  test('the-sweep-lapses-what-the-provider-no-longer-has', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async () => {
+    const { firestore, cron } = await emulator();
+    await cron.run('omega_cronDaily');
 
     const gone = await firestore.get(`users/${GONE_UID}`);
 
@@ -207,13 +202,8 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     state.lapsedCancelledAtUNIX = gone.subscription.cancellation.date.timestampUNIX;
   }));
 
-  test('a-cancelled-subscription-lapses-the-same-way', step(async (t) => {
+  test('a-cancelled-subscription-lapses-the-same-way', step(async () => {
     const { firestore } = await emulator();
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`users/${CANCELLED_UID}`);
-      assert.ok(!!doc?.subscription?.trial?.outcome);
-    }, { timeout: 30000, interval: 500 });
-
     const cancelled = await firestore.get(`users/${CANCELLED_UID}`);
 
     assert.strictEqual(cancelled.subscription.trial.outcome, 'lapsed', 'The provider says cancelled: the trial lapsed');
@@ -221,13 +211,8 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     assert.strictEqual(cancelled.subscription.product.id, 'basic', 'A lapsed trial ends on basic');
   }));
 
-  test('a-converted-trial-is-stamped-and-otherwise-untouched', step(async (t) => {
+  test('a-converted-trial-is-stamped-and-otherwise-untouched', step(async () => {
     const { firestore } = await emulator();
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`users/${CONVERTED_UID}`);
-      assert.ok(!!doc?.subscription?.trial?.outcome);
-    }, { timeout: 30000, interval: 500 });
-
     const converted = await firestore.get(`users/${CONVERTED_UID}`);
 
     assert.strictEqual(converted.subscription.trial.outcome, 'converted', 'The provider says active: the trial converted');
@@ -249,8 +234,8 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     assert.strictEqual(aged.subscription.status, 'active', 'The aged candidate is untouched');
   }));
 
-  test('a-second-run-changes-nothing', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
-    const { firestore, pubsub } = await emulator();
+  test('a-second-run-changes-nothing', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async () => {
+    const { firestore, cron } = await emulator();
     // A run that skips every stamped candidate produces no signal of its own, so
     // the grace candidate becomes the marker: aged past the grace window, the
     // SECOND run must lapse it, and its stamp is proof the sweep ran to the end.
@@ -259,12 +244,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
       subscription: { trial: { expires: stamp(expiredUNIX) } },
     }, { merge: true });
 
-    await pubsub.trigger('omega_cronDaily');
-
-    await t.waitFor(async () => {
-      const doc = await firestore.get(`users/${GRACE_UID}`);
-      assert.ok(!!doc?.subscription?.trial?.outcome);
-    }, { timeout: CASE_TIMEOUT, interval: 1000 });
+    await cron.run('omega_cronDaily');
 
     const grace = await firestore.get(`users/${GRACE_UID}`);
     const gone = await firestore.get(`users/${GONE_UID}`);
@@ -329,6 +309,81 @@ describe('Trial-lapse sweep: a PayPal subscription whose plan PayPal no longer h
 
     assert.deepStrictEqual(await own.read(`users/${uid}`), seed[`users/${uid}`], 'a subscription PayPal still has is never lapsed over its missing plan');
     assert.ok(/\b1 failed\b/.test(output), `the run counts it as failed:\n${output}`);
+  });
+});
+
+describe('Trial-lapse sweep: the tracking answer behind a converted trial', () => {
+  test('the-ad-platforms-hear-of-it-by-the-answer-on-its-order-and-by-the-persons-own-only-without-an-order', async (t) => {
+    const refusal = { trackingConsent: { analytics: false, marketing: false, region: 'opt-in' } };
+    // What a person's order says, what their own record says, and whether the record names the order
+    const people = {
+      // Never answered the banner: the checkout stored the answer in effect
+      refused: { onOrder: refusal, onRecord: {}, named: true },
+      // An order from before there was an answer refuses nothing
+      silent: { onOrder: {}, onRecord: {}, named: true },
+      orderless: { onOrder: {}, onRecord: refusal, named: false },
+    };
+    const uidOf = (name) => `_test-trial-consent-${name}`;
+    const expiredUNIX = Math.floor(Date.now() / 1000) - 5 * DAY;
+    const seed = Object.fromEntries(Object.entries(people).flatMap(([name, { onOrder, onRecord, named }]) => {
+      const uid = uidOf(name);
+      const orderId = `${uid}-order`;
+      const resourceId = `${uid}-sub`;
+      const candidate = { ...trialCandidate('test', resourceId, expiredUNIX), ...onRecord };
+      candidate.subscription.payment.orderId = named ? orderId : null;
+
+      return [
+        [`users/${uid}`, candidate],
+        [`payments-orders/${orderId}`, { ...order({ id: orderId, owner: uid, productId: 'premium', resourceId, status: 'active' }), ...onOrder }],
+      ];
+    }));
+    const uids = Object.keys(people).map(uidOf);
+    const own = await ownFirestore({ docs: seed, authUids: uids });
+    // Only production reaches a platform, and both are clouds, so `fetch` answers for them
+    t.after(applyEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' }));
+    const omega = ownOmega({
+      config: { ...CONFIG, analytics: { providers: { meta: { id: '_TEST_META_PIXEL' }, tiktok: { id: '_TEST_TIKTOK_PIXEL' } } } },
+      admin: own.admin,
+      env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined },
+    });
+    const asked = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+
+    await sweep({ omega, ctx: ownContext(omega).ctx, context: {} });
+
+    const outcomes = await Promise.all(uids.map(async (uid) => (await own.read(`users/${uid}`)).subscription.trial.outcome));
+    assert.deepStrictEqual(outcomes, ['converted', 'converted', 'converted']);
+    const told = asked.mock.calls.map(({ arguments: [, { body }] }) => JSON.parse(body).data[0].event_id);
+    const silent = `trial_convert.${uidOf('silent')}-sub`;
+    assert.deepStrictEqual(told, [silent, silent], 'Meta and TikTok, once each');
+  });
+});
+
+describe('Trial-lapse sweep: the end of a run', () => {
+  test('comes only once the platform has answered to what the run reported', async (t) => {
+    // No order of the case's: the test provider has no such subscription, so the trial lapsed
+    const uid = '_test-trial-report-awaited';
+    const own = await ownFirestore({ docs: { [`users/${uid}`]: trialCandidate('test', `${uid}-sub`, Math.floor(Date.now() / 1000) - 5 * DAY) }, authUids: [uid] });
+    const omega = ownOmega({ config: CONFIG, admin: own.admin, env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } });
+    const { ctx } = ownContext(omega);
+    const asked = Promise.withResolvers();
+    const answered = Promise.withResolvers();
+    // Google is a cloud, so its one call is answered here
+    ctx.analytics.forUser = () => ({
+      event: () => {
+        asked.resolve();
+        return { sending: answered.promise };
+      },
+    });
+    let ended = false;
+
+    const running = sweep({ omega, ctx, context: {} }).then(() => { ended = true; });
+    await asked.promise;
+    const endedEarly = await happensWithin(t, () => assert.ok(ended), { timeout: 250, interval: 1 });
+    answered.resolve();
+    await running;
+
+    assert.strictEqual(endedEarly, false, 'a function that ends first may be stopped with its request on the way');
+    assert.strictEqual((await own.read(`users/${uid}`)).subscription.trial.outcome, 'lapsed');
   });
 });
 

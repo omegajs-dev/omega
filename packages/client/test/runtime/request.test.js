@@ -34,6 +34,13 @@ async function api(t, answers = []) {
   return { url, calls };
 }
 
+// What a person is shown when a call fails before a whole answer arrived, and its code.
+const TOO_LONG = { code: 'timeout', message: 'The server took too long to answer. Try again.' };
+const UNREACHED = { code: 'network', message: 'We could not reach the server. Check your connection and try again.' };
+
+// The time limit a case gives its call, in ms.
+const LIMIT = 200;
+
 describe('request', () => {
   let createRequest;
   let mergeUsageIntoBindings;
@@ -46,7 +53,6 @@ describe('request', () => {
   // What a request ends with at its own limit, in a browser with no AbortSignal.timeout: on a clock
   // the case moves, once `pending` holds, so it is still open at the last millisecond before the limit.
   async function abortedAtLimit(t, url, { pending, onProperties }) {
-    const limit = 200;
     const native = AbortSignal.timeout;
     t.after(() => { AbortSignal.timeout = native; });
     delete AbortSignal.timeout;
@@ -54,10 +60,10 @@ describe('request', () => {
 
     let ended = null;
     const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null, onProperties });
-    request(url, { auth: false, timeout: limit }).then(() => { ended = new Error('RESOLVED'); }, (error) => { ended = error; });
+    request(url, { auth: false, timeout: LIMIT }).then(() => { ended = new Error('RESOLVED'); }, (error) => { ended = error; });
     await t.waitFor(pending, { timeout: SPAWN_TIMEOUT });
 
-    t.mock.timers.tick(limit - 1);
+    t.mock.timers.tick(LIMIT - 1);
     await new Promise((resolve) => { setImmediate(resolve); });
     assert.strictEqual(ended, null, 'the request is still open before its limit');
     t.mock.timers.tick(1);
@@ -167,15 +173,125 @@ describe('request', () => {
     assert.strictEqual(calls[0].path, '/omega/payments/intent?product=premium&wakeup=true');
   });
 
+  // Each surface's `request` is made here, so none of them checks for a backend itself.
+  test('Request Module > wakeup: a brand with no backend sends none and needs no address for one, and every other request goes', async (t) => {
+    const { url, calls } = await api(t);
+    const request = createRequest({
+      getApiUrl: () => { throw new Error('must not be called'); },
+      getIdToken: () => null,
+      hasBackend: () => false,
+    });
+
+    await request(WAKEUP_ROUTE, { wakeup: true });
+    await request(`${url}/omega/health`, { wakeup: true });
+    // It goes last, so its answer says a ping before it is in
+    await request(`${url}/after`, { auth: false });
+
+    assert.deepStrictEqual(calls.map(({ path }) => path), ['/after']);
+  });
+
   test('Request Module > wakeup: a dead network resolves instead of throwing', async () => {
     const dead = `http://127.0.0.1:${await freePort()}`;
     const request = createRequest({ getApiUrl: () => dead, getIdToken: () => null });
 
-    await assert.rejects(request('/omega/payments/intent', { auth: false }), { message: 'fetch failed' }, 'nothing listens there');
+    await assert.rejects(request('/omega/payments/intent', { auth: false }), { code: 'network' }, 'nothing listens there');
     await request('/omega/payments/intent', { wakeup: true });
     // The refusal arrives after the call has returned, and an unhandled one fails the file.
     await assert.rejects(fetch(dead));
   });
+
+  // The browser's own error stays on `cause`, for a log.
+  test('Request Module > a server that never answers fails as a timeout in plain words, the browser\'s error its cause', async (t) => {
+    const url = await serve(t, () => {});
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+    const error = await request('/silent', { auth: false, timeout: LIMIT }).catch((e) => e);
+
+    assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
+    assert.strictEqual(error.cause.name, 'TimeoutError');
+  });
+
+  for (const [kind, type, part] of [['JSON', 'application/json', '{"a":'], ['text', 'text/plain', 'partial']]) {
+    test(`Request Module > a ${kind} answer that stops halfway fails as a timeout, never as an answer`, async (t) => {
+      const url = await serve(t, (req, res) => {
+        res.writeHead(200, { 'content-type': type });
+        res.write(part);
+      });
+      const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+      await assert.rejects(request('/half', { auth: false, timeout: LIMIT }), TOO_LONG);
+    });
+  }
+
+  test('Request Module > an address where no server listens fails as a network error in plain words, the browser\'s error its cause', async () => {
+    const dead = `http://127.0.0.1:${await freePort()}`;
+    const request = createRequest({ getApiUrl: () => dead, getIdToken: () => null });
+
+    const error = await request('/omega/health', { auth: false }).catch((e) => e);
+
+    assert.deepStrictEqual({ code: error.code, message: error.message }, UNREACHED);
+    assert.ok(error.cause instanceof Error, 'the browser\'s error is kept');
+  });
+
+  test('Request Module > a JSON answer whose connection breaks halfway fails as a network error, never as an answer', async (t) => {
+    const url = await serve(t, (req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"a":', () => res.destroy());
+    });
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+    await assert.rejects(request('/broken', { auth: false }), UNREACHED);
+  });
+
+  test('Request Module > a second try whose server answers succeeds', async (t) => {
+    let calls = 0;
+    const url = await serve(t, (req, res) => {
+      calls += 1;
+      if (calls === 1) return res.destroy();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end('{"ok":true}');
+    });
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+    assert.deepStrictEqual(await request('/omega/health', { auth: false, tries: 2 }), { ok: true });
+  });
+
+  test('Request Module > a whole answer that says it is JSON and is not answers null', async (t) => {
+    const { url } = await api(t, [{ headers: { 'content-type': 'application/json' }, text: 'not json' }]);
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+    assert.strictEqual(await request('/omega/health', { auth: false }), null);
+  });
+
+  test('Request Module > a call its caller stops ends with the caller\'s own error', async (t) => {
+    const stop = new AbortController();
+    const reason = new Error('the page moved on');
+    const url = await serve(t, () => stop.abort(reason));
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+    assert.strictEqual(await request('/silent', { auth: false, signal: stop.signal }).catch((e) => e), reason);
+  });
+
+  // A call no browser can make is a mistake in the code around it, never a server that was not reached.
+  const MISTAKES = {
+    'a header value outside Latin-1': ['/omega/health', { headers: { 'x-name': 'Łódź' } }],
+    'a mistyped address': ['htp//brand.test/omega/health', {}],
+    'a GET with a body': ['/omega/health', { method: 'GET', body: { a: 1 } }],
+  };
+  for (const [what, [address, options]] of Object.entries(MISTAKES)) {
+    test(`Request Module > ${what} throws the browser's own error as it is, with no second try`, async (t) => {
+      const { url, calls } = await api(t);
+      const fetched = t.mock.method(globalThis, 'fetch');
+      const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+      const error = await request(address, { ...options, auth: false, tries: 2 }).catch((e) => e);
+
+      assert.deepStrictEqual([error.name, error.code], ['TypeError', undefined], error.message);
+      assert.notStrictEqual(error.message, UNREACHED.message);
+      assert.ok(fetched.mock.callCount() < 2, 'it was not tried again');
+      assert.deepStrictEqual(calls, [], 'nothing was sent');
+    });
+  }
 
   test('Request Module > a browser with no AbortSignal.timeout still aborts a timed-out request at its limit', async (t) => {
     // A real server that takes the request and never answers it.
@@ -186,7 +302,8 @@ describe('request', () => {
       pending: () => assert.deepStrictEqual(received, ['/never'], 'the request reached the server'),
     });
 
-    assert.deepStrictEqual([error.name, error.message], ['TimeoutError', 'signal timed out']);
+    assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
+    assert.strictEqual(error.cause.name, 'TimeoutError');
   });
 
   test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes at its limit', async (t) => {
@@ -203,7 +320,7 @@ describe('request', () => {
       pending: () => assert.strictEqual(answered, true, 'the headers arrived, and the body is being read'),
     });
 
-    assert.deepStrictEqual([error.name, error.message], ['TimeoutError', 'signal timed out']);
+    assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
   });
 
   test('Request Module > should throw on non-ok responses with code, message, and data attached', async (t) => {

@@ -2,10 +2,65 @@ import { createLogger } from './logger.js';
 
 const logger = createLogger('bindings');
 
+/**
+ * What a field holds while nobody has touched it: its default as the browser reads it, since
+ * a slider or a color with none has a value all the same. A form's reset is what answers it.
+ * @param {HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement} element
+ * @returns {string}
+ */
+function untouchedValue(element) {
+  const form = document.createElement('form');
+  form.append(element.cloneNode(true));
+  form.reset();
+
+  return form.firstChild.value;
+}
+
+/**
+ * What the browser has filled in again: what each field holds now, on a page it came to by Back
+ * or by a reload. It fills in none on any other page.
+ * @returns {WeakMap<Element, string>}
+ */
+function filledAgain() {
+  const isAgain = ['back_forward', 'reload'].includes(performance.getEntriesByType('navigation')[0]?.type);
+  const fields = isAgain ? [...document.querySelectorAll('[data-omega-bind*="@value"]')] : [];
+
+  return new WeakMap(fields.map((element) => [element, element.value]));
+}
+
+/**
+ * Make a value what a form's reset goes back to in this field. Left alone, that stays the last
+ * person's.
+ * @param {HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement} element
+ * @param {string|number} value
+ */
+function setDefault(element, value) {
+  if (element.localName !== 'select') {
+    element.defaultValue = value;
+    return;
+  }
+
+  // The entry on show moves with a menu's default, unless it is put back
+  const { selectedIndex } = element;
+
+  for (const option of element.options) {
+    option.defaultSelected = option.value === String(value);
+  }
+
+  element.selectedIndex = selectedIndex;
+}
+
 class Bindings {
   constructor(omega) {
     this.omega = omega;
     this._context = {};
+
+    // Read as the script starts: what a person types from now on is theirs
+    this._filledAgain = filledAgain();
+
+    // Of each field `@value` has met, `{ value, uid }`: what it held once it was last written,
+    // and the last person signed in then
+    this._fields = new WeakMap();
   }
 
   // Update bindings with new data
@@ -207,8 +262,7 @@ class Bindings {
           return false;
         }
 
-        const inputValue = this._resolvePath(context, expression) ?? '';
-        element.value = inputValue;
+        this._writeField(element, this._resolvePath(context, expression) ?? '', context.auth?.user?.uid);
         return true;
 
       case '@text':
@@ -224,6 +278,29 @@ class Bindings {
         element.textContent = textValue;
         return true;
     }
+  }
+
+  /**
+   * Write a field, unless it holds what the person who is here typed. Their text stays, typed
+   * before the first write or before they signed in too. It never stays for somebody else, and
+   * what the browser filled in again counts as nobody's: it can be the last person's.
+   * @param {HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement} element
+   * @param {string|number} value
+   * @param {string|null} [uid] - who is signed in now
+   */
+  _writeField(element, value, uid) {
+    const met = this._fields.get(element);
+    const isTyped = ![met?.value, untouchedValue(element)].includes(element.value);
+    const isTheirs = met ? !uid || !met.uid || met.uid === uid : element.value !== this._filledAgain.get(element);
+    const isKept = isTyped && isTheirs;
+
+    setDefault(element, value);
+
+    if (!isKept) {
+      element.value = value;
+    }
+
+    this._fields.set(element, { value: isKept ? met?.value : element.value, uid: uid || met?.uid });
   }
 
   // Check if a path should be updated based on updatedKeys

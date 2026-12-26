@@ -15,6 +15,7 @@ const path = require('node:path');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { startProgram } = require('@omega.js/devkit/start-program');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../lib/brand.js');
 const { TARGET_TYPE_ROWS, targetType } = require('@omega.js/config');
@@ -230,6 +231,19 @@ module.exports = async (argv = {}) => {
       continue;
     }
 
+    // Never handed on: a target's own deploy script knows no such flag, and would deploy
+    if (argv.dryRun) {
+      console.log(chalk.dim(`\n⊘ Deploy leg ${target}: ${dryRunLine(`run ${leg.join(' ')} in ${entry.dir}`)}`));
+      found.record.services.push({
+        service: `deploy:${target}`,
+        status: 'skipped',
+        output: null,
+        error: null,
+        reason: 'dry-run: the deploy leg is plan-only here',
+      });
+      continue;
+    }
+
     console.log(chalk.bold(`\n🧪 Deploy leg: ${target} ${chalk.dim(`(${leg.join(' ')} in ${entry.dir})`)}`));
     const ended = await startProgram(leg[0], leg.slice(1), { cwd: entry.path, ...unattended, env: targetEnv(entry, 'deploy', { shell: unattended.env }) }).closed;
     if (ended.stopped !== null) return ended.code;
@@ -250,7 +264,7 @@ module.exports = async (argv = {}) => {
   if (verifyTargets.length > 0) {
     const dryRun = Boolean(argv.dryRun);
     console.log(chalk.bold(`\n🧪 Verify sweep: ${verifyTargets.join(', ')}${dryRun ? chalk.dim(' (dry run: plan only)') : ''}`));
-    found.record.services.push(...await runVerifyLegs(verifyTargets, loadBrand(brandRoot, { env }).config, {}, { dryRun }));
+    found.record.services.push(...await runVerifyLegs(verifyTargets, loadBrand(brandRoot, { env, record: !dryRun }).config, {}, { dryRun }));
   }
 
   const verdict = evaluatePipeline(found.record, { require: requireExtra, scoped: Boolean(argv.service) });

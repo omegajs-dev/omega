@@ -156,6 +156,20 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
     }, TASK_PATH);
   }));
 
+  for (const [named, others, backend] of [
+    ['no target of the type `backend`', { web: { type: 'web' } }, false],
+    ['one, named `api`', { api: { type: 'backend' } }, true],
+  ]) {
+    test(`the snapshot of a brand with ${named} says \`backend: ${backend}\``, step(async () => {
+      const tmp = stageProject({
+        config: JSON.stringify({ brand: { id: 'staged', name: 'Staged' }, targets: { extension: { type: 'extension' }, ...others } }),
+      });
+      await inProject(tmp, async (task) => {
+        assert.strictEqual((await task.composeBuildJson()).config.backend, backend);
+      }, TASK_PATH);
+    }));
+  }
+
   // The wrapper and the subset are the SAME on every browser surface: one
   // declaration decides what goes public, never a per-surface allow list.
   test('the wrapper is { config, package, mode, license, builtAt }, desktop\'s shape', step(async () => {

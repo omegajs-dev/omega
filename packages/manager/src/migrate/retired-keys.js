@@ -376,7 +376,7 @@ const RETIRED_PATHS = {
   },
   brands: {
     replacement: 'nothing: the machine registry ~/.omega/brands.json says where each brand sits',
-    why: 'a company file named its brands\' discovery roots; every load now records its own brand in the machine registry, and a brand finds its company there through `company: { id }`',
+    why: 'a company file named its brands\' discovery roots; a run in a brand records it in the machine registry, and a brand finds its company there through `company: { id }`',
   },
   'brand.contact.person': {
     replacement: 'nothing: the sends sign off as the brand',

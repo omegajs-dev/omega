@@ -19,7 +19,7 @@ describe('Background auth: a brand\'s own user keys', { skip: chromeMissing(__di
   test('background auth.user keeps a brand key of the pushed document', async (t) => {
     const popup = await extension.openPage(t, 'popup');
     const signedOut = await extension.inWorker(({ uid, email }) => {
-      omega.auth._firebaseAuth = { currentUser: { uid, email } };
+      omega.auth._firebaseAuth = stagedSession({ uid, email });
       return omega.auth.user.authenticated;
     }, IDENTITY);
 
@@ -30,7 +30,7 @@ describe('Background auth: a brand\'s own user keys', { skip: chromeMissing(__di
     });
 
     assert.strictEqual(signedOut, false);
-    assert.deepStrictEqual(answer, { needsSync: false });
+    assert.deepStrictEqual(answer, { needsSync: false, signInWaiting: false });
     assert.strictEqual(uid, IDENTITY.uid);
     assert.deepStrictEqual(notes, { created: 3 });
     assert.strictEqual(document.notes.created, 3);

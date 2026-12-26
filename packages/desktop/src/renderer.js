@@ -6,13 +6,14 @@
 // Auth: main is the source of truth for the session and renderers reflect it; only the account
 // crosses the other way. The bridge and its channels: docs/desktop/auth.md.
 
+const { identityOf } = require('@omega.js/account/profile');
 const { Omega: ClientOmega } = require('@omega.js/client');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 const { mergeValue } = require('@omega.js/config/merge');
 const { createShell } = require('./assets/js/core/app-shell.js');
 const LoggerLite = require('./lib/logger-lite.js');
 const { getVersion } = require('./utils/mode-helpers.js');
-const { getWebsiteUrl, getAuthUrl } = require('./utils/url-helpers.js');
+const { getWebsiteUrl } = require('./utils/url-helpers.js');
 
 /**
  * The renderer runtime: @omega.js/client's base class (`auth`, `storage`,
@@ -68,8 +69,9 @@ class Omega extends ClientOmega {
       analyticsBridge: this.desktop.analytics,
     }));
 
-    // Wire the auth bridge: sync with main, listen for broadcasts.
-    await this._wireAuthBridge();
+    // Wire the auth bridge: listen for broadcasts, sync with main. Nobody waits for the sync:
+    // both sides may still be restoring their session, which can take a slow network's time.
+    this._wireAuthBridge();
 
     // Wire declarative theme controls ([data-omega-theme-set]).
     this._wireThemeControls();
@@ -268,17 +270,22 @@ class Omega extends ClientOmega {
     this.dom.whenParsed(start);
   }
 
-  // Bridge between this renderer's auth and main's lib/auth.js.
-  async _wireAuthBridge() {
+  // Bridge between this renderer's auth and main's lib/auth.js. It is wired when this returns;
+  // the promise settles once the sync with main is done.
+  _wireAuthBridge() {
     const { ipc } = this.desktop;
+
+    // How often main has told this window to sign in or out: an answer that is older than
+    // the last time says nothing (_syncWithMain)
+    this._mainSpoke = 0;
 
     // The auth click triggers the extension's pages carry, both opening in the user's
     // browser. `omega-signout` is the client's: main signs out, and this window's own
     // sign-out arrives on the broadcast below.
-    this.triggers.register('signin', () => ipc.invoke('desktop:auth:open-flow'));
+    this.triggers.register('signin', () => this.signIn());
     this.triggers.register('account', () => ipc.invoke('desktop:auth:open-account'));
 
-    // Warm the backend before the waits below: the sync-request ends in main's first backend
+    // Warm the backend before the sync with main: its request ends in main's first backend
     // call, on a function that is cold at every launch. Fire-and-forget and unauthenticated,
     // because the backend answers a wakeup before it authenticates. No API base (a dev build
     // with no stack) is only a warning.
@@ -291,6 +298,7 @@ class Omega extends ClientOmega {
     // Listen for sign-in-with-token broadcasts (main signed in via deep link, or another renderer signed in).
     ipc.on('desktop:auth:sign-in-with-token', async ({ token }) => {
       if (!token) return;
+      this._mainSpoke += 1;
       try {
         await this.auth.signInWithCustomToken(token);
         this.logger.log('signed in via broadcast token.');
@@ -301,6 +309,7 @@ class Omega extends ClientOmega {
 
     // Listen for sign-out broadcasts.
     ipc.on('desktop:auth:sign-out', async () => {
+      this._mainSpoke += 1;
       try {
         await this.auth.signOut();
         this.logger.log('signed out via broadcast.');
@@ -309,17 +318,22 @@ class Omega extends ClientOmega {
       }
     });
 
-    // Every signed-in state's account is pushed to main: main can't run Firestore, so this is
-    // how its `auth.user` learns the REAL account. Main uid-guards the push.
-    let lastUser = null;
+    // Main tells every window when a sign-in begins to wait, and when it waits no more.
+    ipc.on('desktop:auth:sign-in-waiting', ({ waiting }) => this.auth.setSignInWaiting(waiting));
 
-    const push = async (user) => {
-      if (!user.authenticated) return;
+    // Every change of the signed-in account is pushed to main, which follows no record itself:
+    // this is how its `auth.user` hears of one. Main uid-guards the push.
+    let last = null;
+
+    const push = async (state) => {
+      if (!state?.user.authenticated) return;
+      const { user, denied } = state;
       try {
         await ipc.invoke('desktop:auth:account-resolved', {
           uid: user.uid,
           document: user.toJSON(),
           identity: identityOf(user),
+          denied,
         });
       } catch (e) {
         this.logger.warn('account-resolved push failed (non-fatal):', e?.message);
@@ -327,27 +341,40 @@ class Omega extends ClientOmega {
     };
 
     this.auth.listen((state) => {
-      lastUser = state.user;
-      push(state.user);
+      // Never one this window could not read: main keeps its own last one
+      last = state.stale ? null : state;
+      push(last);
     });
 
     // Re-push when MAIN's auth state changes: a renderer that resolved BEFORE main
     // signed in had its push uid-rejected (correctly: main was signed out). When
     // main comes up on the same user, offer the account again.
     ipc.on('desktop:auth:state-changed', (identity) => {
-      if (identity && lastUser && lastUser.uid === identity.uid) {
-        push(lastUser);
+      if (identity && last?.user.uid === identity.uid) {
+        push(last);
       }
     });
 
-    // Sync with main on load. If main has a different state, it'll send back instructions.
+    return this._syncWithMain();
+  }
+
+  // Sync with main on load, once this window has restored its own session. If main has a
+  // different state, it'll send back instructions.
+  async _syncWithMain() {
+    const { ipc } = this.desktop;
+
     try {
-      const current = this.firebaseAuth ? this.firebaseAuth.currentUser : null;
+      const current = await this.auth.sessionUser();
+      const spoke = this._mainSpoke;
       const result = await ipc.invoke('desktop:auth:sync-request', {
         contextUid: current ? current.uid : null,
       });
 
-      if (!result?.needsSync) return;
+      // Not in a window about to be signed in: the line would show until it is
+      this.auth.setSignInWaiting(result.signInWaiting && !result.customToken);
+
+      // A sign-in or a sign-out that came while main was asked is newer than its answer
+      if (!result.needsSync || this._mainSpoke !== spoke) return;
 
       if (result.signOut) {
         await this.auth.signOut();
@@ -362,6 +389,16 @@ class Omega extends ClientOmega {
   }
 
   /**
+   * Start a sign-in through main: the website opens in the person's browser, and main
+   * and every renderer sign in once its answer comes back. The `.omega-signin` trigger
+   * runs this.
+   * @returns {Promise<string>} the address it opened; rejects when it could open none.
+   */
+  signIn() {
+    return this.desktop.ipc.invoke('desktop:auth:sign-in');
+  }
+
+  /**
    * Sign out through main, so main and every renderer sign out together (the
    * desktop:auth:sign-out broadcast). The `.omega-signout` trigger runs this;
    * `omega.auth.signOut()` signs out this renderer alone.
@@ -372,12 +409,16 @@ class Omega extends ClientOmega {
   }
 
   /**
-   * Main's account: `{ uid, document, identity }`, main's authoritative answer
-   * rather than this renderer's own Firebase session.
-   * @returns {Promise<{ uid: string|null, document: object, identity: object|null }>}
+   * Main's account, main's authoritative answer rather than this renderer's own Firebase
+   * session. The paid plan of one that main could not read counts until its renewal date.
+   * @returns {Promise<User>} the class of `omega.auth.user`, signed out when nobody is signed in.
    */
-  getMainUser() {
-    return this.desktop.ipc.invoke('desktop:auth:get-user');
+  async getMainUser() {
+    const { document, identity, stale } = await this.desktop.ipc.invoke('desktop:auth:get-user');
+    // The client's own class: a second import of it here would be another one
+    const { constructor: User } = this.auth.user;
+
+    return new User(document, identity, { stale });
   }
 
   // Desktop's own helpers beside the client's environment four and
@@ -389,25 +430,6 @@ class Omega extends ClientOmega {
   getWebsiteUrl(environment) {
     return getWebsiteUrl(this, environment);
   }
-
-  getAuthUrl(environment, returnUrl) {
-    return getAuthUrl(this, environment, returnUrl);
-  }
-}
-
-/**
- * The identity a `User` was built from, the shape main builds its own from.
- * @param {object} user - a signed-in `User`.
- * @returns {{ uid: string, email: string|null, displayName: string|null, photoURL: string|null, emailVerified: boolean }}
- */
-function identityOf(user) {
-  return {
-    uid: user.uid,
-    email: user.email,
-    displayName: user.profile.displayName,
-    photoURL: user.profile.photoURL,
-    emailVerified: user.profile.emailVerified,
-  };
 }
 
 // The ONE instance, initialized by the view's entry

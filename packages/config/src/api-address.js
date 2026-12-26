@@ -1,8 +1,9 @@
 /**
- * The ONE API address of a brand, and the one test for a host the brand does
- * not own. A brand on its own domain serves its API at `api.<host>`; a brand on
- * a GitHub default Pages host owns no subdomain to put one on, so its API is
- * the Cloud Functions address of its project's `omega_api` function.
+ * The ONE API address of a brand, the one test for a host the brand does not
+ * own, and the name Google's logs give a deployed function. A brand on its own
+ * domain serves its API at `api.<host>`; a brand on a GitHub default Pages host
+ * owns no subdomain to put one on, so its API is the Cloud Functions address of
+ * its project's `omega_api` function.
  *
  * Browser-safe and stdlib-only (the global `URL`), so every surface, browser
  * and Node alike, derives the address from this same function.
@@ -54,4 +55,14 @@ function apiAddress(url, projectId, region = FUNCTIONS_REGION) {
   return projectId ? `https://${region}-${projectId}.cloudfunctions.net/omega_api` : '';
 }
 
-module.exports = { DEFAULT_PAGES_HOST, FUNCTIONS_REGION, isDefaultPagesHost, apiAddress };
+/**
+ * The name Google's logs use for a deployed function: the Cloud Run service it
+ * runs as, in small letters with dashes (`omega_api` is `omega-api`).
+ * @param {string} functionName - The name the backend exports it under.
+ * @returns {string}
+ */
+function runServiceName(functionName) {
+  return functionName.toLowerCase().replaceAll('_', '-');
+}
+
+module.exports = { DEFAULT_PAGES_HOST, FUNCTIONS_REGION, isDefaultPagesHost, apiAddress, runServiceName };

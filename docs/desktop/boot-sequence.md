@@ -13,9 +13,8 @@
 4b. **`theme`** — sets `nativeTheme.themeSource` from the persisted override (storage `theme.appearance`) → config `theme.appearance` → `'system'`, so every renderer (and native UI) resolves the right appearance from its very first paint. Needs storage + ipc only; must run before any window exists. See [themes.md](themes.md).
 4c. **`fontawesome`**: serves the bundled icon SVGs to renderers over IPC (`desktop:fontawesome:get`). Needs ipc only.
 5. **`sentry`** — earliest catchable global handler.
-6. **`protocol`** — single-instance lock + custom scheme register.
-7. **`deepLink`**: argv parse for cold-start, open-url wiring, built-in routes. Its `second-instance` listener is not a boot step: it is prepended when the main module loads, ahead of every brand listener ([deep-link.md](deep-link.md#single-instance-behavior)).
-7b. **`authFlow`**: the sign-in round trip in the user's default browser (`omega.openAuthFlow()`); dev/test return through a loopback listener, since the scheme isn't OS-registered there.
+6. **`protocol`**: single-instance lock, and the app's link types claimed from the system.
+7. **`deepLink`**: omega's own routes. Its listeners for `open-url`, `second-instance` and the app's own start line are no boot step: they are there when the main module loads, ahead of every brand listener, and what they bring is held until step 15 ([deep-link.md](deep-link.md#how-a-link-gets-in)).
 8. **`appState`** — first-launch / launch-count / crash-sentinel / version-change.
 8b. **`context`**: session id, deviceId, OS info, the async geolocation fetch. After storage (it writes deviceId), before analytics (which reads it).
 8c. **`usage`**: opens / hours-total / hours-this-session. After `appState`, whose launch count, install date and last launch and quit times it reads; it stores only `hoursTotal` and has no quit listener ([usage.md](usage.md)).
@@ -23,13 +22,19 @@
 10. **`autoUpdater`** — electron-updater, never blocks.
 11. **`tray`**, **`menu`**, **`contextMenu`**: file-based definitions from `src/integrations/{tray,menu,context-menu}/index.js`. Disable any of them at runtime via `omega.<name>.disable()` (no config flag).
 12. **`startup.initialize`** — applies `setLoginItemSettings`.
-13. **`auth`**: `omega.auth`, the main-side Firebase Auth source of truth, and the IPC handlers every renderer syncs through ([auth.md](auth.md)).
+13. **`auth`**: `omega.auth`, the main-side Firebase Auth source of truth, the sign-in through the website, and the IPC handlers every renderer syncs through ([auth.md](auth.md)).
+    - From here on main restores the saved session and reads the account by itself. No later step waits for it but step 15: main code that needs the person awaits `omega.auth.settled` ([auth.md](auth.md#the-account-in-main)).
 13b. **`remoteConfig`** — hot config from `<brand.url>/data/resources/main.json`. Non-blocking fire-and-forget fetch.
 13c. **`remoteScripts`** — emergency remote code execution from `<brand.url>/data/scripts/main.js`. Non-blocking. Fetches a single JS file; content-hash dedup prevents re-execution until the script changes. Full main-process access.
 13d. **`analytics`**: GA4 Measurement Protocol. Wired AFTER `auth` so it can subscribe with `omega.auth.listen()`.
 13e. **`restartManager`** — external guardian app for crash relaunches (localhost HTTP protocol v1: registers post-ready, heartbeats every 60s, deregisters on quit, silently installs RM when missing; RM self-updates via its own @omega.js/desktop autoUpdater). See [restart-manager.md](restart-manager.md).
-14. **`windows.initialize`**: registers app-level handlers: `window-all-closed` → quit on win/linux; `app.on('activate')` on macOS to surface `main` when the user double-clicks the dock icon (CleanMyMac-style). **Does NOT auto-create any window.** The consumer's main.js calls `omega.windows.create('main', { show: !startup.isLaunchHidden() })` from inside `omega.initialize().then(() => { ... })`. The `main` window is *always* created (so it's in the registry for the activate/second-instance handlers to find), but `show: false` keeps it invisible in hidden launches: tray icon shows immediately, dock icon + window appear only when something explicitly calls `windows.show('main')` (or the user double-clicks the running app).
-15. **`deepLink.markOmegaReady()`**: releases the deep-link dispatch queue. Cold-start URLs (and any early `open-url`) wait here, so a route like `auth/token` never fires before `omega.auth` has Firebase up.
+13f. **The [DEV panel](dev-palette.md)**, in a build that is not production: the answer to its page's one message, ahead of the windows.
+14. **`windows.initialize`**: registers app-level handlers: `window-all-closed` → quit on win/linux; `app.on('activate')` on macOS, which brings `main` up on a click on the dock icon. **Does NOT auto-create any window.**
+    - The consumer's main.js calls `omega.windows.create('main', { show: !startup.isLaunchHidden() })` from inside `omega.initialize().then(() => { ... })`.
+    - The `main` window is *always* created, so it is in the registry for a dock click, a second launch and a link to find. `show: false` keeps it invisible in a hidden launch: the tray icon shows at once, the dock icon and the window when something brings the window up.
+15. **`deepLink.ready()`**: lets out the links that came in during the start, in the order they came, once `omega.auth.settled` has resolved. So a route finds the person signed in, with their plan.
+    - `initialize()` does not wait for that. The links always go out after its `.then()`, where a brand adds its routes and makes its windows.
+    - With a backend that does not answer they wait ten seconds at most.
 
 ## Boot guard
 
@@ -46,7 +51,7 @@ Every desktop app's boot runs under one timer, `lib/_boot-guard.js`, with the si
 - IPC before any other lib: every lib registers its own IPC handlers.
 - Storage before sentry: sentry persists scope data.
 - Theme right after storage: the persisted appearance override must hit `nativeTheme.themeSource` before any renderer paints, or the first frame flashes the wrong appearance.
-- protocol/deepLink before whenReady: argv parsing for cold-start deep links must beat first window creation.
+- protocol/deepLink before whenReady: a duplicate launch must quit before it opens anything, and omega's own routes must be there before a link goes out.
 - whenReady gate is where Electron's app APIs become safe.
 - autoUpdater after whenReady but never blocks boot.
 - File-based integrations (tray/menu/context-menu) after everything that wires their click handlers (e.g. autoUpdater patches the check-for-updates menu item).

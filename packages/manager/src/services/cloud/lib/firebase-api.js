@@ -20,6 +20,8 @@ const OPERATION_FAILED = 'OPERATION_FAILED';
 
 const FIREBASE_API_BASE = 'https://firebase.googleapis.com/v1beta1';
 const SERVICE_USAGE_API_BASE = 'https://serviceusage.googleapis.com/v1';
+// The one Service Usage call v1 does not have
+const SERVICE_IDENTITY_API_BASE = 'https://serviceusage.googleapis.com/v1beta1';
 const IDENTITY_TOOLKIT_API_BASE = 'https://identitytoolkit.googleapis.com/v2';
 const FIREBASE_HOSTING_API_BASE = 'https://firebasehosting.googleapis.com/v1beta1';
 const RESOURCE_MANAGER_V1 = 'https://cloudresourcemanager.googleapis.com/v1';
@@ -39,6 +41,7 @@ class FirebaseAPI {
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath || null,
+      brandRoot: options.brandRoot,
       companyRoot: options.companyRoot,
       scopes: GOOGLE_SCOPES,
       env,
@@ -349,6 +352,23 @@ class FirebaseAPI {
     }
 
     return { enabled: true, services: serviceNames };
+  }
+
+  /**
+   * Have Google make its own account for a service in the project (Pub/Sub's, say).
+   * One that is there already is left as it is.
+   */
+  async generateServiceIdentity(projectId, service) {
+    const projectNumber = await this.getProjectNumber(projectId);
+    const response = await this.request(`${SERVICE_IDENTITY_API_BASE}/projects/${projectNumber}/services/${service}:generateServiceIdentity`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+
+    // Google answers a finished operation outright for one it has made before
+    if (!response.done) {
+      await this.waitForOperation(response.name, SERVICE_IDENTITY_API_BASE);
+    }
   }
 
   // ===========================================================================

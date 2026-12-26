@@ -77,6 +77,7 @@ const ALLOWED_GLOBALS = {
   __omegaMotion: 'the first-paint → main-bundle motion handoff, production behaviour (core/js/first-paint.js)',
   __OMEGA_REVERSING_SIGNUP: 'auth flow coordination across modules, production behaviour',
   __OMEGA_CUSTOM_TOKEN_SIGNIN: 'auth flow coordination across modules, production behaviour',
+  __OMEGA_CONNECTING_PROVIDER: 'auth flow coordination across modules, production behaviour',
   // Kept deliberately: the e2e flows lane reads `window._checkout.state`
   // to assert the checkout bound the URL's product (test/e2e/flows.serial.test.js). It
   // is a machine seam behind omega.isDevelopment(), not a console helper.

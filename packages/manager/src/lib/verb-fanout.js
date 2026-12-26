@@ -13,6 +13,7 @@
 const path = require('node:path');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 
 const { resolveBrandRoot, discoverTargets } = require('./brand.js');
@@ -98,7 +99,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
     // Under --dry-run the run IS the plan line — nothing executes on either
     // lane, and a target that would have been skipped still says so above
     if (resolved.kind === 'plan') {
-      console.log(chalk.dim(`\n⊘ ${label}: dry run: ${resolved.detail}`));
+      console.log(chalk.dim(`\n⊘ ${label}: ${dryRunLine(resolved.what)}`));
       continue;
     }
 

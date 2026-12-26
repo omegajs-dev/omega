@@ -2,8 +2,9 @@
 // builds, so a document resolved here is byte-identical to one resolved there.
 // The browser never assigns `User.generators`: $uuid/$randomId/$apiKey fields
 // resolve to null (real values always come from the backend-written doc).
-import { User } from '@omega.js/account';
+import { AccountHolder, SAVED_KEY, User, sessionUser } from '@omega.js/account';
 import { resolveFeatures } from '@omega.js/account/features';
+import { Activity } from './activity.js';
 import { createLogger } from './logger.js';
 
 const logger = createLogger('auth');
@@ -18,249 +19,250 @@ const SESSION_OVER_CODES = new Set([
   'auth/invalid-refresh-token',
 ]);
 
-class Auth {
+// What an app says while a sign-in it started waits for the person
+const SIGN_IN_WAITS = 'You\'re not signed in yet. Finish on the website, or press Sign in again.';
+
+/**
+ * A page's auth: the Firebase session, and the account of it held as on every target
+ * (`user`, `state`, `settled` and `listen()` are AccountHolder's). The account comes from
+ * Firestore's listener on the person's record, so each change of it reaches the page by itself.
+ */
+class Auth extends AccountHolder {
   constructor(omega) {
+    super({ logger });
+
     this.omega = omega;
-    this._authStateCallbacks = [];
 
-    // Bumped by every auth state change so builds stay strictly ordered: a
-    // signed-in build awaits its account fetch while a signed-out one lands
-    // instantly, so a slow fetch would otherwise land a STALE signed-in state
-    // after a newer signed-out one.
-    this._stateGeneration = 0;
+    // The Firebase user the page's account belongs to, the uid whose record is followed
+    // (null for nobody, and with no Firebase), and what lands a read of it
+    this._firebaseUser = null;
+    this._followedUid = null;
+    this._landRead = null;
 
-    // The newest build's promise (see _buildState), or null before the first
-    this._newestBuild = null;
+    // Ends the listener on the record, or null while none runs
+    this._stopFollowing = null;
 
     // The one probe in flight, or null (see probeSession)
     this._sessionProbe = null;
 
-    // The account as one `User`, never null: signed out until Firebase settles,
-    // then replaced once per auth state change, before anything reads it
-    this.user = new User();
+    // Whether a sign-in waits, and the line that says so, or null (see setSignInWaiting)
+    this._signInWaiting = false;
+    this._$signInNotice = null;
 
-    // The newest LANDED state, `{ user, denied }`, or null until the first one
-    // lands. Every consumer of one auth state change reads this same object.
-    this.state = null;
-
-    // Resolves the first time a state lands and never rejects: once listeners
-    // wait on it, then read the newest landed state
-    this._settledResolve = null;
-    this.settled = new Promise((resolve) => {
-      this._settledResolve = resolve;
-    });
+    // What tells the backend about the person signed in, and hears whether they agreed
+    this._activity = new Activity(omega);
   }
 
   /**
-   * The sign-in's view of a Firebase user: the identity a `User` is built from.
-   * displayName and photoURL fall back to the provider entries, then to the
-   * email prefix and a generated initials avatar, so a profile always has both.
-   * @param {object|null} user - the Firebase user, or null when signed out
-   * @returns {{ uid: string, email: string|null, displayName: string, photoURL: string, emailVerified: boolean }|null}
+   * Who is signed in, once Firebase has restored the saved session.
+   * @returns {Promise<object|null>} the Firebase user, or null: nobody, or no Firebase
    */
-  _identity(user) {
-    if (!user) return null;
-
-    // Get displayName and photoURL from providerData if not set on main user
-    let displayName = user.displayName;
-    let photoURL = user.photoURL;
-
-    // If no displayName or photoURL, check providerData
-    if ((!displayName || !photoURL) && user.providerData && user.providerData.length > 0) {
-      for (const provider of user.providerData) {
-        if (!displayName && provider.displayName) {
-          displayName = provider.displayName;
-        }
-        if (!photoURL && provider.photoURL) {
-          photoURL = provider.photoURL;
-        }
-        // Stop if we found both
-        if (displayName && photoURL) break;
-      }
-    }
-
-    // If still no displayName, use email or fallback
-    if (!displayName) {
-      displayName = user.email ? user.email.split('@')[0] : 'User';
-    }
-
-    // If still no photoURL, use a default avatar service
-    if (!photoURL) {
-      // Use ui-avatars.com which generates avatars from initials
-      const name = displayName || user.email.split('@')[0] || 'ME';
-      const initials = name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-      photoURL = `https://ui-avatars.com/api/?name=${encodeURIComponent(initials)}&size=200&background=random&color=000`;
-    }
-
-    return {
-      uid: user.uid,
-      email: user.email,
-      displayName: displayName,
-      photoURL: photoURL,
-      emailVerified: user.emailVerified === true,
-    };
+  sessionUser() {
+    return sessionUser(this.omega.firebaseAuth);
   }
 
-  // Listen for auth state changes. Every listener receives the state
-  // _landState built, never a build of its own: one account fetch
-  // and one `User` per auth state change, however many listen.
-  listen(options = {}, callback) {
-    // Handle overloaded signatures - if first param is a function, it's the callback
-    if (typeof options === 'function') {
-      callback = options;
-      options = {};
-    }
-
-    // If Firebase can't boot, call back immediately with the signed-out user.
-    // Same condition as initialize(): a projectId-only blob resolves (URL
-    // derivation) but never registers onAuthStateChanged, so no state would
-    // ever land and listeners would hang forever.
+  // AccountHolder's listen(). With no Firebase no state ever lands, so the caller hears the
+  // signed-out user at once. The same condition as initialize(): a config with a project id
+  // alone resolves, for the addresses made from it, and boots no Firebase.
+  listen(options, callback) {
     if (!this.omega._resolveFirebaseConfig()?.apiKey) {
-      callback({
-        user: new User(),
-        denied: false,
-      });
+      const tell = typeof options === 'function' ? options : callback;
+
+      tell({ user: new User(), denied: false, stale: false, termsRequired: false });
 
       return () => {};
     }
 
-    // Once listeners: the first landed state settles them, and they read the
-    // newest landed state at that moment, so a state superseded mid-fetch is
-    // never theirs and nothing re-runs
-    if (options.once) {
-      this.settled.then(() => callback(this.state));
-
-      return () => {};
-    }
-
-    // Persistent listeners: every future state change, plus a catch-up with the
-    // state already landed. The catch-up is async so a listener always hears
-    // about its state after listen() returns, and it is skipped when the
-    // listener unsubscribed or a newer state reached it through the loop first.
-    const unsubscribe = this._subscribe(callback);
-
-    if (this.state) {
-      const landed = this.state;
-
-      Promise.resolve().then(() => {
-        if (this.state === landed && this._authStateCallbacks.includes(callback)) {
-          this._deliver(callback);
-        }
-      });
-    }
-
-    return unsubscribe;
-  }
-
-  // Subscribe to ongoing auth state changes (sign-in, sign-out after initial settle)
-  _subscribe(callback) {
-    this._authStateCallbacks.push(callback);
-
-    return () => {
-      const index = this._authStateCallbacks.indexOf(callback);
-      if (index > -1) {
-        this._authStateCallbacks.splice(index, 1);
-      }
-    };
-  }
-
-  // Hand the landed state to one persistent listener; a throwing listener never
-  // stops the others
-  _deliver(callback) {
-    try {
-      callback(this.state);
-    } catch (error) {
-      console.error('Auth state callback error:', error);
-    }
+    return super.listen(options, callback);
   }
 
   // Called by the Omega instance when Firebase auth state changes. Not awaited
-  // by the caller, since the account fetch must never block Firebase's callback.
+  // by the caller, since the account read must never block Firebase's callback.
   _handleAuthStateChange(firebaseUser) {
-    return this._buildState(firebaseUser);
+    return this._start(firebaseUser);
   }
 
-  /** Wait for Firebase's session restore, re-read the account for the current Firebase user and land it as a new state: resolves with the newest landed `{ user, denied }`. */
+  /**
+   * Read the account anew and tell every listener, changed or not: for a page's own "Try
+   * again". The record is followed, so a page needs no call of it to stay current.
+   * @returns {Promise<object>} the newest landed state
+   */
   async reload() {
-    // Right after a page load Firebase has not restored the saved session yet,
-    // so wait for its first settled state before reading the current user
-    if (this.omega.firebaseAuth) {
-      await this.omega.firebaseAuth.authStateReady();
-    }
+    const firebaseUser = await this.sessionUser();
 
-    let landed = await this._buildState(this.omega.firebaseAuth?.currentUser || null);
-
-    // Superseded mid-fetch: follow the newest build until one lands. Never
-    // spins on the same build: a build only reports false when a newer
-    // _buildState bumped the generation, and that call replaced _newestBuild.
-    while (!landed) {
-      landed = await this._newestBuild;
-    }
+    await this._readAgain(() => this._start(firebaseUser));
 
     return this.state;
   }
 
-  // Start a state build for this Firebase user, superseding any in flight, and
-  // record it as the newest so a superseded reload() can follow it
-  _buildState(firebaseUser) {
-    const generation = ++this._stateGeneration;
+  // Begin the sign-in of this Firebase user, or a sign-out with null, in place of the one
+  // before it. Resolves once the newest sign-in has landed, this one or one that overtook it.
+  _start(firebaseUser) {
+    const identity = this._identity(firebaseUser);
 
-    this._newestBuild = this._landState(generation, firebaseUser);
+    this._stopFollowing?.();
+    this._stopFollowing = null;
 
-    return this._newestBuild;
+    this._firebaseUser = firebaseUser;
+    this._followedUid = this.omega.firebaseApp && identity ? identity.uid : null;
+
+    this._landRead = this.begin(identity);
+    const landed = this._landing.promise;
+
+    if (this._followedUid) {
+      // A listener rather than a read: while one is open, Firestore answers a read from it
+      this._stopFollowing = this._followAccount(this._followedUid, this._landRead);
+    } else {
+      this._landRead({ document: {} });
+    }
+
+    return landed;
   }
 
-  // The ONE place an auth state is built and landed. Resolves true when it
-  // landed, false when a newer build superseded it.
-  async _landState(generation, firebaseUser) {
-    const identity = this._identity(firebaseUser);
-    let document = {};
-    let denied = false;
+  /**
+   * Land a person's record, and each change of it until it is stopped.
+   * @param {string} uid
+   * @param {Function} land - what `begin()` answered for this sign-in
+   * @returns {Function} ends it
+   */
+  _followAccount(uid, land) {
+    let isAnswered = false;
 
-    // Fetch the account document if the user is logged in and Firebase is
-    // configured (every failure but a denied read is captured inside
-    // _getAccountData and degrades to null)
-    if (firebaseUser && this.omega.firebaseApp) {
-      try {
-        document = (await this._getAccountData(firebaseUser.uid)) || {};
-      } catch (error) {
-        // The one failure _getAccountData rethrows: rules denied the read.
-        // Consumers branch on `denied`, never on an empty account, since a doc
-        // not written yet is normal right after signup. The User still builds
-        // from the identity below, so nothing downstream null-checks.
-        logger.warn('Account read denied, flagging the state as denied:', error.message);
-        denied = true;
+    // With the metadata, Firestore also tells when the connection goes and comes back
+    return this.omega.firestore.doc(`users/${uid}`).onSnapshot((snapshot) => {
+      const { fromCache } = snapshot.metadata;
+
+      // A record that is here before the server's first answer came for another listener. It says
+      // nothing of the connection, and the answer is on its way. While the account is stale there
+      // is no connection to bring one
+      if (fromCache && !isAnswered && snapshot.exists() && !this.state?.stale) {
+        return;
       }
+
+      isAnswered = true;
+
+      if (fromCache) {
+        logger.log('No connection: the account stays as it is until it is back');
+        land({ failed: true });
+        return;
+      }
+
+      // No record written yet is normal right after a sign-up: an empty one, which the User
+      // resolves to the signed-in empty shape
+      land({ document: snapshot.exists() ? snapshot.data() : {} });
+    }, (error) => {
+      // An error ends Firestore's listener for good. resume() starts it again.
+      this._stopFollowing = null;
+
+      // At a sign-out Firebase drops the person a moment before it tells anybody. A listener
+      // that starts in between asks as nobody, and its refusal says nothing of this person
+      if (this.omega.firebaseAuth.currentUser?.uid !== uid) {
+        return;
+      }
+
+      logger.error('Get account data error:', error);
+      this.omega.sentry.captureException(new Error('Failed to get account data', { cause: error }));
+
+      land(error.code === 'permission-denied' ? { denied: true } : { failed: true });
+    }, { includeMetadataChanges: true });
+  }
+
+  /**
+   * The tab or the network came back: follow the account again when an error has ended that,
+   * and ask whether the session still stands.
+   * @returns {Promise<string>} the answer of probeSession()
+   */
+  resume() {
+    if (this._followedUid && !this._stopFollowing) {
+      this._stopFollowing = this._followAccount(this._followedUid, this._landRead);
     }
 
-    // A newer auth state change owns the truth now: landing this one would
-    // hand consumers a stale user out of order. Drop it entirely; the newer
-    // build updates the bindings, the storage and the listeners.
-    if (generation !== this._stateGeneration) {
-      logger.warn('Dropping a superseded auth state emission: a newer state change owns the truth');
-      return false;
-    }
+    return this.probeSession();
+  }
 
-    // The one User for this state change, in place before anything reads it
-    this.user = new User(document, identity);
-    this.state = { user: this.user, denied };
+  _landState(read) {
+    super._landState(read);
 
-    // Bindings read the live User, so `auth.user.plan` resolves through its
-    // getter; storage serializes it to the stored document (User.toJSON)
+    // Last, and awaited by nobody: the page has its state whatever the backend does
+    this._activity.follow(this.state, this._firebaseUser);
+  }
+
+  // The page's own: the bindings, the sign-in line, and `termsRequired` in the state, the
+  // backend's word that this person has not agreed
+  _beforeListeners(isNews) {
+    this.state.termsRequired = this._activity.requiresTerms(this.user);
+
+    // Bindings read the live User, so `auth.user.plan` resolves through its getter
     this.omega.bindings.update({
-      auth: { user: this.user },
+      auth: { user: this.user, stale: this.state.stale },
       usage: this._resolveUsage(this.user),
     });
-    this.omega.storage.set('auth', this.state);
 
-    this._settledResolve();
+    if (isNews) {
+      this._drawSignInNotice();
+    }
+  }
 
-    // Iterate a copy: a listener may unsubscribe while it is being called
-    for (const callback of [...this._authStateCallbacks]) {
-      this._deliver(callback);
+  // The browser's copy of the person. The next page also draws itself from it, before the
+  // main script runs (identity-paint.js).
+  _readSaved() {
+    return this.omega.storage.get(SAVED_KEY);
+  }
+
+  _writeSaved(saved) {
+    this.omega.storage.set(SAVED_KEY, saved);
+  }
+
+  /**
+   * Tell the backend about the person signed in, their ticks with it (modules/activity.js).
+   * Every page does so by itself; the terms page calls it with what was ticked there.
+   * @param {object} [options] - { consent: { source, legal: { granted, text }, marketing: { granted, text } } }
+   * @returns {Promise<{ agreed: boolean }>} rejects with the request's error
+   */
+  sendActivity(options) {
+    return this._activity.send(options);
+  }
+
+  /**
+   * Whether the person signed in has agreed to the terms: at once when their record says so,
+   * else once the backend has answered this page's request.
+   * @returns {Promise<boolean>} rejects with the request's error
+   */
+  settleTerms() {
+    return this._activity.settleTerms();
+  }
+
+  /**
+   * Take the word of the app that holds the session (desktop's main process, the
+   * extension's background) on whether a sign-in it started still waits. While one does
+   * and nobody is signed in, this page says so in one line that stays.
+   * @param {boolean} value
+   */
+  setSignInWaiting(value) {
+    this._signInWaiting = value;
+
+    // The person can close the line, which ends nothing. The next start brings it back.
+    if (!this._$signInNotice?.isConnected) {
+      this._$signInNotice = null;
     }
 
-    return true;
+    this._drawSignInNotice();
+  }
+
+  // Show the line, or take it away, by who is signed in now
+  _drawSignInNotice() {
+    // Until the first state lands nobody knows, and with no Firebase none ever does
+    const isKnown = this.state || !this.omega._resolveFirebaseConfig()?.apiKey;
+
+    if (!this._signInWaiting || !isKnown || this.user.authenticated) {
+      this._$signInNotice?.remove();
+      this._$signInNotice = null;
+      return;
+    }
+
+    if (!this._$signInNotice) {
+      this._$signInNotice = this.omega.utilities.showNotification(SIGN_IN_WAITS, { timeout: 0 });
+    }
   }
 
   // The usage bindings, per counted feature:
@@ -301,11 +303,20 @@ class Auth {
     return usage;
   }
 
-  // Get ID token for the current user
+  /**
+   * The ID token of the person signed in.
+   * @param {boolean} [forceRefresh] - a fresh one even when the one at hand is still valid
+   * @returns {Promise<string|null>} null when nobody is signed in; rejects with Firebase's
+   *   error when it could make none
+   */
   async getIdToken(forceRefresh = false) {
-    try {
-      const user = this.omega.firebaseAuth.currentUser;
+    const user = await this.sessionUser();
 
+    if (!user) {
+      return null;
+    }
+
+    try {
       const { getIdToken } = await import('firebase/auth');
       return await getIdToken(user, forceRefresh);
     } catch (error) {
@@ -319,12 +330,6 @@ class Auth {
   // A FORCED token refresh, never a call to our backend. Resolves 'signed-out' |
   // 'alive' | 'gone' | 'unknown'; the verdict itself never rejects.
   probeSession() {
-    // The Firebase session itself, not `this.user`: the probe refreshes that
-    // session's token, and it runs whether or not anything listens to auth
-    if (!this.omega.firebaseAuth?.currentUser) {
-      return Promise.resolve('signed-out');
-    }
-
     // One probe in flight per instance: focus, online and a 401 arrive
     // together all the time, and they are all asking the same question.
     if (this._sessionProbe) {
@@ -339,6 +344,12 @@ class Auth {
   }
 
   async _runSessionProbe() {
+    // The Firebase session itself, not `this.user`: the probe refreshes that
+    // session's token, and it runs whether or not anything listens to auth
+    if (!await this.sessionUser()) {
+      return 'signed-out';
+    }
+
     try {
       await this.getIdToken(true);
       return 'alive';
@@ -402,46 +413,6 @@ class Auth {
     } catch (error) {
       console.error('Sign out error:', error);
       throw error;
-    }
-  }
-
-  // Get the raw account document from Firestore: the stored data, `{}` when no
-  // doc is written yet, null on a failure that degrades (resolution happens in
-  // the User constructor)
-  async _getAccountData(uid) {
-    try {
-      if (!this.omega.firebaseApp) {
-        return null;
-      }
-
-      const firestore = await this.omega.loadFirebaseFirestore();
-      const { doc, getDoc } = await import('firebase/firestore');
-
-      const accountDoc = doc(firestore, 'users', uid);
-      const snapshot = await getDoc(accountDoc);
-
-      if (snapshot.exists()) {
-        return snapshot.data();
-      }
-
-      // No doc written yet: an empty document, which the User resolves to the
-      // signed-in empty shape
-      return {};
-    } catch (error) {
-      // Capture here — every failure passes through this catch, so monitoring
-      // sees them all: the degrade-to-null path below never surfaces to callers,
-      // and the permission-denied rethrow is captured before it throws.
-      console.error('Get account data error:', error);
-      this.omega.sentry.captureException(new Error('Failed to get account data', { cause: error }));
-
-      // Rules refused the read: a REAL failure, which the caller must tell apart
-      // from a doc not written yet (an empty document above, and normal). Every
-      // other failure degrades to null.
-      if (error?.code === 'permission-denied') {
-        throw error;
-      }
-
-      return null;
     }
   }
 

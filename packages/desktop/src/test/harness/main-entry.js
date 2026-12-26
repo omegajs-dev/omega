@@ -201,6 +201,10 @@ async function runRendererPayload(spec, omega) {
     },
   });
 
+  // The harness page is this app's own page, and main knows one by the `dist` of the app's
+  // root: from here on that root is the framework, whose `dist` holds the harness.
+  app.setAppPath(path.join(harnessDir, '..', '..', '..'));
+
   try {
     const ready = new Promise((resolve) => { ipcMain.once('__omegaTest:ready', resolve); });
     await win.loadFile(path.join(harnessDir, 'renderer.html'));

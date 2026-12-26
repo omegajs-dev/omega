@@ -1,13 +1,12 @@
 /**
- * pack-local: make a tree's `file:` dependencies installable somewhere else, where
- * only what travels with it resolves. It stages an INSTALL ROOT in place: each LOCAL
- * package packed into `<dir>/omega_modules/*.tgz`, every manifest naming one
- * respelled, the lockfile regenerated. `restore()` undoes it, a FAILING stage too.
- *
- * Packed: the `file:` deps of the root and every workspace member; their linked
- * @omega.js runtime deps, redirected by `overrides` on the ROOT manifest (npm honors
- * them there only); and the overrides an ENCLOSING workspace root carries. A `.tgz`
- * spec is COPIED: the runner stages out of a snapshot, with no sources to pack.
+ * pack-local: make a tree installable somewhere else, where only what travels with it
+ * resolves. It stages an INSTALL ROOT in place: each LOCAL package packed into
+ * `<dir>/omega_modules/*.tgz`, every manifest naming one respelled, and a lockfile that
+ * keeps each version the brand locked. `restore()` undoes it, and `recoverStaged()` what a
+ * killed run left, neither over what a person saved meanwhile.
+ * Packed: the `file:` deps of the root and every workspace member; their linked @omega.js
+ * runtime deps, redirected by `overrides` on the ROOT manifest (npm honors them there only);
+ * and the overrides the install root around carries. A `.tgz` spec is COPIED.
  * The contract: docs/shared/deploys.md.
  */
 
@@ -17,14 +16,21 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { runProgram } = require('./start-program.js');
 const chalk = require('chalk').default;
-const { regenerateLockfile } = require('./lockfile.js');
-const { writeJson } = require('./write-json.js');
-const { resolvePackageDir } = require('./local.js');
+const { readLock } = require('./brand-version.js');
+const { inheritLock, movedVersions, pruneLockfile, regenerateLockfile } = require('./lockfile.js');
+const { putBackFile, textOf } = require('./put-back.js');
+const { resolveWanted } = require('./update.js');
+const { formatJson, replaceJson } = require('./write-json.js');
+const { findInstallRoot, resolvePackageDir, withHealLock, isDistFresh } = require('./local.js');
 const { isInside } = require('./typed-path.js');
-const { workspaceGlobs, collectManifests } = require('./workspaces.js');
+const { collectManifests } = require('./workspaces.js');
 
 // Constants
 const STAGING_DIR = 'omega_modules';
+const LOCKFILE = 'package-lock.json';
+// What a stage wrote over, for the run after one that was killed: a folder, so git and npm pass over all of it
+const RECORD_DIR = path.join('.omega', 'staged');
+const RECORD_FILE = 'files.json';
 const SCOPE = '@omega.js/';
 const FILE_SPEC = 'file:';
 const DEP_BLOCKS = ['dependencies', 'devDependencies'];
@@ -33,6 +39,9 @@ const DEP_BLOCKS = ['dependencies', 'devDependencies'];
 function fileSpec(from, target) {
   return FILE_SPEC + path.relative(from, target).split(path.sep).join('/');
 }
+
+/** Whether an override's value is a `file:` spec, not a version or a map of its own. */
+const isFileRule = (rule) => typeof rule === 'string' && rule.startsWith(FILE_SPEC);
 
 /**
  * Resolve a LINKED local package: the installed entry `resolvePackageDir` walks
@@ -54,26 +63,70 @@ function resolveLinkedPackage(name, fromDir) {
 }
 
 /**
- * The nearest ancestor manifest declaring workspaces: the install root `dir`
- * belonged to before it became one of its own, and therefore the home of the
- * overrides it inherits.
+ * The install root `dir` belonged to before it became one of its own, the home of the
+ * overrides and the lock it takes along: the brand around it, else the project it is built in.
  * @param {string} dir - The install root being staged.
- * @returns {{ dir: string, pkg: object }|null} The enclosing workspace root.
+ * @param {object} options
+ * @param {boolean} options.hasLock - Whether `dir` has a lock of its own.
+ * @returns {{ dir: string, pkg: object }|null} The root around, or null for a dir that stands alone.
  */
-function enclosingWorkspaceRoot(dir) {
-  let current = path.dirname(path.resolve(dir));
+function installRootAround(dir, { hasLock }) {
+  if (hasLock && findInstallRoot(dir) === dir) {
+    return null;
+  }
 
-  while (true) {
-    const pkg = jetpack.read(path.join(current, 'package.json'), 'json');
-    if (pkg && workspaceGlobs(pkg).length) {
-      return { dir: current, pkg };
-    }
+  const around = findInstallRoot(path.dirname(dir));
+  return { dir: around, pkg: jetpack.read(path.join(around, 'package.json'), 'json') || {} };
+}
 
-    const parent = path.dirname(current);
-    if (parent === current) {
-      return null;
+/**
+ * The overrides of the install root around, as another manifest can carry them: npm looks
+ * a `$name` up in the root manifest it stands in, so each one is spelled out.
+ * @param {object} pkg - The manifest of the root around.
+ * @returns {Object<string, string|object>} Its overrides.
+ */
+function spelledOverrides({ overrides = {}, ...pkg }) {
+  // The last block wins, as npm's own lookup answers
+  const declared = { ...pkg.peerDependencies, ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.devDependencies };
+  const spell = (rules) => Object.fromEntries(Object.entries(rules).map(([key, rule]) => [
+    key,
+    typeof rule === 'string' ? (rule.startsWith('$') && declared[rule.slice(1)]) || rule : spell(rule),
+  ]));
+
+  return spell(overrides);
+}
+
+/**
+ * Put the inherited overrides into the staged manifest, under its own. A `file:` one is
+ * left to the tarball that redirects it.
+ * @param {object} options
+ * @param {object} options.pkg - The staged root manifest (mutated).
+ * @param {Object<string, string|object>} options.inherited - spelledOverrides() output.
+ * @param {object|null} options.lock - The lock the dir starts from, null for none.
+ * @returns {void}
+ */
+function carryOverrides({ pkg, inherited, lock }) {
+  const own = pkg.overrides || {};
+  const carried = Object.entries(inherited).filter(([key, rule]) => !isFileRule(rule) && !(key in own));
+  if (!carried.length) return;
+
+  pkg.overrides = { ...Object.fromEntries(carried), ...own };
+
+  // npm refuses an override that gives a DIRECT dependency another spec than the manifest
+  // does, so the manifest takes the override's
+  for (const [key, rule] of carried) {
+    const [, name, range] = /^(@?[^@]+)(?:@(.+))?$/.exec(key);
+    const spec = typeof rule === 'string' ? rule : rule['.'] ?? range;
+    const locked = lock?.packages?.[`node_modules/${name}`]?.version;
+
+    if (!spec || spec === '*') continue;
+
+    for (const block of DEP_BLOCKS) {
+      const asked = pkg[block]?.[name];
+      // `name@range` holds for some askers alone: one that asks for that very range, or one whose
+      // locked version the override allows
+      if (asked && (!range || asked === range || resolveWanted(spec, [locked]) === locked)) pkg[block][name] = spec;
     }
-    current = parent;
   }
 }
 
@@ -82,13 +135,14 @@ function enclosingWorkspaceRoot(dir) {
  * ENTRY is one place a manifest names a package (respelled there, or redirected by
  * an override on the root); a SOURCE is the package itself, packed or copied once.
  *
- * @param {object} options - Options.
- * @param {string} options.dir - The install root being staged.
+ * @param {object} options - `dir`, the install root being staged, and:
  * @param {Array<object>} options.manifests - collectManifests() output.
+ * @param {{ dir: string }|null} options.around - installRootAround() output.
+ * @param {Object<string, string|object>} options.inherited - The overrides `around` carries.
  * @returns {{ entries: Array<object>, sources: Array<{ name: string, from: string }> }}
  *   Sources in pack order: direct first, then the linked ones they pull in.
  */
-function collectTargets({ dir, manifests }) {
+function collectTargets({ dir, manifests, around, inherited }) {
   const entries = [];
   const sources = [];
   const claimed = new Set();
@@ -119,18 +173,16 @@ function collectTargets({ dir, manifests }) {
     }
   }
 
-  // Inherited: the overrides of the workspace root this dir is a member of, the
+  // Inherited: the overrides of the install root this dir was part of, the
   // ones npm would have applied to it there (the second hop's linked client).
-  const enclosing = enclosingWorkspaceRoot(dir);
-  const inherited = enclosing ? enclosing.pkg.overrides || {} : {};
   const ownOverrides = rootManifest.pkg.overrides || {};
 
   for (const [name, spec] of Object.entries({ ...inherited, ...ownOverrides })) {
-    if (typeof spec !== 'string' || !spec.startsWith(FILE_SPEC) || claimed.has(name)) {
+    if (!isFileRule(spec) || claimed.has(name)) {
       continue;
     }
 
-    const base = ownOverrides[name] === spec ? rootManifest.dir : enclosing.dir;
+    const base = ownOverrides[name] === spec ? rootManifest.dir : around.dir;
     const from = path.resolve(base, spec.slice(FILE_SPEC.length));
     if (!isInside(dir, from)) {
       add({ name, from, manifest: rootManifest, block: null });
@@ -165,20 +217,79 @@ function collectTargets({ dir, manifests }) {
 }
 
 /**
+ * `npm pack` one local package into the staging folder. One of omega's own is packed under its heal
+ * lock, and its `prepare` runs only when its dist is behind its source: a rebuild empties that dist
+ * for a moment, under whatever runs from it.
+ * @param {{ name: string, from: string }} source - The package, and the folder it is packed from.
+ * @param {string} stagingPath - Where the tarball goes.
+ * @param {object} options - `log`, `stop` and `env`, as stageLocalPackages takes them.
+ * @returns {Promise<string>} What npm printed, its last line the tarball's name.
+ */
+function packInto({ name, from }, stagingPath, { log, stop, env }) {
+  const pack = (flags = '') => runProgram(
+    `npm pack --pack-destination "${stagingPath}" --foreground-scripts=false${flags}`,
+    { cwd: from, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop, env },
+  );
+  if (!name.startsWith(SCOPE)) return pack();
+
+  return withHealLock(from, () => pack(isDistFresh(from) ? ' --ignore-scripts' : ''), { mustHold: true, stop, log });
+}
+
+/**
+ * Undo what a stage wrote over the files of a folder (putBackFile), and take its tarballs away. One
+ * line names each file that a person saved meanwhile, which stays.
+ * @param {string} root - The folder.
+ * @param {object} stage - What the stage did, as its record holds it too.
+ * @param {Array<{ file: string, original: string|null, staged: string|null, open?: boolean }>} stage.files - Each file from the
+ *   root, its text before and after (null for no file); `open`, for the lockfile, while npm may still write it.
+ * @param {boolean} stage.tarballs - Whether the staging folder is this stage's.
+ * @param {Function} log - One line per file that stays.
+ */
+function putBack(root, { files, tarballs }, log) {
+  for (const { file, original, staged, open } of files) {
+    // A run killed under npm never learned what npm wrote: a lockfile that names a tarball is that
+    const isOurs = (held) => held === staged || Boolean(open && held?.includes(`${STAGING_DIR}/`));
+
+    if (!putBackFile(path.join(root, file), { original, isOurs })) {
+      log(chalk.yellow(`  ⚠ ${file} was changed after omega staged it, so it stays as it is. Its omega entries may name ${STAGING_DIR}/, which is gone: check them before you commit it.`));
+    }
+  }
+
+  if (tarballs) jetpack.remove(path.join(root, STAGING_DIR));
+}
+
+/**
+ * Put a folder right that a killed run left staged: a deploy or a check runs it first, under the
+ * folder's lock, so the record is no live run's.
+ * @param {string} root - The folder, a brand's root.
+ * @param {object} [options]
+ * @param {Function} [options.log] - One line when it did, and one per file that stays (silent by default).
+ */
+function recoverStaged(root, { log = () => {} } = {}) {
+  const record = path.join(root, RECORD_DIR);
+  const stage = jetpack.read(path.join(record, RECORD_FILE), 'json');
+  if (!stage) return;
+
+  putBack(root, stage, log);
+  jetpack.remove(record);
+  log(chalk.yellow(`  ⚠ An omega run was ended before it put this brand's files back, so they are put back now and ${STAGING_DIR}/ is gone.`));
+}
+
+/**
  * Stage an install root's local packages into it.
  *
  * @param {object} options - Options.
- * @param {string} options.dir - The install root: a brand root, a target, or a
- *   generated functions folder.
+ * @param {string} options.dir - The install root: a brand root, a target, or a generated functions folder.
  * @param {Function} [options.log] - One line per step (silent by default).
  * @param {object} [options.stop] - The hearStop of the deploy this is one step of.
  * @param {object} [options.env] - The environment npm runs in and is found on (default: process.env).
- * @returns {Promise<{ staged: string[], restore: Function }>} The packed names,
- *   and the restore that puts the tree back exactly as it was found.
+ * @param {boolean} [options.recoverable] - Keep a record in the folder until the restore, for recoverStaged: a
+ *   brand's own files, never a generated folder, which the record would go up with.
+ * @returns {Promise<{ staged: string[], restore: Function }>} The packed names, and the restore, once: a second does nothing.
  */
-async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env }) {
+async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env, recoverable = false }) {
   const root = path.resolve(dir);
-  const lockPath = path.join(root, 'package-lock.json');
+  const lockPath = path.join(root, LOCKFILE);
   const stagingPath = path.join(root, STAGING_DIR);
 
   const pkg = jetpack.read(path.join(root, 'package.json'), 'json');
@@ -186,36 +297,50 @@ async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env
     return { staged: [], restore: async () => {} };
   }
 
+  const originalLock = jetpack.read(lockPath);
+  const hasLock = originalLock !== undefined;
+  const around = installRootAround(root, { hasLock });
+  const inherited = around ? spelledOverrides(around.pkg) : {};
+
   const manifests = collectManifests(root, pkg);
   const rootManifest = manifests[0];
-  const { entries, sources } = collectTargets({ dir: root, manifests });
+  const { entries, sources } = collectTargets({ dir: root, manifests, around, inherited });
 
-  if (!sources.length) {
+  if (!sources.length && hasLock) {
     return { staged: [], restore: async () => {} };
   }
 
-  // Originals, restored verbatim after the deploy and after a failure
-  const touched = [...new Set(entries.map((entry) => entry.manifest))];
-  const originals = touched.map((manifest) => ({ file: manifest.file, contents: jetpack.read(manifest.file) }));
-  const originalLock = jetpack.read(lockPath);
+  // As first read: what goes back after the deploy and after a failure
+  const touched = [...new Set([rootManifest, ...entries.map((entry) => entry.manifest)])];
+  const firstRead = touched.map((manifest) => ({ manifest, file: path.relative(root, manifest.file).split(path.sep).join('/'), original: textOf(manifest.file) }));
+  const lock = { file: LOCKFILE, original: originalLock ?? null, staged: originalLock ?? null, open: true };
 
-  const restore = async () => {
-    for (const original of originals) {
-      jetpack.write(original.file, original.contents);
-    }
-
-    if (originalLock === undefined) {
-      jetpack.remove(lockPath);
-    } else {
-      jetpack.write(lockPath, originalLock);
-    }
-
-    jetpack.remove(stagingPath);
+  // With nothing packed the staging folder is not this stage's: a spec pointing inside `dir` may read it
+  const stage = { files: [], tarballs: sources.length > 0 };
+  const record = path.join(root, RECORD_DIR);
+  const keepRecord = () => {
+    if (recoverable) replaceJson(path.join(record, RECORD_FILE), stage);
   };
 
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    putBack(root, stage, log);
+    if (recoverable) jetpack.remove(record);
+    process.off('exit', restore);
+    restored = true;
+  };
+  // A process that ends with nothing unwound, on a second Ctrl+C say, puts them back too, ahead of its
+  // release of the folder's lock: a run that waits for it finds the files right
+  process.prependListener('exit', restore);
+
   try {
-    jetpack.remove(stagingPath);
-    jetpack.dir(stagingPath);
+    if (recoverable) jetpack.write(path.join(record, '.gitignore'), '*\n');
+    keepRecord();
+
+    if (sources.length) {
+      jetpack.dir(stagingPath, { empty: true });
+    }
 
     const tarballs = {};
 
@@ -241,10 +366,7 @@ async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env
 
       log(`  ${chalk.dim('→')} Packing local package ${chalk.cyan(source.name)}...`);
 
-      const output = await runProgram(
-        `npm pack --pack-destination "${stagingPath}" --foreground-scripts=false`,
-        { cwd: source.from, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop, env },
-      );
+      const output = await packInto(source, stagingPath, { log, stop, env });
 
       const filename = String(output).trim().split('\n').pop().trim();
       if (!filename.endsWith('.tgz') || !jetpack.exists(path.join(stagingPath, filename))) {
@@ -254,6 +376,19 @@ async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env
       tarballs[source.name] = filename;
       log(`  ${chalk.green('✓')} Staged ${chalk.cyan(source.name)} → ${STAGING_DIR}/${filename}`);
     }
+
+    // From here to the regeneration nothing waits, so no save can come between this look and the writes
+    const saved = [...firstRead, lock].find(({ file, original }) => textOf(path.join(root, file)) !== original);
+    if (saved) {
+      throw new Error(`${saved.file} was saved while omega packed, so it was not staged and stays as it is now. Run this again.`);
+    }
+
+    stage.files.push(lock);
+    if (!hasLock) {
+      inheritLock({ root, from: around.dir });
+      lock.staged = textOf(lockPath);
+    }
+    carryOverrides({ pkg: rootManifest.pkg, inherited, lock: readLock(root).lock });
 
     const overrides = {};
 
@@ -276,25 +411,40 @@ async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env
       rootManifest.pkg.overrides = Object.assign({}, rootManifest.pkg.overrides, overrides);
     }
 
-    for (const manifest of touched) {
-      writeJson(manifest.file, manifest.pkg);
+    const respelled = firstRead.map(({ manifest, file, original }) => ({ file, original, staged: formatJson(manifest.pkg) }));
+    stage.files.push(...respelled);
+    keepRecord();
+    for (const { file, staged } of respelled) {
+      jetpack.write(path.join(root, file), staged);
     }
+    // The regeneration's own first step, taken here so that the record knows its text too
+    pruneLockfile({ root });
+    lock.staged = textOf(lockPath);
+    keepRecord();
 
-    // A remote install runs `npm ci`, so the uploaded lockfile must match the
-    // staged shape, regenerated from scratch (the one helper keeps it THIS
-    // dir's lock, never an enclosing workspace root's).
-    log(`  ${chalk.dim('→')} Regenerating package-lock.json for the staged shape...`);
-    jetpack.remove(lockPath);
+    // A remote install runs `npm ci`, so the uploaded lockfile must match the staged
+    // shape: npm keeps each version that fits what the manifests ask for, drops the links and
+    // picks the rest (the one helper keeps it THIS dir's lock, never an enclosing workspace root's).
+    log(`  ${chalk.dim('→')} Regenerating ${LOCKFILE} for the staged shape...`);
     await regenerateLockfile({ root, stop, env });
+    Object.assign(lock, { staged: textOf(lockPath), open: false });
+    keepRecord();
+
+    const started = hasLock ? { from: root, lock: JSON.parse(originalLock) } : { from: around.dir };
+    const moved = movedVersions({ root, ...started });
+    if (moved.length) {
+      const list = moved.map(({ name, locked, picked }) => `${name} ${locked} → ${picked}`).join(', ');
+      log(chalk.yellow(`  ⚠ Not the versions ${path.basename(started.from)}/package-lock.json names: ${list}`));
+    }
   } catch (error) {
-    // Loud and clean: the deploy stops here, and the tree goes back exactly as
-    // it was rather than sitting half-staged.
-    await restore();
+    // Loud and clean: the deploy stops here, and the tree goes back
+    // rather than sitting half-staged.
+    restore();
     if (error.stopped) throw error;
-    throw new Error(`Local-package staging failed, nothing deployed and ${path.basename(root)}/ restored:\n${error.message}`);
+    throw new Error(`Package staging failed, nothing deployed and ${path.basename(root)}/ restored:\n${error.message}`);
   }
 
-  return { staged: sources.map((source) => source.name), restore };
+  return { staged: sources.map((source) => source.name), restore: async () => restore() };
 }
 
-module.exports = { stageLocalPackages, STAGING_DIR };
+module.exports = { stageLocalPackages, recoverStaged, STAGING_DIR, LOCKFILE };

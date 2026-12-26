@@ -35,12 +35,13 @@ const PAST_THE_BEAT = 2000;
  * @param {object} [options.answer] - what the tokenize POST is answered with
  * @param {string} [options.search] - the query the provider came back with
  * @returns {Promise<object>} `navigations` (every address the page set off for), the
- *   error on the page, null when it shows none, and where its way back points
+ *   error on the page, null when it shows none, where its way back points, what it
+ *   `sent` the backend and the `address` it stands at
  */
 async function bootCallback(t, { answer, search = '?code=auth-code-784&state=encrypted-state' } = {}) {
-  const { call, requests, clock } = await brandPage({
+  const { call, page, requests, clock } = await brandPage({
     url: `https://brand.test/connections/callback${search}`,
-    html: await callbackCard(LOGO),
+    html: `<html data-page-path="/connections/callback"><body>${await callbackCard(LOGO)}</body></html>`,
     routes: {
       '/omega/health': { body: '' },
       ...(answer ? { [TOKENIZE]: answer } : {}),
@@ -73,10 +74,20 @@ async function bootCallback(t, { answer, search = '?code=auth-code-784&state=enc
   const landings = () => requests().filter(({ headers }) => headers['upgrade-insecure-requests']).map(({ url }) => url.replace('https://brand.test', ''));
   if (result === 'success') await t.waitFor(() => assert.notDeepStrictEqual(landings(), [], 'the success exit sets off'), { timeout: SPAWN_TIMEOUT });
 
-  return { navigations: landings(), error, wayBack };
+  return { navigations: landings(), error, wayBack, sent: requests(TOKENIZE).map(({ body }) => body), address: page.url() };
 }
 
 describe('connections-return', () => {
+  test('the provider\'s one-time code goes to the backend with its state, and neither stays in the address', async (t) => {
+    const { sent, address } = await bootCallback(t, {
+      search: '?code=auth-code-784&state=encrypted-state&scope=mail',
+      answer: { json: { success: false, message: 'Token exchange failed' } },
+    });
+
+    assert.deepStrictEqual(sent, [{ action: 'tokenize', code: 'auth-code-784', encryptedState: 'encrypted-state' }]);
+    assert.strictEqual(address, 'https://brand.test/connections/callback?scope=mail');
+  });
+
   test('a returned returnUrl is where the success exit lands', async (t) => {
     const { navigations } = await bootCallback(t, { answer: { json: { success: true, returnUrl: RETURN_URL } } });
 

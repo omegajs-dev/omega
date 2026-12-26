@@ -11,6 +11,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, freePins, holdPort, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
 const { isPortFree } = require('../../../dist/vendor/config/index.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 
@@ -37,11 +38,10 @@ require(${JSON.stringify(require.resolve('../../../dist/vendor/devkit/omega-bin.
 `;
 
 // What every stand-in does first: answer nothing to any command but a boot, then name its pid, one line per boot.
-const FIREBASE = (body) => `#!/bin/sh
-[ "$1" = "emulators:start" ] || exit 0
+const FIREBASE = (body) => firebaseScript(`[ "$1" = "emulators:start" ] || exit 0
 echo $$ >> boots
 ${body}
-`;
+`);
 
 // The jar a boot got as far as: in a process group of its own, named as firebase-tools names one, on the port it was given.
 const JAR = `const { ports } = JSON.parse(require('node:fs').readFileSync('.temp/ports.json', 'utf8'));

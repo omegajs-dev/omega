@@ -12,6 +12,7 @@ const path = require('node:path');
 const JSON5 = require('json5');
 const yaml = require('js-yaml');
 const reads = require('@omega.js/devkit/reads');
+const { readConfigFile } = require('@omega.js/config');
 const { isPlainObject, mergeValue } = require('@omega.js/config/merge');
 const { mapStrings } = require('@omega.js/config/map-strings');
 const { registerHeroAnimationTag, HERO_DIR } = require('./hero-animations.js');
@@ -196,10 +197,9 @@ function matchesType(value, type) {
 const INHERITABLE_LANES = new Set(['js', 'scss']);
 
 /**
- * Read an entry folder's declared inherit lanes from its json5. Absent file,
- * unreadable file (resolveEntry warns that at render time), or no `inherit`
- * key → []. A malformed declaration throws — a contradictory manifest is a
- * structural error, like traversal ids.
+ * Read an entry folder's declared inherit lanes from its json5. Absent file or
+ * no `inherit` key → []. A file that cannot be read throws, and so does a
+ * malformed declaration: a broken manifest is a structural error, like traversal ids.
  * @param {string} entryDir
  * @param {string} basename - 'section' | 'component'
  * @returns {string[]} validated lane names
@@ -207,12 +207,7 @@ const INHERITABLE_LANES = new Set(['js', 'scss']);
 function readInheritLanes(entryDir, basename) {
   const metaPath = path.join(entryDir, `${basename}.json5`);
   if (!fs.existsSync(metaPath)) return [];
-  let meta;
-  try {
-    meta = JSON5.parse(fs.readFileSync(metaPath, 'utf8'));
-  } catch {
-    return [];
-  }
+  const meta = readConfigFile(metaPath);
   if (meta.inherit === undefined) return [];
   if (!Array.isArray(meta.inherit) || meta.inherit.some((lane) => !INHERITABLE_LANES.has(lane))) {
     throw new Error(`[sections] ${metaPath}: inherit must be an array drawn from ${[...INHERITABLE_LANES].join('/')} — got ${JSON.stringify(meta.inherit)}`);
@@ -479,16 +474,8 @@ function registerSectionTags(engine, options) {
         const dir = path.join(root, name);
         const templatePath = path.join(dir, `${kind.basename}.html`);
         if (!fs.existsSync(templatePath)) continue;
-        let meta = {};
         const metaPath = path.join(dir, `${kind.basename}.json5`);
-        if (fs.existsSync(metaPath)) {
-          try {
-            meta = JSON5.parse(fs.readFileSync(metaPath, 'utf8'));
-          } catch (error) {
-            warn(`${tagName} "${name}": unreadable ${kind.basename}.json5 (${error.message}) — treating as empty`);
-          }
-        }
-        entry = { templatePath, meta };
+        entry = { templatePath, meta: fs.existsSync(metaPath) ? readConfigFile(metaPath) : {} };
         break;
       }
       entryCache.set(name, entry);

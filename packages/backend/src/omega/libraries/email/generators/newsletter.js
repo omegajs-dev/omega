@@ -29,6 +29,7 @@ function resolveSectionImageFn(newsletterConfig) {
 }
 const { renderMarkdown } = require('./lib/markdown-renderer.js');
 const { escapeHtml, safeUrl, senderFrom } = require('../constants.js');
+const { resolveTemplateVars } = require('../template-vars.js');
 const { uploadAssets, USE_CDN_URLS, REPO_OWNER, REPO_NAME } = require('./lib/image-host.js');
 const { buildPublicConfig } = require('../../../routes/brand/public-config.js');
 const { writeArticle, publishArticle } = require('../../../libraries/content/ghostii.js');
@@ -218,16 +219,18 @@ async function generate(omega, ctx, settings, opts = {}) {
 
   // 3. MJML → HTML
   // The campaign's own sponsorships win over the config's
-  const sponsorships = settings?.sponsorships
-    || config?.sponsorships
-    || [];
+  const sponsorships = settings?.sponsorships || config?.sponsorships || [];
+
+  // The links are tagged here and never again, so the names in braces are filled in now
+  const { name, utm } = resolveTemplateVars({ ...settings }, brand);
 
   const { html, mjml } = await renderNewsletter({
     brand,
     newsletterConfig: config,
     structure,
     imagePaths,
-    campaign: settings?.name || 'newsletter',
+    campaign: name,
+    utm,
     sponsorships,
   });
 

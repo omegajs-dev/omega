@@ -82,8 +82,9 @@ module.exports = async (context) => {
   for (const entry of enabled) {
     // The per-target view is @omega.js/config's resolution, not a merge of our
     // own: the same chain every framework's own load runs, from the target's dir.
+    // Only a read, so no line in the machine's brand list (ensure/config.js).
     const targetDir = path.join(brandRoot, targetPath(brandConfig, entry.name));
-    const { config } = loadConfig(targetDir, entry.type, { defaults: DEFAULTS, env: runEnv });
+    const { config } = loadConfig(targetDir, entry.type, { defaults: DEFAULTS, record: false, env: runEnv });
     const env = envFor(entry.type, targetDir, { env: runEnv });
     collect(configMade(config, env, entry.type));
     // ...and the service's own keys against that same view: the path that

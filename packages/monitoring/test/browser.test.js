@@ -192,6 +192,23 @@ describe('browser', () => {
     assert.deepStrictEqual(sent.user, { id: 'abc123' }, 'and the email scrub still holds');
   });
 
+  test('an error on /token reports no sign-in token while it stands in the address', (t) => {
+    silenceConsole(t);
+    const options = buildInitOptions({ Sentry, config: { dsn: DSN } });
+
+    // The page writes the token into its own address, which the SDK notes as a navigation first.
+    const crumb = options.beforeBreadcrumb({
+      category: 'navigation',
+      data: { from: '/token?authSourceTabId=7', to: '/token?authSourceTabId=7&authToken=tok-test-abc' },
+    }, {});
+    const event = { ...frameworkEvent(), breadcrumbs: [crumb], request: { url: 'https://brand.test/token?authSourceTabId=7&authToken=tok-test-abc' } };
+
+    const sent = options.beforeSend(event, {});
+
+    assert.strictEqual(sent.request.url, 'https://brand.test/token?authSourceTabId=7');
+    assert.deepStrictEqual(sent.breadcrumbs[0].data, { from: '/token?authSourceTabId=7', to: '/token?authSourceTabId=7' });
+  });
+
   test('a host can add its own tags per event', (t) => {
     silenceConsole(t);
     const options = buildInitOptions({

@@ -134,7 +134,8 @@ Messaging.prototype.send = function (request) {
     payload: request.payload,
   })
   .catch(e => {
-    console.warn(`Failed to send message ${self.sender} => ${request.destination}`, request.command, request.payload);
+    // Never the payload: a sign-in token is one
+    console.warn(`Failed to send message ${self.sender} => ${request.destination}`, request.command);
   })
 };
 

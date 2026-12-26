@@ -77,20 +77,20 @@ async function builtConfig(projectRoot, home) {
 }
 
 /**
- * The electron-builder.yml of a brand's desktop target with this releases switch.
- * @param {object|boolean} releases - The target's `releases`.
+ * The electron-builder.yml of a brand's desktop target with these keys of its own.
+ * @param {object} desktop - The target's keys: `releases`, `protocols`, ...
  * @param {{ addressed?: boolean }} [options] - `addressed: false` leaves out `repo`, so no releases repo has an address.
  * @returns {Promise<object>} The written yml, parsed.
  */
-async function buildConfigWithReleases(releases, { addressed = true } = {}) {
+async function buildConfigWith(desktop, { addressed = true } = {}) {
   const root = writeTree({
     'config/omega.json5': JSON.stringify({
       brand: { id: 'acme-app', name: 'Acme', url: 'https://acme.example.com', contact: { email: 'support@acme.example.com' } },
       ...(addressed ? { repo: { provider: 'github', owner: 'Acme-Org' } } : {}),
-      targets: { desktop: { type: 'desktop', releases } },
+      targets: { desktop: { type: 'desktop', ...desktop } },
     }),
     'targets/desktop/package.json': '{ "name": "acme-desktop", "version": "1.0.0" }',
-  }, 'desktop-releases-switch-');
+  }, 'desktop-target-keys-');
   return builtConfig(path.join(root, 'targets', 'desktop'), path.join(root, 'home'));
 }
 
@@ -594,14 +594,10 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(baseConfig({ app: { darkModeSupport: false } }).mac.darkModeSupport, false);
   }));
 
-  test('baseConfig: fileAssociations + protocols passthrough when set', step(() => {
+  test('baseConfig: fileAssociations passthrough when set', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const out = baseConfig({
-      fileAssociations: [{ name: 'Foo', ext: 'foo' }],
-      protocols:        [{ name: 'CustomScheme', schemes: ['custom'] }],
-    });
+    const out = baseConfig({ fileAssociations: [{ name: 'Foo', ext: 'foo' }] });
     assert.deepStrictEqual(out.fileAssociations, [{ name: 'Foo', ext: 'foo' }]);
-    assert.deepStrictEqual(out.protocols, [{ name: 'CustomScheme', schemes: ['custom'] }]);
   }));
 
   test('publishConfig: the auto-update feed is the config\'s releases repo, never the git remote', step(() => {
@@ -650,11 +646,9 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(publishConfig({ brand: { id: 'acme' }, releases: {} }), null);
   }));
 
-  test('baseConfig: empty fileAssociations + protocols arrays NOT emitted', step(() => {
+  test('baseConfig: no fileAssociations key when the config lists none', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const out = baseConfig({});
-    assert.strictEqual(out.fileAssociations, undefined);
-    assert.strictEqual(out.protocols, undefined);
+    assert.strictEqual(baseConfig({}).fileAssociations, undefined);
   }));
 
   // The .deb target's two metadata facts. electron-builder reads the
@@ -736,17 +730,33 @@ describe('build-config: the publish address in electron-builder.yml follows the 
   // A missing key is what makes electron-builder look for a repo by itself
   for (const releases of [false, { enabled: false }]) {
     test(`releases: ${JSON.stringify(releases)} in a brand's desktop target writes publish: null, never no key`, async () => {
-      assert.strictEqual((await buildConfigWithReleases(releases)).publish, null);
+      assert.strictEqual((await buildConfigWith({ releases })).publish, null);
     });
   }
 
   test('releases on with no repo address writes publish: null too, never no key', async () => {
-    assert.strictEqual((await buildConfigWithReleases({}, { addressed: false })).publish, null);
+    assert.strictEqual((await buildConfigWith({ releases: {} }, { addressed: false })).publish, null);
   });
 
   test('releases on names the brand\'s own releases repo', async () => {
-    const { publish } = await buildConfigWithReleases({});
+    const { publish } = await buildConfigWith({ releases: {} });
 
     assert.strictEqual(`${publish.owner}/${publish.repo}`, 'Acme-Org/acme-app-releases');
+  });
+});
+
+describe('build-config: the link types in electron-builder.yml', () => {
+  test('a brand that sets nothing gets one protocols entry, its scheme brand.id under the app\'s name', async () => {
+    const { protocols } = await buildConfigWith({});
+
+    assert.deepStrictEqual(protocols, [{ name: 'Acme', schemes: ['acme-app'] }]);
+  });
+
+  test('a brand with protocols of its own keeps every one of them, after the brand\'s own type', async () => {
+    const own = [{ name: 'Acme Files', schemes: ['acme-files'] }, { name: 'Mail', schemes: ['mailto', 'sms'] }];
+
+    const { protocols } = await buildConfigWith({ protocols: own });
+
+    assert.deepStrictEqual(protocols, [{ name: 'Acme', schemes: ['acme-app'] }, ...own]);
   });
 });

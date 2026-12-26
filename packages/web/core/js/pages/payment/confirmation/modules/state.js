@@ -35,7 +35,7 @@ export function buildBindingsState() {
   // Only the cadences checkout SELLS renew. Never read `!!state.frequency`: a
   // one-time buy arrives as `frequency=once`, so it would get the subscription
   // sentence with its cycle slots empty. The same list decides what verify.js can
-  // poll the account for.
+  // wait for in the account.
   const isSubscription = FREQUENCIES.includes(state.frequency);
   const isOneTime = state.frequency === ONE_TIME_FREQUENCY;
 

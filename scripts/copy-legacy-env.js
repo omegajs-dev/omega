@@ -15,6 +15,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { envLine, envFileValues, assertEnvReadsBack } = require('@omega.js/config');
+const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { setEnvLines } = require('@omega.js/devkit/env-lines');
 
 // Defaults
@@ -160,7 +161,7 @@ function main() {
   const keys = selectKeys(args);
   const plan = planCopy(sourceContent, destContent, keys, { force: args.force });
 
-  console.log(`${args.dryRun ? '[dry-run] ' : ''}${args.source}\n  → ${destPath}\n`);
+  console.log(`${args.source}\n  → ${destPath}\n`);
   for (const { key, action } of plan.actions) {
     console.log(`  ${ACTION_LABELS[action]}  ${key}`);
   }
@@ -169,7 +170,8 @@ function main() {
   console.log(`\n${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}`);
 
   if (args.dryRun || !plan.changed) {
-    console.log(args.dryRun ? 'Dry run — nothing written.' : 'Nothing to write.');
+    const written = (counts.copied ?? 0) + (counts.replaced ?? 0);
+    console.log(plan.changed ? dryRunLine(`write ${written} key(s) to ${destPath}`) : 'Nothing to write.');
     return;
   }
 

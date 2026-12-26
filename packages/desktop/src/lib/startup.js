@@ -7,6 +7,7 @@
 
 const { onUnlessOff } = require('@omega.js/config/env-when');
 const { isPlainObject } = require('@omega.js/config/merge');
+const { shownLink } = require('@omega.js/client/modules/shown-link.js');
 const LoggerLite = require('./logger-lite.js');
 
 const logger = new LoggerLite('startup');
@@ -90,7 +91,7 @@ const startup = {
     const isHidden = startup.isLaunchHidden();
 
     logger.log('startup boot summary — RAW inputs:');
-    logger.log(`  process.argv:            ${JSON.stringify(process.argv.slice(1))}`);
+    logger.log(`  process.argv:            ${JSON.stringify(process.argv.slice(1).map((arg) => shownLink(arg)))}`);
     logger.log(`  process.platform:        ${process.platform}`);
     logger.log(`  process.arch:            ${process.arch}`);
     logger.log(`  app.isPackaged:          ${startup._electron.app.isPackaged}`);

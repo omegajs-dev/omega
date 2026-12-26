@@ -17,7 +17,7 @@ omega.appState.getPreviousVersion()    // string | null: version before this lau
 omega.appState.wasUpgraded()           // boolean: true if THIS launch's version differs from the prior
 
 omega.appState.launchedAtLogin()       // boolean: OS booted us via openAtLogin
-omega.appState.launchedFromDeepLink()  // boolean: argv had a deep-link payload (set by lib/deep-link)
+omega.appState.launchedFromDeepLink()  // boolean: a link of the app's own came in before the app was ready
 
 omega.appState.reset()                 // wipe persisted state (test helper / factory-reset command)
 ```

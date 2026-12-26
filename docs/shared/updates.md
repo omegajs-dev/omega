@@ -2,7 +2,7 @@
 
 One shared implementation (`@omega.js/devkit/update`) behind every framework's `omega update` verb, thin wiring in web/desktop/extension (router commands), backend (colon-style command class), and the manager (brand-root fan-out). Semantics mirror Ian's `npu out` (node-power-user): report every dependency, install the safe set, and take no release your own npm would refuse as too new.
 
-`omega update` acts by default, like `omega deploy`: a bare run prints the report, then installs. `omega update --dry-run` prints the same report and installs nothing.
+`omega update` acts by default, like `omega deploy`: a bare run prints the report, then installs. `omega update --dry-run` prints the same report, installs nothing, and ends on what a real run would take: `⊘ Dry run: would install <name>@<version>, ...`, or `Nothing to install.`
 
 ## The report (every run)
 
@@ -32,7 +32,20 @@ Only rows needing attention print; a fully-current tree reports one line. Rows s
 - **What breaks** has one rule, `isBreaking`: the first number that is not 0 moved. So 1.4 to 2.0, 0.16 to 0.18 and 0.0.1 to 0.0.2 all break. In the `@omega.js/*` family only a new first number does, since `omega update` is that family's one mover (below).
 - **Breaking releases are never auto-applied**: they are listed as held; `--major` opts in explicitly, up to the registry's `latest` tag.
 - **A dependency is written back in the shape its manifest held**: an exact pin stays exact, `~` stays `~`, `^` stays `^`. Any other shape (`1.x`, `>=1.2.0`, `*`) takes npm's own prefix.
-- Installs run through **`npu install`** when npu is on the machine (Socket supply-chain firewall); otherwise plain `npm install` with a loud warning. npm applies a save flag to a whole command, so each group (dev deps take `--save-dev`) and each shape installs in its own pass.
+- npm applies a save flag to a whole command, so each group (dev deps take `--save-dev`) and each shape installs in its own pass.
+
+### One way for every install
+
+- Every install omega runs on a computer starts through one function, `installWords` in `@omega.js/devkit/safe-install`, which takes the first tool it finds:
+
+| On the computer | How the install starts | What checks it |
+|---|---|---|
+| npu | `npu install` | Socket Firewall, which npu runs itself, and npu's own wait of 7 days |
+| `sfw` (Socket Firewall), no npu | `sfw npm install` | Socket Firewall: a package known to be harmful is blocked |
+| Neither | `npm install` | Nothing. One warning says so |
+
+- That covers `omega update`, `omega i local` and `omega i live`, `omega onboard`, the installs of `omega manage`, the lock of a deploy's [pack step](deploys.md#the-pack-step), and a package omega needs beside it, such as Electron.
+- A run on GitHub installs with `sfw npm ci`, and omega's MCP router installs with plain npm at its first start, before any package is there to load.
 
 ## Your npm decides the wait
 
@@ -47,7 +60,8 @@ Only rows needing attention print; a fully-current tree reports one line. Rows s
 - One function, `isHeld`, is the rule, and one, `pickTarget`, makes the pick, so the report, a dry run and an install give the same answer.
 - **`--force-fresh` passes the wait for one run**: omega asks nothing, holds nothing, and ends each install in `--min-release-age=0`.
 - A question npm fails stops the run with npm's own message, before any install.
-- Every other install omega runs (`omega i local`, `omega i live`, a deploy's [pack step](deploys.md#the-pack-step)) passes no age either: npm reads the same settings there by itself. A version the lock already names stays, whatever its age.
+- Every other install omega runs passes no age either: npm, or npu, reads its settings there by itself. So with npu on the computer `omega i live` waits too, on the day of a release: `min-release-age-exclude[]=@omega.js/*` in your own `~/.npmrc` lets omega's packages through, with npm 11.17 or later.
+- A version the lock already names stays, whatever its age. So a linked brand that locked a young release of its own can deploy.
 
 ## The @omega.js family is pinned, and `omega update` is its ONE mover ([#794](https://github.com/omegajs-dev/omega/issues/794))
 
@@ -66,6 +80,11 @@ family range somebody typed by hand heals to the exact pin. Every other
 dependency keeps the shape it had ([above](#installing-a-bare-run)).
 
 - A brand moves to a family release the day it ships, unless [your npm waits](#your-npm-decides-the-wait). With `@omega.js/*` on its `min-release-age-exclude` list, the family moves that day and everything else still waits.
+- **Every other command only says that a newer omega is out**, on all four targets, and installs nothing: `omega 0.58.0 is out, and this target has 0.57.0. To move every target: npx omega update at the project's root.` For a breaking release the command in it is `npx omega update --major`.
+  - `omega deploy` says it as the first step of its precheck, and goes on with the version that is there.
+  - `omega dev` and `omega test` say it when the answer comes. They never wait for it, and a run that ends sooner says nothing.
+  - A linked brand, a current one, and a release your npm would hold say nothing. The look asks npm what it holds only when something newer is out, and gives up after 10 seconds.
+  - With no answer, `omega deploy` warns, since it needs the network anyway, and `omega dev` and `omega test` say nothing.
 
 The manager's boot check enforces the other half: a brand whose installed
 versions have drifted is refused before any service or dev leg runs
@@ -102,6 +121,6 @@ Entries print newest first, each title without its issue link. When the old vers
 
 - The devkit suite (`packages/devkit/test/commands/update.test.js`) reads a real registry on a loopback port, `startRegistry` from `@omega.js/devkit/test/loopback-registry`, set through `env` as npm's own is. `install/npm-registry.test.js` beside it proves an `.npmrc` through a real `npm run`.
 - Its publish dates are set relative to now, and a run is handed what npm holds (`hold`), so no setting of the machine reaches a case.
-- The install is recorded (`execFn`, `hasNpu`), since a real one takes minutes and the network. The cases named `through real npm` run one, against tarballs the loopback registry serves and on a user file of their own.
+- The install is recorded (`execFn`, with the `route` it goes: `npu`, `sfw` or `npm`), since a real one takes minutes and the network. The cases named `through real npm` run one, against tarballs the loopback registry serves and on a user file of their own.
 - A case whose npm has to read a `min-release-age-exclude` list skips on one older than 11.17, naming the version.
 - The manager's fan-out test spawns fixture framework bins, and each framework's own test pins its wiring.

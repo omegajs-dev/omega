@@ -17,8 +17,22 @@ const PROJECT = 'fixture-proj';
 const PROJECT_NUMBER = '123456789';
 const SA_EMAIL = `firebase-adminsdk-x1@${PROJECT}.iam.gserviceaccount.com`;
 const ZONE = { id: 'zone-1', name: DOMAIN, status: 'active' };
-// The role that lets the deploy account act as the runtime accounts
+// The two default runtime accounts of a project, and the one Pub/Sub works as
+const APPSPOT_SA = `${PROJECT}@appspot.gserviceaccount.com`;
+const COMPUTE_SA = `${PROJECT_NUMBER}-compute@developer.gserviceaccount.com`;
+const PUBSUB_SA = `service-${PROJECT_NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com`;
+// The role that lets the deploy account act as an account, and the one that lets a caller sign tokens as one
 const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
+const SIGN_ROLE = 'roles/iam.serviceAccountTokenCreator';
+
+// What a v2 function needs of the project past the rest: the APIs of its events and
+// schedules and of signed tokens, and the rights the Firebase CLI asks for
+const V2_SERVICES = ['eventarc.googleapis.com', 'pubsub.googleapis.com', 'cloudscheduler.googleapis.com', 'iamcredentials.googleapis.com'];
+const V2_RIGHTS = [
+  { role: 'roles/run.invoker', email: COMPUTE_SA },
+  { role: 'roles/eventarc.eventReceiver', email: COMPUTE_SA },
+  { role: SIGN_ROLE, email: PUBSUB_SA },
+];
 
 // The handler's REQUIRED_SERVICES list, pinned (drift here should fail loudly)
 const ALL_SERVICES = [
@@ -26,7 +40,7 @@ const ALL_SERVICES = [
   'firebasestorage.googleapis.com', 'firebasehosting.googleapis.com', 'firebasedatabase.googleapis.com',
   'identitytoolkit.googleapis.com', 'cloudfunctions.googleapis.com', 'cloudbuild.googleapis.com',
   'run.googleapis.com', 'artifactregistry.googleapis.com', 'iap.googleapis.com',
-  'recaptchaenterprise.googleapis.com', 'fcm.googleapis.com',
+  'recaptchaenterprise.googleapis.com', 'fcm.googleapis.com', ...V2_SERVICES,
 ];
 
 const DEFAULT_ROOT_CONFIG = `{\n  brand: { id: 'fixture-brand' },\n}\n`;
@@ -63,7 +77,7 @@ const MUTATING_METHODS = new Set([
   'createServiceAccount', 'createServiceAccountKey', 'setServiceAccountIamPolicy', 'createHostingSite',
   'createCustomDomain', 'undeleteCustomDomain', 'createFirestoreDatabase',
   'enableFirestorePITR', 'createRealtimeDatabase', 'createDefaultStorageBucket',
-  'initializeIdentityPlatform', 'updateIdentityConfig', 'moveProject',
+  'initializeIdentityPlatform', 'updateIdentityConfig', 'moveProject', 'generateServiceIdentity',
 ]);
 
 const API_METHODS = [
@@ -212,6 +226,9 @@ const EXPECTED_SDK = {
   databaseURL: `https://${PROJECT}-default-rtdb.firebaseio.com`,
 };
 
+/** A right as a policy carries it. */
+const binding = ({ role, email }) => ({ role, members: [`serviceAccount:${email}`] });
+
 /** Every read a fully-converged project answers. */
 function convergedResponses() {
   return {
@@ -221,9 +238,12 @@ function convergedResponses() {
     getIamPolicy: () => ({
       bindings: [
         ...['roles/storage.objectAdmin', 'roles/cloudbuild.builds.builder', 'roles/artifactregistry.writer']
-          .map((role) => ({ role, members: [`serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com`] })),
-        ...['roles/firebase.admin', 'roles/firebaseauth.admin', 'roles/datastore.owner', 'roles/serviceusage.serviceUsageConsumer', 'roles/cloudscheduler.admin']
-          .map((role) => ({ role, members: [`serviceAccount:${SA_EMAIL}`] })),
+          .map((role) => binding({ role, email: COMPUTE_SA })),
+        ...V2_RIGHTS.map(binding),
+        ...[
+          'roles/firebase.admin', 'roles/firebaseauth.admin', 'roles/datastore.owner', 'roles/serviceusage.serviceUsageAdmin',
+          'roles/cloudscheduler.admin', 'roles/pubsub.editor', 'roles/cloudtasks.queueAdmin',
+        ].map((role) => binding({ role, email: SA_EMAIL })),
       ],
     }),
     getGcpProject: { displayName: 'Fixture Brand' },
@@ -231,8 +251,10 @@ function convergedResponses() {
     getWebAppConfig: { ...RAW_SDK },
     listBrands: [{ name: `projects/${PROJECT_NUMBER}/brands/b1`, applicationTitle: 'Fixture Brand', supportEmail: `support@${DOMAIN}`, orgInternalOnly: false }],
     listServiceAccounts: [{ email: SA_EMAIL }],
-    // The deploy grant lives on each runtime account's OWN policy
-    getServiceAccountIamPolicy: () => ({ bindings: [{ role: ACT_AS_ROLE, members: [`serviceAccount:${SA_EMAIL}`] }] }),
+    // The deploy grant lives on each account's OWN policy, and the account the functions run as signs tokens too
+    getServiceAccountIamPolicy: (projectId, email) => ({
+      bindings: [ACT_AS_ROLE, ...(email === SA_EMAIL ? [SIGN_ROLE] : [])].map((role) => binding({ role, email: SA_EMAIL })),
+    }),
     listHostingSites: [{ name: `projects/${PROJECT}/sites/${PROJECT}` }],
     checkDomainStatus: { exists: true, verified: true, ownershipState: 'OWNERSHIP_ACTIVE', hostState: 'HOST_ACTIVE', requiredDnsUpdates: [] },
     getFirestoreDatabase: { locationId: 'nam5', pointInTimeRecoveryEnablement: 'POINT_IN_TIME_RECOVERY_ENABLED' },
@@ -262,7 +284,8 @@ function stagedRoot(source) {
 }
 
 module.exports = {
-  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, ACT_AS_ROLE, ALL_SERVICES, EXPECTED_SDK,
+  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, PUBSUB_SA, ACT_AS_ROLE, SIGN_ROLE,
+  ALL_SERVICES, V2_SERVICES, V2_RIGHTS, EXPECTED_SDK,
   tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
   googleError, denied, unavailable, needsBilling,
 };

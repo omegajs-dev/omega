@@ -43,7 +43,7 @@ module.exports = {
         return;
       }
 
-      electron.app.relaunch();
+      electron.app.relaunch(this.deepLink._relaunchOptions());
       electron.app.quit();
     });
   },

@@ -7,7 +7,9 @@
 OMEGA Client is the browser runtime of the OMEGA stack, with Firebase integration. It runs in the browser, in Electron's renderer process, and inside browser extensions (popups, side panels, option and page contexts). It exports ONE thing: the base class `Omega`, and no instance. Each browser framework subclasses it and exports the one ready-made instance, `omega`. The class provides:
 
 - Authentication, reactive DOM data binding, Firestore, storage, push notifications, error tracking (Sentry), service-worker helpers, DOM/utility functions, and `omega.request()`, the harmonized API-fetch layer (fresh Bearer token, automatic `omega-properties` processing with server usage synced into bindings), each a plain property of the instance
-- `omega.auth.user`, always a `User` from `@omega.js/account`, the same class @omega.js/backend builds as `ctx.user`: the stored account as own fields, `authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling` and `everPaid` as getters, and `user.profile` (`displayName`, `photoURL`, `emailVerified`) from the sign-in. Signed out, it is a `User` with `authenticated` false and `plan` basic, never null
+- `omega.auth.user`, always a `User` from `@omega.js/account`, the same class @omega.js/backend builds as `ctx.user`, never null. Signed out, `authenticated` is false and `plan` is basic
+  - It holds the stored account as own fields, and `authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid` and `agreed` as getters
+  - `user.profile` (`displayName`, `photoURL`, `emailVerified`) comes from the sign-in, with one default for a person who has no name or picture ([modules.md § auth.user](modules.md#authuser))
 - Lazy Firebase imports to keep consumer bundles small
 - Reactive `data-omega-bind` DOM directives on one auth root, `auth.user`, beside the `usage`, `config` and `device` roots
 
@@ -62,8 +64,20 @@ The rest of `src/modules/` follows one rule:
 
 - **A service the framework builds once is a property**: `omega.triggers` (the click-trigger registry below), `omega.icons` (the Font Awesome auto-render, bound to the surface's icon transport by `omega.icons.start({ resolve })`), `omega.motion` (the shared animation engine behind the `data-omega-*` attributes, classy v2).
 - **`FormManager` is a class constructed per form**, and receives the instance first: `new FormManager(omega, '#my-form', options)` (lightweight form state: initializing, ready, submitting).
-- **A pure helper stays a plain import by subpath**: `live-page` (the self-refreshing-page kit: `swap` writes a section only when its markup changed, `loading` is the first-paint spinner, `createFeedPoller` owns the declared feed table with its in-flight count and keep-last-good-on-failure rule, taking an `omega.request`-shaped fetcher as an argument), `vert-document` (the ONE vert unit document renderer, consumed by the verts module's promo lane and by `@omega.js/backend`'s serve route, [docs/web/ads-system.md](../web/ads-system.md)), `path-prefix`, `slugify` (the ONE slugifier: @omega.js/template-kit's `omega_slugify`, @omega.js/web's post editor and its showcase's demo-variant slugs in `src/sections.js`), `text-case` (the ONE home of the casing rules, each refusing anything but a string with a `TypeError` naming itself: `upperFirst`, the first character up and the rest as written, for the admin pages' plan, product and provider chips and plan chart, the language switcher, the chart host's label, the calendar's view buttons, the status page, the account page's provider names, the manager's users migration, its Chargebee and PayPal price and plan names and its verb fan-out heading; `titleCase`, every space-separated word first up and the rest down, for template-kit's `omega_title_case`, @omega.js/backend's contact inference and payment name fill, and the account page's session city; `humanize`, runs of whitespace, `_` and `-` as one break then `titleCase`, for a taxonomy term's display name; `kebabTitle`, each `-` a space and each word first up with the rest as written, for a collection's default title, an untitled document's title and the onboarding wizard's default brand name; `sentenceCase`, words split at separators and camelCase humps, all down, the first up, waiting for its first caller, a feature's catalog name in the features move of [#1226](https://github.com/omegajs-dev/omega/issues/1226); `camelCase`, each `-` before a lowercase letter or a digit gone and that character up, for the verts module's callback keys (`no-fill` calls `onNoFill`) and the manager's forwarded flags, which skip the camel twin of each kebab flag; `@omega.js/devkit`'s argv parse keeps a stdlib twin, since the bin dispatcher loads no client module, and its test pins the two equal), `site-path` (`isSitePath`, the ONE home of the return-path rule: @omega.js/backend's connections route and @omega.js/web's connections callback), `abandoned-cart` (`REMINDER_DELAYS`, `COLLECTION`, `STATUS`, the ONE home of the abandoned-cart contract, imported by every @omega.js/backend and @omega.js/web file that reads or writes a cart, [docs/backend/payment-system.md](../backend/payment-system.md#abandoned-cart-reminders)), `logger`, `icon-core`, `icon-renderer`, `reveal-stagger` (the ONE reveal stagger: motion imports it, and `@omega.js/web` prints its source into the head's inline first-paint starter, [docs/shared/theming.md](../shared/theming.md) § Motion library).
-  - `attribution` (`UTM_KEYS`, `CLICK_ID_KEYS`, `campaignParams`) is the browser door to `@omega.js/analytics/attribution`, the one list of the campaign URL parameters: a page reaches that private package only through it ([docs/shared/analytics.md](../shared/analytics.md) § Attribution).
+- **A pure helper stays a plain import by subpath**:
+  - `live-page`: the self-refreshing-page kit. `swap` writes a section only when its markup changed, `loading` is the first-paint spinner, and `createFeedPoller` owns the declared feed table, its in-flight count and the keep-last-good-on-failure rule. It takes an `omega.request`-shaped fetcher as an argument.
+  - `vert-document`: the ONE vert unit document renderer, for the verts module's promo lane and `@omega.js/backend`'s serve route ([docs/web/ads-system.md](../web/ads-system.md)).
+  - `slugify`: the ONE slugifier ([modules.md § Slugify](modules.md#slugify-slugifyjs)).
+  - `text-case`: the ONE home of the casing rules, `upperFirst`, `titleCase`, `humanize`, `kebabTitle`, `sentenceCase` and `camelCase` ([modules.md § Text case](modules.md#text-case-text-casejs)).
+  - `site-path`: `isSitePath`, the ONE home of the return-path rule, for @omega.js/backend's connections route and @omega.js/web's connections callback.
+  - `abandoned-cart`: `REMINDER_DELAYS`, `COLLECTION` and `STATUS`, the ONE home of the abandoned-cart contract. Every @omega.js/backend and @omega.js/web file that reads or writes a cart imports it ([docs/backend/payment-system.md](../backend/payment-system.md#abandoned-cart-reminders)).
+  - `reveal-stagger`: the ONE reveal stagger. Motion imports it, and `@omega.js/web` prints its source into the head's inline first-paint starter ([docs/shared/theming.md](../shared/theming.md) § Motion library).
+  - `identity-paint`: the early script `@omega.js/web` prints into every page's head, to draw the signed-in person from their [saved copy](modules.md#the-saved-copy) ([bindings.md § The early script](bindings.md#the-early-script)).
+  - `deep-link`: `createDeepLink`, the ONE listener for the links that open an app ([deep-link.md](deep-link.md)), and `shown-link`, how a log names a link.
+  - `sign-in`: `createSignIn`, the ONE way an app signs in through its brand's website ([modules.md § Sign-in of an app](modules.md#sign-in-of-an-app-sign-injs)).
+  - `site-page` (`sitePage`, `siteRoute`), `loopback` (`isLoopback`) and `page-of` (`pageOf`): one rule each that more than one surface reads ([modules.md § Addresses](modules.md#addresses-site-pagejs-loopbackjs-page-ofjs-shown-linkjs)).
+  - `attribution`: the browser door to `@omega.js/analytics/attribution` (`UTM_KEYS`, `CLICK_ID_KEYS`, `campaignParams`), the one list of the campaign URL parameters, and the readers of the ad platforms' own cookies ([docs/shared/analytics.md](../shared/analytics.md) § Attribution).
+  - `path-prefix`, `logger`, `icon-core` and `icon-renderer`.
 
 **The local port chain** (env, then the baked `dev.ports`, then a loud miss, and the host each local URL carries) has one home, `@omega.js/client/modules/dev-ports.js`: [docs/shared/config.md § Port auto-allocation](../shared/config.md#port-auto-allocation-n7).
 
@@ -73,11 +87,15 @@ Pages built on this runtime follow the **page paint contract** ([docs/web/page-c
 
 ### The auth state: one `User`, one state per change
 
-Each auth state change builds ONE state, `{ user, denied }`, before anything reads it: one account fetch, one `User`. `omega.auth.user` is that `User`, every listener receives that state, and the bindings publish it as `auth.user`. `denied` is true only when Firestore rules refused the account read; a document not written yet is the normal state right after signup and reads as an empty account.
-
+- While a person is signed in, every open page and app follows their record, `users/{uid}`. Each change builds ONE state, `{ user, denied, stale, termsRequired }`, before anything reads it. No page asks for the account again.
+- `omega.auth.user` is that `User`, every listener receives that state, and the bindings publish it as `auth.user`.
+- Which change calls a listener, and where each target's account comes from: [modules.md § The account a target holds](modules.md#the-account-a-target-holds-accountholder).
+- `denied` is true only when Firestore rules refused the account read. A document not written yet is the normal state right after signup and reads as an empty account.
+- `stale` is true when the account could not be read: `user` is the last one known, and a paid plan in it counts until its renewal date ([modules.md § An account that cannot be read](modules.md#an-account-that-cannot-be-read)).
+- `termsRequired` is true once the backend has said that this person has not agreed to the terms ([modules.md § The activity request](modules.md#the-activity-request-activityjs)).
 - `omega.auth.listen({ once: true }, (state) => { })` waits for the first landed state (`omega.auth.settled`), then fires once with the newest one.
-- `omega.auth.listen((state) => { })` fires on every landed state and returns the unsubscribe; registered after a state landed, it catches up with that state once.
-- `omega.auth.reload()` first waits for Firebase to restore the saved session, then re-reads the account for the current Firebase user, lands it as a new state, and resolves with it.
+- `omega.auth.listen((state) => { })` fires at each change of the account, a change of the usage counters alone left out, and returns the unsubscribe. Registered after a state landed, it catches up with that state once.
+- `omega.auth.reload()` reads the account anew and tells every listener, for a page with a "Try again" button. A save or a purchase needs no call of it.
 - Bindings read the live `User`, so `auth.user.plan`, `auth.user.active` and `auth.user.authenticated` resolve through its getters, and `auth.user.profile.displayName` reads the sign-in's profile. The full path list: [docs/client/bindings.md](bindings.md).
 
 ### The init contract: one call, one blob, one mapping
@@ -146,8 +164,9 @@ omega.request(WAKEUP_ROUTE, { wakeup: true });
 |---|---|---|
 | @omega.js/web | `/pricing` | the checkout the plan buttons lead to |
 | @omega.js/web | `/payment/checkout` | `/omega/payments/intent` |
-| @omega.js/web | `/signup` | `/omega/user/signup` — the 14-second cold start measured live 2026-08-27 |
-| @omega.js/web | `/signin` | `/omega/user/signup` behind a first-time OAuth signin |
+| @omega.js/web | `/signup` | `/omega/user/activity`, which the page after the sign-up sends |
+| @omega.js/web | `/signin` | `/omega/user/activity`, which the page after the sign-in sends |
+| @omega.js/web | `/agree` | `/omega/user/activity`, with the ticks of the form |
 | @omega.js/web | `/account` | the billing portal, plan switch, cancel, refund, API key, data request, delete |
 | @omega.js/web | `/token` | `/omega/user/token` (also where a desktop app and an extension sign in) |
 | @omega.js/web | `/connections/callback` | `/omega/user/connections` |
@@ -160,22 +179,26 @@ omega.request(WAKEUP_ROUTE, { wakeup: true });
 
 The newsletter band is the one that waits for an interaction: it rides most pages, so a load-time ping would warm a function for every passive visitor scrolling past. A focus is the intent.
 
-Deliberately NOT pinging: the payment confirmation page (its check is a Firestore read, not a backend call), the contact form (it posts to Slapform, a third party), and the admin dashboard (internal tooling, whose seven load-time fetches are their own warm-up).
+**A brand with no backend target** (`omega.config.backend`, a fact each build writes) sends none of this: a wakeup, the activity request and the terms check never reach the network.
+
+Deliberately NOT pinging: the payment confirmation page (it follows the account in Firestore and calls no backend), the contact form (it posts to Slapform, a third party), and the admin dashboard (internal tooling, whose seven load-time fetches are their own warm-up).
 
 ### The session probe (`omega.auth.probeSession()`)
 
 One forced token refresh at a moment of doubt, and nothing else ([#798](https://github.com/omegajs-dev/omega/issues/798)). Firebase asks the Auth server about a persisted session at page load and at the hourly refresh and at no other moment, so a revoked, disabled or deleted account keeps an open tab signed in until a reload, and a dev stack whose auth emulator restarted leaves the page holding a session the server no longer has. The probe never asks OUR backend, so dev and production run the same code.
 
-`probeSession()` exchanges the refresh token with the Auth server (`getIdToken(user, true)`) and classifies the answer:
+`probeSession()` waits until Firebase has restored the saved session, exchanges the refresh token with the Auth server (`getIdToken(user, true)`) and classifies the answer:
 
 | Result | When | What the client does |
 |---|---|---|
-| `signed-out` | no `currentUser` | nothing; a probe on a signed-out client is a no-op |
+| `signed-out` | nobody is signed in | nothing; a probe on a signed-out client is a no-op |
 | `alive` | the refresh succeeded | nothing |
 | `gone` | one of the three codes that ARE a verdict: `auth/user-token-expired` (expired, revoked, or the account deleted), `auth/user-disabled`, `auth/invalid-refresh-token` | `signOut()`, whose `onAuthStateChanged` emission drives each surface's own policy listener |
 | `unknown` | every other error, with an auth code or none | keeps the user: a bad connection, a throttle and a failing Auth server are no verdict on the session, and neither is the "Backend starting" window. The SDK makes a code of whatever text a server fault sends (`auth/the-service-is-currently-unavailable.`), so the verdicts are named and never the faults |
 
 **Three moments, no timer.** The tab coming back into view (`visibilitychange` to visible) and the network coming back (`online`) are wired once per instance beside the auth state listener, guarded for a host with no `document` (the extension's background service worker). The third is a 401 on an authenticated `omega.request()`: the request layer calls its optional `onUnauthorized` dep WITHOUT awaiting it and throws the caller's error unchanged, so nothing waits on a token refresh and a failed probe is never the request's failure. Probes coalesce, one in flight per Auth instance, because focus, online and a 401 arrive together all the time and are all asking the same question. A periodic ping would be a request per open tab for nothing; page load and the hourly refresh stay Firebase's own.
+
+- The first two moments also start the listener on the account again, when an error of Firestore's has ended it (`omega.auth.resume()`, which both of them call).
 
 Web, desktop and extension get every bit of this from the client, with no framework code of their own. Web's page auth policy is what redirects on the resulting signed-out state ([docs/web/page-contract.md](../web/page-contract.md)).
 
@@ -191,7 +214,11 @@ omega.triggers.register('signout', async (event, element) => { /* ... */ });
 - **A click anywhere inside a trigger element counts** (`closest()`), which is what makes icon-only and label-wrapped buttons work. The INNERMOST trigger wins when triggers nest.
 - **A trigger class means the framework owns the click**: the registry calls `preventDefault()` + `stopPropagation()` before the handler, so no default navigation and no page-level handler fires behind it.
 - **Registration arms the listener**, so a surface may register before or after `omega.initialize()`: order never matters. Re-registering a name REPLACES the handler with a warning; it never stacks, so a double boot cannot double-fire.
-- **Who registers what**: the client registers the GENERIC actions (`omega-signout`: confirm, sign out, notify, from `auth.setupEventListeners()`; the sign-out is the instance's own `omega.signOut()` where it carries one, desktop's renderer signing the whole app out through main, else `omega.auth.signOut()`), and each surface registers its own. @omega.js/extension registers `omega-signin` (`omega.auth.openPage()`, the website's `/token` page in a tab) and `omega-account` (the website's `/account` page in a tab) from `setupAuthEventListeners()`; @omega.js/web registers `omega-password-toggle` (the password eye) from its global module.
+- **Who registers what**: the client registers the GENERIC actions, and each surface its own.
+  - `omega-signout` is the client's, from `auth.setupEventListeners()`: confirm, sign out, notify. It runs the instance's own `omega.signOut()` where it carries one, else `omega.auth.signOut()`.
+  - A desktop window and an extension page carry one: it signs the whole app out, through main or through the background.
+  - `omega-signin` and `omega-account` are @omega.js/desktop's and @omega.js/extension's. The first runs `omega.signIn()`, which opens the website's `/signin`; the second opens its `/account`.
+  - `omega-password-toggle` (the password eye) is @omega.js/web's, from its global module.
 - Transport-free and DOM-only like `motion` / `icon-renderer`: inert where there is no document (desktop main, the extension service worker).
 
 Web's `data-shell-toggle` / `data-shell-dismiss` are NOT triggers — they are @omega.js/web's attribute-driven app-shell contract and stay there.
@@ -225,8 +252,9 @@ Deep references live in `docs/client/`, beside this guide. Treat docs as a first
 
 - [docs/client/architecture.md](architecture.md): the base class and its hosts, directory structure, module dependency graph
 - [docs/client/code-patterns.md](code-patterns.md) — early returns, `$`-prefixed DOM vars, logical operator placement, Firestore path syntax, dynamic imports, config deep-merge, event delegation
-- [docs/client/modules.md](modules.md): full module quick reference (Storage, Auth + `auth.user` + one state per auth change, Bindings, Firestore, Notifications, ServiceWorker, Sentry, DOM, Utilities)
-- [docs/client/bindings.md](bindings.md) — `data-omega-bind` deep reference: actions, comma syntax, condition operators, state paths, skeleton loaders, root-key update filtering
+- [docs/client/modules.md](modules.md): every module: storage, auth (`auth.user`, the account a target holds, one that cannot be read), the sign-in of an app, bindings, requests, Firestore, notifications, the service worker, addresses, deep links, Sentry, DOM, utilities
+- [docs/client/bindings.md](bindings.md): `data-omega-bind` deep reference: actions, comma syntax, condition operators, state paths, skeleton loaders, the early script, root-key update filtering
+- [docs/client/deep-link.md](deep-link.md): `omega.deepLink`, the one listener for the links that open an app: the routes, the `ctx`, the order, the wait
 - [docs/client/build-system.md](build-system.md) — `prepare-package` ES5 transpile, build commands, package exports
 - [docs/client/testing.md](testing.md): the suites on the kit's runner, running one file. A case that touches the browser runs in a real Chrome page of its own, through `casePage` from `test/lib/door.js`, which hands it the real client as `omega` ([docs/shared/testing.md § A page case](../shared/testing.md#a-page-case))
 - [docs/client/cdp-debugging.md](cdp-debugging.md) — driving a live browser (per-session isolated Chrome via the `chrome-devtools` MCP) to verify @omega.js/client inside a consuming site

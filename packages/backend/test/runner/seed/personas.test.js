@@ -1,4 +1,5 @@
 const { TEST_ACCOUNTS, getAccountDefinitions, getFirstPaidProduct, buildOrderFixture, buildSessionFixtures } = require('../../../dist/test/test-accounts.js');
+const { SIGNUP_ACCOUNTS } = require('../../../dist/test/signup-accounts.js');
 const isTrialing = require('../../../dist/omega/routes/payments/cancel/_is-trialing.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
@@ -183,7 +184,7 @@ describe('Seeded personas carry legitimate billing data', () => {
     const { config } = await emulator();
     const definitions = getAccountDefinitions('example.com', config);
 
-    for (const key of ['basic', 'journey-flows-trial', 'consent-granted']) {
+    for (const key of ['basic', 'journey-flows-trial']) {
       const subscription = definitions[key].properties.subscription;
 
       assert.strictEqual(subscription.product.id, 'basic', `Persona '${key}' is a free account`);
@@ -258,9 +259,10 @@ describe('Seeded personas carry legitimate billing data', () => {
   // every persona added later.
   test('every-persona-is-a-full-account', async () => {
     const { config } = await emulator();
-    const definitions = getAccountDefinitions('example.com', config);
+    // The sign-up suites' accounts are at the start of one, so nothing about them is known yet
+    const definitions = Object.entries(getAccountDefinitions('example.com', config)).filter(([key]) => !SIGNUP_ACCOUNTS[key]);
 
-    for (const [key, definition] of Object.entries(definitions)) {
+    for (const [key, definition] of definitions) {
       const { personal, activity } = definition.properties;
 
       for (const path of REAL_ACCOUNT_LEAVES) {
@@ -427,7 +429,7 @@ describe('Seeded personas carry legitimate billing data', () => {
       assert.ok(referrals.length > 1, `Persona '${key}' should carry a few referrals, not one`);
 
       for (const referral of referrals) {
-        // The record processAffiliate appends (routes/user/signup/post.js):
+        // The record a sign-up's job appends (libraries/signup/referral.js):
         // a uid and an ISO timestamp, and nothing else. A seed with extra
         // fields would let a reader lean on data no real referral has.
         assert.deepStrictEqual(Object.keys(referral).sort(), ['timestamp', 'uid'], `Persona '${key}' must record referrals exactly as a signup writes them`);
@@ -509,7 +511,7 @@ describe('Seeded personas carry legitimate billing data', () => {
 
     const affiliate = referred.properties.attribution?.affiliate;
 
-    // The block routes/user/signup writes from the request, exactly as the
+    // The block routes/user/activity writes from the request, exactly as the
     // account schema defines it (packages/account/src/schema.js): a code, a
     // click stamp, and where it was clicked. Extra fields would let a reader
     // lean on data no signup has ever written.
@@ -585,7 +587,7 @@ describe('Seeded personas carry legitimate billing data', () => {
 });
 
 /**
- * The leaves a REAL user doc carries a value in — the sections `routes/user/signup`
+ * The leaves a REAL user doc carries a value in: the sections `routes/user/activity`
  * fills from the request (`activity`) and the person fills in about themselves
  * (`personal`). Every one of them is a field some surface renders.
  */

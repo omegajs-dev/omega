@@ -21,8 +21,9 @@
 
 - **Build for any browser**: Chrome, Firefox, Edge, Opera, Brave
 - **Component architecture**: seven contexts (background / popup / options / sidepanel / content / pages / offscreen) each with view + styles + script
-- **One ready-made `omega` per context**: `import omega from '@omega.js/extension/popup'; await omega.initialize();`, with the cross-browser API wrapper, the logger and the messenger on every context, and `@omega.js/client` on the four page contexts
+- **One ready-made `omega` per context**: `import omega from '@omega.js/extension/popup'; omega.initialize();`, with the cross-browser API wrapper, the logger and the messenger on every context, and `@omega.js/client` on the four page contexts
 - **Cross-context auth sync**: sign-in in one tab is reflected in all open contexts (no `chrome.storage` needed)
+- **The DEV tab**: in development each page of your extension has a yellow DEV tab: see who is signed in and on which plan, switch to a test account on your local website, and add tools of your own. A production build holds none of it. See [docs/extension/index.md](../../docs/extension/index.md#the-dev-tab)
 - **Vert (ad) units with zero JS**: drop `<div data-omega-vert></div>` into a popup/options/sidepanel/page view — auto-bound to the shared OMEGA verts module (house/company inventory only, no AdSense). See [docs/extension/verts.md](../../docs/extension/verts.md)
 - **Affiliate redirects**: a visit to a partner site (Amazon, Rakuten, NordVPN, …) redirects once per 24h to an affiliate URL — default-on, `?affiliatizerStatus=block` to stop it. The partner map is a fixed framework constant carrying the framework author's referral codes, not per-brand config. See [docs/extension/affiliatizer.md](../../docs/extension/affiliatizer.md)
 - **Auto-translation** to the languages in `translation.languages` (omega.json5) on every build — only missing keys hit the provider
@@ -164,7 +165,7 @@ Only stores with configured credentials get published to. Full guide: [docs/exte
 
 ### Setup
 
-1. Set `brand.url` in `config/omega.json5` (background.js watches that host for the /token redirect)
+1. Set `brand.url` in `config/omega.json5`: a sign-in opens that website, the local one in development, and the extension signs in once the person has pressed "Allow" there. It takes only the answer of a sign-in it started itself
 2. Add `tabs` permission to `src/manifest.json`
 
 ### Auth button classes
@@ -173,8 +174,8 @@ Add these CSS classes to HTML elements for declarative auth UI:
 
 | Class | Action |
 |---|---|
-| `.omega-signin` | Opens `/token` page on your website |
-| `.omega-signout` | Signs out via @omega.js/client (broadcasts to all contexts) |
+| `.omega-signin` | Runs `omega.signIn()`: opens your website's `/signin` in a new tab, and signs every context in once its answer is back |
+| `.omega-signout` | Asks, then runs `omega.signOut()`: signs every context out |
 | `.omega-account` | Opens `/account` page on your website |
 
 ```html
@@ -192,7 +193,7 @@ Full guide: [docs/extension/auth.md](../../docs/extension/auth.md).
 
 ## 🔒 Supply-chain security
 
-All `npm install` calls in @omega.js/extension CLI commands (the peer-dependency step every verb runs) route through [Socket Firewall](https://socket.dev/) when installed, blocking confirmed malware at the network level before packages reach disk. Falls back to plain npm if sfw isn't available. Consumer CI workflows (`publish.yml` default) get the firewall from Socket's own pinned GitHub Action (`SocketDev/action`, firewall mode) and run `sfw npm ci`.
+Every install a CLI command starts (`omega update`, the peer-dependency step every verb runs) goes through npu where it is found, else through [Socket Firewall](https://socket.dev/) (`sfw`), which blocks a package known to be harmful, else through plain npm with one warning. Consumer CI workflows (`publish.yml` default) get the firewall from Socket's own pinned GitHub Action (`SocketDev/action`, firewall mode) and run `sfw npm ci`.
 
 ## 📚 Documentation
 

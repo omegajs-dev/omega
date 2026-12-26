@@ -36,7 +36,7 @@ API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
 - `schema` enforces the structure on OpenAI (a real JSON schema), and is written into the system prompt on the two Claude providers.
 - The JSON is what stands from the first `{` or `[` to the last bracket matching it, read as JSON5. Code fences and a sentence before or after it fall away.
 - It never guesses. A reply cut off midway, two objects in a row, or a stray bracket ahead of the JSON is an error. A bracket that reads by itself, such as `[1]`, is taken as the answer.
-- The error names the provider and shows how the reply began: `<provider> sent no readable JSON: <reason>. The reply starts: "<its first 200 characters>"`.
+- The error names the provider and what was wrong: `<provider> sent no readable JSON: <reason>`. The reply itself is on the error as `reply`, which no log line shows, since it can hold a person's name.
 - On OpenAI a bad reply is a `parse` failure, so `retries` asks again. The log names the response's id and status, never the whole response.
 
 ## Prompt forms: one internal shape

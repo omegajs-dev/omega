@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { cachebreakHtml } = require('../../dist/cachebreak-html.js');
+const { attributesOf } = require('../../dist/page-tags.js');
 const { buildWith, miniData } = require('../lib/build.js');
 
 const STAMP = '1752000000000';
@@ -61,6 +62,22 @@ describe('cachebreak', () => {
     assert.ok(out.includes(`srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw= 1x, /c-2048.png?cb=${STAMP} 2x"`), 'the data-URI candidate survives byte-identical, its local sibling is still stamped');
     assert.ok(out.includes(`srcset="/thumb.png?w=100,200&cb=${STAMP} 1x, /wide.png?w=300,400&cb=${STAMP} 2x"`), 'a comma in a query string is not a boundary: both candidates keep their params');
     assert.ok(out.includes('srcset="data:image/svg+xml,%3Csvg%3E"'), 'a lone data-URI candidate is untouched');
+  });
+
+  test('cachebreakHtml: a picture written in an attribute or in a script is text, and stays as it is', () => {
+    for (const html of [
+      '<button data-code=\'<img src="/a.png">\'>Copy</button>',
+      '<script>const card = \'<img src="/a.png">\';</script>',
+    ]) {
+      assert.strictEqual(cachebreakHtml(html, STAMP), html);
+    }
+  });
+
+  test('cachebreakHtml: a > in an earlier attribute does not hide the address of a picture', () => {
+    const stamped = (tag) => Object.fromEntries(attributesOf(cachebreakHtml(tag, STAMP)));
+
+    assert.strictEqual(stamped('<img alt="a > b" src="/a.png">').src, `/a.png?cb=${STAMP}`);
+    assert.strictEqual(stamped('<source media="(width > 600px)" srcset="/a.png 1x, /b.png 2x">').srcset, `/a.png?cb=${STAMP} 1x, /b.png?cb=${STAMP} 2x`);
   });
 
   test('engine: dev AND prod builds stamp local imgs with one build value', async () => {

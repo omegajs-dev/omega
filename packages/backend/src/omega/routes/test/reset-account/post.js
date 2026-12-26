@@ -47,7 +47,8 @@ export default async ({ ctx, user }) => {
 
   const [key, definition] = entry;
 
-  ctx.log(`test/reset-account: resetting persona ${key} (${definition.email}) to its seed`);
+  ctx.log(`test/reset-account: resetting persona ${key} (${uid}) to its seed`);
+  ctx.debug(`test/reset-account: The address of ${uid}:`, definition.email);
 
   // Clear the persona's purchase records FIRST — a journey buys its own
   // orders, and a stale one would outlive the reset and re-disqualify the

@@ -155,7 +155,7 @@ const menu = {
       accelerator: isMac ? 'Command+Option+R' : 'Ctrl+Shift+W',
       click: () => {
         const { app } = require('electron');
-        app.relaunch();
+        app.relaunch(omega.deepLink._relaunchOptions());
         app.exit(0);
       },
     };

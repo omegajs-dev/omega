@@ -8,11 +8,16 @@
  * The projection is pure (a doc in, a small object out), so it runs directly here,
  * against the REAL account schema's shape. The wiring half is proven by the
  * emulator: every authenticated route suite round-trips through this same line.
+ * What `authenticate({ debug: true })` adds runs over a project of the case's own.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
 const { USER_SCHEMA } = require('../../dist/vendor/account/index.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { assertNoneHolds } = require('../lib/_request-lines.js');
+const { idTokenOf } = require('../lib/_signup-lane.js');
 
 const { projectUserForLog } = redaction;
 
@@ -95,5 +100,22 @@ describe('Pipeline user log projection — no credential reaches a log line', ()
     // resolver never filled in (an unauthenticated or partial doc).
     assert.deepStrictEqual(projectUserForLog({}), { id: null, plan: { id: null, status: null }, roles: [] });
     assert.deepStrictEqual(projectUserForLog(undefined), { id: null, plan: { id: null, status: null }, roles: [] });
+  });
+});
+
+describe('A route that asks authenticate() for its debug lines', () => {
+  test('a-normal-line-holds-the-id-and-a-debug-line-alone-the-address', async () => {
+    const caller = { uid: 'uid-275', email: 'quentin.featherstone@example.com' };
+    const doc = userDoc({ auth: { ...caller }, personal: { name: { first: 'Quentin', last: 'Featherstone' } } });
+    const { admin, projectId } = await ownFirestore({ docs: { [`users/${caller.uid}`]: doc }, authUsers: [{ ...caller, emailVerified: true }] });
+    const req = { method: 'GET', headers: { authorization: `Bearer ${idTokenOf(caller, projectId)}` }, query: {}, body: {} };
+    const { ctx, calls, logs } = ownContext(ownOmega({ admin }), { req });
+
+    const user = await ctx.authenticate({ debug: true });
+
+    assert.deepStrictEqual([user.authenticated, user.auth.uid, user.auth.email], [true, caller.uid, caller.email]);
+    assert.ok(logs.some((line) => line.includes(caller.uid)), `a normal line holds the id: ${logs.join('\n')}`);
+    assertNoneHolds(logs, ['quentin', 'featherstone', PRIVATE_KEY]);
+    assert.ok(calls.some(({ level, line }) => level === 'debug' && line.includes(caller.email)), 'a debug line holds the address');
   });
 });

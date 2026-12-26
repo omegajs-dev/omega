@@ -11,11 +11,11 @@ layout: frontend/core/cover
 <section class="col-12 col-md-10 col-lg-8 col-xl-6 mw-md">
   <div class="card omega-receipt">
     <div class="card-body p-4 p-md-5">
-      <!-- The moment — one of three. The redirect is the provider's CLAIM;
-           entitlement is granted by the webhook, which lands after the browser
-           does, so the page opens in `processing` and only the confirmed block
-           is allowed to say the payment went through. -->
-      <div class="text-center mb-5">
+      <!-- The moment, one of three. The redirect is the provider's CLAIM: entitlement is granted
+           by the webhook, which lands after the browser does, so the page opens in `processing`
+           and only the confirmed block may say the payment went through. The three stand in one
+           status, so a screen reader reads out the one the page turns to. -->
+      <div class="text-center mb-5" role="status">
         <!-- The wait is real work, so it MOVES: the chip holds the framework's
              spinner idiom instead of a still clock. A
              reduced-motion visitor gets the same chip held still, labeled by

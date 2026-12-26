@@ -10,6 +10,7 @@ const { join } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { readSettings } = require('./settings-file.js');
 
 // Posix spellings: the .gitignore line reads LOCAL_SETTINGS_FILE as is.
 const SETTINGS_FILE = '.claude/settings.json';
@@ -22,26 +23,6 @@ const PLUGIN_ID = `${PLUGIN_NAME}@${MARKETPLACE_NAME}`;
 const PLUGIN_REPO = 'omegajs-dev/omega';
 // The published manifest and the plugin folder: all a machine needs to fetch.
 const SPARSE_PATHS = ['.claude-plugin', 'agent-plugins/claude'];
-
-/**
- * Read a JSON settings file.
- *
- * @param {string} file - Absolute path
- * @returns {{ exists: boolean, settings: object|null }} - settings is null when the text is not JSON
- */
-function readSettings(file) {
-  const raw = jetpack.read(file);
-  if (raw === undefined) {
-    return { exists: false, settings: {} };
-  }
-  try {
-    return { exists: true, settings: JSON.parse(raw) };
-  } catch {
-    // A consumer's own malformed file: an expected external condition, and
-    // never ours to overwrite. The caller reports it.
-    return { exists: true, settings: null };
-  }
-}
 
 function writeSettings(file, settings) {
   writeJson(file, settings);

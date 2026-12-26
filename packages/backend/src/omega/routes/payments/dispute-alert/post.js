@@ -4,6 +4,9 @@ import loadProvider from '../../../libraries/load-provider.js';
 import safeCompare from '../../../helpers/safe-compare.js';
 import env from '../../../libraries/env.js';
 
+// The alert service's words about who paid
+export const privateBody = true;
+
 /**
  * POST /payments/dispute-alert?provider=chargeblast&key=XXX
  * Receives dispute alert webhooks (e.g., from Chargeblast), validates them,

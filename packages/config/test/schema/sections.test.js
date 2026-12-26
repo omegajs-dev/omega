@@ -9,7 +9,10 @@ const { SHARED_SECTIONS, BACKEND_PROJECT_TYPES, backendProjectType } = require('
 
 describe('schema', () => {
   test('SHARED_SECTIONS enumerates the disperse-owned sections', () => {
-    assert.deepStrictEqual(SHARED_SECTIONS, ['brand', 'cloud', 'repo', 'edge', 'captcha', 'search', 'forms', 'inbound', 'analytics', 'advertising', 'features', 'payment', 'monitoring', 'connections', 'theme', 'translation']);
+    assert.deepStrictEqual([...SHARED_SECTIONS].sort(), [
+      'advertising', 'analytics', 'auth', 'brand', 'captcha', 'cloud', 'connections', 'edge', 'features', 'forms',
+      'inbound', 'monitoring', 'payment', 'repo', 'search', 'theme', 'translation',
+    ]);
   });
 
   test('SHARED_SECTIONS carries the role homes, so disperse enumerates them like any other shared section', () => {
@@ -389,7 +392,31 @@ describe('schema', () => {
         .some((e) => e.includes('config.marketing.campaigns.providers.sendgrid.groups.orders has wrong type')), 'a stringified id is caught — SendGrid answers ids as numbers');
   });
 
-  // The client blob stays un-enumerated by design; these three @omega.js/client keys are
+  // Omega's sign-in code knows four providers, so a fifth name would be a button that does nothing.
+  test('auth.providers: a name omega has no sign-in for fails the load, and the line names it', () => {
+    const { validateConfig } = require('../../src/validate.js');
+    const errorsOf = (providers) => validateConfig({ brand: { id: 'mini', name: 'MiniCo' }, auth: { providers } }).errors;
+
+    assert.deepStrictEqual(errorsOf({ google: false, facebook: { enabled: true }, twitter: { name: 'Twitter' }, github: { enabled: true, logo: 'github' } }), []);
+    assert.ok(errorsOf({ linkedin: { enabled: true } }).some((line) => line.includes('auth.providers.linkedin')));
+  });
+
+  // A backend with no cap refuses every sign-up, so a line that takes the cap away fails here.
+  test('auth: the section and the cap on sign-ups in it have no off, while its providers do', () => {
+    const { validateConfig } = require('../../src/validate.js');
+    const errorsOf = (auth) => validateConfig({ brand: { id: 'mini', name: 'MiniCo' }, auth }, { target: 'backend' }).errors;
+
+    assert.deepStrictEqual(errorsOf({ providers: false }), []);
+    for (const [auth, line] of [
+      [false, 'config.auth has wrong type: got boolean, expected object'],
+      [null, 'config.auth has wrong type: got null, expected object'],
+      [{ signup: false }, 'config.auth.signup has wrong type: got boolean, expected object'],
+      [{ signup: null }, 'config.auth.signup has wrong type: got null, expected object'],
+      [{ signup: { maxPerIpPerDay: null } }, 'config.auth.signup.maxPerIpPerDay has wrong type: got null, expected integer'],
+    ]) assert.deepStrictEqual(errorsOf(auth), [line]);
+  });
+
+  // The client blob stays un-enumerated by design; these four @omega.js/client keys are
   // declared because a brand AUTHORS them.
   test('the client keys a brand authors are declared', () => {
     const { SHARED_SCHEMA } = require('../../src/schema.js');
@@ -397,15 +424,16 @@ describe('schema', () => {
     const { schemaDefaults } = require('../../src/defaults.js');
     const rules = new Map(SHARED_SCHEMA.map((entry) => [entry.path, entry]));
 
-    for (const path of ['client.auth.config.policy', 'client.exitPopup.enabled', 'client.serviceWorker.enabled']) {
+    for (const path of ['client.auth.config.policy', 'client.exitPopup.enabled', 'client.pushNotifications.enabled', 'client.serviceWorker.enabled']) {
       assert.ok(rules.has(path), `missing ${path}`);
       assert.strictEqual(rules.get(path).required, false, `${path} is the brand's own answer, never demanded`);
       assert.ok(rules.get(path).description, `${path} documents what it drives`);
     }
 
-    // The two switches carry @omega.js/client's own polarity: both default ON.
+    // The three switches carry @omega.js/client's own polarity: each defaults ON.
     const defaults = schemaDefaults('web');
     assert.strictEqual(defaults.client.exitPopup.enabled, true);
+    assert.strictEqual(defaults.client.pushNotifications.enabled, true);
     assert.strictEqual(defaults.client.serviceWorker.enabled, true);
     // The policy is a PAGE decision (the auth layouts set it in frontmatter), so
     // the config answers nothing.
@@ -417,6 +445,7 @@ describe('schema', () => {
       client: {
         auth: { config: { policy: 'disabled' } },
         exitPopup: { enabled: false },
+        pushNotifications: { enabled: false },
         serviceWorker: { enabled: false },
       },
     });

@@ -7,16 +7,19 @@
  * human asks for the local lane instead.
  *
  * Offline by construction: a dry run builds the plan and sends nothing, so no
- * lane step runs at all (the temp brand's repo has no remote to push to either).
+ * lane step runs at all (the temp brand's repo has no remote to push to either),
+ * and the look for a newer omega finds no registry and stand-ins for npu and npm.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, captureConsole,
+  describe, test, mkTmp, ownEnv, captureConsole,
 } = require('@omega.js/web/test');
 const { execFileSync } = require('node:child_process');
 
+const { NO_REGISTRY } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
+const { recordTools, INSTALL_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const deploy = require('../../../dist/commands/deploy.js');
 
 /**
@@ -79,11 +82,12 @@ function linkedBrand({ version = '1.0.0', linked = true } = {}) {
 /** Run the verb in a target dir with the case's console output captured. */
 async function runDeploy(t, dir, options) {
   const lines = captureConsole(t, ['log']);
+  const env = ownEnv({ ...NO_REGISTRY, PATH: recordTools(INSTALL_TOOLS).env.PATH });
   const previous = process.cwd();
   process.chdir(dir);
 
   try {
-    await deploy(options);
+    await deploy({ ...options, env });
     return lines.join('\n');
   } finally {
     process.chdir(previous);
@@ -95,10 +99,10 @@ describe('deploy-lane', () => {
     const { target } = linkedBrand();
     const output = await runDeploy(t, target, { dryRun: true });
 
-    assert.match(output, /would send:/, 'the plan is a workflow_dispatch, not a local build');
+    assert.match(output, /⊘ Dry run: would send POST /, 'the plan is a workflow_dispatch, not a local build');
     assert.match(output, /\(snapshot lane, ref omega-deploy\)/, 'a linked brand that owns its repo snapshots to its own branch');
     assert.match(output, /actions\/workflows\/web-build\.yml\/dispatches/, 'the composed workflow name is what a brand dispatches');
-    assert.ok(!output.includes('direct deploy would'), 'a linked tree never switches itself to the direct lane');
+    assert.ok(!output.includes('would build, then push'), 'a linked tree never switches itself to the direct lane');
     assert.ok(!output.includes('Linked local packages detected'), 'and announces no switch');
   });
 
@@ -109,9 +113,9 @@ describe('deploy-lane', () => {
     // CI only ever builds omega-deploy, whoever started the deploy: no lane
     // commits the developer's branch with `git add -A` and dispatches it, and
     // main receives the composed workflow files alone.
-    assert.match(output, /DRY RUN \(snapshot lane, ref omega-deploy\)/, 'the one lane, named in the header every verb prints');
+    assert.match(output, /⊘ Dry run: would send POST \S+ \(snapshot lane, ref omega-deploy\)/, 'the one lane, named in the line every verb prints');
     assert.match(output, /"ref":"omega-deploy"/, 'and the dispatch body names that branch');
-    assert.match(output, /default branch/, 'the workflow half of the plan says where those files would go');
+    assert.match(output, /⊘ Dry run: would compare .*web-build\.yml.* with the default branch of Fixture-Org\/fixture-omega, and push the ones missing or changed there/, 'the workflow half of the plan says where those files would go');
     assert.ok(!output.includes('push lane'), 'nothing still calls it a push lane');
   });
 
@@ -119,8 +123,7 @@ describe('deploy-lane', () => {
     const { target } = linkedBrand();
     const output = await runDeploy(t, target, { dryRun: true, direct: true });
 
-    assert.match(output, /direct deploy would/, 'the direct plan is printed on request');
-    assert.match(output, /gh-pages/, 'and it is the gh-pages push, built here');
+    assert.match(output, /⊘ Dry run: would build, then push \S+ to \S*Fixture-Org\/fixture-web\S* \(gh-pages\), CNAME fixture\.test/, 'the direct plan is printed on request: the gh-pages push, built here');
   });
 
   test('a target whose version drifted from the brand root is refused before the precheck', async (t) => {

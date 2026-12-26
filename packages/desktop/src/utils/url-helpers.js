@@ -9,6 +9,7 @@
 // The local port chain and the local URLs on it (env, then the baked
 // `dev.ports`, then a loud miss) are @omega.js/client's, the one home.
 const chain = require('@omega.js/client/modules/dev-ports.js');
+const { siteRoute, websiteUrl } = require('@omega.js/client/modules/site-page.js');
 // The API address (api.<brand host>, or the functions address on a default
 // Pages host) and the functions region are @omega.js/config's, the one home.
 const { FUNCTIONS_REGION, apiAddress } = require('@omega.js/config/api-address');
@@ -92,7 +93,7 @@ function getApiUrl(context, environment, options) {
 }
 
 /**
- * The auth emulator's origin, for a testing run's `connectAuthEmulator`.
+ * The auth emulator's origin, for a development or a testing run's `connectAuthEmulator`.
  * @param {object} context - the instance asking (its baked `config`).
  * @param {object} [options] - `env`, the env object to read.
  * @returns {string} the auth emulator URL.
@@ -102,61 +103,30 @@ function getAuthEmulatorUrl(context, options) {
 }
 
 /**
- * The brand website's URL, for every link out to it, so a dev run never opens the real
- * domain. Dev: the origin the live website published, else a port over https, because
- * `omega dev` fronts its public port with the mkcert proxy. There is deliberately no
- * default origin: a wrong one fails as a silent connection refusal.
- *
+ * The website's address, for every link out to it: the local site in development and
+ * testing, `brand.url` in production. The rule is @omega.js/client's `websiteUrl()`.
  * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
  * @param {string} [environment] - an override of the running environment.
  * @param {object} [options] - `env`, the env object to read.
- * @returns {string} the website origin (dev) or brand.url (production).
+ * @returns {string} the website's address.
  */
 function getWebsiteUrl(context, environment, options) {
-  const running = environment || context.getEnvironment(options);
-
-  // Local for development OR testing; production otherwise.
-  if (running === 'development' || running === 'testing') {
-    const origin = context.config?.dev?.origin;
-    if (origin) {
-      return origin;
-    }
-
-    return `https://localhost:${requiredPort(context, 'website', options)}`;
-  }
-
-  const url = context.config?.brand?.url;
-  if (!url) {
-    throw new Error('brand.url not set in config/omega.json5');
-  }
-  return url;
+  return websiteUrl(context, DEV_FACT_WRITER, environment, options);
 }
 
 /**
- * The sign-in URL that round-trips an auth token back to the app: the website's /signin,
- * chained through its /token page, which mints a custom token and redirects to the final
- * hop with `?authToken=`. lib/auth-flow.js overrides that hop in dev, where the custom
- * scheme isn't OS-registered.
- *
- * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
- * @param {string} [environment] - an override of the running environment.
- * @param {string} [returnUrl] - the final hop, `<brand.id>://auth/token` by default.
- * @param {object} [options] - `env`, the env object to read.
- * @returns {string} the sign-in URL.
+ * The page of the brand's website an address leads to, whatever path the site stands under.
+ * @param {object} context - the instance asking (its `getWebsiteUrl()`).
+ * @param {string} url - an address, a window's own among them.
+ * @returns {string|null} its route, `/pricing`, or null for an address anywhere else.
  */
-function getAuthUrl(context, environment, returnUrl, options) {
-  const site = getWebsiteUrl(context, environment, options);
-  const brandId = context.config?.brand?.id;
-  if (!brandId) {
-    throw new Error('brand.id not set in config/omega.json5');
+function websiteRoute(context, url) {
+  try {
+    return siteRoute(context.getWebsiteUrl(), new URL(url));
+  } catch (e) {
+    // A new window has no address yet, and a development run beside no website none for it
+    return null;
   }
-
-  const tokenUrl = new URL('/token', site);
-  tokenUrl.searchParams.set('returnUrl', returnUrl || `${brandId}://auth/token`);
-
-  const signinUrl = new URL('/signin', site);
-  signinUrl.searchParams.set('returnUrl', tokenUrl.toString());
-  return signinUrl.toString();
 }
 
 module.exports = {
@@ -166,5 +136,5 @@ module.exports = {
   getApiUrl,
   getAuthEmulatorUrl,
   getWebsiteUrl,
-  getAuthUrl,
+  websiteRoute,
 };

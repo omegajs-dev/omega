@@ -13,9 +13,31 @@ const {
   schemaDefaults, defaultsOver, planMerge, setAtPath, loadConfig, validateConfig,
 } = require('../../src/index.js');
 const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../../src/schema.js');
+const { onUnlessOff } = require('../../src/switches.js');
+const { ownHome } = require('../lib/_machine-home.js');
 
 /** A brand fixture holding only <contents> as its config/omega.json5. */
 const makeBrand = (name, contents) => writeTree({ 'config/omega.json5': contents }, `omega-config-${name}-`);
+
+/** The web config of a brand, its website and its company, each saying what is given here of the sign-in providers, or nothing. */
+function signInConfig({ brand, company, web } = {}) {
+  const providers = (said) => (said === undefined ? {} : { auth: { providers: said } });
+  const root = writeTree({
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/config/omega.json5': JSON.stringify(providers(company)),
+    'brand/config/omega.json5': JSON.stringify({
+      brand: { id: 'mini', name: 'MiniCo' }, company: { id: 'acme-co' }, ...providers(brand), targets: { web: { type: 'web', ...providers(web) } },
+    }),
+  }, 'omega-config-sign-in-');
+  const { env } = ownHome({
+    home: path.join(root, 'home'),
+    parent: { id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' },
+  });
+
+  const { config, errors } = loadConfig(path.join(root, 'brand'), 'web', { env });
+  assert.deepStrictEqual(errors, []);
+  return config;
+}
 
 // ─── connections: the packaged card table ───
 
@@ -259,6 +281,37 @@ describe('defaults', () => {
     assert.strictEqual(config.connections.kick.enabled, false, 'and a packaged provider the brand never named stays off');
 
     assert.deepStrictEqual(validateConfig(config, { target: 'web' }).errors, [], 'the resolved web config validates');
+  });
+
+  // ─── auth.providers: who a visitor may sign in with ───
+  test('auth.providers: a brand and a company that say nothing have Google on, and the other three off', () => {
+    assert.deepStrictEqual(signInConfig().auth.providers, {
+      google: { enabled: true, id: 'google.com', name: 'Google', logo: 'google' },
+      facebook: { enabled: false, id: 'facebook.com', name: 'Facebook', logo: 'facebook' },
+      twitter: { enabled: false, id: 'twitter.com', name: 'X', logo: 'x' },
+      github: { enabled: false, id: 'github.com', name: 'GitHub', logo: 'github' },
+    });
+  });
+
+  test('auth.providers: a company\'s `google: false` turns it off for the brand, and the brand\'s own answer over it wins', () => {
+    // The one rule every reader of a default-on switch asks
+    const googleOn = onUnlessOff('auth.providers.google.enabled');
+
+    assert.strictEqual(googleOn(signInConfig({ company: { google: false } })), false, 'the company\'s answer reaches the brand');
+
+    const onAgain = signInConfig({ company: { google: false }, brand: { google: { enabled: true } } });
+    assert.deepStrictEqual(onAgain.auth.providers.google, { enabled: true, id: 'google.com', name: 'Google', logo: 'google' }, 'the brand\'s own wins, and it is whole');
+  });
+
+  test('a brand that turns a section off drops what its company said in it: a website that turns one thing on again gets that and omega\'s defaults', () => {
+    const { providers } = signInConfig({
+      company: { github: { enabled: true }, google: { name: 'Acme Login' } },
+      brand: false,
+      web: { google: { enabled: true } },
+    }).auth;
+
+    assert.deepStrictEqual(providers.google, { enabled: true, id: 'google.com', name: 'Google', logo: 'google' });
+    assert.strictEqual(providers.github.enabled, false);
   });
 
   test('edge.providers.cloudflare.webAnalytics.enabled resolves true for a brand that names only its zone', () => {

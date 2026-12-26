@@ -79,7 +79,11 @@ async function renderDefaults(logger) {
         id: 'omega-defaults',
         name: FIXTURE_BRAND,
         description: 'The render the framework harvests its own default-page strings from',
+        // The words of a logo, and of each sign-in button below, are printed only for a
+        // brand that has it, and every brand's build reads them from here
+        images: { brandmark: 'https://defaults.omega.invalid/brandmark.png' },
       },
+      auth: { providers: { facebook: { enabled: true }, twitter: { enabled: true }, github: { enabled: true } } },
       theme: { id: DEFAULT_THEME },
     },
     clientEntry: resolveClientEntry(),

@@ -10,6 +10,14 @@ const FRAMEWORK_ROOT = path.join(__dirname, '..', '..', '..');
 const { bundle } = require('../../../dist/vendor/devkit/bundle.js');
 const assert = require('node:assert/strict');
 const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
+const { builtApp } = require('../../lib/_built-app.js');
+
+// Each entry of an app, and the bundle the real task writes from it into `dist/`.
+const BUNDLES = {
+  'src/main.js': 'main.bundle.js',
+  'src/preload.js': 'preload.bundle.js',
+  'src/assets/js/components/main/index.js': 'assets/js/components/main.bundle.js',
+};
 
 const FIXTURE = [
   '/* @dev-only:start */',
@@ -53,13 +61,15 @@ describe('strip-dev-blocks: the desktop bundle lane cuts @dev-only blocks from p
     assert.ok(built.includes('DEV_ONLY_SENTINEL'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('DEV_ONLY_SENTINEL')}`);
   }));
 
-  // The strip existing is not enough: pin the wiring itself. The run derives
-  // the production rule once and ALL THREE bundles take it, which is what
-  // registers the strip inside the wrapper.
-  test('main, preload, and renderer bundles all take the production rule', step(() => {
-    const task = fs.readFileSync(path.join(FRAMEWORK_ROOT, 'dist', 'gulp', 'tasks', 'bundle.js'), 'utf8');
-    assert.ok(task.includes('dev: !isProd'), `expected ${JSON.stringify(task)} to include ${JSON.stringify('dev: !isProd')}`);
-    assert.strictEqual(task.split('dev: shared.dev').length - 1, 3);
+  // The strip existing is not enough: the real task has to ask for it on each bundle it writes.
+  test('a production run of the bundle task cuts the block from main, preload and renderer alike', step(async () => {
+    const root = await builtApp({ environment: 'production', files: Object.fromEntries(Object.keys(BUNDLES).map((entry) => [entry, FIXTURE])) });
+
+    const left = Object.values(BUNDLES).map((file) => {
+      const built = fs.readFileSync(path.join(root, 'dist', file), 'utf8');
+      return { file, ships: built.includes('PROD_SENTINEL'), devOnly: built.includes('DEV_ONLY_SENTINEL') };
+    });
+    assert.deepStrictEqual(left, Object.values(BUNDLES).map((file) => ({ file, ships: true, devOnly: false })));
   }));
 
   test('the strip comes from the one home (@omega.js/devkit), production only', step(async () => {

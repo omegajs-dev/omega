@@ -11,9 +11,10 @@
  * file, stops the whole publish, dry run included: half a signing set installs nowhere.
  */
 const { composeTargetEnv, envSchemaEntry, loadConfig, sourceRepo, repoMissing, missingEnvKeys } = require('@omega.js/config');
-const { publishSecretKeys } = require('@omega.js/config/env-delivery');
+const { deliveredName, publishSecretKeys } = require('@omega.js/config/env-delivery');
 const { publishActionsSecrets } = require('./actions-secrets.js');
 const { isCI } = require('./ci.js');
+const { dryRunLine } = require('./dry-run.js');
 const { assertOriginMatches } = require('./git-remote.js');
 const { findInstallRoot } = require('./local.js');
 const { targetSeams } = require('./target-seams.js');
@@ -51,7 +52,7 @@ function composeValues({ targetDir, target, deriveValues, logger, env }) {
  * @param {function} [options.deriveValues] - `(values) => { derived, fixes }`, on the composed map: `derived` is
  *   `[{ key, value }]`, already written into the map; `fixes` is `key → sentence` for a key it could NOT value.
  * @param {object} [options.env] - The environment the files are resolved in (default: process.env).
- * @returns {Object<string, string>} key → value, ready to publish.
+ * @returns {Object<string, string>} The key's `.env` name → value, ready to publish.
  */
 function collectTargetSecrets(options) {
   const { targetDir, target, logger, env = process.env } = options;
@@ -63,15 +64,17 @@ function collectTargetSecrets(options) {
   const secrets = {};
   // The key set and the values come from ONE composition: a
   // family member or a consumer's own key exists only in the composed map, so
-  // the set has to be read off the same map it is valued from.
+  // the set has to be read off the same map it is valued from. The map holds a
+  // value under the name the target's code reads; GitHub holds the `.env` name.
   for (const key of publishSecretKeys(target, { values })) {
-    if (!values[key]) {
+    const composed = values[deliveredName(key)];
+    if (!composed) {
       // Never silence: a key with no value in the cascade is a key CI will not
       // have. Whether that MATTERS is the schema's answer, below.
       if (logger) logger.log(`No value for ${key} in the .env cascade: not published`);
       continue;
     }
-    const value = resolveValue ? resolveValue(values[key], key) : values[key];
+    const value = resolveValue ? resolveValue(composed, key) : composed;
     if (value) secrets[key] = value;
   }
 
@@ -214,7 +217,7 @@ function publishTargetSecrets(options) {
   // them READS: a plan naming keys the real run would skip is a promise the deploy
   // cannot keep.
   if (dryRun) {
-    logger.log(`DRY RUN, would publish ${keys.length} secret(s) for ${target}: ${keys.join(', ')}`);
+    logger.log(dryRunLine(`publish ${keys.length} secret(s) for ${target}: ${keys.join(', ')}`));
     return { planned: keys };
   }
 

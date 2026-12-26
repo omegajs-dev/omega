@@ -10,7 +10,8 @@ omega.ipc.unhandle(channel)
 omega.ipc.invoke(channel, payload)                          // call locally (also what renderer triggers)
 omega.ipc.on(channel, (payload, evt) => void)               // one-way subscribe (renderer → main)
 omega.ipc.off(channel, fn)
-omega.ipc.broadcast(channel, payload)                       // → all BrowserWindows
+omega.ipc.broadcast(channel, payload, isFor?)               // → all BrowserWindows and added pages, or those `isFor({ webContents })` answers true for
+omega.ipc.addPage(webContents)                              // a page in a view hears what every window hears
 omega.ipc.send(webContents, channel, payload)               // → one renderer
 omega.ipc.hasHandler(channel)
 omega.ipc.listenerCount(channel)
@@ -23,6 +24,12 @@ await window.desktop.ipc.invoke(channel, payload)   // → Promise<result>
 const off = window.desktop.ipc.on(channel, (payload) => { ... });
 window.desktop.ipc.send(channel, payload);          // fire-and-forget
 ```
+
+## A page in a view
+
+- `broadcast()` reaches every `BrowserWindow` by itself. A page in a `WebContentsView` is in no list of windows, so it hears nothing until it joins with `omega.ipc.addPage(view.webContents)`. It leaves by itself when it is closed.
+- A page that joined hears of sign-ins too, and is handed a token only by the rule every window follows: the app's own files or the brand's website ([auth.md](auth.md#signing-in)). The [DEV panel](dev-palette.md) joins this way.
+- Add your own pages alone, never one with somebody else's site in it.
 
 ## Channel naming
 
@@ -42,6 +49,9 @@ Registration is validated for you (above) — payload CONTENT is not. Treat ever
 - **Validate shape and values before acting** — types match, IDs are well-formed, enums are from the expected set, paths resolve inside the expected roots.
 - **Gate any URL arriving via IPC** through `sanitize-url.js` before `shell.openExternal` / `loadURL` (the zero-trust URL rule — see [common-mistakes.md](common-mistakes.md)).
 - **Never feed raw payload values** into filesystem paths, shell commands, or `webContents.executeJavaScript`.
+- **Judge the page that asks.** Every page with the preload reaches your handlers, one of another site in a web view included.
+  - omega's own messages for the store, the device, the analytics status and the sign-in answer two kinds of page alone: the app's own files (its `dist`) and the brand's website.
+  - A handler of yours judges nothing by itself. Check `evt.senderFrame.url` before you hand over anything private.
 
 ## Boot order
 

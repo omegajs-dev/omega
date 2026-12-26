@@ -17,6 +17,7 @@ every 5s), send one `OMEGA_BOOKMARK_SYNC` message, and wait for the extension's 
 
 - **An extension that is not connected, or a port in use, warns** and names what to do.
 - **A sync the extension refuses fails the step**, and so does an extension that connects and then closes or never answers.
+- **A function's log link** asks Google's logs for the name they use, in small letters with dashes: `omega-api` for `omega_api`.
 
 Link sources are the brand's own config, so groups with unmet inputs are simply
 absent — a brand with no analytics ids gets no Analytics folder. Deployed Cloud Function names

@@ -7,7 +7,8 @@
 | `firebase` (^12.x) | Auth, Firestore, Messaging |
 | `@sentry/browser` (^10.x) | Error tracking |
 | `lodash` (^4.x) | get/set for path-based access |
-| `itwcw-package-analytics` | Analytics (internal) |
+| `uuid` (^14.x) | The device, client and user ids of analytics |
+| `chatsy` (^2.x) | The chat widget, loaded when a brand has it on |
 
 ## Important Notes
 

@@ -1,10 +1,10 @@
-import { retryWrite, runAuthHook, MAX_RETRIES } from './utils.js';
-import { buildUserDoc, writeUserDoc, isUserDoc, extractProviderName } from '../../libraries/user-doc.js';
+import { runAuthHook } from './utils.js';
+import { ensureUserDoc } from '../../libraries/user-doc.js';
 
 /**
- * onCreate: create the user doc, for ALL user creations, the Admin SDK's included.
- * Non-critical work (welcome emails, marketing contact) belongs to the user/signup
- * endpoint, which the frontend calls after account creation.
+ * onCreate: make the account's base record, for ALL user creations, the Admin SDK's
+ * included, then run the brand's hook. The person's own part and the slow work come later,
+ * through the browser's request (routes/user/activity) and the job it writes.
  *
  * `context` is an EventContext, NOT an AuthEventContext: no ipAddress, userAgent or
  * locale. What it and `user` carry: docs/backend/auth-hooks.md.
@@ -19,63 +19,22 @@ export default async ({ ctx, omega, user, context }) => {
   ctx.log(`onCreate: ${user.uid}`);
   ctx.debug(`onCreate: ${user.uid} record`, user, context);
 
-  // Skip anonymous users
-  if (user.providerData?.every(p => p.providerId === 'anonymous')) {
-    ctx.log(`onCreate: Skipping anonymous user ${user.uid} (${Date.now() - startTime}ms)`);
-    return;
-  }
-
-  // Check if user doc already exists (handles test accounts, provider linking)
-  const existingDoc = await admin.firestore().doc(`users/${user.uid}`)
-    .get()
-    .catch(e => {
-      ctx.error(`onCreate: Failed to check existing doc for ${user.uid}:`, e);
-      return null;
-    });
-
-  if (isUserDoc(existingDoc?.exists ? existingDoc.data() : null)) {
-    ctx.log(`onCreate: User doc already exists for ${user.uid}, skipping creation (${Date.now() - startTime}ms)`);
-    return;
-  }
-
-  // Extract the name from provider data (Google, Facebook, GitHub). The line says
-  // WHETHER a name came back, never the name: it is PII, and Cloud Logging keeps it
-  // (docs/shared/logging.md § PII and secrets).
-  const providerName = extractProviderName(user);
-
-  ctx.log(`onCreate: Inferred name from provider for ${user.uid}: ${providerName ? 'yes' : 'no'}`);
-  ctx.debug(`onCreate: Inferred name from provider for ${user.uid}:`, providerName);
-
-  // Build the user doc — the same shape the sign-in heal recreates when this doc
-  // goes missing later
-  const userRecord = buildUserDoc({ ctx, user: user, tag: 'auth:on-create' });
-
-  // The UID and nothing else. The doc carries the email, the name, the signup IP
-  // and the geolocation, and a backend line lands in Cloud Logging for the whole
-  // retention window, so none of it rides this line.
-  ctx.log(`onCreate: Creating user doc for ${user.uid}`);
-
-  // Write user doc with retry. One found real by now is this event's own (an attempt whose
-  // answer was lost) or another writer's: it stays as it is, and the hook runs all the same
   try {
-    await retryWrite(ctx, 'onCreate', () => writeUserDoc(admin, user.uid, userRecord));
+    const { doc } = await ensureUserDoc({ ctx, admin, uid: user.uid, user, tag: 'auth:on-create' });
 
-    ctx.log(`onCreate: Successfully created user doc for ${user.uid} (${Date.now() - startTime}ms)`);
+    // An anonymous visitor, or an account deleted meanwhile: there is nobody for the hook
+    if (!doc) {
+      return;
+    }
   } catch (error) {
-    ctx.error(`onCreate: Failed to create user doc after ${MAX_RETRIES} retries:`, error);
-
-    // Don't reject - the user was already created in Auth
-    // The user/signup endpoint will handle creating the doc if it's missing
+    // Don't reject: the account exists, and its first request makes the record
+    ctx.error(`onCreate: Failed to make the user doc of ${user.uid}:`, error);
   }
 
-  // The SERVER half of `sign_up` does NOT fire here: a trigger has no IP, user agent
-  // or platform cookies, and the browser has not posted its attribution yet. It fires
-  // from `routes/user/signup` (`libraries/analytics/signup.js`), so adding it here
-  // would count every registration twice.
-
-  // Run consumer hook (non-blocking — errors logged but don't fail)
+  // Whoever wrote the record. A hook that throws is logged and fails nothing
   await runAuthHook('on-create', { omega, ctx, user, context }).catch(e => {
     ctx.error('onCreate: Consumer hook error:', e);
   });
-};
 
+  ctx.log(`onCreate: Completed for ${user.uid} (${Date.now() - startTime}ms)`);
+};

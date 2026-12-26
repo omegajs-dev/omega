@@ -9,7 +9,7 @@ const ext = require('@omega.js/extension/lib/extension');
 
 // or as a property of the context's instance:
 import omega from '@omega.js/extension/popup';
-await omega.initialize();
+omega.initialize();
 const { extension } = omega;     // the same object
 ```
 
@@ -44,7 +44,7 @@ If a browser doesn't expose a given API, the property is `null` (not undefined),
 
 ```js
 import omega from '@omega.js/extension/popup';
-await omega.initialize();
+omega.initialize();
 const { extension } = omega;
 
 // Works on Chrome, Firefox, Edge — identical call sites

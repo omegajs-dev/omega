@@ -61,6 +61,7 @@ module.exports.run = createServiceRunner({
     // without a token the operation reports the required records instead.
     const makeApi = () => context.firebaseApi || new FirebaseAPI({
       tokenStorePath: googleTokenStorePath(context),
+      brandRoot: context.brandRoot,
       companyRoot: context.companyRoot,
       env,
     });

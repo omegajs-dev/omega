@@ -130,7 +130,7 @@ service cloud.firestore {
     // `allow create, update: if !isWritingAny(['xp']);`. Why each key is here:
     // @omega.js/manager/docs/backend/firestore.md § User-doc keys the framework owns.
     function isWritingFrameworkField() {
-      return isWritingAny(['auth', 'connections', 'roles', 'flags', 'subscription', 'affiliate', 'api', 'metadata', 'activity', 'usage', 'owns', 'consent', 'trackingConsent', 'attribution', 'verifications', 'authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'toJSON', 'profile']);
+      return isWritingAny(['auth', 'connections', 'roles', 'flags', 'subscription', 'affiliate', 'api', 'metadata', 'activity', 'usage', 'owns', 'consent', 'trackingConsent', 'attribution', 'verifications', 'authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'agreed', 'toJSON', 'profile']);
     }
 
     // ========== Payments ==========

@@ -1,7 +1,7 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import { deliverConversion } from '../../../libraries/analytics/conversions.js';
+import { deliverConversion, delivered } from '../../../libraries/analytics/conversions.js';
 import { buildAttributionContext, buildIdentity } from '../../../libraries/analytics/match-data.js';
 import { isNewerThanSweep, resolveTrialOutcomeConversion } from '../helpers/trial-lapse-sweep.js';
 
@@ -62,6 +62,9 @@ export default async ({ ctx, omega, context }) => {
   let converted = 0;
   let skipped = 0;
   let failed = 0;
+
+  // What each outcome reports, waited for once every candidate is through
+  const reports = [];
 
   for (const doc of snapshot.docs) {
     const uid = doc.id;
@@ -177,9 +180,13 @@ export default async ({ ctx, omega, context }) => {
           return { skipped: `no longer a candidate (status=${freshSub.status}, outcome=${freshSub.trial?.outcome || 'null'})` };
         }
 
+        // Read before the write, so an order nobody could read leaves the candidate for the next run
+        const orderId = freshSub.payment?.orderId;
+        const order = orderId ? (await transaction.get(admin.firestore().doc(`payments-orders/${orderId}`))).data() : null;
+
         transaction.set(doc.ref, write, { merge: true });
 
-        return { userData: fresh.data() || {}, sub: freshSub };
+        return { userData: fresh.data() || {}, order, sub: freshSub };
       });
 
       if (result.skipped) {
@@ -190,13 +197,13 @@ export default async ({ ctx, omega, context }) => {
 
       if (outcome === 'converted') {
         ctx.log(`convert ${uid}: provider ${provider} reports the subscription is active, trial.outcome=converted`);
-        trackOutcome({ outcome, uid, userData: result.userData, sub: result.sub, omega, ctx });
+        reports.push(trackOutcome({ outcome, uid, ...result, omega, ctx }));
         converted++;
         continue;
       }
 
       ctx.log(`lapse ${uid}: provider ${provider} reports ${gone ? 'the subscription is gone' : liveStatus}, reset to basic, trial.outcome=lapsed`);
-      trackOutcome({ outcome, uid, userData: result.userData, sub: result.sub, omega, ctx });
+      reports.push(trackOutcome({ outcome, uid, ...result, omega, ctx }));
       lapsed++;
     } catch (e) {
       ctx.error(`Failed to sweep ${uid}: ${e.message}`);
@@ -204,21 +211,24 @@ export default async ({ ctx, omega, context }) => {
     }
   }
 
+  await Promise.all(reports);
+
   ctx.log(`Completed! (${lapsed} lapsed, ${converted} converted, ${skipped} skipped, ${failed} failed)`);
 };
 
 /**
- * Report a trial outcome this sweep decided (non-blocking, never throws at the sweep)
- *
+ * Report a trial outcome this sweep decided. It never rejects at the sweep.
  * @param {object} options
  * @param {string} options.outcome - 'converted' | 'lapsed'
  * @param {string} options.uid - The owner
- * @param {object} options.userData - The user doc (attribution + consent + match data)
+ * @param {object} options.userData - The user doc (attribution + match data)
+ * @param {object|null} [options.order] - The trial's order: the tracking answer, the person's own without one
  * @param {object} options.sub - The subscription as it stood before the write
  * @param {object} options.omega - The Omega instance
  * @param {object} options.ctx - The event context
+ * @returns {Promise<void>} Ends once each platform has answered
  */
-function trackOutcome({ outcome, uid, userData, sub, omega, ctx }) {
+async function trackOutcome({ outcome, uid, userData, order, sub, omega, ctx }) {
   try {
     const conversion = resolveTrialOutcomeConversion(sub, outcome, omega.config.payment?.currency || 'USD');
 
@@ -227,15 +237,15 @@ function trackOutcome({ outcome, uid, userData, sub, omega, ctx }) {
       return;
     }
 
-    deliverConversion({
+    await delivered(deliverConversion({
       ...conversion,
       attribution: buildAttributionContext(userData.attribution),
       // The whole doc, read by the ONE match reader
       identity: buildIdentity({ uid: uid, user: userData }),
-      trackingConsent: userData.trackingConsent,
+      trackingConsent: (order || userData).trackingConsent,
       ctx: ctx,
       omega: omega,
-    });
+    }));
   } catch (e) {
     ctx.error(`Trial outcome tracking failed for ${uid}: ${e.message}`, e);
   }

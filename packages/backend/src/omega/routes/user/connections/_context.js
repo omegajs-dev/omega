@@ -1,7 +1,8 @@
 /**
- * WHO a call acts on, and the two 400s that decide it: the
+ * WHO a call acts on, and the refusals that decide it: the
  * authenticated caller, the target user an admin may name, the stored record a
- * call names, and the destination an authorize leg may come back to.
+ * call names, the destination an authorize leg may come back to, and the client
+ * id the brand has to have set.
  *
  * One concern, one file: the provider lookup is `_providers.js`, the secrets
  * are `_state.js`, the steps are `_grant.js`.
@@ -59,6 +60,23 @@ function returnUrlError(data) {
     message: `The returnUrl parameter must be ${RETURN_PATH_RULE}.`,
     code: 400,
   };
+}
+
+/**
+ * The 500 `authorize`, `tokenize` and `refresh` answer when the brand set no client
+ * id for the provider, asked before the provider is called. A missing secret is no
+ * error: a public client has none.
+ *
+ * @param {string|undefined} clientId - The client id loadProvider() found
+ * @param {string} provider - The provider key
+ * @returns {object|null} The error, or null when there is a client id
+ */
+function missingClientId(clientId, provider) {
+  if (clientId) {
+    return null;
+  }
+
+  return { message: `Missing client_id for ${provider} provider`, code: 500 };
 }
 
 /**
@@ -211,4 +229,5 @@ module.exports = {
   resolveConnection,
   droppedUidError,
   returnUrlError,
+  missingClientId,
 };
