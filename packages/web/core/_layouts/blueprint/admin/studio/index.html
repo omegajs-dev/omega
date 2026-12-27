@@ -14,12 +14,17 @@ config:
     auth:
       config:
         policy: "authenticated"
+        roles:
+          admin: true
     consent:
-      enabled: false
-    chatsy:
       enabled: false
     exitPopup:
       enabled: false
+  inbound:
+    chat:
+      providers:
+        chatsy:
+          enabled: false
 ---
 
 <div id="studio" hidden>

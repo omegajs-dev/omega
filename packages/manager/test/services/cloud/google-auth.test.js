@@ -1,9 +1,10 @@
 /**
  * Google auth tests, the ONE-consent model: union scope list, shared
- * scope-aware token store (a cached token missing any requested scope
- * re-consents instead of 403ing), the headless fail-fast, which level's
- * sign-in is used (the brand's own, else its company's, where a new one goes),
- * the stop for want of a key, and what a refused refresh says.
+ * scope-aware token store (it holds what Google gave, and a service whose own
+ * scope is missing re-consents instead of 403ing), the headless fail-fast, which
+ * level's sign-in is used (the brand's own, else its company's, where a new one
+ * goes), the stop for want of a key, what a refused refresh says, and Google's two
+ * kinds of no: a permission the sign-in lacks, and a role the person lacks.
  */
 const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, captureConsole, captureWrites, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
@@ -16,9 +17,26 @@ const opener = require('@omega.js/devkit/open');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
-const { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
+const { googleScopes } = require('@omega.js/config');
+const { REQUIRES } = require('../../../src/config.js');
+const { GoogleOAuth2Client, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
 const { GOOGLE_TOKEN_URL } = require('../../../src/lib/google-token.js');
+const { missingPermissionsOf } = require('../../lib/edge-fixture.js');
 const { realFetch } = require('../../lib/routed-fetch.js');
+
+// What each service asks Google for; one sign-in asks for all of it
+const SERVICE_SCOPES = {
+  cloud: [
+    'https://www.googleapis.com/auth/firebase',
+    'https://www.googleapis.com/auth/cloud-platform',
+    'https://www.googleapis.com/auth/cloud-billing',
+    'https://www.googleapis.com/auth/userinfo.email',
+  ],
+  analytics: ['https://www.googleapis.com/auth/analytics.edit'],
+  search: ['https://www.googleapis.com/auth/webmasters', 'https://www.googleapis.com/auth/siteverification'],
+  advertising: ['https://www.googleapis.com/auth/adsense.readonly'],
+};
+const ALL_SCOPES = Object.values(SERVICE_SCOPES).flat();
 
 // The process never says headless, so only a client's own env can, and holds no key of the shell's
 applyEnv(['OMEGA_NON_INTERACTIVE', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
@@ -32,11 +50,11 @@ function tmpStore(tokens) {
   return storePath;
 }
 
+/** A client over <storePath>, working for the `service` it is given, or for every one of them. */
 function client(storePath, { env = process.env, ...options } = {}) {
   return new GoogleOAuth2Client({
     clientId: 'x',
     clientSecret: 'y',
-    scopes: GOOGLE_SCOPES,
     tokenStorePath: storePath,
     env,
     ...options,
@@ -59,7 +77,7 @@ function flowClient(storePath, flow) {
       return flow();
     }
   }
-  return new TestClient({ clientId: 'x', clientSecret: 'y', scopes: GOOGLE_SCOPES, tokenStorePath: storePath });
+  return new TestClient({ clientId: 'x', clientSecret: 'y', tokenStorePath: storePath });
 }
 
 // ═══ Permission-seam diagnostics: a manage identity with no role on the project
@@ -79,7 +97,7 @@ function cachedStore(extra = {}) {
     access_token: 'cached-token',
     refresh_token: 'r',
     expiry: Date.now() + 3_600_000,
-    scopes: [...GOOGLE_SCOPES],
+    scopes: [...ALL_SCOPES],
     ...extra,
   });
 }
@@ -90,7 +108,7 @@ const SIGN_IN_REL = path.join('.omega', 'auth', 'google-tokens.json');
 
 /** A whole sign-in named for the level holding it, its token good for an hour unless <extra> says otherwise. */
 function signInOf(level, extra = {}) {
-  return { access_token: `${level}-token`, refresh_token: `${level}-refresh`, expiry: Date.now() + 3_600_000, scopes: [...GOOGLE_SCOPES], ...extra };
+  return { access_token: `${level}-token`, refresh_token: `${level}-refresh`, expiry: Date.now() + 3_600_000, scopes: [...ALL_SCOPES], ...extra };
 }
 
 /** A brand and its company's folder, `held` a sign-in per level that has one: `{ brand, company }`. */
@@ -105,10 +123,31 @@ function savedAt(root) {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 }
 
-/** Google's token address answers <tokens> for the rest of the case; any other address is asked for real. */
+/** Google's token address answers <tokens> for the rest of the case, every scope given unless they say; any other address is asked for real. */
 function answerTokens(t, tokens) {
-  t.mock.method(global, 'fetch', async (url, init) => (url === GOOGLE_TOKEN_URL ? Response.json(tokens) : realFetch(url, init)));
+  const answer = { scope: ALL_SCOPES.join(' '), ...tokens };
+  t.mock.method(global, 'fetch', async (url, init) => (url === GOOGLE_TOKEN_URL ? Response.json(answer) : realFetch(url, init)));
 }
+
+/** What <auth> answers once a person in a terminal has agreed to <scopes>, and Google sent the browser back with a code. */
+async function signInAtTerminal(t, auth, scopes = ALL_SCOPES) {
+  answerTokens(t, { access_token: 'signed-in', refresh_token: 'r', expires_in: 3600, scope: scopes.join(' ') });
+  t.mock.method(opener, 'openExternal', async (url) => {
+    fetch(`${new URL(url).searchParams.get('redirect_uri')}?code=fixture-code`).catch(() => {});
+    return true;
+  });
+  const tty = openTtyPrompt();
+  try {
+    const signIn = auth.getAccessToken();
+    await tty.answer('Press Enter', '\r', SPAWN_TIMEOUT);
+    return await signIn;
+  } finally {
+    tty.close();
+  }
+}
+
+// The boxes of an owner who left the AdSense one empty
+const NO_ADSENSE = ALL_SCOPES.filter((scope) => !scope.includes('adsense'));
 
 // Each service as far as its first call to Google; cloud makes one before any operation
 const FIRST_CALLS = {
@@ -162,6 +201,22 @@ const SERVICE_CLIENTS = {
   advertising: { Client: require('../../../src/services/advertising/lib/adsense-api.js').GoogleAdsenseAPI, ask: (api) => api.listAccounts() },
 };
 
+/** Google's body for a 403 whose details give <reason>, as every one of its APIs answers it. */
+const googleSays = (reason, message) => ({
+  error: { code: 403, message, status: 'PERMISSION_DENIED', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason, domain: 'googleapis.com' }] },
+});
+
+// A call for each box of the sign-in but the account's email: the box as Google shows it, and its scope
+const SCOPE_CALLS = [
+  { service: 'cloud', ask: (api) => api.listProjects(), name: 'View and administer all your Firebase data and settings', scope: 'firebase' },
+  { service: 'cloud', ask: (api) => api.probeProjectAccess('fixture-proj'), name: 'See, edit, configure, and delete your Google Cloud data', scope: 'cloud-platform' },
+  { service: 'cloud', ask: (api) => api.listBillingAccounts(), name: 'View and manage your Google Cloud Platform billing accounts', scope: 'cloud-billing' },
+  { service: 'analytics', ask: (api) => api.listAccounts(), name: 'Edit Google Analytics management entities', scope: 'analytics.edit' },
+  { service: 'search', ask: (api) => api.listSites(), name: 'View and manage Search Console data for your verified sites', scope: 'webmasters' },
+  { service: 'search', ask: (api) => api.getVerificationToken('fixture-brand.test'), name: 'Manage the list of sites and domains you control', scope: 'siteverification' },
+  { service: 'advertising', ask: (api) => api.listAccounts(), name: 'View your AdSense data', scope: 'adsense.readonly' },
+];
+
 /**
  * A run-out sign-in renewed with no terminal, Google's token address answering by <answer>:
  * its file, everything printed, the refresh line of it, and the error the run ends on.
@@ -175,20 +230,11 @@ async function refusedRefresh(t, answer, options) {
 }
 
 describe('google-auth', () => {
-  test('google-auth: GOOGLE_SCOPES is the manager-wide union, no duplicates', () => {
-    const required = [
-      'https://www.googleapis.com/auth/firebase',
-      'https://www.googleapis.com/auth/cloud-platform',
-      'https://www.googleapis.com/auth/userinfo.email',
-      'https://www.googleapis.com/auth/webmasters',
-      'https://www.googleapis.com/auth/siteverification',
-      'https://www.googleapis.com/auth/analytics.edit',
-      'https://www.googleapis.com/auth/adsense.readonly',
-    ];
-    for (const scope of required) {
-      assert.ok(GOOGLE_SCOPES.includes(scope), `missing ${scope}`);
+  test('google-auth: each service asks for its own scopes, a service without Google for none, and one sign-in for all eight', () => {
+    for (const service of Object.keys(REQUIRES)) {
+      assert.deepStrictEqual([...googleScopes(service)].sort(), [...(SERVICE_SCOPES[service] || [])].sort(), service);
     }
-    assert.strictEqual(new Set(GOOGLE_SCOPES).size, GOOGLE_SCOPES.length);
+    assert.deepStrictEqual([...googleScopes()].sort(), [...ALL_SCOPES].sort());
   });
 
   test('google-auth: cloud, analytics and advertising each call Google with the company\'s token when the brand has no sign-in', async (t) => {
@@ -233,20 +279,9 @@ describe('google-auth', () => {
 
   test('google-auth: one sign-in is saved for the company, and a second brand of it gets a token with none', async (t) => {
     const { brandRoot, companyRoot } = stageLevels();
-    const tty = openTtyPrompt();
-    t.after(() => tty.close());
     captureConsole(t);
-    answerTokens(t, { access_token: 'signed-in', refresh_token: 'r', expires_in: 3600 });
-    // The person agrees, and Google sends the browser back with a code
-    t.mock.method(opener, 'openExternal', async (url) => {
-      fetch(`${new URL(url).searchParams.get('redirect_uri')}?code=fixture-code`).catch(() => {});
-      return true;
-    });
 
-    const signIn = client(googleTokenStorePath({ brandRoot, companyRoot })).getAccessToken();
-    await tty.answer('Press Enter', '\r', SPAWN_TIMEOUT);
-
-    assert.strictEqual(await signIn, 'signed-in');
+    assert.strictEqual(await signInAtTerminal(t, client(googleTokenStorePath({ brandRoot, companyRoot }))), 'signed-in');
     assert.strictEqual(savedAt(companyRoot).access_token, 'signed-in');
     assert.strictEqual(savedAt(brandRoot), null);
 
@@ -287,7 +322,7 @@ describe('google-auth', () => {
 
   test('google-auth: a brand\'s own sign-in that lacks an access is still the one used, so the brand is asked again', async (t) => {
     captureConsole(t);
-    const { brandRoot, companyRoot } = stageLevels({ brand: signInOf('brand', { scopes: GOOGLE_SCOPES.slice(1) }), company: signInOf('company') });
+    const { brandRoot, companyRoot } = stageLevels({ brand: signInOf('brand', { scopes: ALL_SCOPES.slice(1) }), company: signInOf('company') });
 
     await assert.rejects(headlessClient(googleTokenStorePath({ brandRoot, companyRoot })).getAccessToken(), { code: CONSENT_REQUIRED });
   });
@@ -297,7 +332,7 @@ describe('google-auth', () => {
       access_token: 'cached-token',
       refresh_token: 'r',
       expiry: Date.now() + 3_600_000,
-      scopes: [...GOOGLE_SCOPES],
+      scopes: [...ALL_SCOPES],
     });
 
     const token = await client(storePath).getAccessToken();
@@ -338,7 +373,8 @@ describe('google-auth', () => {
 
     await assert.rejects(headlessClient(storePath).getAccessToken(), (error) => {
       assert.strictEqual(error.code, CONSENT_REQUIRED, 'the walk classes it by code, never by message sniffing');
-      assert.ok(error.message.startsWith(`Google consent required (scopes: ${GOOGLE_SCOPES.join(', ')})`), error.message);
+      const [, asked = ''] = /^Google consent required \(scopes: ([^)]+)\)/.exec(error.message) || [];
+      assert.deepStrictEqual(asked.split(', ').toSorted(), ALL_SCOPES.toSorted(), error.message);
       assert.match(error.message, /run the service once interactively/);
       return true;
     });
@@ -485,15 +521,40 @@ describe('google-auth', () => {
     await assert.rejects(signIn, /access_denied/);
   });
 
-  test('google-auth: saveTokens records the granted scopes', () => {
-    const storePath = tmpStore(null);
-    const auth = client(storePath);
+  test('google-auth: a box left empty is not saved as given, so the service that needs it asks again and any other runs', async (t) => {
+    captureConsole(t);
+    const roots = stageLevels();
+    const store = googleTokenStorePath(roots);
 
-    auth.saveTokens({ access_token: 'a', refresh_token: 'r', expiry: 123 });
+    await signInAtTerminal(t, client(store, { service: 'analytics' }), NO_ADSENSE);
 
-    const written = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-    assert.deepStrictEqual(written.scopes, GOOGLE_SCOPES);
-    assert.strictEqual(written.access_token, 'a');
+    assert.deepStrictEqual(savedAt(roots.companyRoot).scopes?.toSorted(), NO_ADSENSE.toSorted());
+    assert.strictEqual(await headlessClient(store, { service: 'analytics' }).getAccessToken(), 'signed-in');
+    await assert.rejects(headlessClient(store, { service: 'advertising' }).getAccessToken(), { code: CONSENT_REQUIRED });
+
+    await signInAtTerminal(t, client(store, { service: 'advertising' }));
+
+    assert.deepStrictEqual(savedAt(roots.companyRoot).scopes.toSorted(), ALL_SCOPES.toSorted());
+  });
+
+  test('google-auth: a renewed sign-in is saved with what Google gives it now', async (t) => {
+    const roots = stageLevels({ company: signInOf('company', { expiry: 1 }) });
+    answerTokens(t, { access_token: 'renewed', expires_in: 3600, scope: NO_ADSENSE.join(' ') });
+
+    assert.strictEqual(await headlessClient(googleTokenStorePath(roots), { service: 'analytics' }).getAccessToken(), 'renewed');
+
+    assert.deepStrictEqual(savedAt(roots.companyRoot).scopes.toSorted(), NO_ADSENSE.toSorted());
+  });
+
+  test('google-auth: a box found empty while the sign-in is renewed, with nobody to sign in again, is in that run\'s summary', async (t) => {
+    const roots = stageLevels({ company: signInOf('company', { expiry: 1 }) });
+    answerTokens(t, { access_token: 'renewed', expires_in: 3600, scope: NO_ADSENSE.join(' ') });
+    const env = ownEnv({ OMEGA_NON_INTERACTIVE: '1' });
+
+    await assert.rejects(client(googleTokenStorePath(roots), { service: 'advertising', env }).getAccessToken(), { code: CONSENT_REQUIRED });
+
+    const missing = missingPermissionsOf(t, env);
+    assert.ok(missing.includes('The Google sign-in is missing the permission "View your AdSense data"'), missing);
   });
 
   test('google-auth: concurrent callers join ONE consent session per run', async () => {
@@ -564,23 +625,54 @@ describe('google-auth', () => {
     assert.strictEqual(lines.length, printedWhileOpen, 'stops the moment the flow settles');
   });
 
-  test('google-auth: 403s name the acting identity, grant command, and re-consent path', async (t) => {
-    const storePath = cachedStore({ account_email: 'itw.creative.works@gmail.com' });
-    stubFetch(t, {
-      ok: false,
-      status: 403,
-      body: { error: { message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } },
+  for (const { service, ask, name, scope } of SCOPE_CALLS) {
+    test(`google-auth: a call of ${service} Google refuses for want of ${scope} is the line for that box, no advice on roles, and the next run asks for it`, async (t) => {
+      const roots = stageLevels({ company: signInOf('company') });
+      const env = ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' });
+      const api = new SERVICE_CLIENTS[service].Client({ env, tokenStorePath: googleTokenStorePath(roots), ...roots });
+      t.mock.method(global, 'fetch', async () => Response.json(googleSays('ACCESS_TOKEN_SCOPE_INSUFFICIENT', 'Request had insufficient authentication scopes.'), { status: 403 }));
+
+      await assert.rejects(ask(api), ({ message }) => {
+        assert.ok(message.startsWith(`The Google sign-in is missing the permission "${name}": without it omega cannot `), message);
+        assert.match(message, /Sign in again and tick every box/);
+        assert.match(message, /\(Google said: .*Request had insufficient authentication scopes/);
+        assert.doesNotMatch(message, /gcloud|roles\//);
+        return true;
+      });
+
+      assert.deepStrictEqual(savedAt(roots.companyRoot).scopes.toSorted(), ALL_SCOPES.filter((given) => !given.endsWith(`/${scope}`)).toSorted());
+      assert.strictEqual(missingPermissionsOf(t, env).split(`is missing the permission "${name}"`).length - 1, 1);
     });
-    await assert.rejects(client(storePath).makeRequest('https://cloudbilling.googleapis.com/v1/projects/omegajs/billingInfo'), (err) => {
+  }
+
+  test('google-auth: an API that is off keeps Google\'s words alone, with no advice on roles', async (t) => {
+    const said = 'Cloud Billing API has not been used in project 1234 before or it is disabled.';
+    t.mock.method(global, 'fetch', async () => Response.json(googleSays('SERVICE_DISABLED', said), { status: 403 }));
+
+    await assert.rejects(client(cachedStore({ account_email: 'owner@example.com' })).makeRequest('https://cloudbilling.googleapis.com/v1/projects/omegajs/billingInfo'), { message: `Google API Error: ${said}` });
+  });
+
+  for (const [what, body] of [
+    ['no reason', { error: { message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } }],
+    ['the reason IAM_PERMISSION_DENIED', googleSays('IAM_PERMISSION_DENIED', 'The caller does not have permission')],
+  ]) {
+    test(`google-auth: a 403 with ${what} names the acting identity, grant command, and re-consent path, and the summary lists nothing`, async (t) => {
+      const storePath = cachedStore({ account_email: 'owner@example.com' });
+      const env = ownEnv();
+      stubFetch(t, { ok: false, status: 403, body });
+
+      await assert.rejects(client(storePath, { env }).makeRequest('https://cloudbilling.googleapis.com/v1/projects/omegajs/billingInfo'), (err) => {
         assert.match(err.message, /The caller does not have permission/, 'keeps the raw API message');
-        assert.match(err.message, /acting Google identity: itw\.creative\.works@gmail\.com/, 'names the acting account');
+        assert.match(err.message, /acting Google identity: owner@example\.com/, 'names the acting account');
         assert.ok(err.message.includes(storePath), 'names the token store');
-        assert.ok(err.message.includes('gcloud projects add-iam-policy-binding omegajs --member=user:itw.creative.works@gmail.com --role=roles/owner'), 'gives the exact grant command with the project parsed from the URL');
+        assert.ok(err.message.includes('gcloud projects add-iam-policy-binding omegajs --member=user:owner@example.com --role=roles/owner'), 'gives the exact grant command with the project parsed from the URL');
         assert.match(err.message, /consent as an owning account/, 'offers the re-consent alternative');
         assert.strictEqual(err.status, 'PERMISSION_DENIED');
         return true;
       });
-  });
+      assert.strictEqual(missingPermissionsOf(t, env), '');
+    });
+  }
 
   test('google-auth: non-permission errors stay undecorated', async (t) => {
     const storePath = cachedStore();
@@ -614,13 +706,14 @@ describe('google-auth', () => {
     assert.strictEqual(unanswered.httpStatus, undefined);
   });
 
-  test('google-auth: saveTokens merges over the store — refresh saves keep account_email', () => {
-    const storePath = cachedStore({ account_email: 'itw.creative.works@gmail.com' });
+  test('google-auth: a save that names neither the account nor the scopes keeps those the store holds', () => {
+    const storePath = cachedStore({ account_email: 'owner@example.com', scopes: NO_ADSENSE });
 
     client(storePath).saveTokens({ access_token: 'new-token', refresh_token: 'r', expiry: 456 });
 
     const written = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-    assert.strictEqual(written.access_token, 'new-token', 'new token written');
-    assert.strictEqual(written.account_email, 'itw.creative.works@gmail.com', 'sidecar identity survives the refresh save');
+    assert.strictEqual(written.access_token, 'new-token');
+    assert.strictEqual(written.account_email, 'owner@example.com');
+    assert.deepStrictEqual(written.scopes, NO_ADSENSE);
   });
 });

@@ -36,14 +36,15 @@ const REQUESTS = {
  * One request of the person's.
  * @param {object} request - `handler`, `data` and `docs`, and `send`, in place of the real mailer's
  * @param {object} [user] - Their record
- * @returns {Promise<object>} `own`, the project, `sent`, the answer, and `out`, the mails that were out by then
+ * @returns {Promise<object>} `own`, the project, `sent`, the answer, `out`, the mails that were out by then, and
+ *   `logs`, `calls` and `mails` as ownMailer() answers them
  */
 async function ask({ handler, data, docs, send }, user = person()) {
   const own = await ownFirestore({ docs: { [`users/${UID}`]: user, ...docs }, authUids: [UID] });
   const res = recordingResponse();
-  const { omega, ctx, logs, mails } = ownMailer({ admin: own.admin, exchange: { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, user });
+  const { omega, ctx, logs, calls, mails } = ownMailer({ admin: own.admin, exchange: { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, user });
   const out = [];
-  const real = ctx.email.send;
+  const real = ctx.email.send.bind(ctx.email);
 
   ctx.email.send = async (settings) => {
     const result = await (send || real)(settings);
@@ -53,7 +54,7 @@ async function ask({ handler, data, docs, send }, user = person()) {
   };
   await handler({ ctx, omega, user: ctx.user, data });
 
-  return { own, sent: res.sent, logs, out: [...out], mails };
+  return { own, sent: res.sent, logs, calls, out: [...out], mails };
 }
 
 /** The words of a mail's page, and the address of each of its links and pictures. */
@@ -87,6 +88,18 @@ describe('POST /user/data-request', () => {
     assert.ok(text.includes('[unlock it](https://evil.example/unlock) or www.evil.example # Now ![x](https://evil.example/p.png)'), text);
     assert.deepStrictEqual(addresses.filter((address) => address.includes('evil')), []);
     assert.strictEqual((await own.read(`data-requests/${sent.body.request.id}`)).reason, reason);
+  });
+});
+
+describe('GET /user/data-request', () => {
+  test('a download answers the person\'s whole export, and no line holds it, a debug one either', async () => {
+    const order = { 'payments-orders/order-1': { owner: UID, note: 'words-of-an-order' } };
+
+    const { sent, calls } = await ask({ ...REQUESTS['a download'], docs: { ...stored('completed'), ...order } });
+
+    assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
+    assert.strictEqual(sent.body.data['payments-orders'][0].note, 'words-of-an-order');
+    assert.deepStrictEqual(calls.filter(({ line }) => line.includes('words-of-an-order')).map(({ line }) => line), []);
   });
 });
 

@@ -267,7 +267,7 @@ function baseConfig(config, extras = {}) {
 
     directories: {
       output:         'release',
-      buildResources: 'config',        // dist/config/ (relative to dist/electron-builder.yml)
+      buildResources: 'config',        // the target's own config/, never dist/config/
     },
 
     files: [
@@ -276,6 +276,8 @@ function baseConfig(config, extras = {}) {
       '!.env',
       '!.env.*',
       '!**/*.env',
+      // On a runner the certificate and the notarization key lie in config/certs/.
+      '!config/**',
       // Exclude project logs/ — gulp writes dev.log here during build, which
       // (a) shouldn't ship to end users, and (b) breaks @electron/universal's
       // merge step ("Can't reconcile two non-macho files logs/dev.log") when

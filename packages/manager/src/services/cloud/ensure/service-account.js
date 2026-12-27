@@ -3,14 +3,14 @@
  * @omega.js/backend needs, and its key is downloaded.
  *
  * Google shows a service account key ONCE, at creation: it can't be downloaded
- * again. Its ONE home is the gitignored path `SERVICE_ACCOUNT_REL` names, which
- * the backend's stage step carries into dist/; no target keeps a copy.
+ * again. Its ONE home is the gitignored path its env schema row names, which the
+ * backend's stage step carries into dist/; no target keeps a copy.
  */
-const { join } = require('node:path');
+const { relative } = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
+const { heldFile } = require('@omega.js/config');
 const { ACT_AS_ROLE, deployActsAs } = require('@omega.js/config/runtime-accounts');
-const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 const { change, firstLine } = require('../../../lib/change.js');
 const { withRoles } = require('../lib/iam-policy.js');
 const { alreadyThere } = require('../lib/refusals.js');
@@ -141,7 +141,7 @@ module.exports = async function ensureServiceAccount(context) {
   const { firebaseApi: api, brandRoot, projectId } = context;
 
   // The key's ONE home, the backend stage step reads it from here
-  const sourceKeyPath = join(brandRoot, SERVICE_ACCOUNT_REL);
+  const { home: sourceKeyPath } = heldFile('OMEGA_SERVICE_ACCOUNT_JSON', { brandRoot });
   const existingKey = jetpack.read(sourceKeyPath, 'json');
 
   let account;
@@ -170,7 +170,7 @@ module.exports = async function ensureServiceAccount(context) {
 
     if (made) {
       writeJson(sourceKeyPath, made.answer);
-      console.log(`      ${chalk.green('✓')} Saved key to ${chalk.cyan('.omega/secrets/')}`);
+      console.log(`      ${chalk.green('✓')} Saved key to ${chalk.cyan(relative(brandRoot, sourceKeyPath))}`);
     }
   }
 

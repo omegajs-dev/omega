@@ -34,8 +34,8 @@ association points at).
 | `search.providers.searchConsole.gaLinked` | The one-time GA-association confirm. |
 | `analytics.providers.google.propertyId` | Read (not written) by `ga-link` — no property, nothing to associate. |
 
-**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, scopes `webmasters` and
-`siteverification`, on the ONE shared Google sign-in, the brand's own file or its company's
+**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`,
+on the ONE shared Google sign-in, the brand's own file or its company's
 ([cloud.md § Config](cloud.md#config)). `CLOUDFLARE_TOKEN` is optional: without it the property operation prints the
 TXT record to add by hand.
 

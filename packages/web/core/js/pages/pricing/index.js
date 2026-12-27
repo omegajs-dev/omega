@@ -352,44 +352,68 @@ function setupPromoCountdown() {
   adjustNavbarOffset();
 }
 
-// Update buttons based on the user's current active plan
+// The classes a plan button's mark takes away and adds
+const BUTTON_LOOKS = ['btn-primary', 'btn-outline-adaptive', 'btn-adaptive'];
+
+// Keep the buttons to the person's plan: at each change of the account the marked ones are put
+// back as they were built, then the plan of now is marked
 function setupCurrentPlanIndicator() {
-  omega.auth.listen({ once: true }, (state) => {
-    const user = state.user;
+  const built = new Map([...document.querySelectorAll('button[data-plan-id]')].map(($button) => [$button, {
+    html: $button.innerHTML,
+    disabled: $button.disabled,
+    looks: BUTTON_LOOKS.filter((look) => $button.classList.contains(look)),
+  }]));
+  let marked = [];
 
-    if (!user.active) {
-      return;
-    }
-
-    // Mark current plan button
-    const $currentButton = document.querySelector(`button[data-plan-id="${user.plan}"]`);
-    if ($currentButton) {
-      $currentButton.disabled = true;
-      $currentButton.textContent = 'Current Plan';
-      $currentButton.classList.remove('btn-primary', 'btn-outline-adaptive');
-      $currentButton.classList.add('btn-adaptive');
-    }
-
-    // A subscription with a scheduled cancellation cannot switch: the backend
-    // refuses it and the billing page hides its Change button, so "Switch to this
-    // plan" would lead to a modal that will not open. Those buttons keep the CTA
-    // they were authored with.
-    if (user.subscription.cancellation.pending === true) {
-      return;
-    }
-
-    // Update other subscription buttons to "Switch to this plan"; one-time
-    // products and the enterprise contact button keep their own CTAs. The stamped
-    // action sends the click to the billing page's switcher, never to checkout: a
-    // subscriber switching plans is not buying a second one.
-    document.querySelectorAll('button[data-plan-id]').forEach(($button) => {
-      if ($button.dataset.planId === user.plan || $button.dataset.planId === 'enterprise' || $button.dataset.planType !== 'subscription') {
-        return;
-      }
-      $button.textContent = 'Switch to This Plan';
-      $button.dataset.planAction = 'switch';
-    });
+  omega.auth.listen({}, ({ user }) => {
+    marked.forEach(($button) => putBack($button, built.get($button)));
+    marked = markPlans([...built.keys()], user);
   });
+}
+
+// Put one plan button back as it was built
+function putBack($button, { html, disabled, looks }) {
+  $button.innerHTML = html;
+  $button.disabled = disabled;
+  $button.classList.remove(...BUTTON_LOOKS);
+  $button.classList.add(...looks);
+  delete $button.dataset.planAction;
+}
+
+// Mark the buttons a subscriber reads another way, by the plan that is active, and answer them
+function markPlans($buttons, user) {
+  if (!user.active) {
+    return [];
+  }
+
+  // Mark current plan button
+  const $current = $buttons.filter(($button) => $button.dataset.planId === user.plan);
+  $current.forEach(($button) => {
+    $button.disabled = true;
+    $button.textContent = 'Current Plan';
+    $button.classList.remove(...BUTTON_LOOKS);
+    $button.classList.add('btn-adaptive');
+  });
+
+  // A subscription with a scheduled cancellation cannot switch: the backend
+  // refuses it and the billing page hides its Change button, so "Switch to this
+  // plan" would lead to a modal that will not open. Those buttons keep the CTA
+  // they were authored with.
+  if (user.subscription.cancellation.pending === true) {
+    return $current;
+  }
+
+  // Update other subscription buttons to "Switch to this plan"; one-time
+  // products and the enterprise contact button keep their own CTAs. The stamped
+  // action sends the click to the billing page's switcher, never to checkout: a
+  // subscriber switching plans is not buying a second one.
+  const $others = $buttons.filter(($button) => ![user.plan, 'enterprise'].includes($button.dataset.planId) && $button.dataset.planType === 'subscription');
+  $others.forEach(($button) => {
+    $button.textContent = 'Switch to This Plan';
+    $button.dataset.planAction = 'switch';
+  });
+
+  return [...$current, ...$others];
 }
 
 function adjustNavbarOffset() {

@@ -7,6 +7,7 @@ const { TEST_DATA } = require('../../../dist/test/test-accounts.js');
 const notification = require('../../../dist/omega/libraries/notification.js');
 const { ownPush, subscribers, answerOf } = require('../../lib/_own-push.js');
 const { failLookups } = require('../../lib/_firestore-faults.js');
+const { assertNoneHolds } = require('../../lib/_request-lines.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 
@@ -281,6 +282,21 @@ describe('Admin send notification (FCM)', () => {
     const result = await notification.send(ctx, PUSH);
 
     assert.deepStrictEqual(result, { subscribers: 2, batches: 1, sent: 0, captured: 0, deleted: 2 });
+  });
+
+  // Whoever holds a push token whole can push to its device
+  test('the-lines-of-a-push-hold-the-end-of-its-token-alone', async () => {
+    const token = 'push-token-of-one-device-0123456789';
+    const { ctx, logs } = await ownPush({
+      docs: subscribers([token]),
+      google: (batch) => answerOf(batch, () => ({ code: 'messaging/registration-token-not-registered', message: 'Not registered' })),
+    });
+    await notification.send(ctx, { ...PUSH, filters: { token } });
+
+    for (const start of ['Sending to specific token', 'Deleted bad token']) {
+      assert.ok(logs.some((line) => line.startsWith(start) && line.includes('…23456789')), `a line of "${start}" names the device: ${logs.join('\n')}`);
+    }
+    assertNoneHolds(logs, [token]);
   });
 
   // Test 11: Unauthenticated request fails

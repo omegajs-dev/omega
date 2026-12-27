@@ -29,14 +29,12 @@ export default () => {
   return new Promise(async function (resolve) {
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, async (state) => {
-      if (!state.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
+    if (authenticated) {
       loadDashboard();
       initTools();
-    });
+    }
 
     return resolve();
   });

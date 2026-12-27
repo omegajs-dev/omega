@@ -1,4 +1,5 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const PayPal = require('../../../libraries/payment/providers/paypal.js');
 
 /**
@@ -112,7 +113,7 @@ function refuseRefundWithoutOrder({ ctx, resource, refundDetails, eventId, event
  * @returns {{ reason: string, resourceType: string, resourceId: string }} The refusal stamp for the event doc
  */
 function refuseResourceNotFound({ ctx, error, eventId, eventType, provider, resourceType, resourceId, uid }) {
-  ctx.error(`RESOURCE NOT FOUND: ${eventType} (${provider}) named ${resourceType} ${resourceId}, which ${provider} does not have, refusing to process the event off the object its payload carried (event=${eventId}, owner=${uid || 'null'}): ${error.message}. Stamped on payments-webhooks/${eventId} as refusal.reason=resource-not-found`);
+  ctx.error(`RESOURCE NOT FOUND: ${eventType} (${provider}) named ${resourceType} ${resourceId}, which ${provider} does not have, refusing to process the event off the object its payload carried (event=${eventId}, owner=${uid || 'null'}): ${redactTextForLog(error.message)}. Stamped on payments-webhooks/${eventId} as refusal.reason=resource-not-found`);
 
   return {
     reason: 'resource-not-found',

@@ -129,6 +129,14 @@ describe('config', () => {
     assert.strictEqual(config.auth.config.policy, null);
   });
 
+  test('Configuration & Initialization > the rest between two questions about notifications is 7 days, or what the config says, a sum in a string worked out', async () => {
+    const omega = await bareClient();
+    const restOf = (config) => omega._processConfiguration(config).pushNotifications.config.timeout;
+
+    assert.strictEqual(restOf({}), 604800000);
+    assert.strictEqual(restOf({ client: { pushNotifications: { config: { timeout: '1000 * 60' } } } }), 60000);
+  });
+
   test('Configuration & Initialization > the environment has NO default here, it is the artifact\'s own baked fact', async () => {
     // The config carries exactly what was baked, never a seeded 'production'.
     const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development' } });

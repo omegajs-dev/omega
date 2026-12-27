@@ -5,20 +5,25 @@
  * Each case serves the real `omega_api` dispatch on a real local server, with
  * the instance's cwd at a scratch folder holding the consumer's `mcp.js`, and
  * sends one `tools/list` request. A refused file answers a JSON-RPC 500 naming
- * it; an ES module file answers its tools.
+ * it; an ES module file answers its tools. A program that cannot be looked up is told to
+ * try again, by the endpoint and by the exchange of its sign-in.
  */
 const path = require('node:path');
 const { dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
+const { aroundReads, failLookups } = require('../lib/_firestore-faults.js');
 const { serveOnce } = require('../lib/_handler-cases.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega } = require('../lib/_own-omega.js');
+const { person, idTokenOf, tokenHolding } = require('../lib/_signup-lane.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, writeTree } = require('@omega.js/backend/test');
 
 // One tools/list request through dispatch(), its status and body
-const listTools = (omega) => serveOnce((req, res) => dispatch(omega, req, res), {
+const listTools = (omega, key = 'no-such-key') => serveOnce((req, res) => dispatch(omega, req, res), {
   path: '/omega/mcp',
   method: 'POST',
-  headers: { 'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer no-such-key' },
+  headers: { 'Accept': 'application/json, text/event-stream', 'Authorization': `Bearer ${key}` },
   body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
 });
 
@@ -86,5 +91,72 @@ describe('MCP HTTP endpoint: the consumer mcp.js', () => {
       code: -32603,
       message: '[@omega.js/backend:mcp] Consumer tool "list_notes" types its own inputSchema: a route tool\'s inputs are its route schema\'s',
     });
+  });
+});
+
+describe('MCP over HTTP: a program that cannot be looked up', () => {
+  const TRY_AGAIN = 'Something went wrong on our side. Try again in a moment.';
+  const KEY = 'key-of-ada';
+  const ADA = person('ada');
+  const RECORD = 'users/ada';
+
+  /** An instance over a project of the case's own that holds Ada, and every error it reported. */
+  async function withAda() {
+    const { admin, projectId } = await ownFirestore({
+      docs: { [RECORD]: { auth: { uid: ADA.uid, email: ADA.email }, api: { clientId: 'client-of-ada', privateKey: KEY } } },
+      authUsers: [ADA],
+    });
+    const omega = ownOmega({ admin });
+    const reports = [];
+    // The error reports go to a cloud, so they are kept here
+    omega.sentry = { captureException: ({ message, cause }) => reports.push([message, cause?.message]) };
+
+    return { admin, projectId, omega, reports };
+  }
+
+  /** The exchange of a program's sign-in: `code` for a key. */
+  const signIn = (omega, code) => serveOnce((req, res) => dispatch(omega, req, res), { path: '/omega/mcp/token', method: 'POST', body: { code } });
+
+  test('its-key-that-cannot-be-searched-for-answers-a-json-rpc-503-and-one-report', async () => {
+    const { admin, omega, reports } = await withAda();
+    failLookups(admin, [KEY]);
+
+    const { status, text } = await listTools(omega, KEY);
+
+    assert.strictEqual(status, 503, text);
+    assert.deepStrictEqual(message(text), { jsonrpc: '2.0', error: { code: -32603, message: TRY_AGAIN } });
+    assert.deepStrictEqual(reports, [[TRY_AGAIN, 'firestore unavailable']]);
+  });
+
+  test('its-sign-in-whose-record-cannot-be-read-answers-a-503-and-one-report', async () => {
+    const { admin, projectId, omega, reports } = await withAda();
+    aroundReads(admin, { before: async (docPath) => { if (docPath === RECORD) throw new Error('14 UNAVAILABLE: read failed'); } });
+
+    const { status, text } = await signIn(omega, idTokenOf(ADA, projectId));
+
+    assert.strictEqual(status, 503, text);
+    assert.deepStrictEqual(JSON.parse(text), { error: 'server_error', error_description: TRY_AGAIN });
+    assert.deepStrictEqual(reports, [[TRY_AGAIN, '14 UNAVAILABLE: read failed']]);
+  });
+
+  test('a-code-that-is-no-token-and-one-that-has-expired-answer-401-and-no-report', async () => {
+    const { projectId, omega, reports } = await withAda();
+
+    for (const code of ['no-token-at-all', idTokenOf(ADA, projectId, { expired: true })]) {
+      const { status, text } = await signIn(omega, code);
+
+      assert.deepStrictEqual([status, JSON.parse(text).error], [401, 'invalid_grant'], text);
+    }
+
+    assert.deepStrictEqual(reports, []);
+  });
+
+  test('a-code-whose-check-breaks-on-it-answers-401-and-no-report', async () => {
+    const { omega, reports } = await withAda();
+
+    const { status, text } = await signIn(omega, tokenHolding('{"aud":{"toString":1}}', { alg: 'RS256', typ: 'JWT', kid: 'a-key-of-google' }));
+
+    assert.deepStrictEqual([status, JSON.parse(text).error], [401, 'invalid_grant'], text);
+    assert.deepStrictEqual(reports, []);
   });
 });

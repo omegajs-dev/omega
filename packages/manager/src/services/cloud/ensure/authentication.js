@@ -6,25 +6,20 @@
  * Google sign-in's OAuth client CANNOT be created programmatically, so a missing
  * one prints the console steps and warns. Its redirect URIs have no API either:
  * a one-time confirm lands at `cloud.oauthRedirectsConfigured`, since nothing
- * can re-check it. The client's credentials go to the gitignored secrets path
- * `GOOGLE_OAUTH_REL` names, never to omega.json5.
+ * can re-check it. The client's credentials stay at Google: nothing here saves them.
  */
-const { join } = require('node:path');
 const chalk = require('chalk').default;
-const jetpack = require('fs-jetpack');
 const { confirm, pressEnterToOpen } = require('@omega.js/devkit/prompt');
-const { GOOGLE_OAUTH_REL } = require('@omega.js/devkit/service-account');
 const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { canPrompt } = require('../../../lib/run-gates.js');
 const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
 const { alreadyThere, needsBlaze } = require('../lib/refusals.js');
-const { writeJson } = require('@omega.js/devkit/write-json');
 
 const OAUTH_REDIRECTS_PATH = 'cloud.oauthRedirectsConfigured';
 
 module.exports = async function ensureAuthentication(context) {
-  const { firebaseApi: api, brandConfig, brandRoot, projectId, domain, options = {} } = context;
+  const { firebaseApi: api, brandConfig, projectId, domain, options = {} } = context;
   const firebaseAuthUrl = `https://console.firebase.google.com/project/${projectId}/authentication/providers`;
 
   // What warned, by name: the run summary prints these as the
@@ -134,29 +129,6 @@ module.exports = async function ensureAuthentication(context) {
       console.log(`      ${chalk.green('✓')} Google sign-in enabled`);
       enabled.push('google');
       googleClientId = googleConfig.clientId;
-
-      // Secrets belong in the gitignored secrets dir, never state/omega.json5.
-      // Read-compare first: the console's credentials
-      // barely ever move, and a manage run that rewrites an identical secret
-      // file on every pass churns the mtime every watcher and backup sees.
-      const secretsPath = join(brandRoot, GOOGLE_OAUTH_REL);
-      const secrets = {
-        clientId: googleConfig.clientId,
-        clientSecret: googleConfig.clientSecret,
-      };
-      // A truncated write to this machine-owned file is an expected external
-      // condition: treat unparseable as absent so the next run self-heals.
-      let stored;
-      try {
-        stored = jetpack.read(secretsPath, 'json');
-      } catch {
-        stored = undefined;
-      }
-      const drifted = stored?.clientId !== secrets.clientId || stored?.clientSecret !== secrets.clientSecret;
-
-      if (drifted && !options.dryRun) {
-        writeJson(secretsPath, secrets);
-      }
     }
   } else if (googleConfig?.enabled) {
     console.log(`      ${chalk.yellow('⚠')} Google sign-in enabled but OAuth credentials missing (corrupted config)`);

@@ -8,9 +8,10 @@
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, before, after, needs, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { describe, test, before, after, needs, clientPage, PAGE_CONFIG } = require('../lib/door.js');
 const { LISTEN } = require('@omega.js/devkit/test/firebase-emulator');
 const { startFirebase, ACTIVITY } = require('../lib/emulator.js');
+const { pushService } = require('../lib/push-page.js');
 
 const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 
@@ -48,18 +49,14 @@ describe('firebase-lazy, on the emulators', { skip: needs('firebase', 'java') },
     assert.deepStrictEqual(requests(LISTEN), []);
   });
 
-  test('Omega: Firestore and messaging load on first use > should answer isSupported() true with messaging not loaded, then load it once on subscribe', async (t) => {
+  test('Omega: Firestore and messaging load on first use > should answer isSupported() true with messaging not loaded, then load it once on subscribe', async () => {
     const account = await firebase.account();
     const token = 'fcm-token-12345678';
+    const { html, routes } = pushService(firebase.projectId, token);
     const { call, page, requests } = await firebase.page({
       modules,
-      routes: {
-        '/service-worker.js': { body: '' },
-        'https://firebaseinstallations.googleapis.com/v1/projects/demo-omega-client-lazy-loading/installations': {
-          json: { fid: 'c1234567890123456789_A', refreshToken: 'refresh', authToken: { token: 'install-token', expiresIn: '604800s' } },
-        },
-        'https://fcmregistrations.googleapis.com/v1/projects/demo-omega-client-lazy-loading/registrations': { json: { token } },
-      },
+      html,
+      routes: { ...routes, '/service-worker.js': { body: '' } },
       config: {
         ...firebase.config,
         cloud: { config: { ...firebase.config.cloud.config, appId: '1:1234567890:web:abc', messagingSenderId: '1234567890' } },
@@ -67,7 +64,7 @@ describe('firebase-lazy, on the emulators', { skip: needs('firebase', 'java') },
         pushNotifications: { enabled: true, config: { autoRequest: 0 } },
       },
     });
-    await t.waitFor(async () => assert.ok(await call(({ omega }) => omega.state.serviceWorker !== null)), { timeout: SPAWN_TIMEOUT });
+    assert.ok(await call(async ({ omega }) => await omega.serviceWorker.registered instanceof ServiceWorkerRegistration), 'the page has its worker');
 
     assert.strictEqual(await call(({ omega }) => omega.notifications.isSupported()), true, 'service worker, push and the Firebase app are support enough');
     assert.strictEqual((await loaded(call)).messaging, false, 'and answering loaded nothing');
@@ -76,8 +73,6 @@ describe('firebase-lazy, on the emulators', { skip: needs('firebase', 'java') },
     await page.browserContext().overridePermissions(new URL(page.url()).origin, ['notifications']);
 
     const seen = await call(async ({ omega, auth }, given) => {
-      const endpoint = 'https://push.test/subscription';
-      PushManager.prototype.subscribe = async () => ({ endpoint, getKey: () => new Uint8Array([1, 2, 3]).buffer });
       await auth.signIn(omega, given);
       return {
         result: await omega.notifications.subscribe(),

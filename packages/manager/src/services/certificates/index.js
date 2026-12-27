@@ -3,19 +3,17 @@
  * profiles for brands with a desktop or mobile target.
  *
  * Each signing file is the brand's own, else its company's, and a new one goes to
- * the company tree when there is one (@omega.js/devkit/signing-tree). Never lose a
- * CSR's private key (the issued cert needs it), and never rotate CSC_KEY_PASSWORD
- * (it orphans every .p12). The tree's layout and the env keys:
- * docs/manager/certificates.md.
+ * the company tree when there is one: each kind has its env schema row, and
+ * `signingFile` finds it (heldFile). Never lose a CSR's private key (the issued cert
+ * needs it), and never rotate CSC_KEY_PASSWORD (it orphans every .p12). The tree's
+ * layout and the env keys: docs/manager/certificates.md.
  */
-const { dirname, join } = require('node:path');
+const { basename, dirname, join } = require('node:path');
 const { randomBytes } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
-const { signingTree } = require('@omega.js/devkit/signing-tree');
-const { authKeyRel } = require('@omega.js/devkit/signing-env');
-const { hasTargetOfType } = require('@omega.js/config');
+const { hasTargetOfType, heldFile, resolveCompanyRoot } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
@@ -56,10 +54,14 @@ function ensureCertPassword(context) {
  * keys page Enter-gated and watches Downloads for a fresh file of the one name
  * APPLE_API_KEY_ID gives it, filing it into the signing tree. Non-interactive
  * runs keep the skip + guidance contract.
+ *
+ * @param {string} keyPath - Where the key goes; the download carries the same name
+ * @param {object} options - `env`, what the prompt and the Downloads folder read
+ * @returns {Promise<string|null>} keyPath, null when none was filed
  */
-async function rescueAuthKey(tree, keyFile, { env }) {
+async function rescueAuthKey(keyPath, { env }) {
+  const keyFile = basename(keyPath);
   const download = join(downloadsDir({ env }), keyFile);
-  const keyPath = tree.path(keyFile);
   const startedAt = Date.now();
 
   const result = await openBrowserAndPoll({
@@ -96,7 +98,7 @@ async function rescueAuthKey(tree, keyFile, { env }) {
  * signing tree. Returns { skip, reason } when anything is missing — except
  * a missing .p8 on an interactive run, which gets the download rescue.
  */
-async function resolveAppleSecrets(context, tree) {
+async function resolveAppleSecrets(context, signingFile) {
   const { dryRun = false, env = process.env } = context.options || {};
 
   // The shared setup contract: an interactive run walks the App Store
@@ -112,15 +114,15 @@ async function resolveAppleSecrets(context, tree) {
   const teamId = env.APPLE_TEAM_ID;
 
   // The ONE file the key id names, as the desktop derivation reads it
-  const keyFile = authKeyRel(keyId);
-  let privateKeyPath = tree.find(keyFile)?.path;
+  const key = signingFile('APPLE_API_KEY', { keyId });
+  let privateKeyPath = key.path;
   if (!privateKeyPath && canPrompt(context.options)) {
-    privateKeyPath = await rescueAuthKey(tree, keyFile, { env });
+    privateKeyPath = await rescueAuthKey(key.home, { env });
   }
   if (!privateKeyPath) {
     return {
       skip: true,
-      reason: `no App Store Connect API key found for APPLE_API_KEY_ID: download the .p8 from ${APPSTORE_KEYS_URL} and save it as ${tree.path(keyFile)}`,
+      reason: `no App Store Connect API key found for APPLE_API_KEY_ID: download the .p8 from ${APPSTORE_KEYS_URL} and save it as ${key.home}`,
     };
   }
 
@@ -154,13 +156,15 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: 'no desktop or mobile target' };
     }
 
-    const tree = signingTree({ brandRoot: context.brandRoot, companyRoot: context.companyRoot });
+    // The company found once, for every file of the walk
+    const { brandRoot, companyRoot = resolveCompanyRoot(brandRoot) } = context;
+    const signingFile = (name, parts) => heldFile(name, { brandRoot, companyRoot, parts });
 
     // Tests inject a fake client + secrets via context
     let appleClient = context.appleClient;
     let appleSecrets = context.appleSecrets;
     if (!appleClient) {
-      const resolved = await resolveAppleSecrets(context, tree);
+      const resolved = await resolveAppleSecrets(context, signingFile);
       if (resolved.skip) {
         return resolved;
       }
@@ -171,7 +175,7 @@ module.exports.run = createServiceRunner({
     return {
       appleClient,
       appleSecrets,
-      tree,
+      signingFile,
       // Tests inject a recorder so the real macOS keychain is never touched
       keychainImport: context.keychainImport || importP12Files,
     };

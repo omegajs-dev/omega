@@ -94,7 +94,6 @@ test('Generate a newsletter preview (fixture by default, full AI pipeline with T
       newsletterConfig,
       structure,
       imagePaths: [],
-      campaign: `fixture-${requestedFixture}`,
     });
     // Force the template metadata onto structure so renderMarkdown picks
     // the right body strategy (fixtures don't carry _meta on their own).
@@ -182,7 +181,6 @@ test('Generate a newsletter preview (fixture by default, full AI pipeline with T
       newsletterConfig,
       structure,
       imagePaths,
-      campaign: `theme-only-${stamp}`,
     });
     // Force the template metadata onto structure so renderMarkdown picks
     // the right body strategy (reused structures may have lost _meta).

@@ -10,7 +10,7 @@ const path = require('node:path');
 const { describe, test, before, after, needs, happensWithin, SPAWN_TIMEOUT } = require('../lib/door.js');
 const { TOKEN } = require('@omega.js/devkit/test/firebase-emulator');
 const { settledDoc } = require('@omega.js/devkit/test/settled-doc');
-const { startFirebase, ACTIVITY } = require('../lib/emulator.js');
+const { startFirebase, uidOf, ACTIVITY } = require('../lib/emulator.js');
 
 const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 
@@ -136,8 +136,7 @@ describe('the page\'s own request for a signed-in person', { skip: needs('fireba
         html: '<i data-omega-bind="auth.user.personal.name.first"></i>',
         // The backend writes the record, then answers
         answer: async ({ headers }) => {
-          const { user_id: uid } = JSON.parse(Buffer.from(headers.authorization.split('.')[1], 'base64url'));
-          await firebase.seed(`users/${uid}`, settledDoc({ personal: { name: { first: 'Ada', last: null } } }));
+          await firebase.seed(`users/${uidOf(headers.authorization)}`, settledDoc({ personal: { name: { first: 'Ada', last: null } } }));
           return { json: { agreed: true } };
         },
       });
@@ -150,6 +149,36 @@ describe('the page\'s own request for a signed-in person', { skip: needs('fireba
       }, wait);
       assert.strictEqual(await ticksOf(opened, opened.account.uid), null);
       assert.strictEqual(opened.sent().length, 1, 'and nothing is left to send');
+    });
+
+    test('is the one a listener sends as it hears the person, with the ticks that one gave', async (t) => {
+      const account = await firebase.account({ doc: UNFINISHED });
+      const opened = await firebase.page({ modules, routes: { [ACTIVITY]: { json: { agreed: true } } } });
+      const sent = () => opened.requests(ACTIVITY);
+
+      await opened.call(async ({ omega, auth }, given, consent) => {
+        omega.auth.listen(({ user }) => {
+          if (user.uid === given.uid) {
+            window.sending ??= omega.auth.sendActivity({ consent });
+          }
+        });
+        await auth.signIn(omega, given);
+      }, account, TICKS);
+
+      await reached(t, sent, 1);
+      assert.strictEqual(await happensWithin(t, () => assert.ok(sent().length > 1), briefly), false, 'the page sends none of its own beside it');
+      assert.deepStrictEqual(sent()[0].body.consent.legal, TICKS.legal);
+    });
+
+    test('goes out for each person, one who signs in over another included', async (t) => {
+      const opened = await signedIn();
+      await reached(t, opened.sent, 1);
+      const second = await firebase.account({ doc: UNFINISHED });
+
+      await opened.call(({ omega, auth }, given) => auth.signIn(omega, given), second);
+
+      await reached(t, opened.sent, 2);
+      assert.deepStrictEqual(opened.sent().map(({ headers }) => uidOf(headers.authorization)), [opened.account.uid, second.uid]);
     });
 
     test('that fails signs nobody out, and the next page sends the ticks again', async (t) => {

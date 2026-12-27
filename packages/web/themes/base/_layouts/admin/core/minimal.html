@@ -13,10 +13,13 @@ config:
           admin: true
     consent:
       enabled: false
-    chatsy:
-      enabled: false
     exitPopup:
       enabled: false
+  inbound:
+    chat:
+      providers:
+        chatsy:
+          enabled: false
 ---
 
 {{ content | omega_content_format }}

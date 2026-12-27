@@ -30,8 +30,9 @@ import omega from '@omega.js/extension/background';
 
 await omega.auth.settled;                         // once it is known who is signed in, and what their account holds
 omega.auth.user;                                  // a User: the restored session's account, then the one the pages push
+await omega.auth.getUser();                       // the same User, once no sign-in is on its way to land
 omega.auth.state;                                 // { user, denied, stale }, or null before that
-const off = omega.auth.listen(({ user, stale }) => { });   // first called when the account has landed
+const off = omega.auth.listen(({ user, stale }, last) => { });   // first called when the account has landed
 await omega.auth.getIdToken();                    // the restored session's ID token, null with nobody signed in
 await omega.auth.signIn();                        // the website opens in a new tab; answers the address it opened
 await omega.auth.finishSignIn(url);               // whether an address that came in signed somebody in, never rejects
@@ -46,7 +47,7 @@ await omega.request('/notes', { method: 'POST', body: { text } });
 ## Sign-in flow
 
 ```
-User clicks .omega-signin (in popup/options/sidepanel/page): omega.signIn() sends `omega:signIn` to background
+User clicks .omega-signin (in popup/options/sidepanel/page): omega.auth.signIn() sends `omega:signIn` to background
   ↓
 background.js makes a one-time value, keeps it for an hour, and opens the website's /signin in a new tab
   ↓
@@ -138,7 +139,7 @@ Context loads
   ↓
 The client boots. omega.initialize() resolves here: nothing below holds the page
   ↓
-Auth settles (omega.auth.listen({ once: true }, ...))
+The page knows who is signed in (await omega.auth.getUser())
   ↓
 Sends `omega:syncAuth` to background over omega.messenger: the local identity, the account document
 (user.toJSON()) and `denied`. A page that could not read its account sends its uid alone
@@ -153,12 +154,12 @@ Its answer also says whether a sign-in waits, so a page that opens later shows t
 
 - The same message goes out again at each change of the account, while somebody is signed in. A sign-out goes its own way, below.
 - An answer that comes after a newer sign-in or sign-out is dropped.
-- Code that reads `omega.auth.user` right after `omega.initialize()` can find nobody for a moment. Listen instead: `omega.auth.listen()`.
+- Code that reads `omega.auth.user` right after `omega.initialize()` can find nobody for a moment. Listen instead, or ask once: `omega.auth.listen()`, `await omega.auth.getUser()`.
 
 ## Sign-out flow
 
 ```
-User clicks .omega-signout and confirms: omega.signOut() sends `omega:signOut` to background
+User clicks .omega-signout and confirms: omega.auth.signOut() sends `omega:signOut` to background
   ↓
 background.js signs out its Firebase, and forgets a sign-in that still waits
   ↓
@@ -167,9 +168,8 @@ background.js broadcasts `omega:signOut` to all contexts
 All contexts sign out
 ```
 
-- `omega.signOut()` settles once background has signed out, and rejects when it could not.
-- The background's own `omega.auth.signOut()` goes the same way: every open context signs out.
-- `omega.auth.signOut()` on a page signs out that page first. `setupSignOutListener()` tells background, which then goes the same way.
+- `omega.auth.signOut()` means the whole extension, on a page and in the background alike. It settles once background has signed out, and rejects when it could not. The page's own session ends a moment later, on background's word.
+- A page whose own session Firebase has ended signs itself out. `setupSignOutListener()` tells background, which then goes the same way.
 - A page that reports a sign-out while nobody is signed in ends no sign-in that waits: the person has just started it.
 
 ## Required setup
@@ -201,7 +201,7 @@ All contexts sign out
 | `setupAccountListener(omega)` | Hands background each change of the account this context follows, never one it could not read. |
 | `setupAuthBroadcastListener(omega)` | Listens for background's broadcasts: a sign-in, a sign-out, and a sign-in that begins or ends its wait. |
 | `setupSignOutListener(omega)` | Notifies background when this context signs out. |
-| `setupAuthEventListeners(omega)` | Registers the extension's `omega-signin` and `omega-account` click triggers on @omega.js/client's shared registry. |
+| `setupAuthEventListeners(omega)` | Registers the extension's own `omega-account` click trigger on @omega.js/client's shared registry, which holds `omega-signin` and `omega-signout` already. |
 
 Every page context's `initialize()` calls these automatically. See [contexts.md](contexts.md).
 
@@ -213,8 +213,8 @@ Add these classes to HTML elements to wire up auth UI without writing JS:
 
 | Class | Action |
 |---|---|
-| `.omega-signin` | Runs `omega.signIn()`: opens the website's `/signin` in a new tab. Once its answer is back, every context is signed in. |
-| `.omega-signout` | Asks, then runs `omega.signOut()`: signs every context out through background. |
+| `.omega-signin` | Runs `omega.auth.signIn()`: opens the website's `/signin` in a new tab. Once its answer is back, every context is signed in. |
+| `.omega-signout` | Asks, then runs `omega.auth.signOut()`: signs every context out through background. |
 | `.omega-account` | Opens the website's `/account` in a new tab, on the same website as `.omega-signin`. |
 
 ## Reactive bindings

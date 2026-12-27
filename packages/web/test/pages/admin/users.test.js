@@ -6,19 +6,22 @@
  * read is stood in for, since it goes to a cloud.
  *
  * The edit form's save runs the whole page on Firestore and Auth emulators of the case's
- * own under the framework's real rules: an admin signs in and edits a seeded user.
+ * own under the framework's real rules: an admin signs in and edits a seeded user. What the
+ * console says of a failed action runs the page too, each failure the case's own.
  */
 const assert = require('node:assert/strict');
 const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
 const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
+const { adminMarkup } = require('../../lib/admin-markup.js');
 const { brandPage } = require('../../lib/brand-page.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
 const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
-const { CLOUD } = require('../../lib/google-auth.js');
+const { googleAuth, CLOUD } = require('../../lib/google-auth.js');
 
 const USERS_PAGE = path.join(CORE_DIR, 'js', 'pages', 'admin', 'users', 'index.js');
+const PAGE_PARTS = path.join(__dirname, '..', '..', 'lib', 'page');
 
 // The search form, the directory table and the edit modal's form, as the page's layout names them
 const MARKUP = `<form id="user-search-form"><input type="search" name="search.query"></form>
@@ -51,6 +54,67 @@ describe('admin-users', () => {
     assert.strictEqual(read.ghost, null);
     assert.deepStrictEqual(read.present, { id: 'u1', auth: { email: 'a@x.test' } }, 'a present user still reads in full');
   });
+});
+
+describe('admin-users-failures', () => {
+  const MEMBER = { uid: 'member-7', email: 'member@brand.test', plan: 'premium' };
+  const REFUSED = { status: 500, body: 'it failed' };
+
+  // The button of a row that starts each
+  const ACTIONS = {
+    'a change': '.btn-toggle-disabled',
+    'a delete': '.btn-delete-user',
+    'a sign-in link': '.btn-signin-as',
+    'a load of the user': '.btn-edit-user',
+  };
+
+  for (const [what, button] of Object.entries(ACTIONS)) {
+    test(`${what} that fails leaves an error line with the id of the person it was about`, async (t) => {
+      const { call, page } = await brandPage({
+        url: 'https://brand.test/admin/users',
+        html: adminMarkup('users/index'),
+        modules: {
+          theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'),
+          users: USERS_PAGE,
+          visit: path.join(PAGE_PARTS, 'auth.js'),
+          recorders: path.join(PAGE_PARTS, 'recorders.js'),
+        },
+        routes: {
+          ...googleAuth(),
+          'GET /omega/admin/users/list': { json: { users: [MEMBER] } },
+          'POST /omega/admin/users/disable': REFUSED,
+          'DELETE /omega/user': REFUSED,
+          'POST /omega/user/token': REFUSED,
+          // The counts above the table, as Firestore answers one
+          'POST /v1/projects/brand-test/databases/(default)/documents:runAggregationQuery': {
+            json: [{ result: { aggregateFields: { aggregate_0: { integerValue: '1' } } }, readTime: '2026-01-01T00:00:00Z' }],
+          },
+        },
+      });
+      // The page asks before it changes or deletes somebody, and tells what failed
+      page.on('dialog', (dialog) => { dialog.accept(); });
+      await call(async ({ omega, users, visit }, config) => {
+        await visit.boot(config, { account: { roles: { admin: true } } });
+        await omega.firestore._ensureInitialized();
+        omega.firestore._firestoreMethods.getDoc = async () => { throw new Error('the database is down'); };
+        await users.default();
+      }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD });
+
+      await page.waitForSelector(button, { timeout: SPAWN_TIMEOUT });
+      await call(({ recorders }, selector) => {
+        window.errors = [];
+        recorders.hearConsole(window.errors, ['error']);
+        document.querySelector(selector).click();
+      }, button);
+
+      const errors = await t.waitFor(async () => {
+        const heard = await call(() => window.errors);
+        assert.ok(heard.length > 0, 'the failure is told');
+        return heard;
+      }, { timeout: SPAWN_TIMEOUT });
+      assert.deepStrictEqual(errors.filter((line) => !line.includes(MEMBER.uid)), []);
+    });
+  }
 });
 
 describe('admin-users-edit', { skip: RULES_SKIP || needs('firebase', 'java') }, () => {

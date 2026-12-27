@@ -6,7 +6,9 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { forgetSignIn } from '__main_assets__/js/libs/auth/arrival.js';
 import { isAuthRoute } from '__main_assets__/js/libs/auth/routes.js';
+import { signInAddress } from '__main_assets__/js/libs/auth/sign-in-address.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
@@ -124,6 +126,11 @@ export function followReturnUrl(prepare) {
   // The path alone: a whole address can carry a credential in its query
   logger.log('Leaving for:', destination.pathname);
 
+  // They signed in for an app or another site, not to stay on this one
+  if (destination.origin !== window.location.origin) {
+    forgetSignIn();
+  }
+
   prepare?.(destination);
   window.location.replace(destination.href);
 
@@ -136,9 +143,8 @@ export function followReturnUrl(prepare) {
  * shows its list there (oauth.js).
  */
 export function switchAccount() {
-  const signinUrl = new URL(siteUrl('/signin'), window.location.origin);
+  const signinUrl = signInAddress();
   signinUrl.searchParams.set('authSignout', 'true');
-  signinUrl.searchParams.set('returnUrl', window.location.href);
 
   omega.storage.session.set('chooseAccount', true);
   window.location.href = signinUrl.href;

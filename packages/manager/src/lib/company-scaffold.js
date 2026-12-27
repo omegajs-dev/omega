@@ -9,6 +9,7 @@
  */
 
 const path = require('node:path');
+const { envSchemaEntry, heldFolder } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 
 // The .env stub is the marker template with NO values: the one template the
@@ -20,11 +21,12 @@ const { renderCompanyGitignore } = require('./gitignore.js');
 // Directories init guarantees inside the tree, company-dir-relative. The signing
 // tree is created empty so the App Store Connect `AuthKey_*.p8` has an obvious
 // home before any run; the assets service reads a PSD the brand lacks from templates.
-const COMPANY_DIRS = [
-  '.omega/certificates/apple/certificates',
-  '.omega/certificates/apple/csr',
-  'assets/templates',
-];
+const CERTIFICATES_DIR = heldFolder('APPLE_CERTIFICATE');
+const REQUESTS_DIR = heldFolder('APPLE_CERTIFICATE_REQUEST');
+const COMPANY_DIRS = [CERTIFICATES_DIR, REQUESTS_DIR, 'assets/templates'];
+
+// The App Store Connect key as the README names it: the id stands in the file's name
+const APPLE_KEY_FILE = path.posix.basename(envSchemaEntry('APPLE_API_KEY').heldAt.company).replace('{keyId}', '<APPLE_API_KEY_ID>');
 
 /**
  * The company config LAYER: brand-agnostic placeholders only. Every key here
@@ -101,14 +103,14 @@ relative path wins over the one here, and one the brand lacks resolves from here
 - \`config/omega.json5\`: the config layer (under the brand's own file).
 - \`.env\`: the shared secrets, loaded UNDER each brand's own \`.env\`
   (shell > brand \`.env\` > this file). Gitignored.
-- \`.omega/certificates/apple/\`: the shared Apple signing tree, each file used by
+- \`${heldFolder('APPLE_API_KEY')}/\`: the shared Apple signing tree, each file used by
   every brand that holds none of its own there. Gitignored; drop the App Store
-  Connect \`AuthKey_<APPLE_API_KEY_ID>.p8\` here.
-- \`.omega/auth/google-tokens.json\`: the one Google sign-in, saved here by the first
+  Connect \`${APPLE_KEY_FILE}\` here.
+- \`${envSchemaEntry('GOOGLE_SIGN_IN').heldAt.company}\`: the one Google sign-in, saved here by the first
   brand that signs in and used by every brand that holds none of its own. Gitignored.
 - A key file \`.env\` names by a relative path (\`SLAPFORM_SERVICE_ACCOUNT\` and the
   other \`*_SERVICE_ACCOUNT\` keys): keep it at that path here, under the gitignored
-  \`.omega/secrets/\`. The Firebase key of a brand is never read from here.
+  \`${heldFolder('OMEGA_SERVICE_ACCOUNT_JSON')}/\`. The Firebase key of a brand is never read from here.
 - \`assets/templates/\`: the shared PSD templates, resolved for a brand that
   holds none of that name (the brand's own wins).
 - \`assets/logo/*.svg\`: the default logos. A brand with no \`brandmark.svg\` of its

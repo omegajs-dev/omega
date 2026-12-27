@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, after, needs, clientPage, PAGE_CONFIG } = require('../lib/door.js');
 const { LISTEN } = require('@omega.js/devkit/test/firebase-emulator');
 const { settledDoc } = require('@omega.js/devkit/test/settled-doc');
-const { startFirebase, AUTH_MODULES: modules } = require('../lib/emulator.js');
+const { startFirebase, ACTIVITY, AUTH_MODULES: modules } = require('../lib/emulator.js');
 const { paintIdentity } = require('../../src/modules/identity-paint.js');
 
 const planDoc = (id) => ({ subscription: { product: { id }, status: 'active' } });
@@ -49,26 +49,46 @@ describe('auth', () => {
   test('Auth Module > should expose its methods and no other reader: auth.user is the one account surface', async () => {
     const { call } = await clientPage({ config: PAGE_CONFIG });
     const names = ['listen', 'reload', 'signInWithEmailAndPassword', 'signOut', 'getUser', 'isAuthenticated', 'resolveSubscription'];
-    assert.deepStrictEqual(await call(({ omega }, asked) => asked.filter((name) => typeof omega.auth[name] === 'function'), names), names.slice(0, 4));
+    assert.deepStrictEqual(await call(({ omega }, asked) => asked.filter((name) => typeof omega.auth[name] === 'function'), names), names.slice(0, 5));
   });
 
   for (const [named, config] of [
     ['no Firebase config', PAGE_CONFIG],
     ['a Firebase config with an empty apiKey', { ...PAGE_CONFIG, cloud: { config: { apiKey: '', projectId: '' } } }],
   ]) {
-    test(`Auth Module > should hold a signed-out User with ${named}, before any listen and in what a listener is handed`, async () => {
-      const { call } = await clientPage({ modules, config });
-      const seen = await call(async ({ omega, auth }) => {
+    test(`Auth Module > should hold a signed-out User with ${named}, before the start and in the one state every listener is handed, whenever it was set`, async () => {
+      const { call } = await clientPage({ modules });
+      const seen = await call(async ({ omega, auth }, given) => {
         const user = auth.told(omega, { user: omega.auth.user, denied: false, stale: false });
-        const states = auth.record(omega);
-        await auth.until(() => states.length > 0);
-        return { user, keys: Object.keys(states[0]).sort(), state: auth.told(omega, states[0]) };
+        const early = auth.record(omega);
+        const inside = early.length;
+        await omega.initialize(given);
+        const late = auth.record(omega);
+        await auth.turn();
+        return { user, inside, keys: Object.keys(early[0]).sort(), heard: [early, late].map((states) => states.map((state) => auth.told(omega, state))) };
+      }, config);
+
+      const signedOut = { isUser: true, denied: false, stale: false, authenticated: false, uid: null, email: null, plan: 'basic', active: false };
+      assert.deepStrictEqual(seen.keys, ['denied', 'stale', 'termsRequired', 'user']);
+      assert.deepStrictEqual(seen.user, { ...signedOut, held: false }, 'before the start nothing has landed');
+      assert.strictEqual(seen.inside, 0, 'never inside listen() itself');
+      assert.deepStrictEqual(seen.heard, [[{ ...signedOut, held: true }], [{ ...signedOut, held: true }]]);
+    });
+
+    test(`Auth Module > should be settled once it has started with ${named}, show what a signed-out person sees, and answer settleTerms() with no request`, async () => {
+      const { call, requests } = await clientPage({ modules, config, html: '<p data-omega-bind="@show !auth.user.authenticated" hidden>Sign in</p>' });
+      const seen = await call(async ({ omega, auth }) => {
+        // What has not answered by the next turn never does
+        const nothing = () => auth.turn().then(() => 'nothing');
+        return {
+          settled: await Promise.race([omega.auth.settled.then(() => 'settled'), nothing()]),
+          isShown: !document.querySelector('p').hidden,
+          agreed: await Promise.race([omega.auth.settleTerms(), nothing()]),
+        };
       });
 
-      assert.deepStrictEqual(seen.keys, ['denied', 'stale', 'termsRequired', 'user']);
-      for (const { isUser, denied, stale, authenticated, plan } of [seen.user, seen.state]) {
-        assert.deepStrictEqual({ isUser, denied, stale, authenticated, plan }, { isUser: true, denied: false, stale: false, authenticated: false, plan: 'basic' });
-      }
+      assert.deepStrictEqual(seen, { settled: 'settled', isShown: true, agreed: false });
+      assert.deepStrictEqual(requests(ACTIVITY), []);
     });
   }
 
@@ -212,31 +232,46 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
     assert.strictEqual(seen.state.plan, 'premium');
   });
 
-  // Checkout boot and the extension auth helpers await exactly this.
-  test('Auth Module, auth state emission ordering > should settle a once listener with the NEWEST state when its first build is superseded', async () => {
+  // The checkout and the extension's sync with background await exactly this.
+  test('Auth Module, auth state emission ordering > should answer getUser() with the NEWEST person when the sign-in it waited for is superseded', async () => {
     const { call } = await firebase.returning(await firebase.account({ doc: planDoc('premium') }));
     const seen = await call(async ({ omega, auth }, config) => {
       const reads = auth.holdReads(omega);
       await omega.initialize(config);
       // The first state of this page is the saved session's, which blocks on its read
-      const states = auth.record(omega, { once: true });
+      const answers = [];
+      omega.auth.getUser().then((user) => answers.push(user.authenticated));
       await auth.until(() => reads.count() === 1);
-      const held = states.length;
+      const held = answers.length;
 
-      // The signed-out change is the first state to land, so it settles the listener
+      // The signed-out change is the first state to land, so it is the answer
       await omega.auth.signOut();
       await auth.until(() => omega.auth.state);
       reads.release();
       await auth.turn();
-      return { held, states: states.map(({ user }) => user.authenticated) };
+      return { held, answers };
     }, firebase.config);
 
-    assert.deepStrictEqual(seen, { held: 0, states: [false] }, 'it fires exactly once, never with the stale state');
+    assert.deepStrictEqual(seen, { held: 0, answers: [false] }, 'never the person whose record came too late');
+  });
+
+  test('Auth Module > should answer getUser() right after a sign-in with that person and the plan of their record', async () => {
+    const account = await firebase.account({ doc: planDoc('pro') });
+    const { call } = await firebase.page({ modules });
+    const seen = await call(async ({ omega }, { email, password }) => {
+      await omega.auth.settled;
+      const before = omega.auth.user.authenticated;
+      await omega.auth.signInWithEmailAndPassword(email, password);
+      const { uid, plan } = await omega.auth.getUser();
+      return { before, uid, plan };
+    }, account);
+
+    assert.deepStrictEqual(seen, { before: false, uid: account.uid, plan: 'pro' });
   });
 
   // ONE `User` per auth state change, built once before anything reads it,
-  // and every consumer (persistent listeners, once listeners, `auth.user`, the
-  // bindings) holds that same instance.
+  // and every consumer (each listener, `auth.user`, the bindings) holds that
+  // same instance.
   test('Auth Module: one state build per change > should fetch the account once and hand every listener the same User', async () => {
     const { call } = await firebase.returning(await firebase.account({ doc: planDoc('pro') }));
     const seen = await call(async ({ omega, auth }, config) => {
@@ -245,7 +280,7 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
       const stored = auth.callsOf(omega.storage, 'set');
       await omega.initialize(config);
 
-      const heard = [auth.record(omega), auth.record(omega), auth.record(omega, { once: true })];
+      const heard = [auth.record(omega), auth.record(omega)];
       await auth.until(() => reads.count() === 1);
       reads.release();
       await omega.auth.settled;
@@ -262,37 +297,64 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
 
     assert.deepStrictEqual(seen, {
       reads: 1,
-      heard: [[{ held: true, plan: 'pro' }], [{ held: true, plan: 'pro' }], [{ held: true, plan: 'pro' }]],
+      heard: [[{ held: true, plan: 'pro' }], [{ held: true, plan: 'pro' }]],
       updates: [[['stale', 'user'], true, false]],
       saves: 1,
     }, 'one read, one User, one bindings update, and one save, since the copy is this person\'s already, however many listen');
   });
 
-  test('Auth Module: one state build per change > should catch a late persistent listener up once and asynchronously, and settle a late once listener with the newest', async () => {
+  test('Auth Module: one state build per change > should catch a late listener up once and asynchronously', async () => {
     const account = await firebase.account({ doc: planDoc('pro') });
     const { call } = await firebase.page({ modules });
     const seen = await call(async ({ omega, auth }, given) => {
       const reads = auth.callsOf(omega.auth, '_followAccount');
-      const early = auth.record(omega, { once: true });
       await auth.signIn(omega, given);
 
       const late = auth.record(omega);
       const atOnce = late.length;
       await auth.turn();
-      const caughtUp = late.map((state) => auth.told(omega, state));
-
-      await omega.auth.signOut();
-      await auth.until(() => !omega.auth.user.authenticated);
-      const later = auth.record(omega, { once: true });
-      await auth.turn();
-      return { atOnce, caughtUp, reads: reads.length, early: early.length, later: later.map((state) => auth.told(omega, state)) };
+      return { atOnce, caughtUp: late.map((state) => auth.told(omega, state)), reads: reads.length };
     }, account);
 
     assert.strictEqual(seen.atOnce, 0, 'the catch-up never runs inside listen()');
     assert.deepStrictEqual(seen.caughtUp.map(({ held, uid }) => ({ held, uid })), [{ held: true, uid: account.uid }], 'the late listener hears the landed state once');
     assert.strictEqual(seen.reads, 1, 'catching up builds nothing new');
-    assert.strictEqual(seen.early, 1, 'the early once listener never fires again');
-    assert.deepStrictEqual(seen.later.map(({ held, authenticated }) => ({ held, authenticated })), [{ held: true, authenticated: false }]);
+  });
+
+  // ---- A listener set before the start ---------------------------------------
+
+  // A page's own code runs as it loads, ahead of `omega.initialize()`.
+  test('Auth Module: a listener set before the start > should hear the person whose session the browser kept first, with their plan, and then their sign-out', async () => {
+    const account = await firebase.account({ doc: planDoc('pro') });
+    const { call } = await firebase.returning(account);
+    const heard = await call(async ({ omega, auth }, config) => {
+      const states = auth.record(omega);
+      await omega.initialize(config);
+      await omega.auth.settled;
+      await omega.auth.signOut();
+      await auth.until(() => !omega.auth.user.authenticated);
+      await auth.turn();
+      return states.map(({ user }) => ({ uid: user.uid, plan: user.plan }));
+    }, firebase.config);
+
+    assert.deepStrictEqual(heard, [{ uid: account.uid, plan: 'pro' }, { uid: null, plan: 'basic' }]);
+  });
+
+  test('Auth Module: a listener set before the start > should hear once that nobody is signed in, after the start and never inside listen(), and nothing where it was ended before', async () => {
+    const { call } = await firebase.page({ modules, config: undefined });
+    const seen = await call(async ({ omega, auth }, config) => {
+      const states = auth.record(omega);
+      const inside = states.length;
+      const ended = [];
+      const off = omega.auth.listen((state) => ended.push(state));
+      off();
+      await omega.initialize(config);
+      await omega.auth.settled;
+      await auth.turn();
+      return { inside, heard: states.map(({ user }) => user.authenticated), ended: ended.length };
+    }, firebase.config);
+
+    assert.deepStrictEqual(seen, { inside: 0, heard: [false], ended: 0 });
   });
 
   // a page that wrote something the backend lands (a purchase, a cancel)

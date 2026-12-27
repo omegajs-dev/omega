@@ -505,6 +505,44 @@ describe('certificates', () => {
     assert.deepStrictEqual(client.calls, [{ method: 'GET', path: 'profiles' }], 'the list alone was asked for');
   });
 
+  test('certificates: a new profile of a brand of a company is filed in the company tree under the brand\'s id', async () => {
+    const root = stageBrand();
+    const companyRoot = mkTmp('omega-certs-company-');
+    const client = fakeApple({
+      profiles: [profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`, 'profile-1')],
+      'GET profiles/profile-1': { data: { attributes: { profileContent: Buffer.from('fixture-profile').toString('base64') } } },
+    });
+
+    const result = await runService(brandConfig(), {
+      root, companyRoot, client, operations: ONLY('profiles'), serviceData: { bundleId: BUNDLE_STATE, certificateMap: CERT_STATE },
+    });
+
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision')), 'fixture-profile');
+    assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
+  });
+
+  // The real client, so the run reads the company's App Store key: Apple's address alone stands in
+  test('certificates: a company\'s App Store key and the keychain password of its .env reach the import of the certificates', async (t) => {
+    const root = stageBrand();
+    const companyRoot = mkTmp('omega-certs-company-');
+    const type = 'DEVELOPER_ID_APPLICATION_G2';
+    stageP8(companyRoot);
+    stageLocalCert(companyRoot, type);
+    t.mock.method(global, 'fetch', async () => Response.json({ data: [certRecord(type)], links: {} }));
+    const keychain = fakeKeychain();
+
+    const result = await runService(brandConfig({ apple: { certificates: [{ type, manual: true }] } }), {
+      root, companyRoot, operations: ONLY('certificates'), keychain: keychain.fn,
+      options: { env: ownEnv({ ...APPLE_KEYS, CSC_KEY_PASSWORD: 'fixture-pass', APPLE_KEYCHAIN_PASSWORD: 'keychain-pass' }) },
+    });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(keychain.calls.map(({ keychainPassword, p12Files }) => ({ keychainPassword, p12Files })), [
+      { keychainPassword: 'keychain-pass', p12Files: [join(appleDirOf(companyRoot), 'certificates', `${type}.p12`)] },
+    ]);
+  });
+
   test('certificates: a brand with no files of its own signs from the company tree', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');

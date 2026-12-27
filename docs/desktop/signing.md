@@ -48,8 +48,8 @@ answer. `CSC_LINK` resolves in ONE order:
    machine ([#677](https://github.com/omegajs-dev/omega/issues/677)):
    `<company>/company/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12`.
    A brand is NEVER physically inside its company folder: membership is its
-   `company: { id }` key. The certificate is one more file through `@omega.js/config`'s
-   `levelFile`, the ONE cascade ([the ruling](../shared/rulings.md)), and
+   `company: { id }` key. Where the certificate is kept is its row's to say in
+   [the env schema](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission), and
    `@omega.js/manager`'s certificates service produces both trees
    ([certificates.md](../manager/certificates.md)).
 4. **The macOS Keychain** — electron-builder's own identity auto-discovery.
@@ -140,6 +140,9 @@ APPLE_TEAM_ID="XXXXXXXXXX"
 ```
 
 > **Empty values are safe.** The `.env` template ships these as `CSC_LINK=""` placeholders; @omega.js/desktop deletes empty/whitespace signing vars after loading `.env` (`src/utils/sanitize-signing-env.js`) so they read as *unset*. Without the guard, app-builder-lib only null-checks — `importCertificate('')` resolves `''` to the project root and the build dies with `"<projectRoot> not a file"`. With no `CSC_LINK` at all, electron-builder falls back to Keychain identity auto-discovery (so local `package:quick` builds still sign when an identity is installed).
+
+- It holds for every signing key of the env schema that goes to the desktop app, those of the cloud signing services included.
+- It holds for electron-builder's own `CSC_NAME`, `WIN_CSC_LINK`, `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD` too.
 
 ### 4. Verify
 

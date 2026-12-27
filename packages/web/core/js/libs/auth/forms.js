@@ -5,6 +5,7 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
+import { markSignIn } from '__main_assets__/js/libs/auth/arrival.js';
 import { handleEmailSignin, handleEmailSignup, handlePasswordReset } from '__main_assets__/js/libs/auth/email.js';
 import { connectPendingProvider, signInWithProvider } from '__main_assets__/js/libs/auth/oauth.js';
 import { clearOrphanMarkers } from '__main_assets__/js/libs/auth/orphan.js';
@@ -43,6 +44,9 @@ function answersPending(ctx, $submitButton) {
 function createAuthSubmitHandler(ctx, action, emailHandler) {
   return async ({ data, $submitButton }) => {
     const provider = $submitButton?.getAttribute('data-provider');
+
+    // As the button is pressed: a provider leaves the page before anybody is signed in
+    markSignIn();
 
     if (answersPending(ctx, $submitButton)) {
       await connectPendingProvider(ctx, data);

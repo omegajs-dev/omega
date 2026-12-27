@@ -12,6 +12,7 @@ const { validate } = require('../../../dist/omega/helpers/schema.js');
 const { brandConfig, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { recordLines, assertNoneHolds } = require('../../lib/_request-lines.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
 
 const ROUTES = Object.fromEntries(['post', 'put'].map((method) => [method.toUpperCase(), {
@@ -261,6 +262,37 @@ describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
     assert.deepStrictEqual(api.calls, [], 'no service is asked');
   });
 
+  test('an immediate campaign both services refuse is answered and stored in their words, and its line hides the address they quote', async (t) => {
+    const own = await ownFirestore();
+    const quoted = 'sales@acme.test';
+    const words = `The address ${quoted} is not verified.`;
+    const results = { campaigns: { success: false, error: words }, newsletter: { success: false, error: words } };
+    const api = fakeProviderApi();
+    const answer = api.fetch;
+
+    // Each takes every call but the campaign itself
+    api.fetch = async (address, init = {}) => (String(init.method).toUpperCase() === 'POST' && /\/(?:singlesends|posts)$/.test(new URL(address).pathname)
+      ? new Response(words, { status: 400 })
+      : answer(address, init));
+
+    const written = recordLines(t);
+    const answered = await withProviderApi(api, () => requestCampaign(campaignCtx({ admin: own.admin }).ctx.omega, {
+      name: '[TEST] Sent now and refused',
+      subject: 'Sent now',
+      template: 'card',
+      data: { content: { title: 'Hi', message: 'Hello' } },
+      providers: ['campaigns', 'newsletter'],
+      sendAt: 'now',
+    }));
+    const { lines } = written();
+    const [campaign] = await campaignsOf(own);
+
+    assert.deepStrictEqual(answered.body.providers, results);
+    assert.deepStrictEqual(campaign.results, results);
+    assertNoneHolds(lines, [quoted]);
+    assert.ok(lines.some((line) => line.includes('marketing/campaign sent:') && line.includes('The address *** is not verified.')), lines.join('\n'));
+  });
+
   test('an immediate push campaign on a brand with no url is stored failed and answered 400', async () => {
     const own = await ownFirestore();
     // A push is sent by FCM, which a testing run captures
@@ -443,7 +475,7 @@ describe('Marketing campaign (PUT clears what it sends empty)', () => {
     assert.deepStrictEqual(campaign.settings.utm, { utm_term: 'z' });
   });
 
-  test('providers sent as an empty list are removed, so every role that is on sends', async () => {
+  test('providers sent as an empty list are removed, so the campaign names no list', async () => {
     const edit = await storedCampaign('_test-put-clear-providers', { settings: { name: '[TEST] Roles', subject: 'S', providers: ['campaigns'] } });
     const { answered, campaign } = await edit({ providers: [] });
 

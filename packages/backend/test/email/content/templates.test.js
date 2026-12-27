@@ -38,6 +38,9 @@ const TEST_COMPANY = {
 
 const TEMPLATES = ['card', 'plain', 'order', 'feedback'];
 
+// The values a mail's links are tagged with, as the mailer hands them over
+const UTM = { utm_source: 'testco', utm_medium: 'email', utm_campaign: 'fixture', utm_content: 'transactional' };
+
 async function render(templateName, dataOverrides = {}) {
   const data = {
     brand: TEST_BRAND,
@@ -55,7 +58,7 @@ async function render(templateName, dataOverrides = {}) {
     ...dataOverrides,
   };
 
-  return renderEmail({ brand: data.brand, template: templateName, data });
+  return renderEmail({ brand: data.brand, template: templateName, data, utm: UTM });
 }
 
 /** The utm_ values of the button in a card mail of <brand>, which opens another site. */
@@ -254,15 +257,11 @@ describe('Email template rendering (card, plain, order, feedback)', () => {
 });
 
 describe('The utm_ values of a link to another site, in an email', () => {
-  test('are the brand\'s, as on a link to its own', async () => {
-    const { utm_source: source, utm_medium: medium } = await buttonTags(TEST_BRAND);
-
-    assert.deepStrictEqual({ source, medium }, { source: 'testco', medium: 'email' });
+  test('are the mail\'s own, as on a link to the brand\'s site', async () => {
+    assert.deepStrictEqual(await buttonTags(TEST_BRAND), UTM);
   });
 
   test('are there for a brand with no address of its own too', async () => {
-    const { utm_source: source, utm_medium: medium } = await buttonTags({ ...TEST_BRAND, url: undefined });
-
-    assert.deepStrictEqual({ source, medium }, { source: 'testco', medium: 'email' });
+    assert.deepStrictEqual(await buttonTags({ ...TEST_BRAND, url: undefined }), UTM);
   });
 });

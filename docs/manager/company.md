@@ -128,7 +128,7 @@ where it holds no file of its own. Nothing is copied into the playground.
 **The company is one level of the ONE cascade: the more specific level wins** ([the ruling](../shared/rulings.md)). Config keys and `.env` keys fold as layers, company under brand. A FILE that two levels can hold at one relative path resolves through one lookup, which answers the strongest level holding it:
 
 ```js
-const { levelFile, levelDir, levelTree, resolveCompany } = require('@omega.js/config');
+const { levelFile, levelDir, heldFile, resolveCompany } = require('@omega.js/config');
 
 levelFile('config/hooks/account/password.js', { brandRoot, env });
 // → { path, level: 'brand' }, else the company's, else null
@@ -139,9 +139,9 @@ levelFile('workers/proxy.js', { brandRoot, frameworkRoot, env });
 levelDir('themes/acme', { targetRoot, brandRoot, frameworkRoot, env });
 // → the same for a folder, won whole: no weaker level fills what it lacks
 
-levelTree('.omega/auth', { brandRoot, companyRoot }).path('google-tokens.json');
-// → for a folder omega also writes into: where the file is held, else the company's
-//   folder, else the brand's. `find(rel)` beside it is levelFile's own answer
+heldFile('GOOGLE_SIGN_IN', { brandRoot, companyRoot });
+// → for a file a row of the env schema names: `path` and `level` are levelFile's own answer,
+//   `home` is where it is written, the place it is held, else the company's folder, else the brand's
 
 resolveCompany(brandRoot).file('.env');   // the company level's own read, or null
 ```
@@ -150,7 +150,9 @@ resolveCompany(brandRoot).file('.env');   // the company level's own read, or nu
 - `omega manage` resolves the company once and gives every service its folder.
 - A folder that sits where the file should be counts as no file, so the next level answers.
 
-So a NEW kind of file the company can hold costs one `levelFile` call and nothing else (Ian: "I want it organized in a way so we could just add files, and they'll automatically be inherited"). `company.file(relPath)` is the company level alone, for a reader that asks about that one level rather than which level wins.
+- So a NEW kind of file the company can hold costs one `levelFile` call and nothing else.
+- A key file, a sign-in or a certificate gets [a row in the env schema](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission), and `heldFile` finds it.
+- `company.file(relPath)` is the company level alone, for a reader that asks about that one level rather than which level wins.
 
 Today's readers:
 
@@ -165,11 +167,11 @@ Today's readers:
 | Logo sources | `company/assets/logo/*.svg` | `levelFile` in the assets service, for the brandmark, wordmark and combomark alike, and in the live favicon check: the brand's own, else the company's. One is generated only when no level holds it, into the brand ([assets.md](assets.md)) |
 | The brand image of a build | `company/assets/logo/brandmark.svg` | `resolveBrandImage` in every web, desktop and extension build: the target's own file, then the brand's brandmark, then the company's, then the framework default |
 | Website themes | `company/themes/<id>/` | `levelDir` in the web's theme layers: the target's `src/themes/<id>`, else the brand's `themes/<id>`, else the company's, else the packaged one ([../shared/theming.md](../shared/theming.md)) |
-| The Google sign-in | `company/.omega/auth/google-tokens.json` | `levelTree` in the cloud, analytics, search and advertising services and the preflight: the brand's own sign-in, else the company's. A new one is saved in the company's folder, and a refreshed one goes back to the file it was read from ([cloud.md](cloud.md)) |
+| The Google sign-in | `company/.omega/auth/google-tokens.json` | `heldFile` in the cloud, analytics, search and advertising services and the preflight: the brand's own sign-in, else the company's. A new one is saved in the company's folder, and a refreshed one goes back to the file it was read from ([cloud.md](cloud.md)) |
 | Key files a `*_SERVICE_ACCOUNT` names | the path in `company/`, such as `company/.omega/secrets/slapform.json` | `typedFile` in the forms, chat, email, server, directory and assets services ([below](#a-path-typed-in-env)) |
 | Apple files a `.env` line names | the path in `company/`, such as `company/.omega/certificates/apple/other.p12` | `typedFile` in the desktop env load and in the send of the secrets ([signing.md](../desktop/signing.md#a-file-with-another-name)) |
 | Support facts | `company/config/chatsy.md`, `company/config/replyify.md` | `levelFile` in the chat and email services: the brand's own file, else the company's, never the two mixed ([chat.md](chat.md), [email.md](email.md)) |
-| Apple signing files | `company/.omega/certificates/apple/` | `levelTree` in the signing tree ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
+| Apple signing files | `company/.omega/certificates/apple/` | `heldFile`, by each file's row ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
 | The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
 | The preflight fix line | `company/.env` | `envHome` in the manage preflight: the line for a missing key names the file a paste of it is saved in, the company `.env` for a key every brand shares ([below](#where-an-answer-is-saved)) |
 | The deploy snapshot | `config/company-resolved.json5`, `config/company-resolved/` | the snapshot writes the resolved company layer, and the shared files a build reads, beside the brand config for a runner with no company tree |
@@ -229,7 +231,7 @@ Today's readers:
 
 - **It changes nothing, and the run does not count as warned.** omega cannot tell such a line from one the owner wrote on purpose with the same value, so the line may stay.
 - **A line is named only when it holds omega's default and the company says something else.** An equal answer, another value, and a section that holds anything of the brand's own are never named, and a brand with no company has nothing to name.
-  - So `marketing.newsletter.enabled: false` in a brand is named under a company's `true`. Leave it where the newsletter should stay off.
+  - So `marketing.prune.enabled: false` in a brand is named under a company's `true`. Leave it where the brand's contacts should not be cleaned.
 - **A section the company turned off with `false` is one path**, when the brand's section holds nothing but omega's defaults.
 - **A company's `targets.<name>` entry** is read against the brand's own entry of that name and against its shared keys, whichever of them hides it.
 - **Only the two `config/omega.json5` files are read.** An environment overlay and `config/seo.json5` are not. A line in the brand's own `targets.<name>` entry over a shared line of the company is not named either.
@@ -247,21 +249,36 @@ Membership is config; LOCATION is a list on this machine, `~/.omega/brands.json`
 ```
 
 - Nobody maintains it: run any omega verb inside a brand once and its line is there. A line whose folder is gone is dropped on the next write. A dry run of a manager verb, and a bare `omega bump`, write no line. One of `omega deploy` does: each target's own deploy reads its config like any run.
+- **A folder inside one of omega's framework packages never gets a line**: its starter config is a template, not a brand. A folder there with a `package.json` of its own is no part of the package, so a test project is listed. Any folder without one counts as the package's, so a brand staged there gets no line.
 - `OMEGA_HOME` moves the home, which is how the test lanes keep fixtures out of a developer's real list.
 
 ### A brand in two folders
 
 - **A line keeps its folder for as long as that folder still holds the brand**, so a copy, a second clone or a git worktree never takes it. The other brands of a company go on reading the right config, keys and files.
+  - The one exception is a folder in the computer's temp folder ([below](#a-copy-in-the-temp-folder)).
 - A run in the other folder says so once, with both paths, and goes on. A copy may build, test and deploy:
 
 ```
 Brand acme is in two folders on this machine. brands.json keeps /work/acme; this run is in /tmp/acme. To use this one, delete or rename the other, then run any omega verb here.
 ```
 
-- omega cannot know which of the two is the copy. Where a copy ran first, the real folder gets this line, and it says how to put it right.
+- Outside the temp folder, omega cannot know which of the two is the copy. Where a copy ran first, the real folder gets this line, and it says how to put it right.
 - A copy reads its own files, and its company's from the folder the company's line names. A copy of the company brand itself reads the `company/` folder inside the copy.
 - **To move a brand**: move the folder, then run any omega verb in the new place. Where you copied it instead, delete or rename the old folder, or delete the brand's line in `~/.omega/brands.json`, then run any omega verb in the new one.
 - A `config/omega.json5` that cannot be read right now counts as holding the brand, so a typing mistake hands the line to nobody.
+
+#### A copy in the temp folder
+
+- A folder in the temp folder never keeps the line from one outside of it. The next run in the folder outside takes the line back, and says so once:
+
+```
+Brand acme: brands.json named a copy in the temp folder, /private/tmp/copy/acme. It names this folder now: /work/acme.
+```
+
+- A copy in the temp folder may hold the line while no folder outside has run. Until then the brand's other readers get the copy.
+- Two copies that are both in the temp folder follow the rule above: the first one stays.
+- The temp folder is the one Node names (`os.tmpdir()`). Off Windows it is also `/tmp`, `/var/tmp` and `/var/folders`.
+- A folder is judged by its real path, so a link in the temp folder to a folder outside counts as outside.
 
 ### What a run says of the company
 

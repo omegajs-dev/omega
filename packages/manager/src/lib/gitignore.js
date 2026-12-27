@@ -6,6 +6,7 @@
  * marked file, the workspace service heals it.
  */
 
+const { heldFolder } = require('@omega.js/config');
 const { renderMarked } = require('@omega.js/devkit/marked-file');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { LOCAL_SETTINGS_FILE } = require('./claude-settings.js');
@@ -35,6 +36,9 @@ const BRAND_LINES = [
   '.DS_Store',
 ];
 
+const APPLE_DIR = heldFolder('APPLE_API_KEY');
+const SIGN_IN_DIR = heldFolder('GOOGLE_SIGN_IN');
+
 // The company tree's own copy of the unshareable half, so a root-file edit or
 // a copy of the tree can never commit it.
 const COMPANY_LINES = [
@@ -42,8 +46,8 @@ const COMPANY_LINES = [
   ENV_FILE,
   '.env.*',
   '',
-  '# The SHARED KEYS: Apple private key material (.omega/certificates/apple/), the',
-  '# Google sign-in (.omega/auth/) and the key files a .env line names. None of it',
+  `# The SHARED KEYS: Apple private key material (${APPLE_DIR}/), the`,
+  `# Google sign-in (${SIGN_IN_DIR}/) and the key files a .env line names. None of it`,
   '# goes in git; move it between machines out of band.',
   '.omega/',
 ];

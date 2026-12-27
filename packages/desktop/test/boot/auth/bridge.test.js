@@ -37,9 +37,9 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     firebase = await startFirebase({ projectId: 'demo-omega-desktop-auth-bridge', prefix: 'omega-desktop-auth-bridge-', rules: RULES });
     signedUp = await firebase.account({ doc: DOCUMENT, displayName: PROFILE.displayName, photoUrl: PROFILE.photoURL });
     unfinished = await firebase.account({ doc: UNFINISHED });
-    // Three whose record a case changes, and one the rules refuse
+    // Three whose record a case changes, one the rules refuse, and one whose account a case ends
     const people = {};
-    for (const name of ['followed', 'counted', 'unread', 'refused']) people[name] = await firebase.account({ doc: DOCUMENT });
+    for (const name of ['followed', 'counted', 'unread', 'refused', 'ended']) people[name] = await firebase.account({ doc: DOCUMENT });
     await firebase.seed(`refusals/${people.refused.uid}`, { refused: true });
     applyEnv({ OMEGA_TEST_AUTH_BRIDGE: JSON.stringify({ config: firebase.config, document: DOCUMENT, account: signedUp, unfinished, ...people }) });
   });
@@ -120,9 +120,9 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         heard.pushes.push(payload);
         return saved._handleAccountResolved(payload, ...event);
       };
-      auth._handleSignOut = (...event) => {
+      auth.signOut = () => {
         heard.signOuts += 1;
-        return saved._handleSignOut(...event);
+        return saved.signOut();
       };
 
       const another = async ({ isSynced = true } = {}) => {
@@ -146,15 +146,20 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       }
     }
 
-    // Stage the window's own Firebase session, `options` devkit's stagedSession's, and count its
-    // local sign-ins and sign-outs.
+    // Stage the window's own Firebase session, `options` devkit's stagedSession's, and count how
+    // often that session begins and ends.
     const stageSession = (user, options) => {
       const instance = window.__omegaInstance;
       window.__local = { signIns: 0, signOuts: 0 };
       instance._firebaseAuth = window.__stagedSession(user, options);
       instance.auth.signInWithCustomToken = async () => { window.__local.signIns += 1; };
-      instance.auth.signOut = async () => { window.__local.signOuts += 1; };
+      instance.auth._signOutSession = async () => { window.__local.signOuts += 1; };
     };
+
+    // A round trip to main: what the window told main, or main the window, before it has landed.
+    const roundTrip = () => window.desktop.storage.get('round-trip').then(() => null);
+
+    const isOut = () => !window.__omegaInstance.auth.user.authenticated;
 
     // A real click on a trigger the page carries.
     const click = (className) => {
@@ -227,8 +232,8 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       heard.syncs.length = 0;
       await page(stageSession, { uid: bridge.account.uid }, { restoring: true });
       const wired = page(wire);
-      // A round trip: what the window asked before its session was back has reached main
-      await page(() => window.__omegaInstance.getMainUser().then(() => null));
+      // What the window asked before its session was back has reached main
+      await page(roundTrip);
       await page(() => { window.__omegaInstance._firebaseAuth.restored(); });
       await wired;
       return outcome(page, heard);
@@ -310,6 +315,17 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       });
     }, (value) => assert.deepStrictEqual(value, ['https://localhost:4000/signin', 'https://localhost:4000/account']));
 
+    test('omega.auth.signIn() in a window has main open the website once, and answers that address', async () => {
+      return withWindow(async ({ page }) => {
+        opened.length = 0;
+        const address = await page(() => window.__omegaInstance.auth.signIn());
+        return { address, opened: opened.slice() };
+      });
+    }, ({ address, opened: seen }) => {
+      assert.deepStrictEqual(seen, [address]);
+      assert.strictEqual(new URL(address).pathname, '/signin');
+    });
+
     // The client registers `omega-signout` (the one registration, at initialize); on
     // desktop it signs MAIN out, and the window's own sign-out is the broadcast
     // listener's, so one click signs the window out exactly once.
@@ -338,54 +354,50 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       });
     }, (value) => assert.strictEqual(value, 'Failed to sign out. Please try again.'));
 
-    // Point the window's client at the suite's emulators, sign `account` in, or nobody,
-    // then wire the bridge on that state: Firebase's own callback lands it, the client
-    // reads the account document from Firestore, and the bridge pushes it. The window
-    // then matches main's session, so its sync is due nothing. Answers once the push has landed.
-    const landState = async (firebase, account) => {
+    // Sign `account` in on a window that is on the suite's emulators: Firebase's own callback
+    // lands it, the client reads the account document from Firestore, and the bridge the window
+    // wired as it started pushes it. Answers once that push has landed.
+    const signInLater = async (account) => {
+      const { auth } = window.__omegaInstance;
+      // On a slow machine a sign-in lands without its document first, `stale`, and no window tells main of that
+      const landed = new Promise((resolve) => {
+        auth.listen(({ user, stale }) => { if (user.uid === account.uid && !stale) resolve(); });
+      });
+      await auth.signInWithEmailAndPassword(account.email, account.password);
+      await landed;
+      await window.desktop.storage.get('round-trip');
+      return auth.user.toJSON();
+    };
+
+    // Point the window's client at the suite's emulators, with nobody signed in there.
+    const onEmulators = async (firebase) => {
       const instance = window.__omegaInstance;
       window.__plans = [];
       window.desktop.ipc.on('desktop:auth:plan-changed', (payload) => window.__plans.push(payload));
       instance.config.cloud = firebase.config.cloud;
       instance.config.dev = firebase.config.dev;
-      const prior = instance.auth.state;
       await instance._initializeFirebase();
-      if (account) await instance.auth.signInWithEmailAndPassword(account.email, account.password);
-      await new Promise((resolve) => {
-        instance.auth.listen((state) => {
-          if (state !== prior && (account ? state.user.uid === account.uid : !state.user.authenticated)) resolve();
-        });
-      });
-      await instance._wireAuthBridge();
-      // A round trip on the same channel pair: whatever was pushed before it has landed.
-      await instance.getMainUser();
-      return instance.auth.user.toJSON();
+      await instance.auth.sessionUser();
     };
 
-    // Sign `account` in on a window whose bridge is already wired, as the app does: the
-    // bridge's listener hears it live. Answers once that state's push has landed.
-    const signInLater = async (account) => {
-      const instance = window.__omegaInstance;
-      const landed = new Promise((resolve) => {
-        instance.auth.listen((state) => { if (state.user.uid === account.uid) resolve(); });
-      });
-      await instance.auth.signInWithEmailAndPassword(account.email, account.password);
-      await landed;
-      await instance.getMainUser();
+    // The two at once: the window's own account, once main has heard of it.
+    const signedInOn = async (page, account, firebase = bridge) => {
+      await page(onEmulators, firebase);
+      return page(signInLater, account);
     };
 
     test('a window on the emulators with nobody signed in pushes nothing', async () => {
       return withWindow(async ({ page, heard }) => {
-        await page(landState, bridge, null);
+        await page(onEmulators, bridge);
+        await page(roundTrip);
         return heard.pushes;
       });
     }, (value) => assert.deepStrictEqual(value, []));
 
     test('a sign-in that lands after the bridge is wired, both sides signed out, is pushed once', async () => {
       return withWindow(async ({ page, heard, main }) => {
-        await page(landState, bridge, null);
         main.currentUser = { uid: bridge.account.uid };
-        await page(signInLater, bridge.account);
+        await signedInOn(page, bridge.account);
         return heard.pushes.map(({ uid }) => uid);
       });
     }, (value) => assert.deepStrictEqual(value, [signedUp.uid]));
@@ -393,7 +405,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     test('a window signed in on the emulators pushes { uid, document, identity }, the document read from Firestore', async () => {
       return withWindow(async ({ page, heard, main }) => {
         main.currentUser = { uid: bridge.account.uid };
-        const rendererUser = await page(landState, bridge, bridge.account);
+        const rendererUser = await signedInOn(page, bridge.account);
         return { pushes: heard.pushes.map(({ uid, document, identity }) => ({ uid, document, identity })), rendererUser };
       });
     }, ({ pushes, rendererUser }) => {
@@ -412,7 +424,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         const own = { ...bridge, config: { ...bridge.config, dev } };
         main.currentUser = { uid: bridge.account.uid };
         posts.length = 0;
-        await page(landState, own, bridge.account);
+        await signedInOn(page, bridge.account, own);
         const forSeen = posts.length;
         main.currentUser = { uid: bridge.unfinished.uid };
         await page(signInLater, bridge.unfinished);
@@ -431,8 +443,8 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       return withWindow(async ({ page, main }) => {
         main.currentUser = { uid: bridge.account.uid };
         const { authenticated, plan } = omega.auth.user;
-        const rendererUser = await page(landState, bridge, bridge.account);
-        const { user } = omega.auth;
+        const rendererUser = await signedInOn(page, bridge.account);
+        const user = await omega.auth.getUser();
         return {
           before: { authenticated, plan },
           rendererUser,
@@ -449,7 +461,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     test('a window whose read the rules refuse tells main so: main has the sign-in alone, and `denied`', async () => {
       return withWindow(async ({ page, main }) => {
         main.currentUser = { uid: bridge.refused.uid };
-        await page(landState, bridge, bridge.refused);
+        await signedInOn(page, bridge.refused);
         const { user, denied, stale } = omega.auth.state;
         return { uid: user.uid, plan: user.plan, denied, stale, refused: bridge.refused.uid };
       });
@@ -481,8 +493,11 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
           window.__heard = [];
           window.desktop.ipc.on('desktop:auth:sign-in-with-token', ({ token }) => window.__heard.push(token));
         });
-        // A round trip after the sign-in: what main told the page before it has landed
-        const heard = () => page(async () => { await window.desktop.ipc.invoke('desktop:auth:get-user'); return window.__heard; });
+        // Main answers a page of any site this one, so what it told the page before has landed
+        const heard = async () => {
+          await ask();
+          return page(() => window.__heard);
+        };
         omega.auth._fetchCustomToken = async () => 'a-fresh-token';
         stageFirebase();
         const signedIn = { uid: bridge.account.uid, email: 'a@brand.test', providerData: [] };
@@ -540,31 +555,27 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         const wired = page(wire);
         await asked;
         await omega.auth.signOut();
-        // A round trip: what main told the window of it has landed
-        await page(() => window.__omegaInstance.getMainUser().then(() => null));
+        // What main told the window of it has landed
+        await page(roundTrip);
         token.resolve('a-late-token');
         await wired;
         return { answered, late: await signIns() };
       });
     }, (value) => assert.deepStrictEqual(value, { answered: 1, late: 0 }));
 
-    // The whole account, its API key included, is no page's but the app's own and the website's.
-    test('main answers and hears a page of the app and one of the website; a page of another site is told of nobody, and the account it tells of is dropped', async () => {
+    test('main takes the account a page of the app tells of, and one of the website; the one a page of another site tells of is dropped', async () => {
       return withWindow(async ({ page, main }) => {
         const win = omega.windows.get(`auth-bridge-${windows}`);
         const { dev } = omega.config;
         const server = `http://127.0.0.1:${api.address().port}`;
         const { uid, email } = bridge.account;
-        const ask = () => page(async () => {
-          const { uid: asked, identity, document } = await window.desktop.ipc.invoke('desktop:auth:get-user');
-          return { uid: asked, email: identity?.email ?? null, plan: document.subscription.product.id, key: document.api.privateKey };
-        });
         const tell = (id) => page((payload) => window.desktop.ipc.invoke('desktop:auth:account-resolved', payload).then(() => null), {
-          uid, identity: { uid, email }, document: { subscription: { product: { id }, status: 'active' }, api: { clientId: 'client-1', privateKey: 'the-key' } },
+          uid, identity: { uid, email }, document: { subscription: { product: { id }, status: 'active' } },
         });
         const visit = async (where) => {
           await tell(`told-by-${where}`);
-          return { told: await ask(), main: omega.auth.user.plan };
+          const { user } = omega.auth;
+          return { uid: user.uid, plan: user.plan };
         };
 
         main.currentUser = { uid, email };
@@ -581,36 +592,8 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         }
       });
     }, (seen) => {
-      const known = (plan) => ({ told: { uid: signedUp.uid, email: signedUp.email, plan, key: 'the-key' }, main: plan });
-      assert.deepStrictEqual(seen, {
-        app: known('told-by-app'),
-        website: known('told-by-website'),
-        elsewhere: { told: { uid: null, email: null, plan: 'basic', key: null }, main: 'told-by-website' },
-      });
-    });
-
-    // Main's account crosses as plain data: a plan past its renewal date counts while main can read the record, and no
-    // longer once it cannot.
-    test('omega.getMainUser() answers main\'s account as a User, the class of the window\'s own, whose kept plan ends at its renewal date', async () => {
-      return withWindow(async ({ page, main }) => {
-        const { uid, email } = bridge.account;
-        const person = { uid, email, displayName: 'Abc' };
-        const ask = () => page(async () => {
-          const instance = window.__omegaInstance;
-          const user = await instance.getMainUser();
-          return { isUser: user instanceof instance.auth.user.constructor, uid: user.uid, plan: user.plan, name: user.profile?.displayName };
-        });
-        main.currentUser = person;
-
-        const land = omega.auth.begin(person);
-        land({ document: { subscription: { product: { id: 'premium' }, status: 'active', expires: { timestampUNIX: 1 } } } });
-        const read = await ask();
-        land({ failed: true });
-        return { read, kept: await ask() };
-      });
-    }, (value) => {
-      const known = (plan) => ({ isUser: true, uid: signedUp.uid, plan, name: 'Abc' });
-      assert.deepStrictEqual(value, { read: known('premium'), kept: known('basic') });
+      const known = (plan) => ({ uid: signedUp.uid, plan });
+      assert.deepStrictEqual(seen, { app: known('told-by-app'), website: known('told-by-website'), elsewhere: known('told-by-website') });
     });
 
     // The address a sign-in answers holds the one-time value that makes the app take its answer.
@@ -620,7 +603,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         const { dev } = omega.config;
         const server = `http://127.0.0.1:${api.address().port}`;
         const ask = (channel) => page((asked) => window.desktop.ipc.invoke(asked).then(
-          (value) => ({ value }), (error) => ({ isRefused: error.message.includes('refused') }),
+          (value) => ({ value: value ?? 'nothing' }), (error) => ({ isRefused: error.message.includes('refused') }),
         ), channel);
         // Nobody is signed in, so a sign-out moves no window that shows the website
         stageFirebase();
@@ -647,7 +630,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         }
       });
     }, (seen) => {
-      const answered = { opened: 1, isTold: true, isRefused: false, signOut: { value: { success: true } }, signOuts: 1 };
+      const answered = { opened: 1, isTold: true, isRefused: false, signOut: { value: 'nothing' }, signOuts: 1 };
       assert.deepStrictEqual(seen, {
         app: answered,
         website: answered,
@@ -659,12 +642,12 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       return withWindow(async ({ page, main }) => {
         stageFirebase();
         main.currentUser = { uid: bridge.account.uid };
-        await page(landState, bridge, bridge.account);
+        await signedInOn(page, bridge.account);
         const signedIn = await lines(page);
 
         await page(() => { window.confirm = () => true; });
         await page(click, 'omega-signout');
-        await waitFor(() => page(() => !window.__omegaInstance.auth.user.authenticated));
+        await waitFor(() => page(isOut));
         opened.length = 0;
         await page(click, 'omega-signin');
         const halfway = { lines: await waitFor(() => lines(page)), session: main.currentUser };
@@ -706,39 +689,113 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     test('a signed-in person who starts a sign-in sees no line', async () => {
       return withWindow(async ({ page, main }) => {
         main.currentUser = { uid: bridge.account.uid };
-        await page(landState, bridge, bridge.account);
+        await signedInOn(page, bridge.account);
 
         await omega.auth.signIn();
-        // A round trip after it: what main told the window has landed
-        await page(() => window.__omegaInstance.getMainUser());
+        // What main told the window of it has landed
+        await page(roundTrip);
         return lines(page);
       });
     }, (value) => assert.strictEqual(value, 0));
 
-    // Change what the person's record holds, as the backend does: a real write to the suite's emulator.
-    async function write({ uid }, changes) {
-      const { encodeFields } = devkit('firestore-values.js');
-      const { cloud, dev } = bridge.config;
-      const at = `http://127.0.0.1:${dev.ports.firestore}/v1/projects/${cloud.config.projectId}/databases/(default)/documents/users/${uid}`;
-      const answer = await fetch(at, {
-        method: 'PATCH',
+    // One call to an emulator of the suite's, as the project's owner.
+    async function asOwner(method, port, at, body) {
+      const answer = await fetch(`http://127.0.0.1:${port}/${at}`, {
+        method,
         headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
-        body: JSON.stringify({ fields: encodeFields({ ...bridge.document, ...changes }) }),
+        body: JSON.stringify(body),
       });
       if (!answer.ok) throw new Error(`the emulator answered ${answer.status}: ${await answer.text()}`);
+    }
+
+    // Change what the person's record holds, as the backend does: a real write to the suite's emulator.
+    function write({ uid }, changes) {
+      const { encodeFields } = devkit('firestore-values.js');
+      const { cloud, dev } = bridge.config;
+      return asOwner('PATCH', dev.ports.firestore, `v1/projects/${cloud.config.projectId}/databases/(default)/documents/users/${uid}`, {
+        fields: encodeFields({ ...bridge.document, ...changes }),
+      });
     }
 
     // Wait until a window's own account passes `check`, and what the window told main of it has landed
     async function reaches(page, check) {
       await waitFor(() => page(check));
-      await page(() => window.__omegaInstance.getMainUser().then(() => null));
+      await page(roundTrip);
     }
+
+    // ─── Who a sign-out ends ───
+    test('omega.auth.signOut() in one of two windows signs main and both windows out, and answers nothing', async () => {
+      return withWindow(async ({ page, another, heard, main }) => {
+        stageFirebase();
+        const pages = [page, await another()];
+        main.currentUser = { uid: bridge.account.uid };
+        for (const each of pages) await signedInOn(each, bridge.account);
+
+        const answer = await page(() => window.__omegaInstance.auth.signOut().then((value) => value ?? 'nothing'));
+        const session = main.currentUser;
+        for (const each of pages) await reaches(each, isOut);
+        return { answer, session, signOuts: heard.signOuts };
+      });
+    }, (value) => assert.deepStrictEqual(value, { answer: 'nothing', session: null, signOuts: 1 }));
+
+    test('a window ends its own session on main\'s word, and main hears of no second sign-out', async () => {
+      return withWindow(async ({ page, heard, main }) => {
+        stageFirebase();
+        main.currentUser = { uid: bridge.account.uid };
+        await signedInOn(page, bridge.account);
+
+        await omega.auth.signOut();
+        await reaches(page, isOut);
+        return heard.signOuts;
+      });
+    }, (value) => assert.strictEqual(value, 1));
+
+    test('a window signed in and out on main\'s word says who by the id, and no line of its own or of runtime.log holds the address', async () => {
+      return withWindow(async ({ page, main }) => {
+        const { uid, email } = bridge.account;
+        const file = require('path').join(process.cwd(), 'logs', 'runtime.log');
+        const logged = () => require('fs').readFileSync(file, 'utf8');
+        const before = logged().length;
+        const own = [];
+        omega.windows.get(`auth-bridge-${windows}`).webContents.on('console-message', ({ message }) => { own.push(message); });
+
+        stageFirebase();
+        main.currentUser = { uid, email, providerData: [] };
+        // What the Auth emulator takes for a custom token
+        omega.auth._fetchCustomToken = async () => JSON.stringify({ uid });
+        await page(onEmulators, bridge);
+        await page(wire);
+        await reaches(page, () => window.__omegaInstance.auth.user.authenticated);
+        await omega.auth.signOut();
+        await reaches(page, isOut);
+        await page(roundTrip);
+        return { own, logged: logged().slice(before).split('\n') };
+      });
+    }, ({ own, logged }) => {
+      assert.ok(own.some((line) => line.includes(signedUp.uid)), `the window says who: ${own.join('\n')}`);
+      assert.ok(logged.some((line) => line.includes(`Signed in: uid=${signedUp.uid}`)), `and so does main: ${logged.join('\n')}`);
+      assert.deepStrictEqual([...own, ...logged].filter((line) => line.includes(signedUp.email)), []);
+    });
+
+    test('a window whose session Firebase says is over signs out by itself, and main stays signed in', async () => {
+      return withWindow(async ({ page, heard, main }) => {
+        const { uid } = bridge.ended;
+        main.currentUser = { uid };
+        await signedInOn(page, bridge.ended);
+        const { cloud, dev } = bridge.config;
+        await asOwner('POST', dev.ports.auth, `identitytoolkit.googleapis.com/v1/projects/${cloud.config.projectId}/accounts:update`, { localId: uid, disableUser: true });
+
+        const answer = await page(() => window.__omegaInstance.auth.probeSession());
+        await reaches(page, isOut);
+        return { answer, isMainIn: main.currentUser?.uid === uid, signOuts: heard.signOuts };
+      });
+    }, (value) => assert.deepStrictEqual(value, { answer: 'gone', isMainIn: true, signOuts: 0 }));
 
     test('a change of the record that two windows follow reaches main, and main\'s listeners hear it once', async () => {
       return withWindow(async ({ page, another, main }) => {
         const pages = [page, await another()];
         main.currentUser = { uid: bridge.followed.uid };
-        for (const each of pages) await each(landState, bridge, bridge.followed);
+        for (const each of pages) await signedInOn(each, bridge.followed);
 
         const plans = [];
         const off = omega.auth.listen(({ user }) => plans.push(user.plan));
@@ -756,7 +813,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     test('a change of the counters alone is told to main by no window', async () => {
       return withWindow(async ({ page, heard, main }) => {
         main.currentUser = { uid: bridge.counted.uid };
-        await page(landState, bridge, bridge.counted);
+        await signedInOn(page, bridge.counted);
         const before = heard.pushes.length;
 
         await write(bridge.counted, { usage: { credits: { monthly: 7 } } });
@@ -768,7 +825,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     test('a window whose connection goes tells main nothing, so main keeps the last good account; back again, it tells the change', { timeout: 60000 }, async () => {
       return withWindow(async ({ page, heard, main }) => {
         main.currentUser = { uid: bridge.unread.uid };
-        await page(landState, bridge, bridge.unread);
+        await signedInOn(page, bridge.unread);
         const chrome = omega.windows.get(`auth-bridge-${windows}`).webContents.debugger;
         chrome.attach('1.3');
         await chrome.sendCommand('Network.enable');
@@ -777,8 +834,8 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         const before = heard.pushes.length;
         await setOffline(true);
         await waitFor(() => page(() => window.__omegaInstance.auth.state.stale), { timeout: 20000 });
-        // A round trip: whatever the window told main of it has landed
-        await page(() => window.__omegaInstance.getMainUser().then(() => null));
+        // Whatever the window told main of it has landed
+        await page(roundTrip);
         const { user, stale } = omega.auth.state;
         const meanwhile = { pushes: heard.pushes.length - before, plan: user.plan, stale };
 

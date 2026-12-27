@@ -1,4 +1,5 @@
 import path from 'path';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 
 /**
@@ -73,7 +74,7 @@ export default async ({ ctx, user, data }) => {
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to resume subscription via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
+    ctx.error(`Failed to resume subscription via ${provider}: uid=${uid}, sub=${resourceId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not resume your subscription right now. Please try again shortly.', { code: 500 });
   }
 

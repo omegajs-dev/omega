@@ -2,41 +2,28 @@
  * Google OAuth2 client: token storage, refresh, and the one-time browser consent
  * on a localhost callback server.
  *
- * ONE Google identity for the whole manager: every service authorizes
- * GOOGLE_SCOPES, the union of everything the manager touches, against ONE token
- * store, so the operator consents ONCE. The store records the scopes it was
- * granted, and a cached token missing one re-consents instead of 403ing forever.
+ * ONE Google identity for the whole manager: a consent asks for every scope of the
+ * GOOGLE_SIGN_IN row (googleScopes) against ONE token store, so the operator consents
+ * ONCE. The store records the scopes Google GAVE, since a person can leave a box empty,
+ * and a service asks again only for want of one of its own.
  *
  * The store is one gitignored file on the ONE cascade: the brand's own, else its
  * company's, and a new one goes to the company, so every brand of it is signed in.
  */
 const { createServer } = require('node:http');
 const { emitKeypressEvents } = require('node:readline');
-const { dirname, join } = require('node:path');
+const { dirname } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const { levelTree } = require('@omega.js/config');
+const { googleScopes, heldFile, noteMissing, permissionById, refusedCall } = require('@omega.js/config');
 const { replaceJson } = require('@omega.js/devkit/write-json');
 const { isInteractive, getPromptStreams, openOrPrint } = require('@omega.js/devkit/prompt');
 
+const { callText } = require('./key-permissions.js');
+
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-
-// The manager's full Google surface. Firebase Management + Cloud Platform
-// (IAM, Billing, Service Usage), userinfo.email (consent-screen supportEmail
-// defaults to the AUTHORIZING user), Search Console + site
-// verification, GA4 admin, AdSense (read-only).
-const GOOGLE_SCOPES = [
-  'https://www.googleapis.com/auth/firebase',
-  'https://www.googleapis.com/auth/cloud-platform',
-  'https://www.googleapis.com/auth/cloud-billing',
-  'https://www.googleapis.com/auth/userinfo.email',
-  'https://www.googleapis.com/auth/webmasters',
-  'https://www.googleapis.com/auth/siteverification',
-  'https://www.googleapis.com/auth/analytics.edit',
-  'https://www.googleapis.com/auth/adsense.readonly',
-];
 
 // A headless consent gate is a PENDING HUMAN STEP, not a failure: the
 // throw carries this code so the walk classes it by code — never by sniffing
@@ -48,6 +35,11 @@ const CONSENT_REQUIRED = 'OMEGA_CONSENT_REQUIRED';
 // that got no answer from Google has no reason to print
 const REFRESH_REFUSED = 'OMEGA_REFRESH_REFUSED';
 
+// Google's two reasons for a no: the sign-in was never given the permission, which no role on
+// the project mends, or the person has no role there. A no without a reason is the second
+const NOT_GIVEN = 'ACCESS_TOKEN_SCOPE_INSUFFICIENT';
+const NO_ROLE = 'IAM_PERMISSION_DENIED';
+
 // How long a printed consent url stays clickable (the loopback listener's life)
 const AUTH_WINDOW_MS = 300000;
 
@@ -55,26 +47,45 @@ const AUTH_WINDOW_MS = 300000;
 const AUTH_REPRINT_MS = 60000;
 
 // Each run's consent sessions, by its env object, then by (client id, token
-// store, scopes). A caller joins the session already open or already failed, or
+// store). A caller joins the session already open or already failed, or
 // every service would open a browser flow of its own, each killing the last url.
 // One that SUCCEEDS drops out, so a token gone bad can re-consent.
 const authSessions = new WeakMap();
-
-// The token store's folder at each level, and the file in it
-const AUTH_DIR = join('.omega', 'auth');
-const TOKENS_FILE = 'google-tokens.json';
 
 /**
  * The ONE token store every Google service shares, read and written at one path.
  *
  * @param {Object} roots
  * @param {string} roots.brandRoot - Brand monorepo root
- * @param {string|null} [roots.companyRoot] - The company tree, as levelTree takes it
+ * @param {string|null} [roots.companyRoot] - The company tree, as heldFile takes it
  * @returns {string} The brand's own sign-in when it has one, else the company's place,
  *   else the brand's
  */
 function googleTokenStorePath({ brandRoot, companyRoot }) {
-  return levelTree(AUTH_DIR, { brandRoot, companyRoot }).path(TOKENS_FILE);
+  return heldFile('GOOGLE_SIGN_IN', { brandRoot, companyRoot }).home;
+}
+
+/**
+ * The reason Google gives with a refusal, its own code such as `BILLING_DISABLED`.
+ *
+ * @param {Error} error - What a request threw, `details` as makeRequest sets it
+ * @returns {string|undefined} Undefined when Google gave none
+ */
+function reasonOf(error) {
+  return (error.details || []).find((detail) => detail.reason)?.reason;
+}
+
+/**
+ * Whether Google said no because the person has no role on the project: the one kind of no a role
+ * mends. A permission the sign-in lacks and an API that is off come with a reason of their own.
+ *
+ * @param {Error} error - What a request threw
+ * @returns {boolean}
+ */
+function lacksRole(error) {
+  return !error.refused
+    && (error.status === 'PERMISSION_DENIED' || error.status === 403 || error.httpStatus === 403)
+    && [undefined, NO_ROLE].includes(reasonOf(error));
 }
 
 /**
@@ -106,10 +117,20 @@ function startAuthUrlReprint(url, options = {}) {
 }
 
 class GoogleOAuth2Client {
+  /**
+   * @param {object} options - `clientId` and `clientSecret`, `tokenStorePath`, `brandRoot` and `companyRoot`, `env`
+   * @param {string} [options.service] - The service of `omega manage` it works for, whose permissions
+   *   alone make it ask for a new sign-in; left out, those of every service do
+   */
   constructor(options = {}) {
     this.clientId = options.clientId;
     this.clientSecret = options.clientSecret;
-    this.scopes = options.scopes || [];
+    // What a consent asks for, and what this client cannot do without
+    this.scopes = googleScopes();
+    this.needed = googleScopes(options.service);
+    // True once Google has settled what it gives this client: it asks once in a run, then goes on
+    // with what it was given, and a call Google refuses names what is missing
+    this.settled = false;
     this.tokenStorePath = options.tokenStorePath || null;
     // Read by the messages alone: which store is used is the path's answer
     this.brandRoot = options.brandRoot || null;
@@ -134,28 +155,30 @@ class GoogleOAuth2Client {
     }
   }
 
+  /**
+   * Save what is given over what the store holds, so a refresh keeps the account's email.
+   *
+   * @param {object} tokens - Fields of the store. `scopes` are the ones Google gave: getAccessToken
+   *   judges by them whether the sign-in serves a client
+   */
   saveTokens(tokens) {
     if (!this.tokenStorePath) {
       return;
     }
 
-    // Owner-only dir + file — the store holds a cloud-platform-scoped refresh token
+    // Owner-only dir + file, since the store holds a refresh token with every permission of the manager
     fs.mkdirSync(dirname(this.tokenStorePath), { recursive: true, mode: 0o700 });
-    // Record the granted scopes — getAccessToken() uses them to decide
-    // whether a cached token can serve a client or needs one re-consent.
-    // MERGE over the existing store: refresh-path saves carry only the token
-    // triple and must not drop sidecar fields (account_email).
     const existing = this.loadStoredTokens() || {};
-    replaceJson(this.tokenStorePath, { ...existing, ...tokens, scopes: this.scopes }, { mode: 0o600 });
+    replaceJson(this.tokenStorePath, { ...existing, ...tokens }, { mode: 0o600 });
     // mkdir's mode only applies at creation, so tighten a pre-existing folder too
     fs.chmodSync(dirname(this.tokenStorePath), 0o700);
   }
 
   /**
    * Best-effort: which Google account these tokens act as. Cached in the
-   * token store (account_email) after the first userinfo lookup — the
-   * userinfo.email scope is part of GOOGLE_SCOPES. Returns null when
-   * unknowable; diagnostics must never throw over the error they decorate.
+   * token store (account_email) after the first userinfo lookup, whose scope the
+   * sign-in asks for. Returns null when unknowable; diagnostics must never throw
+   * over the error they decorate.
    */
   async getAccountEmail() {
     const stored = this.loadStoredTokens();
@@ -184,15 +207,30 @@ class GoogleOAuth2Client {
    * @throws {Error} Each missing key and each folder whose `.env` was read, brand first
    */
   _assertKeys() {
-    const missing = [
-      ['GOOGLE_CLIENT_ID', this.clientId],
-      ['GOOGLE_CLIENT_SECRET', this.clientSecret],
-    ].filter(([, value]) => !value).map(([key]) => key);
+    const missing = [];
+    if (!this.clientId) missing.push('GOOGLE_CLIENT_ID');
+    if (!this.clientSecret) missing.push('GOOGLE_CLIENT_SECRET');
 
     if (missing.length) {
       const folders = [this.brandRoot, this.companyRoot].filter(Boolean).join(' or ') || 'the brand or its company';
       throw new Error(`Google sign-in stopped, Google was not called: no ${missing.join(', ')} in the .env of ${folders}.`);
     }
+  }
+
+  /**
+   * What this client needs that the saved sign-in does not hold. A store with no record of its
+   * scopes holds none.
+   *
+   * @param {object|null} stored - The token store, null when there is none
+   * @returns {string[]} Empty too once Google has settled what it gives this client
+   */
+  _notGiven(stored) {
+    if (!stored || this.settled) {
+      return [];
+    }
+
+    const given = Array.isArray(stored.scopes) ? stored.scopes : [];
+    return this.needed.filter((scope) => !given.includes(scope));
   }
 
   /**
@@ -205,38 +243,48 @@ class GoogleOAuth2Client {
     this._assertKeys();
 
     const storedTokens = this.loadStoredTokens();
-
-    // A cached token only counts when it was granted every scope this client
-    // needs — otherwise API calls 403 with no re-consent trigger. Stores from
-    // before scope tracking (no `scopes` array) are treated as insufficient:
-    // one union re-consent upgrades them.
-    const grantedScopes = Array.isArray(storedTokens?.scopes) ? storedTokens.scopes : [];
-    const scopesSufficient = this.scopes.every((scope) => grantedScopes.includes(scope));
-
-    if (storedTokens && scopesSufficient) {
-      this.accessToken = storedTokens.access_token;
-      this.refreshToken = storedTokens.refresh_token;
-      this.tokenExpiry = storedTokens.expiry;
-    } else if (storedTokens) {
-      console.log(`  ${chalk.dim('→')} Cached Google token is missing newly required scopes; one re-consent upgrades it`);
-    }
-
-    // Return cached token if still valid (with 5 min buffer)
-    if (this.accessToken && this.tokenExpiry && Date.now() < this.tokenExpiry - 300000) {
-      return this.accessToken;
-    }
-
+    let notGiven = this._notGiven(storedTokens);
     let refreshFailure = null;
-    if (this.refreshToken) {
-      try {
-        return await this.refreshAccessToken();
-      } catch (error) {
-        refreshFailure = this._describeRefreshFailure(error.code === REFRESH_REFUSED ? error.message : null);
-        console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(refreshFailure)}`);
+
+    if (notGiven.length === 0) {
+      if (storedTokens) {
+        this.accessToken = storedTokens.access_token;
+        this.refreshToken = storedTokens.refresh_token;
+        this.tokenExpiry = storedTokens.expiry;
+      }
+
+      // Return cached token if still valid (with 5 min buffer)
+      if (this.accessToken && this.tokenExpiry && Date.now() < this.tokenExpiry - 300000) {
+        return this.accessToken;
+      }
+
+      if (this.refreshToken) {
+        try {
+          const token = await this.refreshAccessToken();
+          // Google says with each renewal what the sign-in holds, so an empty box can show here first
+          notGiven = this._notGiven(this.loadStoredTokens());
+          if (notGiven.length === 0) {
+            return token;
+          }
+        } catch (error) {
+          refreshFailure = this._describeRefreshFailure(error.code === REFRESH_REFUSED ? error.message : null);
+          console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(refreshFailure)}`);
+        }
       }
     }
 
-    return await this.authorizeOnce(refreshFailure);
+    const missing = notGiven.map((scope) => permissionById('GOOGLE_SIGN_IN', scope));
+    if (missing.length > 0) {
+      console.log(`  ${chalk.dim('→')} The saved Google sign-in was not given ${missing.map(({ name }) => `"${name}"`).join(', ')}: sign in again and tick every box`);
+    }
+
+    const token = await this.authorizeOnce(refreshFailure).catch((error) => {
+      // Nobody signed in again, so the run's summary names what is still missing
+      for (const permission of missing) noteMissing('GOOGLE_SIGN_IN', permission, { env: this.env });
+      throw error;
+    });
+    this.settled = true;
+    return token;
   }
 
   /**
@@ -252,9 +300,9 @@ class GoogleOAuth2Client {
       return failure;
     }
 
-    const company = levelTree(AUTH_DIR, { companyRoot: this.companyRoot }).find(TOKENS_FILE);
-    const wayBack = company && company.path !== this.tokenStorePath
-      ? `. It is the brand's own copy: unless this brand has a GOOGLE_CLIENT_ID of its own, delete it and rerun to use the company's (${company.path})`
+    const { path: company } = heldFile('GOOGLE_SIGN_IN', { companyRoot: this.companyRoot });
+    const wayBack = company && company !== this.tokenStorePath
+      ? `. It is the brand's own copy: unless this brand has a GOOGLE_CLIENT_ID of its own, delete it and rerun to use the company's (${company})`
       : '';
 
     return `${failure} (sign-in file: ${this.tokenStorePath})${wayBack}`;
@@ -269,7 +317,7 @@ class GoogleOAuth2Client {
   authorizeOnce(refreshFailure = null) {
     if (!authSessions.has(this.env)) authSessions.set(this.env, new Map());
     const sessions = authSessions.get(this.env);
-    const key = [this.clientId, this.tokenStorePath, this.scopes.join(' ')].join('|');
+    const key = [this.clientId, this.tokenStorePath].join('|');
     const open = sessions.get(key);
 
     if (open) {
@@ -319,6 +367,8 @@ class GoogleOAuth2Client {
       access_token: this.accessToken,
       refresh_token: this.refreshToken,
       expiry: this.tokenExpiry,
+      // Left out, it means as before (RFC 6749 § 5.1)
+      ...(data.scope ? { scopes: data.scope.split(' ') } : {}),
     });
 
     return this.accessToken;
@@ -410,6 +460,8 @@ class GoogleOAuth2Client {
             access_token: this.accessToken,
             refresh_token: this.refreshToken,
             expiry: this.tokenExpiry,
+            // Left out, it means all that was asked for (RFC 6749 § 5.1)
+            scopes: tokenData.scope ? tokenData.scope.split(' ') : this.scopes,
             // A full re-consent may be a DIFFERENT Google account — the
             // cached identity is unknown until the next userinfo lookup
             account_email: null,
@@ -529,6 +581,27 @@ class GoogleOAuth2Client {
   }
 
   /**
+   * Word a call Google refused for a permission the sign-in was never given, and take that
+   * permission out of the saved sign-in, so the next run asks for it.
+   *
+   * @param {Error} error - The refusal
+   * @param {string} call - The request, as callText gives it
+   * @param {string} said - Google's own words
+   * @returns {Error} The same error
+   */
+  _refused(error, call, said) {
+    const { permission } = refusedCall(error, { key: 'GOOGLE_SIGN_IN', call, said, env: this.env }).refused;
+
+    const given = this.loadStoredTokens()?.scopes;
+    if (permission && Array.isArray(given)) {
+      this.saveTokens({ scopes: given.filter((scope) => !permission.ids.includes(scope)) });
+    }
+    this.settled = true;
+
+    return error;
+  }
+
+  /**
    * Make an authenticated request to any Google API
    *
    * @throws {Error} Google's refusal: `httpStatus` is the number, `status` Google's own word for
@@ -550,21 +623,25 @@ class GoogleOAuth2Client {
       // A refusal can come with no body, or with a page that is no JSON
       const data = await response.json().catch(() => null);
       const errorMessage = data?.error?.message || `HTTP ${response.status}${data ? `: ${JSON.stringify(data)}` : ', with no reason given'}`;
-      let message = `Google API Error: ${errorMessage}`;
-      // Permission failures are an IDENTITY seam, not a transient fault (a
-      // manage identity with no role on a hand-minted project gets a raw 403
-      // that diagnoses nothing), so name the acting account and both remedies
-      // right in the error.
-      if (response.status === 403 || data?.error?.status === 'PERMISSION_DENIED') {
-        const email = await this.getAccountEmail();
-        const project = url.match(/\/projects\/([a-zA-Z0-9-]+)/)?.[1];
-        message += `\n      → acting Google identity: ${email || 'unknown'}${this.tokenStorePath ? ` (token store: ${this.tokenStorePath})` : ''}`;
-        message += `\n      → grant it access${project ? ` (a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner)` : ''}, or delete the token store and rerun interactively to consent as an owning account, for every brand that uses that file`;
-      }
-      const error = new Error(message);
+      const error = new Error(`Google API Error: ${errorMessage}`);
       error.details = data?.error?.details || null;
       error.status = data?.error?.status || response.status;
       error.httpStatus = response.status;
+
+      if (reasonOf(error) === NOT_GIVEN) {
+        throw this._refused(error, callText(url, options), errorMessage);
+      }
+
+      // A missing role is an IDENTITY seam, not a transient fault (a manage
+      // identity with no role on a hand-minted project gets a raw 403 that
+      // diagnoses nothing), so name the acting account and both remedies
+      // right in the error.
+      if (lacksRole(error)) {
+        const email = await this.getAccountEmail();
+        const project = url.match(/\/projects\/([a-zA-Z0-9-]+)/)?.[1];
+        error.message += `\n      → acting Google identity: ${email || 'unknown'}${this.tokenStorePath ? ` (token store: ${this.tokenStorePath})` : ''}`;
+        error.message += `\n      → grant it access${project ? ` (a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner)` : ''}, or delete the token store and rerun interactively to consent as an owning account, for every brand that uses that file`;
+      }
       throw error;
     }
 
@@ -577,4 +654,4 @@ class GoogleOAuth2Client {
   }
 }
 
-module.exports = { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED };
+module.exports = { GoogleOAuth2Client, googleTokenStorePath, lacksRole, reasonOf, startAuthUrlReprint, CONSENT_REQUIRED };

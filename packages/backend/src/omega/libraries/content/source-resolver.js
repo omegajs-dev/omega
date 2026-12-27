@@ -14,6 +14,7 @@ const JSON5 = require('json5');
 
 const { parseFeed, extractArticleContent } = require('./feed-parser.js');
 const env = require('../env.js');
+const { redactTextForLog } = require('../../helpers/log-redaction.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
@@ -107,7 +108,7 @@ async function loadFeed(state, feedUrl) {
   }).catch((e) => e);
 
   if (feedText instanceof Error) {
-    state.ctx.error(`loadFeed(): Failed to fetch feed: ${feedUrl}`, feedText);
+    state.ctx.error(`loadFeed(): Failed to fetch feed: ${feedUrl}`, redactTextForLog(feedText));
     entry.dead = true;
     return entry;
   }
@@ -153,7 +154,7 @@ async function resolveFeedItem(state, feedUrl) {
   let content = '';
   if (item.url) {
     content = await extractArticleContent(item.url).catch((e) => {
-      state.ctx.error(`resolveFeedItem(): Failed to extract content from ${item.url} (using summary)`, e);
+      state.ctx.error(`resolveFeedItem(): Failed to extract content from ${item.url} (using summary)`, redactTextForLog(e));
       return '';
     });
   }
@@ -359,7 +360,7 @@ async function resolvePick(state, source) {
   // --- URL → fetch content, no fallback ---
   if (isURL(source)) {
     const content = await getURLContent(source).catch((e) => {
-      state.ctx.error(`resolvePick(): Error fetching URL ${source}`, e);
+      state.ctx.error(`resolvePick(): Error fetching URL ${source}`, redactTextForLog(e));
       return null;
     });
 

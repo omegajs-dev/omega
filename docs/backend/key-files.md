@@ -30,6 +30,7 @@
 | CLI command table (dispatch order + generated help) | `src/cli/command-table.js` |
 | Stripe webhook forwarding | `src/cli/commands/stripe.js` |
 | Firebase init helper (CLI) | `src/cli/commands/firebase-init.js` |
+| The Firebase project of a target | `src/cli/utils/project-id.js` |
 | Firestore CLI commands | `src/cli/commands/firestore.js` |
 | Auth CLI commands | `src/cli/commands/auth.js` |
 | Logs CLI commands | `src/cli/commands/logs.js` |

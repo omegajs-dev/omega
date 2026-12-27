@@ -5,10 +5,10 @@
  * at every level. A brand with no company resolves to its own name, url and
  * `cloud.config` under a null id, and `credit` says whether a parent is named.
  * `file(relPath)` reads the company level alone (its `company/` tree); which level's
- * file wins is levels.js's `levelFile`. `~/.omega/brands.json` says where the parent sits,
- * and a line keeps its folder while that folder holds the brand; off this laptop the
- * deploy's generated `config/company-resolved.json5` and folder stand in for it.
- * The contract: docs/manager/company.md.
+ * file wins is levels.js's `levelFile`. `~/.omega/brands.json` says where the parent sits.
+ * A line keeps its folder while that folder holds the brand, but one in the temp folder gives
+ * way to one outside; off this laptop the deploy's generated `config/company-resolved.json5`
+ * and folder stand in for the parent. The contract: docs/manager/company.md.
  */
 
 const fs = require('node:fs');
@@ -17,9 +17,12 @@ const JSON5 = require('json5');
 const Logger = require('@omega.js/devkit/logger');
 const { replaceJson } = require('@omega.js/devkit/write-json');
 const { omegaHome } = require('@omega.js/devkit/omega-home');
+const { nearestManifest } = require('@omega.js/devkit/scaffold-guard');
+const { isInTemp } = require('@omega.js/devkit/temp-dir');
 const { isPlainObject } = require('./merge.js');
 const { setAtPath } = require('./defaults.js');
 const { getAtPath } = require('./paths.js');
+const { TARGET_TYPE_ROWS } = require('./target-types.js');
 
 const logger = new Logger('company');
 
@@ -40,8 +43,8 @@ const REGISTRY_FILE = 'brands.json';
 const SELF = 'self';
 
 // What the resolved `company` carries from the parent's whole load, each at its
-// own path. Only the Firebase block today: the whole `company` section ships to
-// every browser, so a later need adds its section here rather than the lot.
+// own path. Only the Firebase block today: a later need adds its section here
+// rather than the lot, and a page still gets no more than CLIENT_SECTIONS lists.
 const PARENT_SECTIONS = ['cloud.config'];
 
 // The `company` keys the LOADER fills: never typed, always resolved.
@@ -131,10 +134,24 @@ function holdsBrand(root, id) {
 }
 
 /**
+ * Whether a folder is part of one of omega's framework packages, as each one's starter
+ * config is: a template, never a brand.
+ * @param {string} root - The folder of the run.
+ * @returns {boolean}
+ */
+function isFrameworkFolder(root) {
+  const nearest = nearestManifest(root);
+  const { name } = (nearest && readJson(nearest.manifestPath)) || {};
+  // A reserved target's row names no package, so a manifest with no name must not match it
+  return Boolean(name) && TARGET_TYPE_ROWS.some((row) => row.framework === name);
+}
+
+/**
  * Record (or refresh) ONE brand's line in the machine registry, and PRUNE the lines whose
- * root is gone. While the folder a line names still holds the brand, a run in a copy warns
- * and writes nothing. It NEVER throws: a miss is inheritance-off, never a failed load. A
- * file that will not parse is never rewritten: that would drop every other brand.
+ * root is gone; a framework package's own folder gets none. While the folder a line names
+ * still holds the brand, a run in a copy warns and writes nothing, but a run outside the
+ * temp folder takes the line back from a copy in it. It NEVER throws: a miss is
+ * inheritance-off. A file that will not parse is left alone, or every other brand is lost.
  * @param {object} entry - The brand's own facts: `id` (`brand.id`, the key), `root` (its
  *   root on this machine), `name` and `url` (`brand.name`, `brand.url`).
  * @param {object} [options]
@@ -145,6 +162,8 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
   if (!id || !root) return false;
 
   try {
+    if (isFrameworkFolder(root)) return false;
+
     const file = registryFile({ env });
     const registry = fs.existsSync(file) ? readJson(file) : {};
 
@@ -165,7 +184,10 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
 
     // The native call, so a link and another case of the letters are both the same folder
     const listed = liveRoot(current);
-    if (listed && holdsBrand(listed, id) && fs.realpathSync.native(listed) !== fs.realpathSync.native(root)) {
+    const held = listed && holdsBrand(listed, id) && fs.realpathSync.native(listed) !== fs.realpathSync.native(root);
+    const takesBack = held && isInTemp(listed) && !isInTemp(root);
+
+    if (held && !takesBack) {
       if (firstWarning(`copy:${root}`)) {
         logger.warn(`Brand ${id} is in two folders on this machine. ${REGISTRY_FILE} keeps ${listed}; this run is in ${root}. To use this one, delete or rename the other, then run any omega verb here.`);
       }
@@ -178,6 +200,10 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
     const pruned = Object.keys(registry).filter((key) => !(key in live));
 
     replaceJson(file, live);
+
+    if (takesBack) {
+      logger.warn(`Brand ${id}: ${REGISTRY_FILE} named a copy in the temp folder, ${listed}. It names this folder now: ${root}.`);
+    }
 
     new Logger('company', { env }).debug(`Registry write by ${process.argv[1] || process.argv0} (pid ${process.pid}): kept [${Object.keys(live).join(', ')}], pruned [${pruned.join(', ')}]`);
     return true;

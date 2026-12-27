@@ -27,37 +27,40 @@ export default () => {
   return new Promise(async function (resolve) {
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, (auth) => {
-      if (!auth.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
-      clips = window.STUDIO_CLIPS || {};
-
-      const clipIds = Object.keys(clips);
-      if (clipIds.length === 0) {
-        const $studio = document.getElementById('studio');
-        if ($studio) {
-          $studio.hidden = false;
-          $studio.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;color:rgba(255,255,255,0.5);font-size:1.1rem">No clips registered. Set <code style="color:#fff;margin:0 6px">window.STUDIO_CLIPS</code> in your project JS.</div>';
-        }
-        return;
-      }
-
-      buildNav(clipIds);
-      setupForm();
-      setupRecord();
-
-      document.getElementById('studio').hidden = false;
-      updateCanvasSize();
-
-      currentClip = clipIds[0];
-      playClip(currentClip);
-    });
+    if (authenticated) {
+      startStudio();
+    }
 
     return resolve();
   });
 };
+
+// Show the clips the project registered, the first one playing
+function startStudio() {
+  clips = window.STUDIO_CLIPS || {};
+
+  const clipIds = Object.keys(clips);
+  if (clipIds.length === 0) {
+    const $studio = document.getElementById('studio');
+    if ($studio) {
+      $studio.hidden = false;
+      $studio.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;color:rgba(255,255,255,0.5);font-size:1.1rem">No clips registered. Set <code style="color:#fff;margin:0 6px">window.STUDIO_CLIPS</code> in your project JS.</div>';
+    }
+    return;
+  }
+
+  buildNav(clipIds);
+  setupForm();
+  setupRecord();
+
+  document.getElementById('studio').hidden = false;
+  updateCanvasSize();
+
+  currentClip = clipIds[0];
+  playClip(currentClip);
+}
 
 // ============================================
 // Navigation — built from registered clips
@@ -70,7 +73,7 @@ function buildNav(clipIds) {
 
   clipIds.forEach((id, i) => {
     const $btn = document.createElement('button');
-    $btn.className = 'studio-clip-btn' + (i === 0 ? ' active' : '');
+    $btn.className = `studio-clip-btn${i === 0 ? ' active' : ''}`;
     $btn.dataset.clip = id;
     $btn.textContent = clips[id].label || id;
     $container.appendChild($btn);
@@ -185,8 +188,8 @@ function updateCanvasSize() {
   const scaleX = cw / baseW;
   const scaleY = ch / baseH;
 
-  $canvas.style.width = baseW + 'px';
-  $canvas.style.height = baseH + 'px';
+  $canvas.style.width = `${baseW}px`;
+  $canvas.style.height = `${baseH}px`;
   $canvas.style.transform = `scale(${scaleX}, ${scaleY})`;
   $canvas.style.transformOrigin = 'center center';
   $canvas.setAttribute('data-size', `${cw} × ${ch}`);

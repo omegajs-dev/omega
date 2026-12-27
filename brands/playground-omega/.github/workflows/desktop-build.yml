@@ -54,6 +54,7 @@ env:
   SSLCOM_USERNAME: ${{ secrets.SSLCOM_USERNAME }}
   WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
   WIN_EV_TOKEN_PATH: ${{ secrets.WIN_EV_TOKEN_PATH }}
+  WIN_TIMESTAMP_URL: ${{ secrets.WIN_TIMESTAMP_URL }}
 
 jobs:
   # Resolve which platforms to build from the workflow_dispatch `platforms` input.

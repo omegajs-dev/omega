@@ -4,7 +4,8 @@
  * A brand with no GA4 id constructs Analytics() on every request (and on every
  * seeded user), and the answer never changes, so the notice sits at debug: silent
  * on a normal run, one `OMEGA_DEBUG=1` away when you are hunting a missing id. The
- * SKIP itself is untouched: every construction still returns un-initialized.
+ * SKIP itself is untouched: every construction still returns un-initialized. A brand with
+ * an id and no secret is told so once a run.
  *
  * The only stand-in here is `console` (the sink the logger writes to); the Omega instance
  * and ctx are real ones of the case's own, and the module under test is the real one.
@@ -67,5 +68,24 @@ describe('analytics(): the missing-analyticsId notice is debug-level', () => {
     captureConsole(t, RECORDED, { raw: true });
 
     assert.strictEqual(new Analytics(ctx).initialized, false, 'a missing analyticsId must still skip initialization');
+  });
+});
+
+describe('analytics(): the missing-analyticsSecret notice is one line a run', () => {
+  test('a-job-over-two-people-writes-it-once-and-the-next-run-once-more', async (t) => {
+    const { omega } = await emulator();
+    // Empty, not absent: the boot's .env cascade fills an absent name
+    const own = omegaOn(omega, ownEnv({ GOOGLE_ANALYTICS_SECRET: '' }));
+    own.config.analytics = { providers: { google: { id: 'G-TEST' } } };
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    const notices = () => calls.log.filter((args) => args[1] === 'analytics(): Not initializing because missing analyticsSecret').length;
+
+    for (const written of [1, 2]) {
+      const job = new Context(own, {}, { functionName: 'analytics-gate' });
+      const people = [job.forUser('ada'), job.forUser('grace'), job];
+
+      assert.deepStrictEqual(people.map((ctx) => ctx.analytics.initialized), [false, false, false], 'nothing is sent for any of them');
+      assert.strictEqual(notices(), written);
+    }
   });
 });

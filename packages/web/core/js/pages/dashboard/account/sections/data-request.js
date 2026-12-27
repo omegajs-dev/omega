@@ -6,13 +6,11 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 
 let formManager = null;
 let downloadFormManager = null;
 let cancelFormManager = null;
-
-// Whose request the section shows
-let shownFor = null;
 
 // The backend sends its mail before it answers, and gives the mail service a minute
 const ANSWER_TIMEOUT = 90000;
@@ -41,7 +39,7 @@ function setupDataRequestForm() {
   formManager.on('submit', async ({ data }) => {
     trackDataRequest('submit');
 
-    const uid = shownFor;
+    const { uid } = omega.auth.user;
     const response = await omega.request(`/omega/user/data-request`, {
       method: 'POST',
       timeout: ANSWER_TIMEOUT,
@@ -59,7 +57,7 @@ function setupDataRequestForm() {
     formManager.showSuccess('Your data request has been submitted. Please check back in up to 14 business days.');
 
     // Somebody else can have come to the page since: the request is not theirs to see
-    if (shownFor === uid) {
+    if (isStillHere(uid)) {
       showRequestStatus(response.request);
       // The form that had the focus is gone
       formManager.moveFocus(document.getElementById('data-request-status-title'));
@@ -82,6 +80,7 @@ function setupDownloadButton() {
   });
 
   downloadFormManager.on('submit', async () => {
+    const { uid } = omega.auth.user;
     const response = await omega.request(`/omega/user/data-request?action=download`, {
       method: 'GET',
       timeout: 60000,
@@ -89,6 +88,11 @@ function setupDownloadButton() {
 
     if (response.error || !response.data) {
       throw new Error(response.message || 'Failed to download data.');
+    }
+
+    // Somebody else can have come to the page since: the data is not theirs to keep
+    if (!isStillHere(uid)) {
+      return;
     }
 
     trackDataRequest('download');
@@ -120,7 +124,7 @@ function setupCancelButton() {
   });
 
   cancelFormManager.on('submit', async () => {
-    const uid = shownFor;
+    const { uid } = omega.auth.user;
     const response = await omega.request(`/omega/user/data-request`, {
       method: 'DELETE',
       timeout: ANSWER_TIMEOUT,
@@ -132,7 +136,7 @@ function setupCancelButton() {
 
     trackDataRequest('cancel');
 
-    if (shownFor === uid) {
+    if (isStillHere(uid)) {
       showRequestForm();
       // The button that had the focus is gone
       cancelFormManager.moveFocus(document.getElementById('data-request-form-trigger'));
@@ -142,19 +146,13 @@ function setupCancelButton() {
 
 // The status is asked for as the section opens (onShow), and at once when somebody else has
 // come to the page: the section may be open, and it shows the request of the person before
-export async function loadData(account) {
-  if (!account.authenticated || shownFor === account.uid) {
+export async function loadData(account, last) {
+  if (!account.authenticated || !last || last.user.uid === account.uid) {
     return;
   }
 
-  const isChange = shownFor !== null;
-
-  shownFor = account.uid;
-
-  if (isChange) {
-    showRequestForm();
-    await checkRequestStatus();
-  }
+  showRequestForm();
+  await checkRequestStatus();
 }
 
 // Called when section is shown
@@ -164,7 +162,7 @@ export async function onShow() {
 
 // Check request status from backend
 async function checkRequestStatus() {
-  const uid = shownFor;
+  const { uid } = omega.auth.user;
   let request = null;
 
   try {
@@ -177,7 +175,7 @@ async function checkRequestStatus() {
   }
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (shownFor !== uid) {
+  if (!isStillHere(uid)) {
     return;
   }
 

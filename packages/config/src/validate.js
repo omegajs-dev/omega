@@ -22,6 +22,7 @@ const { isDemoProject } = require('./demo.js');
 const { isCountedFeature } = require('@omega.js/account/features');
 const { SUBSCRIPTION_CADENCES } = require('./payment-cadences.js');
 const { resolvedBrandHost } = require('./brand-host.js');
+const { hasSwitch } = require('./switches.js');
 
 // Firebase's own default authDomain shape: a third-party host by definition
 const FIREBASE_AUTH_DOMAIN = /\.firebaseapp\.com$/;
@@ -114,7 +115,7 @@ function runSchema(config, schema) {
     }
 
     // ─── Short form: `false` turns off a section with its own `enabled` rule ─
-    if (value === false && schema.some((other) => other.path === `${rule.path}.enabled`)) continue;
+    if (value === false && hasSwitch(schema, rule.path)) continue;
 
     // ─── Type check ─────────────────────────────────────────────────────────
     if (rule.type && !hasType(value, rule.type)) {

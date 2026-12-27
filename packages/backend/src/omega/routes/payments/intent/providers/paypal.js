@@ -113,7 +113,7 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
     throw new Error('PayPal subscription created but no approval URL returned');
   }
 
-  ctx.log(`PayPal subscription created: id=${subscription.id}, url=${approvalLink.href}`);
+  ctx.log(`PayPal subscription created: id=${subscription.id}`);
 
   return {
     id: subscription.id,
@@ -190,7 +190,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
     throw new Error('PayPal order created but no approval URL returned');
   }
 
-  ctx.log(`PayPal order created: id=${order.id}, url=${approvalLink.href}`);
+  ctx.log(`PayPal order created: id=${order.id}`);
 
   return {
     id: order.id,

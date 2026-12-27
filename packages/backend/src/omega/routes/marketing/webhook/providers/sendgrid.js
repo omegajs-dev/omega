@@ -8,7 +8,9 @@
  * takes the user off marketing for every brand sharing that account, on purpose.
  */
 const { isPlainObject } = require('@omega.js/config/merge');
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
+const { accountByEmail } = require('../../../../libraries/look-up.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const REVOKE_EVENT_TYPES = new Set([
@@ -117,23 +119,20 @@ async function handleEvent({ omega, ctx, parsed }) {
   ctx.debug(`sendgrid webhook: The address of event ${eventId}:`, email);
 
   // Look up the user by email
-  const snapshot = await admin.firestore().collection('users')
-    .where('auth.email', '==', email)
-    .limit(1)
-    .get()
-    .catch((e) => {
-      ctx.error(`sendgrid webhook: user lookup failed for event ${eventId}:`, e);
-      return null;
-    });
+  const account = await accountByEmail(admin, email).catch((e) => {
+    ctx.error(`sendgrid webhook: user lookup failed for event ${eventId}:`, e);
+    return null;
+  });
 
-  if (!snapshot || snapshot.empty) {
+  if (!account) {
     // Silent skip — this email may not map to a customer of THIS brand (shared SendGrid account).
     ctx.log(`sendgrid webhook: no user found for event ${eventId}, skipping doc update`);
     return { handled: false, reason: 'user-not-found', email };
   }
 
-  const userDoc = snapshot.docs[0];
-  const uid = userDoc.id;
+  const uid = account.id;
+  // One delivery carries many people's events, so each names its own from here on
+  ctx = ctx.forUser(uid);
 
   // Write consent.marketing.status = 'revoked' (preserve grantedAt — informational audit trail)
   await admin.firestore().doc(`users/${uid}`).set({
@@ -159,11 +158,11 @@ async function handleEvent({ omega, ctx, parsed }) {
   if (shouldCallExternalAPIs) {
     try {
       const mailer = ctx.email;
-      await mailer.remove(email);
+      await mailer.remove(email, { uid });
       ctx.log(`sendgrid webhook: cross-provider sync complete for ${uid}: event=${eventId}`);
     } catch (e) {
       // Best-effort — user doc is already updated. Log + continue.
-      ctx.error(`sendgrid webhook: cross-provider sync failed for ${uid}, event=${eventId}:`, e);
+      ctx.error(`sendgrid webhook: cross-provider sync failed for ${uid}, event=${eventId}:`, redactTextForLog(e));
     }
   } else {
     ctx.log('sendgrid webhook: skipping cross-provider sync (OMEGA_ENVIRONMENT=testing)');

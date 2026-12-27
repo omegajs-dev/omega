@@ -26,11 +26,13 @@ const LONGEST_TIMER = 2 ** 31 - 1;
 class AccountHolder {
   /**
    * @param {object} [options]
-   * @param {object} [options.logger] - the target's own, for a listener that throws
+   * @param {object} [options.logger] - the target's own, for whom it holds and a listener that throws
    */
   constructor({ logger = console } = {}) {
     this.logger = logger;
-    this._authStateCallbacks = [];
+
+    // Whoever listens, `{ callback, last }`: `last` is the state that one heard last, or null
+    this._listeners = [];
 
     // The account as one `User`, never null: signed out until an account lands, and replaced
     // at each change before anything reads it
@@ -54,12 +56,15 @@ class AccountHolder {
     // The newest sign-in. Its answer alone lands, however late an older one's comes
     this._newest = { identity: null };
 
+    // The uid the log named last, null for nobody, undefined until it named either
+    this._logged = undefined;
+
     // The wait for the newest sign-in to land, or null once it has. A sign-in that a newer
     // one overtakes leaves it to that one.
     this._landing = deferred();
 
-    // Resolves the first time a state lands and never rejects: once listeners wait on it,
-    // then read the newest landed state
+    // Resolves the first time a state lands, and never rejects: from then on it is known who
+    // is signed in. getUser() waits for the newest sign-in instead
     this.settled = this._landing.promise;
 
     // The sign-out that runs, settled once it has, or null (_signOutSession)
@@ -67,12 +72,25 @@ class AccountHolder {
   }
 
   /**
+   * Who is signed in, for one question such as a request. Whatever is drawn listens instead.
+   * @returns {Promise<User>} `user`, once no sign-in is on its way to land: one that begins
+   *   meanwhile is waited for too. Signed out when nobody is signed in; never rejects.
+   */
+  async getUser() {
+    while (this._landing) {
+      await this._landing.promise;
+    }
+
+    return this.user;
+  }
+
+  /**
    * Listen for the account: every change of it after this call, plus a catch-up with the
    * state already landed, delivered after listen() returns. A change of the counters alone
    * (`COUNTER_KEYS`) calls nobody.
-   * @param {{ once?: boolean }|Function} [options] - `once` hears one state, the first to
-   *   land or the one already here; may be left out
-   * @param {Function} callback - called with the state
+   * @param {object|Function} [options] - no option exists; may be left out
+   * @param {function(object, object|null): void} callback - called with the state, and the one
+   *   this listener heard before it: null at its first call
    * @returns {Function} the unsubscribe
    */
   listen(options = {}, callback) {
@@ -82,31 +100,27 @@ class AccountHolder {
       options = {};
     }
 
+    // Left out without a word, a callback written for one state would run at each change
     if (options.once) {
-      this.settled.then(() => callback(this.state));
-
-      return () => {};
+      throw new Error('omega.auth.listen() hears every change. For one answer: await omega.auth.getUser()');
     }
 
-    this._authStateCallbacks.push(callback);
-
+    const listener = { callback, last: null };
     const heard = this._heard;
+
+    this._listeners.push(listener);
 
     if (heard) {
       Promise.resolve().then(() => {
         // Not one that unsubscribed, or that a newer state has reached first
-        if (this._heard === heard && this._authStateCallbacks.includes(callback)) {
-          this._deliver(callback);
+        if (this._heard === heard && this._listeners.includes(listener)) {
+          this._deliver(listener);
         }
       });
     }
 
     return () => {
-      const index = this._authStateCallbacks.indexOf(callback);
-
-      if (index > -1) {
-        this._authStateCallbacks.splice(index, 1);
-      }
+      this._listeners = this._listeners.filter((one) => one !== listener);
     };
   }
 
@@ -121,6 +135,7 @@ class AccountHolder {
 
     this._newest = signIn;
     this._landing ||= deferred();
+    this._logPerson(signIn.identity);
     this._savePerson(signIn.identity);
 
     return (read) => {
@@ -193,6 +208,24 @@ class AccountHolder {
     await this._signingOut;
 
     return signIn();
+  }
+
+  // One line at each change of person, by uid alone: every line up to the next one is theirs
+  _logPerson(identity) {
+    const uid = identity?.uid ?? null;
+    const last = this._logged;
+
+    if (uid === last) {
+      return;
+    }
+
+    this._logged = uid;
+
+    if (uid) {
+      this.logger.log(`Signed in: uid=${uid}`);
+    } else {
+      this.logger.log(last ? `Signed out: uid=${last}` : 'Nobody is signed in');
+    }
   }
 
   // Save who signed in, or nobody, before their account is read: a start right after has the
@@ -307,9 +340,9 @@ class AccountHolder {
 
     this._heard = this.state;
 
-    // Iterate a copy: a listener may unsubscribe while it is being called
-    for (const callback of [...this._authStateCallbacks]) {
-      this._deliver(callback);
+    // Iterate a copy: a listener may set another one while it is being called
+    for (const listener of [...this._listeners]) {
+      this._deliver(listener);
     }
   }
 
@@ -326,10 +359,15 @@ class AccountHolder {
 
   _writeSaved() {}
 
-  // Hand the landed state to one listener; a throwing listener never stops the others
-  _deliver(callback) {
+  // Hand the landed state to one listener, beside the one it heard before; a throwing
+  // listener never stops the others
+  _deliver(listener) {
+    const { callback, last } = listener;
+
+    listener.last = this.state;
+
     try {
-      callback(this.state);
+      callback(this.state, last);
     } catch (error) {
       this.logger.error('Auth state callback error:', error);
     }
@@ -343,6 +381,12 @@ class AccountHolder {
 
     if (!identity || (held && held.uid !== identity.uid)) {
       this.begin(null)({ document: {} });
+    }
+
+    // Their own account is still to be read, so whoever waits for the person waits on: nobody
+    // is no answer between two people
+    if (identity && held?.uid !== identity.uid) {
+      this._landing ||= deferred();
     }
   }
 }

@@ -12,15 +12,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cheerio = require('cheerio');
 const assert = require('node:assert/strict');
-const { describe, test, casePage, PAGE_CONFIG } = require('@omega.js/web/test');
+const { describe, test, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
 const { buildWith: sharedBuildWith, miniData } = require('../../lib/build.js');
 const { builtBody } = require('../../lib/built-body.js');
 const { assertEmailNamedByAria } = require('../../lib/email-field.js');
+const { shippedPages } = require('../../lib/shipped-page.js');
 const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
+
+const shipped = shippedPages();
 
 const PAGE_MODULE = path.join(CORE_DIR, 'js', 'pages', 'download', 'index.js');
 const PIXELS = path.join(__dirname, '..', '..', 'lib', 'page', 'pixels.js');
+const RECORDERS = path.join(__dirname, '..', '..', 'lib', 'page', 'recorders.js');
+
+// Where the form of the unshipped stores sends an address
+const NOTIFY = 'POST /omega/general/email';
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'download-test');
 
@@ -69,20 +76,24 @@ const LINUX = {
  * one leaves the page where the case can read it.
  *
  * @param {string} html - the built /download page
- * @returns {Promise<object>} what `casePage` hands back, with `click(href)` and `look()` over it
+ * @param {Function} [open] - the door's `casePage`, or the one over modules as a visitor is sent them
+ * @returns {Promise<object>} what `casePage` hands back, with `click(href)`, `look()` and `printed()` over it
  */
-async function standPage(html) {
-  const page = await casePage({
+async function standPage(html, open = casePage) {
+  const page = await open({
     url: 'https://brand.test/download',
     html: builtBody(html),
     routes: {
       'GET /omega/health': { body: '' },
+      [NOTIFY]: { json: {} },
       ...Object.fromEntries([DL('linux-deb.deb'), APPIMAGE, SNAP].map((href) => [href, { abort: true }])),
     },
   });
   await page.page.setUserAgent(LINUX);
-  await page.load({ theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'), download: PAGE_MODULE, pixels: PIXELS });
-  await page.call(async ({ omega, download, pixels }, config) => {
+  await page.load({ theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'), download: PAGE_MODULE, pixels: PIXELS, recorders: RECORDERS });
+  await page.call(async ({ omega, download, pixels, recorders }, config) => {
+    globalThis.printed = [];
+    recorders.hearConsole(globalThis.printed);
     await omega.initialize(config);
     omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
     pixels.install(['gtag']);
@@ -104,6 +115,8 @@ async function standPage(html) {
       walkthroughs: globalThis.walkthroughs,
       hero: document.querySelector('#download-hero [data-hero-label]').textContent,
     })),
+    /** Each line the page's console was given. */
+    printed: () => page.call(() => globalThis.printed),
   };
 }
 
@@ -326,5 +339,20 @@ describe('download-page', () => {
     const { look } = await standPage(built.replace('Download for Linux', 'Télécharger pour Linux'));
 
     assert.strictEqual((await look()).hero, 'Télécharger pour Linux', 'the hero reads the Linux main link\'s words');
+  });
+
+  test('the form of the unshipped stores sends the address a visitor typed, and leaves it out of the console', async (t) => {
+    const { call, page, requests, printed } = await standPage((await buildWith(withDownloads)).get('/download'), shipped.casePage);
+
+    await page.waitForSelector('#mobile-email-form[data-form-state="ready"]', { timeout: SPAWN_TIMEOUT });
+    await call(() => {
+      const $form = document.getElementById('mobile-email-form');
+      $form.elements.email.value = 'ada@example.com';
+      $form.requestSubmit();
+    });
+    await t.waitFor(() => assert.deepStrictEqual(requests(NOTIFY).map(({ body }) => body.email), ['ada@example.com']), { timeout: SPAWN_TIMEOUT });
+    await page.waitForSelector('#mobile-email-form[data-form-state="submitted"]', { timeout: SPAWN_TIMEOUT });
+
+    assert.deepStrictEqual((await printed()).filter((line) => line.includes('ada@example.com')), []);
   });
 });

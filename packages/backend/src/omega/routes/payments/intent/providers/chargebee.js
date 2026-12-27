@@ -37,7 +37,7 @@ module.exports = {
       hostedPage = await createOneTimeCheckout({ uid, orderId, product, productId, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx });
     }
 
-    ctx.log(`Chargebee hosted page created: id=${hostedPage.id}, type=${productType}, url=${hostedPage.url}`);
+    ctx.log(`Chargebee hosted page created: id=${hostedPage.id}, type=${productType}`);
 
     return {
       id: hostedPage.id,

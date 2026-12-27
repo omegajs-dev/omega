@@ -41,6 +41,8 @@ an account actually needs one: `OMEGA_ACCOUNT_PASSWORD__*` env var →
 `config/hooks/account/password.js` → a lazy `ACCOUNT_PASSWORD_SEED` derivation. A brand fully
 covered by env vars or hooks never grows a seed in its `.env`.
 
+- An `OMEGA_ACCOUNT_PASSWORD__<EMAIL>` line has a row in the env schema that names no target, so no deploy sends it anywhere ([config.md](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)).
+
 ## Gotchas
 
 - **De-ITW'd from omega-manager.** The account list used to be hardcoded company Gmail

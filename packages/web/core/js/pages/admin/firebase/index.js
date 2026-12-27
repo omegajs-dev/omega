@@ -5,6 +5,8 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { newestOnly } from '__main_assets__/js/libs/newest-only.js';
+import { getDisplayColumns, getNestedValue, renderCellValue } from './modules/cells.js';
 
 // State
 let currentCollection = '';
@@ -16,20 +18,24 @@ let collectionFormManager = null;
 let queryFormManager = null;
 
 const PAGE_SIZE = 20;
-const MAX_DISPLAY_COLUMNS = 4;
+
+// Each time the list turns to other documents. A slow answer for an earlier one would stand under
+// the path of the collection that is open now, and "Save" would store it there
+const beginList = newestOnly();
+
+// Each save, and each time the editor closes: an answer is for the opening its save was sent from
+const beginSave = newestOnly();
 
 // Module
 export default () => {
   return new Promise(async function (resolve) {
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, async (state) => {
-      if (!state.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
+    if (authenticated) {
       initExplorer();
-    });
+    }
 
     return resolve();
   });
@@ -43,6 +49,7 @@ function initExplorer() {
   initCustomCollectionInput();
   initQueryBuilder();
   initDocumentDetail();
+  initLoadMore();
   initRefresh();
   loadCollectionCounts();
 }
@@ -114,6 +121,17 @@ function initDocumentDetail() {
   if ($cancelBtn) {
     $cancelBtn.addEventListener('click', cancelEditing);
   }
+
+  // What one admin left half typed is not the next one's to save
+  omega.auth.listen({}, ({ user }, last) => {
+    if (last?.user.uid !== user.uid) {
+      cancelEditing();
+    }
+  });
+}
+
+function initLoadMore() {
+  document.getElementById('btn-load-more-docs')?.addEventListener('click', loadMoreDocuments);
 }
 
 function initRefresh() {
@@ -164,6 +182,7 @@ async function loadCollectionCounts() {
 // Browse Collection
 // ============================================
 async function browseCollection(collectionName) {
+  const isNewest = beginList();
   currentCollection = collectionName;
   currentDocPath = null;
   documents = [];
@@ -193,67 +212,69 @@ async function browseCollection(collectionName) {
 
   // Load documents
   try {
-    await loadDocuments();
+    await loadDocuments(isNewest);
   } catch (error) {
     console.error('Failed to load documents:', error);
-    showDocsEmpty(`Error loading collection: ${error.message}`);
+    if (isNewest()) showDocsEmpty(`Error loading collection: ${error.message}`);
   }
 }
 
 // ============================================
 // Load Documents
 // ============================================
-async function loadDocuments() {
-  const firestore = omega.firestore;
-  let ref = firestore.collection(currentCollection).limit(PAGE_SIZE);
+async function loadDocuments(isNewest) {
+  // By id, which is Firestore's own order, so the last id says where the next page begins
+  const ref = omega.firestore.collection(currentCollection).orderBy('__name__').limit(PAGE_SIZE);
 
   if (lastDoc) {
-    ref = ref.startAfter(lastDoc);
+    ref.startAfter(lastDoc.id);
   }
 
   const snapshot = await ref.get();
+
+  if (!isNewest()) return;
 
   if (snapshot.empty && documents.length === 0) {
     showDocsEmpty('No documents in this collection');
     return;
   }
 
-  if (!snapshot.empty) {
-    lastDoc = snapshot.docs[snapshot.docs.length - 1];
-    snapshot.docs.forEach((doc) => {
-      documents.push({ id: doc.id, data: doc.data() });
-    });
-  }
-
+  addDocuments(snapshot);
   renderDocuments();
 }
 
+// Put the documents a read brought under the ones that are there
+function addDocuments({ docs }) {
+  lastDoc = docs[docs.length - 1] || lastDoc;
+  documents.push(...docs.map((doc) => ({ id: doc.id, data: doc.data() })));
+}
+
 async function loadMoreDocuments() {
-  if (!lastDoc) {
+  // Not drawn for a query, whose answer is one page
+  if (!lastDoc || isQueryActive) {
     return;
   }
 
-  const $btn = document.getElementById('btn-load-more-docs');
-  if ($btn) {
-    $btn.disabled = true;
-    $btn.textContent = 'Loading...';
-  }
+  const isNewest = beginList();
+
+  setLoadMoreBusy(true);
 
   try {
-    if (isQueryActive) {
-      // For queries, we stored the query ref — can't easily paginate client-side queries
-      // Just hide the button
-      if ($btn) $btn.classList.add('d-none');
-    } else {
-      await loadDocuments();
-    }
+    await loadDocuments(isNewest);
   } catch (error) {
     console.error('Failed to load more:', error);
+
+    // Whatever list is drawn gives the button back by itself
+    if (isNewest()) setLoadMoreBusy(false);
   }
+}
+
+function setLoadMoreBusy(busy) {
+  const $btn = document.getElementById('btn-load-more-docs');
 
   if ($btn) {
-    $btn.disabled = false;
-    $btn.textContent = 'Load more';
+    $btn.disabled = busy;
+    $btn.textContent = busy ? 'Loading...' : 'Load more';
   }
 }
 
@@ -343,88 +364,10 @@ function renderDocuments() {
 
   // Show/hide load more
   if ($loadMore) {
-    if (lastDoc && !isQueryActive) {
-      $loadMore.classList.remove('d-none');
-      // Remove old listener and add new one
-      const newBtn = $loadMore.cloneNode(true);
-      $loadMore.parentNode.replaceChild(newBtn, $loadMore);
-      newBtn.addEventListener('click', loadMoreDocuments);
-    } else {
-      $loadMore.classList.add('d-none');
-    }
-  }
-}
-
-// Get top-level keys to display as columns
-function getDisplayColumns(data) {
-  if (!data || typeof data !== 'object') {
-    return [];
+    $loadMore.classList.toggle('d-none', !lastDoc || isQueryActive);
   }
 
-  const keys = Object.keys(data);
-  // Prioritize common useful fields
-  const priority = ['auth.email', 'email', 'name', 'title', 'status', 'type'];
-  const sorted = [];
-
-  // Check for nested priority fields
-  priority.forEach((key) => {
-    if (key.includes('.')) {
-      if (getNestedValue(data, key) !== undefined) {
-        sorted.push(key);
-      }
-    } else if (keys.includes(key)) {
-      sorted.push(key);
-    }
-  });
-
-  // Add remaining top-level keys
-  keys.forEach((key) => {
-    if (!sorted.includes(key) && sorted.length < MAX_DISPLAY_COLUMNS) {
-      sorted.push(key);
-    }
-  });
-
-  return sorted.slice(0, MAX_DISPLAY_COLUMNS);
-}
-
-// Get nested value from an object by dot-separated path
-function getNestedValue(obj, path) {
-  return path.split('.').reduce((current, key) => {
-    return current?.[key];
-  }, obj);
-}
-
-// Render a cell value for display
-function renderCellValue(value) {
-  if (value === null || value === undefined) {
-    return '<span class="text-muted">null</span>';
-  }
-
-  if (typeof value === 'boolean') {
-    return `<span class="omega-chip ${value ? 'omega-chip--accent' : ''}">${value}</span>`;
-  }
-
-  if (typeof value === 'number') {
-    // Check if it looks like a UNIX timestamp (reasonable range)
-    if (value > 1000000000 && value < 10000000000) {
-      return `<span title="${omega.utilities.escapeHTML(value)}">${omega.utilities.escapeHTML(new Date(value * 1000).toLocaleDateString())}</span>`;
-    }
-    return omega.utilities.escapeHTML(value.toLocaleString());
-  }
-
-  if (typeof value === 'object') {
-    if (value.toDate && typeof value.toDate === 'function') {
-      return omega.utilities.escapeHTML(value.toDate().toLocaleDateString());
-    }
-    return `<span class="text-muted">{...}</span>`;
-  }
-
-  const str = String(value);
-  if (str.length > 40) {
-    return omega.utilities.escapeHTML(str.substring(0, 40) + '...');
-  }
-
-  return omega.utilities.escapeHTML(str);
+  setLoadMoreBusy(false);
 }
 
 // ============================================
@@ -477,13 +420,30 @@ function startEditing() {
 }
 
 function cancelEditing() {
+  const $editor = document.getElementById('doc-json-editor');
+  if ($editor) $editor.value = '';
+
   showViewer();
+}
+
+// The editor has closed. The next opening starts with a "Save" to press
+function endSave() {
+  beginSave();
+  setSaveBusy(false);
+}
+
+function setSaveBusy(busy) {
+  const $btn = document.getElementById('btn-save-doc');
+
+  if ($btn && $btn.disabled !== busy) {
+    $btn.disabled = busy;
+    $btn.innerHTML = busy ? 'Saving...' : '<i class="fa-solid fa-floppy-disk fa-sm me-1"></i> Save';
+  }
 }
 
 async function saveDocument() {
   const $editor = document.getElementById('doc-json-editor');
   const $error = document.getElementById('doc-editor-error');
-  const $saveBtn = document.getElementById('btn-save-doc');
 
   if (!$editor || !currentDocPath) {
     return;
@@ -502,40 +462,35 @@ async function saveDocument() {
   }
 
   if ($error) $error.classList.add('d-none');
-  if ($saveBtn) {
-    $saveBtn.disabled = true;
-    $saveBtn.textContent = 'Saving...';
-  }
+
+  const isStillOpen = beginSave();
+  setSaveBusy(true);
+
+  // Another document, or another collection, can be open once this one is saved
+  const docPath = currentDocPath;
+  const doc = documents.find((d) => d.id === docPath.split('/').pop());
 
   try {
-    const firestore = omega.firestore;
-    await firestore.doc(currentDocPath).set(parsedData, { merge: true });
+    await omega.firestore.doc(docPath).set(parsedData, { merge: true });
 
     // Update the local document cache
-    const docId = currentDocPath.split('/').pop();
-    const docIndex = documents.findIndex((d) => d.id === docId);
-    if (docIndex !== -1) {
-      documents[docIndex].data = parsedData;
-    }
+    if (doc) doc.data = parsedData;
 
     // Update JSON viewer and switch back
-    const $jsonContent = document.getElementById('doc-json-content');
-    if ($jsonContent) {
-      $jsonContent.textContent = JSON.stringify(parsedData, null, 2);
+    if (currentDocPath === docPath) {
+      const $jsonContent = document.getElementById('doc-json-content');
+      if ($jsonContent) $jsonContent.textContent = JSON.stringify(parsedData, null, 2);
     }
-
-    showViewer();
+    if (isStillOpen()) showViewer();
   } catch (error) {
     console.error('Failed to save document:', error);
-    if ($error) {
+    if ($error && isStillOpen()) {
       $error.textContent = `Save failed: ${error.message}`;
       $error.classList.remove('d-none');
+      setSaveBusy(false);
+    } else {
+      omega.utilities.showNotification(`Failed to save ${docPath}: ${error.message}`, { type: 'danger' });
     }
-  }
-
-  if ($saveBtn) {
-    $saveBtn.disabled = false;
-    $saveBtn.innerHTML = `<i class="fa-solid fa-floppy-disk fa-sm me-1"></i> Save`;
   }
 }
 
@@ -561,6 +516,7 @@ async function runQuery(data) {
   value = parseQueryValue(value);
 
   // Reset state
+  const isNewest = beginList();
   documents = [];
   lastDoc = null;
   isQueryActive = true;
@@ -570,19 +526,14 @@ async function runQuery(data) {
   if ($clearQuery) $clearQuery.classList.remove('d-none');
 
   try {
-    const firestore = omega.firestore;
-    const snapshot = await firestore.collection(currentCollection)
+    const snapshot = await omega.firestore.collection(currentCollection)
       .where(field, operator, value)
       .limit(PAGE_SIZE)
       .get();
 
-    if (!snapshot.empty) {
-      lastDoc = snapshot.docs[snapshot.docs.length - 1];
-      snapshot.docs.forEach((doc) => {
-        documents.push({ id: doc.id, data: doc.data() });
-      });
-    }
+    if (!isNewest()) return;
 
+    addDocuments(snapshot);
     renderDocuments();
 
     if (documents.length === 0) {
@@ -590,7 +541,7 @@ async function runQuery(data) {
     }
   } catch (error) {
     console.error('Query failed:', error);
-    showDocsEmpty(`Query error: ${error.message}`);
+    if (isNewest()) showDocsEmpty(`Query error: ${error.message}`);
   }
 }
 
@@ -628,6 +579,7 @@ function updateBreadcrumb(segments) {
   if ($root) {
     $root.addEventListener('click', (e) => {
       e.preventDefault();
+      beginList();
       currentCollection = '';
       currentDocPath = null;
       documents = [];
@@ -674,6 +626,8 @@ function showDocumentsView() {
   const $docView = document.getElementById('view-document');
   if ($docsView) $docsView.classList.remove('d-none');
   if ($docView) $docView.classList.add('d-none');
+
+  endSave();
 }
 
 function showDocsLoading() {
@@ -714,6 +668,8 @@ function showViewer() {
   if ($editorWrapper) $editorWrapper.classList.add('d-none');
   if ($editBtn) $editBtn.classList.remove('d-none');
   if ($error) $error.classList.add('d-none');
+
+  endSave();
 }
 
 function showEditor() {

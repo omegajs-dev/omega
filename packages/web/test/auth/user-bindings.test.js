@@ -15,7 +15,7 @@ const cheerio = require('cheerio');
 const { paintIdentity } = require('@omega.js/client/modules/identity-paint.js');
 const { callPage } = require('../../dist/vendor/devkit/test/page-call.js');
 
-const { authSite, ORIGIN } = require('../lib/auth-site.js');
+const { signedIn, ORIGIN } = require('../lib/auth-site.js');
 const { buildWith, buildSite, miniData } = require('../lib/build.js');
 const { googleAuth, AUTH } = require('../lib/google-auth.js');
 
@@ -176,16 +176,14 @@ function sessionCheck() {
 async function signedInSite(t) {
   const google = sessionCheck();
   const nav = markup((await miniPages()).get('/'), NAV_CORNER);
-  const { tab, requests } = await authSite(t, {
+  const { tab, requests } = await signedIn(t, {
+    email: ADA.email,
     pages: { '/': nav, '/blog': nav, '/pricing': nav },
     routes: { [AUTH.lookup]: google.route, ...PICTURE },
   });
   const { page } = tab;
-  await page.evaluateOnNewDocument(recordFrames, `(${partsOf})`);
-  await tab.open('/signin');
-  await tab.signIn(ADA.email);
-  await tab.lands('/');
   await landed(page);
+  await page.evaluateOnNewDocument(recordFrames, `(${partsOf})`);
 
   const person = await page.evaluate(partsOf);
   assert.deepStrictEqual([person.signedIn, person.signUp, person.email], [[true], [false], [ADA.email]], 'the premise: they are signed in');

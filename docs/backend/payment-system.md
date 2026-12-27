@@ -854,7 +854,7 @@ Reprocessing never books a payment twice: the trigger's staleness guard and its 
   - `completed`: the webhook pipeline closes an existing cart on a completed purchase and creates none. The browser may restart it.
     - A completed purchase is a paid subscription start, a trial start included, a win-back or a one-time purchase (`PURCHASE_TRANSITIONS` in `transitions/index.js`).
     - A failed payment, a refund or any other payment event leaves a cart as it is.
-    - The cron also closes one for a paying subscriber, a missing user, or a `productId` no config product holds (logged as an unresolved product, mailed nothing).
+    - The cron also closes one for a paying subscriber, a missing user, or a `productId` no config product holds (logged as an unresolved product, mailed nothing), and each due one while the reminders are off.
   - `exhausted`: the cron sent the last reminder. No browser write restarts it, so a finished run of five is final.
 - The checkout page reads the cart on load, signed-in buyers only, fire-and-forget:
   - none, or `completed`: it writes a new cart (`status: 'pending'`, `reminderIndex: 0`, `nextReminderAt: now + REMINDER_DELAYS[0]`);
@@ -872,6 +872,9 @@ Reprocessing never books a payment twice: the trigger's staleness guard and its 
 - **A reminder is sent once.** The cart moves to its next reminder, or to `exhausted` after the last one, BEFORE the email is sent.
   - A reminder whose send fails goes out with the next run, for an hour after it was due. Then it is left out.
   - A write that fails sends nothing for that cart in that run, and a run that dies between the two costs one reminder, never a repeat.
+- **`payment.cartReminders.enabled: false` turns the reminders off.** They are on until the brand or its company writes that.
+  - While they are off, a cart whose reminder falls due is closed as `completed` with no mail. So turning them on again mails nobody about an old cart.
+  - The run logs `Abandoned cart reminders: disabled (payment.cartReminders.enabled = false), <n> due cart(s) closed`.
 
 ### Trial lapse sweep
 

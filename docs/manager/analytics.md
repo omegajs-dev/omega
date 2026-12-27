@@ -34,8 +34,8 @@ The cross-framework event contract — the catalog, the placement rule, consent 
 - **Where an answer is saved** ([company.md](company.md#where-an-answer-is-saved)): the Google Analytics account (`accountId`), the TikTok developer app (`appId`) and the Google app's two keys for every brand of the company.
   - The Meta and TikTok ad accounts and their two tokens stay in the brand: at the company they would make a pixel for each brand.
 
-**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` (the `analytics.edit` scope;
-the sign-in every Google service shares, the brand's own file or its company's, [cloud.md § Config](cloud.md#config)), plus `META_ACCESS_TOKEN` and
+**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` (the sign-in every Google service
+shares, the brand's own file or its company's, [cloud.md § Config](cloud.md#config)), plus `META_ACCESS_TOKEN` and
 `TIKTOK_ACCESS_TOKEN` — the names `@omega.js/backend` reads. Both pixel tokens are OPTIONAL
 (`gates: false`): a pixel-only brand is never asked for a Google credential, and a Google-only
 brand is never gated on a pixel token. Each stream's Measurement Protocol secret goes to the

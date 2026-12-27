@@ -2,9 +2,11 @@ import { shownLink } from '@omega.js/client/modules/shown-link.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { identify } from '__main_assets__/js/libs/analytics.js';
 import { holdsSignIn } from '__main_assets__/js/libs/auth/address-credentials.js';
+import { askAfterSignIn } from '__main_assets__/js/libs/auth/arrival.js';
 import { retryOrphanCleanup } from '__main_assets__/js/libs/auth/orphan.js';
 import { followReturnUrl, keepPageBefore, keepReturnUrl, readReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { pageOf } from '__main_assets__/js/libs/auth/routes.js';
+import { addressToReturn } from '__main_assets__/js/libs/auth/sign-in-address.js';
 import { claimTicks, isOpenBeforeTerms } from '__main_assets__/js/libs/auth/terms.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
@@ -67,8 +69,8 @@ export default function ({ omega }) {
       const url = new URL(window.location.href);
       const authSignout = url.searchParams.get('authSignout');
 
-      // Log
-      logger.log('state changed:', state);
+      // Never the state whole: it holds the account
+      logger.log('state changed:', { uid: user.uid, plan: user.plan, denied: state.denied, stale: state.stale });
 
       // A reverse-signup is in progress (libs/auth/oauth.js#reverseAccidentalSignup
       // sets and clears the flag). Without this, the account about to be deleted
@@ -165,13 +167,6 @@ export default function ({ omega }) {
           return;
         }
 
-        // Prompt for push notification subscription (fire-and-forget), once for each person
-        if (isNew) {
-          omega.notifications.subscribe().catch((e) => {
-            logger.warn('Notification subscribe failed:', e.message);
-          });
-        }
-
         // Check if page requires user to be unauthenticated (e.g., signin page)
         if (policy === 'unauthenticated') {
           // The ticks of a sign-up belong to the account that just appeared here, and the
@@ -190,6 +185,11 @@ export default function ({ omega }) {
           logger.warn('User missing required roles:', requiredRoles);
           redirect(authenticated);
           return;
+        }
+
+        // They stay on this page (fire-and-forget), once for each person
+        if (isNew) {
+          askAfterSignIn(user);
         }
       } else {
         // User is not authenticated
@@ -249,24 +249,6 @@ function redirect(url, returnUrl) {
 
   // Redirect to the new URL
   window.location.href = newURL;
-}
-
-/**
- * This page's whole address, to come back to. `/token` leaves a sign-in token in its own
- * for the extension, and that is not handed on: another page's address and its history
- * would hold it.
- * @param {URL} url
- * @returns {string}
- */
-function addressToReturn(url) {
-  const address = new URL(url);
-
-  // Asked first: a delete writes the query anew, changed or not
-  if (address.searchParams.has('authToken')) {
-    address.searchParams.delete('authToken');
-  }
-
-  return address.href;
 }
 
 // LEGACY: Translate older desktop app auth params to this page's format

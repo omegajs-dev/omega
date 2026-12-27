@@ -1,16 +1,16 @@
 /**
  * The frequent cron ensures the five recurring campaigns (created when missing,
- * enforced fields put back, none with campaigns off, no newsletter with it off),
+ * enforced fields put back, each only while its list and its own switch are both on),
  * and runs a newsletter generator campaign: an empty generation retries, the
  * attempts cap skips a recurring occurrence and fails a one-off. Each definition is
  * stamped with the clock's whole second.
  *
  * The real cron, in-process with the real `ctx` on the emulator, on an instance of
- * each case's own whose two switches the case sets (the run's brand may set them
- * either way). The five recurring ids are global, so the first step deletes them.
+ * each case's own whose switches the case sets (the run's brand may set them
+ * either way). The five recurring ids are global, so each case that reads them starts them anew.
  */
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, SPAWN_TIMEOUT, SUITE_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, emulator, SPAWN_TIMEOUT, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const { GENERATOR_MAX_ATTEMPTS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const { recurringCampaigns } = require('../../../dist/omega/libraries/email/recurring-campaigns.js');
@@ -19,13 +19,11 @@ const { recurringNewsletter } = require('../../lib/_campaign-harness.js');
 
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
 
-const IDS = [
-  '_recurring-sale-free',
-  '_recurring-sale-churned-trial',
-  '_recurring-sale-churned-paid',
-  '_recurring-sale-cancelled',
-  '_recurring-newsletter',
-];
+const SALES = ['_recurring-sale-free', '_recurring-sale-churned-trial', '_recurring-sale-churned-paid', '_recurring-sale-cancelled'];
+const IDS = [...SALES, '_recurring-newsletter'];
+
+// A list the brand wrote no line about
+const UNWRITTEN = { enabled: undefined, recurring: undefined };
 
 /** Every recurring campaign doc, keyed by id; a missing one reads null. */
 async function readAll(firestore) {
@@ -39,20 +37,32 @@ async function readAll(firestore) {
 }
 
 /**
- * One cron run on the case's own instance, its campaigns switch `enabled` and its newsletter section
- * on with `newsletter` laid over it, where an undefined key is one the brand never wrote.
+ * One cron run on the case's own instance. Both lists are on, and omega's own campaigns in each, with
+ * `campaigns` and `newsletter` laid over them, where an undefined key is one the brand never wrote.
  */
-async function runCron({ enabled = true, newsletter = {} } = {}) {
+async function runCron({ campaigns = {}, newsletter = {} } = {}) {
   const { ctx, config } = await emulator();
+  const on = { enabled: true, recurring: { enabled: true } };
   const omega = stagedOmegaWith(config, (staged) => {
     staged.marketing = {
       ...staged.marketing,
-      campaigns: { ...staged.marketing?.campaigns, enabled },
-      newsletter: { ...staged.marketing?.newsletter, enabled: true, ...newsletter },
+      campaigns: { ...staged.marketing?.campaigns, ...on, ...campaigns },
+      newsletter: { ...staged.marketing?.newsletter, ...on, ...newsletter },
     };
   });
 
   await cron({ ctx, omega });
+}
+
+/** Delete the five, then one cron run on `sections`, runCron's: what is there after it, that run made. */
+async function makeAll(sections) {
+  const { firestore } = await emulator();
+
+  for (const id of IDS) {
+    await firestore.delete(`marketing-campaigns/${id}`);
+  }
+
+  await runCron(sections);
 }
 
 /** Write the case's own due campaign doc, deleted when the case ends. */
@@ -84,31 +94,11 @@ async function deleteDraft(t, postId) {
 }
 
 describe('The frequent cron ensures the recurring campaigns', () => {
-  const step = steps();
-
-  test('starts-with-no-recurring-campaign', step(async () => {
-    const { firestore } = await emulator();
-
-    for (const id of IDS) {
-      await firestore.delete(`marketing-campaigns/${id}`);
-    }
-
-    assert.deepEqual(Object.values(await readAll(firestore)), [null, null, null, null, null]);
-  }));
-
-  test('a-brand-with-campaigns-off-gets-none', step(async () => {
-    const { firestore } = await emulator();
-
-    await runCron({ enabled: false });
-
-    assert.deepEqual(Object.values(await readAll(firestore)), [null, null, null, null, null], 'no recurring campaign is created');
-  }));
-
-  test('the-cron-run-creates-all-five', step(async () => {
+  test('the-cron-run-creates-all-five', async () => {
     const { firestore } = await emulator();
     const now = Math.round(Date.now() / 1000);
 
-    await runCron();
+    await makeAll();
     const docs = await readAll(firestore);
 
     for (const id of IDS) {
@@ -121,31 +111,34 @@ describe('The frequent cron ensures the recurring campaigns', () => {
 
     assert.equal(docs['_recurring-newsletter'].generator, 'newsletter');
     assert.deepEqual(docs['_recurring-sale-free'].settings.segments, ['subscription_free']);
-  }));
+  });
 
-  test('a-second-run-changes-nothing', step(async () => {
+  test('a-second-run-changes-nothing', async () => {
     const { firestore } = await emulator();
-    const before = await readAll(firestore);
 
+    await makeAll();
+    const before = await readAll(firestore);
     await runCron();
 
     assert.deepEqual(await readAll(firestore), before);
-  }));
+  });
 
-  test('an-edited-non-enforced-field-survives-a-run', step(async () => {
+  test('an-edited-non-enforced-field-survives-a-run', async () => {
     const { firestore } = await emulator();
 
+    await makeAll();
     await firestore.set('marketing-campaigns/_recurring-sale-free', { settings: { subject: 'The brand edited this' } }, { merge: true });
     await runCron();
 
     const doc = await firestore.get('marketing-campaigns/_recurring-sale-free');
     assert.equal(doc.settings.subject, 'The brand edited this');
-  }));
+  });
 
-  test('an-edited-enforced-field-is-put-back', step(async () => {
+  test('an-edited-enforced-field-is-put-back', async () => {
     const { firestore } = await emulator();
 
-    await firestore.set('marketing-campaigns/_recurring-sale-free', { settings: { sender: 'hello', segments: ['subscription_paid'] } }, { merge: true });
+    await makeAll();
+    await firestore.set('marketing-campaigns/_recurring-sale-free', { settings: { subject: 'The brand edited this', sender: 'hello', segments: ['subscription_paid'] } }, { merge: true });
     await firestore.set('marketing-campaigns/_recurring-newsletter', { generator: 'digest' }, { merge: true });
     await runCron();
 
@@ -156,15 +149,15 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.deepEqual(sale.settings.segments, ['subscription_free']);
     assert.equal(sale.settings.subject, 'The brand edited this', 'the brand\'s own edit is untouched');
     assert.equal(newsletter.generator, 'newsletter');
-  }));
+  });
 
-  test('a-due-newsletter-with-the-newsletter-off-skips-its-occurrence', step(async () => {
+  test('a-due-newsletter-with-the-newsletter-off-skips-its-occurrence', async () => {
     const { firestore } = await emulator();
     const now = Math.round(Date.now() / 1000);
     const history = () => firestore.collection('marketing-campaigns').where('generatedFrom', '==', '_recurring-newsletter').get();
     const historyBefore = (await history()).size;
 
-    await firestore.set('marketing-campaigns/_recurring-newsletter', { sendAt: now - 3600, status: 'pending' }, { merge: true });
+    await firestore.set('marketing-campaigns/_recurring-newsletter', { ...recurringNewsletter().doc, sendAt: now - 3600 });
     await runCron({ newsletter: { enabled: false } });
 
     const doc = await firestore.get('marketing-campaigns/_recurring-newsletter');
@@ -173,9 +166,9 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.ok(doc.sendAt > now, `sendAt advances to a future occurrence, got ${doc.sendAt}`);
     assert.equal(doc.generatorAttempts, undefined, 'the generator never ran');
     assert.equal((await history()).size, historyBefore, 'no history doc is written');
-  }));
+  });
 
-  test('a-due-one-off-newsletter-with-the-newsletter-off-is-failed', step(async (t) => {
+  test('a-due-one-off-newsletter-with-the-newsletter-off-is-failed', async (t) => {
     const { firestore } = await emulator();
     const now = Math.round(Date.now() / 1000);
 
@@ -192,51 +185,47 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.equal(doc.status, 'failed');
     assert.match(doc.error, /marketing\.newsletter\.enabled/, 'the error names the switch');
     assert.equal(doc.generatorAttempts, undefined, 'the generator never ran');
-  }));
+  });
 
-  for (const [how, newsletter] of [
-    ['the-newsletter-off', { enabled: false }],
-    ['no-line-about-the-newsletter', { enabled: undefined }],
-    ['beehiiv-off', { providers: { beehiiv: false } }],
+  for (const [who, sections, made] of [
+    ['that-writes-nothing', { campaigns: UNWRITTEN, newsletter: UNWRITTEN }, []],
+    ['with-the-sales-switch-alone', { campaigns: { enabled: undefined }, newsletter: UNWRITTEN }, SALES],
+    ['with-the-newsletters-switch-alone', { campaigns: UNWRITTEN, newsletter: { enabled: undefined } }, ['_recurring-newsletter']],
+    ['with-the-campaigns-list-off', { campaigns: { enabled: false } }, ['_recurring-newsletter']],
+    ['with-the-newsletter-list-off', { newsletter: { enabled: false } }, SALES],
+    ['with-beehiiv-off', { newsletter: { providers: { beehiiv: false } } }, SALES],
   ]) {
-    test(`a-brand-with-${how}-gets-the-four-sales-and-no-newsletter`, step(async () => {
+    test(`a-brand-${who}-gets-${made.length}-of-the-five-and-a-deleted-one-of-the-rest-stays-gone`, async () => {
       const { firestore } = await emulator();
 
-      for (const id of IDS) {
-        await firestore.delete(`marketing-campaigns/${id}`);
-      }
-
-      await runCron({ newsletter });
+      await makeAll(sections);
       const docs = await readAll(firestore);
 
-      for (const id of IDS.filter((id) => id !== '_recurring-newsletter')) {
-        assert.ok(docs[id], `${id} is created`);
-      }
-
-      assert.equal(docs['_recurring-newsletter'], null, 'no newsletter campaign is created');
-    }));
+      assert.deepEqual(IDS.filter((id) => docs[id]), made);
+    });
   }
 
   for (const [how, providers] of [['no-providers', undefined], ['an-empty-providers', {}]]) {
-    test(`a-brand-with-${how}-keeps-its-newsletter`, step(async () => {
+    test(`a-brand-with-${how}-keeps-its-newsletter`, async () => {
       const { firestore } = await emulator();
 
-      await firestore.delete('marketing-campaigns/_recurring-newsletter');
-      await runCron({ newsletter: { providers } });
+      await makeAll({ newsletter: { providers } });
 
       assert.ok(await firestore.get('marketing-campaigns/_recurring-newsletter'), 'the default provider keeps it on');
-    }));
+    });
   }
 
-  test('an-existing-newsletter-campaign-is-left-alone-with-beehiiv-off', step(async () => {
-    const { firestore } = await emulator();
-    const before = { ...(await firestore.get('marketing-campaigns/_recurring-newsletter')), generator: 'the-brand-edited-this' };
+  for (const [how, newsletter] of [['beehiiv-off', { providers: { beehiiv: false } }], ['its-own-switch-off', { recurring: undefined }]]) {
+    test(`an-existing-newsletter-campaign-is-left-alone-with-${how}`, async () => {
+      const { firestore } = await emulator();
+      const before = { ...recurringNewsletter().doc, generator: 'the-brand-edited-this' };
 
-    await firestore.set('marketing-campaigns/_recurring-newsletter', before);
-    await runCron({ newsletter: { providers: { beehiiv: false } } });
+      await firestore.set('marketing-campaigns/_recurring-newsletter', before);
+      await runCron({ newsletter });
 
-    assert.deepEqual(await firestore.get('marketing-campaigns/_recurring-newsletter'), before);
-  }));
+      assert.deepEqual(await firestore.get('marketing-campaigns/_recurring-newsletter'), before);
+    });
+  }
 });
 
 describe('The frequent cron runs a newsletter generator campaign', () => {

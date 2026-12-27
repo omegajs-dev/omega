@@ -11,6 +11,7 @@
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
+const { lacksRole } = require('../../../lib/google-auth.js');
 
 // A fresh IAM grant can take a few seconds to propagate to API authz.
 const PROPAGATION_PROBES = 8;
@@ -46,23 +47,21 @@ function gcloud(args, { env = process.env } = {}) {
  * @param {Function} [spec.log] - line logger (default console.log)
  * @param {number} [spec.delayMs] - propagation retry delay override
  * @returns {Promise<{healed: boolean, probed: boolean, grantor?: string, manageEmail?: string, roles?: string[]}|null>} Null: planned, or refused by every account
- * @throws {Error} Google's refusal, when there is no account to ask
+ * @throws {Error} Google's refusal, when there is no account to ask, or when it is not for a missing role
  */
 async function ensureProjectAccess(context, { firebaseApi, projectId, env, exec = (args) => gcloud(args, { env }), log = console.log, delayMs = PROPAGATION_DELAY_MS }) {
   if (typeof firebaseApi.probeProjectAccess !== 'function') {
     return { healed: false, probed: false };
   }
 
-  // null = accessible; a PERMISSION_DENIED error object = the seam;
-  // anything else (network, 404, …) is a genuine fault and rethrows.
+  // null = accessible; an error object = the missing role, the seam. Anything else
+  // (network, 404, a permission the sign-in was never given) no role mends: it rethrows.
   const probe = async () => {
     try {
       await firebaseApi.probeProjectAccess(projectId);
       return null;
     } catch (error) {
-      if (error.status === 'PERMISSION_DENIED' || error.status === 403) {
-        return error;
-      }
+      if (lacksRole(error)) return error;
       throw error;
     }
   };

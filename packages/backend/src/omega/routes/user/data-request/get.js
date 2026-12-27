@@ -178,10 +178,11 @@ export default async ({ ctx, omega, user, data }) => {
   // Before the answer: a function that has answered may send nothing more
   await sendDownloadEmail(ctx, user, requestId, downloads);
 
+  // Never printed: it is the person's whole account
   return ctx.respond({
     request: { id: requestId, ...request, downloads: downloads },
     data: exported,
-  });
+  }, { log: false });
 };
 
 /**

@@ -30,7 +30,7 @@ describe('the mail of a deleted account', () => {
     const res = recordingResponse();
     const { omega, ctx, logs, mails } = ownMailer({ admin: own.admin, exchange: { req: { method: 'DELETE', headers: {}, query: {}, body: {} }, res }, user });
     const out = [];
-    const real = ctx.email.send;
+    const real = ctx.email.send.bind(ctx.email);
     t.mock.method(globalThis, 'fetch', async () => Response.json({}));
 
     ctx.email.send = async (settings) => {

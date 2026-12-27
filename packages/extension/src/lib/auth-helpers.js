@@ -51,14 +51,12 @@ export async function syncWithBackground(omega) {
   // loads a route or authenticates.
   omega.request(WAKEUP_ROUTE, { wakeup: true });
 
-  // Wait for @omega.js/client auth state to settle FIRST (prevents race conditions)
-  const localState = await new Promise(resolve => {
-    omega.auth.listen({ once: true }, resolve);
-  });
+  // Wait until this page knows who is signed in FIRST (prevents race conditions)
+  const { uid } = await omega.auth.getUser();
 
-  syncLogger.log('Local auth state settled, UID:', localState.user.uid);
+  syncLogger.log('Local auth state settled, UID:', uid);
 
-  await tellBackground(omega, localState);
+  await tellBackground(omega, omega.auth.state);
 }
 
 /**
@@ -108,7 +106,7 @@ async function tellBackground(omega, state) {
 
     // Need to sign in with token
     if (response.customToken) {
-      syncLogger.log('Syncing with background...', response.user?.email);
+      syncLogger.log(`Syncing with background... uid=${response.user?.uid}`);
       await omega.auth.signInWithCustomToken(response.customToken);
       syncLogger.log('Synced successfully');
     }
@@ -118,12 +116,12 @@ async function tellBackground(omega, state) {
   }
 }
 
-// Sign this page out on background's word
+// End this page's own session on background's word
 async function signOutPage(omega) {
   dismissed.add(omega);
 
   try {
-    await omega.auth.signOut();
+    await omega.auth._signOutSession();
   } catch (error) {
     dismissed.delete(omega);
     throw error;
@@ -228,15 +226,13 @@ export function setupSignOutListener(omega) {
 }
 
 /**
- * Register the extension's own auth triggers on the shared click-trigger
- * registry. `omega-signin` and `omega-account` are surface-specific (only
- * an extension opens a brand page in a new tab), so the extension owns them
- * here; `omega-signout` comes from @omega.js/client (setupSignOutListener
- * detects the sign-out and notifies background).
+ * Register the extension's own auth trigger on the shared click-trigger
+ * registry: `omega-account` opens the brand's /account page in a new tab, and
+ * only an extension has tabs. `omega-signin` and `omega-signout` come from
+ * @omega.js/client, over this page's `_signIn()` and `_signOut()`.
  * @param {Object} omega - the page context's Omega instance
  */
 export function setupAuthEventListeners(omega) {
-  omega.triggers.register('signin', () => omega.signIn());
   omega.triggers.register('account', () => omega.extension.tabs.create({
     url: sitePage(omega.getWebsiteUrl(), '/account').href,
   }));

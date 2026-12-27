@@ -10,7 +10,7 @@ const { SUBSCRIPTION_CADENCES, cadenceFor } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const namingResource = require('../naming-resource.js');
-
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 // The config of each env object, built on its first init()
 const cachedConfigs = new WeakMap();
@@ -177,13 +177,13 @@ const Chargebee = {
         } catch (e) {
           // Invalid JSON in pass_thru_content — skip this page, but never silently:
           // a malformed pass_thru is why a checkout's UID went unresolved
-          ctx.error(`resolveUidFromHostedPage(): Invalid JSON in pass_thru_content on hosted page ${hp.id || 'unknown'} (skipping): ${e.message}`);
+          ctx.error(`resolveUidFromHostedPage(): Invalid JSON in pass_thru_content on hosted page ${hp.id || 'unknown'} (skipping): ${redactTextForLog(e.message)}`);
         }
       }
 
       return null;
     } catch (e) {
-      ctx.log(`resolveUidFromHostedPage failed: ${e.message}`);
+      ctx.log(`resolveUidFromHostedPage failed: ${redactTextForLog(e.message)}`);
       return null;
     }
   },
@@ -513,7 +513,7 @@ function parseMetaData(resource) {
     } catch (e) {
       // Invalid JSON — fall through to legacy, but say so: a malformed meta_data
       // is why a resource's uid/orderId came back empty
-      console.error(`[@omega.js/backend:payment:chargebee] parseMetaData(): Invalid JSON in meta_data on ${resource.id || 'unknown'} (falling back to cf_* fields): ${e.message}`);
+      console.error(`[@omega.js/backend:payment:chargebee] parseMetaData(): Invalid JSON in meta_data on ${resource.id || 'unknown'} (falling back to cf_* fields): ${redactTextForLog(e.message)}`);
     }
   }
 

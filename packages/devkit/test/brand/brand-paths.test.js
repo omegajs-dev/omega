@@ -1,6 +1,6 @@
 /**
  * The guard of the one cascade: what a company and its brands can share is found
- * through @omega.js/config's `levelFile`, `levelDir` or `levelTree`. A path built
+ * through @omega.js/config's `levelFile`, `levelDir` or `heldFile`. A path built
  * straight on a brand's or a company's root, or holding `.omega`, asks one level
  * alone, so each one in the packages' code is on the list below with the reason.
  * An answer is saved the same way: one manager file writes a config value and one a
@@ -17,6 +17,8 @@ const { PACKAGES_DIR, productionFiles, parse, visit } = require('../lib/_product
 
 // The lookup itself, which joins each level's root
 const LOOKUP = path.join(PACKAGES_DIR, 'config', 'src', 'levels.js');
+// The env schema's rows, the one home of a kept file's path
+const ROWS = /^config\/src\/env-schema(-\w+)?\.js$/;
 
 const ROOTS = new Set(['brandRoot', 'companyRoot', 'companyDir']);
 
@@ -25,16 +27,6 @@ const ONE_LEVEL = {
   'a name or a folder handed to the lookup, or the config and `.env` chain reading every level itself': [
     'config/src/env.js {ENV_FILE}',
     'config/src/load.js config/{FILE_NAME}',
-    'devkit/src/service-account.js {SECRETS_DIR}',
-    'devkit/src/signing-tree.js .omega/certificates/apple',
-    'manager/src/lib/google-auth.js .omega/auth',
-  ],
-  'a Firebase key, and the sign-in client saved beside it, open one project': [
-    'devkit/src/service-account.js .omega/secrets',
-    'manager/src/services/account/index.js {SERVICE_ACCOUNT_REL}',
-    'manager/src/services/cloud/ensure/authentication.js {GOOGLE_OAUTH_REL}',
-    'manager/src/services/cloud/ensure/service-account.js {SERVICE_ACCOUNT_REL}',
-    'manager/src/services/migrations/index.js {SERVICE_ACCOUNT_REL}',
   ],
   'a brand is a repo of its own: its packages, targets, workflows, tests and agent settings': [
     'config/src/ports.js targets',
@@ -72,8 +64,6 @@ const ONE_LEVEL = {
     'manager/src/company-init.js {relative}',
     'manager/src/devlog/lib/publish-website.js {relativePath}',
     'manager/src/lib/answer-home.js {file}',
-    'manager/src/lib/company-scaffold.js .omega/certificates/apple/certificates',
-    'manager/src/lib/company-scaffold.js .omega/certificates/apple/csr',
     'manager/src/lib/scaffold.js {path}',
     'manager/src/services/assets/ensure/logo-gen.js {source}',
     'manager/src/services/assets/index.js {BRANDMARK_SOURCE}',
@@ -109,7 +99,6 @@ const ONE_LEVEL = {
   'a message naming the place': [
     'devkit/src/deploy-snapshot.js {WORKFLOWS_DIR}',
     'devkit/src/deploy.js .github/workflows',
-    'manager/src/services/cloud/ensure/service-account.js .omega/secrets/',
     'manager/src/services/edge/ensure/workers.js workers/{script}',
   ],
   'the folder\'s name, for git or a build\'s fingerprint to pass over': [
@@ -118,7 +107,7 @@ const ONE_LEVEL = {
   ],
   'a dev session watches each level\'s own files': [
     'backend/src/cli/utils/stage-functions.js config',
-    'backend/src/cli/utils/stage-functions.js {SECRETS_DIR}',
+    'backend/src/cli/utils/stage-functions.js {heldFolder()}',
   ],
   'the machine\'s own folder, above every level': [
     'devkit/src/omega-home.js .omega',
@@ -220,7 +209,7 @@ function callLines(source, names) {
 
 describe('brand-paths', () => {
   test('every path built on a brand\'s or a company\'s root is on the list of what one level alone holds, and each on the list is still built', () => {
-    const files = productionFiles().filter((file) => file !== LOOKUP);
+    const files = productionFiles().filter((file) => file !== LOOKUP && !ROWS.test(path.relative(PACKAGES_DIR, file)));
     assert.ok(files.length > 0, 'the walk found no source file, so this case would prove nothing');
 
     const built = files.flatMap((file) => {
@@ -230,7 +219,7 @@ describe('brand-paths', () => {
     const listed = Object.values(ONE_LEVEL).flat();
 
     const offenders = built.filter(({ entry }) => !listed.includes(entry)).map(({ where }) => where);
-    assert.deepStrictEqual(offenders, [], `ask levelFile, levelDir or levelTree for these, or list each with the reason one level alone holds it:\n${offenders.join('\n')}`);
+    assert.deepStrictEqual(offenders, [], `ask levelFile, levelDir or heldFile for these, or list each with the reason one level alone holds it:\n${offenders.join('\n')}`);
 
     const gone = listed.filter((entry) => !built.some((one) => one.entry === entry));
     assert.deepStrictEqual(gone, [], `no file builds these any more, so take each off the list:\n${gone.join('\n')}`);

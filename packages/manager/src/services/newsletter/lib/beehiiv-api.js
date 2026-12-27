@@ -5,12 +5,21 @@
  *
  * Auth: BEEHIIV_API_KEY in the brand .env.
  */
+const { refusedCall } = require('@omega.js/config');
+
+const { callText } = require('../../../lib/key-permissions.js');
+
 const BEEHIIV_API_BASE = 'https://api.beehiiv.com/v2';
+
+// Beehiiv's own word for a permission, which a refusal names in its sentence
+const SCOPE = /\b[a-z_]+:(?:read|write)\b/;
 
 class BeehiivAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
     this.apiKey = options.apiKey || env.BEEHIIV_API_KEY;
+    // Not enumerable: a client that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: env });
   }
 
   async makeRequest(endpoint, options = {}) {
@@ -30,13 +39,23 @@ class BeehiivAPI {
     const data = await response.json();
 
     if (!response.ok) {
-      const reasons = (data.errors || []).map(({ message }) => message).join('; ');
-      const error = new Error(`Beehiiv API error (${response.status}): ${reasons || response.statusText}`);
+      const errors = data.errors || [];
+      const said = errors.map(({ message }) => message).join('; ') || response.statusText;
+      const error = new Error(`Beehiiv API error (${response.status}): ${said}`);
       error.status = response.status;
+      if (errors.some(({ code }) => code === 'TOKEN_FORBIDDEN')) {
+        refusedCall(error, { key: 'BEEHIIV_API_KEY', call: callText(endpoint, options), id: SCOPE.exec(said)?.[0], said, env: this.env });
+      }
       throw error;
     }
 
     return data;
+  }
+
+  /** What this key may do, as `<resource>:<action>`: Beehiiv answers the actions of each resource. */
+  async getScopes() {
+    const { data } = await this.makeRequest('/workspaces/permissions');
+    return Object.entries(data).flatMap(([resource, actions]) => actions.map((action) => `${resource}:${action}`));
   }
 
   /** Fetch every page of a paginated collection endpoint. */

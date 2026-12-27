@@ -12,11 +12,13 @@ import Device from './modules/device.js';
 import Verts from './modules/verts.js';
 import Triggers from './modules/triggers.js';
 import Icons from './modules/icons.js';
+import { startChat } from './modules/chat.js';
 import { createMotion } from './modules/motion.js';
 import { createRequest, mergeUsageIntoBindings } from './modules/request.js';
 import { createLogger } from './modules/logger.js';
 import { pathPrefix } from './modules/path-prefix.js';
 import { FUNCTIONS_REGION, apiAddress } from './modules/api-address.js';
+import { announceStart } from './modules/firebase-databases.js';
 import { loadOnce, loadFirestore, loadMessaging } from './modules/firebase-services.js';
 // The environment is the ONE module's, vendored in at prepare time like every
 // other shared contract this runtime hosts. Its one input in
@@ -29,7 +31,6 @@ import { isLoopback } from './modules/loopback.js';
 
 const firebaseLogger = createLogger('firebase');
 const analyticsLogger = createLogger('analytics');
-const chatsyLogger = createLogger('chatsy');
 const versionLogger = createLogger('version');
 
 // The step that wrote the baked dev map, named in every missing-dev-fact error
@@ -64,11 +65,6 @@ class Omega {
 
     // Configuration from init()
     this.config = {};
-
-    // Runtime state
-    this.state = {
-      serviceWorker: null
-    };
 
     // The session probe's moments are registered ONCE per instance
     this._sessionProbeMomentsWired = false;
@@ -156,6 +152,9 @@ class Omega {
         await this._initializeFirebase();
       } else {
         firebaseLogger.log('Skipped: config has no apiKey (Firebase-less site or empty framework merge blob)');
+
+        // Nobody can be signed in, and the page says so now, as Firebase would
+        this.auth._handleAuthStateChange(null);
       }
 
       // Initialize Analytics when the google provider has an id and a secret. Two
@@ -363,7 +362,8 @@ class Omega {
       pushNotifications: {
         enabled: true,
         config: {
-          autoRequest: 1000 * 60
+          autoRequest: 1000 * 60, // The wait after the first click on a page
+          timeout: 1000 * 60 * 60 * 24 * 7 // The rest between two questions that come by themselves
         }
       },
       validRedirectHosts: [],
@@ -398,17 +398,15 @@ class Omega {
     const merged = mergeValue(defaults, this._canonicalConfiguration(configuration));
 
     // Evaluate string expressions for timeout values
-    if (merged.exitPopup?.config?.timeout) {
-      merged.exitPopup.config.timeout = safeEvaluate(merged.exitPopup.config.timeout);
-    }
+    const timeouts = [
+      ['exitPopup', 'timeout'], ['refreshNewVersion', 'interval'],
+      ['pushNotifications', 'autoRequest'], ['pushNotifications', 'timeout'],
+    ];
 
-    if (merged.pushNotifications?.config?.autoRequest) {
-      merged.pushNotifications.config.autoRequest = safeEvaluate(merged.pushNotifications.config.autoRequest);
-    }
-
-    if (merged.refreshNewVersion?.config?.interval) {
-      merged.refreshNewVersion.config.interval = safeEvaluate(merged.refreshNewVersion.config.interval);
-    }
+    timeouts.forEach(([section, key]) => {
+      const config = merged[section]?.config;
+      if (config?.[key]) config[key] = safeEvaluate(config[key]);
+    });
 
     // Calculate buildTimeISO from buildTime
     if (merged.buildTime) {
@@ -492,7 +490,7 @@ class Omega {
     const authEmulatorUrl = this._localStack() ? this._authEmulatorUrl() : null;
 
     // Dynamically import Firebase v12
-    const { initializeApp } = await import('firebase/app');
+    const { initializeApp, getApp, getApps } = await import('firebase/app');
     const { getAuth, onAuthStateChanged } = await import('firebase/auth');
 
     // If we're in devmode, set the firebase config authDomain to the current host
@@ -503,12 +501,11 @@ class Omega {
     // Initialize Firebase. Re-init guards: if there's already a [DEFAULT] app
     // (live reload, re-init in tests), get the existing one rather than throwing
     // `app/duplicate-app`.
-    const { getApp, getApps } = await import('firebase/app');
     const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
     // Store Firebase references
     this._firebaseApp = app;
-    this._firebaseAuth = getAuth(app);
+    this._firebaseAuth = announceStart(app, getAuth(app));
 
     // A LOCAL stack (`_localStack()`: development, or a testing run handed a dev
     // port map) talks to the emulators, never live Firebase; production never
@@ -538,21 +535,13 @@ class Omega {
     onAuthStateChanged(this._firebaseAuth, (user) => {
       // The auth module builds the one state for this change and lands it on
       // every consumer. Not awaited: its account fetch must never block
-      // Firebase's callback, and the Chatsy/analytics calls below need none of it.
+      // Firebase's callback, and the analytics call below needs none of it.
       this.auth._handleAuthStateChange(user);
 
       // Analytics follows auth: the identity on every runtime (user_id =
       // uuidv5(uid, namespace)), plus the login/logout events on the runtimes
       // that own them; web's auth pages fire their own
       this.analytics.handleAuthChange(user);
-
-      // Update Chatsy with current user
-      // (the identity, not `this.auth.user`: the User for this change lands
-      // only after its account fetch, and Chatsy needs no account fields)
-      if (this._chatsy) {
-        const identity = this.auth._identity(user);
-        this._chatsy.setUser(identity ? { id: identity.uid, email: identity.email, firstName: identity.displayName, photoURL: identity.photoURL } : null);
-      }
     });
 
     // Firebase checks the saved session only at page load and the hourly refresh, and an
@@ -577,6 +566,16 @@ class Omega {
         });
       }
     }
+  }
+
+  // What `omega.auth.signIn()` and `omega.auth.signOut()` do here. A host whose session lives
+  // elsewhere, or whose sign-in opens a page, brings its own two
+  async _signIn() {
+    throw new Error('omega.auth.signIn(): this surface starts no sign-in of its own');
+  }
+
+  async _signOut() {
+    await this.auth._signOutSession();
   }
 
   // Getters for Firebase services
@@ -768,17 +767,8 @@ class Omega {
     return config.settings ? { settings: config.settings } : {};
   }
 
-  async _initializeChatsy() {
-    try {
-      const { default: Chatsy } = await import('chatsy');
-      const config = this.config.inbound.chat.providers.chatsy;
-
-      this._chatsy = new Chatsy(config.agentId, this._chatsyOptions(config));
-
-      chatsyLogger.log('Initialized');
-    } catch (error) {
-      chatsyLogger.error('Failed to initialize:', error);
-    }
+  _initializeChatsy() {
+    return startChat(this, this.config.inbound.chat.providers.chatsy);
   }
 
   _startVersionCheck() {

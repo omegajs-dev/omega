@@ -9,6 +9,7 @@ import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
 import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { clearConsentErrorOnChange, readTicks, validateConsent } from '__main_assets__/js/libs/auth/terms.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
@@ -63,6 +64,8 @@ export default async function () {
   agreeForm.on('submit', async ({ data }) => {
     say('');
 
+    const { uid } = omega.auth.user;
+
     try {
       const { agreed } = await omega.auth.sendActivity({ consent: readTicks(data, 'agree') });
 
@@ -71,25 +74,31 @@ export default async function () {
       }
     } catch (error) {
       // The line stays on the page, where the form's own notice goes away
-      say(error.message);
+      if (isStillHere(uid)) {
+        say(error.message);
+      }
+
       throw error;
     }
 
     trackTerms('agree');
-    followReturnUrl();
+
+    if (isStillHere(uid)) {
+      followReturnUrl();
+    }
   });
 
   // Runs once the form's own work, the account's deletion, is done
   deleteForm.on('submit', () => trackTerms('delete'));
 
-  // What a press on `.omega-signout` runs once the person has said yes to its question. A
-  // deletion, and a session that ends elsewhere, sign them out without it
-  omega.signOut = async () => {
-    await omega.auth.signOut();
-    trackTerms('sign_out');
-  };
-
   clearConsentErrorOnChange();
+
+  // The boxes are emptied when somebody else signs in, a change no person made: the error on
+  // them goes with it too
+  agreeForm.$form.addEventListener('reset', () => {
+    document.getElementById('consent-legal').dispatchEvent(new Event('change'));
+  });
+
   $retry.addEventListener('click', () => window.location.reload());
 
   // Both forms act for the person signed in, so neither goes before the page knows them
@@ -101,17 +110,29 @@ export default async function () {
     say('We could not check your sign-in. Check your connection and try again.', { retry: true });
   }, ACCOUNT_TIMEOUT_MS);
 
-  omega.auth.listen({ once: true }, ({ user }) => {
+  omega.auth.getUser().then(({ authenticated }) => {
     clearTimeout(deadline);
 
     // The page guard leads a signed-out visitor to sign in
-    if (!user.authenticated) {
+    if (authenticated) {
+      forms.forEach((form) => form.resolveGate('account'));
+    }
+  });
+
+  omega.auth.listen({}, ({ user }, last) => {
+    // The same person, a changed account say
+    if (last?.user.uid === user.uid) {
       return;
     }
 
-    say('');
-    forms.forEach((form) => form.resolveGate('account'));
-    sendOnWhoAgreed();
+    if (user.authenticated) {
+      // Whatever stands there was said to the last one, or of a sign-in that is here now
+      say('');
+      sendOnWhoAgreed(user);
+    } else if (last && deleteForm.state !== 'submitting') {
+      // Signed out here or in another tab. A deletion ends the session too, and counts itself
+      trackTerms('sign_out');
+    }
   });
 }
 
@@ -124,9 +145,9 @@ function trackTerms(action) {
 
 // Somebody who has agreed already has nothing to do here. When the backend does not answer,
 // the page stays as it is, and its form asks again
-async function sendOnWhoAgreed() {
+async function sendOnWhoAgreed({ uid }) {
   try {
-    if (await omega.auth.settleTerms()) {
+    if (await omega.auth.settleTerms() && isStillHere(uid)) {
       followReturnUrl();
     }
   } catch (error) {

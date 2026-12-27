@@ -14,7 +14,7 @@ const sass = require('sass');
 const { composeBrandTokens, parseHex, DEFAULT_BRAND_COLOR } = require('../../dist/vendor/devkit/brand-tokens.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { builtSite, builtPage, contrast, PLATFORMS } = require('../lib/built-page.js');
+const { builtSite, builtPage, contrast, sameColor, PLATFORMS } = require('../lib/built-page.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 // This file's builds, by its own name
@@ -108,9 +108,6 @@ function unseenShades(shadesOf) {
 
   return unseen;
 }
-
-/** One color to the eye: what is painted can be a step off what a style computes to. */
-const sameColor = (one, other) => one.every((channel, index) => Math.abs(channel - other[index]) <= 2);
 
 /** The page of controls with its half-checked box half checked, which no markup can say. */
 async function controlsPage(options) {

@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { buildWith, readBuildJson, miniData } = require('../../../lib/build.js');
 const {
-  billingPage, billingStates, paymentConfig, paidAccount, trialingAccount, FREE_ACCOUNT, PRODUCTS, MONTH_FROM_NOW,
+  billingPage, billingStates, paymentConfig, paidAccount, trialingAccount, refusal, FREE_ACCOUNT, PRODUCTS, MONTH_FROM_NOW,
 } = require('../../../lib/billing-page.js');
 
 const TRIGGER = '#cancel-subscription-trigger-btn';
@@ -32,13 +32,6 @@ function appliedDiscount(offer) {
     duration: offer.duration,
   };
 }
-
-/** A refusal as the backend sends one: its message in the body, its code in the properties header. */
-const refusal = (code, message) => ({
-  status: 400,
-  json: { message },
-  headers: { 'omega-properties': JSON.stringify({ additional: { code } }) },
-});
 
 /** The billing tab, the apply route answering `answer`, or the discount it applied. */
 function cancelPage(account, { answer, ...options } = {}) {

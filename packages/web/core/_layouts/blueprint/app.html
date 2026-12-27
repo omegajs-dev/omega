@@ -5,6 +5,12 @@ meta:
   title: "App Launcher - {{ resolved.config.brand.name }}"
   description: "{{ resolved.config.brand.name }} app launcher"
   breadcrumb: "Launcher"
+
+config:
+  client:
+    pushNotifications:
+      config:
+        autoRequest: 0      # no question about notifications comes by itself
 ---
 
 {{ content | omega_content_format }}

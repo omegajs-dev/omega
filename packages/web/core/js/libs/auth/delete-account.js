@@ -5,6 +5,7 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { isSomebodyElse } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
@@ -44,7 +45,8 @@ async function deleteAccount(reason) {
  * Make a form the one that deletes the account of the person signed in.
  * @param {string} selector - the form; its field `reason`, if it has one, goes along
  * @param {object} [options]
- * @param {function(Error): void} [options.onRefused] - hears why nothing was deleted, beside the form's own notice
+ * @param {function(Error): void} [options.onRefused] - hears why nothing was deleted, beside the
+ *   form's own notice, unless somebody else has signed in by then
  * @returns {FormManager} the form, for a page that holds it back
  */
 export function setupDeleteForm(selector, { onRefused } = {}) {
@@ -56,11 +58,21 @@ export function setupDeleteForm(selector, { onRefused } = {}) {
   });
 
   formManager.on('submit', async ({ data }) => {
+    const { uid } = omega.auth.user;
+
     try {
       await deleteAccount(data.reason);
     } catch (error) {
-      onRefused?.(error);
+      if (!await isSomebodyElse(uid)) {
+        onRefused?.(error);
+      }
+
       throw error;
+    }
+
+    // The session here is theirs now, and the notice would tell them that it ends
+    if (await isSomebodyElse(uid)) {
+      return;
     }
 
     formManager.showSuccess('Your account has been successfully deleted. You will now be signed out.');

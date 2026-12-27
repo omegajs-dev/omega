@@ -10,11 +10,11 @@
 const fs   = require('fs');
 const os   = require('os');
 const path = require('path');
-const { envLine, assertEnvReadsBack, envFileValues, loadEnvFile } = require('@omega.js/config');
+const { ENV_SCHEMA, permissionNames, refusedCall, envLine, assertEnvReadsBack, envFileValues, loadEnvFile } = require('@omega.js/config');
 const { isTesting } = require('./mode-helpers.js');
 const { setEnvLines } = require('@omega.js/devkit/env-lines');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
-const { isInside } = require('@omega.js/devkit/typed-path');
+const { isInTemp } = require('@omega.js/devkit/temp-dir');
 
 // Runner files live under %LOCALAPPDATA%\omega-runner — a per-user path that
 // doesn't need admin to read/write. Set OMEGA_RUNNER_HOME to override.
@@ -41,59 +41,30 @@ function runnerEnvFile(home) {
   return path.join(home, ENV_FILE);
 }
 
-// The env schema (@omega.js/config) owns each key's secrecy and its one-line
-// meaning; the runner adds what is required HERE and how to ask for it. The
-// two runner-only keys (the org list, the timestamp server) are not delivery
-// keys of any target, so they carry their own text.
-function schemaEntry(name) {
-  try {
-    return require('@omega.js/config/env-schema').ENV_SCHEMA.find((e) => e.name === name) || null;
-  } catch (e) {
-    return null;
-  }
+// The box's settings: the env schema rows with a `box`, in schema order. The row owns the key's
+// secrecy, whether the box runs without it, and the words that ask for it.
+const BOX_SETTINGS = ENV_SCHEMA.filter((row) => row.box).map(({ name, secret, label, hint, box }) => ({
+  key: name, secret, required: box.required, scope: box.use, prompt: `${label} (${hint})`,
+}));
+
+// The words that ask for one of the box's settings
+const wordsOf = (key) => BOX_SETTINGS.find((e) => e.key === key).prompt;
+
+// What a question offers while nothing is saved: only signtool can be found on the box
+function suggestionFor({ key }, { env }) {
+  return key === 'SIGNTOOL_PATH' ? detectSigntool({ env }) || undefined : undefined;
 }
 
-const RUNNER_ENV_SCHEMA = [
-  {
-    key:      'GH_TOKEN',
-    required: true,
-    secret:   true,
-    scope:    'runner',
-    prompt:   'GitHub classic PAT (repo + workflow + admin:org) that registers this box as a runner',
-    comment:  'GitHub classic PAT with repo + workflow + admin:org (registers the runner).',
-  },
-  {
-    key:      'OMEGA_RUNNER_ORGS',
-    required: false,
-    secret:   false,
-    scope:    'runner',
-    prompt:   'Orgs to register against, comma-separated (empty = EVERY org the token administers)',
-    comment:  'Orgs to register against, comma-separated. Empty = every org the token administers.',
-  },
-  {
-    key:      'SIGNTOOL_PATH',
-    required: true,
-    secret:   false,
-    scope:    'signing',
-    prompt:   'Full path to signtool.exe',
-    comment:  'Full path to signtool.exe (Windows SDK / VS Build Tools).',
-    suggest:  ({ env }) => detectSigntool({ env }),
-  },
-  {
-    key:      'WIN_TIMESTAMP_URL',
-    required: false,
-    secret:   false,
-    scope:    'signing',
-    prompt:   'RFC 3161 timestamp server',
-    comment:  'RFC 3161 timestamp server. Default: http://timestamp.sectigo.com',
-    optionalComment: true,
-  },
-].map((entry) => {
-  const schema = schemaEntry(entry.key);
-  return { ...entry, secret: schema ? schema.secret : entry.secret, description: schema?.description || entry.comment };
-});
+// The permission that registers a runner, of those GH_TOKEN's row lists
+const RUNNER_PERMISSION = permissionNames('GH_TOKEN').find((name) => name.startsWith('admin:'));
 
-const RUNNER_ENV_KEYS = RUNNER_ENV_SCHEMA.map((e) => e.key);
+// GitHub's refusal to register a runner on an org, as the one line for the permission GH_TOKEN lacks
+function registrationRefused(error, org, { env }) {
+  const { message } = refusedCall(error, { key: 'GH_TOKEN', call: `POST orgs/${org}/actions/runners/registration-token`, id: RUNNER_PERMISSION, said: error.message, env });
+  return new Error(`Could not register a runner on ${org}: ${message}`);
+}
+
+const RUNNER_ENV_KEYS = BOX_SETTINGS.map((e) => e.key);
 
 // The file `runner install` lays down when the box has none yet.
 const RUNNER_ENV_TEMPLATE = [
@@ -103,7 +74,7 @@ const RUNNER_ENV_TEMPLATE = [
   '# The certificate and its PIN come from the CI job: a line for either is not read here.',
   '# Survives `omega runner uninstall`. A missing required key is asked for.',
   '',
-  ...RUNNER_ENV_SCHEMA.flatMap((e) => [`# ${e.comment}`, `${e.optionalComment ? '# ' : ''}${e.key}=""`]),
+  ...BOX_SETTINGS.flatMap((e) => [`# ${e.prompt}`, `${e.required ? '' : '# '}${e.key}=""`]),
   '',
 ].join('\n');
 
@@ -187,14 +158,12 @@ function isTestRun() {
   return isTesting();
 }
 
-// A path a test may act on: one under a `.temp` directory or under the OS temp dir, neither
-// of which can ever be the box's real home. `assertTestSafeRunnerHome` asks it about the
+// A path a test may act on: one under a `.temp` directory or in a temp folder, neither of
+// which can ever hold the box's real home. `assertTestSafeRunnerHome` asks it about the
 // Startup folder too.
 function isScratchRunnerHome(home) {
   const resolved = path.resolve(String(home || ''));
-  if (resolved.split(path.sep).includes('.temp')) return true;
-  const [real, tmp] = [resolved, os.tmpdir()].map(safeRealpath);
-  return real !== tmp && isInside(tmp, real);
+  return resolved.split(path.sep).includes('.temp') || isInTemp(resolved);
 }
 
 // May this process write into `home`? Always outside a test run, and only a scratch
@@ -207,16 +176,6 @@ function isTestSafeRunnerHome(home) {
 // The runner home a box log sits in: resolveRunnerHome's, but none off Windows unless one is named.
 function boxRunnerHome({ env }) {
   return process.platform === 'win32' ? resolveRunnerHome({ env }) : namedRunnerHome({ env });
-}
-
-// realpath so /var/folders/… and its /private/var/… twin (macOS) compare equal;
-// a path that does not exist yet answers as itself.
-function safeRealpath(target) {
-  try {
-    return fs.realpathSync(target);
-  } catch (e) {
-    return path.resolve(target);
-  }
 }
 
 /**
@@ -238,7 +197,7 @@ function assertTestSafeRunnerHome(command, ...surfaces) {
 
   throw new Error(
     `Refusing \`${command}\` against ${offender}: this process is a test run (OMEGA_ENVIRONMENT=testing), `
-    + 'and a test may only act on scratch surfaces: the runner home AND the Startup folder, each under a `.temp` directory or the OS temp dir. '
+    + 'and a test may only act on scratch surfaces: the runner home AND the Startup folder, each under a `.temp` directory or in a temp folder. '
     + 'Point OMEGA_RUNNER_HOME and OMEGA_RUNNER_STARTUP_DIR at scratch ones before the command module is required.',
   );
 }
@@ -348,7 +307,7 @@ function ensureRunnerDirEnv(runnerDir, values) {
 
 // Which of the box's keys currently carry a value — names only, never values.
 function runnerEnvReport({ env = process.env } = {}) {
-  return RUNNER_ENV_SCHEMA.map(({ key, required, scope }) => ({ key, required, scope, set: !isBlank(env[key]) }));
+  return BOX_SETTINGS.map(({ key, required, scope }) => ({ key, required, scope, set: !isBlank(env[key]) }));
 }
 
 // The ONE refusal a half-configured box gets, wherever it is caught: the keys,
@@ -383,7 +342,7 @@ async function ensureRunnerConfig(options) {
   }
   loadRunnerEnv({ home: root, env });
 
-  const wanted  = RUNNER_ENV_SCHEMA.filter((e) => scopes.includes(e.scope));
+  const wanted  = BOX_SETTINGS.filter((e) => scopes.includes(e.scope));
   const missing = () => wanted.filter((e) => e.required && isBlank(env[e.key]));
 
   const prompts = prompt || require('@omega.js/devkit/prompt');
@@ -395,12 +354,11 @@ async function ensureRunnerConfig(options) {
     const answers = {};
     for (const entry of wanted) {
       if (!entry.required || !isBlank(env[entry.key])) continue;
-      const suggestion = entry.suggest ? entry.suggest({ env }) : undefined;
-      const message    = `${entry.key} - ${entry.prompt}:`;
-      const validate   = (v) => (isBlank(v) ? `${entry.key} is required` : true);
+      const message  = `${entry.key} - ${entry.prompt}:`;
+      const validate = (v) => (isBlank(v) ? `${entry.key} is required` : true);
       const answer = entry.secret
         ? await prompts.password({ message, mask: '*', validate, env })
-        : await prompts.input({ message, default: suggestion || undefined, validate, env });
+        : await prompts.input({ message, default: suggestionFor(entry, { env }), validate, env });
       const value = String(answer || '').trim();
       if (isBlank(value)) continue;
       answers[entry.key] = value;
@@ -429,7 +387,7 @@ async function askRunnerOrgs(options) {
   }
   const admin = await discoverOrgs();
   if (admin.length === 0) {
-    if (logger) logger.warn('GH_TOKEN administers no orgs — skipping the OMEGA_RUNNER_ORGS question. Fix the token\'s admin:org scope, then run `npx omega runner config`.');
+    if (logger) logger.warn(`GH_TOKEN administers no orgs, so the OMEGA_RUNNER_ORGS question is skipped. Fix the token's ${RUNNER_PERMISSION} scope, then run \`npx omega runner config\`.`);
     return { admin, chosen: null };
   }
   const ticked = new Set(current.map((o) => String(o).toLowerCase()));
@@ -445,7 +403,7 @@ async function askRunnerOrgs(options) {
 
   const chosen = await prompts.checkbox({
     env,
-    message: 'OMEGA_RUNNER_ORGS - which orgs does this box sign for? (space toggles, Enter confirms)',
+    message: `OMEGA_RUNNER_ORGS - ${wordsOf('OMEGA_RUNNER_ORGS')}: space toggles, Enter confirms`,
     // Alphabetical, case-insensitively: GitHub returns membership order, which
     // is no order at all when scanning 35 names for the three you want.
     choices: [...admin]
@@ -490,7 +448,7 @@ async function reconfigureRunnerEnv(options) {
     if (requireTerminal) {
       throw new Error(`No terminal to ask in — edit ${file} directly, or run \`npx omega runner config\` in an interactive terminal.`);
     }
-    const missing = RUNNER_ENV_SCHEMA.filter((e) => e.required && isBlank(env[e.key]));
+    const missing = BOX_SETTINGS.filter((e) => e.required && isBlank(env[e.key]));
     if (missing.length > 0) throw missingKeysError(missing.map((e) => e.key), file, false);
     return { file, answers: [], orgs: null, adminOrgs: null };
   }
@@ -507,13 +465,13 @@ async function reconfigureRunnerEnv(options) {
 
   const answers = {};
   const empty   = [];
-  for (const entry of RUNNER_ENV_SCHEMA) {
+  for (const entry of BOX_SETTINGS) {
     if (entry.key === 'OMEGA_RUNNER_ORGS') continue;             // the checkbox below IS its question
     const current  = currentOf(entry);
     const validate = (v) => (current || !entry.required || !isBlank(v) ? true : `${entry.key} is required`);
     const answer   = entry.secret
       ? await prompts.password({ message: `${entry.key} - ${entry.prompt}${current ? ' (Enter keeps the current value)' : ''}:`, mask: '*', validate, env })
-      : await prompts.input({ message: `${entry.key} - ${entry.prompt}:`, default: current || (entry.suggest ? entry.suggest({ env }) || undefined : undefined), validate, env });
+      : await prompts.input({ message: `${entry.key} - ${entry.prompt}:`, default: current || suggestionFor(entry, { env }), validate, env });
     let value = String(answer || '').trim();
 
     // Enter KEEPS the current value — which is the answer, so it takes the same
@@ -579,7 +537,8 @@ module.exports = {
   runnerEnvReport,
   parseRunnerOrgs,
   sameRunnerOrgs,
-  RUNNER_ENV_SCHEMA,
+  wordsOf,
+  registrationRefused,
   RUNNER_ENV_KEYS,
   RUNNER_ENV_TEMPLATE,
 };

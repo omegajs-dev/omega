@@ -14,8 +14,9 @@ const path = require('node:path');
 const events = require('../../dist/omega/events.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { settle } = require('../lib/_handler-cases.js');
+const { frontsOf } = require('../lib/_request-lines.js');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, writeTree, ownEnv, captureConsole } = require('@omega.js/backend/test');
 
 // Write a handler file and return its absolute path.
 function handlerFile(source) {
@@ -329,4 +330,44 @@ describe('events.run() handler dispatch + hooks', () => {
 
     assert.deepStrictEqual(outcome.resolved, { ok: true });
   });
+});
+
+describe('Whom the lines of an event name', () => {
+  /** A document as an event holds it: `undefined` where there is none. */
+  const doc = (data) => ({ exists: data !== undefined, data: () => data });
+
+  const EVENTS = {
+    'an Auth user': { payload: { user: { uid: 'ada', email: 'ada@example.com' }, context: { params: {} } }, uid: 'ada' },
+    'a document under a {uid}, whoever its owner is': {
+      payload: { context: { params: { uid: 'ada' } }, change: { before: doc(undefined), after: doc({ owner: 'grace' }) } },
+      uid: 'ada',
+    },
+    'a document with an owner, as the write left it': {
+      payload: { context: { params: { orderId: 'order-1' } }, change: { before: doc({ owner: 'grace' }), after: doc({ owner: 'ada' }) } },
+      uid: 'ada',
+    },
+    'a deleted document with an owner': {
+      payload: { context: { params: { orderId: 'order-1' } }, change: { before: doc({ owner: 'ada' }), after: doc(undefined) } },
+      uid: 'ada',
+    },
+    'a document that comes by itself, with an owner': { payload: { context: { params: { orderId: 'order-1' } }, snapshot: doc({ owner: 'ada' }) }, uid: 'ada' },
+    'a document of nobody': {
+      payload: { context: { params: { orderId: 'order-1' } }, change: { before: doc(undefined), after: doc({ status: 'pending' }) } },
+      uid: undefined,
+    },
+    'no document at all': { payload: { context: {} }, uid: undefined },
+  };
+
+  for (const [what, { payload, uid }] of Object.entries(EVENTS)) {
+    test(`${what}: ${uid ? 'its account' : 'nobody'}`, async (t) => {
+      const file = handlerFile('export default async ({ ctx }) => { ctx.log("the handler ran"); };');
+      const omega = makeOmega();
+      const lines = captureConsole(t);
+
+      await events.run(omega, file, payload);
+
+      const own = lines.filter((line) => line.includes('the handler ran'));
+      assert.deepStrictEqual(frontsOf(own).map((front) => front.uid), [uid]);
+    });
+  }
 });

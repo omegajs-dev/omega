@@ -9,6 +9,7 @@ const { buildDispatch, dispatchWorkflow, SNAPSHOT_REF } = require('@omega.js/dev
 const { composedWorkflowNameFor } = require('@omega.js/devkit/ci-workflows');
 const { deployBranchHead } = require('../lib/deploy-branch.js');
 const env = require('../../../libraries/env.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 const WORKFLOW = 'build.yml';
 
@@ -42,7 +43,7 @@ module.exports = async function dispatchDeploy(ctx, octokit, data) {
     ctx.log(`dispatchDeploy(): dispatched ${workflow} on ${owner}/${repo}@${SNAPSHOT_REF}`);
   } catch (e) {
     data.deployDispatched = false;
-    ctx.warn(`dispatchDeploy(): deploy dispatch failed (post still committed): ${e.message}`);
+    ctx.warn(`dispatchDeploy(): deploy dispatch failed (post still committed): ${redactTextForLog(e.message)}`);
   }
 
   return data;

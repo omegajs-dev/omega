@@ -16,6 +16,7 @@ const {
   TARGETS,
   AMO_CATEGORIES,
 } = require('../../src/index.js');
+const { marketingOn, onUnlessOff } = require('../../src/env-when.js');
 const { assertTargetType } = require('../../src/schema.js');
 
 // ─── validateConfig: shared schema ───
@@ -317,6 +318,20 @@ describe('validate', () => {
     ];
 
     for (const config of passing) assert.deepStrictEqual(validateConfig({ ...VALID, ...config }).errors, [], JSON.stringify(config));
+  });
+
+  test('the cart reminders and each list\'s own recurring campaigns take `false` as their off switch, and a wrong spelling there is refused by its path', () => {
+    for (const [path, isOn] of [
+      ['payment.cartReminders', (config) => onUnlessOff('payment.cartReminders.enabled')(config)],
+      ['marketing.campaigns.recurring', (config) => marketingOn('campaigns.recurring')(config)],
+      ['marketing.newsletter.recurring', (config) => marketingOn('newsletter.recurring')(config)],
+    ]) {
+      const off = under(path, false);
+
+      assert.deepStrictEqual(validateConfig(off).errors, [], `${path}: false`);
+      assert.strictEqual(isOn(off), false, `${path}: false turns it off`);
+      assert.deepStrictEqual(validateConfig(under(path, { enabled: false, enable: true })).errors, [`config.${path}.enable ${UNDECLARED}`]);
+    }
   });
 
   test('a target\'s own line over the shared groups fails that target\'s load', () => {

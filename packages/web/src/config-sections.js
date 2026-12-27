@@ -7,8 +7,10 @@
  * a private list. It answers the `config:` question in BOTH directions: a section
  * restated bare is a build error, and so is a `config:` key that is no section.
  */
+const { isDeepStrictEqual } = require('node:util');
 const { isPlainObject } = require('@omega.js/config/merge');
-const { configSections } = require('@omega.js/config/schema');
+const { SHARED_SCHEMA, configSections } = require('@omega.js/config/schema');
+const { hasSwitch } = require('@omega.js/config/switches');
 
 // `meta` is the ONE schema section that is not a `config:` section on a page: the
 // page spells `meta.index` bare, exactly as the site default is spelled one level
@@ -213,6 +215,42 @@ function pageAuthError(frontmatter, { bare }) {
     + 'Move it there by hand: `omega migrate` leaves it as it is (docs/web/frontmatter.md).';
 }
 
+/**
+ * The site's `client` with each section turned off by a bare `false` written out as
+ * `{ enabled: false }`, so a page's own lines about it lie over that and leave it off. Over a
+ * bare `false` they would take its place whole. One the schema gives no `enabled` stays as it is.
+ * @param {object} client - the finished config's own
+ * @returns {object} a new one
+ */
+function spellOutOff(client) {
+  return Object.fromEntries(Object.entries(client).map(([key, value]) => (
+    [key, value === false && hasSwitch(SHARED_SCHEMA, `client.${key}`) ? { enabled: false } : value]
+  )));
+}
+
+/**
+ * What a page's own `config:` block changes of the config its browser runs on: the sections it
+ * names that differ from the site's, each whole, since the page's line replaces a section whole.
+ * @param {string[]} sections - the ones the block names
+ * @param {object} siteClient - the site's config as `/build.js` carries it
+ * @param {object} pageClient - the page's merged one, through the same cut
+ * @returns {object|null} null when the page changes nothing of it
+ */
+function pageConfigDelta(sections, siteClient, pageClient) {
+  const delta = {};
+
+  for (const section of sections) {
+    if (!(section in siteClient) && !(section in pageClient)) continue;
+
+    // One the page left nothing of goes out empty, which every reader takes as off. Left
+    // unnamed, the site's own would stand
+    const own = section in pageClient ? pageClient[section] : {};
+    if (!isDeepStrictEqual(own, siteClient[section])) delta[section] = own;
+  }
+
+  return Object.keys(delta).length ? delta : null;
+}
+
 module.exports = {
   CONFIG_SECTIONS,
   PAGE_CONFIG_SECTIONS,
@@ -227,4 +265,6 @@ module.exports = {
   randomIdReads,
   assignsRandomId,
   pageAuthError,
+  spellOutOff,
+  pageConfigDelta,
 };

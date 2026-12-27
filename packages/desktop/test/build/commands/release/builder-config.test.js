@@ -10,6 +10,7 @@ const { describe, test, steps, mkTmp, ownEnv, applyEnv, stubModule, writeTree } 
 const { toSiteGlobal } = require('../../../../dist/vendor/config/site-global.js');
 const { copyDefaults } = require('../../../../dist/commands/lib/ensure-target.js');
 const { inProject, endOf } = require('../../../lib/_in-project.js');
+const { packedBy } = require('../../../lib/_packed.js');
 
 const QUIET = { log() {}, warn() {}, error() {} };
 const SNAP_LOGIN = { SNAPCRAFT_STORE_CREDENTIALS: 'fake-creds-blob' };
@@ -758,5 +759,15 @@ describe('build-config: the link types in electron-builder.yml', () => {
     const { protocols } = await buildConfigWith({ protocols: own });
 
     assert.deepStrictEqual(protocols, [{ name: 'Acme', schemes: ['acme-app'] }, ...own]);
+  });
+});
+
+describe('build-config: what electron-builder.yml leaves out of the app', () => {
+  test('the signing files a runner decodes into config/certs/ and the target\'s config stay out, the app\'s own files go in', async () => {
+    const isPacked = packedBy((await buildConfigWith({})).files);
+
+    const inside = ['config/certs/dev-id.p12', 'config/certs/AuthKey.p8', 'config/omega.json5', 'dist/main.bundle.js', 'package.json'].filter(isPacked);
+
+    assert.deepStrictEqual(inside, ['dist/main.bundle.js', 'package.json']);
   });
 });

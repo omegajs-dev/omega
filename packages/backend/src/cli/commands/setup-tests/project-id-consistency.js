@@ -1,10 +1,19 @@
+const path = require('node:path');
 const BaseTest = require('./base-test');
 const chalk = require('chalk').default;
 const { hasOmegaConfig, loadConfig, writeConfigValues, resolveConfigPath, findBrandRoot } = require('@omega.js/config');
-const { resolveServiceAccountPath } = require('@omega.js/devkit/service-account');
+const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { loadJSON, hasContent } = require('./helpers');
 const { buildDemoServiceAccount } = require('./service-account');
+
+/**
+ * The project the sources name, in the order of `resolveProjectId` (cli/utils/project-id.js), so
+ * the check never holds a target to another project than its commands open.
+ */
+function namedProject({ bemConfig, serviceAccount, firebaserc }) {
+  return bemConfig.projectId || serviceAccount.projectId || firebaserc.projectId;
+}
 
 /**
  * One projectId across the config files; a mismatch connects parts of the system
@@ -21,7 +30,7 @@ class ProjectIdConsistencyTest extends BaseTest {
 
   async run() {
     const sources = this.getProjectIdSources();
-    const expectedProjectId = sources.bemConfig.projectId || sources.firebaserc.projectId;
+    const expectedProjectId = namedProject(sources);
 
     if (!expectedProjectId) {
       console.error(chalk.red('No project id anywhere: set cloud.config.projectId in config/omega.json5 (demo-<id> for emulator-only)'));
@@ -46,7 +55,7 @@ class ProjectIdConsistencyTest extends BaseTest {
       });
     }
 
-    // Config missing the id while .firebaserc has one — the config should own it
+    // The key or .firebaserc has an id and the config none: the config should own it
     if (sources.bemConfig.exists && !sources.bemConfig.projectId) {
       mismatches.push({
         file: 'config/omega.json5',
@@ -56,11 +65,11 @@ class ProjectIdConsistencyTest extends BaseTest {
       });
     }
 
-    // Check service-account.json
+    // Check the service account
     if (sources.serviceAccount.exists) {
       if (sources.serviceAccount.projectId !== expectedProjectId) {
         mismatches.push({
-          file: 'service-account.json',
+          file: SERVICE_ACCOUNT_FILE,
           field: 'project_id',
           expected: expectedProjectId,
           actual: sources.serviceAccount.projectId || '(missing)',
@@ -105,7 +114,7 @@ class ProjectIdConsistencyTest extends BaseTest {
     // service-account.json: devkit's one lookup (target root, then the brand's
     // secrets), the same chain the stage reads; the target root when neither
     // exists, which is where a fix writes
-    const serviceAccountPath = resolveServiceAccountPath(projectPath) || `${projectPath}/service-account.json`;
+    const serviceAccountPath = resolveServiceAccountPath(projectPath) || path.join(projectPath, SERVICE_ACCOUNT_FILE);
     const serviceAccountData = loadJSON(serviceAccountPath);
 
     return {
@@ -126,16 +135,16 @@ class ProjectIdConsistencyTest extends BaseTest {
   async fix() {
     const projectPath = this.self.firebaseProjectPath;
     const sources = this.getProjectIdSources();
-    const expectedProjectId = sources.bemConfig.projectId || sources.firebaserc.projectId;
+    const expectedProjectId = namedProject(sources);
 
     if (!expectedProjectId) {
-      console.log(chalk.red('Cannot fix: no project id in config/omega.json5 or .firebaserc'));
+      console.log(chalk.red('Cannot fix: no project id in config/omega.json5, the Firebase key or .firebaserc'));
       console.log(chalk.yellow('Set cloud.config.projectId in config/omega.json5 (demo-<id> for emulator-only)'));
       throw new Error('No project id configured');
     }
 
-    // Config lacks the id (only .firebaserc had one) — land it in config via
-    // the comment-preserving editor, so the config owns it from here on. A
+    // Config lacks the id: land it in config via the comment-preserving
+    // editor, so the config owns it from here on. A
     // brand target has no file of its own → the value belongs in the BRAND file.
     if (sources.bemConfig.exists && !sources.bemConfig.projectId) {
       const configHome = resolveConfigPath(projectPath) ? projectPath : findBrandRoot(projectPath);
@@ -157,17 +166,17 @@ class ProjectIdConsistencyTest extends BaseTest {
     // service-account.json: demo-* fakes regenerate; real ones must be downloaded
     if (sources.serviceAccount.exists && sources.serviceAccount.projectId !== expectedProjectId) {
       if (this.isDemoProject) {
-        const saPath = `${projectPath}/service-account.json`;
+        const saPath = path.join(projectPath, SERVICE_ACCOUNT_FILE);
         writeJson(saPath, buildDemoServiceAccount(expectedProjectId));
         this.restage();
-        console.log(chalk.green(`Fixed: regenerated fake service-account.json for ${expectedProjectId}`));
+        console.log(chalk.green(`Fixed: regenerated fake ${SERVICE_ACCOUNT_FILE} for ${expectedProjectId}`));
       } else {
-        console.log(chalk.red(`\nCannot auto-fix service-account.json`));
+        console.log(chalk.red(`\nCannot auto-fix ${SERVICE_ACCOUNT_FILE}`));
         console.log(chalk.yellow(`  Current project_id: ${sources.serviceAccount.projectId}`));
         console.log(chalk.yellow(`  Expected project_id: ${expectedProjectId}`));
         console.log(chalk.yellow(`\n  Download the correct service account from:`));
         console.log(chalk.cyan(`  https://console.firebase.google.com/project/${expectedProjectId}/settings/serviceaccounts/adminsdk`));
-        throw new Error('service-account.json has wrong project_id - download correct one from Firebase Console');
+        throw new Error(`${SERVICE_ACCOUNT_FILE} has wrong project_id - download correct one from Firebase Console`);
       }
     }
 

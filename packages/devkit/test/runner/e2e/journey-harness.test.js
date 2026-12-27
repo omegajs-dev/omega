@@ -14,6 +14,7 @@ const harness = require(HARNESS_PATH);
 const {
   JourneyRun, latestRunFile, discoverBrandTargets,
 } = harness;
+const { isInside } = require('../../../src/typed-path.js');
 
 const STORED_LOGIN_VARS = ['GH_CONFIG_DIR', 'XDG_CONFIG_HOME', 'CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS'];
 // The machine may set any of these itself; cleared once for the whole file, so "none is set" reads plainly
@@ -80,11 +81,9 @@ describe('journey-harness', () => {
     // clone() sets the temp root; a unit run supplies its own
     run.tempRoot = logDir;
 
+    // What sits at each of them is credential-scrub.test.js's
     const scrubbed = run.childEnv({}, { scrub: true });
-    assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(logDir, 'gh'));
-    assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(logDir, 'xdg'));
-    assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(logDir, 'gcloud'));
-    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(logDir, 'gcloud', 'application_default_credentials.json'));
+    for (const key of STORED_LOGIN_VARS) assert.ok(isInside(logDir, scrubbed[key]), `${key}: ${scrubbed[key]}`);
 
     const plain = run.childEnv();
     for (const key of STORED_LOGIN_VARS) assert.strictEqual(key in plain, false, key);

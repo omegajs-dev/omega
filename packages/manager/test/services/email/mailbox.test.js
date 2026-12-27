@@ -88,7 +88,7 @@ function runService(config, { project, options = {}, vars = {}, brandRoot = BARE
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.email,
-    options: { env: ownEnv({ REPLYIFY_SERVICE_ACCOUNT: project?.keyFile, REPLYIFY_API_KEY: undefined, ...vars }), ...options },
+    options: { env: ownEnv({ REPLYIFY_SERVICE_ACCOUNT: project?.keyFile, ...vars }), ...options },
     serviceData: {},
   });
 }
@@ -205,10 +205,10 @@ describe('email', () => {
     assert.match(result.reason, /inbound\.email\.providers\.replyify\.agentId/);
   });
 
-  test('email: skips without REPLYIFY_SERVICE_ACCOUNT in .env', async () => {
-    const result = await runService(brandConfig());
+  test('email: with a Replyify API key and no service account in .env, the skip names REPLYIFY_SERVICE_ACCOUNT as what is missing', async () => {
+    const result = await runService(brandConfig(), { vars: { REPLYIFY_API_KEY: 'a-key-nothing-reads' } });
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /REPLYIFY_SERVICE_ACCOUNT/);
+    assert.deepStrictEqual(result.missingEnv, ['REPLYIFY_SERVICE_ACCOUNT']);
   });
 
   test('setup: interactive Disable writes replyify.enabled: false, keeps the section\'s other keys, and skips the service', async () => {

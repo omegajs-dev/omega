@@ -38,6 +38,9 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
 
 ## What it reconciles
 
+- **`permissions`**: whether the sign-in of `gh`, or the token in its place, may do what omega needs ([how a missing one is told](index.md#when-a-key-or-a-sign-in-lacks-a-permission)). It asks before a deploy writes a workflow file with it.
+  - The scopes of an organization are not judged, since many brands never need them. A refused call still names them.
+  - A token of GitHub's fine-grained kind lists no scopes, and one line says so.
 - **`repo`** (the source role): `<brand.id>-omega` exists, at the brand's visibility, with
   the brand description. Missing means created EMPTY: the brand already exists locally and
   the user pushes to it, so there is no template, no clone (that is onboarding's job) and no

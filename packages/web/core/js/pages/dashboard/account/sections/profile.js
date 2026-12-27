@@ -6,11 +6,9 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 
 let formManager = null;
-
-// Whose profile the form holds
-let filledFor = null;
 
 // Initialize profile section
 export function init() {
@@ -23,9 +21,9 @@ export function loadData(account) {
     return;
   }
 
-  // What a person has typed stays until it is saved, and is never somebody else's
-  if (filledFor !== account.uid || !formManager.isDirty()) {
-    filledFor = account.uid;
+  // What a person has typed stays until it is saved. FormManager empties the form for the next
+  // one, so it is never somebody else's
+  if (!formManager.isDirty()) {
     formManager.setData({
       auth: {
         email: account.email || '',
@@ -93,12 +91,16 @@ function setupProfileForm() {
   });
 
   formManager.on('submit', async ({ data }) => {
+    const { uid } = omega.auth.user;
+
     // Update user profile
     await updateUserProfile(data);
 
     // The fields show what was saved, a phone number without its spaces. The rest of the
-    // page has it already: the account is followed
-    formManager.setData({ personal: personalFields(data.personal) });
+    // page has it already: the account is followed. Somebody else's fields are their own
+    if (isStillHere(uid)) {
+      formManager.setData({ personal: personalFields(data.personal) });
+    }
 
     // Show success message
     formManager.showSuccess('Profile updated successfully!');
@@ -125,9 +127,6 @@ async function updateUserProfile(data) {
 
   // Remove auth data from update (shouldn't be updated)
   delete data.auth;
-
-  // Log the data for debugging
-  console.log('Profile update data:', data);
 
   // Get current user and update Firestore
   const user = omega.auth.user;

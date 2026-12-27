@@ -15,7 +15,10 @@ import { stamp } from '@omega.js/client/modules/stamp.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
+import { closeWhenEmptied } from '__main_assets__/js/libs/form-dialog.js';
+import { newestOnly, newestOpening } from '__main_assets__/js/libs/newest-only.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+import { signInAsUser } from './modules/sign-in-as.js';
 
 // State
 let formManager = null;
@@ -28,21 +31,26 @@ let loadingMore = false;
 
 const PAGE_SIZE = 25;
 
+// Each page of the list asked for: a new search, or a refresh, ends the ones before it
+const beginPage = newestOnly();
+
+// Two of the dialogs load their user's record once they are open
+const beginDetail = newestOpening('user-detail-modal');
+const beginEdit = newestOpening('user-edit-modal');
+
 // Module
 export default () => {
   return new Promise(async function (resolve) {
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, async (state) => {
-      if (!state.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
+    if (authenticated) {
       initForm();
       initControls();
       loadStatCards();
       fetchPage();
-    });
+    }
 
     return resolve();
   });
@@ -109,6 +117,8 @@ async function fetchPage(options) {
     showLoading();
   }
 
+  const isNewest = beginPage();
+
   try {
     const url = new URL(`${omega.getApiUrl()}/omega/admin/users/list`);
     url.searchParams.set('limit', PAGE_SIZE);
@@ -126,6 +136,10 @@ async function fetchPage(options) {
       log: true,
     });
 
+    if (!isNewest()) {
+      return;
+    }
+
     const users = Array.isArray(response?.users) ? response.users : [];
 
     rows = append ? rows.concat(users) : users;
@@ -139,10 +153,15 @@ async function fetchPage(options) {
     renderUsers();
   } catch (error) {
     console.error('Failed to load users:', error);
-    showEmpty(`Failed to load users: ${error.message || 'Unknown error'}`);
+
+    if (isNewest()) {
+      showEmpty(`Failed to load users: ${error.message || 'Unknown error'}`);
+    }
   } finally {
-    loadingMore = false;
-    setLoadMoreBusy(false);
+    if (isNewest()) {
+      loadingMore = false;
+      setLoadMoreBusy(false);
+    }
   }
 }
 
@@ -353,18 +372,21 @@ async function viewUser(uid, email) {
   }
 
   // Show modal, then fill with the full doc
+  const isOpen = beginDetail();
   const modal = new bootstrap.Modal(document.getElementById('user-detail-modal'));
   modal.show();
 
+  let text;
+
   try {
     const userData = await fetchFullUser(uid);
-    if ($json) {
-      $json.textContent = userData ? JSON.stringify(userData, null, 2) : 'No Firestore document for this user';
-    }
+    text = userData ? JSON.stringify(userData, null, 2) : 'No Firestore document for this user';
   } catch (error) {
-    if ($json) {
-      $json.textContent = `Failed to load user: ${error.message || 'Unknown error'}`;
-    }
+    text = `Failed to load user: ${error.message || 'Unknown error'}`;
+  }
+
+  if ($json && isOpen()) {
+    $json.textContent = text;
   }
 }
 
@@ -391,107 +413,9 @@ async function toggleDisabled(row) {
 
     renderUsers();
   } catch (error) {
-    console.error('Failed to update user:', error);
+    console.error(`Failed to update user: uid=${row.uid}`, error);
     alert(`Failed to ${disabled ? 'disable' : 'enable'} user: ${error.message || 'Unknown error'}`);
   }
-}
-
-async function signInAsUser(uid, email) {
-  openSignInAsModalLoading(email);
-
-  try {
-    const response = await omega.request(`/omega/user/token`, {
-      method: 'POST',
-      timeout: 30000,
-      tries: 1,
-      log: true,
-      body: { uid: uid },
-    });
-
-    const token = response?.token;
-    if (!token) {
-      throw new Error('No token returned from server');
-    }
-
-    const signinUrl = new URL(siteUrl('/signin'), window.location.origin);
-    signinUrl.searchParams.set('authSignout', 'true');
-    signinUrl.searchParams.set('authCustomToken', token);
-    signinUrl.searchParams.set('returnUrl', '/dashboard/account');
-
-    showSignInAsModalReady(email, signinUrl.toString());
-  } catch (error) {
-    console.error('Failed to create sign-in link:', error);
-    showSignInAsModalError(error.message || 'Unknown error');
-  }
-}
-
-function openSignInAsModalLoading(email) {
-  const $loading = document.getElementById('signin-as-loading');
-  const $ready = document.getElementById('signin-as-ready');
-  const $error = document.getElementById('signin-as-error');
-  const $loadingEmail = document.getElementById('signin-as-loading-email');
-  const $navigateBtn = document.getElementById('btn-signin-as-navigate');
-
-  if ($loading) $loading.classList.remove('d-none');
-  if ($ready) $ready.classList.add('d-none');
-  if ($error) $error.classList.add('d-none');
-  if ($navigateBtn) $navigateBtn.classList.add('d-none');
-  if ($loadingEmail) $loadingEmail.textContent = email;
-
-  const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('signin-as-modal'));
-  modal.show();
-}
-
-function showSignInAsModalReady(email, urlString) {
-  const $loading = document.getElementById('signin-as-loading');
-  const $ready = document.getElementById('signin-as-ready');
-  const $error = document.getElementById('signin-as-error');
-  const $email = document.getElementById('signin-as-email');
-  const $url = document.getElementById('signin-as-url');
-  const $copyBtn = document.getElementById('btn-signin-as-copy');
-  const $navigateBtn = document.getElementById('btn-signin-as-navigate');
-
-  if ($loading) $loading.classList.add('d-none');
-  if ($error) $error.classList.add('d-none');
-  if ($ready) $ready.classList.remove('d-none');
-  if ($navigateBtn) $navigateBtn.classList.remove('d-none');
-  if ($email) $email.textContent = email;
-  if ($url) $url.value = urlString;
-
-  if ($copyBtn) {
-    $copyBtn.onclick = async () => {
-      await navigator.clipboard.writeText(urlString).catch(() => {});
-      const originalHTML = $copyBtn.innerHTML;
-      $copyBtn.innerHTML = `<i class="fa-solid fa-circle-check fa-sm"></i>`;
-      $copyBtn.classList.add('btn-success');
-      $copyBtn.classList.remove('btn-outline-adaptive');
-      setTimeout(() => {
-        $copyBtn.innerHTML = originalHTML;
-        $copyBtn.classList.remove('btn-success');
-        $copyBtn.classList.add('btn-outline-adaptive');
-      }, 1500);
-    };
-  }
-
-  if ($navigateBtn) {
-    $navigateBtn.onclick = () => {
-      window.open(urlString, '_blank', 'noopener');
-    };
-  }
-}
-
-function showSignInAsModalError(message) {
-  const $loading = document.getElementById('signin-as-loading');
-  const $ready = document.getElementById('signin-as-ready');
-  const $error = document.getElementById('signin-as-error');
-  const $errorMessage = document.getElementById('signin-as-error-message');
-  const $navigateBtn = document.getElementById('btn-signin-as-navigate');
-
-  if ($loading) $loading.classList.add('d-none');
-  if ($ready) $ready.classList.add('d-none');
-  if ($error) $error.classList.remove('d-none');
-  if ($navigateBtn) $navigateBtn.classList.add('d-none');
-  if ($errorMessage) $errorMessage.textContent = message;
 }
 
 async function deleteUser(uid, email) {
@@ -517,12 +441,22 @@ async function deleteUser(uid, email) {
       renderUsers();
     }
   } catch (error) {
-    console.error('Failed to delete user:', error);
+    console.error(`Failed to delete user: uid=${uid}`, error);
     alert(`Failed to delete user: ${error.message || 'Unknown error'}`);
   }
 }
 
 async function editUser(uid, email) {
+  // Init FormManager on first use
+  if (!editFormManager) {
+    initEditForm();
+  }
+
+  // Empty, and held until the full doc is in: a "Save" before it would store an empty form over the
+  // user. The reset lets the last one go, so this one comes after it
+  editFormManager.reset();
+  editFormManager._setState('initializing');
+  editFormManager.addGate('user').ready();
   editingUid = uid;
 
   // Populate read-only fields
@@ -531,27 +465,21 @@ async function editUser(uid, email) {
   if ($uid) $uid.value = uid;
   if ($email) $email.value = email || '';
 
-  // Clear editable fields until the full doc arrives
   const $admin = document.getElementById('edit-role-admin');
   const $plan = document.getElementById('edit-plan');
   const $expires = document.getElementById('edit-expires');
-  if ($admin) $admin.checked = false;
-  if ($plan) $plan.value = '';
-  if ($expires) $expires.value = '';
 
-  // Init FormManager on first use
-  if (!editFormManager) {
-    initEditForm();
-  } else {
-    editFormManager.reset();
-  }
-
+  const isOpen = beginEdit();
   const modal = new bootstrap.Modal(document.getElementById('user-edit-modal'));
   modal.show();
 
   // Fill from the full Firestore doc
   try {
     const userData = await fetchFullUser(uid);
+
+    if (!isOpen()) {
+      return;
+    }
 
     if ($admin) $admin.checked = !!userData?.roles?.admin;
     if ($plan) $plan.value = userData?.subscription?.product?.id || 'basic';
@@ -560,8 +488,14 @@ async function editUser(uid, email) {
       const expiresUNIX = userData?.subscription?.expires?.timestampUNIX;
       $expires.value = expiresUNIX ? new Date(expiresUNIX * 1000).toISOString().split('T')[0] : '';
     }
+
+    editFormManager.resolveGate('user');
   } catch (error) {
-    console.error('Failed to load user for editing:', error);
+    console.error(`Failed to load user for editing: uid=${uid}`, error);
+
+    if (isOpen()) {
+      editFormManager.showError(`Failed to load user: ${error.message || 'Unknown error'}`);
+    }
   }
 }
 
@@ -571,11 +505,19 @@ function initEditForm() {
     submittingText: 'Saving...',
   });
 
+  // The user goes at once, before the dialog has faded: an emptied form is no edit of them
+  const beginSave = closeWhenEmptied(editFormManager, 'user-edit-modal');
+  editFormManager.$form.addEventListener('reset', () => { editingUid = null; });
+
   editFormManager.on('submit', async ({ data }) => {
-    if (!editingUid) {
+    // The form can be emptied, or the next user opened, while this is saved
+    const uid = editingUid;
+
+    if (!uid) {
       return;
     }
 
+    const closeDialog = beginSave();
     const firestore = omega.firestore;
 
     // Build the update document
@@ -596,17 +538,17 @@ function initEditForm() {
       update.subscription.expires = stamp(`${expiresDate}T23:59:59Z`);
     }
 
-    await firestore.doc(`users/${editingUid}`).set(update, { merge: true });
+    await firestore.doc(`users/${uid}`).set(update, { merge: true });
 
     // Update the cached directory row
-    const row = rows.find((u) => u.uid === editingUid);
+    const row = rows.find((u) => u.uid === uid);
     if (row) {
       row.plan = update.subscription.product.id;
       row.roles = { ...row.roles, ...update.roles };
     }
 
     // Close modal and re-render
-    bootstrap.Modal.getInstance(document.getElementById('user-edit-modal'))?.hide();
+    closeDialog();
     renderUsers();
 
     editFormManager.showSuccess('User updated');

@@ -264,6 +264,38 @@ describe('runner command: the box config walk and private HOME', () => {
     assert.ok(jetpack.read(path.join(home, ENV_FILE)).includes('GH_TOKEN="ghp_saved"'), `expected ${JSON.stringify(jetpack.read(path.join(home, ENV_FILE)))} to include ${JSON.stringify('GH_TOKEN="ghp_saved"')}`);
   }));
 
+  test('a new box is asked its four settings in the words of their rows, and its .env holds the four answers', step(async () => {
+    const jetpack = require('fs-jetpack');
+    const { ENV_SCHEMA } = require('../../../../dist/vendor/config/env-schema.js');
+    const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
+
+    const home = mkTmp('omega-runner-home-');
+    const answers = { GH_TOKEN: 'ghp_answered', OMEGA_RUNNER_ORGS: 'acme', SIGNTOOL_PATH: 'C:/sdk/signtool.exe', WIN_TIMESTAMP_URL: 'http://ts.example' };
+    const questions = {};
+    const asked = ({ message }) => {
+      const key = message.split(' ')[0];
+      questions[key] = message;
+      return answers[key];
+    };
+    await runnerEnv.reconfigureRunnerEnv({
+      home, env: {}, interactive: true,
+      prompt: { input: async (question) => asked(question), password: async (question) => asked(question), checkbox: async (question) => [asked(question)] },
+      discoverOrgs: async () => ['acme'], command: 'runner config',
+    });
+
+    for (const key of Object.keys(answers)) {
+      const { label } = ENV_SCHEMA.find((entry) => entry.name === key) || {};
+      assert.ok(questions[key].includes(label), `${key} (${label}): ${questions[key]}`);
+    }
+    // What the token must be allowed to do is on its row too
+    for (const permission of ['repo', 'workflow', 'read:org', 'admin:org']) {
+      assert.ok(questions.GH_TOKEN.includes(permission), `${permission}: ${questions.GH_TOKEN}`);
+    }
+
+    const written = jetpack.read(path.join(home, ENV_FILE)).split('\n').filter((line) => /^[A-Z]/.test(line));
+    assert.deepStrictEqual(written.sort(), Object.entries(answers).map(([key, value]) => `${key}="${value}"`).sort());
+  }));
+
   test('a value only the shell carries is the current value, and Enter saves it: secret or not', step(async () => {
     // "Current" means current: a key only the shell delivered is offered as the
     // default, and accepting it writes it to the box's file, a secret as much as

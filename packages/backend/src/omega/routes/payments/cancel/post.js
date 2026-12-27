@@ -1,5 +1,6 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import isAlreadyGone from '../../../libraries/payment/provider-errors.js';
 import isTrialing from './_is-trialing.js';
@@ -90,7 +91,7 @@ export default async ({ ctx, user, data }) => {
     // alone: reset it directly so the user can re-subscribe. Any other failure must
     // write NOTHING, or a network blip would fabricate a cancellation.
     if (subscription.status === 'suspended' && isAlreadyGone(e)) {
-      ctx.log(`Provider reports the suspended subscription is already gone (${e.message}), resetting directly`);
+      ctx.log(`Provider reports the suspended subscription is already gone (${redactTextForLog(e.message)}), resetting directly`);
       const admin = ctx.omega.firebase.admin;
 
       await admin.firestore().doc(`users/${uid}`).set({
@@ -107,7 +108,7 @@ export default async ({ ctx, user, data }) => {
 
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to cancel subscription via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
+    ctx.error(`Failed to cancel subscription via ${provider}: uid=${uid}, sub=${resourceId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not cancel your subscription right now. Please try again shortly.', { code: 500 });
   }
 

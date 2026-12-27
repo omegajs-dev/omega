@@ -1,17 +1,16 @@
 /**
  * A due campaign whose every email service is off sends nothing and says which config line, or
  * which missing key, turned it off: a one-time one ends failed with that reason, a recurring one
- * waits for its next date and leaves no record. A newsletter goes the same road, and no issue is
- * written for it, but for a brand with the newsletter on and no key, whose issue is written for an
- * upload by hand.
+ * waits for its next date and leaves no record. So does a campaign of omega's own while its switch
+ * is off, and no issue is written for it. One a person made is sent whatever that switch says. A
+ * brand with the newsletter on and no key has its issue written, for an upload by hand.
  *
  * The real cron on a real instance, over a project of the case's own on the emulator and the
  * harness's fake of the clouds. The AI and the report's mail are its two stand-ins on the ctx.
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
-const { recurringCampaigns } = require('../../../dist/omega/libraries/email/recurring-campaigns.js');
-const { brandConfig, fakeProviderApi, PROVIDER_KEYS, SENDING, withCampaignCron, recurringNewsletter, NEWSLETTER_FIXTURE } = require('../../lib/_campaign-harness.js');
+const { brandConfig, fakeProviderApi, PROVIDER_KEYS, SALE, SALE_SEGMENTS, SENDING, withCampaignCron, recurringNewsletter, NEWSLETTER_FIXTURE } = require('../../lib/_campaign-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 
 applyEnv(PROVIDER_KEYS);
@@ -22,10 +21,20 @@ const NO_KEY = { ...SENDING, BEEHIIV_API_KEY: undefined };
 // The email sections of a brand that turned a service off, and the words for it
 const CAMPAIGNS_OFF = { campaigns: { enabled: false } };
 const BEEHIIV_OFF = { newsletter: { providers: { beehiiv: false } } };
-const NEVER_ON = { newsletter: { enabled: undefined } };
+const NEWSLETTER_OFF = { newsletter: { enabled: false } };
 const CAMPAIGNS_WORDS = 'the campaigns role is off (marketing.campaigns.enabled: false)';
 const BEEHIIV_WORDS = 'the newsletter role is off (marketing.newsletter.providers.beehiiv: false)';
-const NEVER_ON_WORDS = 'the newsletter role is off (marketing.newsletter.enabled is not true)';
+const NEWSLETTER_WORDS = 'the newsletter role is off (marketing.newsletter.enabled: false)';
+
+// A list the brand wrote no line about, one with its own switch alone, and one with omega's own campaigns alone
+const UNWRITTEN = { enabled: undefined, recurring: undefined };
+const LIST_ALONE = { enabled: true, recurring: undefined };
+const RECURRING_ALONE = { enabled: undefined, recurring: { enabled: true } };
+const NOTHING_WRITTEN = { campaigns: UNWRITTEN, newsletter: UNWRITTEN };
+const BOTH_LISTS_ALONE = { campaigns: LIST_ALONE, newsletter: LIST_ALONE };
+// Why a sale and a newsletter of omega's own is held back then
+const NO_SALES_WORDS = 'omega\'s own campaigns mail is off (marketing.campaigns.recurring.enabled is not true)';
+const NO_WEEKLY_WORDS = 'omega\'s own newsletter mail is off (marketing.newsletter.recurring.enabled is not true)';
 
 const { settings: NEWSLETTER_SETTINGS, recurrence: WEEKLY } = recurringNewsletter().doc;
 const NEWSLETTER = { type: 'email', generator: 'newsletter', settings: NEWSLETTER_SETTINGS };
@@ -50,7 +59,7 @@ function email(providers) {
  *   campaign, everything that was asked, the reports and the log
  */
 async function runDue(campaign, { sections = {}, env, id = CAMPAIGN_ID, docs = {} } = {}) {
-  const api = fakeProviderApi();
+  const api = fakeProviderApi({ sendgridSegments: SALE_SEGMENTS });
   const config = brandConfig();
   const campaignPath = `marketing-campaigns/${id}`;
 
@@ -89,9 +98,10 @@ describe('A due campaign whose every email service is off', () => {
   for (const [what, { providers, sections, env, words }] of Object.entries({
     'marketing email turned off': { providers: ['campaigns'], sections: CAMPAIGNS_OFF, words: [CAMPAIGNS_WORDS] },
     'Beehiiv turned off': { providers: ['newsletter'], sections: BEEHIIV_OFF, words: [BEEHIIV_WORDS] },
-    'a newsletter nobody turned on': { providers: ['newsletter'], sections: NEVER_ON, words: [NEVER_ON_WORDS] },
+    'the newsletter list turned off': { providers: ['newsletter'], sections: NEWSLETTER_OFF, words: [NEWSLETTER_WORDS] },
     'no SendGrid key': { providers: ['campaigns'], env: { ...SENDING, SENDGRID_API_KEY: undefined }, words: ['the campaigns role is off (no SENDGRID_API_KEY)'] },
-    'both turned off and neither named': { sections: { ...CAMPAIGNS_OFF, ...BEEHIIV_OFF }, words: [CAMPAIGNS_WORDS, BEEHIIV_WORDS] },
+    'both turned off': { providers: ['campaigns', 'newsletter'], sections: { ...CAMPAIGNS_OFF, ...BEEHIIV_OFF }, words: [CAMPAIGNS_WORDS, BEEHIIV_WORDS] },
+    'marketing email turned off and no list named': { sections: CAMPAIGNS_OFF, words: [CAMPAIGNS_WORDS] },
   })) {
     test(`with ${what} a one-time one is failed, and its error and the log say why`, async () => {
       const { campaign, asked, logs } = await runDue(email(providers), { sections, env });
@@ -103,14 +113,99 @@ describe('A due campaign whose every email service is off', () => {
     });
   }
 
-  test('a built-in sale waits for its next date, and nothing else is written', async () => {
-    const { id, doc } = recurringCampaigns().find((campaign) => campaign.id === '_recurring-sale-free');
-    const run = await runDue(doc, { sections: CAMPAIGNS_OFF, id });
+  test('a built-in sale waits for its next date, though its own switch is on', async () => {
+    const { id, doc } = SALE;
+    const run = await runDue(doc, { sections: { ...CAMPAIGNS_OFF, newsletter: UNWRITTEN }, id });
 
     assertSkipped(run, CAMPAIGNS_WORDS, id);
     assert.deepStrictEqual(run.changed, [`marketing-campaigns/${id}`]);
     assert.deepStrictEqual(run.asked, [], 'nobody is asked for anything');
   });
+});
+
+describe('A due campaign of omega\'s own while its switch is off', () => {
+  test('a sale left from before waits for its next date on a brand that writes nothing, and nothing else is written', async () => {
+    const { id, doc } = SALE;
+    const run = await runDue(doc, { sections: NOTHING_WRITTEN, id });
+
+    assertSkipped(run, NO_SALES_WORDS, id);
+    assert.deepStrictEqual(run.changed, [`marketing-campaigns/${id}`]);
+    assert.deepStrictEqual(run.asked, [], 'nobody is asked for anything');
+  });
+
+  test('a weekly newsletter moves on to its next date on a brand with that list alone, and no issue is written', async () => {
+    const run = await runDue({ ...NEWSLETTER, recurrence: WEEKLY }, { sections: { campaigns: UNWRITTEN, newsletter: LIST_ALONE } });
+
+    assertSkipped(run, NO_WEEKLY_WORDS);
+    assert.deepStrictEqual(run.asked, [], 'nobody is asked for anything');
+    assert.deepStrictEqual(run.reports, [], 'and no report is mailed');
+  });
+
+  test('a one-time newsletter is failed on that brand, its error naming the switch', async () => {
+    const { campaign, asked } = await runDue(NEWSLETTER, { sections: { campaigns: UNWRITTEN, newsletter: LIST_ALONE } });
+
+    assert.strictEqual(campaign.status, 'failed');
+    assert.strictEqual(campaign.error, NO_WEEKLY_WORDS);
+    assert.deepStrictEqual(asked, [], 'nobody is asked for anything');
+  });
+});
+
+describe('A due campaign of omega\'s own while one switch alone is on', () => {
+  const WEEKLY_ONE = { ...NEWSLETTER, recurrence: WEEKLY };
+
+  for (const [which, sections, sale, weekly] of [
+    ['the newsletter\'s', { campaigns: UNWRITTEN, newsletter: RECURRING_ALONE }, NO_SALES_WORDS, null],
+    ['the newsletter\'s, on a brand with marketing email off,', { ...CAMPAIGNS_OFF, newsletter: RECURRING_ALONE }, CAMPAIGNS_WORDS, null],
+    ['the sales\'', { campaigns: RECURRING_ALONE, newsletter: UNWRITTEN }, null, NO_WEEKLY_WORDS],
+  ]) {
+    test(`with ${which} the ${sale ? 'newsletter' : 'sale'} goes out and the ${sale ? 'sale' : 'newsletter'} waits`, async () => {
+      const ofSale = await runDue(SALE.doc, { sections, id: SALE.id });
+      const ofWeekly = await runDue(WEEKLY_ONE, { sections });
+
+      for (const [run, held, id, role] of [[ofSale, sale, SALE.id, 'campaigns'], [ofWeekly, weekly, CAMPAIGN_ID, 'newsletter']]) {
+        if (held) {
+          assertSkipped(run, held, id);
+          assert.deepStrictEqual(run.asked, [], 'nobody is asked for anything');
+        } else {
+          assert.deepStrictEqual(run.history.map(({ status, results }) => ({ status, roles: Object.keys(results) })), [{ status: 'sent', roles: [role] }], logged(run.logs));
+          assert.deepStrictEqual({ campaigns: run.api.singleSends().length, newsletter: run.api.beehiivPosts().length }, { campaigns: 0, newsletter: 0, [role]: 1 });
+        }
+      }
+    });
+  }
+});
+
+describe('A due campaign a person made, with both of omega\'s own switches off', () => {
+  for (const [what, recurrence] of [['a one-time one', undefined], ['a repeating one', WEEKLY]]) {
+    test(`${what} is sent through both lists it names`, async () => {
+      const { campaign, history, api, logs } = await runDue({ ...email(['campaigns', 'newsletter']), ...(recurrence ? { recurrence } : {}) }, { sections: BOTH_LISTS_ALONE });
+      const [sent] = recurrence ? history : [campaign];
+
+      assert.strictEqual(sent?.status, 'sent', logged(logs));
+      assert.deepStrictEqual({ campaigns: api.singleSends().length, newsletter: api.beehiivPosts().length }, { campaigns: 1, newsletter: 1 });
+    });
+  }
+});
+
+describe('A due campaign that names no list', () => {
+  test('goes out once, through SendGrid alone, on a brand with both lists on', async () => {
+    const { campaign, api, logs } = await runDue(email(), { sections: BOTH_LISTS_ALONE });
+
+    assert.strictEqual(campaign.status, 'sent', logged(logs));
+    assert.deepStrictEqual(Object.keys(campaign.results), ['campaigns']);
+    assert.deepStrictEqual({ campaigns: api.singleSends().length, newsletter: api.beehiivPosts().length }, { campaigns: 1, newsletter: 0 });
+  });
+
+  for (const [what, sections] of [['both lists on', {}], ['marketing email off', CAMPAIGNS_OFF]]) {
+    test(`goes out as one Beehiiv post and no SendGrid campaign when the AI writes it, on a brand with ${what}`, async () => {
+      const { providers: _unnamed, ...settings } = NEWSLETTER_SETTINGS;
+      const { campaign, api, logs } = await runDue({ ...NEWSLETTER, settings }, { sections });
+
+      assert.strictEqual(campaign.status, 'sent', `${JSON.stringify(campaign.results)}; ${logged(logs)}`);
+      assert.deepStrictEqual(Object.keys(campaign.results), ['newsletter']);
+      assert.deepStrictEqual({ campaigns: api.singleSends().length, newsletter: api.beehiivPosts().length }, { campaigns: 0, newsletter: 1 });
+    });
+  }
 });
 
 describe('A due campaign for both email services with one of them off', () => {
@@ -132,7 +227,7 @@ describe('A due newsletter on a brand whose newsletter is off', () => {
   for (const [what, sections, env, words] of [
     ['Beehiiv turned off', BEEHIIV_OFF, SENDING, BEEHIIV_WORDS],
     ['Beehiiv turned off and no key for it', BEEHIIV_OFF, NO_KEY, BEEHIIV_WORDS],
-    ['no line that turns it on', NEVER_ON, SENDING, NEVER_ON_WORDS],
+    ['that list turned off', NEWSLETTER_OFF, SENDING, NEWSLETTER_WORDS],
   ]) {
     test(`with ${what} a weekly one moves on to its next date, and no issue is written`, async () => {
       const run = await runDue({ ...NEWSLETTER, recurrence: WEEKLY }, { sections, env });

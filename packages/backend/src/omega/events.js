@@ -6,11 +6,31 @@
  * framework points at its OWN handlers. It receives one object:
  * `{ ctx, omega, user, context, change, snapshot }`, where `user`, `change`
  * and `snapshot` are the trigger's own payload (the Auth UserRecord, the
- * Firestore change) and `ctx` is a fresh Context with no request. The consumer's
- * `omega.handlers[<function name>]` hook, when set, runs before and after it.
+ * Firestore change) and `ctx` is a fresh Context with no request, whose lines name the
+ * account the event is about. The consumer's `omega.handlers[<function name>]` hook,
+ * when set, runs before and after it.
  */
 const Context = require('./context.js');
 const { loadHandler } = require('./libraries/load-handler.js');
+
+/**
+ * The account an event is about: the Auth user, `{uid}` in the document's path, or the
+ * document's `owner`.
+ * @param {object} payload - the trigger's payload.
+ * @returns {string|null} null for an event about no account.
+ */
+function accountOf({ user, context, change, snapshot }) {
+  const named = user?.uid || context?.params?.uid;
+
+  if (named) {
+    return named;
+  }
+
+  // A brand's own trigger hands over what it likes, and a deleted document is read as it stood
+  const document = change?.after?.data?.() || change?.before?.data?.() || snapshot?.data?.();
+
+  return typeof document?.owner === 'string' ? document.owner : null;
+}
 
 /**
  * Run one event handler.
@@ -21,7 +41,8 @@ const { loadHandler } = require('./libraries/load-handler.js');
  */
 function run(omega, handlerName, payload) {
   return new Promise(async function(resolve, reject) {
-    const ctx = new Context(omega);
+    // Its first context names the account, so the one usage counter, which logs through it, does too
+    const ctx = new Context(omega, {}, { uid: accountOf(payload) });
 
     // An absolute path is used as-is; a name resolves under the consumer's events/
     const handlerPath = handlerName.startsWith('/')

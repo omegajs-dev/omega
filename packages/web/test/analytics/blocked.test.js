@@ -87,7 +87,7 @@ async function requestRefund(t, { providers = [], ttq } = {}) {
     if (half) window.ttq = half;
 
     await refund.init();
-    await refund.loadData(account.userOf(document));
+    await refund.loadData(account.signedIn(document), null);
   }, REFUNDABLE, providers, ttq ?? null);
 
   await page.click('input[name="refund_reason"][value="Too expensive"]');

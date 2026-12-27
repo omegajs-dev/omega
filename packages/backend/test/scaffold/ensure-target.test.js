@@ -152,27 +152,28 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
       newsletterConfig: marketing.newsletter.content[0],
       structure: structuredClone(NEWSLETTER_ISSUE),
       imagePaths: [],
-      campaign: 'fixture',
     });
     const seen = ['#166534', '#5b5bff'].filter((color) => html.toLowerCase().includes(color));
 
     assert.deepStrictEqual(seen, ['#166534'], 'the newsletter is in the brand\'s color, with nothing in omega\'s purple');
   });
 
-  test('a-project-used-alone-has-the-newsletter-and-the-clean-up-off-and-its-copied-config-hides-no-default-of-the-email-switches', async () => {
+  test('a-project-used-alone-collects-both-lists-and-sends-nothing-by-itself-and-its-copied-config-hides-no-default-of-the-email-switches', async () => {
     const dir = seedTarget();
     const switches = (defaults) => {
       const { config, errors } = loadConfig(dir, 'backend', { record: false, defaults });
 
       assert.deepStrictEqual(errors, []);
-      return Object.fromEntries(['campaigns', 'newsletter', 'prune'].map((key) => [key, config.marketing[key].enabled]));
+      const { campaigns, newsletter, prune } = config.marketing;
+      return { campaigns: campaigns.enabled, newsletter: newsletter.enabled, sales: campaigns.recurring?.enabled, weekly: newsletter.recurring?.enabled, prune: prune.enabled };
     };
 
     await run(dir);
 
-    assert.deepStrictEqual(switches(), { campaigns: true, newsletter: false, prune: false });
+    assert.deepStrictEqual(switches(), { campaigns: true, newsletter: true, sales: false, weekly: false, prune: false });
     // Each default turned round: a line in the copied file would stand over it
-    assert.deepStrictEqual(switches({ marketing: { campaigns: { enabled: false }, newsletter: { enabled: true }, prune: { enabled: true } } }), { campaigns: false, newsletter: true, prune: true });
+    const turnedRound = { enabled: false, recurring: { enabled: true } };
+    assert.deepStrictEqual(switches({ marketing: { campaigns: turnedRound, newsletter: turnedRound, prune: { enabled: true } } }), { campaigns: false, newsletter: false, sales: true, weekly: true, prune: true });
   });
 
   test('a-project-used-alone-names-the-toolchain-node-at-its-root', async () => {

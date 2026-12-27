@@ -76,10 +76,11 @@ Email.prototype.sync = function (userDocOrUid) {
  * Remove a contact from all enabled marketing providers.
  *
  * @param {string} email - Email address to remove
+ * @param {object} [options] - { uid }: the account behind it, which the lines name
  * @returns {{ campaigns?: object, newsletter?: object }}
  */
-Email.prototype.remove = function (email) {
-  return this._marketing.remove(email);
+Email.prototype.remove = function (email, options) {
+  return this._marketing.remove(email, options);
 };
 
 /**

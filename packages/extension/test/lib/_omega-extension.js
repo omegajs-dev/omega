@@ -20,8 +20,17 @@ const { extensionTarget } = require('./_extension-target.js');
 // The contexts that run in a document, each on a page `<name>.html` of the extension.
 const PAGES = ['popup', 'options', 'sidepanel', 'page', 'content', 'offscreen'];
 
-// Runs on an object the worker printed: one that holds itself has no text of its own.
-const WRITTEN_OUT = 'function () { try { return JSON.stringify(this); } catch { return ""; } }';
+// Runs on an object the worker or a page printed: all it holds, whatever it holds twice written once.
+const WRITTEN_OUT = `function () {
+  const seen = new WeakSet();
+  const once = (key, value) => {
+    if (typeof value !== 'object' || value === null) return value;
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+    return value;
+  };
+  try { return JSON.stringify(this, once); } catch { return ''; }
+}`;
 
 // `origin` is the local website every context is told of, in a production build too, which
 // has no `dev` of its own: whether it reads it is what a suite asks.
@@ -66,18 +75,21 @@ ${top}
 
 /**
  * A scratch target whose strict-JSON `dist/` holds the extension the real `bundle` task built.
- * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, manifest?: object, environment?: string, files?: object}} [options] -
+ * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, manifest?: object, environment?: string, isShipped?: boolean, files?: object}} [options] -
  *   The brand's `brand.url` and `cloud`, the local website's address, the `dev.ports` its background talks to, what that
  *   background runs in place of `omega.initialize()`, manifest keys laid over the scratch ones, the environment the build
- *   bakes (`testing` by default), and more `{ relativePath: content }` files of the target
+ *   bakes (`testing` by default), whether its bundles are what a person is sent, each `@dev-only` block cut out (a
+ *   production build's always are), and more `{ relativePath: content }` files of the target
  * @returns {Promise<string>} The target's folder
  */
-async function bundledTarget({ environment = 'testing', files = {}, ...scratch } = {}) {
+async function bundledTarget({ environment = 'testing', isShipped = false, files = {}, ...scratch } = {}) {
   const dir = extensionTarget({ ...scratchFiles(scratch), ...files });
   // No license key, so a production build asks no license server.
   const env = ownEnv({
     OMEGA_ENVIRONMENT: environment,
+    // The first bakes production whatever the environment above, the second only bundles as it does
     OMEGA_BUILD_MODE: environment === 'production' ? 'true' : undefined,
+    OMEGA_AUDIT_FORCE: isShipped ? 'true' : undefined,
     OMEGA_LICENSE_KEY: undefined,
   });
   const failure = await inProject(dir, (task) => new Promise((resolve) => task.bundleTask(resolve)), 'gulp/tasks/bundle.js', { env });
@@ -92,7 +104,7 @@ async function bundledTarget({ environment = 'testing', files = {}, ...scratch }
  * @returns {Promise<object>} `inWorker(fn, ...args)` answers what `fn` answers in the live worker, and
  *   `workerLines()` what that worker printed since it started, as `{ type, text }`, `workerConsole()` the same lines with
  *   every object written out, asked for while that worker is up; `openPage(t, context)` opens
- *   a page of case `t`'s own on one of PAGES, whose `run(fn, ...args)` does the same there; `visit(t, address)`
+ *   a page of case `t`'s own on one of PAGES, whose `run(fn, ...args)` and `console()` do the same there; `visit(t, address)`
  *   loads a website's page in a tab, served here; `stopWorker(t)` stops the worker as Chrome does an idle one,
  *   and `attachWorker()` attaches the next, once something woke it; `close()` ends Chrome.
  */
@@ -103,21 +115,27 @@ async function omegaExtension({ built = null, ...options } = {}) {
   let lines = [];
   let control = null;
 
-  // Enabling tells every line the worker printed since it started, then each new one.
+  // Enabling tells every line the worker or the page printed since it started, then each new one.
+  async function linesOf(target) {
+    const printed = [];
+    target.on('Runtime.consoleAPICalled', ({ type, args }) => printed.push({ type, text: consoleText(args), args }));
+    await target.send('Runtime.enable');
+    return printed;
+  }
+
   async function attachWorker() {
     session = await attachLiveWorker(browser, loaded.id, SW_LIVE_TIMEOUT_MS);
-    const printed = [];
-    lines = printed;
-    session.on('Runtime.consoleAPICalled', ({ type, args }) => printed.push({ type, text: consoleText(args), args }));
-    await session.send('Runtime.enable');
+    lines = await linesOf(session);
   }
 
   // One argument of a line as a person reads it in the console: an object with all that is in it
-  async function readArgument({ objectId, value, description }) {
+  async function readArgument(target, { objectId, value, description }) {
     if (!objectId) return String(value ?? description);
-    const { result } = await session.send('Runtime.callFunctionOn', { objectId, functionDeclaration: WRITTEN_OUT, returnByValue: true });
+    const { result } = await target.send('Runtime.callFunctionOn', { objectId, functionDeclaration: WRITTEN_OUT, returnByValue: true });
     return `${description} ${result.value}`;
   }
+
+  const readLines = (target, printed) => Promise.all(printed.map(async ({ args }) => (await Promise.all(args.map((argument) => readArgument(target, argument)))).join(' ')));
 
   // A page of the extension that runs no code of its own, kept open: a page that opens wakes the worker.
   async function controlSession() {
@@ -138,12 +156,18 @@ async function omegaExtension({ built = null, ...options } = {}) {
   return {
     inWorker: (fn, ...args) => evaluateInWorker(session, loaded.id, `(${fn})(...${JSON.stringify(args)})`),
     workerLines: () => lines.map(({ type, text }) => ({ type, text })),
-    workerConsole: () => Promise.all(lines.map(async ({ args }) => (await Promise.all(args.map(readArgument))).join(' '))),
+    workerConsole: () => readLines(session, lines),
     async openPage(t, context) {
       const page = await browser.newPage();
       closeAfter(t, page);
       await page.goto(`chrome-extension://${loaded.id}/${context}.html`, { waitUntil: 'load' });
-      return { run: (fn, ...args) => callPage(page, fn, ...args) };
+      return {
+        run: (fn, ...args) => callPage(page, fn, ...args),
+        async console() {
+          const own = await page.createCDPSession();
+          return readLines(own, await linesOf(own));
+        },
+      };
     },
     async visit(t, address) {
       const page = await browser.newPage();

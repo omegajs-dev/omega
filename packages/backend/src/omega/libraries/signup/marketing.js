@@ -25,7 +25,7 @@ async function joinLists({ ctx, omega, uid, user }) {
   }
 
   // The one place that pays for the mailbox check (NeverBounce/ZeroBounce)
-  const validation = await validate(user.email, { checks: ALL_CHECKS, env: instanceEnv(omega) });
+  const validation = await validate(user.email, { checks: ALL_CHECKS, env: instanceEnv(omega), ctx });
 
   if (!validation.valid) {
     ctx.log(`Marketing lists of ${uid}: skipped, the address did not pass its checks:`, Object.keys(validation.checks).pop());

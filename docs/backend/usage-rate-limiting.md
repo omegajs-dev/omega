@@ -53,12 +53,20 @@ The day's share is `ceil(monthly limit / days in this month)`, so a quota of 100
 
 Pacing by day is the **default**. `usage: { pace: false }` on the catalog entry opts a feature out to a plain monthly counter (`day.limit` reads `-1`, and the day never refuses).
 
-**Either counter full refuses, and the month cap always holds.** `consume` checks the MONTH first — a spent month is not "try again tomorrow":
+**Either counter full refuses.** `consume` checks the MONTH first, since a spent month is not "try again tomorrow":
 
 | State | The 429 says |
 |---|---|
 | Month spent | `You have used all 100 of your Saves this month (100/100). Upgrade your plan for more.` |
 | Day's share spent, month has room | `You have used today's Saves (4/4 of the 100 on your plan this month). Try again tomorrow.` |
+
+### Many requests at once
+
+- **Every use is counted.** A write tells Firestore to add its number to the stored count, so requests sent at once cannot write over each other. It holds for a plan's feature, for a limit of omega's own and for a visitor.
+- **A limit can be passed for a moment.** Each request is checked against the numbers it read. Those under way at the same moment can pass the limit together, by as many uses as are under way. The next one is refused.
+- **An answer shows the numbers its own request read, plus its own uses.** That is what `consume()` returns and what `usage.current` in the `omega-properties` header holds. The next request shows all of them.
+- **A counter that cannot be read is an error, never "nothing used".** The request ends with [the 503 of a failed lookup](common-operations.md#when-the-caller-cannot-be-looked-up), and nothing is counted.
+- A write that fails ends the request with a 500, and nothing of it is stored.
 
 ## Per-user overrides
 
@@ -80,7 +88,7 @@ Pacing by day is the **default**. `usage: { pace: false }` on the catalog entry 
 | `getProduct(id?)` | The account's resolved product |
 | `addWhitelistKeys(keys)` | API keys that never get refused (they still count) |
 
-`options.limit` is for the counters that are **not plan features** — a per-IP signup gate is a security control with its own declared config key (`targets.backend.auth.signup.maxPerIpPerDay`), not a tier anybody buys. An explicit limit supplies the definition the catalog would have, so the catalog lookup and the product read are skipped and the counter is a plain period counter with no day share. The framework's own anti-abuse gates use it: signup-by-IP, `marketing/contact`, `marketing/email-preferences`.
+`options.limit` is for the counters that are **not plan features**: a per-IP signup gate is a security control with its own declared config key (`targets.backend.auth.signup.maxPerIpPerDay`), not a tier anybody buys. An explicit limit supplies the definition the catalog would have, so the catalog lookup and the product read are skipped and the counter is a plain period counter with no day share. The framework's own anti-abuse gates use it: signup-by-IP, `marketing/contact`, `marketing/email-preferences`, `user/confirm-address`.
 
 Every derivation — the effective limit, the day share, what is left — lives in `@omega.js/account`'s features module, the SAME one the browser's account page reads through `@omega.js/client/modules/features.js`. The number that refuses a request and the number a usage card draws can never be two different numbers.
 
@@ -106,21 +114,24 @@ await ctx.usage.forUser(sellerUid).consume('reviews');   // the seller's plan, t
 - It returns a **separate** counter bound to `users/{uid}`, and everything above works on it the same way: that account's plan, its per-user override, the month and day checks, its mirrors.
 - The whitelist is checked against that account's own API key, so a whitelisted caller gets no free uses on someone else's counter.
 - Like `forKey`, the call is synchronous and does no I/O; the account is read once, on the first `consume`/`read`. A missing or non-string uid throws at once.
-- A uid with no document throws a **404**, `usage: no account at users/<uid>`, and writes nothing: the counter never heals or creates an account. A route that wants to skip a missing account catches it.
+- A uid with no document throws a **404**, `usage: no account at users/<uid>`, and writes nothing: the counter never heals or creates an account. A route that wants to skip a missing account catches it. An account that cannot be read throws the 503.
 - **The caller's roles are not checked.** The call works for any caller, a signed-out one included, so the route decides who may charge whom.
 - **Take the uid from a record the route trusts** (the post's seller, the team's owner), never from the request body: `forUser` lets its caller spend that account's quota.
 - The `omega-properties` header and analytics keep reporting the caller's own counter (`ctx.usage`), never a `forUser` one.
 
 ## Mirrors are declared in the catalog
 
-`usage: { mirror: ['teams'] }` on a catalog entry says a feature's counters also land on every document the account owns of that kind — resolved from `user.owns.teams` (a framework field, server-written like `usage`). `consume` writes the touched feature's counters to the user doc and every mirror in ONE parallel write:
+- `usage: { mirror: ['teams'] }` on a catalog entry says a feature's uses also land on every document the account owns of that kind, resolved from `user.owns.teams` (a framework field, server-written like `usage`).
+- `consume` adds the uses to the user doc and every mirror in ONE batch, so they count together or not at all:
 
 ```
-users/{uid}          ← { usage: { saves: { monthly, daily, total, last } } }
-teams/{teamId}       ← the same patch
+users/{uid}          ← usage.saves: monthly, daily and total + 1, last
+teams/{teamId}       ← the same
 ```
 
-It writes **that feature's counters only**, never the whole usage object, so two features counted in the same second cannot overwrite each other. There is no call-site mirror API — nothing to re-derive per route.
+- It writes **that feature's counters only**, never the whole usage object. A record that `owns` names twice is written once.
+- **A mirror record counts the uses since the account owns it.** One it comes to own in the middle of a month lacks the uses before that. From the next month on it shows the account's month.
+- There is no call-site mirror API: nothing to re-derive per route.
 
 ## Reset schedule
 
@@ -130,10 +141,18 @@ It writes **that feature's counters only**, never the whole usage object, so two
 | `usage` collection (anonymous keys) | Daily | Deleted entirely |
 | User doc `usage.<feature>.daily` | Daily | Reset to 0 |
 | User doc `usage.<feature>.monthly` | Monthly (UTC 1st) | Reset to 0 |
-| User doc `usage.overrides` | Never | Untouched — a reset is not a revoke |
+| Mirror record, `daily` and `monthly` of the features that mirror there | With the accounts | Reset to 0 |
+| User doc `usage.<feature>.total` and `last`, `usage.overrides` | Never | Untouched: a reset is not a revoke |
 
-The daily cron (`events/cron/daily/reset-usage.js`) runs at midnight UTC, and performs a single write per user.
+- The daily cron (`events/cron/daily/reset-usage.js`) runs at midnight UTC, and performs a single write per record.
+- It writes 0 on each number by its own path. So a use or an extra credit that lands while it runs stays: the use in the total, and in the month too on every day but the 1st.
+- A use after midnight UTC goes with the old day until the reset reaches that account.
 
 The account page's usage cards show when each counter next resets ("Day resets 5:00 PM", "Month resets Nov 1"): these same UTC boundaries, read from `nextReset(period)` in `@omega.js/account`'s features module and shown in the viewer's local time.
 
-**Which counters reset is a question of SHAPE, not of catalog membership.** The cron QUERIES on the counted features the catalog defines plus the framework's own gates (a Firestore query has to name a field path), but once it has the document it clears every counter-shaped key under `usage` — so a counter run against an explicit limit, which by definition has no catalog entry, resets like any other. Sweeping only the catalog left those growing forever, which permanently refused the user after their first few uses.
+**On an account, which counters reset is a question of SHAPE, not of catalog membership:**
+
+- The cron FINDS an account by the counted features of the catalog and by omega's own limits, since a Firestore query has to name a field path.
+- Once found, every counter-shaped key under `usage` is cleared. So a counter run against an explicit limit, which has no catalog entry, resets with the rest.
+- An account that holds nothing but such a counter of the brand's own is not found, and that counter is never cleared. A brand's limit that must reset for everybody belongs in the catalog.
+- **A mirror record loses only the features that mirror there.** Numbers a brand keeps beside them stay.

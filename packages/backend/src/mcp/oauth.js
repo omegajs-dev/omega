@@ -8,6 +8,8 @@
  */
 const { v4: uuidv4 } = require('uuid');
 const { instanceEnv } = require('../omega/libraries/env.js');
+const { readIdToken } = require('../omega/libraries/auth-user.js');
+const { lookUp } = require('../omega/libraries/look-up.js');
 const { isAdminKey, sendJson } = require('./utils.js');
 
 /**
@@ -114,6 +116,8 @@ function handleAuthorize(req, res, options, baseUrl) {
  * Two paths:
  * 1. Code is the admin key → return it as access_token (existing behavior)
  * 2. Code is a Firebase ID token → verify, look up user, return api.privateKey
+ *
+ * A bad code is a 401. A code that could not be looked up is a 503, never a bad one.
  */
 async function handleToken(req, res, options) {
   if (req.method !== 'POST') {
@@ -135,58 +139,78 @@ async function handleToken(req, res, options) {
 
   // Path 2: Firebase ID token → exchange for user's API key
   if (code) {
-    try {
-      const admin = omega.firebase.admin;
-
-      if (!admin) {
-        return sendJson(res, 500, {
-          error: 'server_error',
-          error_description: 'Firebase Admin not available.',
-        });
-      }
-
-      const decoded = await admin.auth().verifyIdToken(code);
-      const uid = decoded.uid;
-
-      const userDoc = await admin.firestore().doc(`users/${uid}`).get();
-
-      if (!userDoc.exists) {
-        return sendJson(res, 401, {
-          error: 'invalid_grant',
-          error_description: 'User not found.',
-        });
-      }
-
-      const userData = userDoc.data();
-      let apiKey = userData?.api?.privateKey;
-
-      // Generate an API key if the user doesn't have one
-      if (!apiKey) {
-        apiKey = `pk_${uuidv4().replace(/-/g, '')}`;
-
-        await admin.firestore().doc(`users/${uid}`).set(
-          { api: { privateKey: apiKey } },
-          { merge: true },
-        );
-      }
-
-      return sendJson(res, 200, {
-        access_token: apiKey,
-        token_type: 'Bearer',
-        scope: 'tools',
-      });
-    } catch (error) {
-      return sendJson(res, 401, {
-        error: 'invalid_grant',
-        error_description: error.message || 'Invalid authorization code.',
+    if (!omega.firebase.admin) {
+      return sendJson(res, 500, {
+        error: 'server_error',
+        error_description: 'Firebase Admin not available.',
       });
     }
+
+    let exchanged;
+
+    try {
+      exchanged = await lookUp(() => exchangeSignIn(omega, code));
+    } catch (error) {
+      // The answer is OAuth's own form, so the router's catch never reports this one
+      omega.logger.report(error);
+
+      return sendJson(res, error.code, {
+        error: 'server_error',
+        error_description: error.message,
+      });
+    }
+
+    if (exchanged.refused) {
+      return sendJson(res, 401, {
+        error: 'invalid_grant',
+        error_description: exchanged.refused,
+      });
+    }
+
+    return sendJson(res, 200, {
+      access_token: exchanged.apiKey,
+      token_type: 'Bearer',
+      scope: 'tools',
+    });
   }
 
   sendJson(res, 401, {
     error: 'invalid_grant',
     error_description: 'Missing authorization code.',
   });
+}
+
+/**
+ * The API key of the account a sign-in token belongs to, made when it has none yet.
+ * @param {object} omega - the @omega.js/backend instance
+ * @param {string} token - the Firebase ID token
+ * @returns {Promise<{ apiKey?: string, refused?: string }>} The key, or why there is none
+ */
+async function exchangeSignIn(omega, token) {
+  const { admin } = omega.firebase;
+  const claims = await readIdToken({ ctx: omega.logger, admin, token });
+
+  if (!claims) {
+    return { refused: 'The sign-in is not valid or has expired. Sign in again.' };
+  }
+
+  const ref = admin.firestore().doc(`users/${claims.uid}`);
+  const userDoc = await ref.get();
+
+  if (!userDoc.exists) {
+    return { refused: 'User not found.' };
+  }
+
+  let apiKey = userDoc.data().api?.privateKey;
+
+  // Generate an API key if the user doesn't have one
+  if (!apiKey) {
+    apiKey = `pk_${uuidv4().replace(/-/g, '')}`;
+
+    await ref.set({ api: { privateKey: apiKey } }, { merge: true });
+  }
+
+  return { apiKey };
 }
 
 /**

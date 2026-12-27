@@ -12,6 +12,9 @@ export default async ({ ctx, user, data }) => {
   // behalf, and needs no browser
   const context = await buildContext({ ctx, user, data, honorUid: true });
 
+  // It names the account the call acts on
+  ctx = context.ctx;
+
   if (context.error) {
     return ctx.respond(context.error.message, { code: context.error.code });
   }

@@ -379,6 +379,24 @@ describe('seo', () => {
     assert.deepStrictEqual(writesTo(api, OTHER), ['starRepo']);
   });
 
+  test('seo: a read GitHub refuses fails the step and lets the run go on, but not beside a repo that broke otherwise', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const refused = () => { throw Object.assign(new Error('GH_TOKEN is missing the permission "repo"'), { refused: { key: 'GH_TOKEN' } }); };
+    const other = contentItem({ name: 'other-tool' });
+    const runWith = (getTree) => runService(brandConfig({ content: [contentItem(), other] }), {
+      api: fakeSeo(perRepo({
+        [TOOL]: { ...convergedResponses(contentItem()), getTree: refused },
+        [OTHER]: { ...convergedResponses(other), ...getTree },
+      })),
+    });
+
+    assertRefusedAlone(await runWith({}), 'github-repos', /fixture-org\/fixture-tool: GH_TOKEN is missing the permission "repo"/);
+
+    const broken = await runWith({ getTree: () => { throw new Error('gh api failed: gh: Server Error (HTTP 502)'); } });
+    assert.match(broken.failed[0].reason, /missing the permission "repo"; fixture-org\/other-tool: .*HTTP 502/);
+    assert.strictEqual(broken.goOn, undefined);
+  });
+
   test('seo: an old file stays while one of the item\'s new files is refused', async (t) => {
     captureConsole(t, ['log', 'warn', 'error']);
     const { config, api } = twoRepos(({ getTree, getContents }) => ({
@@ -570,10 +588,11 @@ describe('seo', () => {
     const result = await runService(brandConfig({ content: [item] }), { api, options: { env: ownEnv({ FIXTURE_GH_TOKEN: 'tok-123' }) } });
 
     assert.strictEqual(result.status, 'success');
-    // Every API call carried the resolved token
+    // Every API call names the key of the token, and none holds the token
     for (const call of api.calls) {
-      assert.ok(call.args.includes('tok-123'), call.method);
+      assert.ok(call.args.includes('FIXTURE_GH_TOKEN'), call.method);
     }
+    assert.ok(!JSON.stringify(api.calls).includes('tok-123'));
     // The commit carried the git identity as author AND committer
     const body = api.of('putContents')[0].args[2];
     assert.deepStrictEqual(body.author, { name: 'sockpuppet', email: 'sock@example.test' });

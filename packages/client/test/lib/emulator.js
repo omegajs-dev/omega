@@ -46,12 +46,13 @@ async function startFirebase(name) {
     config, ...options, routes: { ...firebase.routes, [ACTIVITY]: { json: { agreed: true } }, ...routes },
   });
 
-  /** The document a visitor comes back to with <account>'s session saved, its client loaded and not booted. */
-  async function returning(account, options) {
-    const opened = await page({ modules: AUTH_MODULES, ...options });
+  /** The document a visitor comes back to with <account>'s session saved, its client loaded and not booted; `modules` are beside `auth`. */
+  async function returning(account, { modules, ...options } = {}) {
+    const loaded = { ...AUTH_MODULES, ...modules };
+    const opened = await page({ modules: loaded, ...options });
     await opened.call(({ omega, auth }, given) => auth.signIn(omega, given), account);
     await opened.page.reload();
-    await opened.load(AUTH_MODULES);
+    await opened.load(loaded);
     return opened;
   }
 
@@ -108,4 +109,7 @@ function connection() {
   };
 }
 
-module.exports = { startFirebase, connection, ACTIVITY, AUTH_MODULES };
+/** Whose token a request's `authorization` or an answer carries, by uid, null for none. */
+const uidOf = (token) => (token ? JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).user_id : null);
+
+module.exports = { startFirebase, connection, uidOf, ACTIVITY, AUTH_MODULES };

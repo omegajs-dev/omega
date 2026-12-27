@@ -1,5 +1,6 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { OUTSIDE_WINDOW_MESSAGE, isWithinRefundWindow, oneTimeRefundRefusal } from '../../../libraries/payment/refund-policy.js';
 
@@ -82,7 +83,7 @@ export default async ({ ctx, user, data }) => {
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to process refund via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
+    ctx.error(`Failed to process refund via ${provider}: uid=${uid}, sub=${resourceId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not process your refund right now. Please try again shortly.', { code: 500 });
   }
 
@@ -152,7 +153,7 @@ async function refundOneTimePurchase({ ctx, uid, data }) {
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to process one-time refund via ${provider}: uid=${uid}, orderId=${orderId}, resource=${resourceId}, error=${e.message}`);
+    ctx.error(`Failed to process one-time refund via ${provider}: uid=${uid}, orderId=${orderId}, resource=${resourceId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not process your refund right now. Please try again shortly.', { code: 500 });
   }
 

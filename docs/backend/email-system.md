@@ -21,7 +21,7 @@ Caller (route/transition/cron)
 | Context | API | Delivers via |
 |---|---|---|
 | Transactional (individual) | `ctx.email.send(options)` (or `omega.email.send(options)` outside a request) | SendGrid Mail Send |
-| Marketing (campaign) | `ctx.email.sendCampaign(options)` | Each role's provider: `campaigns` (SendGrid Single Send) + `newsletter` (Beehiiv post) |
+| Marketing (campaign) | `ctx.email.sendCampaign(options)` | The provider of each role it names: `campaigns` (SendGrid Single Send), `newsletter` (Beehiiv post). With none named, `campaigns` alone |
 | Newsletter (generated) | `generators/newsletter.js` → `renderNewsletter()` | Same as marketing |
 
 ### Email providers and roles
@@ -40,9 +40,10 @@ How the rows are reached:
 - The provider functions stay in the backend, one file per row at `libraries/email/providers/<id>.js`, gathered by the registry `libraries/email/providers/index.js` (static requires; `providerModule(id)` answers the module and throws for an id with none). `test/email/provider-registry.test.js` pins rows against files and every listed operation against the file's exports.
 - Callers reach a provider through its role, never its name: `Marketing.roleProvider(role)` (`marketing/index.js`) answers the module through the registry. The marketing library and the daily prune read it this way, and the manager's campaigns and newsletter services find their row with `emailProviderForRole`.
 - **`Marketing.roleOff(config, role, { env, keys })` is the one role gate**, in `marketing/roles.js`. It answers why a role is off, in the words of a log, and `null` while the role is on. `Marketing.roleOn` is on when it answers `null`.
-  - In the config a role is on by `emailRoleOn(role)` of `@omega.js/config` ([the named rules](../shared/config.md#the-env-schema-srcenv-schemajs--581)): its switch is on, and its provider is picked. While it is off the answer is that rule's own word, such as `marketing.newsletter.enabled is not true` or `marketing.newsletter.providers.beehiiv: false`.
+  - In the config a role is on by `emailRoleOn(role)` of `@omega.js/config` ([the named rules](../shared/config.md#the-env-schema-srcenv-schemajs--581)): its switch is on, and its provider is picked. While it is off the answer is the line that turned it off, such as `marketing.newsletter.enabled: false` or `marketing.newsletter.providers.beehiiv: false`.
   - A role the config has on still needs its row's `envKey`. Without the key the answer is `no <envKey>`. `keys: false` asks the config alone.
   - `Marketing.rolesOff(config, roles, { env, keys })` is the same question for a whole send, in [one wording](marketing-campaigns.md#a-campaign-whose-roles-are-off). It answers `null` while one of the roles is on.
+  - A role says whether its list is collected and a person can send to it. What omega sends to that list by itself has [a switch of its own](marketing-campaigns.md#what-omega-sends-by-itself).
   - A role that is off is never asked: `add()`, `sync()` and `remove()` call the other role alone, and their result has no entry for it.
 - The role words are the public shape: results, `settings.providers`, `data.providers.*` and config keep `campaigns` and `newsletter`.
 
@@ -54,12 +55,12 @@ Both transactional and marketing paths share the same preparation layer:
 |---|---|
 | `resolveBrand(omega)` | Clones brand config, sanitizes images (SVG→PNG via CDN naming) |
 | `resolveSender({ sender, from, group }, brand, brandDomain, omega)` | Resolves sender from/display-name by category key (through `senderFrom`), and the ASM group id from config (`marketing.campaigns.providers.sendgrid.groups.<key>`); see [Unsubscribe groups](#unsubscribe-groups) |
-| `renderContent({ content, html, trusted }, utmOptions)` | Markdown→HTML via markdown-it, applies [UTM link tagging](#utm-auto-tagging) with `utmOptions` (`{ brandId, campaign, type, utm }`). Raw HTML in `content` is DISABLED unless `trusted` is set: see [Content trust](#content-trust) |
+| `renderContent({ content, html, trusted })` | Markdown→HTML via markdown-it, its links with no `utm_` value yet. Raw HTML in `content` is DISABLED unless `trusted` is set: see [Content trust](#content-trust) |
 | `resolveSignoff(signoff)` | The caller's signoff, passed through untouched; none is the team signoff (`{ type: 'team' }`). Nothing is filled from config |
 | `buildCategories(type, brandId, extra)` | Builds categories array: `['transactional', brandId, ...extra]` |
 | `buildUnsubscribeUrl({ email, groupId, template, websiteUrl, env })` | HMAC-signed one-click unsubscribe URL |
 | `buildTemplateData({ brand, subject, ... })` | Deep-merges system defaults with caller data into the template data tree |
-| `render({ brand, template, data, utmOptions })` | Compiles MJML template to email-safe HTML via `renderEmail()`, its own links tagged with the same `utmOptions` as the text |
+| `render({ brand, template, data, utm })` | Compiles MJML template to email-safe HTML via `renderEmail()`, its links tagged with `utm`, what [`mailUtm()`](#utm-auto-tagging) answered |
 | `normalizeSendAt(sendAt)` | The one reader of a send time, for transactional mail, campaigns and `sendCampaign`: unix seconds, milliseconds (a number or digit string past 2100) or an ISO 8601 string, one with no offset read as UTC. Empty, `'now'` or 0 answers null: send now. Any other string throws a coded 400 naming it, never a guessed date, and nothing is sent |
 
 ### Identity is config, or it is an error
@@ -161,7 +162,8 @@ Steps inside `build()`:
 
 ### Recurring campaigns (`recurring-campaigns.js`)
 
-- The recurring campaigns a brand carries have their one definition here, `recurringCampaigns()`, and the frequent cron ensures them through `ensureRecurringCampaigns()`: the rule, the ids, the enforced fields and the schedule are in [marketing-campaigns.md](marketing-campaigns.md#the-built-in-recurring-campaigns).
+- omega's own recurring campaigns have their one definition here, `recurringCampaigns()`. The frequent cron makes them through `ensureRecurringCampaigns()`, each only while its switch is on (`recurringOff()`).
+- The switches, the ids, the enforced fields and the schedule are in [marketing-campaigns.md](marketing-campaigns.md#the-built-in-recurring-campaigns).
 - When the cron stores a campaign's end state: [marketing-campaigns.md § Claim/Lease Lifecycle](marketing-campaigns.md#claimlease-lifecycle).
 
 ### Email Validation Pipeline (`validation.js`)
@@ -362,24 +364,85 @@ Newsletter templates are separate from email templates — different input shape
 
 ## UTM Auto-Tagging
 
-- `tagLinks()` in `utm.js` adds `utm_` values to **every `http` and `https` link** of a mail, whoever's site it leads to. So a brand, a partner and a sponsor each see which mail a visit came from. It happens at two levels:
-  1. **The text**: `prepare.renderContent()` tags the links written in markdown.
-  2. **The whole mail**: `renderEmail()` and `renderNewsletter()` tag what the template adds, such as buttons, the footer and the signoff. A generated newsletter's links are tagged here alone.
-- **A link is read as a browser reads it**, `&amp;` as `&`, and written back in HTML's codes. So every value a link carries arrives under its own name, and the second pass changes nothing.
-- **A value the link has already stays.** A `mailto:` link and one with a SendGrid tag (`<%...%>`) are left alone.
-- **A signed link breaks.** The address of a file at Amazon or Google can carry a code made from the whole address, and an added value makes the other side refuse it. Put such a file on a page of your own site and link to that page.
+- **Every `http` and `https` link of every mail gets `utm_` values by itself**, whoever's site it leads to. So a brand, a partner and a sponsor each see which mail a visit came from.
+- One config section, `utm`, changes them, for every mail or for one kind of mail. Nothing in it has to be written.
+- In `utm.js`, `mailUtm()` works out the values of a mail and `tagLinks()` puts them on its links.
 
-Default UTM params (auto-derived, no manual setup needed):
+### The `utm` section
 
-| Param | Source | Example |
-|---|---|---|
-| `utm_source` | Brand ID | `somiibo` |
-| `utm_medium` | Always `email` | `email` |
-| `utm_campaign` | First caller category (transactional) or campaign name (marketing) | `account_welcome`, `summer_sale_free_users` |
-| `utm_content` | `transactional` or `marketing` | `transactional` |
+```json5
+marketing: {
+  utm: { utm_source: 'acme_mail' },                              // every mail
+  newsletter: { utm: { utm_campaign: 'digest_{date.month}' } },  // the newsletter alone
+  transactional: { utm: false },                                 // none in account mails and receipts
+},
+```
 
-- A caller, or a campaign, can pass `utm: { utm_term: '...' }` for more values, or for another value of one above. They reach the links of the text, the button and the footer alike.
-- Values are written in small letters, digits and underscores.
+- It has one shape at each of its four places:
+
+| Where | The mails |
+|---|---|
+| `marketing.utm` | every mail |
+| `marketing.transactional.utm` | a mail to one person or to the brand's own team: account mails, receipts, reminders, alerts, the feedback mail, and what an admin or your own code sends |
+| `marketing.campaigns.utm` | a campaign through SendGrid |
+| `marketing.newsletter.utm` | what goes out through Beehiiv, and a newsletter's two copies for pasting by hand |
+
+- Its keys, with the defaults that stand at `marketing.utm` alone:
+
+| Key | Default |
+|---|---|
+| `enabled` | `true` |
+| `utm_source` | `{brand.id}` |
+| `utm_medium` | `email` |
+| `utm_campaign` | `{mail.name}` |
+| `utm_content` | `{mail.type}` |
+| `utm_term` | none |
+
+- **A value is a fixed text, names in braces, or both.** It is written in small letters, digits and underscores, so `Acme Mail` arrives as `acme_mail`. `null` at a key leaves that value off the links.
+
+| Name | What it gives |
+|---|---|
+| `{mail.name}` | the name of a campaign or a newsletter. For any other mail its first category, such as `account_welcome`, else its sender, else its template |
+| `{mail.type}` | `transactional`, `marketing` (a campaign) or `newsletter` |
+| `{brand.id}`, `{brand.name}` | the brand's |
+| `{date.month}`, `{date.year}`, `{season.name}`, `{holiday.name}` | [as in a campaign](marketing-campaigns.md#template-variables), in UTC |
+
+- No name gives anything of the reader, so no address gets into a link.
+- The config check refuses any other key, any other name, a value that is no text, and `utm: true`.
+- It refuses `marketing.transactional: false` too, which would read as turning those mails off.
+
+### Which value a link gets
+
+For each value on its own, the first of these places that has one:
+
+1. the link itself;
+2. the campaign's own `settings.utm`, or the `utm` a call to `ctx.email.send()` passes. `POST /admin/email` takes none;
+3. the config for that kind of mail;
+4. the config for every mail;
+5. omega's default.
+
+- Each config value is the brand's own, else its company's. The kind's is laid over the one for every mail after that.
+- So a company's value for one kind wins over its brand's value for every mail. The brand then writes its own for that kind.
+- One campaign through SendGrid and Beehiiv is two kinds of mail, so each can carry values of its own.
+
+### Turning them off
+
+- `utm: false` is short for `utm: { enabled: false }`, at each of the four places.
+- With every mail off, `utm: { enabled: true }` at one kind turns that kind on, with omega's defaults.
+- `utm: null` takes back what the company wrote at that place.
+- A call to `ctx.email.send()` says `utm: false` for its one mail.
+- While the config has the values off, a campaign's or a call's own `utm` adds none either.
+
+### What a link keeps
+
+- **A mail is tagged once, whole, right before it leaves**: its text, its buttons and its footer. So is a complete page (`html`) or a finished body (`contentHtml`) your code hands over.
+- **A link is read as a browser reads it**, `&amp;` as `&`, and written back in HTML's codes. So every value a link carries arrives under its own name.
+- **A value the link has already stays.** A link that has every value already is not touched.
+- A `mailto:` link is left as it is. So is an address that holds a mail service's own mark, SendGrid's `<%...%>` or Beehiiv's `{{...}}`, since the service fills it in later.
+- **A signed link breaks.** The address of a file at Amazon or Google can carry a code made from the whole address. An added value makes the other side refuse it. Send that mail with `utm: false`.
+- In a newsletter's markdown copy (`tagMarkdownLinks()`) an address standing by itself becomes a link that shows it as it was. A picture's address stays.
+- A Beehiiv post whose links omega tagged says `utm_params_enabled: false`, so Beehiiv adds none of its own. With omega's values off the field is left out, and Beehiiv's own setting holds.
+- Mails omega does not make carry none of omega's values: Firebase's password reset, and what Beehiiv sends by itself.
 
 ## Transition Handler Email Convention
 
@@ -501,13 +564,14 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 |---|---|---|
 | `content/templates.test.js` | MJML rendering for card/plain/order/feedback | No |
 | `content/link-values.test.js` | [The values of every link](#utm-auto-tagging) in a finished mail and newsletter: the brand's own, the `utm_` ones, the names in braces | No |
+| `content/utm-config.test.js` | [The `utm` section](#the-utm-section): every kind of mail, whose value wins, the off switches, a Beehiiv post and the markdown copy | No |
 | `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
 | `testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam | No |
 | `transactional.test.js` | Transactional email building (assertions on output shape) | No |
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
 | `transactional-send.test.js` | Single transactional email send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign through SendGrid, and [the clear](test-framework.md#a-live-campaign) that leaves nothing of it there. The clear's own cases run on the harness's fake | Only its two live cases |
-| `campaigns/provider-off.test.js` | A due campaign or newsletter [whose roles are off](marketing-campaigns.md#a-campaign-whose-roles-are-off), and one with no key | No |
+| `campaigns/provider-off.test.js` | A due campaign or newsletter [whose roles or whose own switch are off](marketing-campaigns.md#a-campaign-whose-roles-are-off), and one with no key | No |
 | `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering | No |
 | `newsletter/theme.test.js` | [The newsletter's colors](marketing-campaigns.md#the-newsletters-colors), in its pictures, links and button | No |

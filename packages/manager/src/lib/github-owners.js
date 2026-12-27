@@ -5,7 +5,8 @@
  *
  * Every call goes through devkit's `gh`, on the injected runner
  * `execFn(file, args, options)` (execFileSync by default). A missing or
- * signed-out CLI fails the first call, which skips the question.
+ * signed-out CLI fails the first call, which skips the question, and one that
+ * may not list the organizations says which permission it lacks.
  */
 
 const chalk = require('chalk').default;
@@ -21,8 +22,10 @@ const CREATE_ORG_URL = 'https://github.com/account/organizations/new';
 // The choice value of "create a new org", which no GitHub login can spell
 const CREATE_ORG = '__CREATE_ORG__';
 
-// The one line a run prints when the question cannot be asked
-const OWNER_SKIP_LINE = 'GitHub CLI is not signed in, so the repo owner was not set. Set repo.owner in config/omega.json5 later.';
+// The one line a run prints when the question cannot be asked, by why
+const SET_LATER = 'Set repo.owner in config/omega.json5 later.';
+const OWNER_SKIP_LINE = `GitHub CLI is not signed in, so the repo owner was not set. ${SET_LATER}`;
+const OWNER_REFUSED_LINE = `GitHub did not list your organizations, so the repo owner was not set. ${SET_LATER}`;
 
 /**
  * The owners the signed-in GitHub CLI can see: the user first, then its orgs.
@@ -31,6 +34,7 @@ const OWNER_SKIP_LINE = 'GitHub CLI is not signed in, so the repo owner was not 
  * @param {Function} [options.execFn] - The runner: `(file, args, options) => stdout`
  * @param {object} [options.env] - The environment `gh` runs in and is found on (default: process.env)
  * @returns {Array<{ login: string, kind: 'user'|'org' }>|null} null when the CLI cannot answer (missing, signed out, or a failed call)
+ * @throws {Error} The line of the permission GitHub refused a call for, `refused` as devkit's gh() gives it
  */
 function listOwners({ execFn, env } = {}) {
   let user;
@@ -39,7 +43,8 @@ function listOwners({ execFn, env } = {}) {
     user = gh(['api', 'user'], { execFn, env });
     // --slurp wraps every page in one outer array, so a long org list parses whole
     orgs = gh(['api', 'user/orgs', '--paginate', '--slurp'], { execFn, env });
-  } catch {
+  } catch (error) {
+    if (error.refused) throw error;
     return null;
   }
 
@@ -98,9 +103,9 @@ function orderOwners(owners, { brandId, repoHolder = null }) {
 
 /**
  * Ask which GitHub owner holds the brand's repos. Picking "create a new org"
- * prints the GitHub page for it and asks again over a fresh list. When the
- * GitHub CLI cannot answer, the origin's owner is the answer; with no origin
- * either, the skip line prints.
+ * prints the GitHub page for it and asks again over a fresh list. When the CLI
+ * cannot answer, the origin's owner is the answer, else the skip line prints. A
+ * permission it lacks is said here, since no summary follows.
  * @param {object} context
  * @param {string} context.brandId - The new brand's id
  * @param {string|null} [context.defaultOwner] - The origin remote's owner, the default answer when listed
@@ -110,13 +115,22 @@ function orderOwners(owners, { brandId, repoHolder = null }) {
  */
 async function askOwner({ brandId, defaultOwner = null, execFn, env }) {
   for (;;) {
-    const owners = listOwners({ execFn, env });
+    let owners = null;
+    let skipLine = OWNER_SKIP_LINE;
+    try {
+      owners = listOwners({ execFn, env });
+    } catch (error) {
+      if (!error.refused) throw error;
+      console.log(`${chalk.yellow('⚠')} ${error.message}`);
+      skipLine = OWNER_REFUSED_LINE;
+    }
+
     if (!owners && defaultOwner) {
       console.log(`${chalk.dim('•')} GitHub owner: ${chalk.cyan(defaultOwner)} ${chalk.dim('(the origin remote\'s; the GitHub CLI could not list owners)')}`);
       return defaultOwner;
     }
     if (!owners) {
-      console.log(`${chalk.yellow('⚠')} ${OWNER_SKIP_LINE}`);
+      console.log(`${chalk.yellow('⚠')} ${skipLine}`);
       return null;
     }
 

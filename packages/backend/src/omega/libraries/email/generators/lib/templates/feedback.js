@@ -23,7 +23,6 @@ function build({ data, theme }) {
   const name = data?.personalization?.name;
 
   const feedbackUrl = `${brandUrl}/feedback`;
-  const utm = 'utm_source=feedback-request-email&utm_medium=email&utm_campaign=amazon-100-giftcard-promo';
 
   return skeleton({ theme, subject: email.subject, preview: email.preview, categories: email.categories }, `
     ${logo(brand, theme)}
@@ -51,17 +50,17 @@ function build({ data, theme }) {
           <div style="background-color: #F7FAFC; border-radius: 8px; padding: 20px;">
             <table style="width: 100%; border-collapse: collapse;" cellpadding="0" cellspacing="0">
               <tr>
-                ${_ratingCell('dislike', 'Poor', feedbackUrl, utm)}
-                ${_ratingCell('neutral', '', feedbackUrl, utm)}
-                ${_ratingCell('like', '', feedbackUrl, utm)}
-                ${_ratingCell('love', 'Excellent', feedbackUrl, utm)}
+                ${_ratingCell('dislike', 'Poor', feedbackUrl)}
+                ${_ratingCell('neutral', '', feedbackUrl)}
+                ${_ratingCell('like', '', feedbackUrl)}
+                ${_ratingCell('love', 'Excellent', feedbackUrl)}
               </tr>
             </table>
           </div>
         </mj-text>
 
         <!-- CTA Button -->
-        <mj-button href="${feedbackUrl}?${utm}">I want to win a $100 Amazon Gift Card!</mj-button>
+        <mj-button href="${feedbackUrl}">I want to win a $100 Amazon Gift Card!</mj-button>
 
         <!-- Help Text -->
         <mj-text padding="16px 0 0 0" align="center">
@@ -74,8 +73,8 @@ function build({ data, theme }) {
   `);
 }
 
-function _ratingCell(rating, label, feedbackUrl, utm) {
-  const url = `${feedbackUrl}?rating=${rating}&${utm}`;
+function _ratingCell(rating, label, feedbackUrl) {
+  const url = `${feedbackUrl}?rating=${rating}`;
   const face = RATING_FACES[rating];
   const labelStyle = label
     ? 'font-size: 11px; color: #888; margin-top: 4px;'

@@ -8,6 +8,7 @@
 const { Resvg } = require('@resvg/resvg-js');
 const { emptyTokens, addTokens } = require('../../../ai/tokens.js');
 const { emailTheme } = require('./email-theme.js');
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 
 const DEFAULT_PROVIDER = 'openai';
 
@@ -72,7 +73,7 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
 
       ctx.log(`SVG generation attempt ${attempt + 1} returned no valid <svg>`);
     } catch (e) {
-      ctx.error(`SVG generation attempt ${attempt + 1} failed: ${e.message}`);
+      ctx.error(`SVG generation attempt ${attempt + 1} failed: ${redactTextForLog(e.message)}`);
     }
   }
 

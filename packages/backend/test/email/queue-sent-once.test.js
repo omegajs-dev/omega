@@ -88,7 +88,7 @@ describe('A queued email is sent once', () => {
 
   test('one whose send fails with a 500 is retried', async () => {
     const { run, sent, calls, own, ctx } = await queued();
-    const send = ctx.email.send;
+    const send = ctx.email.send.bind(ctx.email);
     const attempts = [];
 
     // SendGrid is a cloud: its 500 answer is given here, as the mailer throws it, once

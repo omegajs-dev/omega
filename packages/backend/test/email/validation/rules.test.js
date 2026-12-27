@@ -11,6 +11,8 @@ const dns = require('node:dns');
 const { validate, isDisposable, isCorporate, DEFAULT_CHECKS, ALL_CHECKS } = require('../../../dist/omega/libraries/email/validation.js');
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, captureConsole } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { frontsOf, assertNoneHolds } = require('../../lib/_request-lines.js');
 
 const HAS_MAILBOX_API_KEY = !!(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY);
 
@@ -476,6 +478,27 @@ describe('Email validation', () => {
       assert.strictEqual(valid, true);
       assert.ok(said.includes(Object.keys(answer).join(', ')), `a line names the fields: ${said}`);
       assert.doesNotMatch(said, /quentin|featherstone/i);
+    });
+  }
+
+  // Each service's way to refuse a check, its words quoting the address
+  const REFUSALS = {
+    NEVERBOUNCE_API_KEY: { status: 'general_failure', message: 'quentin.featherstone@example.com cannot be checked' },
+    ZEROBOUNCE_API_KEY: { error: 'quentin.featherstone@example.com cannot be checked' },
+  };
+
+  for (const [key, answer] of Object.entries(REFUSALS)) {
+    test(`mailbox-check-that-is-refused-has-one-line-of-the-request-and-its-person-and-without-the-address (${key})`, async (t) => {
+      const env = ownEnv({ NEVERBOUNCE_API_KEY: undefined, ZEROBOUNCE_API_KEY: undefined, [key]: 'made-up-key' });
+      const { ctx } = ownContext(ownOmega(), {}, { user: { auth: { uid: 'reader-1' } } });
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      t.mock.method(globalThis, 'fetch', async () => Response.json(answer));
+
+      const { valid } = await validate('quentin.featherstone@example.com', { checks: ['mailbox'], env, ctx });
+
+      assert.strictEqual(valid, true, 'a check that fails lets the address pass');
+      assert.deepStrictEqual(frontsOf(lines), [{ id: ctx.id, uid: 'reader-1' }]);
+      assertNoneHolds(lines, ['quentin', 'featherstone']);
     });
   }
 

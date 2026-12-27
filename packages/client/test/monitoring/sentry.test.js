@@ -1,16 +1,13 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, clientPage, PAGE_CONFIG } = require('../lib/door.js');
+const { describe, test, before, after, needs, clientPage, PAGE_CONFIG } = require('../lib/door.js');
+const { startFirebase } = require('../lib/emulator.js');
 
 // The flat SENTRY PROVIDER block the build maps from monitoring.providers.sentry
 const PROVIDER = { dsn: 'https://key@o1.ingest.sentry.io/1' };
 
-// A page that really reports: only a production one starts the SDK, and an email is sent only where the brand opts in.
-const REPORTING = {
-  ...PAGE_CONFIG,
-  environment: 'production',
-  monitoring: { providers: { sentry: { ...PROVIDER, bundlePatterns: ['omega-page-bundle.js'], scrubEmail: false } } },
-};
+// One that sends what the case's page raises, with the email, which goes only where the brand opts in.
+const REPORTER = { ...PROVIDER, bundlePatterns: ['omega-page-bundle.js'], scrubEmail: false };
 const modules = { page: path.join(__dirname, '..', 'lib', 'page', 'monitoring.js') };
 
 // What the real SDK was started with, on a page booted on <config>.
@@ -52,21 +49,25 @@ describe('sentry', () => {
       await omega.sentry.init(provider);
     }, withoutEnvironment, PROVIDER), { message: /OMEGA_ENVIRONMENT/ });
   });
+});
 
-  // Until the account lands, the copy the browser saved is all a page knows of its person.
-  for (const [who, auth, named] of [
-    ['the saved person by uid and email', {
-      user: { authenticated: true, uid: 'u1', email: 'ada@brand.test', profile: { displayName: 'Ada', photoURL: 'https://img.brand.test/ada.png' } },
-    }, { uid: 'u1', email: 'ada@brand.test' }],
-    ['nobody when nobody is saved', null, { uid: null, email: null }],
-  ]) {
-    test(`Sentry user > before the auth state lands, an error report names ${who}`, async () => {
-      const { call } = await clientPage({ modules });
-      const seen = await call(async ({ omega, page }, config, copy) => {
+// Until the account lands, the copy the browser saved is all a page knows of its person. It has
+// not landed while Firebase still asks about the session the browser kept.
+describe('sentry, before the account has landed', { skip: needs('firebase', 'java') }, () => {
+  let firebase;
+
+  before(async () => { firebase = await startFirebase('sentry'); });
+  after(() => firebase?.stop());
+
+  for (const [who, isSaved] of [['the saved person by uid and email', true], ['nobody when nobody is saved', false]]) {
+    test(`Sentry user > before the auth state lands, an error report names ${who}`, async (t) => {
+      const account = await firebase.account();
+      const { call, answer } = await firebase.restoring(t, account, { modules });
+      t.after(answer);
+      const seen = await call(async ({ omega, page }, reporter, keepCopy) => {
         page.asVisitor();
-        localStorage.setItem('_manager', JSON.stringify({ auth: copy }));
-        await omega.initialize(config);
-        await page.until(() => omega.sentry.initialized);
+        if (!keepCopy) omega.storage.remove('auth');
+        await omega.sentry.init(reporter);
 
         const reported = new Promise((resolve) => {
           omega.sentry.Sentry.getClient().on('afterSendEvent', (event) => { if (event.exception) resolve(event); });
@@ -74,9 +75,9 @@ describe('sentry', () => {
         omega.sentry.captureException(page.failure('it broke'));
         const { user } = await reported;
         return { landed: omega.auth.state !== null, uid: user?.id ?? null, email: user?.email ?? null };
-      }, REPORTING, auth);
+      }, REPORTER, isSaved);
 
-      assert.deepStrictEqual(seen, { landed: false, ...named });
+      assert.deepStrictEqual(seen, { landed: false, uid: isSaved ? account.uid : null, email: isSaved ? account.email : null });
     });
   }
 });

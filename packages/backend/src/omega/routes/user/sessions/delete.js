@@ -20,6 +20,9 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Admin required', { code: 403 });
   }
 
+  // The lines from here on name the account acted on, not an admin who acts on it
+  ctx = ctx.forUser(uid);
+
   const sessionId = data.id;
   const sessionPath = `sessions/${sessionId}`;
 

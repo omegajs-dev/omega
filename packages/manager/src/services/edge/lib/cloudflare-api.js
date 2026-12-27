@@ -3,19 +3,11 @@
  * Token comes from CLOUDFLARE_TOKEN in the `.env` cascade (loaded before services
  * run) or is passed in directly.
  */
+const { cloudflareRefusal, refusedCall } = require('@omega.js/config');
+
+const { callText } = require('../../../lib/key-permissions.js');
 
 const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
-
-/**
- * Whether a request failed for a permission the token lacks: Cloudflare
- * answers that with HTTP 403, or error code 10000.
- *
- * @param {Error} error - A `makeRequest` rejection
- * @returns {boolean}
- */
-function isForbidden(error) {
-  return error.status === 403 || error.errors?.some((e) => e.code === 10000);
-}
 
 /**
  * Whether Cloudflare answered that the thing asked for is not there: HTTP 404, or that
@@ -56,6 +48,8 @@ class CloudflareAPI {
     if (!this.apiToken) {
       throw new Error('Cloudflare API token not configured. Set CLOUDFLARE_TOKEN in the .env of the brand or its company');
     }
+    // Not enumerable: a client that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: env });
 
     this.headers = {
       'Authorization': `Bearer ${this.apiToken}`,
@@ -80,6 +74,9 @@ class CloudflareAPI {
       const error = new Error(`Cloudflare API Error: ${JSON.stringify(data.errors)}`);
       error.status = response.status;
       error.errors = data.errors;
+
+      const said = cloudflareRefusal(response.status, data.errors);
+      if (said) refusedCall(error, { key: 'CLOUDFLARE_TOKEN', call: callText(endpoint, options), said, env: this.env });
       throw error;
     }
 
@@ -107,4 +104,4 @@ class CloudflareAPI {
   }
 }
 
-module.exports = { CloudflareAPI, isForbidden, isNotFound, listAll };
+module.exports = { CloudflareAPI, isNotFound, listAll };

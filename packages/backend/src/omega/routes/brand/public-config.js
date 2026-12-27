@@ -1,25 +1,20 @@
 /**
- * The public-safe brand config: what GET /brand answers, and what the desktop
- * client setup and the newsletter generator read.
+ * The public config of a brand: what GET /brand and POST /special/electron-client
+ * answer to anybody, and what the blog job and the newsletter generator describe
+ * the brand to the article engine with.
  */
-const { repoBlock } = require('@omega.js/config');
+const { clientConfig } = require('@omega.js/config');
 
 /**
- * Build a public-safe config object from omega.config
- * Excludes sensitive fields: monitoring, analytics, blog, etc.
+ * What anybody may read of a brand, by the one list that cuts a page's config: what
+ * stays out of a page stays out of an answer too (docs/shared/config.md § The browser subset).
+ * @param {object} config - The backend's resolved config
+ * @returns {{ brand: object, connections: object, payment: object, cloud: object }}
  */
 function buildPublicConfig(config) {
-  return {
-    brand: config.brand || {},
-    // The repo block as the config DERIVATION reads it: provider + owner,
-    // the only two facts there are, defaulted the one way every other reader
-    // defaults them. Null when the brand declares no repo at all.
-    repo: repoBlock(config),
-    connections: config.connections || {},
-    payment: config.payment || {},
-    cloud: config.cloud || {},
-    reviews: config.reviews || {},
-  };
+  const { brand = {}, connections = {}, payment = {}, cloud = {} } = clientConfig(config);
+
+  return { brand, connections, payment, cloud };
 }
 
 module.exports = { buildPublicConfig };

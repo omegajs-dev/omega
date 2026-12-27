@@ -12,6 +12,7 @@ const format = require('./anthropic-format.js');
 const { DEFAULT_MODEL, MODEL_TABLE, resolveModel } = require('../claude-models.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const env = require('../../env.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 function Anthropic(ctx, key) {
   const self = this;
@@ -57,7 +58,7 @@ Anthropic.prototype.request = async function (options) {
   try {
     raw = await client.messages.create(requestBody);
   } catch (e) {
-    ctx?.error?.(`Anthropic request failed: ${e.message}`, e);
+    ctx?.error?.('Anthropic request failed:', redactTextForLog(e));
     throw e;
   }
 

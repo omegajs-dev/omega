@@ -1,5 +1,6 @@
 const BaseTest = require('./base-test');
 const powertools = require('node-powertools');
+const { envSchemaEntry } = require('@omega.js/config');
 
 class FirebaseAuthTest extends BaseTest {
   getName() {
@@ -9,7 +10,7 @@ class FirebaseAuthTest extends BaseTest {
   getWarning() {
     return [
       'You are not logged in to Firebase.',
-      'Run: firebase login',
+      `Run: ${envSchemaEntry('FIREBASE_SIGN_IN').signIn.run}`,
     ];
   }
 

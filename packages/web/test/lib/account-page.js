@@ -54,7 +54,7 @@ async function sessionRows(t, activity, sessions = {}, metadata = {}) {
     modules: { security: sectionModule('security') },
     routes: { 'GET /omega/user/sessions': { json: sessions } },
   });
-  await call(({ account, security }, stored) => { security.loadData(account.userOf(stored)); }, { activity, metadata });
+  await call(({ account, security }, stored) => { security.loadData(account.signedIn(stored), null); }, { activity, metadata });
 
   let rows = [];
   await t.waitFor(async () => {
@@ -86,7 +86,7 @@ async function connectionsPage(connections, { stored = {}, routes = {} } = {}) {
   });
   await page.call(async ({ account, connections: section }, document, config) => {
     await section.init();
-    await section.loadData(account.userOf(document), config);
+    await section.loadData(account.signedIn(document), null, config);
   }, stored, connections);
 
   return page;

@@ -24,6 +24,7 @@ inApp('boot', { view: 'sidepanel' }, ({ test, waitFor }) => {
     await waitFor(() => [...document.querySelectorAll('.alert-danger')]
       .some(($alert) => $alert.textContent.includes('Sign in to use notes.')), { timeout: 20000 });
 
-    return document.getElementById('notes-list').closest('[hidden]') !== null;
-  }, (value) => assert.strictEqual(value, true));
+    const isHidden = ($part) => $part.closest('[hidden]') !== null;
+    return { list: isHidden(document.getElementById('notes-list')), prompt: isHidden(document.querySelector('.omega-signin')) };
+  }, (hidden) => assert.deepStrictEqual(hidden, { list: true, prompt: false }));
 });

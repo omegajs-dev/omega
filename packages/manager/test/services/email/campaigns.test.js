@@ -1,7 +1,7 @@
 /**
- * SendGrid service tests — all 8 operations against method-level recording
- * fakes (SendGrid + Cloudflare). Proves skip semantics, the three steps account
- * email needs with marketing off, the converged zero-mutation no-op, the one-pass domain-auth flow (create → DNS diff-sync
+ * SendGrid service tests: every operation against method-level recording
+ * fakes (SendGrid + Cloudflare). Proves skip semantics, the steps account email
+ * needs with marketing off, what the key's scopes lack, the converged zero-mutation no-op, the one-pass domain-auth flow (create → DNS diff-sync
  * → validate once), the link-branding flow (create → write both link CNAMEs →
  * validate → flip the emailurl CNAME proxied), sender recreation + the de-ITW'd address requirement,
  * list resolution through config, then name, then create, unsubscribe groups
@@ -111,8 +111,14 @@ function brandConfig({ url = `https://${DOMAIN}`, company = null, webhooks = tru
   };
 }
 
+// What omega needs of a key, in SendGrid's words, and one it does not
+const WHOLE_KEY = [
+  'mail.send', 'marketing.read', 'whitelabel.read', 'whitelabel.create', 'asm.groups.read', 'asm.groups.create',
+  'user.webhooks.event.settings.read', 'user.webhooks.event.settings.update', 'alerts.read',
+];
+
 const READ_METHODS = [
-  'getAuthenticatedDomains', 'getBrandedLinks', 'getVerifiedSenders', 'getLists', 'getListByName',
+  'getScopes', 'getAuthenticatedDomains', 'getBrandedLinks', 'getVerifiedSenders', 'getLists', 'getListByName',
   'getList', 'getUnsubscribeGroups', 'getCustomFields', 'getSegments', 'getSegment',
   'getEventWebhookSettings',
 ];
@@ -190,6 +196,7 @@ function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, records = [], refuse = 
 /** Everything already matches — the whole service should be reads only. */
 function convergedResponses() {
   return {
+    getScopes: WHOLE_KEY,
     getAuthenticatedDomains: [{ id: 111, domain: DOMAIN, valid: true }],
     getBrandedLinks: [{ id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: true }],
     getVerifiedSenders: rowSenders(),
@@ -255,7 +262,7 @@ const staleSegment = (staleId) => ({
 
 // ─── What SendGrid refuses ───────────────────────────────────────────────────
 
-/** SendGrid's answer to a key without the permission, as the client throws it. */
+/** A write SendGrid refuses, with its reason. */
 const refused = () => { throw Object.assign(new Error('SendGrid API error (403): access forbidden'), { status: 403 }); };
 
 /**
@@ -341,7 +348,7 @@ const expectedSenders = (keys, address) => keys.map((key) => expectedSender(key,
 
 const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
-const { forbidden, pageOf, removedNames } = require('../../lib/edge-fixture.js');
+const { forbidden, pageOf, removedNames, missingPermissionsOf } = require('../../lib/edge-fixture.js');
 
 // Writeback target — the list op edits config/omega.json5 in the brand root;
 // these comments must survive every service write byte-for-byte.
@@ -385,8 +392,8 @@ ${GROUP_KEYS.map((key) => `            ${key}: ${GROUP_IDS[key]},`).join('\n')}
 /** A fixture config with its marketing email turned off. */
 const switchedOff = (source) => source.replace('enabled: true,', 'enabled: false,');
 
-// What the three steps of account email read of SendGrid when nothing is missing, sorted.
-const ACCOUNT_EMAIL_READS = ['getAuthenticatedDomains', 'getBrandedLinks', 'getUnsubscribeGroups'];
+// What the steps of account email read of SendGrid when nothing is missing, sorted.
+const ACCOUNT_EMAIL_READS = ['getAuthenticatedDomains', 'getBrandedLinks', 'getScopes', 'getUnsubscribeGroups'];
 
 /** The SendGrid calls a run made, each once, sorted. */
 const methodsOf = (api) => [...new Set(api.calls.map(({ method }) => method))].sort();
@@ -407,6 +414,18 @@ function runService(config, { sendgrid, cloudflare = null, options = {}, brandRo
     sendgridApi: sendgrid,
     cloudflareApi: cloudflare,
   });
+}
+
+/** One run over a converged account whose key SendGrid lists <scopes> for, read by the real client. */
+async function runWithScopes(t, scopes, config = {}) {
+  // The client calls the global fetch, which has no seam
+  t.mock.method(globalThis, 'fetch', await liveSite(t, { 'https://api.sendgrid.com/v3/scopes': { status: 200, body: { scopes } } }));
+  const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, SENDGRID_API_KEY: 'sg-made-up' });
+  const api = fakeSendgrid({ ...convergedResponses(), getScopes: () => new SendGridAPI({ env }).getScopes() });
+
+  const result = await runService(brandConfig(config), { sendgrid: api, options: { env } });
+
+  return { api, env, result };
 }
 
 describe('campaigns', () => {
@@ -446,7 +465,7 @@ describe('campaigns', () => {
     assert.ok(written.includes('enabled: false,'), 'marketing stays off');
   });
 
-  test('campaigns: switched off with everything in place reads the three account steps and changes nothing', async () => {
+  test('campaigns: switched off with everything in place reads the account steps and changes nothing', async () => {
     const api = fakeSendgrid(convergedResponses());
     const brandRoot = makeBrandRoot(switchedOff(GROUPS_WRITEBACK_CONFIG));
     const before = readConfigSource(brandRoot);
@@ -512,7 +531,7 @@ describe('campaigns', () => {
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
-  test('campaigns: fully converged brand is a zero-mutation no-op across all 6 operations', async () => {
+  test('campaigns: fully converged brand is a zero-mutation no-op across every operation', async () => {
     const api = fakeSendgrid(convergedResponses());
 
     const result = await runService(brandConfig(), { sendgrid: api });
@@ -521,6 +540,45 @@ describe('campaigns', () => {
     assert.deepStrictEqual(api.mutations(), []);
     assert.strictEqual(result.changes, undefined);
     assert.strictEqual(result.state.listId, 'lst_1');
+  });
+
+  // ─── What the key may do, looked at before it is needed ──────────────────────
+  test('permissions: a key without two permissions is a warning that names both, each once in the summary, and every other step runs', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const lacks = ['mail.send', 'whitelabel.create'];
+
+    const { api, env, result } = await runWithScopes(t, WHOLE_KEY.filter((scope) => !lacks.includes(scope)));
+
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(operationsOf(result.warned), ['permissions']);
+    assert.match(result.warned[0].reason, /^SENDGRID_API_KEY is missing 2 permission/);
+    assert.ok(api.callsTo('getEventWebhookSettings').length > 0, 'the last step ran');
+
+    const printed = stripVTControlCharacters(lines.join('\n'));
+    for (const said of [missingPermissionsOf(t, env), printed]) {
+      assert.strictEqual(said.split('SENDGRID_API_KEY is missing the permission "Mail Send": without it omega cannot send any email. Add it at https://app.sendgrid.com/settings/api_keys').length - 1, 1, said);
+      assert.strictEqual(said.split('SENDGRID_API_KEY is missing the permission "Sender Authentication"').length - 1, 1, said);
+    }
+  });
+
+  test('permissions: a key that holds them all passes, and the summary lists nothing', async (t) => {
+    const { api, env, result } = await runWithScopes(t, WHOLE_KEY);
+
+    assert.strictEqual(result.status, 'success', result.reason);
+    assert.strictEqual(api.callsTo('getScopes').length, 1, 'the check is one read');
+    assert.strictEqual(missingPermissionsOf(t, env), '');
+  });
+
+  test('permissions: a key without what only marketing email needs is a warning, and passes while marketing is off', async (t) => {
+    const forAccounts = WHOLE_KEY.filter((scope) => !/^(marketing|user\.webhooks)/.test(scope));
+
+    const on = await runWithScopes(t, forAccounts);
+    assert.match(on.result.warned?.[0].reason, /^SENDGRID_API_KEY is missing 2 permission/);
+
+    const off = await runWithScopes(t, forAccounts, { campaigns: { enabled: false } });
+    assert.strictEqual(off.result.status, 'success', off.result.reason);
+    assert.strictEqual(off.api.callsTo('getScopes').length, 1, 'the check ran');
+    assert.strictEqual(missingPermissionsOf(t, off.env), '');
   });
 
   // ─── What SendGrid and Cloudflare refuse ─────────────────────────────────────
@@ -1373,7 +1431,8 @@ describe('campaigns', () => {
     assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
 
     const planned = Object.groupBy(result.changes, ({ operation }) => operation);
-    assert.deepStrictEqual(Object.keys(planned), OPERATIONS.campaigns.map(({ name }) => name), 'every step plans a change');
+    // The first step only reads what the key may do
+    assert.deepStrictEqual(Object.keys(planned), OPERATIONS.campaigns.map(({ name }) => name).filter((name) => name !== 'permissions'), 'every other step plans a change');
     assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
     assert.deepStrictEqual(unsaid(result, lines), []);
 

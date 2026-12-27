@@ -7,11 +7,9 @@
  * A company's admin list replaces the default one whole. The password channels:
  * docs/manager/account.md.
  */
-const { join } = require('node:path');
-const jetpack = require('fs-jetpack');
-const { hasTargetOfType, defaultAddressReason, apiAddress } = require('@omega.js/config');
+const { relative } = require('node:path');
+const { hasTargetOfType, defaultAddressReason, apiAddress, heldFile } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
-const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { FirestoreREST, loadServiceAccount } = require('../../lib/firestore-rest.js');
@@ -57,11 +55,12 @@ module.exports.run = createServiceRunner({
     const apiKey = context.brandConfig.cloud?.config?.apiKey || null;
     const apiBaseUrl = apiAddress(context.brandConfig.brand.url, context.brandConfig.cloud?.config?.projectId);
 
-    if (!jetpack.exists(join(context.brandRoot, SERVICE_ACCOUNT_REL))) {
-      return { skip: true, reason: `no service account at ${SERVICE_ACCOUNT_REL} (run the cloud service first)` };
+    const key = heldFile('OMEGA_SERVICE_ACCOUNT_JSON', { brandRoot: context.brandRoot });
+    if (!key.path) {
+      return { skip: true, reason: `no service account at ${relative(context.brandRoot, key.home)} (run the cloud service first)` };
     }
 
-    const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, { brandRoot: context.brandRoot, companyRoot: null });
+    const serviceAccount = loadServiceAccount(key.path, { brandRoot: context.brandRoot, companyRoot: null });
     const authAdmin = createAuthAdmin(serviceAccount);
     const firestore = new FirestoreREST(serviceAccount);
     const { env = process.env } = context.options || {};

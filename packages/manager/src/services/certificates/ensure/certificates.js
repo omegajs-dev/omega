@@ -9,7 +9,6 @@
  *
  * Every outcome per type: docs/manager/certificates.md.
  */
-const { join } = require('node:path');
 const chalk = require('chalk').default;
 const { certificateExpiry, EXPIRY_WARN_DAYS } = require('@omega.js/devkit/certs');
 const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
@@ -45,23 +44,22 @@ function trimCert(cert) {
  *
  * @param {string} type - Certificate type.
  * @param {object} result - The exportToP12 return.
- * @param {object} tree - The brand's signing tree.
+ * @param {Function} signingFile - The service's lookup of a signing file's row.
  * @returns {string|null} The failure message, or null when the type has its .p12.
  */
-function exportFailure(type, result, tree) {
+function exportFailure(type, result, signingFile) {
   if (result.exported || result.reason === 'current') {
     return null;
   }
 
   if (result.reason === 'no-key') {
-    const looked = tree.dirs.map((dir) => join(dir, 'csr', type, 'private.key')).join(' or ');
-    return `${type}: the certificate is valid but there is no private key at ${looked}, so no .p12 can be exported. `
+    return `${type}: the certificate is valid but there is no private key at ${signingFile('APPLE_PRIVATE_KEY', { type }).places.join(' or ')}, so no .p12 can be exported. `
       + 'Copy it there from the machine whose CSR created the certificate, '
       + `or revoke the certificate at ${APPLE_PORTAL_CERTIFICATES_URL} and re-run to issue one from a CSR this machine holds.`;
   }
 
   if (result.reason === 'no-certificate') {
-    return `${type}: no .cer in the signing tree (${tree.dirs.join(' or ')}), so no .p12 can be exported.`;
+    return `${type}: no certificate at ${signingFile('APPLE_CERTIFICATE', { type }).places.join(' or ')}, so no .p12 can be exported.`;
   }
 
   return `${type}: .p12 export failed (${result.reason}).`;
@@ -71,12 +69,12 @@ function exportFailure(type, result, tree) {
  * Print the export outcome in the walk's voice and hand back the failure, if
  * any.
  */
-function reportExport(type, result, tree) {
+function reportExport(type, result, signingFile) {
   if (result.exported) {
     console.log(`        ${chalk.green('✓')} Exported .p12 ${chalk.gray(result.p12Path)}`);
   }
 
-  const failure = exportFailure(type, result, tree);
+  const failure = exportFailure(type, result, signingFile);
   if (failure) {
     console.log(`        ${chalk.red('✗')} ${failure}`);
   }
@@ -120,7 +118,7 @@ function reportValidity(type, certPath, { env }) {
 }
 
 module.exports = catchAgreements(async (context) => {
-  const { appleClient, appleSecrets, tree, brandConfig, keychainImport } = context;
+  const { appleClient, appleSecrets, signingFile, brandConfig, keychainImport } = context;
   const { dryRun = false, env } = context.options || {};
 
   const appleConfig = brandConfig.certificates.providers?.apple || {};
@@ -154,17 +152,17 @@ module.exports = catchAgreements(async (context) => {
       return;
     }
 
-    const failure = unlisted ? null : reportExport(type, exportToP12(type, tree, certificatePassword, { env }), tree);
+    const failure = unlisted ? null : reportExport(type, exportToP12(type, signingFile, certificatePassword, { env }), signingFile);
     if (failure) {
       failures.push(failure);
     }
 
-    const local = tree.find(`certificates/${type}.cer`);
+    const local = signingFile('APPLE_CERTIFICATE', { type }).path;
     if (!local) {
       return;
     }
 
-    const validity = reportValidity(type, local.path, { env });
+    const validity = reportValidity(type, local, { env });
     if (validity.level === 'error') {
       failures.push(validity.message);
     } else if (validity.level === 'warned') {
@@ -179,17 +177,17 @@ module.exports = catchAgreements(async (context) => {
     console.log(`      ${chalk.dim('•')} ${chalk.cyan(type)}`);
 
     const validCert = findValidCertificate(existingCerts, type);
+    const local = signingFile('APPLE_CERTIFICATE', { type });
 
     if (validCert) {
       certificateMap[type] = trimCert(validCert);
-      const local = tree.find(`certificates/${type}.cer`);
 
-      if (!local) {
+      if (!local.path) {
         if (dryRun) {
           dryRunPlan(`download the .cer of ${type} + export its .p12`);
           continue;
         }
-        await downloadCertificate(appleClient, validCert.id, tree.path(`certificates/${type}.cer`));
+        await downloadCertificate(appleClient, validCert.id, local.home);
       } else {
         const reused = local.level === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
         console.log(`        ${chalk.green('✓')} Valid cert exists${reused}`);
@@ -200,7 +198,7 @@ module.exports = catchAgreements(async (context) => {
     }
 
     if (manual) {
-      let validation = validateManualCertificate(tree.find(`certificates/${type}.cer`)?.path, { env });
+      let validation = validateManualCertificate(local.path, { env });
 
       // Interactive rescue: only the Account Holder can CREATE Developer ID
       // certs (portal-only, no API path), but the CSR, the download, and the
@@ -209,19 +207,20 @@ module.exports = catchAgreements(async (context) => {
       if (!validation.valid && !unlisted && canPrompt(context.options)) {
         const { installed } = await runManualCertWalkthrough({
           type,
-          certPath: tree.path(`certificates/${type}.cer`),
-          tree,
+          certPath: local.home,
+          signingFile,
           teamId: appleSecrets.teamId,
           env,
         });
         if (installed) {
-          validation = validateManualCertificate(tree.find(`certificates/${type}.cer`)?.path, { env });
+          validation = validateManualCertificate(local.home, { env });
         }
       }
 
       if (validation.valid) {
-        const local = tree.find(`certificates/${type}.cer`);
-        const reused = local.level === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
+        // Looked up again: the walkthrough may just have put it there
+        const { level } = signingFile('APPLE_CERTIFICATE', { type });
+        const reused = level === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
         console.log(`        ${chalk.green('✓')} Local file valid${reused}`);
         certificateMap[type] = {
           id: 'manual',
@@ -232,7 +231,7 @@ module.exports = catchAgreements(async (context) => {
       } else {
         console.log(`        ${chalk.red('✗')} ${validation.reason}: Apple requires Account Holder login to issue this type`);
         console.log(`        ${chalk.gray('→')} Download the .cer from ${chalk.cyan(APPLE_PORTAL_CERTIFICATES_URL)}`);
-        console.log(`        ${chalk.gray('→')} Save it to ${chalk.gray(tree.path(`certificates/${type}.cer`))} and re-run`);
+        console.log(`        ${chalk.gray('→')} Save it to ${chalk.gray(local.home)} and re-run`);
         manualMissing++;
       }
       continue;
@@ -241,12 +240,12 @@ module.exports = catchAgreements(async (context) => {
     // Nothing valid on the account for this type: minting is the only path
     const made = await change(context, {
       what: `create the ${type} certificate`,
-      write: () => createCertificate(appleClient, type, getCSRContent(type, tree, appleSecrets.teamId, { env })),
+      write: () => createCertificate(appleClient, type, getCSRContent(type, signingFile, appleSecrets.teamId, { env })),
       known: needsAgreements,
     });
     if (!made) continue;
 
-    await downloadCertificate(appleClient, made.answer.id, tree.path(`certificates/${type}.cer`));
+    await downloadCertificate(appleClient, made.answer.id, local.home);
     certificateMap[type] = trimCert(made.answer);
     finish(type);
   }
@@ -257,7 +256,7 @@ module.exports = catchAgreements(async (context) => {
   // the file a build signs with, never both levels' of one type
   if (!dryRun) {
     keychainImport({
-      p12Files: certConfigs.map(({ type }) => tree.find(`certificates/${type}.p12`)?.path).filter(Boolean),
+      p12Files: certConfigs.map(({ type }) => signingFile('CSC_LINK', { type }).path).filter(Boolean),
       keychainPassword: appleSecrets.keychainPassword,
       certificatePassword,
       env,

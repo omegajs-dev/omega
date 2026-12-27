@@ -58,11 +58,6 @@ class Omega extends ClientOmega {
     // login/logout ride the shared client's auth wiring.
     trackAppLaunch(this);
 
-    // Set up auth state listener (updates bindings with user/account state)
-    this.auth.listen((state) => {
-      this.logger.log('Auth state changed:', state);
-    });
-
     // Set up broadcast listener for sign-in/sign-out from background
     setupAuthBroadcastListener(this);
 
@@ -72,7 +67,7 @@ class Omega extends ClientOmega {
     // Set up sign-out listener to notify background when user signs out
     setupSignOutListener(this);
 
-    // Set up auth event listeners (sign in, account buttons)
+    // Set up the extension's own auth trigger (the account button)
     setupAuthEventListeners(this);
 
     // Auto-bind [data-omega-vert] elements (house/company lane only, lib/verts.js)
@@ -91,19 +86,15 @@ class Omega extends ClientOmega {
     // Nobody waits for it: with no connection the page's own account takes ten seconds to land.
     syncWithBackground(this);
 
-    // Log
-    this.logger.log('Initialized!', this);
+    // Never the instance: it holds the signed-in account
+    this.logger.log('Initialized!');
 
     return this;
   }
 
-  /**
-   * Start a sign-in through background: the website opens in a new tab, and background
-   * and every open page sign in once its answer comes back. The `.omega-signin` trigger
-   * runs this.
-   * @returns {Promise<string>} the address it opened; rejects when it could open none.
-   */
-  async signIn() {
+  // `omega.auth.signIn()`, through background: the website opens in a new tab, and background
+  // and every open page sign in once its answer comes back. Resolves the address it opened.
+  async _signIn() {
     const answer = await this.messenger.send({ destination: 'background', command: 'omega:signIn' });
 
     if (!answer?.url) {
@@ -113,13 +104,9 @@ class Omega extends ClientOmega {
     return answer.url;
   }
 
-  /**
-   * Sign out through background, so background and every open page sign out together (its
-   * `omega:signOut` broadcast). The `.omega-signout` trigger runs this;
-   * `omega.auth.signOut()` signs out this page first, and background hears of it after.
-   * @returns {Promise<void>} settles once background has signed out; rejects when it could not.
-   */
-  async signOut() {
+  // `omega.auth.signOut()`, through background: background signs out, and has every open page
+  // end its own session a moment later (its `omega:signOut` broadcast). Rejects when it could not.
+  async _signOut() {
     const answer = await this.messenger.send({ destination: 'background', command: 'omega:signOut' });
 
     if (!answer?.success) {

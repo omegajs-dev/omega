@@ -105,7 +105,11 @@ describe('company-init', () => {
       assert.strictEqual(jetpack.exists(path.join(root, 'company', relative)), 'dir', `${relative} is scaffolded`);
     }
 
-    assert.match(fs.readFileSync(path.join(root, 'company', 'README.md'), 'utf8'), /company layer/i);
+    // The README says where each shared key file goes, so a path that moves without it misleads
+    const readme = fs.readFileSync(path.join(root, 'company', 'README.md'), 'utf8');
+    for (const place of ['.omega/certificates/apple/', 'AuthKey_<APPLE_API_KEY_ID>.p8', '.omega/auth/google-tokens.json', '.omega/secrets/']) {
+      assert.ok(readme.includes(place), `the README names ${place}`);
+    }
   });
 
   test('company init: refuses a brand that is not the company', (t) => {

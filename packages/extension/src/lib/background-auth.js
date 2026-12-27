@@ -30,8 +30,8 @@ const TAB_GONE = /No tab with id|Invalid tab ID/;
 const SOURCE_TAB = 'signInTab';
 
 /**
- * Background's auth, held as on every target (`user`, `state`, `settled` and `listen()` are
- * AccountHolder's). `user` is always a `User`: the account of this worker's own session,
+ * Background's auth, held as on every target (`user`, `state`, `settled`, `getUser()` and
+ * `listen()` are AccountHolder's). `user` is always a `User`: the account of this worker's own session,
  * read when it is restored on boot or signed in by the website token, then the account
  * document a page context pushes for that uid, and signed out the moment that session ends.
  * One that cannot be read is the last one known, from the worker's own store.
@@ -152,7 +152,6 @@ class BackgroundAuth extends AccountHolder {
     }
 
     const { user } = await this._signInSession(() => signInWithCustomToken(auth, token));
-    this.logger.log('Signed in successfully:', user.email);
 
     // Background is the source of truth: its own sign-in lands its account,
     // with no page context open to push one. Messages wait for it, as at
@@ -236,7 +235,7 @@ class BackgroundAuth extends AccountHolder {
       }
 
       // Background is signed in, context is not (or different user) → provide token
-      this.logger.log('syncAuth: Fetching fresh custom token for context...', bgUser.email);
+      this.logger.log(`syncAuth: Fetching fresh custom token for context... uid=${bgUid}`);
 
       // omega.request() sends this worker's Bearer token, and the uid defaults
       // server-side to the authenticated caller. getApiUrl() throws when
@@ -356,7 +355,7 @@ class BackgroundAuth extends AccountHolder {
       return;
     }
 
-    this.logger.log('Firebase restored session from persistence:', firebaseUser.email);
+    this.logger.log(`Firebase restored session from persistence: uid=${firebaseUser.uid}`);
 
     await this.landAccount(firebaseUser);
   }
@@ -453,8 +452,6 @@ class BackgroundAuth extends AccountHolder {
   // Handle Firebase auth state changes (source of truth for all contexts). For somebody
   // signed in nothing lands here: landAccount reads their account.
   handleAuthStateChange(user) {
-    this.logger.log('Auth state changed:', user?.email || 'signed out');
-
     this._keepOnly(user);
   }
 

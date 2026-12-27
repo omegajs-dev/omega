@@ -14,6 +14,7 @@ import { Omega as ClientOmega } from '@omega.js/client';
 import { createAppearance } from '../core/js/core/appearance.js';
 import { createShell } from '../core/js/core/app-shell.js';
 import { adoptMotion } from '../core/js/core/motion.js';
+import { signInAddress } from '../core/js/libs/auth/sign-in-address.js';
 // A cycle, and a safe one: it reads this instance inside its functions alone
 import { getTrackingConsent } from '../core/js/libs/tracking-consent.js';
 
@@ -45,6 +46,16 @@ class Omega extends ClientOmega {
     this.motion = adoptMotion();
 
     return this;
+  }
+
+  // `omega.auth.signIn()`: the brand's sign-in page opens in place of this one, and leads back
+  // to this whole address. Resolves the address it opened.
+  async _signIn() {
+    const { href } = signInAddress();
+
+    window.location.href = href;
+
+    return href;
   }
 
   /**

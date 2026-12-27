@@ -11,6 +11,7 @@
  * head's `<noscript>` meta-refresh is the no-JS half this must keep beating.
  */
 import { whenParsed } from '@omega.js/client/modules/dom.js';
+import { shownLink } from '@omega.js/client/modules/shown-link.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
@@ -87,7 +88,7 @@ const performRedirect = () => {
   // the target declares its own
   if (currentUrl.hash && !redirectUrl.hash) {
     redirectUrl.hash = currentUrl.hash;
-    logger.log('Forwarded fragment:', currentUrl.hash);
+    logger.log('Forwarded fragment');
   }
 
   const finalUrl = redirectUrl.toString();
@@ -98,7 +99,7 @@ const performRedirect = () => {
   console.log('Querystring forwarding:', shouldForwardQuerystring);
   console.log('Environment:', config.environment);
   console.log('Delay:', `${timeout}ms`);
-  console.log('Final URL:', finalUrl);
+  console.log('Final URL:', shownLink(finalUrl));
   console.groupEnd();
 
   // Show user-friendly message in development

@@ -5,6 +5,7 @@
  * `omega.loadFirebaseMessaging()` in index.js), so each runs once per page.
  */
 
+import { announceDatabases } from './firebase-databases.js';
 import { createLogger } from './logger.js';
 
 const logger = createLogger('firebase');
@@ -77,7 +78,12 @@ export async function loadMessaging(omega) {
     return null;
   }
 
-  const { getMessaging } = await import('firebase/messaging');
+  const { getMessaging, isSupported } = await import('firebase/messaging');
+  const messaging = getMessaging(omega.firebaseApp);
 
-  return getMessaging(omega.firebaseApp);
+  // Firebase tries whether the browser lets it make a database here, by one it makes and deletes.
+  // The browser answers in order, so a second try is answered once that one is over
+  announceDatabases(isSupported());
+
+  return messaging;
 }

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { describe, test, clientPage, SRC, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { describe, test, clientPage, PAGE_CONFIG, SRC, SPAWN_TIMEOUT } = require('../lib/door.js');
 
 const SRC_PATH = path.join(SRC, 'modules', 'form-manager.js');
 const DIST_PATH = path.join(SRC, '..', 'dist', 'modules', 'form-manager.js');
@@ -287,5 +287,271 @@ describe('form-manager', () => {
     const act = await formPage();
     await act('ready');
     await assert.rejects(act('addGate', 'too-late'), { message: /addGate.*ready/ }, 'the error names the call that was wrong and the state it found');
+  });
+
+  // ---- The next person on the same page ---------------------------------------
+
+  const FIELDS = `<div><input name="email" required></div><div><input name="phone" value="555"></div>
+    <select name="topic"><option value="sales">Sales</option><option value="support">Support</option></select>
+    <label><input type="checkbox" name="news"> News</label>`;
+  const AS_BUILT = { email: '', phone: '555', topic: 'sales', news: false };
+
+  /**
+   * A form on a page people come and go on, nobody at first. No Firebase names them: each account
+   * lands as the case says.
+   * @param {object} [options] - The FormManager's own.
+   * @returns {Promise<object>} The page, with `lands(name, plan)`, an account or with null a sign-out, `read()`,
+   *   what the form holds and says, and `send()`, one press of its button by a person at it.
+   */
+  async function sharedForm(options = {}) {
+    const opened = await clientPage({
+      html: `<form id="form" novalidate>${FIELDS}<button type="submit">Send</button></form>`,
+      modules: { forms: SRC_PATH, watch: WATCH },
+      config: { ...PAGE_CONFIG, backend: false },
+      routes: { '/next': { body: '' } },
+    });
+    const { call } = opened;
+    const lands = (name, plan = 'basic') => call(({ omega }, person, id) => {
+      omega.auth.begin(person)({ document: person ? { subscription: { product: { id }, status: 'active' } } : {} });
+    }, name && { uid: name, email: `${name}@brand.test` }, plan);
+
+    await lands(null);
+    await call(async ({ omega, forms, watch }, given) => {
+      const form = new forms.FormManager(omega, '#form', given);
+      window.sent = [];
+      window.form = form;
+      form.on('submit', async ({ data }) => {
+        window.sent.push(data.email);
+        await window.answer;
+      });
+      if (form.config.autoReady) await watch.until(() => form.state === 'ready');
+    }, options);
+
+    return {
+      ...opened,
+      lands,
+      read: () => call(() => {
+        const { email, phone, topic, news } = document.querySelector('form').elements;
+        const $button = document.querySelector('button');
+        return {
+          fields: { email: email.value, phone: phone.value, topic: topic.value, news: news.checked },
+          wrong: document.querySelectorAll('.is-invalid, [aria-invalid]').length,
+          button: { says: $button.textContent, isHeld: $button.disabled },
+          state: window.form.state,
+        };
+      }),
+      send: () => call(() => {
+        const $button = document.querySelector('button');
+        $button.focus();
+        $button.click();
+      }),
+      ends: (state) => call(async ({ watch }, wanted) => { await watch.until(() => window.form.state === wanted); }, state),
+    };
+  }
+
+  const READY = { button: { says: 'Send', isHeld: false }, state: 'ready' };
+
+  for (const [named, leaves] of [['over the last one', () => {}], ['once the last one has signed out', ({ lands }) => lands(null)]]) {
+    test(`FormManager people > somebody who signs in ${named} finds the form as built, no error on it and no question at the page's end`, async (t) => {
+      const form = await sharedForm();
+      const asked = [];
+      form.page.on('dialog', (dialog) => {
+        asked.push(dialog.type());
+        dialog.accept();
+      });
+      await form.lands('ada');
+      // Typed, since the browser asks only for a page somebody has typed in
+      await form.page.type('[name="phone"]', '1');
+      await form.call(() => {
+        document.querySelector('[name="topic"]').value = 'support';
+        document.querySelector('[name="news"]').click();
+      });
+      await form.send();
+      await t.waitFor(async () => assert.notStrictEqual((await form.read()).wrong, 0, 'the premise: the empty field is wrong'), { timeout: SPAWN_TIMEOUT });
+
+      await leaves(form);
+      await form.lands('bob');
+
+      assert.deepStrictEqual(await form.read(), { fields: AS_BUILT, wrong: 0, ...READY });
+      await form.call(() => { location.href = '/next'; });
+      await t.waitFor(() => assert.strictEqual(form.requests('/next').length, 1), { timeout: SPAWN_TIMEOUT });
+      assert.deepStrictEqual(asked, []);
+    });
+  }
+
+  test('FormManager people > the words of a visitor stay for whoever signs in, and theirs through a new plan, a sign-out and their return', async () => {
+    const { page, lands, read } = await sharedForm();
+    await page.type('[name="email"]', 'visitor');
+
+    for (const [name, plan] of [['ada'], ['ada', 'pro'], [null], ['ada']]) {
+      await lands(name, plan);
+      assert.strictEqual((await read()).fields.email, 'visitor', `${name} on ${plan ?? 'basic'}`);
+    }
+  });
+
+  test('FormManager people > a form somebody has sent for good is open for the next person, its button in its own words', async () => {
+    const { page, call, lands, read, send, ends } = await sharedForm({ allowResubmit: false, submittedText: 'Thank you!' });
+    await lands('ada');
+    await page.type('[name="email"]', 'a');
+    await send();
+    await ends('submitted');
+
+    await lands('bob');
+
+    assert.deepStrictEqual(await read(), { fields: AS_BUILT, wrong: 0, ...READY });
+    assert.strictEqual(await call(() => document.querySelector('form').textContent.includes('Thank you!')), false, 'nor does a line that only a screen reader reads say it');
+    await page.type('[name="email"]', 'b');
+    await send();
+    await ends('submitted');
+    assert.deepStrictEqual(await call(() => window.sent), ['a', 'b']);
+  });
+
+  test('FormManager people > a form that is being sent as somebody else signs in ends ready for them', async () => {
+    const { page, call, lands, read, send } = await sharedForm({ allowResubmit: false, submittedText: 'Thank you!' });
+    await lands('ada');
+    await page.type('[name="email"]', 'a');
+    await call(() => { window.answer = new Promise((resolve) => { window.answers = resolve; }); });
+    await send();
+    await call(async ({ watch }) => { await watch.until(() => window.sent.length === 1); });
+
+    await lands('bob');
+    await call(async ({ watch }) => {
+      window.answers();
+      await watch.until(() => window.form.state !== 'submitting');
+      await watch.turn();
+    });
+
+    assert.deepStrictEqual(await read(), { fields: AS_BUILT, wrong: 0, ...READY });
+  });
+
+  test('FormManager people > a form that a gate holds stays held as somebody else signs in, until the gate opens', async () => {
+    const { call, lands, read } = await sharedForm({ autoReady: false });
+    await call(() => { window.form.addGate('eligibility').ready(); });
+    await lands('ada');
+
+    await lands('bob');
+
+    const { button, state } = await read();
+    assert.deepStrictEqual({ isHeld: button.isHeld, state }, { isHeld: true, state: 'initializing' });
+    await call(() => { window.form.resolveGate('eligibility'); });
+    assert.strictEqual((await read()).state, 'ready');
+  });
+
+  test('FormManager people > a listener set before the form was built fills it for the next person, and what it filled stays', async () => {
+    const { call } = await clientPage({ html: `<form id="form">${FIELDS}<button type="submit">Send</button></form>`, modules: { forms: SRC_PATH }, config: { ...PAGE_CONFIG, backend: false } });
+    const values = await call(({ omega, forms }) => {
+      const $email = document.querySelector('[name="email"]');
+      omega.auth.listen(({ user }) => { $email.value = user.email ?? ''; });
+      new forms.FormManager(omega, '#form');
+      return ['ada', 'bob'].map((uid) => {
+        omega.auth.begin({ uid, email: `${uid}@brand.test` })({ document: {} });
+        return $email.value;
+      });
+    });
+
+    assert.deepStrictEqual(values, ['ada@brand.test', 'bob@brand.test']);
+  });
+
+  /** A form whose submit is on its way: `answers()` and `refuses(error)` of the page's window end it. */
+  async function sendingForm(options) {
+    const opened = await sharedForm(options);
+    await opened.page.type('[name="email"]', 'a');
+    await opened.call(() => { window.answer = new Promise((resolve, reject) => { Object.assign(window, { answers: resolve, refuses: reject }); }); });
+    await opened.send();
+    await opened.call(async ({ watch }) => { await watch.until(() => window.sent.length === 1); });
+    return opened;
+  }
+
+  test('FormManager Module > reset() opens a form that is being sent', async () => {
+    const { call, read } = await sendingForm();
+
+    await call(() => { window.form.reset(); });
+
+    assert.deepStrictEqual(await read(), { fields: AS_BUILT, wrong: 0, ...READY });
+  });
+
+  for (const [what, ends] of [
+    ['the answer', () => { window.answers(); }],
+    ['the refusal', () => { window.refuses(new Error('Refused')); }],
+  ]) {
+    test(`FormManager Module > ${what} to a submit changes nothing of a form that reset() has opened for the next record`, async () => {
+      const { page, call, read } = await sendingForm({ allowResubmit: false });
+
+      // Held until that record is in, as a page holds a form that it fills
+      await call(() => {
+        window.form.reset();
+        window.form._setState('initializing');
+        window.form.addGate('record').ready();
+      });
+      await page.type('[name="email"]', 'next');
+      await call(ends);
+      await call(({ watch }) => watch.turn());
+
+      const { fields, button, state } = await read();
+      assert.deepStrictEqual({ email: fields.email, button, state }, { email: 'next', button: { says: 'Send', isHeld: true }, state: 'initializing' });
+    });
+  }
+
+  test('FormManager Module > a refusal that comes once the next record\'s own check has marked a field takes no mark away and sets none', async () => {
+    const { call, send } = await sendingForm();
+    const wrong = () => call(() => [...document.querySelectorAll('.is-invalid')].map(({ name }) => name));
+    await call(() => { window.form.reset(); });
+    await send();
+    assert.deepStrictEqual(await wrong(), ['email'], 'the premise: the next record lacks what the form requires');
+
+    await call(async ({ watch }) => {
+      try {
+        window.form.throwFieldErrors({ phone: 'Taken' });
+      } catch (error) {
+        window.refuses(error);
+      }
+      await watch.turn();
+    });
+
+    assert.deepStrictEqual(await wrong(), ['email']);
+  });
+
+  test('FormManager Module > a form that empties itself once it is sent (resetOnSuccess) shows no name of the file it had', async () => {
+    const { call } = await clientPage({
+      html: `<form id="form">
+        <div data-file-drop><input type="file" name="scan"><span data-file-drop-name>No file selected</span></div>
+        <button type="submit">Send</button>
+      </form>`,
+      modules: { forms: SRC_PATH, watch: WATCH },
+    });
+    const seen = await call(async ({ omega, forms, watch }) => {
+      const form = new forms.FormManager(omega, '#form', { resetOnSuccess: true });
+      const sent = [];
+      form.on('submit', ({ data }) => { sent.push(data); });
+      await watch.until(() => form.state === 'ready');
+      const $file = document.querySelector('[name="scan"]');
+      const chosen = new DataTransfer();
+      chosen.items.add(new File(['x'], 'scan.pdf'));
+      $file.files = chosen.files;
+      $file.dispatchEvent(new Event('change', { bubbles: true }));
+      const says = () => document.querySelector('[data-file-drop-name]').textContent;
+      const before = says();
+
+      document.querySelector('button').click();
+      await watch.until(() => sent.length === 1 && form.state === 'ready');
+      return { before, after: says(), files: $file.files.length };
+    });
+
+    assert.deepStrictEqual(seen, { before: 'scan.pdf', after: 'No file selected', files: 0 });
+  });
+
+  test('FormManager Module > reset() opens a form again that was sent for good', async () => {
+    const { page, call, read, send, ends } = await sharedForm({ allowResubmit: false, submittedText: 'Thank you!' });
+    await page.type('[name="email"]', 'a');
+    await send();
+    await ends('submitted');
+
+    await call(() => { window.form.reset(); });
+
+    assert.deepStrictEqual(await read(), { fields: AS_BUILT, wrong: 0, ...READY });
+    await page.type('[name="email"]', 'b');
+    await send();
+    await ends('submitted');
+    assert.deepStrictEqual(await call(() => window.sent), ['a', 'b']);
   });
 });

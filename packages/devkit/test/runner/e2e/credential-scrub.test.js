@@ -9,10 +9,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { scrubCredentialEnv, CLI_CONFIG_HOMES } = require('../../../src/test/credential-scrub.js');
+const { scrubCredentialEnv } = require('../../../src/test/credential-scrub.js');
+const { isInside } = require('../../../src/typed-path.js');
 
 const ONBOARD_SEAMS = path.join(__dirname, '..', '..', '..', '..', 'manager', 'test', 'lib', 'onboard-seams.js');
-const ADC_FILE = path.join('gcloud', 'application_default_credentials.json');
+const ADC_FILE = 'application_default_credentials.json';
+
+// The variable that names the folder each program keeps its sign-in in: gh, firebase and gcloud
+const SIGN_IN_STORES = ['GH_CONFIG_DIR', 'XDG_CONFIG_HOME', 'CLOUDSDK_CONFIG'];
 
 describe('credential-scrub', () => {
   test('scrubCredentialEnv drops credential-shaped vars, keeps operating env, adds the stored-login redirects', () => {
@@ -36,6 +40,7 @@ describe('credential-scrub', () => {
       OMEGA_ADMIN_KEY: 'x',
       SENTRY_AUTH_TOKEN: 'x',
       DB_PASSWORD: 'x',
+      SLAPFORM_SERVICE_ACCOUNT: '/Users/someone/keys/slapform.json',
     }, homeRoot);
 
     assert.deepStrictEqual(Object.keys(scrubbed).sort(), [
@@ -46,40 +51,23 @@ describe('credential-scrub', () => {
     assert.strictEqual(scrubbed.HOME, '/Users/someone');
   });
 
-  test('scrubCredentialEnv points every CLI at its throwaway config home', () => {
-    const homeRoot = path.join(path.sep, 'tmp', 'x');
-    const scrubbed = scrubCredentialEnv({ PATH: '/usr/bin', GH_TOKEN: 'x' }, homeRoot);
-
-    assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(homeRoot, 'gh'));
-    assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(homeRoot, 'xdg'));
-    assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(homeRoot, 'gcloud'));
-    assert.strictEqual('GH_TOKEN' in scrubbed, false);
-  });
-
-  test('scrubCredentialEnv replaces an incoming CLOUDSDK_CONFIG with the throwaway one', () => {
-    const homeRoot = path.join(path.sep, 'tmp', 'x');
-    const scrubbed = scrubCredentialEnv({ CLOUDSDK_CONFIG: '/Users/someone/.config/gcloud' }, homeRoot);
-
-    assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(homeRoot, 'gcloud'));
-  });
-
-  test('CLI_CONFIG_HOMES lists gh, firebase-tools and gcloud', () => {
-    assert.deepStrictEqual(CLI_CONFIG_HOMES.map((home) => home.cli), ['gh', 'firebase-tools', 'gcloud']);
-  });
-
-  test('a scrub with a home root points GOOGLE_APPLICATION_CREDENTIALS at a throwaway path no file sits at', () => {
+  test('gh, firebase and gcloud each look for a sign-in in an empty folder of their own under the home root, wherever the machine keeps its own', () => {
     const homeRoot = mkTmp('credential-scrub-');
-    const scrubbed = scrubCredentialEnv({ PATH: '/usr/bin' }, homeRoot);
+    const scrubbed = scrubCredentialEnv(Object.fromEntries(SIGN_IN_STORES.map((store) => [store, '/Users/someone/.config'])), homeRoot);
+    const folders = SIGN_IN_STORES.map((store) => scrubbed[store]);
 
-    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
-    assert.strictEqual(fs.existsSync(scrubbed.GOOGLE_APPLICATION_CREDENTIALS), false);
+    assert.strictEqual(new Set(folders).size, SIGN_IN_STORES.length, folders.join(', '));
+    for (const folder of folders) {
+      assert.ok(isInside(homeRoot, folder), folder);
+      assert.deepStrictEqual(fs.existsSync(folder) ? fs.readdirSync(folder) : [], [], folder);
+    }
   });
 
-  test('scrubCredentialEnv replaces an incoming GOOGLE_APPLICATION_CREDENTIALS with the throwaway path', () => {
-    const homeRoot = path.join(path.sep, 'tmp', 'x');
-    const scrubbed = scrubCredentialEnv({ GOOGLE_APPLICATION_CREDENTIALS: '/Users/someone/adc.json' }, homeRoot);
+  test('scrubCredentialEnv replaces an incoming GOOGLE_APPLICATION_CREDENTIALS with a path in gcloud\'s folder that no file sits at', () => {
+    const scrubbed = scrubCredentialEnv({ GOOGLE_APPLICATION_CREDENTIALS: '/Users/someone/adc.json' }, mkTmp('credential-scrub-'));
 
-    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
+    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(scrubbed.CLOUDSDK_CONFIG, ADC_FILE));
+    assert.strictEqual(fs.existsSync(scrubbed.GOOGLE_APPLICATION_CREDENTIALS), false);
   });
 
   test('scrubCredentialEnv with no home root throws', () => {
@@ -90,21 +78,18 @@ describe('credential-scrub', () => {
     // A child loads the seams, so their env edits never touch this process
     const script = [
       `require(${JSON.stringify(ONBOARD_SEAMS)});`,
-      "const keys = ['GH_CONFIG_DIR', 'XDG_CONFIG_HOME', 'CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS'];",
+      `const keys = ${JSON.stringify([...SIGN_IN_STORES, 'GOOGLE_APPLICATION_CREDENTIALS'])};`,
       'process.stdout.write(JSON.stringify(Object.fromEntries(keys.map((key) => [key, process.env[key]]))));',
     ].join('\n');
     const stdout = runOk(process.execPath, ['-e', script]);
     const env = JSON.parse(stdout.slice(stdout.indexOf('{')));
 
-    assert.strictEqual(typeof env.GH_CONFIG_DIR, 'string', 'GH_CONFIG_DIR is set');
-    const homeRoot = path.dirname(env.GH_CONFIG_DIR);
-    assert.strictEqual(env.GH_CONFIG_DIR, path.join(homeRoot, 'gh'));
-    assert.strictEqual(env.XDG_CONFIG_HOME, path.join(homeRoot, 'xdg'));
-    assert.strictEqual(env.CLOUDSDK_CONFIG, path.join(homeRoot, 'gcloud'));
-    assert.strictEqual(env.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
-
     // Throwaway: inside the temp dir, never the machine's own home
     const tmp = [os.tmpdir(), fs.realpathSync(os.tmpdir())];
-    assert.ok(tmp.some((dir) => homeRoot.startsWith(`${dir}${path.sep}`)), `${homeRoot} sits under the temp dir`);
+    for (const store of SIGN_IN_STORES) {
+      assert.strictEqual(typeof env[store], 'string', `${store} is set`);
+      assert.ok(tmp.some((dir) => isInside(dir, env[store])), `${store}: ${env[store]} sits under the temp dir`);
+    }
+    assert.strictEqual(env.GOOGLE_APPLICATION_CREDENTIALS, path.join(env.CLOUDSDK_CONFIG, ADC_FILE));
   });
 });

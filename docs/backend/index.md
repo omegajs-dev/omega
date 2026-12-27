@@ -113,9 +113,22 @@ The test runner calls `initialize({ runnerHost: true })`: that alone turns off t
 One class for routes, events and cron (`src/omega/context.js`, its methods mixed in from `src/omega/context/`). One instance wraps one request, or one trigger invocation; `ctx.request` is `null` outside HTTP.
 
 - **Fields**: `omega`, `req`, `res`, `id`, `tag`, `meta` (`{ startTime, name, environment, type }`, `startTime` a `{ timestamp, timestampUNIX }` pair naming one whole second), `startedAt` (the same start in milliseconds, for a duration), `tmpdir`, `data` (the validated input), and `request.{method,url,path,headers,body,query,data,geolocation,client,type,referrer,multipart}`.
+  - `id` stands in the front of every line of the request. It is Google's own id of the call, else the first part of its trace id, else a fresh one.
+  - `uid` is the account the lines name, or `null`: the one `forUser()` gave, else the signed-in caller. An event's context is given its account as it is made, so its usage counter names it too ([logging.md](../shared/logging.md#whose-line-it-is)).
   - `tmpdir` is the request's own folder, its uploaded files in it. It is removed once the request has answered, so a handler that goes on working after its answer copies what it needs first.
 - **Request services**, each built on first read: `ctx.user` (a `User` from `@omega.js/account`, signed out until `authenticate()` resolves the caller), `ctx.usage`, `ctx.analytics`, `ctx.email`, `ctx.ai`, and `ctx.metadata(metadata, document)`.
 - **Methods**: `log warn error info debug notice critical emergency` and `setLogPrefix()`; `respond(payload, options)`, `redirect(url, options)`, `report(error, options)`; `authenticate(options)`; `parseMultipart(options)`; and `getEnvironment()` with the three checks, forwarded from the instance.
+- **Work for somebody else**: `ctx.forUser(uid)` answers a context whose lines and mails name that account, with its own `email`, `analytics`, `ai` and `metadata`.
+  - The request, the caller, the usage counter and the answer are shared. So `ctx.user` is still who called.
+  - The context it is called on stays as it is, so a job on many people at once never mixes them up.
+  - With no id, or the one it names already, it answers itself.
+
+```js
+const customer = ctx.forUser(data.uid);   // once the caller may act on that account
+
+customer.log('Subscription checked');     // the line names the customer
+```
+
 
 ### The handler contracts
 
@@ -177,7 +190,7 @@ Email and AI live in `src/omega/libraries/email/` and `libraries/ai/`: `omega.em
 | Class | What a print shows |
 |---|---|
 | `Omega` | `version`, `brand` (its id), `project` (its id), `cwd`; printable before `initialize()` |
-| `Context` | `id`, `tag`, `meta`, `method`, `path` (without its query, which can carry a key), `uid` (of a caller already resolved: a print builds no service) |
+| `Context` | `id`, `tag`, `meta`, `method`, `path` (without its query, which can carry a key), `uid` (the account its lines name: a print builds no service) |
 | `Usage` | `key`, `uid`, `resolved` |
 | `Analytics` | `initialized` |
 | `AI` | `tokens` |
@@ -490,7 +503,7 @@ See [docs/backend/cli-firestore-auth.md](cli-firestore-auth.md) and [docs/backen
 - **Where the output logs live: two files per verb, one contains the other.** The CLI VERB tees its whole run to `<projectDir>/logs/`, the cross-framework lane every OMEGA target shares: `dev.log` (`npx omega serve` / `npx omega emulator`), `build.log` (`npx omega build`), `test.log` (`npx omega test --target=<name>`), and since the verb mirrors every child chunk, this file is a superset holding the firebase children's output too. The child-only view lives in `<projectDir>/dist/` (@omega.js/backend's deliberate exception, co-located with firebase-tools' own `*-debug.log`): `emulator.log`, `dev.log`, plus `deploy.log` (`npx omega deploy`) and `production.log` (`npx omega logs`). Both truncate per launch; the sweep at every verb start clears ours and never touches firebase-tools'. Full table and mechanism: [docs/shared/logging.md](../shared/logging.md); backend specifics: [docs/backend/logging.md](logging.md).
 - **A credential never rides a log line, and no normal line names a person.** The rule is [shared/logging.md § PII and secrets](../shared/logging.md#pii-and-secrets); `src/omega/helpers/log-redaction.js` holds it for the lines every request writes: the request, its headers, the settings, the user, the answer.
   - **A credential** is found at any depth, its key matched in small letters without `-` and `_`: every name ending in `token`, `secret`, `password`, `privatekey` or `apikey`, plus `sessionCookie` and `key`. A text logs as `***<last 4> (<n> chars)`, anything else as `***(redacted object)`, and a null, a boolean or a number passes.
-  - **A text of your own line** goes through `redactTextForLog(text)`, which hides an address and a credential in a web address. `keyNames(object)` names an object's fields and no value.
+  - **A text of your own line** goes through `redactTextForLog(text)`, which hides an address and a credential in a web address. `keyNames(object)` names an object's fields and no value. `shownToken(token)` names a device by the last eight characters of its push token.
 - **If the user reports an error**, check the emulator/test output for the root cause before guessing.
 - **Live-test UI changes via CDP.** When working on admin dashboards or browser-facing endpoints, use the `chrome-devtools` MCP tools (screenshots, click, evaluate JS, console logs) to verify the change works in the running browser: your session auto-launches its own private Chrome on the first tool call (no setup, no ports). See [docs/backend/cdp-debugging.md](cdp-debugging.md) and [the router's upstreams](../mcp-router/index.md#bundled-upstreams).
 

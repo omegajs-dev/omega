@@ -125,12 +125,13 @@ module.exports = async function ensureDnsRecords(context) {
     if (deleted || options.dryRun) gone.add(record);
   }
 
-  // The email-routing step reads it: Cloudflare turns no routing on beside another mail server
+  // The email-routing step reads it: Cloudflare turns no routing on beside another mail server.
+  // An empty list says there is none, and no list that the records were never read
   const foreignMx = otherMailServers(records.filter((r) => !gone.has(r)), { brandConfig, domain }).map(named);
 
   return {
     ...(warnings.length > 0 ? { status: 'warned', reason: warnings.join('; ') } : {}),
-    ...(foreignMx.length > 0 ? { state: { foreignMx } } : {}),
+    state: { foreignMx },
   };
 };
 

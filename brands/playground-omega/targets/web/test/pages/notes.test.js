@@ -9,7 +9,9 @@
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, casePage, PAGE_CONFIG } = require('@omega.js/web/test');
+const { describe, test, casePage, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+
+const wait = { timeout: SPAWN_TIMEOUT };
 
 const modules = { notes: path.join(__dirname, '..', '..', 'src', 'assets', 'js', 'pages', 'notes.js') };
 
@@ -29,14 +31,22 @@ const CONFIG = {
   cloud: { config: { apiKey: 'test-key', authDomain: 'brand.test', projectId: 'brand-test' } },
 };
 
-// An unsigned token: the SDK reads its claims and never its signature.
+// An unsigned token: the SDK reads its claims and never its signature. A custom token is the uid it signs in.
 const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-const TOKEN = `${part({ alg: 'none' })}.${part({ sub: 'uid-1', iat: 0, exp: 4102444800 })}.x`;
+const tokenOf = (uid) => `${part({ alg: 'none' })}.${part({ sub: uid, iat: 0, exp: 4102444800 })}.x`;
+const uidOf = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).sub;
 
 const GOOGLE = {
-  'POST https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken': { json: { idToken: TOKEN, refreshToken: TOKEN, expiresIn: '3600' } },
-  'POST https://identitytoolkit.googleapis.com/v1/accounts:lookup': { json: { users: [{ localId: 'uid-1', email: 'ada@brand.test' }] } },
-  'POST https://securetoken.googleapis.com/v1/token': { json: { access_token: TOKEN, refresh_token: TOKEN, expires_in: '3600', user_id: 'uid-1' } },
+  'POST https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken': ({ body }) => (
+    { json: { idToken: tokenOf(body.token), refreshToken: tokenOf(body.token), expiresIn: '3600' } }
+  ),
+  'POST https://identitytoolkit.googleapis.com/v1/accounts:lookup': ({ body }) => (
+    { json: { users: [{ localId: uidOf(body.idToken), email: `${uidOf(body.idToken)}@brand.test` }] } }
+  ),
+  'POST https://securetoken.googleapis.com/v1/token': ({ body }) => {
+    const token = new URLSearchParams(body).get('refresh_token');
+    return { json: { access_token: token, refresh_token: token, expires_in: '3600', user_id: uidOf(token) } };
+  },
 };
 
 // What any page tells the backend about the person who signed in on it.
@@ -62,9 +72,9 @@ function note(id, text) {
   return { id, owner: 'uid-1', text, metadata: { created: { timestamp: '2026-09-25T12:00:00.000Z', timestampUNIX: 1790337600 } } };
 }
 
-/** A page holding the section, its client booted, GET /notes answering `notes`. */
-async function notesPage(notes = []) {
-  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: { json: { notes } } } });
+/** A page holding the section, its client booted, GET /notes answering `notes`, or what `answer` says to whoever asks. */
+async function notesPage(notes = [], answer = () => ({ json: { notes } })) {
+  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: ({ headers }) => answer(headers.authorization) } });
   await opened.load(modules, { stubs: FIRESTORE });
   await opened.call(({ omega }, config) => omega.initialize(config).then(() => {}), CONFIG);
   return opened;
@@ -88,12 +98,12 @@ const drawList = (call) => call(async ({ notes, omega }) => {
 });
 
 /** The page's module running as the site runs it, its visitor signed in and their first follow open. */
-async function signedInPage(t) {
-  const opened = await notesPage();
+async function signedInPage(t, answer) {
+  const opened = await notesPage([], answer);
   const { call } = opened;
   await call(async ({ notes, omega }) => {
     await notes.default({ omega });
-    await omega.auth.signInWithCustomToken('a-custom-token');
+    await omega.auth.signInWithCustomToken('uid-1');
   });
   await t.waitFor(async () => assert.strictEqual((await follows(call)).length, 1, 'signing in opens one follow'));
   return opened;
@@ -147,6 +157,40 @@ describe('notes', () => {
     assert.strictEqual(await counterAfter(call, { notes: { created: 4 } }), '4');
     assert.strictEqual(await counterAfter(call, { auth: { uid: 'uid-1' } }), '0', 'no notes key binds 0');
     await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1));
+  });
+
+  test('the page says that there are no notes once an answer has said so, and not before', async (t) => {
+    const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+    const { call, requests } = await signedInPage(t, async () => { await arrived; return { json: { notes: [] } }; });
+    const isSaid = () => call(() => !document.getElementById('notes-empty').hidden);
+    await counterAfter(call, {});
+    await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1), wait);
+
+    assert.strictEqual(await isSaid(), false);
+
+    arrive();
+    await t.waitFor(async () => assert.strictEqual(await isSaid(), true), wait);
+  });
+
+  test('the notes of a person that come once somebody else has signed in are not shown', async (t) => {
+    const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+    const { call, requests } = await signedInPage(t, async (bearer) => {
+      if (uidOf(bearer) !== 'uid-1') return { json: { notes: [note('n2', 'Words of the next one')] } };
+      await arrived;
+      return { json: { notes: [note('n1', 'Words of the first')] } };
+    });
+    const shown = () => call(() => document.getElementById('notes-list').innerText);
+    await counterAfter(call, {});
+    await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1), wait);
+
+    await call(({ omega }) => omega.auth.signInWithCustomToken('uid-2').then(() => {}));
+    await t.waitFor(async () => assert.strictEqual((await follows(call)).length, 2), wait);
+    await counterAfter(call, {});
+    await t.waitFor(async () => assert.match(await shown(), /Words of the next one/), wait);
+    arrive();
+
+    const isShown = async () => assert.match(await shown(), /Words of the first/);
+    assert.strictEqual(await happensWithin(t, isShown, { timeout: 750, interval: 50 }), false);
   });
 
   test('signing out stops the follow and starts no other', async (t) => {

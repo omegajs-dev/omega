@@ -71,6 +71,12 @@ const NOT_A_SETUP_GATE = {
   // nag every fresh brand, and the only opt-out coarse enough to land
   // (`assets.enabled: false`) would kill the app and social icons with it.
   MRLOGO_SERVICE_ACCOUNT: 'an optional generation tier, not a gate on the assets service',
+  MRLOGO_API_KEY: 'another of the three tiers',
+  // A brand joins its company's directory by config, and one with no key file
+  // named steps aside with the line that says what to set.
+  DIRECTORY_SERVICE_ACCOUNT: 'an opt-in listing, whose skip names the key',
+  // Without it macOS itself asks at the first build that signs.
+  APPLE_KEYCHAIN_PASSWORD: 'saves one question of the Mac, and no step waits for it',
 };
 
 /** Every .js file under a src subtree, as [relative path, contents]. */

@@ -9,7 +9,9 @@
  * No idempotency ledger: the revoke and the cross-provider remove are idempotent,
  * so a provider retry re-runs safely with the same end state.
  */
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
+const { accountByEmail } = require('../../../../libraries/look-up.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const BeehiivLib = require('../../../../libraries/email/providers/beehiiv.js');
 
@@ -113,16 +115,12 @@ async function handleEvent({ omega, ctx, parsed }) {
   ctx.debug(`beehiiv webhook: The address of event ${eventId}:`, email);
 
   // Look up the user by email
-  const snapshot = await admin.firestore().collection('users')
-    .where('auth.email', '==', email)
-    .limit(1)
-    .get()
-    .catch((e) => {
-      ctx.error(`beehiiv webhook: user lookup failed for event ${eventId}:`, e);
-      return null;
-    });
+  const account = await accountByEmail(admin, email).catch((e) => {
+    ctx.error(`beehiiv webhook: user lookup failed for event ${eventId}:`, e);
+    return null;
+  });
 
-  if (!snapshot || snapshot.empty) {
+  if (!account) {
     // Silent skip — this email may not map to a customer of THIS brand even if
     // the publication matched (legitimate for shared-devbeans where 6 brands
     // process every event but only one has the user).
@@ -130,8 +128,9 @@ async function handleEvent({ omega, ctx, parsed }) {
     return { handled: false, reason: 'user-not-found', email };
   }
 
-  const userDoc = snapshot.docs[0];
-  const uid = userDoc.id;
+  const uid = account.id;
+  // The delivery names an address alone, so its lines name the account from here on
+  ctx = ctx.forUser(uid);
 
   // Write consent.marketing.status = 'revoked' (preserve grantedAt — informational audit trail)
   await admin.firestore().doc(`users/${uid}`).set({
@@ -157,11 +156,11 @@ async function handleEvent({ omega, ctx, parsed }) {
   if (shouldCallExternalAPIs) {
     try {
       const mailer = ctx.email;
-      await mailer.remove(email);
+      await mailer.remove(email, { uid });
       ctx.log(`beehiiv webhook: cross-provider sync complete for ${uid}: event=${eventId}`);
     } catch (e) {
       // Best-effort — user doc is already updated. Log + continue.
-      ctx.error(`beehiiv webhook: cross-provider sync failed for ${uid}, event=${eventId}:`, e);
+      ctx.error(`beehiiv webhook: cross-provider sync failed for ${uid}, event=${eventId}:`, redactTextForLog(e));
     }
   } else {
     ctx.log('beehiiv webhook: skipping cross-provider sync (OMEGA_ENVIRONMENT=testing)');

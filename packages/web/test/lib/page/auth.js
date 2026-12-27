@@ -4,7 +4,7 @@
  * the page did with them: every recorder here passes its call on.
  */
 import omega from '@omega.js/web/runtime';
-import { answerAccount } from './recorders.js';
+import { answerAccount, hearCaptures, hearConsole } from './recorders.js';
 
 export const watched = {
   // Each place the page was sent, in order, an address rewritten in place left out.
@@ -27,25 +27,20 @@ let told = () => {};
 // The backend's answer to each request asked, however it came.
 const answers = [];
 
-const textOf = (value) => {
-  if (value instanceof Error) return `${value.stack} ${value.cause ? textOf(value.cause) : ''}`;
-  try {
-    return typeof value === 'object' ? JSON.stringify(value) : String(value);
-  } catch (error) {
-    return String(value);
-  }
-};
-
 function watch() {
   navigation.addEventListener('navigate', ({ destination }) => {
     if (!destination.sameDocument) watched.sentTo.push(destination.url);
   });
 
   const { signOut } = omega.auth;
-  omega.auth.listen = (options, onState) => listen.call(omega.auth, options, (state) => {
-    runs.push(Promise.resolve(onState(state)));
-    told();
-  });
+  // The options may be left out: the callback comes last
+  omega.auth.listen = (...given) => {
+    const onState = given.pop();
+    return listen.call(omega.auth, ...given, (...heard) => {
+      runs.push(Promise.resolve(onState(...heard)));
+      told();
+    });
+  };
   omega.auth.signOut = () => {
     watched.signOuts.push({ flagged: window.__OMEGA_SIGNOUT_IN_PROGRESS === true });
     return signOut.call(omega.auth);
@@ -58,19 +53,10 @@ function watch() {
     return answer;
   };
 
-  const { captureException } = omega.sentry;
-  omega.sentry.captureException = (error, context) => {
-    watched.reports.push({ message: error.message, cause: error.cause?.message ?? null, url: location.href });
-    return captureException.call(omega.sentry, error, context);
-  };
-
-  ['log', 'info', 'warn', 'error', 'debug'].forEach((method) => {
-    const print = console[method];
-    console[method] = (...args) => {
-      watched.printed.push(args.map(textOf).join(' '));
-      print.apply(console, args);
-    };
+  hearCaptures(({ message, cause }) => {
+    watched.reports.push({ message, cause: cause?.message ?? null, url: location.href });
   });
+  hearConsole(watched.printed);
 }
 
 /** Resolves once the client holds a landed state whose User is `wanted`. */
@@ -129,8 +115,14 @@ export async function reconnect(document) {
   await omega.auth.reload();
 }
 
-/** Sign the visitor in, on `email` when it is given, and wait for the client to hold the account. */
-export async function signIn(email) {
+/**
+ * Sign the visitor in, on `email` when it is given, and wait for the client to hold the account.
+ * @param {string|null} [email]
+ * @param {object} [document] - Their record, the one there is unless given. Whoever is signed in before hears nothing of it.
+ */
+export async function signIn(email, document = stored) {
+  stored = document;
+
   if (!email) {
     await Promise.all([omega.auth.signInWithCustomToken('custom-token'), landed((user) => user.authenticated)]);
     return;

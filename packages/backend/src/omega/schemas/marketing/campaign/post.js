@@ -40,7 +40,7 @@ export default() => ({
   // Config
   test: { type: 'boolean', default: false, description: 'Send as test (to sender only)' },
   sender: { type: 'string', default: 'marketing', description: 'Sender preset name' },
-  providers: { type: 'array', default: [], description: 'Email roles to send through (["campaigns"], ["newsletter"]); omit for every role that is on' },
+  providers: { type: 'array', default: [], description: 'Email roles to send through (["campaigns"], ["newsletter"]); omit for campaigns alone' },
   group: { type: 'string', default: '', description: 'Unsubscribe group key; omit for the sender preset\'s' },
   categories: { type: 'array', default: [], description: 'Provider categories the send is tagged with' },
 });

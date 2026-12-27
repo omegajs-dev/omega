@@ -1,11 +1,10 @@
 /**
  * The campaign URL parameters, the ONE list every surface reads: the utm tags
- * and the ad-platform click ids the landing capture stores on a touch, and the
- * GA4 campaign params the utm tags map to (docs/shared/analytics.md).
+ * (@omega.js/config's `UTM_KEYS`, handed on) and the ad-platform click ids the
+ * landing capture stores on a touch, and the GA4 campaign params the utm tags
+ * map to (docs/shared/analytics.md).
  */
-
-// The utm tags, as the landing URL carries them
-const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+const { UTM_KEYS } = require('@omega.js/config/utm');
 
 // The ad platforms' click ids, as the landing URL carries them
 const CLICK_ID_KEYS = ['fbclid', 'gclid', 'gbraid', 'wbraid', 'ttclid', 'msclkid', 'twclid'];

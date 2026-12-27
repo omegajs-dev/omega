@@ -261,6 +261,19 @@ describe('runner', () => {
     }
   });
 
+  for (const [what, permission] of [['a permission the list knows', { name: 'Zone > DNS > Edit' }], ['one the list does not know yet', null]]) {
+    test(`runner: a read a service refuses for want of ${what} fails its step, and the later steps and the run go on, as after a refused change`, async (t) => {
+      const refused = JSON.stringify({ key: 'CLOUDFLARE_TOKEN', permission });
+
+      const result = await runChanges(t, { 'ensure/changes.js': stepOf([], `throw Object.assign(new Error('the token may not read the records'), { refused: ${refused} });`) });
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(result.failed, [{ operation: 'changes', reason: 'the token may not read the records' }]);
+      assert.strictEqual(result.output?.ranAfter, true, 'the later step ran');
+      assert.strictEqual(result.goOn, true);
+    });
+  }
+
   test('runner: each step has a list of its own, so one step\'s refusal is not the next one\'s', async (t) => {
     const result = await runChanges(t, {
       'ensure/changes.js': stepOf([{ what: 'set ssl', write: REFUSED }]),

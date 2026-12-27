@@ -4,14 +4,18 @@
  * through the client
  *
  * The Context is REAL, built on an Omega instance booted from the bundled
- * fixture (test/lib/_boot-omega.js), with its caller set the way
- * authenticate() stores one, so the file runs with or without an emulator. The
+ * fixture (test/lib/_boot-omega.js), with its caller set the way authenticate()
+ * stores one. The tool that counts reads a project of its own on the emulator. The
  * route case stubs the client: its wire is pinned by test/mcp/client.test.js.
  */
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { callTool } = require('../../dist/mcp/call-tool.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
+const { aroundReads } = require('../lib/_firestore-faults.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega } = require('../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -88,5 +92,38 @@ describe('MCP callTool(): handler tools get the caller, route tools the client',
 
     assert.strictEqual(result.isError, true, 'flagged as an error');
     assert.strictEqual(result.content[0].text, 'Error calling boom: it broke', 'naming the tool and the message');
+  });
+});
+
+describe('MCP callTool(): a handler tool that fails is reported when the fault is ours', () => {
+  /** Call a tool that runs `handler`, on an instance of the case's own: what it says, and every error reported. */
+  async function callFailing(handler, options) {
+    const instance = ownOmega(options);
+    const reported = [];
+    // The error reports go to a cloud, so they are kept here
+    instance.sentry = { captureException: ({ message, cause }) => reported.push([message, cause?.message]) };
+    const ctx = new Context(instance);
+
+    const { isError, content: [{ text }] } = await callTool({
+      tool: { name: 'count_visit', _consumer: true, handler }, ctx, user: ctx.user, omega: instance, client: recordingClient({}), args: {},
+    });
+
+    return { isError, text, reported };
+  }
+
+  test('one-that-counts-a-visitor-whose-counter-cannot-be-read-says-try-again-and-makes-one-report', async () => {
+    const { admin } = await ownFirestore();
+    aroundReads(admin, { before: async (docPath) => { if (docPath === 'usage/203.0.113.9') throw new Error('14 UNAVAILABLE: read failed'); } });
+
+    const answer = await callFailing(({ ctx }) => ctx.usage.forKey('203.0.113.9').consume('requests'), { admin });
+
+    const tryAgain = 'Something went wrong on our side. Try again in a moment.';
+    assert.deepStrictEqual(answer, { isError: true, text: `Error calling count_visit: ${tryAgain}`, reported: [[tryAgain, '14 UNAVAILABLE: read failed']] });
+  });
+
+  test('one-that-refuses-its-caller-says-so-and-makes-no-report', async () => {
+    const answer = await callFailing(async () => { throw errorWithCode('Sign in to count your visits', 401); });
+
+    assert.deepStrictEqual(answer, { isError: true, text: 'Error calling count_visit: Sign in to count your visits', reported: [] });
   });
 });

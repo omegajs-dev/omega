@@ -7,6 +7,7 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { titleCase } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
+import { isSomebodyElse, isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 import { endSessions, otherSessions } from '../modules/sessions.js';
@@ -20,9 +21,7 @@ let firebaseAuth = null;
 const signinMethodForms = new Map(); // Store FormManager instances for signin methods
 let signoutAllFormManager = null; // FormManager instance for sign out all sessions
 
-// Whose account the section shows, and what its list of sessions says until they are in:
-// the page's own markup
-let shownFor = null;
+// What the list of sessions says until they are in: the page's own markup
 let sessionsLoading = null;
 
 // Check query string for popup parameter
@@ -37,16 +36,15 @@ export function init() {
 }
 
 // Load security data
-export function loadData(account) {
+export function loadData(account, last) {
   if (!account.authenticated) {
     return;
   }
 
-  logger.log('security.js - loadData() called with account:', account);
+  logger.log(`security.js - loadData() called: uid=${account.uid}`);
 
   // Nothing of the person before stays: neither their sessions nor a link that signs in as them
-  if (shownFor !== account.uid) {
-    shownFor = account.uid;
+  if (last?.user.uid !== account.uid) {
     clearSessions();
     clearSigninLink();
   }
@@ -91,7 +89,8 @@ async function checkRedirectResult() {
     }
   } catch (error) {
     if (error.code && error.code !== 'auth/no-auth-event') {
-      console.error('Redirect result error:', error);
+      // By its code alone: Firebase puts the address on the error
+      console.error('Redirect result error:', error.code);
       omega.utilities.showNotification(`Failed to connect ${providerName(GOOGLE)} account`, 'danger');
     }
   }
@@ -116,7 +115,7 @@ async function updateSigninMethods() {
     return;
   }
 
-  logger.log('security.js - firebaseUser.providerData:', firebaseUser.providerData);
+  logger.log('security.js - sign-in services:', firebaseUser.providerData?.map(provider => provider.providerId));
 
   // Update password email display
   const $passwordEmail = document.getElementById('password-email');
@@ -144,7 +143,6 @@ async function updateSigninMethods() {
     // Check if user has Google provider using firebaseUser for most up-to-date data
     const googleProvider = firebaseUser.providerData?.find(provider => provider.providerId === GOOGLE);
 
-    logger.log('security.js - googleProvider:', googleProvider);
     logger.log('security.js - googleProvider found:', !!googleProvider);
 
     if (googleProvider) {
@@ -231,7 +229,7 @@ async function updateActiveSessions(account) {
   sessions.push(...await otherSessions(account.uid));
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (shownFor !== account.uid) {
+  if (!isStillHere(account.uid)) {
     return;
   }
 
@@ -377,11 +375,11 @@ function initializeSignoutAllForm() {
       }
 
       // This browser's own last: its sign-in is what asks to end the others
-      const askedFor = shownFor;
+      const { uid } = omega.auth.user;
       await endSessions();
 
       // Somebody else has come to the page since: the session here is theirs now
-      if (shownFor !== askedFor) {
+      if (await isSomebodyElse(uid)) {
         return;
       }
 
@@ -428,7 +426,7 @@ function initializeSigninLinkGenerator() {
     }
 
     const originalText = $generateBtn.querySelector('.button-text').textContent;
-    const askedFor = shownFor;
+    const { uid } = omega.auth.user;
     $generateBtn.disabled = true;
     $generateBtn.querySelector('.button-text').textContent = 'Generating...';
 
@@ -445,7 +443,7 @@ function initializeSigninLinkGenerator() {
       }
 
       // Somebody else has come to the page since: the link would sign them in as the one before
-      if (shownFor !== askedFor) {
+      if (!isStillHere(uid)) {
         return;
       }
 

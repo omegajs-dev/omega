@@ -11,6 +11,7 @@
  * The stages: ../helpers/marketing-prune.js.
  */
 import { stageReengage, stagePrune, stageNewsletterPrune } from '../helpers/marketing-prune.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { marketingOn } from '@omega.js/config/env-when';
 
 export default async ({ ctx, omega }) => {
@@ -38,7 +39,7 @@ export default async ({ ctx, omega }) => {
   try {
     await stageReengage(omega, ctx);
   } catch (e) {
-    ctx.error('Marketing prune: Stage 1 (re-engagement) failed:', e.message);
+    ctx.error('Marketing prune: Stage 1 (re-engagement) failed:', redactTextForLog(e.message));
   }
 
   // --- Stage 2: Delete SendGrid-inactive contacts from SendGrid ---
@@ -47,14 +48,14 @@ export default async ({ ctx, omega }) => {
   try {
     await stagePrune(omega, ctx);
   } catch (e) {
-    ctx.error('Marketing prune: Stage 2 (SendGrid prune) failed:', e.message);
+    ctx.error('Marketing prune: Stage 2 (SendGrid prune) failed:', redactTextForLog(e.message));
   }
 
   // --- Stage 3: Delete Beehiiv-inactive subscribers from Beehiiv ---
   try {
     await stageNewsletterPrune(omega, ctx);
   } catch (e) {
-    ctx.error('Marketing prune: Stage 3 (Beehiiv prune) failed:', e.message);
+    ctx.error('Marketing prune: Stage 3 (Beehiiv prune) failed:', redactTextForLog(e.message));
   }
 
   ctx.log(`Marketing prune: Completed for ${brand?.id || 'unknown'}`);

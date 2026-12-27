@@ -28,12 +28,14 @@ const NEWER_BROWSER_APIS = [
   { name: 'Array.prototype.at', pattern: '.at(' },
   { name: 'Object.hasOwn', pattern: 'Object.hasOwn' },
   { name: 'navigator.userAgentData', pattern: 'navigator.userAgentData' },
+  { name: 'navigator.userActivation', pattern: 'navigator.userActivation' },
   { name: 'scrollend', pattern: 'scrollend' },
   { name: 'Array.prototype.findLast', pattern: '.findLast(' },
   { name: 'String.prototype.replaceAll', pattern: '.replaceAll(' },
   { name: 'Promise.any', pattern: 'Promise.any' },
   { name: 'WeakRef', pattern: 'WeakRef' },
   { name: 'Element.prototype.replaceChildren', pattern: '.replaceChildren(' },
+  { name: 'BroadcastChannel', pattern: 'BroadcastChannel' },
 ];
 
 module.exports = { BROWSER_TARGET, NEWER_BROWSER_APIS };

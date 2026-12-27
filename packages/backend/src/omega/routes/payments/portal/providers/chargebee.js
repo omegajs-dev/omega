@@ -58,7 +58,8 @@ module.exports = {
 
     const portalSession = result.portal_session;
 
-    ctx.log(`Chargebee portal session created: uid=${uid}, customerId=${customerId}, url=${portalSession.access_url}`);
+    // Never its link: whoever holds it is let in
+    ctx.log(`Chargebee portal session created: uid=${uid}, customerId=${customerId}`);
 
     return { url: portalSession.access_url };
   },

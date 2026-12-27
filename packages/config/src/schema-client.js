@@ -1,28 +1,34 @@
 /**
- * What a browser gets: the sections it may see (CLIENT_SECTIONS), and the rules
- * for the `client` blob, the @omega.js/client settings bag a web target carries.
+ * What a browser gets: the sections it may see (CLIENT_SECTIONS), what a desktop app's
+ * main process gets beside them (MAIN_SECTIONS), and the rules for the `client` blob,
+ * the @omega.js/client settings bag a web target carries.
  * The bag is OPEN (the client normalizes it against its own defaults); only the
  * keys a brand authors, and consent, are typed.
+ * The contract of both lists: docs/shared/config.md § The browser subset.
  */
 
-// Which config sections a BROWSER may see: the ONE declaration behind clientConfig(), so a
-// value goes public by gaining a row HERE, never by a per-framework list. `true` ships the
-// whole section, an array only those sub-paths, and no row means the browser never sees
-// it. The contract: docs/shared/config.md § The browser subset.
+// Which config sections ANYBODY may see: the ONE declaration behind clientConfig() and the
+// backend's public routes. `true` ships the whole section, an array only those sub-paths, and
+// no row means it stays in. A section that holds a value no page reads is an array, so a new
+// leaf stays in too, until a page reads it.
 const CLIENT_SECTIONS = {
   advertising: true,
-  analytics: true,
-  app:         true,
+  // The id each provider's script loads with, never the accounts and the property it is set up in
+  analytics:   ['providers.google.id', 'providers.meta.id', 'providers.tiktok.id'],
+  // What a window and a menu call the app, never what its build alone signs and packs it by
+  app:         ['productName'],
   // What a page calls each way to sign in, and never the backend's cap on sign-ups beside it
   auth:        ['providers'],
-  brand:       true,
-  captcha:     true,
+  // `contact.carbonCopy`, who gets a copy of each email, is the backend's alone
+  brand:       ['id', 'name', 'url', 'description', 'tagline', 'type', 'font', 'contact.email', 'contact.phone', 'address', 'color', 'images'],
+  captcha:     ['providers.recaptcha.siteKey'],
   client:      true,
   // The Firebase WEB config is public by design (the api key included) and is
   // what boots @omega.js/client on all three surfaces; the GCP account facts
   // beside it (billingAccount, organizationId, apiSubdomain) are provisioning.
   cloud:       ['config', 'messaging.vapidKey'],
-  company:     true,
+  // Whom a page credits, and the project id that finds its API on a default Pages host
+  company:     ['name', 'url', 'credit', 'cloud.config.projectId'],
   connections: true,
   features:    true,
   // The contact page's endpoint and its switch, and nothing else the slapform
@@ -30,10 +36,34 @@ const CLIENT_SECTIONS = {
   forms:       ['providers.slapform.enabled', 'providers.slapform.formId'],
   // The chat widget's agent and its presentation, same rule.
   inbound:     ['chat.providers.chatsy.enabled', 'chat.providers.chatsy.agentId', 'chat.providers.chatsy.settings'],
-  listings:    true,
-  monitoring:  true,
-  payment:     true,
+  // What the error reporter starts with, never the organization its project is made in
+  monitoring:  [
+    'providers.sentry.dsn', 'providers.sentry.environment', 'providers.sentry.sampleRate', 'providers.sentry.tracesSampleRate',
+    'providers.sentry.replaysSessionSampleRate', 'providers.sentry.replaysOnErrorSampleRate', 'providers.sentry.bundlePatterns',
+    'providers.sentry.attachScreenshot', 'providers.sentry.scrubEmail',
+  ],
+  // The catalog, the offer and what turns each checkout button on. The fraud rules beside them
+  // (`providers.stripe.radar`) would tell a thief what to stay under.
+  payment:     [
+    'currency', 'products', 'winback',
+    'providers.stripe.publishableKey', 'providers.paypal.clientId', 'providers.chargebee.site', 'providers.coinbase.enabled',
+  ],
   theme:       true,
+};
+
+// What a desktop app's MAIN PROCESS reads and a page does not, in the shape above: the one
+// declaration behind mainConfig(), which gives main and preload a page's sections and these.
+// Anyone can unpack an app and read it, so a section with no row on either list stays out.
+const MAIN_SECTIONS = {
+  autoUpdate:     true,
+  omega:          ['authPersistence'],
+  protocol:       true,
+  protocols:      true,
+  remoteConfig:   true,
+  remoteScripts:  true,
+  restartManager: true,
+  startup:        true,
+  windows:        true,
 };
 
 const CLIENT_RULES = [
@@ -89,7 +119,7 @@ const CLIENT_RULES = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: 'Push notifications in the browser (default true). false asks nobody for them: no question after a sign-in, a payment or a while on the site, and no push card on the account page. How long the site waits before it asks lives under client.pushNotifications.config.',
+    description: 'Push notifications in the browser (default true). A person is asked at once after a sign-up, after a sign-in and after a confirmed purchase, and else a while after their first click on a page. Two settings under client.pushNotifications.config say how: autoRequest, the wait after that click (60 seconds; 0 = none by itself but the one after a purchase), and timeout, the rest before the same browser is asked again by itself (7 days; omega.notifications.ask() on a page waits for none). false asks nobody, and shows no push card on the account page.',
   },
   {
     path:        'client.serviceWorker.enabled',
@@ -100,4 +130,4 @@ const CLIENT_RULES = [
   },
 ];
 
-module.exports = { CLIENT_SECTIONS, CLIENT_RULES };
+module.exports = { CLIENT_SECTIONS, MAIN_SECTIONS, CLIENT_RULES };

@@ -47,6 +47,9 @@ config:
 ---
 ```
 
+- A page turns off a whole section or one provider with `false`: `config: { monitoring: false }`, or `config: { payment: { providers: { stripe: false } } }`.
+- The page is then given that section without it, and an empty one when nothing is left. The site's own never stands in.
+
 The rule runs BOTH ways, and both directions fail the build naming the file and
 the key:
 
@@ -89,6 +92,23 @@ drops the rail and its topbar toggles, and `theme.topbar.enabled: false` drops
 the topbar. The shell-chrome contract behind them:
 [docs/shared/theming.md](../shared/theming.md) § classy v2 (the app chrome
 paragraph, [#740](https://github.com/omegajs-dev/omega/issues/740)).
+
+### A page that asks nothing about notifications
+
+- A page with something waiting for the person says so with the lines below, and no question about notifications comes by itself there. The next page without them does, and after a sign-in it asks at once, but for one that led to `/token` ([when a person is asked](../client/modules.md#when-a-person-is-asked)).
+
+```yaml
+config:
+  client:
+    pushNotifications:
+      config:
+        autoRequest: 0
+```
+
+- omega's own carry them: `/signin`, `/signup`, `/reset`, `/token`, `/agree`, `/app`, `/connections/callback`, the checkout, the receipt and every redirect. Write them on a sign-in page, a checkout or a launcher of your own.
+- Such a page can still ask by its own call of `omega.notifications.ask()`. The receipt does it as omega's own, `ask({ automatic: true })`, once the purchase is confirmed.
+- Never `enabled: false` for this: it also stops the page from showing a push that arrives while it is open.
+- Where the brand turned notifications off, these lines do not turn them on ([config.md](../shared/config.md#resolution)).
 
 ## `meta:` — the page's `<head>`
 

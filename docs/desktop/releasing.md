@@ -80,7 +80,7 @@ If the releases repo has to move (rename or transfer), the rules are:
 
 1. **Apple Developer membership** ($99/year) with a Developer ID Application certificate exported as `.p12`.
 2. **App Store Connect API key** (`AuthKey_*.p8`) — generate at App Store Connect → Users and Access → Keys.
-3. **GitHub Personal Access Token** with `repo` scope (for publishing releases + pushing CI secrets).
+3. **GitHub Personal Access Token**, for publishing releases and pushing CI secrets. Its scopes are on the row of `GH_TOKEN` ([config.md](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)).
 4. **Apple Team ID** — visible on developer.apple.com membership page.
 5. (Optional) **Windows EV USB code-signing token** if you target Windows.
 

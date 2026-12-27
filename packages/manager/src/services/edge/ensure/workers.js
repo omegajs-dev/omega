@@ -20,24 +20,14 @@ const { envHome } = require('../../../lib/env-secret.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, hasZone, refuseTwice } = require('../lib/ruleset-helper.js');
-const { isForbidden } = require('../lib/cloudflare-api.js');
 const { printRemoved } = require('../../../lib/removed.js');
-
-const SCRIPTS_READ_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Scripts Read" permission (account level), so the workers step cannot read the account\'s workers: add it to the token';
-const ROUTES_READ_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Routes Read" permission (zone level), so the workers step cannot read the zone\'s routes: add it to the token';
 
 // The mark a worker carries for each brand that uploaded it
 const brandTag = (brandId) => `omega:${brandId}`;
 
-// A list read whose 403 fails the step naming the permission the token lacks
-async function readList(api, endpoint, deniedMessage) {
-  try {
-    const response = await api.makeRequest(endpoint);
-    return response.result || [];
-  } catch (error) {
-    if (!isForbidden(error)) throw error;
-    throw new Error(deniedMessage);
-  }
+async function readList(api, endpoint) {
+  const response = await api.makeRequest(endpoint);
+  return response.result || [];
 }
 
 // Removable only when this brand's tag is the one omega tag it carries
@@ -103,8 +93,8 @@ module.exports = async function ensureWorkers(context) {
 
   // === READ ===
   const accountId = await resolveAccountId(context);
-  const existingWorkers = await readList(api, `/accounts/${accountId}/workers/scripts`, SCRIPTS_READ_DENIED);
-  const existingRoutes = await readList(api, `/zones/${zoneId}/workers/routes`, ROUTES_READ_DENIED);
+  const existingWorkers = await readList(api, `/accounts/${accountId}/workers/scripts`);
+  const existingRoutes = await readList(api, `/zones/${zoneId}/workers/routes`);
 
   console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${existingWorkers.length} items)`)}`);
   cacheRead(brandRoot, 'workers', {

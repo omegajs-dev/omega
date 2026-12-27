@@ -410,7 +410,7 @@ function setupMobileEmailForms() {
     });
 
     formManager.on('submit', async ({ data }) => {
-      console.log('Mobile email form submitted:', { email: data.email });
+      console.log('Mobile email form submitted');
 
       // Get API endpoint
       const apiEndpoint = `${omega.getApiUrl()}/omega/general/email`;

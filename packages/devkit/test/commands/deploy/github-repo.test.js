@@ -2,14 +2,17 @@
  * The GitHub repo boundary. The `gh` seam is stubbed everywhere, or a stand-in
  * program first on a case's own PATH: the suite must never touch a real repo.
  * Pins: the exact argv (an array, never a shell string), create vs reconcile vs
- * dry-run plan, the Pages lane's pending answer before the first deploy, and the
- * plan read that decides a website repo's visibility.
+ * dry-run plan, the Pages lane's pending answer before the first deploy, the
+ * plan read that decides a website repo's visibility, and which of GitHub's
+ * refusals are a permission the sign-in or the token lacks.
  */
 const { describe, test, ownEnv, writeTree } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { missingPermissions } = require('@omega.js/config/env-permissions');
+const { envSchemaEntry } = require('@omega.js/config/env-schema');
 const { gh, ghJson, httpStatus, isNotFound, getRepo, ensureRepo, getPages, ensurePages, ownerPlan, ghState, assertGhReady } = require('../../../src/github-repo.js');
 
 const quiet = { log() {} };
@@ -38,6 +41,23 @@ function ghStub(answers) {
 }
 
 const REPO = JSON.stringify({ full_name: 'acme/acme-web', private: true, homepage: 'https://old.acme.com' });
+
+/** What a `gh` call throws when gh prints <stderr> and exits 1, run with <env>. */
+function failedCall(args, stderr, env = {}) {
+  const execFn = () => { throw Object.assign(new Error('gh exited 1'), { stderr: Buffer.from(stderr) }); };
+  try {
+    gh(args, { execFn, env });
+  } catch (error) {
+    return error;
+  }
+  return assert.fail('a call gh failed threw nothing');
+}
+
+/** The line gh adds under an answer whose headers name a scope the sign-in lacks. */
+const suggests = (scope) => `gh: This API operation needs the "${scope}" scope. To request it, run:  gh auth refresh -h github.com -s ${scope}\n`;
+
+// `gh repo create` goes over GraphQL, whose answers carry no status
+const NO_CREATE = 'GraphQL: Resource not accessible by personal access token (createRepository)\n';
 
 // ─── The GitHub CLI check: installed, then signed in by a real call ─────────
 
@@ -108,18 +128,11 @@ describe('github-repo', () => {
   });
 
   test('httpStatus and isNotFound: the status gh printed on stderr, whichever line, never a 404 in the call or the message', () => {
-    const failed = (args, stderr) => {
-      try {
-        return gh(args, { execFn: () => { throw Object.assign(new Error('gh exited 1'), { stderr: Buffer.from(stderr) }); } });
-      } catch (error) {
-        return error;
-      }
-    };
     const rows = [
-      [failed(['api', 'repos/acme/tool'], 'gh: Not Found (HTTP 404)\n'), 404],
-      [failed(['api', 'repos/acme/tool'], 'a newer gh is out\ngh: Not Found (HTTP 404)\n'), 404],
-      [failed(['api', 'repos/acme/tool-404'], 'gh: Server Error (HTTP 500)\n'), 500],
-      [failed(['api', 'repos/acme/tool-404'], 'error connecting to api.github.com\n'), null],
+      [failedCall(['api', 'repos/acme/tool'], 'gh: Not Found (HTTP 404)\n'), 404],
+      [failedCall(['api', 'repos/acme/tool'], 'a newer gh is out\ngh: Not Found (HTTP 404)\n'), 404],
+      [failedCall(['api', 'repos/acme/tool-404'], 'gh: Server Error (HTTP 500)\n'), 500],
+      [failedCall(['api', 'repos/acme/tool-404'], 'error connecting to api.github.com\n'), null],
       [new SyntaxError('HTTP 404 is not valid JSON'), null],
     ];
 
@@ -128,6 +141,56 @@ describe('github-repo', () => {
       assert.strictEqual(isNotFound(error), status === 404, error.message);
     }
   });
+
+  // ─── A permission the sign-in or the token lacks ─────────────────────────────
+  // The second call is the plan's, whose permission is another one: what GitHub names wins
+  for (const [args, scope] of [
+    [['api', 'orgs/acme/actions/runner-groups'], 'admin:org'],
+    [['api', 'orgs/acme'], 'read:org'],
+    [['api', 'repos/acme/acme-omega/contents/.github/workflows/web-build.yml', '-X', 'PUT'], 'workflow'],
+  ]) {
+    test(`gh: a 403 that names the scope ${scope} on "gh ${args[1]}" is the line for GitHub's sign-in, with the command that adds it`, () => {
+      const error = failedCall(args, `gh: Must have admin rights to Repository. (HTTP 403)\n${suggests(scope)}`);
+
+      const [line, said] = error.message.split('(GitHub said: ');
+      assert.ok(line.startsWith(`The GitHub sign-in is missing the permission "${scope}": without it omega cannot `), error.message);
+      assert.ok(line.includes(`gh auth refresh -h github.com -s ${scope}`), error.message);
+      assert.match(said, /Must have admin rights to Repository/);
+      assert.strictEqual(httpStatus(error), 403, 'the error still carries what gh printed');
+    });
+  }
+
+  // A fine-grained token lists no scope, so the call says which permission it is
+  for (const [args, said, name] of [
+    [['api', 'repos/acme/acme-web', '-X', 'PATCH', '-F', 'private=true'], 'gh: Resource not accessible by personal access token (HTTP 403)\n', 'repo'],
+    [['secret', 'set', 'ACME_KEY', '--repo', 'acme/acme-omega'], 'failed to fetch public key: HTTP 403: Resource not accessible by personal access token (https://api.github.com/repos/acme/acme-omega/actions/secrets/public-key)\n', 'repo'],
+    [['api', 'orgs/acme/actions/runner-groups'], 'gh: Resource not accessible by personal access token (HTTP 403)\n', 'admin:org'],
+    [['repo', 'create', 'acme/acme-omega', '--private'], NO_CREATE, 'repo'],
+  ]) {
+    test(`gh: a GH_TOKEN GitHub refuses "gh ${args.slice(0, 2).join(' ')}" to is named with ${name} and its page, and no command`, () => {
+      const { message } = failedCall(args, said, { GH_TOKEN: 'made-up' });
+
+      assert.ok(message.startsWith(`GH_TOKEN is missing the permission "${name}"`), message);
+      assert.ok(message.includes(`Add it at ${envSchemaEntry('GH_TOKEN').url} `), message);
+      assert.match(message, /Resource not accessible by personal access token/);
+      assert.ok(!message.includes('gh auth refresh'), message);
+    });
+  }
+
+  for (const [why, stderr] of [
+    ['the person is no admin of the repo', 'gh: Must have admin rights to Repository. (HTTP 403)\n'],
+    ['the person may make no repo there', 'GraphQL: jane does not have the correct permissions to execute `CreateRepository` (createRepository)\n'],
+    ['there were too many calls', 'gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)\n'],
+    ['a 404 gh still suggests a scope for', `gh: Not Found (HTTP 404)\n${suggests('admin:org')}`],
+  ]) {
+    test(`gh: ${why}, so GitHub's own words stand`, () => {
+      const args = ['api', 'repos/acme/acme-web'];
+
+      const { message } = failedCall(args, stderr);
+
+      assert.strictEqual(message, `gh ${args.join(' ')} failed: ${stderr.trim()}`);
+    });
+  }
 
   test('getRepo/getPages: a 404 is the answer "it does not exist", never a failure', () => {
     const { execFn } = ghStub({
@@ -153,6 +216,21 @@ describe('github-repo', () => {
     assert.deepStrictEqual(calls[1].args, [
       'repo', 'create', 'acme/acme-web', '--public', '--description', 'Acme website', '--homepage', 'https://acme.com',
     ]);
+  });
+
+  test('ensureRepo: a token that may not make the repo is named with repo, and that line is on the run\'s list', () => {
+    const missing = ghStub({});
+    const execFn = (file, args) => {
+      if (args[0] !== 'repo') return missing.execFn(file, args);
+      throw Object.assign(new Error('gh exited 1'), { stderr: Buffer.from(NO_CREATE) });
+    };
+    const env = { GH_TOKEN: 'made-up' };
+
+    assert.throws(() => ensureRepo({ owner: 'acme', name: 'acme-omega' }, { execFn, env }), (error) => {
+      assert.ok(error.message.startsWith('GH_TOKEN is missing the permission "repo"'), error.message);
+      assert.deepStrictEqual(missingPermissions(env), [error.message]);
+      return true;
+    });
   });
 
   // The caller owns the WHY (a website repo is public because the org is on

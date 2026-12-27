@@ -115,6 +115,16 @@ describe('A campaign audience that resolves to nothing fails before anything is 
     assert.ok(failed.some((failure) => String(failure.error).includes('engagement_inactive_5m') && failure.code === 400), `the fault names the key as a coded 400, got ${JSON.stringify(thrown?.message || result)}`);
   });
 
+  test('a campaign that names no list, for a group Beehiiv does not have, goes to that group through SendGrid alone', async () => {
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
+    const { thrown, result } = await attempt(api, campaign({ segments: ['engagement_inactive_5m'] }));
+
+    assert.strictEqual(thrown, undefined);
+    assert.deepStrictEqual(Object.keys(result), ['campaigns']);
+    assert.strictEqual(result.campaigns.success, true, JSON.stringify(result));
+    assert.deepStrictEqual({ singleSends: api.singleSends().length, posts: api.beehiivPosts().length }, { singleSends: 1, posts: 0 });
+  });
+
   test('a providers word that is no role sends nothing on any role and the failure names it', async () => {
     const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
     const outcome = await attempt(api, campaign({ providers: ['sendgrid'], segments: ['subscription_free'] }));

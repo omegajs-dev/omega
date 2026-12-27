@@ -271,8 +271,12 @@ async function builtPage(address, { mode = 'light', theme, color, open = casePag
           if (runs.at(-1)?.color.join() === color.join()) runs.at(-1).length += 1;
           else runs.push({ color, length: 1 });
         }
-        // A color thinner than a CSS pixel is a soft edge or a shadow, and no part of a shape
-        return runs.filter(({ length }) => length >= VIEWPORT.deviceScaleFactor).map(({ color }) => color);
+        // A color thinner than half a CSS pixel is a soft edge, and one a step off the color above it is a
+        // shadow: neither is part of a shape. The thinnest edge is one pixel, less the row on each side that
+        // Chrome blends where it draws with no graphics card.
+        return runs.filter(({ length }) => length >= VIEWPORT.deviceScaleFactor / 2)
+          .map(({ color }) => color)
+          .filter((color, index, colors) => index === 0 || !sameColor(color, colors[index - 1]));
       });
     },
 
@@ -298,6 +302,14 @@ async function builtPage(address, { mode = 'light', theme, color, open = casePag
 }
 
 /**
+ * One color to the eye: what is painted can be a step off what a style computes to.
+ * @param {number[]} one - red, green and blue, 0 to 255
+ * @param {number[]} other
+ * @returns {boolean}
+ */
+const sameColor = (one, other) => one.every((channel, index) => Math.abs(channel - other[index]) <= 2);
+
+/**
  * The WCAG contrast of two painted colors.
  * @param {number[]} one - red, green and blue, 0 to 255
  * @param {number[]} other
@@ -307,4 +319,4 @@ function contrast(one, other) {
   return brandTokens.contrast(...[one, other].map(([r, g, b]) => ({ r, g, b })));
 }
 
-module.exports = { builtSite, builtPage, contrast, PLATFORMS };
+module.exports = { builtSite, builtPage, contrast, sameColor, PLATFORMS };

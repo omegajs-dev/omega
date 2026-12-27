@@ -1,6 +1,7 @@
 /**
- * The two on/off rules of a config switch, on by default and off by default. They load
- * no other module, so a web page can bundle them alone: env-when.js pulls in the whole schema.
+ * The two on/off rules of a config switch, on by default and off by default, and which section
+ * has one. They load no other module, so a web page can bundle them alone: env-when.js pulls in
+ * the whole schema.
  */
 
 /**
@@ -51,4 +52,15 @@ function onlyWhenOn(path) {
   return rule((config) => switchAt(config, path) === true, { text: `${path} is true`, path, switches: [path] });
 }
 
-module.exports = { rule, onUnlessOff, onlyWhenOn };
+/**
+ * Whether a section has an on/off switch of its own, so that a bare `false` in the section's
+ * place is the short form of `enabled: false`.
+ * @param {object[]} schema - Rule array in the schema.js entry format.
+ * @param {string} path - Dotted path of the section.
+ * @returns {boolean}
+ */
+function hasSwitch(schema, path) {
+  return schema.some((entry) => entry.path === `${path}.enabled`);
+}
+
+module.exports = { rule, onUnlessOff, onlyWhenOn, hasSwitch };

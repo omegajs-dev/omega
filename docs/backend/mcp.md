@@ -22,6 +22,11 @@ Admin sees ALL tools. User sees `user` + `public`. Unauthenticated connections g
 
 Over HTTP the connection's role is its caller's, resolved ONCE per request through `Context.authenticate()`: the admin key, or an account whose doc carries `roles.admin`, is `admin`; any other account's `api.privateKey` is `user`; a token that matches no account is `public`.
 
+- **A caller that cannot be looked up gets a 503, never the tools of a visitor** ([the rule](common-operations.md#when-the-caller-cannot-be-looked-up)). It is a JSON-RPC error (`-32603`) that says to try again. Every other error there is a 500.
+- The admin key is looked up as an API key too, so an admin connection gets the 503 as well while the database fails.
+- The token exchange below answers `server_error` with a 503 when the account cannot be read. A sign-in that is not good gets `invalid_grant` with a 401.
+- Each such server fault reaches the error reports once.
+
 ## Available Tools (28)
 
 | Tool | Role | Route | Description |
@@ -184,6 +189,7 @@ A route tool's `path` is the HTTP path AS SERVED, and the client prefixes nothin
 - `role` defaults to `admin` if not specified
 - Handler-based tools only work on the HTTP transport (they return an error on stdio)
 - A handler tool runs with the request's `Context` as `ctx` and the resolved caller as `user` (a `User`, signed out when the token matches no account), outside the route pipeline (no schema, no `ctx.respond`): it executes directly with `{ ctx, omega, user, params }` and its return value is the tool's answer. The admin key is an admin caller with no account behind it (`user.roles.admin` true, `user.uid` null)
+- A handler tool that throws answers an error naming the tool, and a server fault goes to the error reports, as a route's does. A 4xx is not reported
 - `annotations` and `outputSchema` are passed through on every tool, and `inputSchema` on a handler tool, which has no route to read it from
 
 ## HTTPS Local Development

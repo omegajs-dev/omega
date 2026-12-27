@@ -9,6 +9,7 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { fetchOrders, requestRefundFor } from '../modules/orders.js';
 
 // Status pill config — the billing card's own vocabulary (dot + label, never
@@ -30,8 +31,7 @@ const STATUS_CONFIG = {
   unknown: { label: 'Unknown', badgeClass: 'omega-status', dotClass: 'omega-dot omega-dot--muted' },
 };
 
-// Whose purchases the list shows, and what it says until they are in: the page's own markup
-let shownFor = null;
+// What the list says until the purchases are in: the page's own markup
 let loading = null;
 
 // Initialize orders section
@@ -40,7 +40,7 @@ export function init() {
 }
 
 // Load the purchase history: at the first account, and at each change of it
-export async function loadData(account) {
+export async function loadData(account, last) {
   const $list = document.getElementById('orders-list');
 
   if (!$list || !account.authenticated) {
@@ -52,8 +52,7 @@ export async function loadData(account) {
   loading ??= $list.innerHTML;
 
   // The purchases of the person before go at once, however long this one's take
-  if (shownFor !== uid) {
-    shownFor = uid;
+  if (last?.user.uid !== uid) {
     draw(loading, 0);
   }
 
@@ -66,7 +65,7 @@ export async function loadData(account) {
   }
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (shownFor !== uid) {
+  if (!isStillHere(uid)) {
     return;
   }
 

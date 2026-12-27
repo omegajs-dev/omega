@@ -10,7 +10,7 @@
  * The three org-Actions reads of the runner check come from stubs, since their
  * ANSWERS are the whole point of that step.
  */
-const { describe, test, mkTmp, ownEnv, captureConsole, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -25,7 +25,11 @@ const { OPERATIONS } = require('../../../src/config.js');
 const service = require('../../../src/services/repo/index.js');
 const { createGitHub } = require('../../../src/services/repo/lib/github.js');
 const { operationsOf, ended, wordsOf, assertRefusedAlone, wordsAfter, unsaid } = require('../../lib/changes.js');
+const { missingPermissionsOf } = require('../../lib/edge-fixture.js');
 const { answer, createGh } = require('../../lib/fake-gh.js');
+
+// A token of the shell's would stand in for the sign-in the cases are about
+applyEnv(['GH_TOKEN', 'GITHUB_TOKEN']);
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -118,6 +122,8 @@ function endpoints(execFn) {
  */
 function client(execFn, runners = {}) {
   const api = {
+    // Null is a token GitHub lists no scope for; the cases of `permissions` read a list through the real client
+    getScopes: () => null,
     getRepo: (owner, name) => devkit.getRepo(owner, name, { execFn }),
     ensureRepo: (repo, options = {}) => devkit.ensureRepo(repo, { ...options, execFn }),
     getPages: (owner, name) => devkit.getPages(owner, name, { execFn }),
@@ -202,29 +208,62 @@ async function runDesktop(runners, { config = desktopBrand(), isPrivate = false,
 }
 
 /**
- * A public desktop brand's run on the service's REAL client, over the stand-in
- * `gh`: for the runner reads that fail, whose status only gh's stderr names.
+ * The stand-in `gh` over a small world, for a run on the service's REAL client.
+ *
+ * @param {object} world - A ghWorld() world.
+ * @param {object} [options]
+ * @param {string|null} [options.scopes] - What the sign-in's answers list in their headers; null lists none, as for a fine-grained token.
+ * @param {Object<string, object>} [options.answers] - By a call's first words, an answer in place of the world's.
+ * @returns {{ env: object, ran: function(): string[] }} What recordTools() answers.
+ */
+function ghEnv(world, { scopes = null, answers = {} } = {}) {
+  const account = { user: 'fixture-user', orgs: ['fixture-org'], ...world };
+  const roles = [`api repos/${SOURCE}`, `api repos/${WEBSITE}`, `api repos/${WEBSITE}/branches/gh-pages`, `api repos/${WEBSITE}/pages`, 'api orgs/fixture-org'];
+  const listed = scopes === null ? '' : `X-Oauth-Scopes: ${scopes}\r\n`;
+  const signedIn = { stdout: `HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n${listed}\r\n{"login":"fixture-user"}\n` };
+
+  return recordTools({
+    gh: {
+      ...Object.fromEntries(roles.map((words) => [words, answer(account, words.split(' '))])),
+      'api users/fixture-org': { stdout: '{"type":"Organization"}\n' },
+      'api user': signedIn,
+      'api -i': signedIn,
+      'api --include': signedIn,
+      ...answers,
+    },
+  });
+}
+
+/**
+ * A public desktop brand's run over ghEnv(): for the runner reads that fail,
+ * whose status only gh's stderr names.
  *
  * @param {Object<string, object|string>} reads - By endpoint under the org's
  *   `actions/runner-groups`, the JSON body, or the stderr line of a read that fails.
  * @returns {Promise<object>} The run's result.
  */
 function runOverGh(reads) {
-  const account = { user: 'fixture-user', orgs: ['fixture-org'], ...publicWorld() };
-  const roles = [`api repos/${SOURCE}`, `api repos/${WEBSITE}`, `api repos/${WEBSITE}/branches/gh-pages`, `api repos/${WEBSITE}/pages`];
-  const answers = {
-    ...Object.fromEntries(roles.map((words) => [words, answer(account, words.split(' '))])),
-    'api users/fixture-org': { stdout: '{"type":"Organization"}\n' },
-  };
-  for (const [endpoint, read] of Object.entries(reads)) {
-    answers[`api orgs/fixture-org/actions/runner-groups${endpoint}`] = typeof read === 'string'
-      ? { status: 1, stderr: `${read}\n` }
-      : { stdout: JSON.stringify(read) };
-  }
-  const { env } = recordTools({ gh: answers });
+  const { env } = ghEnv(publicWorld(), {
+    answers: Object.fromEntries(Object.entries(reads).map(([endpoint, read]) => [
+      `api orgs/fixture-org/actions/runner-groups${endpoint}`,
+      typeof read === 'string' ? { status: 1, stderr: `${read}\n` } : { stdout: JSON.stringify(read) },
+    ])),
+  });
 
   return run(desktopBrand(), createGitHub({ env }), { root: brandRoot(false) });
 }
+
+/** A converged brand's run over ghEnv(), its env handed to the service too: the result, that env and the calls. */
+async function runSignedIn(options) {
+  const { env, ran } = ghEnv(convergedWorld(), options);
+
+  const result = await run(brandConfig(), createGitHub({ env }), { options: { env } });
+
+  return { env, ran, result };
+}
+
+/** The answer to a call GitHub refuses, a line of stderr each. */
+const refusedWith = (...stderr) => ({ status: 1, stderr: stderr.map((line) => `${line}\n`).join('') });
 
 /** An org whose one public-serving group is scoped to selected repositories. */
 const selectedGroup = (id) => ({ runner_groups: [{ id, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] });
@@ -375,10 +414,56 @@ describe('repo', () => {
     assert.deepStrictEqual(execFn.calls, [], 'not one gh call: nothing read, nothing ensured');
   });
 
-  test('repo service: the operations are the two roles, the runner check, then the secrets push', () => {
+  test('repo service: the operations are the look at the sign-in, the two roles, the runner check, then the secrets push', () => {
     // `secrets` is LAST: it publishes into the repos the roles above make.
-    assert.deepStrictEqual(OPERATIONS.repo.map((op) => op.name), ['repo', 'website', 'runners', 'secrets']);
+    assert.deepStrictEqual(OPERATIONS.repo.map((op) => op.name), ['permissions', 'repo', 'website', 'runners', 'secrets']);
   });
+
+  // ─── What the sign-in may do ─────────────────────────────────────────────────
+  test('permissions: a sign-in without the workflow scope is a warning with its line, and every other step runs', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+    const { env, ran, result } = await runSignedIn({ scopes: 'gist, repo' });
+
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(operationsOf(result.warned), ['permissions']);
+    assert.match(result.warned[0].reason, /^The GitHub sign-in is missing 1 permission/);
+    assert.ok(ran().some((command) => command.startsWith(`gh api repos/${WEBSITE}/pages`)), 'the later steps ran');
+    const line = 'The GitHub sign-in is missing the permission "workflow": without it omega cannot put the deploy\'s workflow files in the repo. ';
+    for (const said of [lines.join('\n'), missingPermissionsOf(t, env)]) {
+      assert.ok(said.includes(line) && said.includes('gh auth refresh -h github.com -s workflow'), said);
+    }
+  });
+
+  for (const [what, scopes] of [
+    ['a sign-in that holds the two every brand needs, and neither org scope,', 'repo, workflow'],
+    ['a token GitHub lists no scope for', null],
+  ]) {
+    test(`permissions: ${what} passes, and the summary lists nothing`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+      const { env, result } = await runSignedIn({ scopes });
+
+      assert.deepStrictEqual(wordsAfter('→ ', lines).filter((step) => step === 'permissions'), ['permissions'], 'the step ran');
+      assert.strictEqual(result.status, 'success', result.reason);
+      assert.strictEqual(missingPermissionsOf(t, env), '');
+    });
+  }
+
+  for (const [what, stderr, listed] of [
+    ['for want of a scope', [NO_ADMIN, 'gh: This API operation needs the "repo" scope. To request it, run:  gh auth refresh -h github.com -s repo'], 1],
+    ['because the person is no admin of the repo', [NO_ADMIN], 0],
+  ]) {
+    test(`repo: a read GitHub refuses ${what} fails the step in GitHub's words, and the summary lists ${listed ? 'the scope' : 'nothing'}`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+
+      const { env, result } = await runSignedIn({ scopes: 'repo, workflow', answers: { [`api repos/${SOURCE}`]: refusedWith(...stderr) } });
+
+      assert.strictEqual(result.failed[0].operation, 'repo');
+      assert.match(result.failed[0].reason, /Must have admin rights to Repository/);
+      assert.strictEqual(missingPermissionsOf(t, env).split('is missing the permission "repo"').length - 1, listed);
+    });
+  }
 
   // ─── The plan (dry run) ──────────────────────────────────────────────────────
   test('dry run: the plan names the private source repo and the public website repo, each as one "would" line and one planned entry, and mutates nothing', async (t) => {

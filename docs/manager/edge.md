@@ -22,7 +22,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | `rules-response-headers` | The `http_response_headers_transform` ruleset. |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
-| `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). A 403 on that list (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on. |
+| `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). |
 | `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names keys of the brand's or its company's `.env`, sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key the env schema does not know is a custom one, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
 
 ### When Cloudflare refuses
@@ -47,6 +47,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 
 - **It is turned on whenever Cloudflare says it is off**, but never beside a mail server that is not Cloudflare's, one in `dns.records` included: Cloudflare refuses that.
   - The step then warns and names the server. To keep it, set `domain.email.providers` to `false`; else delete it, in the zone and in `dns.records`.
+  - It is not turned on while the zone's DNS records cannot be read. The step warns and does nothing.
   - Still off after it was turned on is a warning too: Cloudflare may need its DNS records first, so rerun.
 - **A rule to an inbox that has not confirmed waits.** Cloudflare sends that inbox an email, which is a change of its own. A run in a terminal opens the dashboard page and writes the rule again until Cloudflare takes it or a person skips; any other run warns.
 - What it removes, and what waits for a new rule: [What the edge steps delete](#what-the-edge-steps-delete).
@@ -79,7 +80,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
   - `domain.email.forwarding: false` is none: every forwarding rule goes and the catch-all is turned off. An empty forwarding list is a question not yet answered: it is asked for ([the email asks](#config)), and a run that cannot ask removes nothing.
   - So the `workers` step reads the account's workers and the zone's routes on every apex brand's walk.
 - **What goes is said:** each step prints one dim `− Removing: <names>` line naming everything it removes, before it writes and in a dry run too, and nothing when nothing goes. The rules of one phase go with the one write of its list; every other removal is a change with a line of its own.
-- **The token reads both worker lists.** A 403 on the account's worker list or the zone's route list fails the `workers` step with one line naming the missing permission ("Workers Scripts Read", account level, or "Workers Routes Read", zone level), and the walk reports it failed.
+- **The token reads both worker lists**, the account's workers and the zone's routes. One it may not read fails the `workers` step ([how a missing permission is told](index.md#when-a-key-or-a-sign-in-lacks-a-permission)).
 - A worker omega uploaded before the tag existed has none. One still in config gets it on the next run; one taken out of config before that run stays on the account: delete it by hand in the Cloudflare dashboard.
 
 ## Config
@@ -107,11 +108,10 @@ Everything sits under `edge.providers.cloudflare`:
 The schema's defaults hold PLATFORM answers only; company-specific values (DMARC report
 addresses, the BIMI logo, extra CSP hosts) belong in the company or brand layer.
 
-**Credential**: `CLOUDFLARE_TOKEN`, asked for through the shared setup contract and saved for every brand of the company ([company.md](company.md#where-an-answer-is-saved)), with:
+**Credential**: `CLOUDFLARE_TOKEN`, asked for through the shared setup contract and saved for every brand of the company ([company.md](company.md#where-an-answer-is-saved)).
 
-- Zone edit on the brand zone;
-- "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level) for the `workers` operation's two reads, and the Edit form of each to write or delete a worker or route;
-- "Account Settings Write" (the `web-analytics` operation's RUM endpoints are account-level).
+- The question names every permission it needs, off [the key's row](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission). They are the "Edit" ones, which read too, so one token serves every brand of a company, with or without a worker.
+- The web deploy clears the cache with the same token.
 
 No `brand.url` → the service skips. A `brand.url` on a default Pages host (`*.github.io`, the address an unset `brand.url` resolves to,
 [config.md](../shared/config.md)) skips it too, with `brand.url is the hosting provider's

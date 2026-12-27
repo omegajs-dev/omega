@@ -8,7 +8,7 @@
  * env before anything reads a `.env` into that env.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, changedEnvNames } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, changedEnvNames, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -19,12 +19,12 @@ const { watchEnvChain } = require('../../../src/env-watch.js');
 // burst the fixture itself makes.
 const DEBOUNCE_MS = 20;
 
-// A case waits on the reload itself (the watcher's `log`). macOS starts the fs.watch
-// stream on another thread, so a write that lands before it is live is never seen:
-// the fixture re-applies its idempotent write every RETRY_MS until the watcher
-// reports, and the ceiling only keeps a dead watcher from hanging the run.
+// A case waits on the reload itself (the watcher's `log`). macOS starts the fs.watch stream on
+// another thread and never tells of a write before it is live, so the fixture re-applies its
+// idempotent write every RETRY_MS until the watcher reports. A busy Mac reports many seconds
+// late: the ceiling only keeps a dead watcher from hanging the run.
 const RETRY_MS = 100;
-const RELOAD_CEILING_MS = 5000;
+const RELOAD_CEILING_MS = SPAWN_TIMEOUT;
 
 /**
  * A standalone target dir with a `.env`: the smallest chain that reloads

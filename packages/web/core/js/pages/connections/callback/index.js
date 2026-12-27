@@ -23,11 +23,9 @@ export default () => {
 
     await omega.dom.ready();
 
-    // Wait for auth state before handling callback
-    // Required because omega.request needs auth.currentUser
-    omega.auth.listen({ once: true }, () => {
-      handleOAuthCallback();
-    });
+    // The one request goes out as the person signed in, so it waits until that is known
+    await omega.auth.getUser();
+    handleOAuthCallback();
 
     return resolve();
   });

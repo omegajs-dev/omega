@@ -1,7 +1,7 @@
 /**
- * The recurring marketing campaigns every brand carries: a seasonal sale for
- * each lapsed or free audience, and the weekly newsletter. The frequent campaign
- * cron ensures them at the start of every run (events/cron/frequent/marketing-campaigns.js).
+ * omega's own recurring campaigns: a seasonal sale for each lapsed or free audience, and the
+ * weekly newsletter. Each role's are off until its `recurring` switch is on (recurringOff). The
+ * campaign cron ensures them at the start of every run (events/cron/frequent/marketing-campaigns.js).
  *
  * Each definition is `{ id, doc, enforced }`: `doc` is written only when the
  * campaign is missing, and `enforced` maps a field path to the value every run
@@ -12,7 +12,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const _ = require('lodash');
 const { nextWeekday, nextNthWeekday } = require('./constants.js');
-const { emailRoleOn } = require('@omega.js/config/env-when');
+const { emailRoleOn, marketingOn } = require('@omega.js/config/env-when');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const COLLECTION = 'marketing-campaigns';
@@ -39,7 +39,6 @@ function saleCampaign(sale, metadata) {
         providers: ['campaigns'],
         segments: sale.segments,
         excludeSegments: sale.excludeSegments,
-        utm: { utm_campaign: '{holiday.name}_sale', utm_content: sale.utmContent },
         data: { content: sale.content },
       },
       sendAt: nextNthWeekday(SALE_RECURRENCE.nth, SALE_RECURRENCE.day, SALE_RECURRENCE.hour, SALE_RECURRENCE.minute),
@@ -75,7 +74,6 @@ function recurringCampaigns() {
       preheader: 'Limited time offer from {brand.name}',
       segments: ['subscription_free'],
       excludeSegments: ['subscription_paid'],
-      utmContent: 'free_users',
       content: {
         title: '{holiday.name} Sale!',
         message: [
@@ -96,7 +94,6 @@ function recurringCampaigns() {
       preheader: 'We saved your spot at {brand.name}',
       segments: ['subscription_churned_trial'],
       excludeSegments: ['subscription_paid'],
-      utmContent: 'churned_trial',
       content: {
         title: 'Come Back to {brand.name}!',
         message: [
@@ -117,7 +114,6 @@ function recurringCampaigns() {
       preheader: '{holiday.name} offer from {brand.name}',
       segments: ['subscription_churned_paid'],
       excludeSegments: ['subscription_paid'],
-      utmContent: 'churned_paid',
       content: {
         title: 'We Miss You at {brand.name}!',
         message: [
@@ -138,7 +134,6 @@ function recurringCampaigns() {
       preheader: '{holiday.name} offer: {discount.percent}% off',
       segments: ['subscription_cancelled'],
       excludeSegments: ['subscription_paid', 'subscription_churned_paid', 'subscription_churned_trial'],
-      utmContent: 'cancelled',
       content: {
         title: 'Give {brand.name} Another Try!',
         message: [
@@ -163,7 +158,6 @@ function recurringCampaigns() {
         preheader: '',
         sender: 'newsletter',
         providers: ['newsletter'],
-        utm: { utm_campaign: 'newsletter_{date.month}_{date.year}', utm_content: 'newsletter' },
       },
       sendAt: nextWeekday(3, 17, 30),
       status: 'pending',
@@ -184,10 +178,30 @@ function recurringCampaigns() {
 }
 
 /**
+ * Why omega does not send its own campaign: the `recurring` switch of the role it goes through
+ * is off. omega's own are the five definitions, by id, and whatever the AI writes.
+ * @param {object} config - The brand config.
+ * @param {{id: string, generator?: string}} campaign - A stored campaign, or a definition.
+ * @returns {string|null} The reason, null while that switch is on and for a campaign a person made.
+ */
+function recurringOff(config, { id, generator }) {
+  const definition = recurringCampaigns().find((campaign) => campaign.id === id);
+  const role = generator === 'newsletter' ? 'newsletter' : definition?.doc.settings.providers[0];
+
+  if (!role) {
+    return null;
+  }
+
+  const recurringOn = marketingOn(`${role}.recurring`);
+
+  return recurringOn(config) ? null : `omega's own ${role} mail is off (${recurringOn.path} is not true)`;
+}
+
+/**
  * Create each missing recurring campaign and put back the enforced fields of
  * each existing one, writing nothing else. Running it twice equals running once.
- * With the newsletter off, the newsletter campaign is neither created nor
- * enforced, and an existing one is kept as the brand left it.
+ * While a campaign's role or that role's `recurring` switch is off, it is neither
+ * created nor enforced, and an existing one is kept as the brand left it.
  * @param {object} admin - firebase-admin.
  * @param {object} config - The brand config.
  * @returns {Promise<{created: string[], enforced: string[]}>} The ids created, and the ids whose enforced fields were put back.
@@ -196,7 +210,8 @@ async function ensureRecurringCampaigns(admin, config) {
   const firestore = admin.firestore();
   const created = [];
   const enforced = [];
-  const campaigns = recurringCampaigns().filter((campaign) => campaign.doc.generator !== 'newsletter' || emailRoleOn('newsletter')(config));
+  const campaigns = recurringCampaigns().filter(({ id, doc }) => emailRoleOn(doc.settings.providers[0])(config)
+    && !recurringOff(config, { id, generator: doc.generator }));
 
   for (const campaign of campaigns) {
     const ref = firestore.doc(`${COLLECTION}/${campaign.id}`);
@@ -222,4 +237,4 @@ async function ensureRecurringCampaigns(admin, config) {
   return { created, enforced };
 }
 
-module.exports = { recurringCampaigns, ensureRecurringCampaigns };
+module.exports = { recurringCampaigns, recurringOff, ensureRecurringCampaigns };

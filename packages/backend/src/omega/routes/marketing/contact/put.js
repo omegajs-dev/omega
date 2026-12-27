@@ -21,6 +21,9 @@ export default async ({ ctx, data, analytics }) => {
     return ctx.respond('UID is required', { code: 400 });
   }
 
+  // The lines from here on name the account acted on, not the admin who acts on it
+  ctx = ctx.forUser(uid);
+
   // Sync via email library (accepts UID string, resolves user doc internally)
   const mailer = ctx.email;
   const result = await mailer.sync(uid);

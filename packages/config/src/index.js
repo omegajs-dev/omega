@@ -10,9 +10,9 @@
  * never published on its own.
  */
 
-const { TARGETS, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, AMO_CATEGORIES } = require('./schema.js');
+const { TARGETS, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, MAIN_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, AMO_CATEGORIES } = require('./schema.js');
 const { signInProviders } = require('./schema-auth.js');
-const { clientConfig, CLIENT_FACT_KEYS } = require('./client-config.js');
+const { clientConfig, mainConfig, CLIENT_FACT_KEYS } = require('./client-config.js');
 const { deepMerge } = require('./merge.js');
 const { findSecretKeys, SECRET_KEY_PATTERN } = require('./secrets.js');
 const { chosenProvider } = require('./providers.js');
@@ -25,6 +25,7 @@ const { loadEnv, loadEnvFile, reloadEnv, envEnvironment, resolveEnvChain, envLay
 const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
 const { WORKFLOW_OWNED_KEYS, deliveredName, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
+const { permissionNames, permissionIds, googleScopes, accessTitle, permissionById, permissionLine, noteMissing, refusedCall, missingPermissions, neededPermissions, cloudflareRefusal } = require('./env-permissions.js');
 const { resolveCompany, resolveCompanyRoot, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
@@ -33,7 +34,8 @@ const { applyCanonicalOrder, CANONICAL_TOP_LEVEL_ORDER } = require('./order.js')
 const { nodeVersions } = require('./node-versions.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
-const { LEVELS, levelFile, levelDir, levelTree, typedFile, shownValue } = require('./levels.js');
+const { LEVELS, levelFile, levelDir, typedFile, shownValue } = require('./levels.js');
+const { heldFile, heldFolder, typedFileKeys } = require('./held-file.js');
 const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
@@ -151,14 +153,35 @@ module.exports = {
   missingConfigKeys,
   serviceAskedKeys,
 
+  // What a key or a sign-in must be allowed to do, off its row: the names, and the
+  // scopes Google is asked for, one service's or all
+  permissionNames,
+  permissionIds,
+  googleScopes,
+
+  // The one line for a permission that is missing. A client hands a call its service
+  // refused to refusedCall, a check calls noteMissing, and the run's summary prints
+  // missingPermissions and neededPermissions
+  accessTitle,
+  permissionById,
+  permissionLine,
+  noteMissing,
+  refusedCall,
+  missingPermissions,
+  neededPermissions,
+  // The one judge of Cloudflare's refusal: omega manage and a website's cache purge
+  cloudflareRefusal,
+
   // The ONE cascade: the levels weakest first, and the lookups that answer which
   // level's file or folder wins (the readers: docs/manager/company.md)
   LEVELS,
   levelFile,
   levelDir,
-  // One folder a brand and its company both hold: `find` a file in it, and the
-  // `path` a new one is written to (the company's folder when there is one)
-  levelTree,
+  // The file an env schema row names (`heldAt`), through that lookup, and the `home`
+  // a new one is written to; its folder; and the keys whose line holds a file's path
+  heldFile,
+  heldFolder,
+  typedFileKeys,
   // The file a path typed in a `.env` names, through that lookup, and the places
   // asked, for the message of a path that names none
   typedFile,
@@ -232,8 +255,11 @@ module.exports = {
   toSiteGlobal,
 
   // The ONE browser-safe subset: what web's page chrome, desktop's
-  // renderer bundle and every extension bundle bake as OMEGA_BUILD_JSON.config
+  // renderer bundle and every extension bundle bake as OMEGA_BUILD_JSON.config.
+  // mainConfig is what desktop's main process and preload bake there: that and
+  // the main process's own sections
   clientConfig,
+  mainConfig,
   CLIENT_FACT_KEYS,
 
   // The ONE shipping vocabulary and format table: what each target can
@@ -433,6 +459,7 @@ module.exports = {
   backendProjectType,
   SHARED_SECTIONS,
   CLIENT_SECTIONS,
+  MAIN_SECTIONS,
   SHARED_SCHEMA,
   TARGET_SCHEMAS,
   BRAND_ID_PATTERN,

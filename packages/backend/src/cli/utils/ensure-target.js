@@ -23,50 +23,12 @@ const targetDependencies = require('@omega.js/devkit/target-dependencies');
 
 const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
+const { resolveProjectId } = require('./project-id');
 const { safeInstall } = require('./safe-install');
 const { BRAND_RULES_FILE, ensureBrandRulesSource } = require('./compile-rules');
 const { REALTIME_RULES_FILE, ensureRealtimeRules } = require('./realtime-rules');
 const { loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
-
-/**
- * The project id `.firebaserc` derives from.
- *
- * The config is the source of truth: a wizard-seeded brand carries
- * cloud.config.projectId (the demo-<id> convention) before any artifact
- * exists — .firebaserc derives from it, never the reverse.
- *
- * @param {string} projectDir - The target root.
- * @param {object} [options]
- * @param {object} [options.env] - The environment the config is resolved in, and the last resort's (default: process.env).
- * @returns {string} The project id.
- */
-function resolveProjectId(projectDir, { env = process.env } = {}) {
-  if (omegaConfig.hasOmegaConfig(projectDir) || omegaConfig.findBrandRoot(projectDir)) {
-    try {
-      const configured = omegaConfig.loadConfig(projectDir, 'backend', { env }).config.cloud?.config?.projectId;
-      if (configured) {
-        return configured;
-      }
-    } catch (e) {
-      // Unloadable config — the omega-config target check reports it
-    }
-  }
-
-  const saPath = path.join(projectDir, 'service-account.json');
-  if (jetpack.exists(saPath)) {
-    try {
-      const sa = JSON.parse(jetpack.read(saPath));
-      if (sa.project_id) {
-        return sa.project_id;
-      }
-    } catch (e) {
-      // Fall through
-    }
-  }
-
-  return env.GCLOUD_PROJECT || 'demo-project';
-}
 
 /**
  * Scaffold the config artifacts a backend target cannot run without.
@@ -250,4 +212,4 @@ async function ensureTarget(options) {
 
 // The brand-owned scripts ride the entry the manager already loads, so its
 // workspace walk reads them without a second home
-module.exports = { ensureTarget, resolveProjectId, CUSTOM_OWNED_SCRIPTS };
+module.exports = { ensureTarget, CUSTOM_OWNED_SCRIPTS };

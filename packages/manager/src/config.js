@@ -325,8 +325,9 @@ const BOOT_SERVICES = [
  * and the format table for ship keys); missingEnvKeys answers it. A row holds
  * the manager's fields only: `why`, `label`, `disablePath` (where "Disable
  * permanently" writes `false`: the path of the service's SERVICE_SWITCHES
- * rule, the one its runner reads), `prompted` (a TTY run pastes mid-run),
- * `gates: false` (every input optional: preflight never gates) and `scopes`.
+ * rule, the one its runner reads), `prompted` (a TTY run pastes mid-run) and
+ * `gates: false` (every input optional: preflight never gates). The scopes a
+ * service needs of Google are its sign-in's row's (config's googleScopes).
  * A key OMEGA mints, or one with a narrower switch of its own, never gates.
  */
 const REQUIRES = {
@@ -335,7 +336,6 @@ const REQUIRES = {
     label: 'Cloudflare',
     disablePath: SERVICE_SWITCHES.edge.path,
     prompted: true,
-    scopes: [],
   },
 
   domain: {
@@ -343,19 +343,12 @@ const REQUIRES = {
     label: 'Domain registrar',
     disablePath: SERVICE_SWITCHES.domain.path,
     prompted: true,
-    scopes: [],
   },
 
   cloud: {
     why: 'reconciles the Firebase/GCP project (billing, APIs, hosting, auth, data stores) via Google APIs',
     label: 'Google Cloud',
     disablePath: SERVICE_SWITCHES.cloud.path,
-    scopes: [
-      'https://www.googleapis.com/auth/firebase',
-      'https://www.googleapis.com/auth/cloud-platform',
-      'https://www.googleapis.com/auth/cloud-billing',
-      'https://www.googleapis.com/auth/userinfo.email',
-    ],
   },
 
   captcha: {
@@ -363,7 +356,6 @@ const REQUIRES = {
     label: 'reCAPTCHA',
     disablePath: SERVICE_SWITCHES.captcha.path,
     prompted: true,
-    scopes: [],
   },
 
   // The pixel tokens beside GA4 each carry their own switch, so they never
@@ -372,17 +364,12 @@ const REQUIRES = {
     why: 'reconciles GA4 streams and the Firebase link via the GA Admin API',
     label: 'Google Analytics',
     disablePath: SERVICE_SWITCHES.analytics.path,
-    scopes: ['https://www.googleapis.com/auth/analytics.edit'],
   },
 
   search: {
     why: 'creates/verifies the sc-domain property and submits sitemaps via the Search Console API',
     label: 'Search Console',
     disablePath: SERVICE_SWITCHES.search.path,
-    scopes: [
-      'https://www.googleapis.com/auth/webmasters',
-      'https://www.googleapis.com/auth/siteverification',
-    ],
   },
 
   advertising: {
@@ -391,7 +378,6 @@ const REQUIRES = {
     // Disable must NOT land `client: false`: client is schema-typed as a
     // string, so it opts the PROVIDER out instead.
     disablePath: 'advertising.providers.adsense',
-    scopes: ['https://www.googleapis.com/auth/adsense.readonly'],
   },
 
   monitoring: {
@@ -399,7 +385,6 @@ const REQUIRES = {
     label: 'Sentry',
     disablePath: SERVICE_SWITCHES.monitoring.path,
     prompted: true,
-    scopes: [],
   },
 
   campaigns: {
@@ -407,7 +392,6 @@ const REQUIRES = {
     label: 'SendGrid',
     disablePath: SERVICE_SWITCHES.campaigns.path,
     prompted: true,
-    scopes: [],
   },
 
   newsletter: {
@@ -415,7 +399,6 @@ const REQUIRES = {
     label: 'Beehiiv',
     disablePath: SERVICE_SWITCHES.newsletter.path,
     prompted: true,
-    scopes: [],
   },
 
   certificates: {
@@ -423,7 +406,6 @@ const REQUIRES = {
     label: 'Apple signing',
     disablePath: SERVICE_SWITCHES.certificates.path,
     prompted: true,
-    scopes: [],
   },
 
   // A brand mid-setup must never be gated out of a whole manage run by a store
@@ -435,7 +417,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.publishing.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 
   // The payment service runs on whichever provider IS configured, so a
@@ -446,7 +427,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.payment.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 
   // Operator-tier credentials: the product lives in ITS OWN Firebase project,
@@ -457,7 +437,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.forms.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 
   chat: {
@@ -466,7 +445,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.chat.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 
   email: {
@@ -475,7 +453,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.email.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 
   // A brand that calls neither AI provider must never be gated on a key it
@@ -486,7 +463,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.ai.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 
   server: {
@@ -495,7 +471,6 @@ const REQUIRES = {
     disablePath: SERVICE_SWITCHES.server.path,
     prompted: true,
     gates: false,
-    scopes: [],
   },
 };
 

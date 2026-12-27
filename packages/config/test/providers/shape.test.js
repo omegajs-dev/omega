@@ -9,33 +9,13 @@ const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const { chosenProvider, loadConfig, validateConfig } = require('../../src/index.js');
-const { ownHome } = require('../lib/_machine-home.js');
+const { loadUnderCompany } = require('../lib/_under-company.js');
 
-const COMPANY = { id: 'fixture-co', name: 'Fixture Co', url: 'https://fixtureco.com' };
-
-// A company that names two translators, so its own pick is the second
-const TWO_TRANSLATORS = `translation: { providers: { claude: { from: 'company' }, chatgpt: {} } }`;
-
-/**
- * A brand under its company, loaded from its root as every reader loads it.
- * @param {string} company - The keys of the company's file
- * @param {string} [brand] - The keys the brand's file adds to its identity
- * @returns {object} loadConfig's answer
- */
-function loadUnderCompany(company, brand = '') {
-  const root = writeTree({
-    'parent/config/omega.json5': JSON.stringify({ brand: COMPANY, company: { id: 'self' } }),
-    'parent/company/config/omega.json5': `{ ${company} }`,
-    'child/config/omega.json5': `{
-      brand: { id: 'child', name: 'Child', url: 'https://child.test' },
-      company: { id: 'fixture-co' },
-      ${brand}
-    }`,
-  }, 'omega-config-providers-');
-  const { env } = ownHome({ home: path.join(root, 'home'), parent: { ...COMPANY, root: path.join(root, 'parent') } });
-
-  return loadConfig(path.join(root, 'child'), undefined, { env });
-}
+/** The translators a brand loads under a company that names claude, then chatgpt, so the company's own pick is the second. */
+const translatorsOf = (providers) => loadUnderCompany({
+  company: { translation: { providers: { claude: { from: 'company' }, chatgpt: {} } } },
+  brand: providers ? { translation: { providers } } : {},
+}).translation.providers;
 
 // Each name of a job that picks one provider and has a schema rule of its own
 const PROVIDER_ROWS = [
@@ -88,17 +68,16 @@ describe('providers', () => {
 
   // The merge keeps both levels' keys, the more specific level's last
   test('a brand\'s own provider wins over its company\'s', () => {
-    const { config, errors } = loadUnderCompany('domain: { providers: { namecheap: {} } }', 'domain: { providers: { squarespace: {} } },');
+    const { domain } = loadUnderCompany({ company: { domain: { providers: { namecheap: {} } } }, brand: { domain: { providers: { squarespace: {} } } } });
 
-    assert.deepStrictEqual(errors, []);
-    assert.deepStrictEqual(Object.keys(config.domain.providers).sort(), ['namecheap', 'squarespace'], 'both levels are in the loaded config');
-    assert.strictEqual(chosenProvider(config.domain.providers), 'squarespace');
+    assert.deepStrictEqual(Object.keys(domain.providers).sort(), ['namecheap', 'squarespace'], 'both levels are in the loaded config');
+    assert.strictEqual(chosenProvider(domain.providers), 'squarespace');
   });
 });
 
 describe('the pick of a loaded brand', () => {
   test('a brand naming its company\'s first provider again gets it, with the settings the company gave it', () => {
-    const { providers } = loadUnderCompany(TWO_TRANSLATORS, 'translation: { providers: { claude: {} } },').config.translation;
+    const providers = translatorsOf({ claude: {} });
 
     assert.strictEqual(chosenProvider(providers), 'claude');
     assert.deepStrictEqual(providers.claude, { from: 'company' });
@@ -106,18 +85,16 @@ describe('the pick of a loaded brand', () => {
 
   // Each under the company that names claude, then chatgpt
   const picks = [
-    ['names none', '', 'chatgpt'],
-    ['turns chatgpt off', 'translation: { providers: { chatgpt: false } },', 'claude'],
-    ['turns both off', 'translation: { providers: { claude: false, chatgpt: false } },', null],
-    ['clears chatgpt with null', 'translation: { providers: { chatgpt: null } },', 'claude'],
-    ['names chatgpt, then claude', 'translation: { providers: { chatgpt: {}, claude: {} } },', 'claude'],
+    ['names none', undefined, 'chatgpt'],
+    ['turns chatgpt off', { chatgpt: false }, 'claude'],
+    ['turns both off', { claude: false, chatgpt: false }, null],
+    ['clears chatgpt with null', { chatgpt: null }, 'claude'],
+    ['names chatgpt, then claude', { chatgpt: {}, claude: {} }, 'claude'],
   ];
 
-  for (const [what, brand, picked] of picks) {
+  for (const [what, providers, picked] of picks) {
     test(`a brand that ${what} gets ${picked || 'none'}`, () => {
-      const { translation } = loadUnderCompany(TWO_TRANSLATORS, brand).config;
-
-      assert.strictEqual(chosenProvider(translation.providers), picked);
+      assert.strictEqual(chosenProvider(translatorsOf(providers)), picked);
     });
   }
 

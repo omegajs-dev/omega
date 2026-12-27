@@ -12,7 +12,7 @@ const path = require('node:path');
 const { parseEnv, stripVTControlCharacters } = require('node:util');
 
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const { generatedEnvKeys, recordBrand } = require('@omega.js/config');
+const { generatedEnvKeys, googleScopes, recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
@@ -20,7 +20,7 @@ require('../../lib/machine-floor.js');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../../../src/lib/brand.js');
 const { runManage } = require('../../../src/manage.js');
-const { CONSENT_REQUIRED, GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
+const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
 const manageCommand = require('../../../src/commands/manage.js');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
@@ -342,7 +342,7 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     const parentRoot = writeTree({
       'config/omega.json5': "{ brand: { id: 'sign-in-co' }, company: { id: 'self' } }",
       'company/.env': 'GOOGLE_CLIENT_ID="made-up-id"\nGOOGLE_CLIENT_SECRET="made-up-secret"\n',
-      'company/.omega/auth/google-tokens.json': JSON.stringify({ access_token: 'company-token', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES }),
+      'company/.omega/auth/google-tokens.json': JSON.stringify({ access_token: 'company-token', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: googleScopes() }),
     }, 'omega-manager-walk-company-');
     const env = ownEnv({ OMEGA_HOME: mkTmp('omega-manager-walk-home-'), OMEGA_NON_INTERACTIVE: '1' });
     recordBrand({ id: 'sign-in-co', root: parentRoot, name: 'Sign In Co', url: 'https://sign-in-co.test' }, { env });
@@ -417,9 +417,9 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     // No SendGrid API key in the environment → clean skip
     assert.strictEqual(report.results.campaigns.status, 'skipped');
     assert.match(report.results.campaigns.reason, /SENDGRID_API_KEY/);
-    // Nobody turned the newsletter on → clean skip, no Beehiiv key named
+    // Web-only fixture → the newsletter list has no backend to fill it, so no Beehiiv key is asked for
     assert.strictEqual(report.results.newsletter.status, 'skipped');
-    assert.strictEqual(report.results.newsletter.reason, 'marketing.newsletter.enabled is not true');
+    assert.deepStrictEqual(report.results.newsletter.missingEnv || [], []);
     // Fixture has no priced products → clean skip before any provider check
     assert.strictEqual(report.results.payment.status, 'skipped');
     assert.match(report.results.payment.reason, /no paid products/);

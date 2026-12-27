@@ -4,8 +4,8 @@
  * web root that every shell loads with one script tag and every worker with one
  * `importScripts` line.
  *
- * Desktop's main and preload bundles do not read it: they are NODE and carry the
- * WHOLE resolved config in their own bundle.
+ * Desktop's main and preload bundles do not read it: they are NODE and carry
+ * `mainConfig`'s cut of the resolved config in their own bundle.
  */
 
 const jetpack = require('fs-jetpack');

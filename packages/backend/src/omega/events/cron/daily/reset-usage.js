@@ -6,15 +6,20 @@
  * - Unauthenticated usage collection: deleted every day
  * - Authenticated user daily counters: reset every day
  * - Authenticated user monthly counters: reset on the 1st of each month
- * - Per-user overrides (`usage.overrides`): never touched — an admin granted
+ * - Mirror records (`usage.mirror` in the catalog): their feature's counters, with the accounts
+ * - Per-user overrides (`usage.overrides`): never touched, since an admin granted
  *   those credits and a reset is not a revoke
  */
 
+import { FieldPath } from 'firebase-admin/firestore';
 import { isPlainObject } from '@omega.js/config/merge';
 // The features contract, shared with the gate, through the backend's one account door
 import account from '../../../helpers/account.js';
 
-const { isCountedFeature } = account;
+const { isCountedFeature, featureMirrors } = account;
+
+// Where the accounts live
+const ACCOUNTS = 'users';
 
 // The key under `usage` that is NOT a counter: a map of admin-granted limits.
 // Named rather than shape-tested, because a brand feature could legitimately be
@@ -25,7 +30,7 @@ const OVERRIDES_KEY = 'overrides';
 // entry. Only ids that reach a user document belong here: an anonymous-keyed one
 // (signups, the public subscribe lane) lives in the `usage` collection this cron
 // deletes wholesale.
-const FRAMEWORK_COUNTERS = ['email-preferences'];
+const FRAMEWORK_COUNTERS = ['email-preferences', 'confirm-address'];
 
 /**
  * Is this value a usage COUNTER block rather than something else stored beside
@@ -49,8 +54,28 @@ export default async ({ ctx, omega, context }) => {
   // Clear unauthenticated usage collection (daily)
   await clearUnauthenticatedUsage(ctx, omega);
 
+  const catalog = omega.config.features || {};
+  const counted = Object.keys(catalog).filter((id) => isCountedFeature(catalog[id]));
+
   // Reset authenticated user counters (daily + monthly on 1st)
-  await resetAuthenticated(omega, ctx);
+  await resetAuthenticated({
+    ctx,
+    omega,
+    collection: ACCOUNTS,
+    features: [...counted, ...FRAMEWORK_COUNTERS.filter((id) => !catalog[id])],
+  });
+
+  // Reset each kind of record a feature mirrors to: consume() only ever adds to one
+  const kinds = new Set(counted.flatMap((id) => featureMirrors(catalog[id])));
+
+  for (const kind of kinds) {
+    await resetAuthenticated({
+      ctx,
+      omega,
+      collection: kind,
+      features: counted.filter((id) => featureMirrors(catalog[id]).includes(kind)),
+    });
+  }
 };
 
 function clearLocal(ctx, storage) {
@@ -73,102 +98,63 @@ async function clearUnauthenticatedUsage(ctx, omega) {
   });
 }
 
-async function resetAuthenticated(omega, ctx) {
-  const isFirstOfMonth = new Date().getUTCDate() === 1;
+/**
+ * Clear the counters of one collection's records: the day's, and on the 1st the month's.
+ * An account loses every counter it carries. A mirror record loses `features` alone, since
+ * a brand may keep numbers of its own beside them.
+ * @param {object} options - { ctx, omega }
+ * @param {string} options.collection - The accounts, or a kind of record the catalog mirrors to
+ * @param {string[]} options.features - The counters a record is FOUND by: a query names its field
+ */
+async function resetAuthenticated({ ctx, omega, collection, features }) {
+  const periods = new Date().getUTCDate() === 1 ? ['daily', 'monthly'] : ['daily'];
 
-  // The field paths to QUERY on: a Firestore query names a field, so the ids must be
-  // enumerable. This list decides who is FOUND, never what is reset: below, every
-  // counter-shaped key on the fetched document is cleared.
-  const catalog = omega.config.features || {};
-  const features = [
-    ...Object.keys(catalog).filter((id) => isCountedFeature(catalog[id])),
-    ...FRAMEWORK_COUNTERS.filter((id) => !catalog[id]),
-  ];
+  // On an account, never test for catalog membership: the framework's own gates are not in it,
+  // and one never reset refuses a user for good. The overrides are LIMITS, not counts.
+  const isCleared = (key) => collection === ACCOUNTS ? key !== OVERRIDES_KEY : features.includes(key);
 
-  ctx.log(`authenticated: Resetting ${isFirstOfMonth ? 'daily + monthly' : 'daily'} for features`, features);
+  ctx.log(`authenticated: Resetting ${periods.join(' + ')} of ${collection} for features`, features);
 
-  // Collect all user IDs that need resetting (deduplicated across features)
-  // Each entry maps uid -> { ref, usage } so we only write once per user
-  const usersToReset = {};
+  // The counters to clear of every record, by its id: each is written once, however many found it
+  const found = new Map();
 
   for (const feature of features) {
-    // Query users with daily > 0 for this feature
-    await omega.utilities.iterateCollection((batch) => {
-      return new Promise(async (resolve) => {
-        for (const doc of batch.docs) {
-          if (!usersToReset[doc.id]) {
-            usersToReset[doc.id] = { ref: doc.ref, usage: doc.data().usage || {} };
-          }
-        }
-        return resolve();
-      });
-    }, {
-      collection: 'users',
-      where: [
-        { field: `usage.${feature}.daily`, operator: '>', value: 0 },
-      ],
-      batchSize: 5000,
-      log: false,
-    })
-    .catch(e => {
-      ctx.report(`Error querying ${feature}.daily: ${e}`, { code: 500 });
-    });
+    for (const period of periods) {
+      await omega.utilities.iterateCollection(async ({ docs }) => {
+        docs.forEach((doc) => {
+          const { usage } = doc.data();
+          const counters = Object.keys(usage).filter((key) => isCleared(key) && isCounterBlock(usage[key]));
 
-    // On the 1st, also query users with monthly > 0
-    if (isFirstOfMonth) {
-      await omega.utilities.iterateCollection((batch) => {
-        return new Promise(async (resolve) => {
-          for (const doc of batch.docs) {
-            if (!usersToReset[doc.id]) {
-              usersToReset[doc.id] = { ref: doc.ref, usage: doc.data().usage || {} };
-            }
-          }
-          return resolve();
+          found.set(doc.id, { ref: doc.ref, counters });
         });
       }, {
-        collection: 'users',
+        collection,
         where: [
-          { field: `usage.${feature}.monthly`, operator: '>', value: 0 },
+          { field: new FieldPath('usage', feature, period), operator: '>', value: 0 },
         ],
         batchSize: 5000,
         log: false,
       })
       .catch(e => {
-        ctx.report(`Error querying ${feature}.monthly: ${e}`, { code: 500 });
+        ctx.report(`Error querying ${collection} by ${feature}.${period}: ${e}`, { code: 500 });
       });
     }
   }
 
-  const userIds = Object.keys(usersToReset);
-  ctx.log(`authenticated: Found ${userIds.length} users to reset`);
+  ctx.log(`authenticated: Found ${found.size} ${collection} to reset`);
 
-  // One write per user, on EVERY counter block the document carries. Never test for
-  // catalog membership: the framework's own gates are not in it, and one never reset
-  // refuses a user for good. `usage.overrides` holds LIMITS an admin granted, not
-  // counts, so it is skipped.
-  for (const uid of userIds) {
-    const { ref, usage } = usersToReset[uid];
+  for (const { ref, counters } of found.values()) {
+    // Each number by its own path: a use or a credit that landed since the read stays
+    const zeros = counters.flatMap((key) => periods.flatMap((period) => [new FieldPath('usage', key, period), 0]));
 
-    for (const key of Object.keys(usage)) {
-      if (key === OVERRIDES_KEY || !isCounterBlock(usage[key])) {
-        continue;
-      }
-
-      usage[key].daily = 0;
-
-      if (isFirstOfMonth) {
-        usage[key].monthly = 0;
-      }
-    }
-
-    await ref.update({ usage })
+    await ref.update(...zeros)
     .then(() => {
-      ctx.log(`authenticated: Reset ${uid}`);
+      ctx.log(`authenticated: Reset ${ref.path}`);
     })
     .catch(e => {
-      ctx.report(`Error resetting ${uid}: ${e}`, { code: 500 });
+      ctx.report(`Error resetting ${ref.path}: ${e}`, { code: 500 });
     });
   }
 
-  ctx.log(`authenticated: Completed!`);
+  ctx.log(`authenticated: Completed ${collection}!`);
 }

@@ -114,7 +114,7 @@ describe('config-defaults', () => {
 
     // The schema answer reaches every manager read site through DEFAULTS…
     assert.strictEqual(DEFAULTS.search.providers.searchConsole.enabled, schemaDefaults().search.providers.searchConsole.enabled);
-    assert.deepStrictEqual([DEFAULTS.marketing.campaigns.enabled, DEFAULTS.marketing.newsletter.enabled, DEFAULTS.marketing.prune.enabled], [true, false, false]);
+    assert.deepStrictEqual([DEFAULTS.marketing.campaigns.enabled, DEFAULTS.marketing.newsletter.enabled, DEFAULTS.marketing.prune.enabled], [true, true, false]);
     assert.strictEqual(DEFAULTS.inbound.chat.providers.chatsy.enabled, true);
     const schema = schemaDefaults();
     for (const name of ['enabled', 'server.enabled', 'assets.enabled', 'payment.enabled', 'seo.enabled', 'certificates.enabled', 'account.enabled']) {

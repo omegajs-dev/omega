@@ -36,8 +36,8 @@ const turn = () => new Promise((resolve) => { setImmediate(resolve); });
 
 /** A target's holder, whose one copy is `kept.text`: every target keeps it as text. */
 class KeepingHolder extends AccountHolder {
-  constructor(kept) {
-    super();
+  constructor(kept, options) {
+    super(options);
     this.kept = kept;
   }
 
@@ -53,11 +53,12 @@ class KeepingHolder extends AccountHolder {
 /**
  * A holder somebody listens to.
  * @param {{text: string}} [kept] - What is kept already, nothing unless named.
+ * @param {object} [options] - AccountHolder's own, such as its `logger`.
  * @returns {{holder: object, heard: object[], reads: Function}} `heard` is each state the listener was handed,
  *   and `reads(land, ...reads)` lands these one after the other.
  */
-function listenedTo(kept = { text: 'null' }) {
-  const holder = new KeepingHolder(kept);
+function listenedTo(kept = { text: 'null' }, options = undefined) {
+  const holder = new KeepingHolder(kept, options);
   const heard = [];
   holder.listen({}, (state) => heard.push(state));
 
@@ -109,21 +110,163 @@ describe('account-holder', () => {
     assert.deepStrictEqual(heard, [holder.state]);
   });
 
-  test('listen() with or without options: a late listener catches up once, a once listener hears one state, and off() ends either', async () => {
-    const { holder, reads } = listenedTo();
-    const told = { once: [], late: [], left: [] };
-    holder.listen({ once: true }, ({ user }) => told.once.push(user.plan));
-    const land = holder.begin(ADA);
-    await reads(land, { document: plan('basic') });
+  test('listen() with or without options: a late listener catches up once, and off() ends it', async () => {
+    const { holder, reads, land } = await signedIn(ADA, plan('basic'));
+    const told = { late: [], left: [] };
 
     holder.listen(({ user }) => told.late.push(user.plan));
-    const off = holder.listen(({ user }) => told.left.push(user.plan));
+    const off = holder.listen({}, ({ user }) => told.left.push(user.plan));
     assert.deepStrictEqual(told.late, [], 'never inside listen() itself');
     await turn();
     off();
     await reads(land, { document: plan('pro') });
 
-    assert.deepStrictEqual(told, { once: ['basic'], late: ['basic', 'pro'], left: ['basic'] });
+    assert.deepStrictEqual(told, { late: ['basic', 'pro'], left: ['basic'] });
+  });
+
+  test('listen({ once: true }) is refused with an error that names getUser(), and its callback hears nothing', async () => {
+    const { holder, reads, land } = await signedIn(ADA, plan('basic'));
+    let heard = 0;
+
+    assert.throws(() => holder.listen({ once: true }, () => { heard += 1; }), /omega\.auth\.getUser\(\)/);
+    await reads(land, { document: plan('pro') });
+
+    assert.strictEqual(heard, 0);
+  });
+
+  // ─── The person, asked for once ───
+  /** What getUser() has answered by now, in `user`: null until it has. */
+  function asks(holder) {
+    const answer = { user: null };
+    holder.getUser().then((user) => { answer.user = user; });
+    return answer;
+  }
+
+  for (const [named, identity, read, expected] of [
+    ['the first person, once their record lands', ADA, { document: plan('pro') }, stateOf(ADA, 'pro')],
+    ['the signed-out User where nobody is signed in', null, { document: {} }, stateOf({ uid: null }, 'basic')],
+  ]) {
+    test(`getUser() asked before any account has landed answers ${named}`, async () => {
+      const { holder, reads } = listenedTo();
+      const answer = asks(holder);
+
+      const land = holder.begin(identity);
+      await turn();
+      assert.strictEqual(answer.user, null, 'and nothing before that');
+      await reads(land, read);
+
+      assert.strictEqual(answer.user, holder.user);
+      assert.deepStrictEqual(facts(holder.state), expected);
+    });
+  }
+
+  test('getUser() asked once another sign-in has begun answers the new person with their plan', async () => {
+    const { holder, reads } = await signedIn(ADA, plan('basic'));
+    const land = holder.begin(BOB);
+
+    const answer = asks(holder);
+    await turn();
+    assert.strictEqual(answer.user, null, 'never the person before');
+    await reads(land, { document: plan('pro') });
+
+    assert.deepStrictEqual([answer.user.uid, answer.user.plan], ['bob', 'pro']);
+  });
+
+  test('getUser() asked while an account is read again waits for the person who takes that one\'s place, past the signed-out moment between the two', async () => {
+    const { holder, reads } = await signedIn(ADA, plan('basic'));
+    holder.begin(ADA);
+    const answer = asks(holder);
+
+    holder._keepOnly(BOB);
+    assert.strictEqual(holder.state.user.authenticated, false, 'the premise: nobody lands in between');
+    const land = holder.begin(BOB);
+    await turn();
+    assert.strictEqual(answer.user, null);
+    await reads(land, { document: plan('pro') });
+
+    assert.deepStrictEqual([answer.user.uid, answer.user.plan], ['bob', 'pro']);
+  });
+
+  test('getUser() answers the last known account when the record cannot be read', async () => {
+    const { holder, reads } = await signedIn(ADA, plan('pro'));
+    const land = holder.begin(ADA);
+    const answer = asks(holder);
+
+    await reads(land, { failed: true });
+
+    assert.deepStrictEqual([answer.user.uid, answer.user.plan, holder.state.stale], ['ada', 'pro', true]);
+  });
+
+  // ─── The state before ───
+  /** Each call of a listener set now, `[state, last]`. */
+  function calls(holder) {
+    const made = [];
+    holder.listen((state, last) => made.push([state, last]));
+    return made;
+  }
+
+  /** Which call each one was handed the state of as its `last`, by its place, or what was no state. */
+  const lastOf = (made) => made.map(([, last]) => last && made.findIndex(([state]) => state === last));
+
+  test('a listener is told the state it heard before beside each new one, and null at its first', async () => {
+    const { holder, reads } = listenedTo();
+    const made = calls(holder);
+
+    for (const [identity, document] of [[ADA, plan('pro')], [BOB, plan('basic')], [null, {}]]) await reads(holder.begin(identity), { document });
+
+    assert.deepStrictEqual(made.map(([state]) => state.user.uid), ['ada', 'bob', null]);
+    assert.deepStrictEqual(lastOf(made), [null, 0, 1]);
+  });
+
+  test('a listener set later starts with null, whatever the others have heard', async () => {
+    const { holder, reads, land } = await signedIn(ADA, plan('basic'));
+    const made = calls(holder);
+    await turn();
+
+    await reads(land, { document: plan('pro') });
+
+    assert.deepStrictEqual(lastOf(made), [null, 0]);
+  });
+
+  test('a change of the counters alone is never the state before', async () => {
+    const { holder, reads } = listenedTo();
+    const made = calls(holder);
+    const land = holder.begin(ADA);
+
+    await reads(land, { document: plan('pro') }, { document: { ...plan('pro'), usage: { credits: { monthly: 7 } } } }, { document: plan('max') });
+
+    assert.deepStrictEqual(lastOf(made), [null, 0]);
+  });
+
+  // ─── What the log says ───
+  /** A holder of a target whose logger keeps each line in `lines`. */
+  function logged() {
+    const lines = [];
+    const write = (...args) => lines.push(args.join(' '));
+
+    return { ...listenedTo(undefined, { logger: { log: write, info: write, warn: write, error: write } }), lines };
+  }
+
+  test('a sign-in, another person and a sign-out write one line each, however often a record changes', async () => {
+    const { holder, reads, lines } = logged();
+
+    await reads(holder.begin(ADA), { document: plan('basic') }, { document: plan('pro') }, { failed: true }, { denied: true });
+    await reads(holder.begin(ADA), { document: plan('pro') });
+    await reads(holder.begin(BOB), { document: plan('basic') });
+    await reads(holder.begin(null), { document: {} }, { document: {} });
+
+    assert.deepStrictEqual(lines, ['Signed in: uid=ada', 'Signed in: uid=bob', 'Signed out: uid=bob']);
+  });
+
+  test('a start with nobody writes one line that says so, and a sign-in after it its own', async () => {
+    const { holder, reads, lines } = logged();
+
+    await reads(holder.begin(null), { document: {} }, { document: {} });
+    await reads(holder.begin(null), { document: {} });
+    assert.deepStrictEqual(lines, ['Nobody is signed in']);
+
+    await reads(holder.begin(ADA), { document: plan('pro') });
+    assert.deepStrictEqual(lines.slice(1), ['Signed in: uid=ada']);
   });
 
   // ─── What lands ───

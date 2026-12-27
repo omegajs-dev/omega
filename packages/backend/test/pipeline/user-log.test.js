@@ -6,17 +6,17 @@
  * carries a projection built by allow-list: id, plan id/status, roles.
  *
  * The projection is pure (a doc in, a small object out), so it runs directly here,
- * against the REAL account schema's shape. The wiring half is proven by the
- * emulator: every authenticated route suite round-trips through this same line.
- * What `authenticate({ debug: true })` adds runs over a project of the case's own.
+ * against the REAL account schema's shape. What `authenticate({ debug: true })` adds
+ * runs over a project of the case's own, and whom the front of a request's lines
+ * names is read off whole requests.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
 const { USER_SCHEMA } = require('../../dist/vendor/account/index.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, emulator, writeTree } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
-const { assertNoneHolds } = require('../lib/_request-lines.js');
+const { ADMIN, ownBackend, frontsOf, assertNoneHolds } = require('../lib/_request-lines.js');
 const { idTokenOf } = require('../lib/_signup-lane.js');
 
 const { projectUserForLog } = redaction;
@@ -117,5 +117,119 @@ describe('A route that asks authenticate() for its debug lines', () => {
     assert.ok(logs.some((line) => line.includes(caller.uid)), `a normal line holds the id: ${logs.join('\n')}`);
     assertNoneHolds(logs, ['quentin', 'featherstone', PRIVATE_KEY]);
     assert.ok(calls.some(({ level, line }) => level === 'debug' && line.includes(caller.email)), 'a debug line holds the address');
+  });
+});
+
+describe('Whom the front of a request\'s lines names', () => {
+  const READER = 'reader-1';
+  const DOCS = { [`users/${READER}`]: userDoc({ auth: { uid: READER, email: 'reader@example.com' }, subscription: { product: { id: 'basic' }, status: 'active' } }), ...ADMIN.docs };
+
+  // The line of the caller, the first after the sign-in, and the last one before the route's own
+  const CALLER = 'Middleware.process(): User (';
+  const LAST_BEFORE_THE_ROUTE = 'Middleware.process(): Resolved settings';
+
+  /** Where the one line that holds `part` stands. */
+  function at(lines, part) {
+    const index = lines.findIndex((line) => line.includes(part));
+
+    assert.notStrictEqual(index, -1, `no line holds "${part}": ${lines.join('\n')}`);
+    return index;
+  }
+
+  test('somebody signed in: them, from the sign-in to the answer, and every line one request', async (t) => {
+    const { ask } = await ownBackend(t, { docs: DOCS });
+
+    const { status, text, lines } = await ask({ path: '/omega/user', key: PRIVATE_KEY });
+    const fronts = frontsOf(lines);
+    const signedIn = fronts.slice(at(lines, CALLER));
+
+    assert.strictEqual(status, 200, text);
+    assert.ok(at(lines, 'Sending response (200)') > at(lines, CALLER), 'the answer has its line');
+    assert.deepStrictEqual(signedIn, signedIn.map(({ id }) => ({ id, uid: READER })));
+    assert.deepStrictEqual([fronts[0].uid, new Set(fronts.map(({ id }) => id)).size], [undefined, 1], 'the lines before it carry the same request\'s id');
+  });
+
+  test('a visitor: nobody', async (t) => {
+    const { ask } = await ownBackend(t);
+
+    const { status, lines } = await ask({ path: '/omega/user' });
+
+    assert.strictEqual(status, 401);
+    assert.deepStrictEqual(frontsOf(lines).filter(({ uid }) => uid), []);
+  });
+
+  test('the admin key, which names no account: nobody', async (t) => {
+    const { ask } = await ownBackend(t, { env: { OMEGA_ADMIN_KEY: 'admin-key-of-the-case' } });
+
+    const { lines } = await ask({ path: '/omega/user', headers: { 'omega-admin-key': 'admin-key-of-the-case' } });
+
+    assert.match(lines[at(lines, CALLER)], /"roles":\["admin"\]/, 'the key was taken');
+    assert.deepStrictEqual(frontsOf(lines).filter(({ uid }) => uid), []);
+  });
+
+  // Whoever sends a request writes its headers
+  for (const header of ['x-cloud-trace-context', 'function-execution-id']) {
+    test(`a visitor whose ${header} says it is somebody: nobody, and the request goes by the first part of it`, async (t) => {
+      const { ask } = await ownBackend(t);
+
+      const { lines } = await ask({ path: '/omega/user', headers: { [header]: 'a1b2-c3 uid=eve/17;o=1' } });
+
+      assert.deepStrictEqual(frontsOf(lines), lines.map(() => ({ id: 'a1b2-c3', uid: undefined })));
+    });
+  }
+
+  /** A backend that holds READER and an admin. It answers `act(request)`: one request of the admin's, whose route has to name READER on every line. */
+  async function adminsBackend(t) {
+    const { admin, omega, ask } = await ownBackend(t, { docs: DOCS });
+    const { admin: run } = await emulator();
+    const realFetch = globalThis.fetch;
+
+    await admin.auth().importUsers([{ uid: READER, email: 'reader@example.com' }]);
+    // The sessions stand in the Realtime Database, of which the run has one
+    admin.database = () => run.database();
+    omega.cwd = writeTree({ 'defaults.js': 'export default () => ({ app: { all: { theme: { type: \'string\', default: \'dark\' } } } });\n' }, 'omega-user-log-');
+    // A deletion asks the deployed backend to end the sessions, and the case has none
+    t.mock.method(globalThis, 'fetch', async (address, init) => (
+      new URL(address).origin === new URL(omega.getApiUrl()).origin ? Response.json({}) : realFetch(address, init)
+    ));
+
+    return async (request) => {
+      const { status, text, lines: written } = await ask({ ...request, key: ADMIN.key });
+      // The client of the Realtime Database writes lines of its own
+      const lines = written.filter((line) => !line.includes('@firebase/database'));
+      const uids = frontsOf(lines).map(({ uid }) => uid);
+      const routes = lines.map((line, index) => ({ line, uid: uids[index] })).slice(at(lines, LAST_BEFORE_THE_ROUTE) + 1);
+
+      assert.strictEqual(status, 200, text);
+      assert.ok(routes.some(({ line }) => line.includes('Sending response (200)')), 'the answer has its line');
+      assert.deepStrictEqual(routes.filter(({ uid }) => uid !== READER), [], `every line of ${request.method} ${request.path} names the account it acts on`);
+      assert.strictEqual(uids[at(lines, CALLER)], 'admin-1', 'and one line of the request names the admin');
+    };
+  }
+
+  const ACTS = {
+    'deletes it': { path: '/omega/user', method: 'DELETE', body: { uid: READER } },
+    'ends its sessions': { path: '/omega/user/sessions', method: 'DELETE', body: { uid: READER } },
+    'makes it a sign-in token': { path: '/omega/user/token', method: 'POST', body: { uid: READER } },
+    'checks its connection': { path: `/omega/user/connections?action=status&provider=google&uid=${READER}`, method: 'GET' },
+  };
+
+  for (const [what, request] of Object.entries(ACTS)) {
+    test(`an admin who ${what}: the account, on every line of the route`, async (t) => {
+      const act = await adminsBackend(t);
+
+      await act(request);
+    });
+  }
+
+  test('an admin on the other routes that take a uid: the account too', async (t) => {
+    const act = await adminsBackend(t);
+
+    await act({ path: '/omega/user/api-keys', method: 'POST', body: { uid: READER } });
+    await act({ path: `/omega/user/subscription?uid=${READER}`, method: 'GET' });
+    await act({ path: `/omega/user/orders?uid=${READER}`, method: 'GET' });
+    await act({ path: `/omega/user/sessions?uid=${READER}`, method: 'GET' });
+    await act({ path: '/omega/user/settings/validate', method: 'POST', body: { uid: READER, defaultsPath: 'app', existingSettings: {}, newSettings: { theme: 'light' } } });
+    await act({ path: '/omega/admin/users/disable', method: 'POST', body: { uid: READER } });
   });
 });

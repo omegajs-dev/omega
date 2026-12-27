@@ -122,18 +122,17 @@ const META_PIXEL = '_TEST_META_PIXEL';
 const TIKTOK_PIXEL = '_TEST_TIKTOK_PIXEL';
 
 /**
- * Fire one purchase at the two ad transports with the wire RECORDED.
- *
- * The real `sendMeta`/`sendTikTok` run on a real instance, whose two platforms are clouds,
- * so `fetch` records each request and answers it; every send reaches it before
- * `deliverConversion` returns. GA4 is left out: it sends through the instance's own
- * Measurement Protocol helper, not this module's `post`.
+ * Fire one purchase at the two ad transports with the wire RECORDED: a real instance, whose
+ * two platforms are clouds, so `fetch` records each request and answers it, before
+ * `deliverConversion` returns. GA4 is left out: it sends through the instance's own helper.
  *
  * @param {object} options
  * @param {boolean} options.production - Whether the instance runs in production.
+ * @param {string} [options.eventId] - The dedupe id of the fire.
+ * @param {string} [options.shownEventId] - What its lines show in the id's place.
  * @returns {{results: object[], calls: Array<{url: string, body: object}>, lines: string[]}}
  */
-function fireOnRecordedWire({ production }) {
+function fireOnRecordedWire({ production, eventId = 'purchase._test-wire-event', shownEventId }) {
   const omega = ownOmega({
     config: { analytics: { providers: { meta: { id: META_PIXEL }, tiktok: { id: TIKTOK_PIXEL } } } },
     env: production ? { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } : {},
@@ -154,7 +153,8 @@ function fireOnRecordedWire({ production }) {
       attribution: matchData.buildAttributionContext(fullAttribution()),
       identity: matchData.buildIdentity({ uid: UID, email: EMAIL, request: { ip: IP, userAgent: USER_AGENT } }),
       providers: ['meta', 'tiktok'],
-      eventId: 'purchase._test-wire-event',
+      eventId,
+      shownEventId,
       ctx,
       omega,
     });
@@ -407,6 +407,17 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
 
     assert.strictEqual(!!meta, true, `Meta must still be reached: ${lines.join(' | ')}`);
     assert.strictEqual(meta.url.includes(`/${META_PIXEL}/events`), true, 'Meta names its pixel in the path');
+  });
+
+  // The id of a push subscription's event holds the device's token
+  test('an-id-that-holds-a-secret-reaches-each-platform-whole-and-no-line-shows-it', async () => {
+    const eventId = 'purchase.push-token-of-one-device-0123456789';
+    const shownEventId = 'purchase.…23456789';
+    const { calls, lines } = fireOnRecordedWire({ production: true, eventId, shownEventId });
+
+    assert.deepStrictEqual(calls.map(({ body }) => body.data[0].event_id), [eventId, eventId], 'both platforms get the whole id');
+    assert.ok(lines.some((line) => line.endsWith(`(event_id=${shownEventId})`)), `the line of the fire shows the other one: ${lines.join(' | ')}`);
+    assert.deepStrictEqual(lines.filter((line) => line.includes(eventId)), []);
   });
 
   // A server conversion has no page of its own (a webhook fires from Stripe's

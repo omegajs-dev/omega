@@ -11,25 +11,28 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { closeWhenEmptied } from '__main_assets__/js/libs/form-dialog.js';
+import { newestOnly } from '__main_assets__/js/libs/newest-only.js';
 
 // State
 let editorFormManager = null;
 let editingId = null;
 let rows = [];
 
+// Each load of the inventory: a refresh, or a save, ends the one before it
+const beginLoad = newestOnly();
+
 // Module
 export default () => {
   return new Promise(async function (resolve) {
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, async (state) => {
-      if (!state.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
+    if (authenticated) {
       initControls();
       fetchVerts();
-    });
+    }
 
     return resolve();
   });
@@ -50,6 +53,8 @@ function initControls() {
 
 // Fetch the full inventory from the admin CRUD route
 async function fetchVerts() {
+  const isNewest = beginLoad();
+
   showLoading();
 
   try {
@@ -63,6 +68,10 @@ async function fetchVerts() {
       log: true,
     });
 
+    if (!isNewest()) {
+      return;
+    }
+
     rows = Array.isArray(response?.verts) ? response.verts : [];
 
     updateStats();
@@ -75,7 +84,10 @@ async function fetchVerts() {
     renderVerts();
   } catch (error) {
     console.error('Failed to load verts:', error);
-    showEmpty(`Failed to load verts: ${error.message || 'Unknown error'}`);
+
+    if (isNewest()) {
+      showEmpty(`Failed to load verts: ${error.message || 'Unknown error'}`);
+    }
   }
 }
 
@@ -220,8 +232,6 @@ function renderRow(vert) {
 
 // Open the editor modal for create (vert = null) or edit
 function openEditor(vert) {
-  editingId = vert?.id || null;
-
   const $label = document.getElementById('vert-editor-modal-label');
   if ($label) {
     $label.textContent = vert ? 'Edit vert' : 'New vert';
@@ -233,6 +243,9 @@ function openEditor(vert) {
   } else {
     editorFormManager.reset();
   }
+
+  // The reset lets the last vert go, so this one comes after it
+  editingId = vert?.id || null;
 
   // Populate from the fetched row (the list carries full docs)
   setField('vert-enabled', vert ? vert.enabled !== false : true);
@@ -272,8 +285,16 @@ function initEditorForm() {
     submittingText: 'Saving...',
   });
 
+  // The vert goes at once, before the dialog has faded: an emptied form is no edit of it
+  const beginSave = closeWhenEmptied(editorFormManager, 'vert-editor-modal');
+  editorFormManager.$form.addEventListener('reset', () => { editingId = null; });
+
   editorFormManager.on('submit', async ({ data }) => {
     const vert = data?.vert || {};
+
+    // The form can be emptied, or the next vert opened, while this is saved
+    const id = editingId;
+    const closeDialog = beginSave();
 
     const payload = {
       enabled: !!vert.enabled,
@@ -293,13 +314,13 @@ function initEditorForm() {
       blacklist: parseList(vert.blacklist),
     };
 
-    if (editingId) {
-      payload.id = editingId;
+    if (id) {
+      payload.id = id;
     }
 
     try {
       await omega.request(`/omega/verts`, {
-        method: editingId ? 'PUT' : 'POST',
+        method: id ? 'PUT' : 'POST',
         timeout: 30000,
         tries: 1,
         log: true,
@@ -307,8 +328,8 @@ function initEditorForm() {
       });
 
       // Close modal and reload the inventory
-      bootstrap.Modal.getInstance(document.getElementById('vert-editor-modal'))?.hide();
-      editorFormManager.showSuccess(editingId ? 'Vert updated' : 'Vert created');
+      closeDialog();
+      editorFormManager.showSuccess(id ? 'Vert updated' : 'Vert created');
 
       await fetchVerts();
     } catch (error) {

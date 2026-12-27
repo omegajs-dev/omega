@@ -10,6 +10,7 @@ const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { LIVE_URL, SANDBOX_URL, sessionOf, keepToken, tryAuth } = require('../paypal-session.js');
 const namingResource = require('../naming-resource.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 // The statuses of a subscription transaction that took money, refunded since or not
 const PAID_TRANSACTION_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
@@ -214,7 +215,7 @@ const PayPal = {
             // Parent payment fetch failed — the sale itself is still the live
             // answer, but without a folded custom_id the pipeline cannot name the
             // order this refund hits, so the miss must be visible in the logs.
-            const message = `paypal fetchResource(sale/${resourceId}) could not read parent payment ${sale.parent_payment} for identifiers: ${e?.message || e}`;
+            const message = `paypal fetchResource(sale/${resourceId}) could not read parent payment ${sale.parent_payment} for identifiers: ${redactTextForLog(e?.message || e)}`;
 
             if (context?.ctx?.warn) {
               context.ctx.warn(message);

@@ -77,7 +77,7 @@ module.exports = {
       throw new Error('Coinbase Commerce charge created but no hosted_url returned');
     }
 
-    ctx.log(`Coinbase charge created: id=${charge.id}, code=${charge.code}, amount=${chargeParams.local_price.amount}, url=${charge.hosted_url}`);
+    ctx.log(`Coinbase charge created: id=${charge.id}, code=${charge.code}, amount=${chargeParams.local_price.amount}`);
 
     return {
       id: charge.id,

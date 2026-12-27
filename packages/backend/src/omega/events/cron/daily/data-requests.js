@@ -9,14 +9,14 @@ import { stamp } from '@omega.js/client/modules/stamp.js';
  *
  * Scans the entire collection (no index required) since data-requests is small.
  */
-export default async ({ ctx, omega, context }) => {
+export default async ({ ctx: jobCtx, omega, context }) => {
   const admin = omega.firebase.admin;
   const nowUNIX = stamp().timestampUNIX;
 
   const FOURTEEN_DAYS = 14 * 24 * 60 * 60;
   const FORTY_FOUR_DAYS = 44 * 24 * 60 * 60;
 
-  ctx.log('Starting...');
+  jobCtx.log('Starting...');
 
   // Only fetch requests created within the last 45 days (single-field filter, no composite index needed)
   const snapshot = await admin.firestore()
@@ -24,13 +24,14 @@ export default async ({ ctx, omega, context }) => {
     .where('metadata.created.timestampUNIX', '>', nowUNIX - FORTY_FOUR_DAYS - 86400)
     .get();
 
-  ctx.log(`Found ${snapshot.size} total data requests`);
+  jobCtx.log(`Found ${snapshot.size} total data requests`);
 
   let completed = 0;
   let expired = 0;
 
   for (const doc of snapshot.docs) {
     const data = doc.data();
+    const ctx = jobCtx.forUser(data.owner);
     const createdUNIX = data.metadata?.created?.timestampUNIX || 0;
     const age = nowUNIX - createdUNIX;
 
@@ -55,5 +56,5 @@ export default async ({ ctx, omega, context }) => {
     }
   }
 
-  ctx.log(`Completed! (${completed} completed, ${expired} expired)`);
+  jobCtx.log(`Completed! (${completed} completed, ${expired} expired)`);
 };

@@ -5,7 +5,9 @@ const WatchCommand = require('./watch');
 const { exitOnStop } = require('@omega.js/devkit/stop-signals');
 const { spawnShell } = require('../utils/spawn-shell');
 const { createChildLog } = require('../utils/attach-log-file');
+const { FIREBASE_NPM } = require('../utils/stack-env.js');
 const { refuseWhenCustom } = require('../utils/project-type');
+const { resolveProjectId } = require('../utils/project-id');
 const { hostingPortReader } = require('./emulator-lost-port');
 const { isDemoProject, NO_HOSTING_PORT, noHostingPortError, takenPortError } = require('@omega.js/config');
 
@@ -120,7 +122,6 @@ class ServeCommand extends BaseCommand {
     // A demo-* project has no live project, and `firebase serve`'s hosting
     // fetches LIVE site config, so hosting answers 403. Functions still serve:
     // warn, go on, and point at the hosting EMULATOR.
-    const { resolveProjectId } = require('./firebase-init');
     const serveProjectId = resolveProjectId(projectDir, { env: this.env });
     if (isDemoProject(serveProjectId)) {
       this.log(chalk.yellow(`  ⚠ ${serveProjectId} is a demo-* (emulator-only) project — the hosting upstream will 403 here.`));
@@ -132,6 +133,7 @@ class ServeCommand extends BaseCommand {
     const firebaseEnv = {
       ...this.env,
       FORCE_COLOR: '1',
+      ...FIREBASE_NPM,
     };
 
     if (httpsReady) {

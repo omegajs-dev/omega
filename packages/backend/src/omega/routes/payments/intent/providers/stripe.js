@@ -52,7 +52,7 @@ module.exports = {
     // Create the checkout session
     const session = await stripe.checkout.sessions.create(sessionParams);
 
-    ctx.log(`Stripe session created: sessionId=${session.id}, mode=${sessionParams.mode}, url=${session.url}`);
+    ctx.log(`Stripe session created: sessionId=${session.id}, mode=${sessionParams.mode}`);
 
     return {
       id: session.id,

@@ -13,7 +13,6 @@ const { join } = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 const { generateKeyPairSync, createVerify } = require('node:crypto');
 const jetpack = require('fs-jetpack');
-const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { derivePassword } = require('../../../src/services/account/lib/password.js');
@@ -98,7 +97,7 @@ function brandConfig({ account, admins, products, cloud, url } = {}) {
  */
 function runService(config, { root = stageBrand(), project, options = {}, seed = SEED, vars = {} } = {}) {
   if (project) {
-    jetpack.write(join(root, SERVICE_ACCOUNT_REL), project.serviceAccount);
+    jetpack.write(join(root, '.omega', 'secrets', 'service-account.json'), project.serviceAccount);
     if (config.cloud.config) config.cloud.config.apiKey = project.apiKey;
   }
 

@@ -99,11 +99,9 @@ async function initializeAccount() {
   // Setup auth listener. The page carries NO dev control of its own: to test a
   // subscription state, sign in as a seeded emulator persona from the dev
   // palette. What it shows is what the backend seeded.
-  omega.auth.listen({}, async (state) => {
-    console.log('Auth state with account data:', state);
-
+  omega.auth.listen({}, async (state, last) => {
     // Each change of the account draws every section anew
-    loadAllSectionData(state);
+    loadAllSectionData(state, last);
 
     // The page itself opens once, and stays where the person has gone since
     if (isShown) {
@@ -120,63 +118,19 @@ async function initializeAccount() {
   });
 }
 
-// Load data for all sections. The User IS the account: every section reads
-// its stored fields and its getters off the one object.
-function loadAllSectionData(authState) {
-  const account = authState.user;
+// Load data for all sections, at the first account and at each change of it. The User IS the
+// account: every section reads its stored fields and its getters off the one object. `last` is
+// the state heard before, null at the first: by it a section knows somebody else
+function loadAllSectionData({ user }, last) {
+  // What the brand decides, for the two sections that draw from it
+  const configs = {
+    billing: paymentConfig,
+    connections: omega.config?.connections || {},
+  };
 
-  // Load data for each section (passing brand data where needed)
-  if (sectionModules.profile.loadData) {
-    sectionModules.profile.loadData(account);
-  }
-
-  if (sectionModules.notifications.loadData) {
-    sectionModules.notifications.loadData(account);
-  }
-
-  if (sectionModules.security.loadData) {
-    sectionModules.security.loadData(account);
-  }
-
-  // A row of the security section, on its own
-  sectionModules['confirm-address'].loadData(account);
-
-  if (sectionModules.billing.loadData) {
-    sectionModules.billing.loadData(account, paymentConfig);
-  }
-
-  if (sectionModules.team && sectionModules.team.loadData) {
-    sectionModules.team.loadData(account);
-  }
-
-  if (sectionModules.referrals && sectionModules.referrals.loadData) {
-    sectionModules.referrals.loadData(account);
-  }
-
-  if (sectionModules['api-keys'] && sectionModules['api-keys'].loadData) {
-    sectionModules['api-keys'].loadData(account);
-  }
-
-  if (sectionModules.delete.loadData) {
-    sectionModules.delete.loadData(account);
-  }
-
-  if (sectionModules['data-request'] && sectionModules['data-request'].loadData) {
-    sectionModules['data-request'].loadData(account);
-  }
-
-  if (sectionModules.connections.loadData) {
-    sectionModules.connections.loadData(account, omega.config?.connections || {});
-  }
-
-  if (sectionModules.refund.loadData) {
-    sectionModules.refund.loadData(account);
-  }
-
-  // The purchase history: one fetch, shared with the refund section
-  if (sectionModules.orders.loadData) {
-    sectionModules.orders.loadData(account);
-  }
+  Object.entries(sectionModules).forEach(([name, section]) => {
+    section.loadData?.(user, last, configs[name]);
+  });
 }
 
 // Setup navigation between sections

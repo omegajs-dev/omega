@@ -9,12 +9,19 @@
  */
 
 const chalk = require('chalk').default;
+const { missingPermissions, neededPermissions } = require('@omega.js/config');
 
 const { formatDuration } = require('./duration.js');
 const { stripLeadingVerb } = require('./argv.js');
 
 class RunSummary {
-  constructor() {
+  /**
+   * @param {object} [options]
+   * @param {object} [options.env] - The run's environment, by which what its keys lack is kept (default process.env)
+   */
+  constructor({ env = process.env } = {}) {
+    // Not enumerable: a summary that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: env });
     this.entries = [];
     this.startTime = Date.now();
     this.argv = process.argv.slice(2);
@@ -70,7 +77,8 @@ class RunSummary {
     }
 
     // Header
-    const hasWarnings = warnedCount > 0;
+    const lacking = missingPermissions(this.env);
+    const hasWarnings = warnedCount > 0 || lacking.length > 0;
     const headerColor = hasErrors ? chalk.yellow : hasWarnings ? chalk.yellow : chalk.green;
     const headerIcon = hasErrors ? '⚠' : hasWarnings ? '⚠' : '✅';
     console.log('');
@@ -173,6 +181,19 @@ class RunSummary {
       }
       for (const serviceName of [...new Set(missingEnv.map((item) => item.serviceName))]) {
         console.log(`      ${chalk.dim(`→ npm run manage -- --service=${serviceName}   (from the brand root)`)}`);
+      }
+    }
+
+    // Missing permissions, each once however many calls it stopped, then the whole list of
+    // its key: a service may name one at a time, and the owner adds them all in one go
+    if (lacking.length > 0) {
+      console.log('');
+      console.log(`  ${chalk.yellow('⚠')} Permissions that are missing:`);
+      for (const line of lacking) {
+        console.log(`      ${line}`);
+      }
+      for (const line of neededPermissions(this.env)) {
+        console.log(`      ${chalk.dim(line)}`);
       }
     }
 

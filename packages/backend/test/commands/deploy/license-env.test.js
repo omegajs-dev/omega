@@ -19,7 +19,6 @@ const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../../package.json');
 const { SERVICE_ACCOUNT, cloudTools } = require('../../lib/_deploy-lane.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
-const { SERVICE_ACCOUNT_REL } = require('../../../dist/vendor/devkit/service-account.js');
 const { NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
 // Thrown from the license seam: the deploy stops there, so nothing is staged or uploaded.
@@ -52,7 +51,7 @@ function makeProject({ inBrand = false } = {}) {
   // The peers declared, so the verb's alignment step installs nothing here
   jetpack.write(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'lane-backend', version: '0.0.0', private: true, dependencies: frameworkPackage.peerDependencies }, null, 2));
   // The Admin account's key, which a deploy of functions stops without
-  jetpack.write(path.join(root, inBrand ? SERVICE_ACCOUNT_REL : 'service-account.json'), SERVICE_ACCOUNT);
+  jetpack.write(path.join(root, inBrand ? '.omega/secrets/service-account.json' : 'service-account.json'), SERVICE_ACCOUNT);
 
   return { root, projectDir };
 }

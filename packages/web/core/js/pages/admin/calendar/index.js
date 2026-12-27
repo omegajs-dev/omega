@@ -14,13 +14,11 @@ export default () => {
     // Initialize when DOM is ready
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, async (state) => {
-      if (!state.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
+    if (authenticated) {
       initialize();
-    });
+    }
 
     // Resolve after initialization
     return resolve();

@@ -10,7 +10,7 @@
  * default format ("MAC verification failed").
  */
 const { execFileSync } = require('node:child_process');
-const { dirname, join } = require('node:path');
+const { basename, dirname, join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 
@@ -55,15 +55,17 @@ async function createCertificate(client, type, csrContent) {
   return data.data;
 }
 
+/** The path of a row's file BESIDE another one, whatever level holds that other. */
+function besideAs(path, signingFile, name, type) {
+  return join(dirname(path), basename(signingFile(name, { type }).home));
+}
+
 /**
- * Generate a new RSA-2048 private key + CSR via openssl. Writes
- * `private.key` and `request.csr` to outputDir; returns the cleaned CSR
- * body (no PEM headers/newlines) ready to POST to Apple.
+ * Generate a new RSA-2048 private key + CSR via openssl, at the two paths; returns the
+ * cleaned CSR body (no PEM headers/newlines) ready to POST to Apple.
  */
-function generateCSR(emailAddress, commonName, outputDir, { env = process.env } = {}) {
-  jetpack.dir(outputDir);
-  const keyPath = `${outputDir}/private.key`;
-  const csrPath = `${outputDir}/request.csr`;
+function generateCSR(emailAddress, commonName, { csrPath, keyPath }, { env = process.env } = {}) {
+  jetpack.dir(dirname(csrPath));
   const subject = `/emailAddress=${emailAddress}/CN=${commonName}/C=US`;
 
   execFileSync(
@@ -76,24 +78,24 @@ function generateCSR(emailAddress, commonName, outputDir, { env = process.env } 
 }
 
 /**
- * Get CSR content for a cert type, reusing the one the tree finds, else
- * generating a NEW one where the tree writes it.
+ * Get CSR content for a cert type, reusing the one a level holds, else
+ * generating a NEW one where its row says, its private key beside it.
  *
  * IMPORTANT: CSR private keys must be preserved across runs. They are
  * paired with the issued certificate, so deleting a CSR private key while a
  * matching cert is active makes the cert unusable for signing.
  */
-function getCSRContent(type, tree, teamId, { env = process.env } = {}) {
-  const requestFile = `csr/${type}/request.csr`;
-  const existing = tree.find(requestFile);
+function getCSRContent(type, signingFile, teamId, { env = process.env } = {}) {
+  const { path: existing, home: csrPath } = signingFile('APPLE_CERTIFICATE_REQUEST', { type });
 
   if (existing) {
-    console.log(`        ${chalk.gray('ℹ')} Reusing existing CSR from ${existing.path}`);
-    return cleanCSR(jetpack.read(existing.path));
+    console.log(`        ${chalk.gray('ℹ')} Reusing existing CSR from ${existing}`);
+    return cleanCSR(jetpack.read(existing));
   }
 
   console.log(`        Generating new CSR...`);
-  return generateCSR(`${teamId}@apple.com`, `${type} Certificate`, dirname(tree.path(requestFile)), { env });
+  const keyPath = besideAs(csrPath, signingFile, 'APPLE_PRIVATE_KEY', type);
+  return generateCSR(`${teamId}@apple.com`, `${type} Certificate`, { csrPath, keyPath }, { env });
 }
 
 function cleanCSR(csrContent) {
@@ -104,29 +106,29 @@ function cleanCSR(csrContent) {
 }
 
 /**
- * Export the .cer + the private.key the tree finds to a Keychain-importable .p12
+ * Export the .cer + its private key, each found on its own, to a Keychain-importable .p12
  * BESIDE the .cer, so one level's certificate never overwrites another's; one fresher
  * than the .cer is left alone. It REPORTS, never prints: the verdict is the walk's.
  *
  * @param {string} type - Certificate type (DEVELOPER_ID_APPLICATION_G2, ...).
- * @param {object} tree - The brand's signing tree (@omega.js/devkit/signing-tree).
+ * @param {Function} signingFile - The service's lookup of a signing file's row.
  * @param {string} [certificatePassword] - Password the .p12 carries.
  * @returns {{ exported: boolean, keyPath: string|null, p12Path: string|null, reason: string|null }}
  *   `reason` is null on a real export, else one of `no-certificate`,
  *   `current`, `no-key`, `export-failed: <message>`.
  */
-function exportToP12(type, tree, certificatePassword = '', { env = process.env } = {}) {
-  const cert = tree.find(`certificates/${type}.cer`);
-  if (!cert) {
+function exportToP12(type, signingFile, certificatePassword = '', { env = process.env } = {}) {
+  const { path: certPath } = signingFile('APPLE_CERTIFICATE', { type });
+  if (!certPath) {
     return { exported: false, keyPath: null, p12Path: null, reason: 'no-certificate' };
   }
 
-  const p12Path = join(dirname(cert.path), `${type}.p12`);
-  if (!isStale(cert.path, p12Path)) {
+  const p12Path = besideAs(certPath, signingFile, 'CSC_LINK', type);
+  if (!isStale(certPath, p12Path)) {
     return { exported: false, keyPath: null, p12Path, reason: 'current' };
   }
 
-  const keyPath = tree.find(`csr/${type}/private.key`)?.path;
+  const { path: keyPath } = signingFile('APPLE_PRIVATE_KEY', { type });
   if (!keyPath) {
     return { exported: false, keyPath: null, p12Path, reason: 'no-key' };
   }
@@ -139,7 +141,7 @@ function exportToP12(type, tree, certificatePassword = '', { env = process.env }
     // Password rides an env var (-passout env:), never argv, never a shell string.
     execFileSync(
       'openssl',
-      ['pkcs12', '-export', '-legacy', '-inkey', keyPath, '-in', cert.path, '-out', draft, '-passout', 'env:OMEGA_P12_PASSWORD'],
+      ['pkcs12', '-export', '-legacy', '-inkey', keyPath, '-in', certPath, '-out', draft, '-passout', 'env:OMEGA_P12_PASSWORD'],
       { stdio: 'pipe', env: { ...env, OMEGA_P12_PASSWORD: certificatePassword } },
     );
     jetpack.move(draft, p12Path, { overwrite: true });

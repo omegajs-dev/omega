@@ -5,9 +5,9 @@
  * method-for-method.
  *
  * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the .env; the ONE
- * shared token store (GOOGLE_SCOPES union — one consent covers everything).
+ * shared token store (one consent covers every service of the manager).
  */
-const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
+const { GoogleOAuth2Client } = require('../../../lib/google-auth.js');
 
 const SEARCH_CONSOLE_API_BASE = 'https://www.googleapis.com/webmasters/v3';
 const SITE_VERIFICATION_API_BASE = 'https://www.googleapis.com/siteVerification/v1';
@@ -16,12 +16,12 @@ class GoogleSearchConsoleAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
     this.auth = new GoogleOAuth2Client({
+      service: 'search',
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath,
       brandRoot: options.brandRoot,
       companyRoot: options.companyRoot,
-      scopes: GOOGLE_SCOPES,
       env,
     });
   }

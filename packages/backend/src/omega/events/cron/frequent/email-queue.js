@@ -1,6 +1,7 @@
 import moment from 'moment';
 import { PROCESSING_LEASE_SECONDS } from '../helpers/marketing-campaigns.js';
 import { SEND_AT_LIMIT } from '../../../libraries/email/constants.js';
+import Transactional from '../../../libraries/email/transactional/index.js';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
@@ -45,18 +46,18 @@ export default async ({ ctx, omega, context }) => {
   let skipped = 0;
 
   const results = await Promise.allSettled(snapshot.docs.map(async (doc) => {
-    const emailId = doc.id;
+    const named = nameOf(doc);
     const ref = doc.ref;
     const claim = await claimQueuedEmail(admin, ref, now);
 
     if (claim.skip) {
-      ctx.log(`Queued email ${emailId} is being sent by another run, skipping`);
+      ctx.log(`Queued email ${named} is being sent by another run, skipping`);
       skipped++;
       return;
     }
 
     if (claim.staleSince) {
-      ctx.error(`Dropping queued email ${emailId}: its send started at ${moment.unix(claim.staleSince).toISOString()} and was never confirmed, so it may have gone out`);
+      ctx.error(`Dropping queued email ${named}: its send started at ${moment.unix(claim.staleSince).toISOString()} and was never confirmed, so it may have gone out`);
       dropped++;
       return;
     }
@@ -75,11 +76,11 @@ export default async ({ ctx, omega, context }) => {
       const isPermanent = e.code >= 400 && e.code < 500;
 
       if (isPermanent || retries >= MAX_RETRIES) {
-        ctx.error(`Dropping queued email ${emailId} after ${retries} retries: ${e.message}`);
+        ctx.error(`Dropping queued email ${named} after ${retries} retries: ${e.message}`);
         await ref.delete();
         dropped++;
       } else {
-        ctx.warn(`Queued email ${emailId} failed (retry ${retries + 1}/${MAX_RETRIES}): ${e.message}`);
+        ctx.warn(`Queued email ${named} failed (retry ${retries + 1}/${MAX_RETRIES}): ${e.message}`);
         await ref.set({ retries: retries + 1, lastError: e.message, sendStartedAt: FieldValue.delete() }, { merge: true });
         retried++;
       }
@@ -87,25 +88,31 @@ export default async ({ ctx, omega, context }) => {
       return;
     }
 
-    ctx.log(`Queued email ${emailId} ${result.status}`);
+    ctx.log(`Queued email ${named} ${result.status}`);
     sent++;
 
     // The send went out: a removal that fails leaves the claim, never a retry
     try {
       await ref.delete();
     } catch (e) {
-      ctx.error(`Queued email ${emailId} was sent but not removed from the queue, its claim keeps it from sending again: ${e.message}`);
+      ctx.error(`Queued email ${named} was sent but not removed from the queue, its claim keeps it from sending again: ${e.message}`);
     }
   }));
 
   results.forEach((result, i) => {
     if (result.status === 'rejected') {
-      ctx.error(`Failed to process queued email ${snapshot.docs[i].id}: ${result.reason?.message}`, result.reason);
+      ctx.error(`Failed to process queued email ${nameOf(snapshot.docs[i])}: ${result.reason?.message}`, result.reason);
     }
   });
 
   ctx.log(`Completed! (${sent} sent, ${dropped} dropped, ${retried} retried, ${skipped} skipped)`);
 };
+
+// How a line names a queued email: its id, and whom it goes to in the mailer's own words, since
+// one run handles many people's
+function nameOf(doc) {
+  return `${doc.id} (to=${Transactional.describeRecipients(doc.data().settings?.to)})`;
+}
 
 /**
  * Claim one queued email in a transaction that reads it again: `{ data }` once

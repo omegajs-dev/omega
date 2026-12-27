@@ -99,7 +99,8 @@ export async function createPaymentIntent({ state, provider, formData }) {
   }
   /* @dev-only:end */
 
-  console.log('Sending payment intent:', { provider, productId: state.product.id, payload });
+  // Never the payload whole: `supplemental` is what was typed
+  console.log('Sending payment intent:', { provider, productId: payload.productId, frequency: payload.frequency, trial: payload.trial });
 
   // POST to backend (authorized — attaches Firebase ID token)
   const response = await omega.request(`/omega/payments/intent`, {
@@ -121,6 +122,7 @@ export async function createPaymentIntent({ state, provider, formData }) {
   }
   /* @dev-only:end */
 
-  console.log('Payment intent created:', response);
+  // Never the answer whole: whoever holds its payment link is let in
+  console.log('Payment intent created:', { id: response.id, orderId: response.orderId });
   return response;
 }

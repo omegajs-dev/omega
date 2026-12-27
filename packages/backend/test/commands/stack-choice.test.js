@@ -59,7 +59,6 @@ async function runWithProduction(t, commandPath, args) {
       asked.push(options);
       return { admin: LIVE_ADMIN, projectId: 'live-fixture' };
     },
-    resolveProjectId: () => 'live-fixture',
   });
 
   // Drop the command module so it re-requires the stubbed door.

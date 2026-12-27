@@ -12,6 +12,8 @@ const path = require('path');
 const { verify } = require('../../dist/omega/libraries/recaptcha.js');
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, captureConsole, stubModule } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { frontsOf } = require('../lib/_request-lines.js');
 
 const MODULE_PATH = require.resolve('../../dist/omega/libraries/recaptcha.js');
 
@@ -23,14 +25,14 @@ const keyedEnv = () => ownEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' }
  * library requires `wonderful-fetch` at module load, so the cache entry is
  * swapped and the library re-required: the real verify() runs, only the wire
  * is fake. Both are restored, so later cases keep the real transport.
- *
  * @param {import('node:test').TestContext} t - The case, whose console.warn is recorded
  * @param {object} options
  * @param {object} options.answer - What siteverify answers.
  * @param {string} [options.token] - The token handed to verify().
+ * @param {object} [options.ctx] - The request verify() logs through; the console without one.
  * @returns {Promise<{result: boolean, warnings: string[], calls: object[]}>}
  */
-async function verifyOnStubbedSiteverify(t, { answer, token }) {
+async function verifyOnStubbedSiteverify(t, { answer, token, ctx }) {
   const fetchPath = require.resolve('wonderful-fetch', { paths: [path.dirname(MODULE_PATH)] });
   const calls = [];
 
@@ -43,7 +45,7 @@ async function verifyOnStubbedSiteverify(t, { answer, token }) {
   const warnings = captureConsole(t, ['warn']);
 
   try {
-    const result = await require(MODULE_PATH).verify(token || 'test-token-never-logged', { env: keyedEnv() });
+    const result = await require(MODULE_PATH).verify(token || 'test-token-never-logged', { env: keyedEnv(), ctx });
 
     return { result: result, warnings: warnings, calls: calls };
   } finally {
@@ -99,6 +101,14 @@ describe('recaptcha.verify() no-secret leniency + the rejection trail', () => {
     assert.strictEqual(result, false, 'success: false fails closed');
     assert.strictEqual(warnings.length, 1, 'a rejection prints exactly ONE warn line');
     assert.ok(warnings[0].includes('error-codes=invalid-input-secret,timeout-or-duplicate'), `the line names every code Google returned: ${warnings[0]}`);
+  });
+
+  test('a-rejection-in-a-request-has-its-id-and-the-one-of-its-person', async (t) => {
+    const { ctx } = ownContext(ownOmega(), {}, { user: { auth: { uid: 'sender-1' } } });
+
+    const { warnings } = await verifyOnStubbedSiteverify(t, { answer: { success: false }, ctx });
+
+    assert.deepStrictEqual(frontsOf(warnings), [{ id: ctx.id, uid: 'sender-1' }]);
   });
 
   test('a-passing-verify-stays-silent', async (t) => {

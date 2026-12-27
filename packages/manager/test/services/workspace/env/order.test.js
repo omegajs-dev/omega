@@ -160,6 +160,21 @@ describe('env-order', () => {
     assert.strictEqual(convergeEnv(result.content).changed, false);
   });
 
+  test('env-order: a key typed in Custom that has a section of its own moves up into it with its value, and a row that is no line of a .env gets none', () => {
+    const { content } = convergeEnv(`${renderEnvTemplate()}MRLOGO_API_KEY="mrlogo-fake"\nMINE="x"\n`);
+    const [defaults, custom] = sections(content);
+
+    assert.strictEqual(custom, 'MINE="x"\n');
+    // Its section is the one the operator's other keys sit in
+    const section = defaults.split(/^(?=# ── )/m).find((part) => part.includes('SLAPFORM_SERVICE_ACCOUNT='));
+    assert.ok(section.split('\n').includes('MRLOGO_API_KEY="mrlogo-fake"'), section);
+
+    // A kept file, a sign-in and a setting of the signing box
+    for (const name of ['APPLE_PRIVATE_KEY', 'GOOGLE_SIGN_IN', 'OMEGA_RUNNER_ORGS']) {
+      assert.ok(!content.includes(name), `${name} has a line`);
+    }
+  });
+
   test('env-order: a multi-line value converges whole, its value kept', () => {
     const multiLine = 'PRIVATE_KEY="-----BEGIN KEY-----\nabc\n-----END KEY-----"\nGH_TOKEN="gh"\n';
     const result = convergeEnv(multiLine);

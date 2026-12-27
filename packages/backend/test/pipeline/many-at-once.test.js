@@ -26,9 +26,9 @@ const ACCOUNTS = Object.fromEntries(PEOPLE.map(({ uid, key, start }) => [`users/
   usage: { requests: { monthly: start, daily: start, total: start } },
 }]));
 
-/** `omega_api` of one instance, booted in full. */
-async function ownApi(t) {
-  const { admin } = await ownFirestore({ docs: ACCOUNTS });
+/** One instance booted in full over those accounts, and `read`, one document as it stands. */
+async function ownInstance(t) {
+  const { admin, read } = await ownFirestore({ docs: ACCOUNTS });
   const omega = bootFull(t);
   omega.firebase.admin = admin;
   Object.assign(omega.config, {
@@ -36,8 +36,11 @@ async function ownApi(t) {
     payment: { products: [{ id: 'basic', name: 'Basic', features: { requests: LIMIT } }] },
   });
 
-  return omega.functions.omega_api;
+  return { omega, read };
 }
+
+/** Its `omega_api`. */
+const ownApi = async (t) => (await ownInstance(t)).omega.functions.omega_api;
 
 /** Whose request is the nth, and what it asks: every other one counts a use, the rest read the account. */
 const personOf = (n) => PEOPLE[n % PEOPLE.length];
@@ -85,6 +88,63 @@ describe('one instance, many requests at once', () => {
     assert.strictEqual(answers[failing].status, 429, answers[failing].text);
     assert.match(answers[failing].text, /You have used all 100000 of your Requests/);
     answers.forEach((answer, n) => { if (n !== failing) assertOwn(answer, n); });
+  });
+});
+
+describe('uses counted at once, on one instance', () => {
+  // None counts before every request of its group has read its counters
+  const COUNT = `export default async ({ ctx, omega, usage }) => {
+  await usage.read('requests');
+  await omega.allHaveRead();
+  return ctx.respond(await usage.consume('requests'));
+};
+`;
+
+  /** One request of each of `people`, all at once: what each answered, and the count its header shows. */
+  async function countAtOnce(omega, people) {
+    const routesDir = writeTree({ 'count/post.js': COUNT }, 'omega-many-count-');
+    const everyone = Promise.withResolvers();
+    const responses = [];
+    let read = 0;
+    omega.allHaveRead = () => {
+      read += 1;
+      if (read === people.length) everyone.resolve();
+      return everyone.promise;
+    };
+
+    const answers = await serveTogether((req, res) => {
+      responses.push(res);
+      return omega.routes.run('count', { req, res }, { routesDir, validate: false });
+    }, people.map(({ key }) => ({ path: '/count', method: 'POST', body: {}, headers: { authorization: `Bearer ${key}` } })));
+
+    answers.forEach(({ status, text }) => assert.strictEqual(status, 200, text));
+
+    return {
+      used: answers.map(({ text }) => JSON.parse(text).used),
+      shown: responses.map((res) => JSON.parse(res.getHeader('omega-properties')).usage.current.requests.monthly),
+    };
+  }
+
+  test('thirty-requests-of-three-people-are-ten-uses-of-each', async (t) => {
+    const { omega, read } = await ownInstance(t);
+
+    await countAtOnce(omega, Array.from({ length: REQUESTS }, (_, n) => personOf(n)));
+
+    for (const { uid, start } of PEOPLE) {
+      const { monthly, daily, total } = (await read(`users/${uid}`)).usage.requests;
+      assert.deepStrictEqual([monthly, daily, total], [start + 10, start + 10, start + 10], uid);
+    }
+  });
+
+  test('two-at-once-each-answer-their-own-use-and-the-next-one-answers-all-three', async (t) => {
+    const { omega } = await ownInstance(t);
+    const [ada] = PEOPLE;
+
+    const together = await countAtOnce(omega, [ada, ada]);
+    const next = await countAtOnce(omega, [ada]);
+
+    assert.deepStrictEqual(together, { used: [1001, 1001], shown: [1001, 1001] });
+    assert.deepStrictEqual(next, { used: [1003], shown: [1003] });
   });
 });
 

@@ -1,22 +1,17 @@
 /**
- * The Firebase service-account key's ONE lookup, and the ONE spelling of every path
- * under the brand's secrets folder (the Google OAuth client's included).
+ * The Firebase service-account key a target deploys with.
  *
- * The key is a FILE the cloud manage service mints, never a `.env` value. The one
- * cascade answers it at two levels, the target root and then the brand's secrets
- * folder, never the company's: a key belongs to one Firebase project. It lives here
- * because the shared secrets publisher reads it too, and devkit never requires a framework.
+ * The key is a FILE the cloud manage service mints, never a `.env` value, and its env schema
+ * row says where it is kept: the target root and then the brand's secrets folder, never the
+ * company's, since a key belongs to one Firebase project. This lives here because the shared
+ * secrets publisher reads it too, and devkit never requires a framework.
  */
-const path = require('node:path');
-const { findBrandRoot, levelFile } = require('@omega.js/config');
+const { findBrandRoot, envSchemaEntry, heldFile } = require('@omega.js/config');
 
-// The key's own name, the same at both levels.
-const SERVICE_ACCOUNT_FILE = 'service-account.json';
+const KEY = 'OMEGA_SERVICE_ACCOUNT_JSON';
 
-// The brand-level home of every minted credential, and the two files in it.
-const SECRETS_DIR = path.join('.omega', 'secrets');
-const SERVICE_ACCOUNT_REL = path.join(SECRETS_DIR, SERVICE_ACCOUNT_FILE);
-const GOOGLE_OAUTH_REL = path.join(SECRETS_DIR, 'google-oauth.json');
+// The key's name in a target root, and in the stage made from it
+const SERVICE_ACCOUNT_FILE = envSchemaEntry(KEY).heldAt.target;
 
 /**
  * The service-account key a target deploys with, or null when none is minted.
@@ -25,14 +20,7 @@ const GOOGLE_OAUTH_REL = path.join(SECRETS_DIR, 'google-oauth.json');
  * @returns {string|null} Absolute path to the key file.
  */
 function resolveServiceAccountPath(projectDir) {
-  const brandRoot = findBrandRoot(projectDir);
-  const key = levelFile(SERVICE_ACCOUNT_FILE, {
-    targetRoot: projectDir,
-    brandRoot: brandRoot && path.join(brandRoot, SECRETS_DIR),
-    companyRoot: null,
-  });
-
-  return key && key.path;
+  return heldFile(KEY, { targetRoot: projectDir, brandRoot: findBrandRoot(projectDir) }).path;
 }
 
-module.exports = { resolveServiceAccountPath, SECRETS_DIR, SERVICE_ACCOUNT_REL, GOOGLE_OAUTH_REL };
+module.exports = { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE };

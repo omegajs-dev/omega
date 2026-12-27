@@ -65,8 +65,12 @@ class Activity {
     if (this._person !== user.uid) {
       this._person = user.uid;
       this._isFollowed = false;
-      this._sent = null;
       this._unagreed = null;
+
+      // The listeners heard this person first, and one may have sent the page's request already
+      if (this._sent?.uid !== user.uid) {
+        this._sent = null;
+      }
     }
 
     if (!user.authenticated || denied || this._isFollowed) {
@@ -76,7 +80,7 @@ class Activity {
     this._isFollowed = true;
 
     // With no backend the ticks stay where they are, and go out once the brand has one
-    const due = this.omega.config.backend && (!isFinished(user) || isUnseen(user, firebaseUser));
+    const due = this.omega.config.backend && !this._sent && (!isFinished(user) || isUnseen(user, firebaseUser));
 
     if (!due || SILENT_POLICIES.includes(this.omega.config.auth?.config?.policy)) {
       return;

@@ -132,8 +132,7 @@ function isAccount(entry) {
 }
 
 /**
- * Build context object with common connection data
- * Used by GET, POST, DELETE handlers
+ * Build the context the GET, POST and DELETE handlers share
  *
  * @param {object} options
  * @param {object} options.ctx - The route context
@@ -141,7 +140,8 @@ function isAccount(entry) {
  * @param {object} options.data - The resolved route input
  * @param {boolean} [options.requireProvider] - Load the provider named in `data`
  * @param {boolean} [options.honorUid] - Whether an admin's `uid` acts on that user; false answers droppedUidError()
- * @returns {Promise<object>} The route context, or `{ error }`
+ * @returns {Promise<object>} The route context, or `{ ctx, error }`. `ctx` is the one the route goes on
+ *   with: its lines name the account the call acts on, once the caller may act on it
  */
 async function buildContext({ ctx, user, data, requireProvider = true, honorUid = false }) {
   const omega = ctx.omega;
@@ -149,14 +149,14 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
 
   // Require authentication
   if (!user.authenticated) {
-    return { error: { message: 'Authentication required', code: 401 } };
+    return { ctx, error: { message: 'Authentication required', code: 401 } };
   }
 
   if (!honorUid) {
     const dropped = droppedUidError(data);
 
     if (dropped) {
-      return { error: dropped };
+      return { ctx, error: dropped };
     }
   }
 
@@ -164,8 +164,10 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
   const targetUid = (honorUid && data.uid) || user.auth.uid;
 
   if (targetUid !== user.auth.uid && !user.roles.admin) {
-    return { error: { message: 'Admin required to manage other users', code: 403 } };
+    return { ctx, error: { message: 'Admin required to manage other users', code: 403 } };
   }
+
+  ctx = ctx.forUser(targetUid);
 
   // Resolve target user data
   let targetUser = user;
@@ -174,7 +176,7 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
     const doc = await admin.firestore().doc(`users/${targetUid}`).get();
 
     if (!doc.exists) {
-      return { error: { message: 'User not found', code: 404 } };
+      return { ctx, error: { message: 'User not found', code: 404 } };
     }
 
     targetUser = doc.data();
@@ -198,7 +200,7 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
 
   // Provider is required
   if (!data.provider) {
-    return { error: { message: 'The provider parameter is required', code: 400 } };
+    return { ctx, error: { message: 'The provider parameter is required', code: 400 } };
   }
 
   // The module and the credentials it was registered with, in ONE lookup: the
@@ -206,7 +208,7 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
   const resolved = loadProvider(data.provider, omega);
 
   if (resolved.error) {
-    return { error: resolved.error };
+    return { ctx, error: resolved.error };
   }
 
   return {

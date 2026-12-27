@@ -39,14 +39,14 @@ describe('auth-connect-provider', { skip: needs('firebase', 'java') }, () => {
     return { status: response.status, json: await response.json() };
   }
 
-  /** What a provider says of the person who picked their account there: a work address is not Google's to vouch for. */
-  const says = (providerId, email, vouched) => `id_token=${encodeURIComponent(JSON.stringify({ sub: `${providerId}-${email}`, email, email_verified: vouched }))}&providerId=${providerId}`;
+  /** What a provider says of the person who picked their account there: a work address is not Google's to vouch for. `profile` is over and beside it. */
+  const says = (providerId, email, vouched, profile) => `id_token=${encodeURIComponent(JSON.stringify({ sub: `${providerId}-${email}`, email, email_verified: vouched, ...profile }))}&providerId=${providerId}`;
 
   /** The provider's answer about that person, traded for a session as the sign-in page trades it. */
   const signInAt = (providerId, email) => ask('signInWithIdp', { requestUri: 'http://localhost', postBody: says(providerId, email, true), returnSecureToken: true });
 
   /** Google's servers and the whole trip to a provider, for the person of this address. */
-  function google(email, { vouched = true } = {}) {
+  function google(email, { vouched = true, profile } = {}) {
     const handOn = (call, change = (body) => body) => ({ body }) => ask(call, change(body));
     const trip = googleTrip({ email });
     // The provider the tab was sent to last. GitHub vouches for no address
@@ -65,8 +65,9 @@ describe('auth-connect-provider', { skip: needs('firebase', 'java') }, () => {
       [AUTH.customToken]: handOn('signInWithCustomToken'),
       [AUTH.password.replace('signInWithPassword', 'update')]: handOn('update'),
       [AUTH.password.replace('signInWithPassword', 'createAuthUri')]: handOn('createAuthUri'),
-      // A credential the page holds itself goes as it is; the trip's own answer is the provider's
-      [AUTH.idp]: handOn('signInWithIdp', (body) => ({ ...body, requestUri: 'http://localhost', postBody: body.postBody || says(sentTo, email, sentTo === GOOGLE && vouched) })),
+      // A credential the page holds itself goes as it is; the trip's own answer is the provider's. The SDK asks for the
+      // credential only after a trip: asked for it always, a refusal holds the whole sign-in here
+      [AUTH.idp]: handOn('signInWithIdp', (body) => ({ ...body, returnIdpCredential: true, requestUri: 'http://localhost', postBody: body.postBody || says(sentTo, email, sentTo === GOOGLE && vouched, profile) })),
       [AUTH.refresh]: async ({ body }) => {
         const response = await fetch(`http://127.0.0.1:${firebase.ports.auth}/securetoken.googleapis.com/v1/token?key=test-key`, {
           method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body,
@@ -180,20 +181,28 @@ describe('auth-connect-provider', { skip: needs('firebase', 'java') }, () => {
     await t.waitFor(async () => assert.match(await rowOf(opened, 'Password'), /\bNot set\b/), wait);
   });
 
-  test('connect: a Google account Firebase refuses for its address is connected once the password is given, and a wrong one connects nothing', async (t) => {
-    const email = 'person@work.test';
-    const { uid } = await passwordAccount(email, true);
-    const { tab } = await authSite(t, { routes: google(email, { vouched: false }) });
-    const typePassword = async (text) => {
-      const $password = await tab.page.waitForSelector('input[type="password"]:not([disabled])', { visible: true, ...wait });
-      await $password.evaluate(($field) => { $field.value = ''; });
-      await $password.type(text);
-      await tab.page.keyboard.press('Enter');
-    };
-
+  /** The sign-in page as it asks for the password of an address whose Google account Firebase has just refused, and `typePassword(text)` there. */
+  async function refusedPage(t, email, profile) {
+    const { tab } = await authSite(t, { routes: google(email, { vouched: false, profile }) });
     await tab.open('/signin?returnUrl=/pricing');
     await tab.pressGoogle();
     await t.waitFor(async () => assert.match(await tab.page.evaluate(() => document.body.innerText), /if it has a password, enter it once/), wait);
+
+    return {
+      tab,
+      async typePassword(text) {
+        const $password = await tab.page.waitForSelector('input[type="password"]:not([disabled])', { visible: true, ...wait });
+        await $password.evaluate(($field) => { $field.value = ''; });
+        await $password.type(text);
+        await tab.page.keyboard.press('Enter');
+      },
+    };
+  }
+
+  test('connect: a Google account Firebase refuses for its address is connected once the password is given, and a wrong one connects nothing', async (t) => {
+    const email = 'person@work.test';
+    const { uid } = await passwordAccount(email, true);
+    const { tab, typePassword } = await refusedPage(t, email);
 
     await typePassword('not-it');
     await t.waitFor(async () => assert.strictEqual(await tab.shows('.is-invalid, .invalid-feedback'), true, 'the field says so'), wait);
@@ -203,6 +212,24 @@ describe('auth-connect-provider', { skip: needs('firebase', 'java') }, () => {
     await tab.lands('/pricing');
     assert.strictEqual(await tab.who(), email);
     assert.deepStrictEqual(await waysIn(uid, email), { password: uid, google: uid });
+  });
+
+  test('connect: a Google account somebody else has connected by the time the password is given is reported by the refusal\'s code alone', async (t) => {
+    const [email, other] = ['late@work.test', 'other@work.test'];
+    const profile = { name: 'Ada Byron', picture: 'https://pictures.test/ada.png' };
+    await passwordAccount(email, true);
+    await passwordAccount(other, true);
+    const { tab, typePassword } = await refusedPage(t, email, profile);
+    const { json: { idToken } } = await ask('signInWithPassword', { email: other, password: PASSWORD, returnSecureToken: true });
+    // Google knows an account by its `sub`, whatever address it has
+    await ask('signInWithIdp', { idToken, requestUri: 'http://localhost', postBody: says(GOOGLE, other, true, { sub: `${GOOGLE}-${email}` }) });
+
+    await typePassword(PASSWORD);
+    await tab.lands('/pricing');
+
+    const captured = await tab.captured();
+    assert.deepStrictEqual(captured.map((report) => /auth\/credential-already-in-use/.test(report)), [true]);
+    assert.deepStrictEqual([email, ...Object.values(profile)].filter((held) => captured[0].includes(held)), []);
   });
 
   test('connect: GitHub refused for the address of an account made with Google alone: the page names the way they signed in before, and Google signs them in', async (t) => {

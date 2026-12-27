@@ -25,7 +25,7 @@ class Firestore {
       const db = await this.omega.loadFirebaseFirestore();
 
       // Dynamically import Firestore
-      const { doc: firestoreDoc, collection: firestoreCollection, getDoc, setDoc, updateDoc, deleteDoc, getDocs, query, where, orderBy, limit, startAt, endAt, onSnapshot } = await import('firebase/firestore');
+      const { doc: firestoreDoc, collection: firestoreCollection, getDoc, setDoc, updateDoc, deleteDoc, getDocs, query, where, orderBy, limit, startAt, startAfter, endAt, onSnapshot } = await import('firebase/firestore');
 
       // Store references for later use
       this._firestoreMethods = {
@@ -41,6 +41,7 @@ class Firestore {
         orderBy,
         limit,
         startAt,
+        startAfter,
         endAt,
         onSnapshot,
       };
@@ -222,6 +223,11 @@ class Firestore {
         return queryBuilder;
       },
 
+      startAfter(...values) {
+        constraints.push({ type: 'startAfter', values });
+        return queryBuilder;
+      },
+
       endAt(...values) {
         constraints.push({ type: 'endAt', values });
         return queryBuilder;
@@ -275,6 +281,9 @@ class Firestore {
           break;
         case 'startAt':
           queryConstraints.push(this._firestoreMethods.startAt(...constraint.values));
+          break;
+        case 'startAfter':
+          queryConstraints.push(this._firestoreMethods.startAfter(...constraint.values));
           break;
         case 'endAt':
           queryConstraints.push(this._firestoreMethods.endAt(...constraint.values));

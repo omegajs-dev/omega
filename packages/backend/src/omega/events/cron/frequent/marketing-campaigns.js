@@ -14,9 +14,9 @@ import moment from 'moment';
 import pushid from 'pushid';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
-import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
+import { ensureRecurringCampaigns, recurringOff } from '../../../libraries/email/recurring-campaigns.js';
 import { instanceEnv } from '../../../libraries/env.js';
-import { marketingOn } from '@omega.js/config/env-when';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
@@ -30,18 +30,19 @@ import {
 } from '../helpers/marketing-campaigns.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 
+// Where an AI newsletter that names no list goes: never a campaign's own default list
+const NEWSLETTER_ROLES = ['newsletter'];
+
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;
   const now = stamp().timestampUNIX;
   const collection = admin.firestore().collection('marketing-campaigns');
 
   // --- Ensure the recurring campaigns: create the missing, put enforced fields back ---
-  if (marketingOn('campaigns')(omega.config)) {
-    const { created, enforced } = await ensureRecurringCampaigns(admin, omega.config);
+  const { created, enforced } = await ensureRecurringCampaigns(admin, omega.config);
 
-    if (created.length || enforced.length) {
-      ctx.log(`Recurring campaigns: created [${created.join(', ')}], enforced fields put back on [${enforced.join(', ')}]`);
-    }
+  if (created.length || enforced.length) {
+    ctx.log(`Recurring campaigns: created [${created.join(', ')}], enforced fields put back on [${enforced.join(', ')}]`);
   }
 
   // --- Reclaim stale processing leases (crashed or timed-out runs) ---
@@ -92,15 +93,16 @@ export default async ({ ctx, omega }) => {
 
     ctx.log(`Processing campaign ${campaignId} (${type}): ${settings.name}`);
 
-    // --- Every role this campaign goes through is off: nothing to send ---
+    // --- Every role this campaign goes through is off, or omega's own switch is: nothing to send ---
     // The config alone decides for a newsletter: with no key it is still written, for an
     // upload by hand. A push, an unknown type and an unknown generator end on their own below.
     const isNewsletter = generator === 'newsletter';
     const isEmail = generator ? isNewsletter : type === 'email';
-    const off = isEmail && Marketing.rolesOff(omega.config, isNewsletter ? ['newsletter'] : settings.providers, {
+    const rolesOff = isEmail && Marketing.rolesOff(omega.config, isNewsletter ? NEWSLETTER_ROLES : settings.providers, {
       env: instanceEnv(omega),
       keys: !isNewsletter,
     });
+    const off = rolesOff || recurringOff(omega.config, { id: campaignId, generator });
 
     if (off) {
       // A recurring one skips its occurrence, the doc kept; a one-off has no next one
@@ -187,6 +189,10 @@ export default async ({ ctx, omega }) => {
         meta,
         ...generatedSettings
       } = generated;
+
+      if (isNewsletter) {
+        generatedSettings.providers ||= NEWSLETTER_ROLES;
+      }
 
       ctx.log(`Generated content for ${campaignId}: "${generated.subject}"`);
 
@@ -293,7 +299,7 @@ export default async ({ ctx, omega }) => {
     if (r.status === 'rejected') {
       // The campaign doc stays 'processing': the stale-lease reclaim takes it
       // after PROCESSING_LEASE_SECONDS instead of every 10 minutes.
-      ctx.error(`Failed to process campaign: ${r.reason?.message}`, r.reason);
+      ctx.error('Failed to process campaign:', redactTextForLog(r.reason));
     }
   }
 
@@ -429,7 +435,7 @@ function findConfigFault(campaignResults) {
 async function failCampaign(ref, ctx, message) {
   await ref.set(failedFields(message), { merge: true });
 
-  ctx.log(`Campaign ${ref.id} marked failed: ${message}`);
+  ctx.log(`Campaign ${ref.id} marked failed: ${redactTextForLog(message)}`);
 }
 
 /** The fields a campaign that can never succeed ends on. */

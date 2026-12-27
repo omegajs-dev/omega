@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { modelServer } = require('../../lib/_model-server.js');
 const { failLookups } = require('../../lib/_firestore-faults.js');
-const { ADMIN, mailingServices, ownBackend, assertNoneHolds, assertOneHolds, assertRequestLineHolds } = require('../../lib/_request-lines.js');
+const { ADMIN, mailingServices, ownBackend, frontsOf, assertNoneHolds, assertOneHolds, assertRequestLineHolds } = require('../../lib/_request-lines.js');
 
 const WEBHOOK_KEY = 'made-up-key-of-the-mailing-services';
 const UNSUBSCRIBE_KEY = 'unsubscribe-key';
@@ -45,9 +45,9 @@ const READER = {
   },
 };
 
-/** A backend that reaches the mailing services, and `docs` in its Firestore. */
-function marketingBackend(t, { docs, env } = {}) {
-  mailingServices(t);
+/** A backend that reaches the mailing services, which answer by `services` when given, and `docs` in its Firestore. */
+function marketingBackend(t, { docs, env, services } = {}) {
+  mailingServices(t, services);
 
   return ownBackend(t, { docs, config: CONFIG, env: { OMEGA_ENVIRONMENT: 'development', ...env } });
 }
@@ -63,13 +63,13 @@ describe('the newsletter form, sent by a visitor with no account', () => {
     assertOneHolds(lines, ['campaigns=ok', 'newsletter=ok']);
   }
 
-  test('with a name: no line holds the address or the name, and one says which service took it', async (t) => {
+  test('with a name: no line holds an id, the address or the name, and one says which service took it', async (t) => {
     const { ask } = await marketingBackend(t);
 
     const answer = await ask(NAMED_FORM);
 
     assertSignedUp(answer);
-    assertNoneHolds(answer.lines, NAMED);
+    assertNoneHolds(answer.lines, [...NAMED, 'uid=']);
   });
 
   test('without a name: no line holds the address, or the name and the company guessed from it', async (t) => {
@@ -181,4 +181,57 @@ describe('the other requests about a person with an account', () => {
       assertNoneHolds(lines, [...NAMED, ...ADMIN.named]);
     });
   }
+});
+
+describe('a contact an admin adds, syncs or removes', () => {
+  // The mailbox of a made-up address cannot be looked up
+  const ADD = { path: '/omega/marketing/contact', method: 'POST', key: ADMIN.key, body: { email: EMAIL, firstName: 'Quentin', lastName: 'Featherstone', skipValidation: true } };
+  const SYNC = { path: '/omega/marketing/contact', method: 'PUT', key: ADMIN.key, body: { uid: UID } };
+  const REMOVE = { path: '/omega/marketing/contact', method: 'DELETE', key: ADMIN.key, body: { email: EMAIL } };
+
+  const CONTACTS = {
+    'added, with an account': { request: ADD, docs: READER, uid: UID },
+    'synced': { request: SYNC, docs: READER, uid: UID },
+    'removed, with an account': { request: REMOVE, docs: READER, uid: UID },
+    'added, with no account': { request: ADD, docs: {}, uid: 'admin-1' },
+    'removed, with no account': { request: REMOVE, docs: {}, uid: 'admin-1' },
+  };
+
+  for (const [what, { request, docs, uid }] of Object.entries(CONTACTS)) {
+    test(`${what}: the mailing library's lines name ${uid === UID ? 'the person' : 'the admin'}, and none holds the address`, async (t) => {
+      const { ask } = await marketingBackend(t, { docs: { ...docs, ...ADMIN.docs } });
+
+      const { status, text, lines } = await ask(request);
+      const own = lines.filter((line) => /Marketing\.|Beehiiv addSubscriber/.test(line));
+
+      assert.strictEqual(status, 200, text);
+      assert.ok(own.some((line) => line.includes('campaigns=ok')), `a line says how it went: ${own.join('\n')}`);
+      assert.deepStrictEqual(own.filter((line) => frontsOf([line])[0].uid !== uid), []);
+      assertNoneHolds(lines, [...NAMED, ...ADMIN.named]);
+    });
+  }
+
+  test('one a mailing service refuses: the line of each refusal has the request\'s id and the person\'s, and never the address it quotes', async (t) => {
+    const refusal = () => Response.json({ errors: [{ message: `${EMAIL} is not taken` }] }, { status: 400 });
+    const { ask } = await marketingBackend(t, {
+      docs: { ...READER, ...ADMIN.docs },
+      services: {
+        'api.sendgrid.com': (body, path) => (path.endsWith('/field_definitions') ? { custom_fields: [] } : refusal()),
+        'api.beehiiv.com': refusal,
+      },
+    });
+
+    for (const request of [ADD, SYNC, REMOVE]) {
+      const { lines } = await ask(request);
+      const [{ id }] = frontsOf(lines.filter((line) => line.includes('Middleware.process(): Request')));
+
+      for (const service of ['SendGrid', 'Beehiiv']) {
+        const refused = lines.filter((line) => new RegExp(`${service} \\w+ error`).test(line));
+
+        assert.ok(refused.length, `${request.method}: ${service}'s refusal has a line: ${lines.join('\n')}`);
+        assert.deepStrictEqual(frontsOf(refused), refused.map(() => ({ id, uid: UID })));
+      }
+      assertNoneHolds(lines, NAMED);
+    }
+  });
 });

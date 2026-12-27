@@ -1,11 +1,11 @@
 /**
  * What a running backend reads where its brand wrote nothing: the config schema's own answer,
  * the one `omega deploy` loads, and never a sample of omega's. So a brand that names no Sentry,
- * no plan and no contact address has none, and the two jobs that cost money or delete contacts
- * stay off until the brand or its company turns them on.
+ * no plan and no contact address has none, its two mailing lists are collected, and what omega
+ * sends by itself or deletes stays off until the brand or its company turns it on.
  *
- * Each case boots a real instance on a brand of its own, written as a deploy uploads it. The one
- * stand-in is Sentry's SDK, a cloud. The checkout runs over a project of its own on the emulator.
+ * Each case boots a real instance on a brand of its own, written as a deploy uploads it, over a
+ * project of its own on the emulator. The stand-ins are clouds: Sentry's SDK and the two lists.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -14,10 +14,14 @@ const { loadConfig, schemaDefaults, recordBrand, baseMissingKeys } = require('..
 const { emailRoleOn, marketingOn } = require('../../dist/vendor/config/env-when.js');
 const { Omega } = require('../../dist/omega/index.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+const { providerModule } = require('../../dist/omega/libraries/email/providers/index.js');
 const createIntent = loadHandler(require.resolve('../../dist/omega/routes/payments/intent/post.js'));
+const subscribe = loadHandler(require.resolve('../../dist/omega/routes/marketing/contact/post.js'));
+const preferences = loadHandler(require.resolve('../../dist/omega/routes/marketing/email-preferences/post.js'));
+const onDelete = loadHandler(require.resolve('../../dist/omega/events/auth/on-delete.js'));
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownContext } = require('../lib/_own-omega.js');
-const { buildUser, callHandler } = require('../lib/_route-harness.js');
+const { buildUser, callHandler, recordingResponse } = require('../lib/_route-harness.js');
 
 const BRAND = { id: 'acme', name: 'Acme', url: 'https://acme.test' };
 const COMPANY = { id: 'acme-co', name: 'Acme Co', url: 'https://acme-co.test' };
@@ -55,23 +59,76 @@ function boot(written = {}, { company, vars, sentry } = {}) {
   return { omega: new Omega().initialize({ cwd: dir, runnerHost: true, env, ...(sentry ? { sentry } : {}) }), dir, env };
 }
 
-describe('The newsletter and the clean-up of contacts in a running backend', () => {
-  // The two jobs' sections, written alike
-  const both = (section) => ({ marketing: { newsletter: section, prune: section } });
+describe('What a running backend sends by itself, and its clean-up of contacts', () => {
+  // The three jobs' sections, written alike
+  const all = (section) => ({ marketing: { campaigns: { recurring: section }, newsletter: { recurring: section }, prune: section } });
 
   for (const [what, brand, company, on] of [
     ['nobody writes a line', {}, undefined, false],
-    ['the brand writes enabled: true', both({ enabled: true }), undefined, true],
-    ['its company alone writes enabled: true', {}, both({ enabled: true }), true],
-    ['the brand writes enabled: false over its company\'s true', both({ enabled: false }), both({ enabled: true }), false],
-    ['a null stands at the switch', both({ enabled: null }), undefined, false],
-    ['a null stands for the whole section', both(null), undefined, false],
+    ['the brand writes enabled: true', all({ enabled: true }), undefined, true],
+    ['its company alone writes enabled: true', {}, all({ enabled: true }), true],
+    ['the brand writes enabled: false over its company\'s true', all({ enabled: false }), all({ enabled: true }), false],
+    ['a null stands at the switch', all({ enabled: null }), undefined, false],
+    ['a null stands for the whole section', all(null), undefined, false],
   ]) {
-    test(`both are ${on ? 'on' : 'off'} when ${what}`, () => {
+    test(`all three are ${on ? 'on' : 'off'} when ${what}, and both lists are collected`, () => {
       const { config } = boot(brand, { company }).omega;
+      const jobs = Object.fromEntries(['campaigns.recurring', 'newsletter.recurring', 'prune'].map((key) => [key, marketingOn(key)(config)]));
+      const lists = Object.fromEntries(['campaigns', 'newsletter'].map((role) => [role, emailRoleOn(role)(config)]));
 
-      assert.deepStrictEqual({ newsletter: emailRoleOn('newsletter')(config), prune: marketingOn('prune')(config) }, { newsletter: on, prune: on });
+      assert.deepStrictEqual({ jobs, lists }, { jobs: { 'campaigns.recurring': on, 'newsletter.recurring': on, prune: on }, lists: { campaigns: true, newsletter: true } });
     });
+  }
+});
+
+describe('Which mailing lists a running backend asks about a person', () => {
+  const UID = '_test-config-defaults-reader';
+  const EMAIL = 'mailing.reader@omegajs-test.dev';
+  const ACCOUNT = { auth: { uid: UID, email: EMAIL }, consent: { marketing: { status: 'granted' } } };
+
+  /** One request a person makes, through the real route. */
+  async function request(omega, route, data, user) {
+    const res = recordingResponse();
+    const { ctx } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: data }, res }, { user });
+
+    await route({ ctx, omega, user: ctx.user, data, analytics: ctx.analytics });
+    assert.strictEqual(res.sent.code, 200, `the route answers 200; it answered ${JSON.stringify(res.sent)}`);
+  }
+
+  // Each way a person's address joins or leaves the lists, and what a list is asked then
+  const WAYS = {
+    'an address comes through the newsletter form': ['addContact', (omega) => request(omega, subscribe, { email: EMAIL, firstName: 'Mailing', lastName: 'Reader' })],
+    'an account that ticked the marketing box is synced': ['addContact', (omega) => ownContext(omega).ctx.email.sync(UID)],
+    'a person opts out on the account page': ['removeContact', (omega) => request(omega, preferences, { action: 'unsubscribe' }, ACCOUNT)],
+    'an account is deleted': ['removeContact', (omega) => onDelete({ ...ownContext(omega), omega, user: { uid: UID, email: EMAIL }, context: { eventType: 'providers/firebase.auth/eventTypes/user.delete' } })],
+  };
+
+  for (const [who, written, lists] of [
+    ['a brand that writes nothing asks both SendGrid and Beehiiv once', {}, ['beehiiv', 'sendgrid']],
+    ['a brand with marketing.newsletter.enabled: false asks SendGrid alone', { marketing: { newsletter: { enabled: false } } }, ['sendgrid']],
+  ]) {
+    for (const [when, [call, happens]] of Object.entries(WAYS)) {
+      test(`${who} when ${when}`, async (t) => {
+        const own = await ownFirestore({ docs: { [`users/${UID}`]: ACCOUNT } });
+        // The extended lane is the one where a testing run reaches the lists
+        const { omega } = boot(written, { vars: { TEST_EXTENDED_MODE: '1', SENDGRID_API_KEY: 'sg-test-key', BEEHIIV_API_KEY: 'bh-test-key' } });
+        const asked = [];
+
+        omega.firebase.admin = own.admin;
+
+        // The two lists are clouds
+        for (const list of ['sendgrid', 'beehiiv']) {
+          t.mock.method(providerModule(list), 'buildFields', async () => ({}));
+          for (const name of ['addContact', 'removeContact']) {
+            t.mock.method(providerModule(list), name, async (person) => { asked.push([list, name, person.email || person]); return { success: true }; });
+          }
+        }
+
+        await happens(omega);
+
+        assert.deepStrictEqual(asked.sort(), lists.map((list) => [list, call, EMAIL]));
+      });
+    }
   }
 });
 

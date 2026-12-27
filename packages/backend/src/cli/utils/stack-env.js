@@ -9,12 +9,18 @@ const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+const { NO_REGISTRY } = require('@omega.js/devkit/npm-registry');
 const { emulatorHostsEnv } = require('./emulator-hosts.js');
 const { hubLocators } = require('./hub-locator.js');
 
 // A stack's folder is `<temp folder>/<prefix><random>`. Short, since a worker's socket sits in it:
 // macOS takes a socket path of 103 characters at most.
 const STACK_TEMP_PREFIX = 'oemu-';
+
+// The npm of a firebase child that runs functions. On each load of them firebase-tools asks npm for a newer
+// firebase-functions, and its whole process stands still until npm answers. After some five seconds it has dropped
+// the connection Firestore's next event is on, and that event never runs. No registry, no retry: npm answers at once.
+const FIREBASE_NPM = Object.freeze({ ...NO_REGISTRY, npm_config_fetch_retries: '0' });
 
 /**
  * Every stack's folder in a temp folder.
@@ -66,6 +72,7 @@ function stackEnv(emulatorPorts, { https, warn, env = process.env }) {
     TMPDIR: temp.path(),
     TEMP: temp.path(),
     TMP: temp.path(),
+    ...FIREBASE_NPM,
   };
 
   // Internal calls loop through the HTTPS proxy under the local mkcert certificate, so the child
@@ -92,4 +99,4 @@ function stackEnv(emulatorPorts, { https, warn, env = process.env }) {
   return { env: childEnv, removeTemp };
 }
 
-module.exports = { stackEnv, stackFolders };
+module.exports = { stackEnv, stackFolders, FIREBASE_NPM };

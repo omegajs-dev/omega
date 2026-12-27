@@ -20,6 +20,7 @@ import {
 } from '../../../libraries/content/source-resolver.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
 import { buildPublicConfig } from '../../../routes/brand/public-config.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 
 let postId;
 
@@ -183,7 +184,7 @@ async function harvest(ctx, entry, admin, provider, omega, sessionUsed) {
       overrides: overrides,
     }).catch((e) => e);
     if (article instanceof Error) {
-      ctx.error('harvest(): Error requesting article from provider', article);
+      ctx.error('harvest(): Error requesting article from provider', redactTextForLog(article));
       break;
     }
 
@@ -204,7 +205,7 @@ async function harvest(ctx, entry, admin, provider, omega, sessionUsed) {
 
     const uploadedPost = await provider.publishArticle(ctx, publishArgs).catch((e) => e);
     if (uploadedPost instanceof Error) {
-      ctx.error('harvest(): Error uploading post to blog', uploadedPost);
+      ctx.error('harvest(): Error uploading post to blog', redactTextForLog(uploadedPost));
       break;
     }
 

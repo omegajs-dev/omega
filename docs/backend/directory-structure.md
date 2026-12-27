@@ -29,6 +29,8 @@ src/
       resolved-config.js              # config.resolved.*
     libraries/
       env.js                          # The one env reader
+      look-up.js                      # lookUp(): who calls, a 503 when it fails. accountByEmail(): the account behind an address, which rejects
+      auth-user.js                    # The auth user behind a uid, and the claims of a sign-in token
       user-doc.js                     # The one writer of an account's base record
       create-account.js               # omega.createAccount()
       confirm-address.js              # The link that confirms an address, by mail

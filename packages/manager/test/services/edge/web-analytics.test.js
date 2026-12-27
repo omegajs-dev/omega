@@ -2,9 +2,8 @@
  * The edge service's `web-analytics` operation: the whole walk over a
  * converged zone, with the account's Web Analytics sites answered by the
  * recording fake, proves the resolved `edge.providers.cloudflare.webAnalytics
- * .enabled` reaches the zone (create, update, no write), that a token which may
- * not read the sites warns without stopping the walk, and that a refused write
- * fails the operation.
+ * .enabled` reaches the zone (create, update, no write), and that a token which may
+ * not read the sites, or not write one, fails the operation without stopping the walk.
  * A source guard holds the edge service to one account id resolver.
  */
 const assert = require('node:assert/strict');
@@ -15,6 +14,7 @@ const jetpack = require('fs-jetpack');
 const {
   ZONE, RUM_SITES, brandConfig, fakeApi, runService, convergedResponses, rumSite, rumResponses, forbidden,
 } = require('../../lib/edge-fixture.js');
+const { assertRefusedAlone } = require('../../lib/changes.js');
 
 // Tests must never see a real token from the shell environment
 applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
@@ -112,7 +112,7 @@ describe('edge-web-analytics', () => {
     assert.match(operationLog(lines), /No changes needed/);
   });
 
-  test('web-analytics: a 403 warns naming Account Settings Write and every other operation still runs', async (t) => {
+  test('web-analytics: a refused read of the sites fails the step with the line for Account Settings, every other operation still runs, and the run goes on', async (t) => {
     const config = configWith(true);
     const isRum = (call) => call.endpoint.startsWith(RUM_SITES);
     const otherCalls = (api) => api.calls.filter((call) => !isRum(call)).map((call) => `${call.method} ${call.endpoint}`);
@@ -120,10 +120,8 @@ describe('edge-web-analytics', () => {
     const baseline = await walk(t, config, { sites: [rumSite({ siteTag: 'site-1', enabled: true })] });
     const { api, result } = await walk(t, config, { sites: [], forbidden: true });
 
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.failed, undefined, 'the 403 is a warning, never a failed operation');
-    assert.deepStrictEqual(result.warned.map((entry) => entry.operation), ['web-analytics']);
-    assert.match(result.warned[0].reason, /Account Settings Write/);
+    assertRefusedAlone(result, 'web-analytics', /^CLOUDFLARE_TOKEN is missing the permission "Account > Account Settings > Edit": without it omega cannot set up Web Analytics, or find the account\. /);
+    assert.strictEqual(result.warned, undefined);
     assert.ok(api.calls.some(isRum), 'the operation reached the Web Analytics endpoint');
     assert.deepStrictEqual(otherCalls(api), otherCalls(baseline.api), 'the walk made every call it makes when the token is allowed');
   });
@@ -137,16 +135,6 @@ describe('edge-web-analytics', () => {
     assert.ok(api.call('GET', `${RUM_SITES}/list?page=2`), 'the operation read the second page');
     assert.deepStrictEqual(writes(api), [`PUT ${RUM_SITES}/site-1`]);
     assert.strictEqual(api.mutations()[0].body.enabled, true);
-  });
-
-  test('web-analytics: a 403 known only by its HTTP status warns naming Account Settings Write', async (t) => {
-    const { api, result } = await walk(t, configWith(true), { sites: [], forbidden: 'status' });
-
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.failed, undefined, 'the 403 is a warning, never a failed operation');
-    assert.deepStrictEqual(result.warned.map((entry) => entry.operation), ['web-analytics']);
-    assert.match(result.warned[0].reason, /Account Settings Write/);
-    assert.ok(api.calls.some((call) => call.endpoint.startsWith(RUM_SITES)), 'the operation reached the Web Analytics endpoint');
   });
 
   test('web-analytics: a 500 on the update fails the operation instead of passing for converged', async (t) => {

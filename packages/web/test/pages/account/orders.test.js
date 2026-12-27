@@ -56,7 +56,7 @@ async function ordersList(orders) {
   const { call } = await ordersPage(orders);
 
   return call(async ({ account, orders: section }, stored) => {
-    await section.loadData(account.userOf(stored));
+    await section.loadData(account.signedIn(stored), null);
 
     const $list = document.getElementById('orders-list');
     return {
@@ -72,7 +72,7 @@ async function refundEligibility(orders) {
   const { call } = await ordersPage(orders);
 
   return call(async ({ account, refund }, stored) => {
-    await refund.loadData(account.userOf(stored));
+    await refund.loadData(account.signedIn(stored), null);
 
     const shown = (id) => !document.getElementById(id).classList.contains('d-none');
     return { eligible: shown('refund-eligible'), ineligible: shown('refund-ineligible') };
@@ -177,8 +177,8 @@ describe('account-orders', () => {
       // list's delegated click, which is the handoff under test.
       orders.init();
 
-      await orders.loadData(account.userOf(stored));
-      await refund.loadData(account.userOf(stored));
+      await orders.loadData(account.signedIn(stored), null);
+      await refund.loadData(account.signedIn(stored), null);
 
       // The click hands the pick to the shared module and sends the page to the
       // refund section, which reads it when shown.
@@ -211,8 +211,8 @@ describe('account-orders', () => {
       orders.init();
       refund.init();
 
-      await orders.loadData(account.userOf(stored));
-      await refund.loadData(account.userOf(stored));
+      await orders.loadData(account.signedIn(stored), null);
+      await refund.loadData(account.signedIn(stored), null);
 
       document.querySelector('#orders-list [data-order-id="8888-8888-8888"]').click();
       refund.onShow();
@@ -233,7 +233,7 @@ describe('account-orders', () => {
 
     await page.call(async ({ account, refund }, stored) => {
       refund.init();
-      await refund.loadData(account.userOf(stored));
+      await refund.loadData(account.signedIn(stored), null);
     }, { subscription: { product: { id: 'pro', name: 'Pro' }, status: 'cancelled' } });
 
     assert.deepStrictEqual(await sendRefund(t, page, 'No longer needed'), {
@@ -247,8 +247,8 @@ describe('account-orders', () => {
     const { call, requests } = await ordersPage([orderSummary('7777-7777-7777')]);
 
     await call(async ({ account, orders, refund }, stored) => {
-      await orders.loadData(account.userOf(stored));
-      await refund.loadData(account.userOf(stored));
+      await orders.loadData(account.signedIn(stored), null);
+      await refund.loadData(account.signedIn(stored), null);
     }, FREE_ACCOUNT);
 
     assert.strictEqual(requests(ORDERS).length, 1, 'the history is asked for once, through the read route');

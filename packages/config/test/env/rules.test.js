@@ -9,7 +9,7 @@ const { describe, test } = require('@omega.js/devkit/test');
 
 const { holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../../src/env-when.js');
 const { onlyWhenOn } = require('../../src/switches.js');
-const { missingEnvKeys } = require('../../src/index.js');
+const { missingEnvKeys, setAtPath } = require('../../src/index.js');
 
 const DESKTOP = { targets: { desktop: { type: 'desktop' } } };
 
@@ -108,49 +108,46 @@ describe('env-when', () => {
     }
   });
 
-  test('marketingOn(key): marketing email is on until a brand turns it off, the newsletter and the clean-up are off until one turns them on', () => {
-    // A section as a brand may write it, and whether each switch reads on
-    for (const [section, campaigns, consequential] of [
+  test('marketingOn(key): each list is on until a brand turns it off, what omega sends by itself and the clean-up are off until one turns them on', () => {
+    // A section as a brand may write it, and whether a list and a switch that is off by default read on
+    for (const [section, list, consequential] of [
       [undefined, true, false],
       [{}, true, false],
       [{ enabled: true }, true, true],
       [{ enabled: false }, false, false],
+      [{ enabled: null }, true, false],
+      [{ enabled: 'true' }, true, false],
+      [null, true, false],
       [false, false, false],
     ]) {
-      for (const [key, on] of [['campaigns', campaigns], ['newsletter', consequential], ['prune', consequential]]) {
-        assert.strictEqual(marketingOn(key)({ marketing: { [key]: section } }), on, `${key}: ${JSON.stringify(section)}`);
+      for (const [key, on] of [['campaigns', list], ['newsletter', list], ['prune', consequential], ['campaigns.recurring', consequential], ['newsletter.recurring', consequential]]) {
+        const config = {};
+        setAtPath(config, `marketing.${key}`, section);
+
+        assert.strictEqual(marketingOn(key)(config), on, `${key}: ${JSON.stringify(section)}`);
       }
     }
 
-    for (const key of ['newsletter', 'prune']) {
+    for (const key of ['prune', 'campaigns.recurring', 'newsletter.recurring']) {
       const rule = marketingOn(key);
 
       assert.strictEqual(rule.path, `marketing.${key}.enabled`);
-      for (const marketing of [null, false, { [key]: null }, { [key]: { enabled: null } }]) {
-        assert.strictEqual(rule({ marketing }), false, `${key}: ${JSON.stringify(marketing)}`);
+      for (const above of [null, false, 'true', true]) {
+        assert.strictEqual(rule({ marketing: above }), false, `${key}: ${JSON.stringify(above)} for the whole of marketing`);
+        assert.strictEqual(rule({ marketing: { [key.split('.')[0]]: above } }), false, `${key}: ${JSON.stringify(above)} for its section`);
       }
-      assert.strictEqual(rule({ marketing: { campaigns: { enabled: false }, [key]: { enabled: true } } }), true, 'another key off leaves this one on');
     }
+
+    assert.strictEqual(marketingOn('prune')({ marketing: { campaigns: { enabled: false }, prune: { enabled: true } } }), true, 'another key off leaves this one on');
   });
 
-  // Each role's section where its switch is not `true`, and the line that turns the role off, none while it is on
-  const NOT_TRUE = {
-    campaigns: [
-      [{ providers: { sendgrid: {} } }, null],
-      [{ enabled: false, providers: { sendgrid: {} } }, 'marketing.campaigns.enabled: false'],
-    ],
-    newsletter: [
-      [undefined, 'marketing.newsletter.enabled is not true'],
-      [null, 'marketing.newsletter: null'],
-      [{ providers: { beehiiv: {} } }, 'marketing.newsletter.enabled is not true'],
-      [{ enabled: false, providers: { beehiiv: {} } }, 'marketing.newsletter.enabled is not true'],
-      [{ enabled: null, providers: { beehiiv: {} } }, 'marketing.newsletter.enabled is not true'],
-    ],
-  };
-
-  // Each email role's section as a brand may write it, and that line
+  // Each email role's section as a brand may write it, and the line that turns the role off, none while it is on
   const roleShapes = (role, id) => [
-    ...NOT_TRUE[role],
+    [undefined, null],
+    [{ providers: { [id]: {} } }, null],
+    [{ enabled: null, providers: { [id]: {} } }, null],
+    [{ enabled: false, providers: { [id]: {} } }, `marketing.${role}.enabled: false`],
+    [null, `marketing.${role}: null`],
     [{ enabled: true }, null],
     [{ enabled: true, providers: {} }, null],
     [{ enabled: true, providers: { [id]: { ownId: 'one-of-the-brand' } } }, null],
@@ -175,7 +172,7 @@ describe('env-when', () => {
     });
   }
 
-  test('omega manage asks for the Beehiiv key exactly while the newsletter is on', () => {
+  test('omega manage asks for the Beehiiv key exactly while that list is on', () => {
     for (const [section, line] of roleShapes('newsletter', 'beehiiv')) {
       const config = { cloud: { config: { projectId: 'acme-live' } }, targets: { backend: { type: 'backend' } }, marketing: { newsletter: section } };
       const asked = missingEnvKeys(config, {}, { verb: 'manage' }).some(({ key, service }) => key === 'BEEHIIV_API_KEY' && service === 'newsletter');

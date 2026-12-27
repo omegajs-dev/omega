@@ -105,8 +105,8 @@ class Omega extends BaseOmega {
     // Setup livereload
     this.setupLiveReload();
 
-    // Log
-    this.logger.log('Initialized!', this.version, this.cache.name, this);
+    // Never the instance: it holds the signed-in account
+    this.logger.log('Initialized!', this.version, this.cache.name);
     this.logger.log('Config loaded from OMEGA_BUILD_JSON:', this.config);
 
     return this;

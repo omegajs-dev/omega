@@ -43,14 +43,14 @@ function headers() {
  *
  * @param {object} options
  * @param {string} options.email
- * @param {string} [options.firstName]
- * @param {string} [options.lastName]
+ * @param {string} [options.firstName] - Beside `options.lastName`
  * @param {string} [options.source] - UTM source
  * @param {string} options.publicationId
  * @param {Array<{name: string, value: string}>} [options.customFields] - Additional custom fields
+ * @param {object} [options.ctx] - The Context to log through (default the console)
  * @returns {{ success: boolean, id?: string, error?: string }}
  */
-async function addSubscriber({ email, firstName, lastName, source, publicationId, customFields }) {
+async function addSubscriber({ email, firstName, lastName, source, publicationId, customFields, ctx = console }) {
   try {
     const body = {
       email,
@@ -78,7 +78,7 @@ async function addSubscriber({ email, firstName, lastName, source, publicationId
       body.custom_fields = fields;
     }
 
-    console.log(`Beehiiv addSubscriber: pub=${publicationId}, customFields=${fields.length}`);
+    ctx.log(`Beehiiv addSubscriber: pub=${publicationId}, customFields=${fields.length}`);
 
     const data = await fetch(`${BASE_URL}/publications/${publicationId}/subscriptions`, {
       method: 'post',
@@ -94,7 +94,7 @@ async function addSubscriber({ email, firstName, lastName, source, publicationId
 
     return { success: false, error: data.message || 'Unknown error' };
   } catch (e) {
-    console.error('Beehiiv addSubscriber error:', redactTextForLog(e));
+    ctx.error('Beehiiv addSubscriber error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -108,9 +108,10 @@ async function addSubscriber({ email, firstName, lastName, source, publicationId
  *
  * @param {string} email
  * @param {string} publicationId
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {Promise<object|null>}
  */
-async function findSubscriber(email, publicationId) {
+async function findSubscriber(email, publicationId, { ctx = console } = {}) {
   try {
     const encodedEmail = encodeURIComponent(email);
     const searchData = await fetch(
@@ -127,7 +128,7 @@ async function findSubscriber(email, publicationId) {
     if (e.status === 404) {
       return null;
     }
-    console.error('Beehiiv findSubscriber error:', redactTextForLog(e));
+    ctx.error('Beehiiv findSubscriber error:', redactTextForLog(e));
     return null;
   }
 }
@@ -137,12 +138,13 @@ async function findSubscriber(email, publicationId) {
  *
  * @param {string} email
  * @param {string} publicationId
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {{ success: boolean, deleted?: boolean, skipped?: boolean, error?: string }}
  */
-async function removeSubscriber(email, publicationId) {
+async function removeSubscriber(email, publicationId, { ctx = console } = {}) {
   try {
     // Step 1: Look up the subscription
-    const subscription = await findSubscriber(email, publicationId);
+    const subscription = await findSubscriber(email, publicationId, { ctx });
 
     if (!subscription?.id) {
       return { success: true, skipped: true, reason: 'Subscriber not found' };
@@ -162,7 +164,7 @@ async function removeSubscriber(email, publicationId) {
 
     return { success: true, deleted: true, subscriptionId };
   } catch (e) {
-    console.error('Beehiiv removeSubscriber error:', redactTextForLog(e));
+    ctx.error('Beehiiv removeSubscriber error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -174,13 +176,14 @@ async function removeSubscriber(email, publicationId) {
  * A brand not yet onboarded logs a warning and gets null: the marketing sync skips
  * Beehiiv for it. Fix: run the manager's `newsletter` service.
  *
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {string|null} Publication ID or null if not configured
  */
-function getPublicationId() {
+function getPublicationId({ ctx = console } = {}) {
   const publicationId = instance().config?.marketing?.newsletter?.providers?.beehiiv?.publicationId;
 
   if (!publicationId) {
-    console.warn(
+    ctx.warn(
       'Beehiiv: marketing.newsletter.providers.beehiiv.publicationId is not set in config. '
       + 'Subscriber will NOT be added to a publication. '
       + 'Run OMEGA to populate.',
@@ -200,10 +203,11 @@ function getPublicationId() {
  * @param {string} [options.lastName]
  * @param {string} [options.source] - UTM source
  * @param {Array<{name: string, value: string}>} [options.customFields] - Pre-built custom fields
+ * @param {object} [options.ctx] - The Context to log through (default the console)
  * @returns {{ success: boolean, id?: string, error?: string }}
  */
-async function addContact({ email, firstName, lastName, company, source, customFields }) {
-  const publicationId = getPublicationId();
+async function addContact({ email, firstName, lastName, company, source, customFields, ctx = console }) {
+  const publicationId = getPublicationId({ ctx });
 
   if (!publicationId) {
     return { success: false, error: 'Publication not found' };
@@ -221,6 +225,7 @@ async function addContact({ email, firstName, lastName, company, source, customF
     source,
     publicationId,
     customFields: fields,
+    ctx,
   });
 }
 
@@ -228,16 +233,17 @@ async function addContact({ email, firstName, lastName, company, source, customF
  * Remove a contact from Beehiiv — resolves publication from config.
  *
  * @param {string} email
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {{ success: boolean, deleted?: boolean, skipped?: boolean, error?: string }}
  */
-async function removeContact(email) {
-  const publicationId = getPublicationId();
+async function removeContact(email, { ctx = console } = {}) {
+  const publicationId = getPublicationId({ ctx });
 
   if (!publicationId) {
     return { success: false, error: 'Publication not found' };
   }
 
-  return removeSubscriber(email, publicationId);
+  return removeSubscriber(email, publicationId, { ctx });
 }
 
 /**
@@ -247,16 +253,17 @@ async function removeContact(email) {
  * providers.
  *
  * @param {string} email
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {Promise<object|null>}
  */
-async function findContact(email) {
-  const publicationId = getPublicationId();
+async function findContact(email, { ctx = console } = {}) {
+  const publicationId = getPublicationId({ ctx });
 
   if (!publicationId) {
     return null;
   }
 
-  return findSubscriber(email, publicationId);
+  return findSubscriber(email, publicationId, { ctx });
 }
 
 /**
@@ -327,7 +334,7 @@ async function listSubscriptions({ status, expand } = {}) {
 
     return { success: false, error: `Pagination exceeded ${SUBSCRIPTION_MAX_PAGES} pages` };
   } catch (e) {
-    console.error('[@omega.js/backend:email:providers:beehiiv] listSubscriptions error:', e);
+    console.error('[@omega.js/backend:email:providers:beehiiv] listSubscriptions error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -402,7 +409,7 @@ async function resolveSegmentIds() {
   } catch (e) {
     // Thrown, not an empty map: an empty map reads as every key unknown, a coded
     // 400 config fault, while an outage is a code-less failure (success: false)
-    console.error('Beehiiv resolveSegmentIds error:', e);
+    console.error('Beehiiv resolveSegmentIds error:', redactTextForLog(e));
     throw e;
   }
 }
@@ -414,10 +421,11 @@ async function resolveSegmentIds() {
  * brand's publication.
  *
  * @param {object} options - title (required), subject (defaults to title),
- *   preheader, content (HTML body), contentTags (Beehiiv `content_tags`),
- *   status ('draft' or 'confirmed', the default, which sends), sendAt (an ISO
- *   datetime to schedule, 'now', or none for immediate), and segments /
- *   excludeSegments (Beehiiv segment IDs): a post naming either is email only
+ *   preheader, content (HTML body), tagged (whether omega put `utm_` values on its
+ *   links), contentTags (Beehiiv `content_tags`), status ('draft' or 'confirmed',
+ *   the default, which sends), sendAt (an ISO datetime to schedule, 'now', or none
+ *   for immediate), and segments / excludeSegments (Beehiiv segment IDs): a post
+ *   naming either is email only
  * @returns {{ success: boolean, id?: string, scheduled?: boolean, error?: string }}
  */
 async function createPost(options) {
@@ -427,7 +435,7 @@ async function createPost(options) {
     return { success: false, error: 'Publication not found' };
   }
 
-  const { title, subject, preheader, content, contentTags, status, sendAt, segments, excludeSegments } = options;
+  const { title, subject, preheader, content, tagged, contentTags, status, sendAt, segments, excludeSegments } = options;
 
   try {
     const body = {
@@ -439,6 +447,11 @@ async function createPost(options) {
     // Content
     if (content) {
       body.body_content = content;
+    }
+
+    // Beehiiv's own utm values off, so a link carries one set. Left out, its own setting holds.
+    if (tagged) {
+      body.utm_params_enabled = false;
     }
 
     // Tags (Beehiiv field is `content_tags`, array of strings)
@@ -502,7 +515,7 @@ async function createPost(options) {
 
     return { success: false, error: data.message || 'Unknown error' };
   } catch (e) {
-    console.error('Beehiiv createPost error:', e);
+    console.error('Beehiiv createPost error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }

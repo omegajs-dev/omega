@@ -8,6 +8,10 @@ class ServiceWorker {
     this.omega = omega;
     this._registration = null;
     this._messageHandlers = new Map();
+
+    // The page's registration, null where it registers none or it failed. The boot never waits
+    // for it, so whoever needs it does. It says nothing about an active worker: ready() does
+    this.registered = Promise.resolve(null);
   }
 
   // Check if service workers are supported
@@ -52,14 +56,16 @@ class ServiceWorker {
       const scope = options.scope || `${prefix}/`;
 
       // Register service worker
-      const registration = await navigator.serviceWorker.register(swUrl, {
+      const registering = navigator.serviceWorker.register(swUrl, {
         scope,
         updateViaCache: 'none'
       });
 
+      this.registered = registering.catch(() => null);
+
       // Store registration
+      const registration = await registering;
       this._registration = registration;
-      this.omega.state.serviceWorker = registration;
 
       // Wait for service worker to be ready
       await navigator.serviceWorker.ready;

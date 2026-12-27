@@ -1,5 +1,6 @@
 const moment = require('moment');
 
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
 
@@ -34,7 +35,7 @@ async function searchAndMatch(alert, ctx) {
       });
       return resolveMatchFromCharge({ charge, stripe, ctx });
     } catch (e) {
-      ctx.log(`Direct charge lookup failed for ${alert.chargeId}: ${e.message}`);
+      ctx.log(`Direct charge lookup failed for ${alert.chargeId}: ${redactTextForLog(e.message)}`);
     }
   }
 
@@ -81,7 +82,7 @@ async function searchAndMatch(alert, ctx) {
       });
       return resolveMatchFromCharge({ charge: fullCharge, stripe, ctx });
     } catch (e) {
-      ctx.log(`Failed to expand charge ${charge.id}: ${e.message}`);
+      ctx.log(`Failed to expand charge ${charge.id}: ${redactTextForLog(e.message)}`);
     }
   }
 
@@ -132,7 +133,7 @@ async function processDispute(match, alert, ctx) {
     } catch (e) {
       result.refundStatus = 'failed';
       result.errors.push(`Refund failed: ${e.message}`);
-      ctx.error(`Refund failed for charge ${match.chargeId}: ${e.message}`);
+      ctx.error(`Refund failed for charge ${match.chargeId}: ${redactTextForLog(e.message)}`);
     }
   }
 
@@ -147,7 +148,7 @@ async function processDispute(match, alert, ctx) {
     } catch (e) {
       result.cancelStatus = 'failed';
       result.errors.push(`Cancel failed: ${e.message}`);
-      ctx.error(`Cancel failed for sub ${match.subscriptionId}: ${e.message}`);
+      ctx.error(`Cancel failed for sub ${match.subscriptionId}: ${redactTextForLog(e.message)}`);
     }
   }
 
@@ -187,7 +188,7 @@ async function resolveMatchFromCharge({ charge, stripe, ctx }) {
       uid = customer.metadata?.uid || null;
       email = customer.email || null;
     } catch (e) {
-      ctx.error(`Failed to retrieve customer ${customerId}: ${e.message}`);
+      ctx.error(`Failed to retrieve customer ${customerId}: ${redactTextForLog(e.message)}`);
     }
   }
 

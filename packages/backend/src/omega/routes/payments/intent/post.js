@@ -8,6 +8,7 @@ import registry from '../../../libraries/payment/providers/index.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
 import { COLLECTION as CART_COLLECTION } from '@omega.js/client/modules/abandoned-cart.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { buildConfirmationUrl } from './confirmation-url.js';
 
 /**
@@ -39,7 +40,7 @@ export default async ({ ctx, omega, user, data }) => {
   // and an empty-token 403 ahead of it would reject all of that brand's checkouts.
   if (!ctx.isTesting()) {
     const recaptchaToken = data.verification?.['g-recaptcha-response'];
-    const recaptchaValid = await recaptcha.verify(recaptchaToken, { env: instanceEnv(omega) });
+    const recaptchaValid = await recaptcha.verify(recaptchaToken, { env: instanceEnv(omega), ctx });
     if (!recaptchaValid) {
       return ctx.respond('Request could not be verified', { code: 403 });
     }
@@ -213,11 +214,11 @@ export default async ({ ctx, omega, user, data }) => {
 
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to create ${provider} intent: uid=${uid}, product=${productId}, error=${e.message}`);
+    ctx.error(`Failed to create ${provider} intent: uid=${uid}, product=${productId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not start your checkout right now. Please try again shortly.', { code: 500 });
   }
 
-  ctx.log(`${provider} intent created: id=${result.id}, url=${result.url}`);
+  ctx.log(`${provider} intent created: id=${result.id}`);
 
   // Only the provider's own ids are added now, never the status: the webhook may
   // already have completed this intent
@@ -241,6 +242,7 @@ export default async ({ ctx, omega, user, data }) => {
       }
     });
 
+  // Never printed: whoever holds the link can open the checkout. The lines above name its ids
   return ctx.respond({
     id: result.id,
     orderId: orderId,
@@ -251,7 +253,7 @@ export default async ({ ctx, omega, user, data }) => {
     attribution: {
       cookies: Object.keys(attribution?.cookies || {}),
     },
-  });
+  }, { log: false });
 };
 
 /**

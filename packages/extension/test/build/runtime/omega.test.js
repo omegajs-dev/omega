@@ -57,6 +57,11 @@ async function startApi(t, answer = { ok: true }) {
 const IDENTITY = { uid: 'user-1', email: 'one@example.com', displayName: 'One', photoURL: 'https://example.com/one.png', emailVerified: true };
 const DOCUMENT = { subscription: { product: { id: 'premium' }, status: 'active' } };
 
+// Runs in a page with no Firebase, which starts with nobody: it starts with <person> in their place.
+const startsAs = (person, document) => {
+  omega.auth._handleAuthStateChange = async () => { omega.auth.begin(person)({ document }); };
+};
+
 describe('Omega in the real contexts: one instance per context, the context members, auth.user a User', { skip: chromeMissing(__dirname) }, () => {
   let extension;
   before(async () => { extension = await omegaExtension(); });
@@ -119,13 +124,12 @@ describe('Omega in the real contexts: one instance per context, the context memb
     }, IDENTITY.uid);
 
     // The page's own boot, its session staged signed in: the push is the real sync's.
-    const pageDocument = await popup.run(async (hosting, document, identity) => {
+    await popup.run(startsAs, IDENTITY, DOCUMENT);
+    const pageDocument = await popup.run(async (hosting) => {
       window.OMEGA_BUILD_JSON.config.dev = { ports: { hosting } };
-      const user = new omega.auth.user.constructor(document, identity);
-      omega.auth.listen = (options, callback) => (callback || options)({ user, denied: false, stale: false });
       await omega.initialize();
-      return user.toJSON();
-    }, api.port, DOCUMENT, IDENTITY);
+      return omega.auth.user.toJSON();
+    }, api.port);
     // The page's start does not wait for its push
     await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.authenticated), true), { timeout: SPAWN_TIMEOUT });
     const landed = await extension.inWorker(userFacts);
@@ -196,7 +200,11 @@ describe('Omega in the real contexts: one instance per context, the context memb
 
   test('background lands nothing from a page whose uid is not its session\'s', async (t) => {
     const popup = await extension.openPage(t, 'popup');
-    await extension.inWorker(() => { omega.auth._firebaseAuth = stagedSession(null); });
+    // The pages of the case before have told background of their person
+    await extension.inWorker(async () => {
+      omega.auth._firebaseAuth = stagedSession(null);
+      await omega.auth.handleAuthStateChange(null);
+    });
 
     const { signInWaiting, ...answer } = await popup.run((payload) => omega.messenger.send({ destination: 'background', command: 'omega:syncAuth', payload }), { ...IDENTITY, document: DOCUMENT });
 
@@ -537,18 +545,15 @@ omega.initialize();
      */
     async function startingPopup(t, { as = null, isHeld = false } = {}) {
       const popup = await extension.openPage(t, 'popup');
+      if (as) await popup.run(startsAs, as, {});
       await popup.run((ports, person, holds) => {
         const { config } = window.OMEGA_BUILD_JSON;
         config.dev = { ...config.dev, ports };
         delete config.cloud;
         Object.assign(window, { signIns: [], signOuts: 0 });
         omega.auth.signInWithCustomToken = async (token) => { window.signIns.push(token); };
-        omega.auth.signOut = async () => { window.signOuts += 1; };
-        if (person) {
-          const state = { user: new omega.auth.user.constructor({}, person), denied: false, stale: false };
-          omega.auth.listen = (options, callback) => (callback || options)(state);
-          omega.auth.sessionUser = async () => person;
-        }
+        omega.auth._signOutSession = async () => { window.signOuts += 1; };
+        if (person) omega.auth.sessionUser = async () => person;
 
         const { send } = omega.messenger;
         const { promise, resolve } = Promise.withResolvers();
@@ -663,12 +668,14 @@ describe('background and a popup that follows the account', { skip: chromeMissin
   let firebase;
   let identity;
   let ports;
+  let target;
   let built;
   before(async () => {
     firebase = await startFirebase({ projectId: 'demo-omega-extension-follow', prefix: 'omega-extension-follow-', rules: RULES });
     identity = await identityServer();
     ports = { ...firebase.ports, hosting: identity.ports.hosting };
-    built = await bundledTarget({ ...BRAND, cloud: { provider: 'firebase', config: { ...BRAND.cloud.config, ...firebase.config.cloud.config } }, ports });
+    target = { ...BRAND, cloud: { provider: 'firebase', config: { ...BRAND.cloud.config, ...firebase.config.cloud.config } }, ports };
+    built = await bundledTarget(target);
   });
   after(() => Promise.all([identity?.close(), firebase?.stop()]));
 
@@ -686,15 +693,16 @@ describe('background and a popup that follows the account', { skip: chromeMissin
    * A Chrome of the case's own with one person signed in, in background and in an open popup.
    * @param {object} t - The case.
    * @param {number} [firestore] - The port the popup finds the database at, the emulator's own unless named.
-   * @returns {Promise<{extension: object, popup: object, uid: string, write: Function}>} `write(changes)` lays them over the record.
+   * @param {string} [dir] - The folder of a build of the case's own, the suite's unless named.
+   * @returns {Promise<{extension: object, popup: object, uid: string, email: string, write: Function}>} `write(changes)` lays them over the record.
    */
-  async function signedIn(t, firestore = ports.firestore) {
+  async function signedIn(t, firestore = ports.firestore, dir = built) {
     const record = settledDoc(plan('premium'));
-    const { uid } = await firebase.account({ doc: record });
+    const { uid, email } = await firebase.account({ doc: record });
     // What the emulator takes for a custom token of this person
     const token = JSON.stringify({ uid });
     identity.answers(TOKEN_ROUTE, { token });
-    const extension = await omegaExtension({ built });
+    const extension = await omegaExtension({ built: dir });
     t.after(() => extension.close());
     await signIn(t, extension, { token, uid });
 
@@ -702,7 +710,7 @@ describe('background and a popup that follows the account', { skip: chromeMissin
     // Background's own read said nothing of a plan: it has the popup's word for it
     await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.plan), 'premium'), wait);
 
-    return { extension, popup, uid, write: (changes) => firebase.seed(`users/${uid}`, { ...record, ...changes }) };
+    return { extension, popup, uid, email, write: (changes) => firebase.seed(`users/${uid}`, { ...record, ...changes }) };
   }
 
   /** A port of the case's own that hands each connection on to the database, and `close()`, which takes it away for good. */
@@ -813,6 +821,30 @@ describe('background and a popup that follows the account', { skip: chromeMissin
     const isBack = await happensWithin(t, async () => assert.ok((await signedInAt()).includes(true)), { timeout: 750, interval: 1 });
     assert.strictEqual(isBack, false);
     assert.strictEqual(identity.asked(TOKEN_ROUTE).length, handed, 'and no token was handed out for one');
+  });
+
+  test('the worker and the popup say who has signed in, who is back in the next worker and who has signed out, by the id, and no line holds the address', async (t) => {
+    // As it ships: any other build prints each binding for the developer, the account whole
+    const { extension, popup, uid, email } = await signedIn(t, ports.firestore, await bundledTarget({ ...target, isShipped: true }));
+    const said = (lines) => lines.map((line) => line.match(/Signed (?:in|out): .*/)?.[0]).filter(Boolean);
+    // Read while they are signed in: an object printed tells what it holds now
+    const [first, open] = [await extension.workerConsole(), await popup.console()];
+
+    await extension.stopWorker(t);
+    // A message wakes the next worker, which waits for the debugger until it is attached
+    const waking = popup.run(async () => { await omega.messenger.send({ destination: 'background', command: 'nobody-answers' }); });
+    await extension.attachWorker();
+    await waking;
+    await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.state?.user.uid ?? null), uid), wait);
+    await popup.run(async () => { await omega.auth.signOut(); });
+    await t.waitFor(async () => assert.strictEqual(await popup.run(() => omega.auth.user.authenticated), false), wait);
+    const [second, page] = [await extension.workerConsole(), await popup.console()];
+
+    const [signedInLine, signedOutLine] = [`Signed in: uid=${uid}`, `Signed out: uid=${uid}`];
+    assert.deepStrictEqual({ first: said(first), second: said(second), popup: said(page) }, {
+      first: [signedInLine], second: [signedInLine, signedOutLine], popup: [signedInLine, signedOutLine],
+    });
+    assert.deepStrictEqual([...first, ...open, ...second, ...page].filter((line) => line.includes(email)), []);
   });
 
   // One that came back would end the sign-in a person starts right after

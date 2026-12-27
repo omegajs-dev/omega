@@ -74,7 +74,7 @@ function createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey }) {
      * Whether the password signs in (non-mutating check). Only Google's own word makes it wrong.
      *
      * @returns {Promise<boolean>}
-     * @throws {Error} No answer; or, with `refused: true`, Google's words for a check it refused
+     * @throws {Error} No answer; or, with `unchecked: true`, Google's words for a check it refused
      */
     async verifyPassword(email, password) {
       const noAnswer = (why) => new Error(`Google gave no answer to the password check of ${email}: ${why}`);
@@ -104,7 +104,7 @@ function createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey }) {
       if (WRONG_PASSWORD.includes(words.split(' ')[0])) {
         return false;
       }
-      throw Object.assign(new Error(words), { refused: true });
+      throw Object.assign(new Error(words), { unchecked: true });
     },
 
     /**

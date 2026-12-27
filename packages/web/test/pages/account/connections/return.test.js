@@ -16,6 +16,8 @@ const path = require('node:path');
 const { brandPage } = require('../../../lib/brand-page.js');
 const { CORE_DIR } = require('../../../lib/web-target.js');
 const { callbackCard } = require('../../../lib/account-markup.js');
+const { claimsOf, CLOUD } = require('../../../lib/google-auth.js');
+const { keptSession } = require('../../../lib/kept-session.js');
 
 const PAGE = path.join(CORE_DIR, 'js', 'pages', 'connections', 'callback', 'index.js');
 const TOKENIZE = 'POST /omega/user/connections';
@@ -25,6 +27,9 @@ const RETURN_URL = '/dashboard/channels?tab=live#connections';
 
 // Longer than the beat the success exit waits, so the visitor sees the confirmation before the page moves.
 const PAST_THE_BEAT = 2000;
+
+/** The page a provider leads back to: it names its own path, by which it takes the code out of its address. */
+const callbackMarkup = async () => `<html data-page-path="/connections/callback"><body>${await callbackCard(LOGO)}</body></html>`;
 
 /**
  * Boot the REAL callback page against one tokenize answer and report where it
@@ -41,7 +46,7 @@ const PAST_THE_BEAT = 2000;
 async function bootCallback(t, { answer, search = '?code=auth-code-784&state=encrypted-state' } = {}) {
   const { call, page, requests, clock } = await brandPage({
     url: `https://brand.test/connections/callback${search}`,
-    html: `<html data-page-path="/connections/callback"><body>${await callbackCard(LOGO)}</body></html>`,
+    html: await callbackMarkup(),
     routes: {
       '/omega/health': { body: '' },
       ...(answer ? { [TOKENIZE]: answer } : {}),
@@ -86,6 +91,28 @@ describe('connections-return', () => {
 
     assert.deepStrictEqual(sent, [{ action: 'tokenize', code: 'auth-code-784', encryptedState: 'encrypted-state' }]);
     assert.strictEqual(address, 'https://brand.test/connections/callback?scope=mail');
+  });
+
+  test('the code goes out once, as the person whose session the browser kept, and not before the page knows them', async (t) => {
+    const kept = keptSession({ uid: 'u1', email: 'a@brand.test' });
+    t.after(kept.settle);
+    const { call, requests } = await brandPage({
+      url: 'https://brand.test/connections/callback?code=auth-code-784&state=encrypted-state',
+      html: await callbackMarkup(),
+      routes: { ...kept.routes, '/omega/health': { body: '' }, [TOKENIZE]: { json: { success: false, message: 'Token exchange failed' } }, [LOGO]: { abort: true } },
+      modules: { callback: PAGE, visit: path.join(__dirname, '..', '..', '..', 'lib', 'page', 'auth.js') },
+    });
+    await kept.keep(call);
+    await call(async ({ visit, callback }, config) => {
+      await visit.boot(config);
+      await callback.default();
+    }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD });
+    assert.deepStrictEqual(requests(TOKENIZE), []);
+
+    kept.settle();
+
+    await t.waitFor(async () => assert.strictEqual(await call(() => document.getElementById('error-message').textContent), 'Token exchange failed'), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual(requests(TOKENIZE).map(({ headers }) => claimsOf(headers.authorization).email), ['a@brand.test']);
   });
 
   test('a returned returnUrl is where the success exit lands', async (t) => {

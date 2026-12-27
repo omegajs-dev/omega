@@ -1,6 +1,10 @@
 # CLI: Logs Commands
 
-Fetch or stream Cloud Function logs from Google Cloud Logging. Requires `gcloud` CLI installed and authenticated. Auto-resolves the project ID from `service-account.json`, `.firebaserc`, or `GCLOUD_PROJECT`.
+Fetch or stream Cloud Function logs from Google Cloud Logging. Requires `gcloud` CLI installed and authenticated.
+
+- **The project is the config's `cloud.config.projectId`**, else the one of the Firebase key (the target root, then the brand's `.omega/secrets/`), else the one in `.firebaserc`, else `GCLOUD_PROJECT`.
+  - A `demo-` project lives on this computer alone, and so does `demo-project`, the answer when nothing names one. `logs` then says so, names where a project is set, and asks Google nothing.
+- `resolveProjectId` in `src/cli/utils/project-id.js` answers it for the scaffold, `logs`, `serve`, and `auth:*` and `firestore:*` on the emulator.
 
 > Run every command of this page inside the backend target. At a brand root it takes `--target=<name>`: `npx omega logs:read --target=backend`.
 
@@ -20,10 +24,21 @@ npx omega logs:tail --fn omega_paymentsWebhookOnWrite      # Stream filtered liv
 ```
 
 - Both commands save what they read to `dist/production.log`, one entry of raw JSON per line (overwritten on each run).
-- **A line names a person by user id**, never by address or name ([logging.md](../shared/logging.md#pii-and-secrets)), so search for the uid.
 - **One copy of a function serves many requests at once**, so the lines of several mix. Each line of a request carries that request's id.
 
 **Cloud Logs vs Local Logs:** These commands query **production** Google Cloud Logging. For **local/dev** logs, read `dist/dev.log` (from `npx omega serve`) or `dist/emulator.log` (from `npx omega emulator` and `npx omega test`) directly: they are plain text files, not gcloud ([logging.md](logging.md#log-files)).
+
+## Following one person
+
+- A line names a person by user id, never by address or name ([logging.md](../shared/logging.md#whose-line-it-is)). So two searches tell what happened to somebody:
+
+```bash
+npx omega logs:read --since 7d --search "<uid>"         # every line about that person
+npx omega logs:read --since 7d --search "<request id>"  # one request, from its first line
+```
+
+- The first finds their requests, their sign-up, payments and mails, the scheduled jobs, and what an admin did to them.
+- The second takes the request's id from a line of the first. It also shows the lines from before the sign-in, which name nobody.
 
 ## Flags
 

@@ -1,4 +1,5 @@
 import path from 'path';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 
 /**
@@ -118,7 +119,7 @@ export default async ({ ctx, omega, user, data }) => {
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to change plan via ${provider}: uid=${uid}, sub=${resourceId}, product=${productId}, frequency=${frequency}, error=${e.message}`);
+    ctx.error(`Failed to change plan via ${provider}: uid=${uid}, sub=${resourceId}, product=${productId}, frequency=${frequency}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not change your plan right now. Please try again shortly.', { code: 500 });
   }
 

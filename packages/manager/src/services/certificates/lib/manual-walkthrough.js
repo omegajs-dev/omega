@@ -93,24 +93,24 @@ function findIssuedCert({ certPath, portalLabel, startedAt, rejected, env }) {
  * @param {Object} options
  * @param {string} options.type - Certificate type (e.g. DEVELOPER_ID_INSTALLER_G2)
  * @param {string} options.certPath - Where the .cer must land
- * @param {object} options.tree - The brand's signing tree (@omega.js/devkit/signing-tree)
+ * @param {Function} options.signingFile - The service's lookup of a signing file's row
  * @param {string} options.teamId - Apple team ID (CSR subject)
  * @param {object} [options.env] - What the prompts, openssl and the Downloads folder read (default `process.env`)
  * @returns {Promise<{ installed: boolean }>}
  */
-async function runManualCertWalkthrough({ type, certPath, tree, teamId, env }) {
+async function runManualCertWalkthrough({ type, certPath, signingFile, teamId, env }) {
   const portalLabel = portalLabelOf(type);
   const startedAt = Date.now();
 
   // The same CSR machinery as the automatable types: key + CSR generated
   // once, reused forever — the issued cert must pair with this key or the
   // .p12 export (and CI signing) has nothing to pair with.
-  getCSRContent(type, tree, teamId, { env });
+  getCSRContent(type, signingFile, teamId, { env });
 
   // Picker-friendly copy: the portal's file dialog starts in Downloads, and
   // some browsers filter for the .certSigningRequest extension.
   const uploadName = `omega-${type}.certSigningRequest`;
-  jetpack.copy(tree.find(`csr/${type}/request.csr`).path, join(downloadsDir({ env }), uploadName), { overwrite: true });
+  jetpack.copy(signingFile('APPLE_CERTIFICATE_REQUEST', { type }).path, join(downloadsDir({ env }), uploadName), { overwrite: true });
 
   const g2Note = type.endsWith('_G2')
     ? `\n           ${chalk.dim('(asked for a profile type? choose "G2 Sub-CA")')}`

@@ -37,8 +37,8 @@ Because `client` is schema-typed as a string, "Disable permanently" opts the PRO
 (`advertising.providers.adsense: false`) rather than landing `client: false`, which would fail
 validation forever.
 
-**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` with the `adsense.readonly`
-scope, shared by every brand of the company ([cloud.md](cloud.md#config)).
+**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, on the Google sign-in
+shared by every brand of the company ([cloud.md](cloud.md#config)).
 
 ## Gotcha
 

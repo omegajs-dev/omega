@@ -51,7 +51,7 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
 
 ### The links of a mail
 
-- [test/lib/_mail-links.js](../../packages/backend/test/lib/_mail-links.js) reads a drawn mail's links as a mail app does: `hrefOf(html, words)` is the address of the one link that says these words, `valuesOf(address)` the values it carries, and `linkOf(html, words)` both, the `utm_` values apart from the rest.
+- [test/lib/_mail-links.js](../../packages/backend/test/lib/_mail-links.js) reads a drawn mail's links as a mail app does: `hrefOf(html, words)` is the address of the one link that says these words, `valuesOf(address)` the values it carries, and `linkOf(html, words)` both, the `utm_` values apart from the rest. `webLinksOf(html)` answers each link to a website that way.
 
 ### A deploy
 
@@ -119,7 +119,6 @@ npx omega test
 - A consumer run, and a self-test against any other project `OMEGA_TEST_BOOT_PROJECT` names, keep the real home in the verb: it records its brand and reads the real list, which a sub-brand needs to find its parent.
 - Every suite file runs on a throwaway home of its own, taken by the test door ([testing.md](../shared/testing.md)). Under the verb it starts with a copy of the verb's brand list, so a suite still finds a parent, and a temp brand a framework suite loads lands only in that copy.
   - A case that needs a brand list of its own hands the code an `env` naming one, `ownEnv({ OMEGA_HOME: mkTmp('my-home-') })` ([testing.md](../shared/testing.md#a-tests-environment)).
-- `Omega.initialize` loads the framework's own templates with `record: false`, so no backend start records them.
 - The function scan firebase-tools runs at an emulator boot or a deploy builds its own environment, with no `OMEGA_HOME`, so `Omega.initialize` records nothing in it (`FUNCTIONS_CONTROL_API` is `true` there); the verb that started it has already recorded the brand.
 
 ### The runner
@@ -254,6 +253,8 @@ Under `omega test`, `omega dev` and `omega emulator` no backend code reads or wr
   - The same table (`EMULATED_SERVICES`) gives every boot its `--only` list, under `omega test`, `omega dev` and `omega emulator` alike, so a service that starts always has its address set.
   - Storage has two: `FIREBASE_STORAGE_EMULATOR_HOST` (`127.0.0.1:<port>`) for firebase-admin, and `STORAGE_EMULATOR_HOST` (`http://127.0.0.1:<port>`) for a plain `@google-cloud/storage` client. A test that uploads needs no guard of its own.
   - The boot hands its functions the same addresses (`stackEnv()`, [src/cli/utils/stack-env.js](../../packages/backend/src/cli/utils/stack-env.js)), so a service firebase.json leaves out, which firebase-tools never starts, answers nothing rather than going live.
+  - **The npm of a stack gets no registry and does not retry** (`FIREBASE_NPM`, beside `stackEnv()`). firebase-tools asks npm for a newer `firebase-functions` on every load and stands still until it answers. A long wait loses the next Firestore event.
+    - So a function that runs npm inside the emulator, or under `omega serve`, reaches no registry.
   - Each stack has a temp folder of its own (`oemu-<random>`), gone when the stack ends: firebase-tools deletes the uploads in its temp folder as it stops, and one shared by two stacks would take the other's.
   - A stack ended by force leaves its folder, and the next boot removes it once the hub file in it names a process that is gone. One with no hub file yet, or a running one's, is never touched.
 - **The backup steps aside.** `POST /admin/backup` exports through a Google client that reads no emulator variable, so outside production it exports nothing and answers `{ skipped: true, reason }`.
@@ -631,13 +632,15 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 |---|---|---|
 | `content/templates.test.js` | MJML rendering for card/plain/order/feedback | No |
 | `content/link-values.test.js` | The values of every link in a finished mail and newsletter | No |
+| `content/utm-config.test.js` | The `utm_` values a brand's config sets, turns off or leaves to omega, on every kind of mail | No |
 | `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
 | `testing-capture.test.js` | The [testing-mode capture](#testing-mode-email-capture--how-a-test-reads-what-was-sent): the gate, the store, the summary, and the mailer's seam | No |
 | `transactional.test.js` | Transactional email building (output shape assertions) | No |
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
 | `transactional-send.test.js` | Single transactional send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign, and the clear that leaves nothing of it at SendGrid ([below](#a-live-campaign)) | Only its two live cases |
-| `campaigns/provider-off.test.js` | A due campaign or newsletter whose roles are off: nothing is written or asked, and the reason names the line or the key. With the newsletter on and no key, the issue is written and its report mailed | No |
+| `campaigns/provider-off.test.js` | A due campaign or newsletter whose roles are off, and one of omega's own whose `recurring` switch is: nothing is written or asked, and the reason names the line or the key. A campaign that names no list goes out through SendGrid alone | No |
+| `campaigns/recurring.test.js` | Which of omega's own campaigns a run makes and puts right, by their switches, and what a run of the AI newsletter leaves | Only its live run |
 | `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering | No |
 | `newsletter/theme.test.js` | The newsletter's colors: from `brand.color`, from a written theme, or omega's own | No |

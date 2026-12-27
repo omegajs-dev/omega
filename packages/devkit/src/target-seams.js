@@ -12,8 +12,9 @@
  */
 const fs = require('node:fs');
 const jetpack = require('fs-jetpack');
+const { typedFileKeys } = require('@omega.js/config');
 
-const { deriveSigningEnv, signingPathCandidates, signingValueKind, SIGNING_FILE_KEYS } = require('./signing-env.js');
+const { deriveSigningEnv, signingPathCandidates, signingValueKind } = require('./signing-env.js');
 const { resolveServiceAccountPath } = require('./service-account.js');
 
 // The env schema's name for the backend deploy credential
@@ -33,7 +34,7 @@ const CERTIFICATES_WALK = 'omega manage --service certificates';
  * @returns {string}
  */
 function resolveSigningFile(value, key) {
-  return SIGNING_FILE_KEYS.includes(key) && signingValueKind(value) === 'path'
+  return typedFileKeys('desktop').includes(key) && signingValueKind(value) === 'path'
     ? fs.readFileSync(value).toString('base64')
     : value;
 }

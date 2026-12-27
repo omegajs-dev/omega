@@ -2,7 +2,8 @@
  * Test: the env a stack boots on. Its temp folder: a boot clears the one a
  * force-ended stack left, and no other. The proof is the hub's locator file in it:
  * one naming a pid that still runs, or none yet, may be another session's stack, so
- * that folder is never touched. And whose env it is built from: the caller's, else the process's.
+ * that folder is never touched. Whose env it is built from: the caller's, else the process's.
+ * And its npm, which never waits for a registry.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,12 +12,17 @@ const assert = require('node:assert/strict');
 const jetpack = require('fs-jetpack');
 const { describe, test, mkTmp, ownEnv, applyEnv, changedEnvNames } = require('@omega.js/backend/test');
 const { stackEnv } = require('../../../dist/cli/utils/stack-env.js');
+const { NO_REGISTRY } = require('../../../dist/vendor/devkit/test/loopback-registry.js');
 
 // Set once for the whole file: the temp folder every boot here sits in, which Node reads off the
 // process alone, and a name only this file sets, so what a boot reads says whose env it was.
 const TEMP = fs.realpathSync(mkTmp('omega-stack-env-'));
 const PROBE = 'STACK_ENV_PROBE';
 applyEnv({ TMPDIR: TEMP, TEMP, TMP: TEMP, [PROBE]: 'process' });
+
+// What firebase-tools asks npm each time it loads the functions, and how long it stands still for the answer at most.
+const VERSION_ASK = ['show', 'firebase-functions', '--json=true'];
+const ASK_LIMIT = 10000;
 
 const locator = (pid) => JSON.stringify({ version: '15.38.1', origins: ['http://127.0.0.1:4400'], pid });
 
@@ -58,5 +64,16 @@ describe('the env a boot is built on', () => {
     t.after(removeTemp);
 
     assert.strictEqual(env[PROBE], 'process');
+  });
+});
+
+describe('the npm of a boot', () => {
+  test('the emulator\'s ask for a newer firebase-functions is refused at once, where the caller\'s npm would try for a minute', (t) => {
+    const { env, removeTemp } = stackEnv({}, { https: false, warn: () => {}, env: ownEnv(NO_REGISTRY) });
+    t.after(removeTemp);
+
+    const { error, stdout } = spawnSync('npm', VERSION_ASK, { env, encoding: 'utf8', timeout: ASK_LIMIT });
+    assert.strictEqual(error, undefined, 'npm ended by itself');
+    assert.strictEqual(JSON.parse(stdout).error.code, 'ECONNREFUSED', 'and it did ask, of a registry that refuses');
   });
 });

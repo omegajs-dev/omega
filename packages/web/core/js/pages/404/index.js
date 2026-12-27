@@ -1,5 +1,6 @@
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { shownLink } from '@omega.js/client/modules/shown-link.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 
 // Module
@@ -43,7 +44,7 @@ function setupPage() {
     url.searchParams.set('404Fixer', 'trailing-slash');
 
     // Log
-    console.log(`Redirecting to ${url.toString()}`);
+    console.log(`Redirecting to ${shownLink(url.toString())}`);
 
     // Redirect
     setTimeout(function () {
@@ -52,5 +53,5 @@ function setupPage() {
   }
 
   // Report to Sentry
-  omega.sentry.captureException(new Error(`404 at ${window.location.href}`));
+  omega.sentry.captureException(new Error(`404 at ${shownLink(window.location.href)}`));
 }

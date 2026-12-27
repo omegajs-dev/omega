@@ -1,7 +1,7 @@
 /**
  * The names in braces a campaign's settings may hold, `{brand.name}` or `{date.month}`,
- * and the values they are filled with. The campaign send and the newsletter generator
- * both fill them in here (docs/backend/marketing-campaigns.md).
+ * and the values they are filled with. The campaign send, the newsletter generator and the
+ * `utm_` values of every mail all fill them in here (docs/backend/marketing-campaigns.md).
  */
 const { template } = require('node-powertools');
 const { mapStrings } = require('@omega.js/config/map-strings');
@@ -29,10 +29,11 @@ const MONTH_NAMES = [
  *
  * @param {object} [settings] - The campaign's settings, never written to
  * @param {object} [brand]
+ * @param {object} [more] - Further groups of names, `{ mail: { name: 'Digest' } }` for `{mail.name}`
  * @returns {object} The copy; a name with no value is left out of its text
  */
-function resolveTemplateVars(settings, brand) {
-  const context = buildTemplateContext(brand, settings);
+function resolveTemplateVars(settings, brand, more) {
+  const context = { ...buildTemplateContext(brand, settings), ...more };
 
   return mapStrings(settings, (text) => {
     if (!text.includes('{')) {

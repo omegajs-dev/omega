@@ -1,9 +1,9 @@
 /**
  * The ONE cascade: the levels in order, the lookups that answer which level's file
- * or folder wins, the reading of a path typed in a `.env`, and the tree that also
- * says where a new file goes. Wherever two levels can hold the same thing at one
- * relative path, the strongest level holding it wins, and nothing is ever copied
- * down a level. The config chain and the `.env` folds read the same order.
+ * or folder wins, and the reading of a path typed in a `.env`. Wherever two levels
+ * can hold the same thing, the strongest level holding it wins, and nothing is ever
+ * copied down a level. The config chain and the `.env` folds read the same order,
+ * and held-file.js finds a file the env schema names through it.
  * The rule: docs/shared/rulings.md.
  */
 
@@ -66,14 +66,15 @@ function fileAt(root, relPath) {
 
 /**
  * The one walk over the levels, strongest first, every lookup below is.
- * @param {string|string[]} relPath
+ * @param {string|string[]|Object<string, string>} relPath - As levelFile takes it.
  * @param {object} options - levelFile's options
  * @param {function(string): boolean} isHeld - Whether a candidate path holds the thing looked for.
  * @returns {{ path: string, level: string }|null}
  */
 function strongestLevel(relPath, { targetRoot, brandRoot, companyRoot, frameworkRoot, env = process.env }, isHeld) {
-  const names = [].concat(relPath);
-  names.forEach(assertLevelPath);
+  const everyLevel = typeof relPath === 'string' || Array.isArray(relPath);
+  const namesAt = (level) => [].concat((everyLevel ? relPath : relPath[level]) ?? []);
+  LEVELS.flatMap(namesAt).forEach(assertLevelPath);
 
   // Each root is asked only when no stronger level answers, because resolving a company
   // loads its brand.
@@ -85,6 +86,9 @@ function strongestLevel(relPath, { targetRoot, brandRoot, companyRoot, framework
   };
 
   for (const level of [...LEVELS].reverse()) {
+    const names = namesAt(level);
+    if (names.length === 0) continue;
+
     const root = roots[level]();
     const found = root && names.map((name) => path.join(root, name)).find(isHeld);
     if (found) return { path: found, level };
@@ -94,9 +98,9 @@ function strongestLevel(relPath, { targetRoot, brandRoot, companyRoot, framework
 }
 
 /**
- * The strongest level holding a file. With a list of paths the first level holding
- * ANY of them wins, and inside one level the list order decides. A level with no root is skipped.
- * @param {string|string[]} relPath - One relative path, or a list of them.
+ * The strongest level holding a file. Of a list, the first level holding ANY wins, then the list
+ * order. A level with no root is skipped, and so is one a map of level to path does not name.
+ * @param {string|string[]|Object<string, string>} relPath - One path, a list, or that map.
  * @param {object} options - Each root is the folder that level keeps this kind of file under.
  * @param {string} [options.targetRoot]
  * @param {string} [options.brandRoot] - The brand (or standalone-project) root.
@@ -156,19 +160,4 @@ function shownValue(value) {
   return `a value of ${value.length} characters, not shown because it looks like no file name`;
 }
 
-/**
- * One folder a brand and its company both hold, each file in it looked up on its own.
- * @param {string} folder - Relative to the brand root and the company tree alike.
- * @param {object} input - levelFile's `brandRoot`, `companyRoot` and `env`.
- * @returns {{ dirs: string[], find: Function, path: Function }} `dirs` the folder at each level, brand
- *   first, for a message only; `find(rel)` levelFile's `{ path, level }` or null; `path(rel)` where that
- *   file is written: the place it is held, else the company's folder, so its brands share it, else the brand's.
- */
-function levelTree(folder, { brandRoot, env, companyRoot = resolveCompanyRoot(brandRoot, { env }) }) {
-  const dirs = [brandRoot, companyRoot].filter(Boolean).map((root) => path.join(root, folder));
-  const find = (rel) => levelFile(path.join(folder, rel), { brandRoot, companyRoot });
-
-  return { dirs, find, path: (rel) => find(rel)?.path || path.join(dirs.at(-1), rel) };
-}
-
-module.exports = { LEVELS, levelFile, levelDir, levelTree, typedFile, shownValue, fileAt };
+module.exports = { LEVELS, levelFile, levelDir, typedFile, shownValue, fileAt };

@@ -21,7 +21,7 @@ const { CloudflareAPI } = require('../edge/lib/cloudflare-api.js');
 const { SendGridAPI } = require('./lib/sendgrid-api.js');
 
 // What account and payment email needs too, so it runs with marketing switched off
-const ACCOUNT_EMAIL_OPERATIONS = ['domain-auth', 'link-branding', 'unsubscribe-groups'];
+const ACCOUNT_EMAIL_OPERATIONS = ['permissions', 'domain-auth', 'link-branding', 'unsubscribe-groups'];
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,

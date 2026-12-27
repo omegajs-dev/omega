@@ -1,8 +1,9 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
-const { loadJSON } = require('./setup-tests/helpers');
 const { pointAtEmulator } = require('../../test/emulator-admin.js');
+const { resolveProjectId } = require('../utils/project-id');
+const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 
 /**
  * Initialize firebase-admin for CLI commands.
@@ -42,11 +43,10 @@ async function initFirebase({ firebaseProjectPath, emulator, env = process.env }
   }
 
   // Production: use the authored service-account chain (target root → brand secrets)
-  const { resolveServiceAccountPath } = require('../utils/stage-functions');
   const serviceAccountPath = resolveServiceAccountPath(firebaseProjectPath);
   if (!serviceAccountPath) {
     throw new Error(
-      `Missing service-account.json (target root or the brand's .omega/secrets/)\n`
+      `Missing ${SERVICE_ACCOUNT_FILE} (target root or the brand's .omega/secrets/)\n`
       + `  Download it from Firebase Console > Project Settings > Service Accounts`,
     );
   }
@@ -62,32 +62,4 @@ async function initFirebase({ firebaseProjectPath, emulator, env = process.env }
   return { admin, projectId };
 }
 
-function resolveProjectId(projectDir, { env = process.env } = {}) {
-  // Try config/omega.json5 (resolved — a brand-level cloud.config counts)
-  const { hasOmegaConfig, loadConfig } = require('@omega.js/config');
-  if (hasOmegaConfig(projectDir)) {
-    try {
-      const config = loadConfig(projectDir, 'backend', { env }).config;
-      if (config.cloud?.config?.projectId) {
-        return config.cloud.config.projectId;
-      }
-    } catch (e) {
-      // Fall through
-    }
-  }
-
-  // Try .firebaserc
-  try {
-    const rc = loadJSON(path.join(projectDir, '.firebaserc'));
-    if (rc.projects?.default) {
-      return rc.projects.default;
-    }
-  } catch (e) {
-    // Fall through
-  }
-
-  // Fallback to env
-  return env.GCLOUD_PROJECT || 'demo-project';
-}
-
-module.exports = { initFirebase, resolveProjectId };
+module.exports = { initFirebase };

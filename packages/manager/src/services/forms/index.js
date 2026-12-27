@@ -6,8 +6,7 @@
  *   1. SLAPFORM_SERVICE_ACCOUNT (.env path to the SA JSON): full create +
  *      manage; a missing formId plus `templateFormId` mints the brand's own
  *      form and writes its id back into omega.json5.
- *   2. SLAPFORM_API_KEY: recognized, product-API management not wired yet.
- *   3. Dashboard: interactive runs paste the form id back, or Disable
+ *   2. Dashboard: interactive runs paste the form id back, or Disable
  *      (`slapform.enabled: false`); other runs skip cleanly.
  */
 const chalk = require('chalk').default;
@@ -102,13 +101,6 @@ module.exports.run = createServiceRunner({
     }
 
     if (!db) {
-      if (env.SLAPFORM_API_KEY) {
-        return {
-          skip: true,
-          reason: 'SLAPFORM_API_KEY recognized, but product-API management is not wired yet: use the operator SA (SLAPFORM_SERVICE_ACCOUNT) or the dashboard',
-        };
-      }
-
       // The shared setup contract: the operator SA is asked for right
       // here — most brands are not the Slapform operator and answer Disable,
       // which retires the ask for good.

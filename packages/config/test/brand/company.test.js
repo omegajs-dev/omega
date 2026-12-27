@@ -11,7 +11,8 @@
  * test must never read or write the developer's real registry.
  */
 const assert = require('node:assert/strict');
-const { describe, test, start, captureConsole, changedEnvNames, writeTree, describeRun } = require('@omega.js/devkit/test');
+const { describe, test, start, captureConsole, changedEnvNames, mkTmp, writeTree, describeRun } = require('@omega.js/devkit/test');
+const { isInTemp } = require('@omega.js/devkit/temp-dir');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -79,10 +80,24 @@ function copiedBrand(name) {
 /** The brand list of <env> as its file holds it. */
 const listText = (env) => fs.readFileSync(registryFile({ env }), 'utf8');
 
-/** Fails unless <warnings> is the one line that names both folders of `acme`. */
-function assertToldOfBoth(warnings, { listed, copy }) {
+/** Fails unless <warnings> is the one line that names both folders of the brand <id>. */
+function assertToldOfBoth(warnings, { id = 'acme', listed, copy }) {
   assert.strictEqual(warnings.length, 1, warnings.join('\n'));
-  assert.ok(warnings[0].endsWith(`Brand acme is in two folders on this machine. brands.json keeps ${listed}; this run is in ${copy}. To use this one, delete or rename the other, then run any omega verb here.`), warnings[0]);
+  assert.ok(warnings[0].endsWith(`Brand ${id} is in two folders on this machine. brands.json keeps ${listed}; this run is in ${copy}. To use this one, delete or rename the other, then run any omega verb here.`), warnings[0]);
+}
+
+// Two brands of this repo stand for folders outside the temp folder, which no scratch folder
+// can. The cases only read them.
+const PACKAGES = path.join(__dirname, '..', '..', '..');
+const [SANDBOX, NAKED] = ['sandbox-brand', 'naked-brand'].map((folder) => path.join(PACKAGES, '..', 'brands', folder));
+const CHECKOUT_IN_TEMP = isInTemp(PACKAGES) && 'the whole checkout is in the temp folder';
+
+/** A copy of the sandbox brand in the temp folder, and an empty brand list beside it. */
+function sandboxCopy() {
+  const root = mkTmp('omega-config-company-temp-copy-');
+  const copy = path.join(root, 'copy');
+  fs.cpSync(path.join(SANDBOX, 'config'), path.join(copy, 'config'), { recursive: true });
+  return ownHome({ home: path.join(root, 'home'), copy });
 }
 
 /**
@@ -363,6 +378,87 @@ describe('company', () => {
     assert.strictEqual(resolveCompany(copy, undefined, { env }).dir, path.join(copy, 'company'));
   });
 
+  // ─── The temp folder, and a folder outside of it ───
+  describe('a brand in a folder outside the temp folder', { skip: CHECKOUT_IN_TEMP }, () => {
+    test('a run in it takes the line back from a copy in the temp folder, and says so once with both folders', (t) => {
+      const { env, copy } = sandboxCopy();
+      loadConfig(copy, undefined, { env });
+      const warnings = captureConsole(t, ['warn', 'error']);
+
+      loadConfig(SANDBOX, undefined, { env });
+
+      const { root, name, url } = readRegistry({ env })['sandbox-brand'];
+      assert.deepStrictEqual({ root, name, url }, { root: SANDBOX, name: 'Sandbox Brand', url: 'https://sandbox-brand.example.com' });
+      assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+      assert.ok(warnings[0].endsWith(`Brand sandbox-brand: brands.json named a copy in the temp folder, ${copy}. It names this folder now: ${SANDBOX}.`), warnings[0]);
+
+      const taken = listText(env);
+      loadConfig(SANDBOX, undefined, { env });
+      assert.strictEqual(listText(env), taken);
+      assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+    });
+
+    test('a copy in the temp folder gives the line back when its config does not parse, too', (t) => {
+      const { env, copy } = sandboxCopy();
+      loadConfig(copy, undefined, { env });
+      fs.writeFileSync(path.join(copy, 'config', 'omega.json5'), `{ brand: { id: 'sandbox-brand', name: `);
+      captureConsole(t, ['warn', 'error']);
+
+      loadConfig(SANDBOX, undefined, { env });
+
+      assert.strictEqual(readRegistry({ env })['sandbox-brand'].root, SANDBOX);
+    });
+
+    test('it keeps its line from a run in a copy in the temp folder, which is told of both', (t) => {
+      const { env, copy } = sandboxCopy();
+      loadConfig(SANDBOX, undefined, { env });
+      const before = listText(env);
+      const warnings = captureConsole(t, ['warn', 'error']);
+
+      loadConfig(copy, undefined, { env });
+
+      assert.strictEqual(listText(env), before);
+      assertToldOfBoth(warnings, { id: 'sandbox-brand', listed: SANDBOX, copy });
+    });
+
+    test('it keeps its line from another folder outside the temp folder, which is told of both', (t) => {
+      const { env } = ownHome({ home: mkTmp('omega-config-company-outside-home-') });
+      loadConfig(SANDBOX, undefined, { env });
+      const before = listText(env);
+      const warnings = captureConsole(t, ['warn', 'error']);
+
+      recordBrand({ id: 'sandbox-brand', root: NAKED, name: 'Sandbox Brand', url: 'https://sandbox-brand.example.com' }, { env });
+
+      assert.strictEqual(listText(env), before);
+      assertToldOfBoth(warnings, { id: 'sandbox-brand', listed: SANDBOX, copy: NAKED });
+    });
+  });
+
+  test('a brand in the temp folder that no line names yet gets one, and is told nothing', (t) => {
+    const { root, env } = ownHome(homeFixture('company-temp-first', {
+      'brand/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' } }`,
+    }));
+    const warnings = captureConsole(t, ['warn', 'error']);
+
+    loadConfig(path.join(root, 'brand'), undefined, { env });
+
+    assert.strictEqual(readRegistry({ env }).acme.root, path.join(root, 'brand'));
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  // ─── The starter configs ───
+  for (const [folder, id] of [['backend/templates', 'my-app'], ['web/scaffold', 'my-brand'], ['desktop/src/defaults', 'myapp'], ['extension/src/defaults', 'my-brand']]) {
+    test(`the starter config in packages/${folder} loads, and is never written as a brand`, () => {
+      const { env } = ownHome({ home: mkTmp('omega-config-company-starter-home-') });
+
+      const { config } = loadConfig(path.join(PACKAGES, folder), undefined, { env });
+
+      assert.strictEqual(config.brand.id, id);
+      assert.deepStrictEqual(readRegistry({ env }), {});
+    });
+  }
+
+  // ─── What a write keeps, drops and logs ───
   test('recordBrand: a line whose root is gone is pruned on the next write', () => {
     const { root, env } = ownHome(homeFixture('company-registry-prune', {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,

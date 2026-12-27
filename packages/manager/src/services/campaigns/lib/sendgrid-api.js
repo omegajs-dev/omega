@@ -6,12 +6,18 @@
  *
  * Auth: SENDGRID_API_KEY in the brand .env.
  */
+const { refusedCall } = require('@omega.js/config');
+
+const { callText } = require('../../../lib/key-permissions.js');
+
 const SENDGRID_API_BASE = 'https://api.sendgrid.com/v3';
 
 class SendGridAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
     this.apiKey = options.apiKey || env.SENDGRID_API_KEY;
+    // Not enumerable: a client that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: env });
   }
 
   async makeRequest(endpoint, options = {}) {
@@ -43,10 +49,19 @@ class SendGridAPI {
         || response.statusText;
       const error = new Error(`SendGrid API error (${response.status}): ${message}`);
       error.status = response.status;
+      if (response.status === 403) {
+        refusedCall(error, { key: 'SENDGRID_API_KEY', call: callText(endpoint, options), said: message, env: this.env });
+      }
       throw error;
     }
 
     return data;
+  }
+
+  /** The scopes this key holds, which SendGrid tells every key. */
+  async getScopes() {
+    const { scopes } = await this.makeRequest('/scopes');
+    return scopes;
   }
 
   // ========== Marketing lists ==========

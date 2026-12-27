@@ -1,18 +1,18 @@
 // Build-layer tests for what the build bakes as OMEGA_BUILD_JSON: one wrapper,
 // `{ config, package, mode, license, builtAt }`, on every surface.
-// main / preload carry the WHOLE resolved config (an esbuild define plus the
-// banner): a packaged main process boots from it, and neither is a public surface.
 // The renderer gets the browser-safe subset (@omega.js/config's clientConfig) in
 // the ONE `dist/build.js` every view's shell loads first, as web and the extension
-// do. Its bundle is readable from DevTools, so the GCP account facts and the
-// brand's provisioning sections stay out of it.
+// do. main / preload carry that subset and what the main process reads beside it
+// (mainConfig), as an esbuild define plus the banner. Anyone can unpack a packaged
+// app, so the GCP account facts and the brand's provisioning sections stay out of all three.
 
 const path = require('path');
 const fs = require('fs');
 const vm = require('vm');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, before, inApp, steps, mkTmp } = require('@omega.js/desktop/test');
 const { SRC: DIST, inProject, endOf } = require('../../lib/_in-project.js');
+const { builtApp, bootBuiltApp } = require('../../lib/_built-app.js');
 
 const TASK = path.join(DIST, 'gulp', 'tasks', 'bundle.js');
 const PAGE_TEMPLATE = path.join(DIST, 'config', 'page-template.html');
@@ -73,8 +73,6 @@ async function inStagedProject(fn, others = {}) {
     fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.writeFileSync(full, contents);
   };
-  write('src/main.js', 'globalThis.__main = OMEGA_BUILD_JSON.config.brand.id;\n');
-  write('src/preload.js', 'globalThis.__preload = OMEGA_BUILD_JSON.config.brand.id;\n');
   write('src/assets/js/components/main/index.js', [
     'try { globalThis.__fromWindow = window.OMEGA_BUILD_JSON.config.brand.id; } catch (e) { globalThis.__fromWindow = null; }',
     '',
@@ -107,19 +105,6 @@ describe('build json bake: one wrapper, one dist/build.js for the renderer', () 
       assert.strictEqual(blob.mode.environment, 'production');
       assert.strictEqual(blob.mode.build, true);
     }
-  }));
-
-  test('main and preload keep the WHOLE resolved config: the main process boots from it', step(() => {
-    const { composeBuildJson } = require(TASK);
-
-    const buildJson = composeBuildJson(INPUT());
-
-    assert.strictEqual(buildJson.config.platforms.windows.signing, 'cloud');
-    assert.strictEqual(buildJson.config.certificates.providers.apple.teamId, 'TEAM');
-    assert.strictEqual(buildJson.config.cloud.billingAccount, '01ABCD-234567-89EFGH');
-    // Plus the build facts main reads off it
-    assert.strictEqual(buildJson.config.version, '3.1.4');
-    assert.strictEqual(buildJson.config.dev.ports.backend, 5002);
   }));
 
   test('the RENDERER snapshot carries the client subset, and no credential section at all', step(() => {
@@ -192,13 +177,6 @@ describe('build json bake: one wrapper, one dist/build.js for the renderer', () 
       vm.runInNewContext(fs.readFileSync(loader, 'utf8'), loaded);
       vm.runInNewContext(source, loaded);
       assert.strictEqual(loaded.__fromWindow, 'staged');
-
-      // main and preload still carry the WHOLE config as a define: they are
-      // Node, and a packaged main boots from it inside the asar.
-      const mainBundle = fs.readFileSync(path.join(tmp, 'dist', 'main.bundle.js'), 'utf8');
-      assert.ok(mainBundle.includes('OMEGA_BUILD_JSON'), `expected ${JSON.stringify(mainBundle)} to include ${JSON.stringify('OMEGA_BUILD_JSON')}`);
-      assert.ok(mainBundle.includes('01ABCD-234567-89EFGH'), `expected ${JSON.stringify(mainBundle)} to include ${JSON.stringify('01ABCD-234567-89EFGH')}`);
-      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'preload.bundle.js')), true);
     });
   }));
 
@@ -212,4 +190,77 @@ describe('build json bake: one wrapper, one dist/build.js for the renderer', () 
       }, others);
     }));
   }
+});
+
+// What a brand's config says that no part of its app reads: one value of each path, found nowhere else.
+const OWNERS_ONLY = {
+  'cloud.billingAccount': 'billingAccounts/01FEDC-765432-10ABCD',
+  'cloud.organizationId': '987654321012',
+  'account.admins': 'owner@whole-brand.test',
+  certificates: 'WHOLE_BRAND_CERTIFICATE',
+  marketing: 'whole-brand-campaign-list',
+  targets: 'whole-brand-storefront',
+};
+
+const WHOLE_BRAND = {
+  brand: { id: 'whole-brand', name: 'Whole Brand', url: 'https://whole-brand.test', contact: { email: 'support@whole-brand.test' } },
+  cloud: {
+    provider: 'firebase',
+    config: { projectId: 'demo-whole-brand' },
+    billingAccount: OWNERS_ONLY['cloud.billingAccount'],
+    organizationId: OWNERS_ONLY['cloud.organizationId'],
+  },
+  account: { admins: [{ email: OWNERS_ONLY['account.admins'], account: true }] },
+  certificates: { providers: { apple: { certificates: [{ type: OWNERS_ONLY.certificates }] } } },
+  marketing: { campaigns: { providers: { sendgrid: { listId: OWNERS_ONLY.marketing } } } },
+  targets: {
+    [OWNERS_ONLY.targets]: { type: 'web' },
+    desktop: {
+      type: 'desktop',
+      windows: { main: { width: 910 } },
+      startup: { mode: 'hidden' },
+      autoUpdate: { enabled: false },
+      releases: { enabled: false },
+    },
+  },
+};
+
+describe('build json bake: a production app of a brand whose config says more than the app needs', () => {
+  let root = null;
+
+  before(async () => {
+    root = await builtApp({ environment: 'production', files: { 'config/omega.json5': JSON.stringify(WHOLE_BRAND) } });
+    bootBuiltApp(root);
+  });
+
+  test('neither node bundle holds a value of a section the app never reads', () => {
+    const heldBy = (bundle) => {
+      const source = fs.readFileSync(path.join(root, 'dist', bundle), 'utf8');
+      return Object.keys(OWNERS_ONLY).filter((at) => source.includes(OWNERS_ONLY[at]));
+    };
+
+    assert.deepStrictEqual({ main: heldBy('main.bundle.js'), preload: heldBy('preload.bundle.js') }, { main: [], preload: [] });
+  });
+
+  inApp('boot', ({ test, waitFor, omega }) => {
+    test('the app starts on the config it was packed with: its check passes and its window opens as the brand set it', async () => {
+      const win = await waitFor(() => omega.windows.get('main'));
+      return { initialized: omega._initialized, width: win.getBounds().width };
+    }, (value) => assert.deepStrictEqual(value, { initialized: true, width: 910 }));
+
+    test('its main process has the sections it reads, the web config of its cloud, the brand and the build facts', () => {
+      const { windows, startup, autoUpdate, cloud, brand, runtime, environment, version, target, backend, buildTime } = omega.config;
+      return {
+        windows, mode: startup.mode, updates: autoUpdate.enabled, project: cloud.config.projectId, name: brand.name,
+        facts: { runtime, environment, version, target, backend, buildTime: typeof buildTime },
+      };
+    }, (value) => assert.deepStrictEqual(value, {
+      windows: { main: { width: 910 } },
+      mode: 'hidden',
+      updates: false,
+      project: 'demo-whole-brand',
+      name: 'Whole Brand',
+      facts: { runtime: 'electron', environment: 'production', version: '1.0.0', target: 'desktop', backend: false, buildTime: 'number' },
+    }));
+  });
 });

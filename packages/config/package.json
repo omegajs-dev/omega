@@ -25,11 +25,14 @@
     "./env-schema": "./src/env-schema.js",
     "./env-delivery": "./src/env-delivery.js",
     "./env-needs": "./src/env-needs.js",
+    "./env-permissions": "./src/env-permissions.js",
     "./env-when": "./src/env-when.js",
+    "./held-file": "./src/held-file.js",
     "./site-global": "./src/site-global.js",
     "./switches": "./src/switches.js",
     "./payment-cadences": "./src/payment-cadences.js",
     "./target-types": "./src/target-types.js",
+    "./utm": "./src/utm.js",
     "./winback": "./src/winback.js"
   },
   "scripts": {

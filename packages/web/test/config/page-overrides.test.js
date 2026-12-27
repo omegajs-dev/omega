@@ -46,6 +46,51 @@ function makeConsumer(frontmatter, layout = 'blueprint/index') {
   return consumerDir;
 }
 
+// A site with each section on that a page can turn off
+const allOn = {
+  ...bareData,
+  analytics: { providers: { google: { id: 'G-1' }, meta: { id: '1580' } } },
+  captcha: { providers: { recaptcha: { siteKey: 'site-key' } } },
+  cloud: { config: { apiKey: 'web-key', projectId: 'demo-switches' } },
+  forms: { providers: { slapform: { formId: 'form-1' } } },
+  inbound: chatOn.inbound,
+  monitoring: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } },
+  payment: {
+    currency: 'USD',
+    products: [{ id: 'pro', name: 'Pro', type: 'subscription' }],
+    providers: { stripe: { publishableKey: 'pk_test_1' }, paypal: { clientId: 'paypal-1' } },
+  },
+};
+
+// What a page writes under `config:` → what it is given of that section, from the site's own.
+// One with nothing left is an empty one, which every reader on a page takes as off.
+const nothing = () => ({});
+const PAGE_SWITCHES = [
+  [{ monitoring: false }, nothing],
+  [{ monitoring: { providers: { sentry: false } } }, nothing],
+  [{ captcha: false }, nothing],
+  [{ captcha: { providers: { recaptcha: false } } }, nothing],
+  [{ payment: false }, nothing],
+  [{ forms: false }, nothing],
+  [{ inbound: false }, nothing],
+  [{ cloud: false }, nothing],
+  [{ payment: { providers: { stripe: false } } }, (site) => ({ ...site, providers: { paypal: { clientId: 'paypal-1' } } })],
+  [{ analytics: { providers: { google: false } } }, (site) => ({ ...site, providers: { meta: { id: '1580' } } })],
+];
+
+// One build for all of them, since no case changes it: a page each, at its place in the list
+let switched;
+function switchedPages() {
+  if (!switched) {
+    const consumerDir = makeConsumer([]);
+    PAGE_SWITCHES.forEach(([block], index) => {
+      fs.writeFileSync(path.join(consumerDir, 'pages', `${index}.md`), `---\nlayout: core/root\npermalink: /${index}/\nconfig: ${JSON.stringify(block)}\n---\n`);
+    });
+    switched = buildSite(consumerDir, allOn, { environment: 'development' }, 'page-config-switches');
+  }
+  return switched;
+}
+
 describe('page-config-overrides', () => {
   test('a page `config:` block overrides the brand config for that page only', async () => {
     const consumerDir = makeConsumer([
@@ -100,6 +145,41 @@ describe('page-config-overrides', () => {
 
     assert.ok(!pages.get('/').includes('Object.assign(self.OMEGA_BUILD_JSON.config'));
   });
+
+  for (const [index, [block, given]] of PAGE_SWITCHES.entries()) {
+    test(`a page that writes \`config: ${JSON.stringify(block)}\` is given the section as it turned it, never the site's own`, async () => {
+      const pages = await switchedPages();
+      const [section] = Object.keys(block);
+      const site = readBuildJson(pages).config[section];
+
+      assert.ok(Object.keys(site).length, 'the site itself has the section on');
+      assert.deepStrictEqual(readPageConfig(pages, pages.get(`/${index}/`))[section], given(site));
+    });
+  }
+
+  /** What a page is given of `client`, for a brand that writes this under it and a page that writes that. */
+  async function clientGiven(brands, pages) {
+    // The one layout that moves no config section itself
+    const consumerDir = makeConsumer([`config: ${JSON.stringify({ client: pages })}`], 'core/root');
+    const built = await buildSite(consumerDir, { ...bareData, client: brands }, { environment: 'development' }, 'page-config-client-off');
+    return readPageConfig(built, built.get('/')).client;
+  }
+
+  test('a client section the brand turned off with a bare `false` stays off under a page\'s own line about it, until the page turns it on', async () => {
+    const quiet = { config: { autoRequest: 0 } };
+    const brands = { pushNotifications: false };
+
+    assert.strictEqual((await clientGiven(brands, { pushNotifications: quiet })).pushNotifications.enabled, false);
+    assert.strictEqual((await clientGiven(brands, { pushNotifications: { ...quiet, enabled: true } })).pushNotifications.enabled, true);
+  });
+
+  for (const [named, brands] of [['`auth`, which has no switch of its own', { auth: false }], ['a key of the brand\'s own', { newsBar: false }]]) {
+    test(`any other \`false\` under \`client\` reaches a page as the brand wrote it: ${named}`, async () => {
+      const [key] = Object.keys(brands);
+
+      assert.strictEqual((await clientGiven(brands, { pushNotifications: { config: { autoRequest: 0 } } }))[key], false);
+    });
+  }
 
   test('restating a config section BARE in a page is a build error naming the file and the key', async () => {
     const consumerDir = makeConsumer([

@@ -47,12 +47,9 @@ const appState = {
     const previousQuitAt   = previous.lastQuitAt || null;
     appState._recoveredFromCrash = !isFirstLaunch && previousSentinel && !previousQuitAt;
 
-    // Version detection. Prefer the cross-context omega.getVersion() helper —
-    // it tries `app.getVersion()` first (authoritative in main, reads asar
-    // package.json in packaged builds) and falls back to project package.json.
-    const currentVersion  = omega.config.app?.version
-                         || omega.getVersion()
-                         || null;
+    // Version detection, by omega.getVersion(): `app.getVersion()` first (authoritative
+    // in main, reads asar package.json in packaged builds), else the project's package.json.
+    const currentVersion  = omega.getVersion() || null;
     const previousVersion = previous.version || null;
     const versionChanged  = currentVersion && previousVersion && currentVersion !== previousVersion;
 

@@ -72,7 +72,7 @@ async function leaveLists({ ctx, user }) {
   }
 
   try {
-    const results = await ctx.email.remove(user.email);
+    const results = await ctx.email.remove(user.email, { uid: user.uid });
     const failed = failedProviders(results);
 
     // The uid and how many providers answered: each provider's own payload
@@ -84,7 +84,7 @@ async function leaveLists({ ctx, user }) {
       ctx.error(`onDelete: Marketing remove failed for ${user.uid} at ${failed.roles.join(', ')}: ${redactTextForLog(failed.error)}`);
     }
   } catch (e) {
-    ctx.error('onDelete: Marketing remove failed:', e);
+    ctx.error('onDelete: Marketing remove failed:', redactTextForLog(e));
   }
 }
 

@@ -1,6 +1,6 @@
 // Tests for src/lib/preflight.js: the gate run before any service. The keys a
 // service is missing come from @omega.js/config's one function (names only,
-// values NEVER printed); the scopes come from the REQUIRES registry, checked
+// values NEVER printed); the scopes come from the row of Google's sign-in, checked
 // against the token store's granted-scopes record. Plus the run/skip/strict
 // verdicts, the walkthrough content, and the runManage wiring.
 
@@ -9,6 +9,7 @@ const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole } = require('@om
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
 
@@ -16,7 +17,7 @@ const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
 // temp home, never the developer's ~/.omega.
 require('../../lib/machine-floor.js');
 
-const { resolveCompany } = require('@omega.js/config');
+const { envSchemaEntry, googleScopes, resolveCompany } = require('@omega.js/config');
 
 const { REQUIRES, SERVICE_ORDER } = require('../../../src/config.js');
 const { runPreflight, readTokenStore } = require('../../../src/lib/preflight.js');
@@ -24,6 +25,7 @@ const { runManage } = require('../../../src/manage.js');
 const { googleTokenStorePath } = require('../../../src/lib/google-auth.js');
 const { installedMachine } = require('../../lib/fake-claude.js');
 const { CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
+const { missingPermissionsSaid } = require('../../lib/edge-fixture.js');
 
 // Preflight checks must be deterministic regardless of the shell's exports
 applyEnv(CREDENTIAL_NAMES);
@@ -37,6 +39,10 @@ const GOOGLE_CLIENT = { GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: SECRET_VAL
 
 // The Google OAuth client is a cloud key, asked only once the project is a real one
 const REAL_PROJECT = { cloud: { provider: 'firebase', config: { projectId: 'preflight-live' } } };
+
+// A whole Google sign-in but for the AdSense box, which its owner left empty, and what is said of it
+const ADSENSE_LEFT_EMPTY = { access_token: 'tok', scopes: googleScopes().filter((scope) => !scope.includes('adsense')), account_email: 'ops@example.test' };
+const ADSENSE_LINE = 'The Google sign-in is missing the permission "View your AdSense data": without it omega cannot read the site\'s state in AdSense. ';
 
 function stageTokenStore(tokens) {
   const root = mkTmp('omega-preflight-');
@@ -99,7 +105,8 @@ function stageCompanyBrand({ envFile = true } = {}) {
 
 // ─── runManage wiring ───────────────────────────────────────────────────────
 
-function stageBrand({ projectId } = {}) {
+/** A brand on disk with one web target: `projectId` gives it a cloud project, `adsense` an AdSense client. */
+function stageBrand({ projectId, adsense } = {}) {
   const root = mkTmp('omega-preflight-brand-');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({
     name: 'preflight-brand',
@@ -108,12 +115,13 @@ function stageBrand({ projectId } = {}) {
   }, null, 2));
   fs.mkdirSync(path.join(root, 'config'));
   const cloud = projectId ? `\n  cloud: { provider: 'firebase', config: { projectId: '${projectId}' } },` : '';
+  const advertising = adsense ? `\n  advertising: { providers: { adsense: { client: '${adsense}' } } },` : '';
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
   brand: {
     id: 'preflight-brand',
     name: 'Preflight Brand',
     url: 'https://preflight-brand.test',
-  },${cloud}
+  },${cloud}${advertising}
   targets: {
     web: { type: 'web' },
   },
@@ -195,6 +203,34 @@ describe('preflight', () => {
     assert.deepStrictEqual(preflight(t, ['search'], REAL_PROJECT, { brandRoot: full, vars: GOOGLE_CLIENT }).gates, {});
   });
 
+  test('preflight: a sign-in that grants nothing leaves each Google service missing the scopes it needs, and no other service any', (t) => {
+    const missing = {
+      cloud: ['firebase', 'cloud-platform', 'cloud-billing', 'userinfo.email'],
+      analytics: ['analytics.edit'],
+      search: ['webmasters', 'siteverification'],
+      advertising: ['adsense.readonly'],
+    };
+    const brandConfig = { ...REAL_PROJECT, analytics: { providers: { google: { propertyId: '123456' } } }, advertising: { providers: { adsense: { client: 'ca-pub-1' } } } };
+    const brandRoot = stageTokenStore({ access_token: 'tok', scopes: [] });
+
+    const { findings } = preflight(t, SERVICE_ORDER, brandConfig, { brandRoot, vars: GOOGLE_CLIENT });
+
+    const found = findings.filter((finding) => finding.missingScopes.length > 0)
+      .map(({ service, missingScopes }) => [service, missingScopes.map((scope) => scope.replace('https://www.googleapis.com/auth/', '')).sort()]);
+    assert.deepStrictEqual(Object.fromEntries(found), Object.fromEntries(Object.entries(missing).map(([service, scopes]) => [service, scopes.sort()])));
+  });
+
+  test('preflight: a box left empty at the sign-in is named by its line, for the one service that needs it', (t) => {
+    const brandConfig = { ...REAL_PROJECT, analytics: { providers: { google: { propertyId: '123456' } } }, advertising: { providers: { adsense: { client: 'ca-pub-1' } } } };
+
+    const { gates, log } = preflight(t, ['cloud', 'analytics', 'search', 'advertising'], brandConfig, { brandRoot: stageTokenStore(ADSENSE_LEFT_EMPTY), vars: GOOGLE_CLIENT });
+
+    assert.deepStrictEqual(Object.keys(gates), ['advertising']);
+    const said = stripVTControlCharacters(log);
+    assert.ok(said.includes(ADSENSE_LINE), said);
+    assert.strictEqual(said.split('is missing the permission').length - 1, 1, said);
+  });
+
   test('preflight: readTokenStore, a real store round-trips and a pre-tracking store grants nothing', () => {
     const root = stageTokenStore({ access_token: 'tok', scopes: ['a', 'b'], account_email: 'me@example.test' });
     const store = readTokenStore({ brandRoot: root, companyRoot: null });
@@ -274,7 +310,7 @@ describe('preflight', () => {
     assert.match(log, /reconciles the zone, DNS records/);                     // why it matters
     assert.match(log, /CLOUDFLARE_TOKEN=<value>/);                             // the exact .env line
     assert.match(log, /https:\/\/dash\.cloudflare\.com\/profile\/api-tokens/); // where the value comes from
-    assert.match(log, /Create a token with Zone edit/);                        // the hint
+    assert.ok(log.includes(envSchemaEntry('CLOUDFLARE_TOKEN').hint), log);     // the row's own hint
     assert.match(log, /npm run manage -- --service=edge/);                     // the rerun verb
   });
 
@@ -350,12 +386,9 @@ describe('preflight', () => {
   });
 
   // ─── Registry sanity ────────────────────────────────────────────────────────
-  test('preflight registry: every REQUIRES key is a real service, and its scopes are Google scopes', () => {
-    for (const [serviceName, declaration] of Object.entries(REQUIRES)) {
+  test('preflight registry: every REQUIRES key is a real service', () => {
+    for (const serviceName of Object.keys(REQUIRES)) {
       assert.ok(SERVICE_ORDER.includes(serviceName), `${serviceName} is not in SERVICE_ORDER`);
-      for (const scope of declaration.scopes || []) {
-        assert.match(scope, /^https:\/\/www\.googleapis\.com\/auth\//, `${serviceName} scope ${scope}`);
-      }
     }
   });
 
@@ -390,6 +423,20 @@ describe('preflight', () => {
     assert.match(log, /⚑ Skipped, needs an interactive run/,'a consent gap belongs in the pending aggregate, not only in the walkthrough scroll-back');
     assert.match(log, /search\/preflight/, 'the ⚑ line names the service');
     assert.match(log, /npm run manage -- --service=search/);
+  });
+
+  test('runManage: with nobody to answer, a box left empty is named before the first service, and the summary lists it and is a warning', async (t) => {
+    const root = stageBrand({ projectId: 'preflight-live', adsense: 'ca-pub-0000000000000000' });
+    jetpack.write(googleTokenStorePath({ brandRoot: root, companyRoot: null }), ADSENSE_LEFT_EMPTY);
+    const lines = captureConsole(t);
+
+    await withStreams(false, () => runManage(root, { service: 'advertising', env: ownEnv(GOOGLE_CLIENT) }));
+
+    const printed = stripVTControlCharacters(lines.join('\n'));
+    const [before] = printed.split('[ADVERTISING]');
+    assert.ok(before.includes(ADSENSE_LINE), before);
+    assert.strictEqual(missingPermissionsSaid(lines).split(ADSENSE_LINE).length - 1, 1, printed);
+    assert.match(printed, /⚠ Summary/);
   });
 
   test('runManage: the cycle continues past preflight skips (absorb, never crash)', async () => {

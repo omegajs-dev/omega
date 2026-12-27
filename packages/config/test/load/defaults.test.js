@@ -13,8 +13,9 @@ const {
   schemaDefaults, defaultsOver, planMerge, setAtPath, loadConfig, validateConfig,
 } = require('../../src/index.js');
 const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../../src/schema.js');
+const { marketingOn } = require('../../src/env-when.js');
 const { onUnlessOff } = require('../../src/switches.js');
-const { ownHome } = require('../lib/_machine-home.js');
+const { loadUnderCompany } = require('../lib/_under-company.js');
 
 /** A brand fixture holding only <contents> as its config/omega.json5. */
 const makeBrand = (name, contents) => writeTree({ 'config/omega.json5': contents }, `omega-config-${name}-`);
@@ -22,21 +23,8 @@ const makeBrand = (name, contents) => writeTree({ 'config/omega.json5': contents
 /** The web config of a brand, its website and its company, each saying what is given here of the sign-in providers, or nothing. */
 function signInConfig({ brand, company, web } = {}) {
   const providers = (said) => (said === undefined ? {} : { auth: { providers: said } });
-  const root = writeTree({
-    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-    'parent/company/config/omega.json5': JSON.stringify(providers(company)),
-    'brand/config/omega.json5': JSON.stringify({
-      brand: { id: 'mini', name: 'MiniCo' }, company: { id: 'acme-co' }, ...providers(brand), targets: { web: { type: 'web', ...providers(web) } },
-    }),
-  }, 'omega-config-sign-in-');
-  const { env } = ownHome({
-    home: path.join(root, 'home'),
-    parent: { id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' },
-  });
 
-  const { config, errors } = loadConfig(path.join(root, 'brand'), 'web', { env });
-  assert.deepStrictEqual(errors, []);
-  return config;
+  return loadUnderCompany({ brand: providers(brand), company: providers(company), web: providers(web) });
 }
 
 // ─── connections: the packaged card table ───
@@ -60,11 +48,36 @@ describe('defaults', () => {
     assert.strictEqual(defaults.repo, undefined);
   });
 
-  test('schemaDefaults: marketing email is on, the newsletter and the clean-up of contacts are off', () => {
-    const { campaigns, newsletter, prune } = schemaDefaults().marketing;
+  test('a brand that writes nothing has both mailing lists and the cart reminders on, and what omega sends by itself and the clean-up of contacts off', () => {
+    const { marketing: { campaigns, newsletter, prune }, payment } = loadUnderCompany();
 
-    assert.deepStrictEqual({ campaigns: campaigns.enabled, newsletter: newsletter.enabled, prune: prune.enabled }, { campaigns: true, newsletter: false, prune: false });
+    assert.deepStrictEqual({
+      campaigns: campaigns.enabled,
+      newsletter: newsletter.enabled,
+      cartReminders: payment.cartReminders?.enabled,
+      sales: campaigns.recurring?.enabled,
+      weekly: newsletter.recurring?.enabled,
+      prune: prune.enabled,
+    }, { campaigns: true, newsletter: true, cartReminders: true, sales: false, weekly: false, prune: false });
   });
+
+  for (const [list, other] of [['campaigns', 'newsletter'], ['newsletter', 'campaigns']]) {
+    test(`marketing.${list}.recurring.enabled: a \`true\` of the brand or of its company alone turns that one on, and the brand's own answer wins over its company's`, () => {
+      const recurring = (section) => ({ marketing: { [list]: { recurring: section } } });
+      const on = (written) => {
+        const config = loadUnderCompany(written);
+
+        return { [list]: marketingOn(`${list}.recurring`)(config), [other]: marketingOn(`${other}.recurring`)(config) };
+      };
+
+      assert.deepStrictEqual(on({ brand: recurring({ enabled: true }) }), { [list]: true, [other]: false }, 'the brand\'s');
+      assert.deepStrictEqual(on({ company: recurring({ enabled: true }) }), { [list]: true, [other]: false }, 'its company\'s');
+
+      for (const own of [{ enabled: false }, { enabled: null }, false, null]) {
+        assert.deepStrictEqual(on({ brand: recurring(own), company: recurring({ enabled: true }) }), { [list]: false, [other]: false }, `the brand's ${JSON.stringify(own)} over its company's true`);
+      }
+    });
+  }
 
   test('schemaDefaults: owner-only decisions and provisioned ids carry NO default', () => {
     // Nothing here has a sane framework answer: secrets live in .env, ids are

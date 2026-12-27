@@ -17,7 +17,7 @@ const logger = build.logger('bundle');
 const path = require('path');
 const glob = require('glob').globSync;
 const jetpack = require('fs-jetpack');
-const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, readSiblingOrigin, envPorts, targetNameFromDir, hasTargetOfType, missingEnvKeys } = require('@omega.js/config');
+const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, readSiblingOrigin, envPorts, targetNameFromDir, hasTargetOfType, missingEnvKeys, mainConfig } = require('@omega.js/config');
 const { bakeKeys } = require('@omega.js/config/env-delivery');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { bundle, formatBytes } = require('@omega.js/devkit/bundle');
@@ -66,15 +66,14 @@ function artifactMode(mode) {
 }
 
 // The config blob the NODE bundles read as OMEGA_BUILD_JSON.config (main and
-// preload): the WHOLE resolved config plus this build's facts.
+// preload): @omega.js/config's cut for them, plus this build's facts. The packaged
+// main process boots from it, and anyone can unpack an app and read it.
 function composeBuildConfig(config, facts) {
-  return { ...config, ...facts };
+  return mainConfig({ ...config, ...facts });
 }
 
-// OMEGA_BUILD_JSON for the NODE half. Main and preload keep the WHOLE resolved
-// config: the packaged main process boots from it, and neither is a public
-// surface. `license` rides beside `config`, never in it: it is a fact about the
-// build, not part of the client contract.
+// OMEGA_BUILD_JSON for the NODE half. `license` rides beside `config`, never in
+// it: it is a fact about the build, not part of the client contract.
 function composeBuildJson({ config, facts, pkg, mode, license }) {
   return {
     config: composeBuildConfig(config, facts),
@@ -127,7 +126,7 @@ module.exports = function bundleTask(done) {
       buildJsonKit.writeBuildJs(outputRoot, composeClientBuildJson(input));
 
       logger.log(`bundling — environment=${mode.environment}, license=${license.status}`);
-      runBundles(buildJson, isProd).then(() => done()).catch(done);
+      runBundles(buildJson, config, isProd).then(() => done()).catch(done);
     })
     .catch(done);
 };
@@ -135,15 +134,16 @@ module.exports = function bundleTask(done) {
 /**
  * Build the bundles the consumer has entries for, in parallel.
  * @param {object} buildJson - The blob every bundle bakes.
+ * @param {object} config - The WHOLE resolved config: which keys the brand owes is asked of it.
  * @param {boolean} isProd - Production build.
  * @returns {Promise<void>}
  */
-async function runBundles(buildJson, isProd) {
+async function runBundles(buildJson, config, isProd) {
   // Composed ONCE and handed down: `buildJsonDefines` runs the env-schema bake
   // guard, so building it per bundle repeated the same warning three times for
   // one missing key, and `resolveTargets` spawns the Electron probe.
   const shared = {
-    define: buildJsonDefines(buildJson, isProd),
+    define: buildJsonDefines(buildJson, config, isProd),
     banner: buildJsonBanner(buildJson),
     targets: resolveTargets(),
     dev: !isProd,
@@ -201,7 +201,7 @@ function resolveTargets() {
 // also sets it on globalThis, for DevTools), and the schema's build-time secrets
 // as `process.env.<KEY>`, because a packaged app ships no .env. A key unset at
 // build time is left as a live process.env read.
-function buildJsonDefines(buildJson, isProd) {
+function buildJsonDefines(buildJson, config, isProd) {
   return {
     OMEGA_BUILD_JSON: JSON.stringify(buildJson),
     // webpack derived this from its `mode`; esbuild has no modes, so the switch
@@ -211,7 +211,7 @@ function buildJsonDefines(buildJson, isProd) {
     // The bake is guarded by the schema's presence rules: the brand's
     // own resolved config says which keys it owes, and the mode says what a
     // violation costs.
-    ...bakeDefinitions(process.env, { config: buildJson.config, mode: buildJson.mode }),
+    ...bakeDefinitions(process.env, { config, mode: buildJson.mode }),
   };
 }
 

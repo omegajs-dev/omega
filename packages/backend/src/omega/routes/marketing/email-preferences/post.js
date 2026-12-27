@@ -12,6 +12,7 @@ import fetch from 'wonderful-fetch';
 import crypto from 'crypto';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
+import { accountByEmail } from '../../../libraries/look-up.js';
 import rateLimits from '../../../libraries/rate-limits.js';
 
 const { MARKETING_RATE_LIMIT } = rateLimits;
@@ -44,7 +45,7 @@ async function handleAuthenticated({ ctx, omega, user, data, analytics }) {
   try {
     await ctx.usage.consume('email-preferences', 1, { limit: MARKETING_RATE_LIMIT });
   } catch (e) {
-    // Only a rate limit is a rate limit — a 500 from consume() must not come
+    // Only a rate limit is a rate limit: a 5xx from consume() must not come
     // back as one
     if (e.code !== 429) {
       throw e;
@@ -85,12 +86,12 @@ async function handleAuthenticated({ ctx, omega, user, data, analytics }) {
 
     try {
       if (action === 'unsubscribe') {
-        await mailer.remove(email);
+        await mailer.remove(email, { uid });
       } else {
         await mailer.sync(uid);
       }
     } catch (e) {
-      ctx.error(`email-preferences (auth) provider sync failed:`, e);
+      ctx.error(`email-preferences (auth) provider sync failed:`, redactTextForLog(e));
       // Doc is already updated — provider sync is best-effort. Don't fail the request.
     }
   } else {
@@ -141,7 +142,7 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
   try {
     await ctx.usage.forKey(ctx.request.geolocation.ip).consume('email-preferences', 1, { limit: MARKETING_RATE_LIMIT });
   } catch (e) {
-    // Only a rate limit is a rate limit — a 500 from consume() must not come
+    // Only a rate limit is a rate limit: a 5xx from consume() must not come
     // back as one
     if (e.code !== 429) {
       throw e;
@@ -154,6 +155,8 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
   // Runs BEFORE the provider calls below — on subscribe it writes consent granted first,
   // so the email library's consent gate passes when we re-sync.
   const uid = await mirrorAnonymousToUserDoc({ ctx, omega, email, action });
+  // Nobody is signed in: the lines from here on name the account behind the address
+  ctx = ctx.forUser(uid);
 
   // Call SendGrid ASM (legacy behavior)
   const shouldCallExternalAPIs = !isCapturing(ctx);
@@ -196,14 +199,14 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
 
   try {
     if (action === 'unsubscribe') {
-      await mailer.remove(email);
+      await mailer.remove(email, { uid });
     } else if (uid) {
       await mailer.sync(uid);
     } else {
       await mailer.add({ email, source: 'resubscribe' });
     }
   } catch (e) {
-    ctx.error(`email-preferences (anon) provider sync failed:`, e);
+    ctx.error(`email-preferences (anon) provider sync failed:`, redactTextForLog(e));
     // Doc + ASM are already updated — provider sync is best-effort. Don't fail the request.
   }
 
@@ -224,21 +227,17 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
 async function mirrorAnonymousToUserDoc({ ctx, omega, email, action }) {
   const admin = omega.firebase.admin;
 
-  const snapshot = await admin.firestore().collection('users')
-    .where('auth.email', '==', email)
-    .limit(1)
-    .get()
-    .catch((e) => {
-      ctx.error('email-preferences (anon): Failed to look up user by email:', e);
-      return null;
-    });
+  const account = await accountByEmail(admin, email).catch((e) => {
+    ctx.error('email-preferences (anon): Failed to look up user by email:', e);
+    return null;
+  });
 
-  if (!snapshot || snapshot.empty) {
-    return null; // Silent — email may not map to a current user
+  if (!account) {
+    return null; // Silent: the address may belong to no current user
   }
 
-  const userDoc = snapshot.docs[0];
-  const uid = userDoc.id;
+  const uid = account.id;
+  ctx = ctx.forUser(uid);
 
   const marketingPatch = action === 'unsubscribe'
     ? {

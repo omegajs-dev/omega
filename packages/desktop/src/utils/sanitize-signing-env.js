@@ -5,26 +5,17 @@
 // So an empty or whitespace-only value on these keys is deleted, and electron-builder's own
 // auto-discovery applies. Returns the removed keys, for logging.
 
-const { SIGNING_FILE_KEYS } = require('@omega.js/devkit/signing-env');
+const { ENV_SCHEMA } = require('@omega.js/config/env-schema');
 
-const SIGNING_ENV_KEYS = [
-  ...SIGNING_FILE_KEYS,
-  'CSC_KEY_PASSWORD',
-  'CSC_INSTALLER_KEY_PASSWORD',
-  'CSC_NAME',
-  // electron-builder's OWN Windows cert name — @omega.js/desktop's signer reads
-  // WIN_EV_TOKEN_PATH.
-  'WIN_CSC_LINK',
-  'WIN_CSC_KEY_PASSWORD',
-  'WIN_EV_TOKEN_PATH',
-  'WIN_TIMESTAMP_URL',
-  'SIGNTOOL_PATH',
-  'APPLE_API_KEY_ID',
-  'APPLE_API_ISSUER',
-  'APPLE_ID',
-  'APPLE_APP_SPECIFIC_PASSWORD',
-  'APPLE_TEAM_ID',
-];
+// electron-builder's OWN names, which no env schema row knows: @omega.js/desktop's signer
+// reads WIN_EV_TOKEN_PATH, never WIN_CSC_LINK
+const ELECTRON_BUILDER_KEYS = ['CSC_NAME', 'WIN_CSC_LINK', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD'];
+
+// The certificates service owns every key that signs or ships the app
+const SIGNING_ENV_KEYS = ENV_SCHEMA
+  .filter((entry) => entry.owner === 'certificates' && entry.targets.includes('desktop'))
+  .map((entry) => entry.name)
+  .concat(ELECTRON_BUILDER_KEYS);
 
 function sanitizeSigningEnv(env) {
   const removed = [];

@@ -44,6 +44,18 @@ function pendingGate(error, operationName) {
 }
 
 /**
+ * What a step that threw answers. `refused` says its service refused a read for a missing
+ * permission, which holds nothing else back, so one run finds every permission that is missing.
+ *
+ * @param {Error} error - The caught error, no pending gate
+ * @param {string} name - What ran, as the words after "run"
+ * @returns {{ status: 'error', error: string, refused: boolean }}
+ */
+function failedAnswer(error, name) {
+  return { status: 'error', error: tellFailure(error, `run ${name}`), refused: Boolean(error?.refused) };
+}
+
+/**
  * The skipped service result, with its one dim log line.
  *
  * @param {object} result - `{ reason?, missingEnv? }`.
@@ -92,10 +104,10 @@ function getOperationHandler(serviceDir, operationName, type) {
  *   config/omega.json5 (lib/config-write.js), a secret one to `.env`
  *   (lib/env-secret.js).
  * - `output`: facts and flags, for .omega/runs/{ts}.json.
- * - `status`, `error`, `reason`: metadata about the run. A change is none of it: the
- *   runner reads each one off `context.changes` (lib/change.js).
+ * - `status`, `error`, `reason`: metadata about the run, no change (`context.changes`, lib/change.js).
+ * - `refused`: true beside an `error` that is only reads refused for a missing permission.
  */
-const ALLOWED_KEYS = new Set(['state', 'output', 'status', 'error', 'reason']);
+const ALLOWED_KEYS = new Set(['state', 'output', 'status', 'error', 'reason', 'refused']);
 
 function splitReturn(result, operationName = 'unknown') {
   if (result === undefined || result === null) {
@@ -104,7 +116,7 @@ function splitReturn(result, operationName = 'unknown') {
   if (!isPlainObject(result)) {
     throw new Error(
       `Handler "${operationName}" returned ${Array.isArray(result) ? 'an array' : typeof result}. `
-      + `Returns must be undefined or an object with shape { state?, output?, status?, error?, reason? }.`,
+      + `Returns must be undefined or an object with shape { state?, output?, status?, error?, reason?, refused? }.`,
     );
   }
 
@@ -113,7 +125,7 @@ function splitReturn(result, operationName = 'unknown') {
   if (invalidKeys.length > 0) {
     throw new Error(
       `Handler "${operationName}" returned invalid top-level key(s): ${invalidKeys.join(', ')}. `
-      + `Allowed keys: state, output, status, error, reason. `
+      + `Allowed keys: state, output, status, error, reason, refused. `
       + `Wrap durable IDs in { state: {...} } and transient facts in { output: {...} }.`,
     );
   }
@@ -144,7 +156,7 @@ async function runEnsure(serviceDir, operation, context, accumulators) {
     if (output) Object.assign(accumulators.output, output);
 
     // Status check on the raw handler return
-    if (result?.status === 'error') return { status: 'error', error: result.error };
+    if (result?.status === 'error') return { status: 'error', error: result.error, refused: Boolean(result.refused) };
     if (result?.status === 'warned') return { status: 'warned', reason: result.reason };
 
     return { status: 'continue' };
@@ -155,7 +167,7 @@ async function runEnsure(serviceDir, operation, context, accumulators) {
       return { status: 'warned', reason: pending.reason };
     }
 
-    return { status: 'error', error: tellFailure(error, `run ${operation.name}`) };
+    return failedAnswer(error, operation.name);
   }
 }
 
@@ -186,7 +198,7 @@ async function runRead(serviceDir, operation, context, serviceData) {
       return { data: null, status: 'warned', output: pending.output, reason: pending.reason };
     }
 
-    return { data: null, status: 'error', error: tellFailure(error, `run ${operation.name}`) };
+    return { data: null, ...failedAnswer(error, operation.name) };
   }
 }
 
@@ -216,7 +228,7 @@ async function runTransform(serviceDir, operation, context, serviceData, readDat
       return { data: null, status: 'warned', output: pending.output, reason: pending.reason };
     }
 
-    return { data: null, status: 'error', error: tellFailure(error, `run ${operation.name}`) };
+    return { data: null, ...failedAnswer(error, operation.name) };
   }
 }
 
@@ -247,7 +259,7 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
     if (state) Object.assign(accumulators.state, state);
     if (output) Object.assign(accumulators.output, output);
 
-    if (result?.status === 'error') return { status: 'error', error: result.error };
+    if (result?.status === 'error') return { status: 'error', error: result.error, refused: Boolean(result.refused) };
     if (result?.status === 'warned') return { status: 'warned', reason: result.reason };
 
     return { status: 'continue' };
@@ -258,7 +270,7 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
       return { status: 'warned', reason: pending.reason };
     }
 
-    return { status: 'error', error: tellFailure(error, `run ${operation.name}`) };
+    return failedAnswer(error, operation.name);
   }
 }
 
@@ -269,7 +281,7 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
  * @param {object} operation - The step's row in OPERATIONS
  * @param {object} context - Handler context, the step's own `changes` list included
  * @param {{ state: object, output: object }} accumulators - What the service's steps carry
- * @returns {Promise<{ status: string, error?: string, reason?: string }>} What the step answered
+ * @returns {Promise<{ status: string, error?: string, reason?: string, refused?: boolean }>} What the step answered
  */
 async function runOperation(serviceDir, operation, context, accumulators) {
   if (operation.ensure) {
@@ -335,9 +347,9 @@ function resultOf(answer, changes) {
  * @param {Function} [options.setup] - (context) => { skip?, reason?, ...merged into context }, run before operations.
  *   Its changes land on the same list, as `setup`. After a refused one no operation runs.
  * @param {boolean} [options.logOperations=true] - Whether to log each operation
- * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error (a refused change is none)
+ * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error (a refused change is none, nor a read refused for a missing permission)
  * @returns {Function} - (context) => { status, error, state, output, warned?, failed?, goOn?, changes? }:
- *   `goOn` is true when every failure is a refused change, and `changes` names each one's `operation`
+ *   `goOn` is true when every failure is such a refusal, and `changes` names each one's `operation`
  */
 function createServiceRunner(options = {}) {
   const {
@@ -375,7 +387,7 @@ function createServiceRunner(options = {}) {
       const { failure, warning } = resultOf(answer, list);
       if (warning) warned.push({ operation, ...warning });
       if (failure) failed.push({ operation, ...failure });
-      if (answer.status === 'error') goOn = false;
+      if (answer.status === 'error' && !answer.refused) goOn = false;
     };
 
     // The service's result, from what its steps came to
@@ -405,7 +417,7 @@ function createServiceRunner(options = {}) {
       } catch (error) {
         // What it made before it threw stays on the record; with nothing made the run judges the error
         if (setupChanges.length === 0 || error?.stopped || error?.code === CONSENT_REQUIRED) throw error;
-        answer = { status: 'error', error: tellFailure(error, 'run setup') };
+        answer = failedAnswer(error, 'setup');
       }
       take('setup', answer, setupChanges);
 
@@ -452,8 +464,8 @@ function createServiceRunner(options = {}) {
       const answer = await runOperation(serviceDir, operation, { ...enrichedContext, changes: stepChanges }, accumulators);
       take(operation.name, answer, stepChanges);
 
-      // A refused change holds back neither the next step nor the next service; any other failure does
-      if (answer.status === 'error' && stopOnError) break;
+      // A refusal holds back neither the next step nor the next service; any other failure does
+      if (answer.status === 'error' && !answer.refused && stopOnError) break;
     }
 
     return conclude(accumulators);

@@ -3,6 +3,7 @@
  * `status`, `retryCount` and `error`, and its trigger starts on `pending`. It lives outside
  * the schedule's folder, whose every file the cron runner runs as a job.
  */
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const { PROCESSING_LEASE_SECONDS } = require('./marketing-campaigns.js');
 
 // A job is started again until it has burned this many tries.
@@ -31,12 +32,13 @@ const MOVED_ON = [5, 9];
  * @param {function(object): string} options.describe - Names a job's own facts for the log, from its data
  * @returns {Promise<void>}
  */
-async function sweepJobs({ admin, ctx, collection, describe }) {
+async function sweepJobs({ admin, ctx: jobCtx, collection, describe }) {
   const { jobs, terminal, tooOld } = await stoppedJobs(admin, collection);
   const counts = { retried: 0, deadLettered: 0 };
 
   for (const { doc, lost } of jobs) {
     const data = doc.data();
+    const ctx = jobCtx.forUser(data.owner);
     const tries = (data.retryCount || 0) + (lost ? 1 : 0);
     const reason = lost ? `its run was lost while ${data.status}` : (data.error || 'no error recorded');
     const spent = tries >= MAX_TRIES;
@@ -50,18 +52,18 @@ async function sweepJobs({ admin, ctx, collection, describe }) {
     }
 
     if (spent) {
-      ctx.error(`Dead-lettering ${collection}/${doc.id} after ${tries} failed attempts (${describe(data)}): ${reason}. It will NOT be retried again and needs manual reconciliation`);
+      ctx.error(`Dead-lettering ${collection}/${doc.id} after ${tries} failed attempts (${describe(data)}): ${redactTextForLog(reason)}. It will NOT be retried again and needs manual reconciliation`);
       counts.deadLettered++;
     } else {
-      ctx.log(`Retrying ${collection}/${doc.id} (attempt ${tries + 1}/${MAX_TRIES}): ${reason}`);
+      ctx.log(`Retrying ${collection}/${doc.id} (attempt ${tries + 1}/${MAX_TRIES}): ${redactTextForLog(reason)}`);
       counts.retried++;
     }
   }
 
-  ctx.log(`Swept ${collection}: ${counts.retried} retried, ${counts.deadLettered} dead-lettered, ${terminal} already dead-lettered`);
+  jobCtx.log(`Swept ${collection}: ${counts.retried} retried, ${counts.deadLettered} dead-lettered, ${terminal} already dead-lettered`);
 
   if (tooOld) {
-    ctx.log(`Left ${tooOld} of ${collection} alone: stopped for good, they came in more than 7 days ago`);
+    jobCtx.log(`Left ${tooOld} of ${collection} alone: stopped for good, they came in more than 7 days ago`);
   }
 }
 

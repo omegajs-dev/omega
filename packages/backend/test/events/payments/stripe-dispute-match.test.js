@@ -28,8 +28,8 @@ const INTENT_ID = 'pi_test_dispute_match';
 const CUSTOMER_ID = 'cus_test_dispute_match';
 const ALERT_ID = '_test-dispute-match-alert';
 
-/** The buyer, as Stripe holds the customer a charge names */
-const CUSTOMERS = [{ id: CUSTOMER_ID, email: EMAIL, metadata: {} }];
+/** The buyer, as the checkout made the customer a charge names */
+const CUSTOMERS = [{ id: CUSTOMER_ID, email: EMAIL, metadata: { uid: UID } }];
 
 /** The disputed charge: 9.99 on a Visa ending 4242, made today */
 function disputedCharge(metadata) {
@@ -122,6 +122,7 @@ function subscriber() {
 /**
  * Run the real dispute trigger over the pending alert, Stripe answering from `stripe`; `deliveries`
  * is how often Google hands the one event over, all at the same moment
+ * @returns {Promise<{ dispute: object, calls: object[] }>} The alert as it was left, and every line written
  */
 async function runDispute(stripe, { transactionDate, deliveries = 1 } = {}) {
   const dispute = pendingDispute(transactionDate);
@@ -129,7 +130,7 @@ async function runDispute(stripe, { transactionDate, deliveries = 1 } = {}) {
     docs: { [`payments-disputes/${ALERT_ID}`]: dispute, [`users/${UID}`]: subscriber() },
     authUids: [UID],
   });
-  const { ctx } = ownContext(ownOmega({ config: CONFIG, admin: own.admin }));
+  const { ctx, calls } = ownContext(ownOmega({ config: CONFIG, admin: own.admin }));
 
   if (deliveries > 1) meetAtReads(own.admin, deliveries, [`payments-disputes/${ALERT_ID}`]);
 
@@ -139,7 +140,7 @@ async function runDispute(stripe, { transactionDate, deliveries = 1 } = {}) {
     context: { params: { alertId: ALERT_ID } },
   }))));
 
-  return (await own.all()).get(`payments-disputes/${ALERT_ID}`);
+  return { dispute: (await own.all()).get(`payments-disputes/${ALERT_ID}`), calls };
 }
 
 /** Whether each refund Stripe was asked for names the disputed charge, by its id or its PaymentIntent's */
@@ -148,7 +149,7 @@ const refundsOfTheCharge = (stripe) => stripe.called('refunds.create').map(({ ar
 describe('A Stripe dispute alert reaches the charge and the subscription behind it', () => {
   test('an alert naming a subscription\'s charge refunds that charge and cancels that subscription', async () => {
     const stripe = subscriptionAccount();
-    const dispute = await runDispute(stripe);
+    const { dispute } = await runDispute(stripe);
 
     assert.strictEqual(dispute.status, 'resolved', `the alert is resolved, got ${dispute.status}: ${dispute.error || 'no error'}`);
     assert.strictEqual(dispute.match?.subscriptionId, SUBSCRIPTION_ID, 'the match names the subscription the charge\'s invoice belongs to');
@@ -157,9 +158,19 @@ describe('A Stripe dispute alert reaches the charge and the subscription behind 
     assert.strictEqual(dispute.actions.cancel, 'success', 'which the alert records');
   });
 
+  test('every line after the charge is found names its account: the refund\'s, the cancellation\'s and the mail\'s', async () => {
+    const { calls } = await runDispute(subscriptionAccount());
+    const since = calls.slice(calls.findIndex(({ line }) => line.startsWith('Matched charge=')) + 1);
+
+    for (const part of ['Refund success', 'Subscription cancelled', 'Email.send():', `Dispute ${ALERT_ID} resolved`]) {
+      assert.ok(since.some(({ line }) => line.includes(part)), `a line says "${part}": ${since.map(({ line }) => line).join('\n')}`);
+    }
+    assert.deepStrictEqual(since.filter(({ uid }) => uid !== UID).map(({ line }) => line), []);
+  });
+
   test('an alert for a one-time purchase refunds the charge and cancels nothing', async () => {
     const stripe = oneTimeAccount();
-    const dispute = await runDispute(stripe);
+    const { dispute } = await runDispute(stripe);
 
     assert.strictEqual(dispute.status, 'resolved', `the alert is resolved, got ${dispute.status}: ${dispute.error || 'no error'}`);
     assert.deepStrictEqual(refundsOfTheCharge(stripe), [true], 'the disputed charge is refunded, once');
@@ -170,7 +181,7 @@ describe('A Stripe dispute alert reaches the charge and the subscription behind 
 
   test('an alert whose event is handed over twice at once is worked off once', async () => {
     const stripe = subscriptionAccount();
-    const dispute = await runDispute(stripe, { deliveries: 2 });
+    const { dispute } = await runDispute(stripe, { deliveries: 2 });
 
     assert.strictEqual(dispute.status, 'resolved', `the alert is resolved, got ${dispute.status}: ${dispute.error || 'no error'}`);
     assert.strictEqual(refundsOfTheCharge(stripe).length, 1, 'Stripe is asked for one refund');

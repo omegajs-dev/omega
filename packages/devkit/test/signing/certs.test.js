@@ -1,67 +1,41 @@
 /**
- * Signing-tree READER tests.
+ * Where each Apple signing file sits inside a brand or its company.
  *
- * Nothing copies signing material into a target: `@omega.js/devkit/certs` answers
- * WHERE each file is, the brand over its company, and that is what these prove. The derivation
- * that reads it lives in env.test.js.
+ * Nothing copies signing material into a target, so a file is read in place, the brand's own
+ * over its company's, and a new one is filed in the company's folder. Each has its row in the
+ * env schema. The derivation that reads two of them for a build lives in env.test.js.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
-const jetpack = require('fs-jetpack');
+const { heldFile } = require('@omega.js/config');
 
-const { signingTree } = require('../../src/certs.js');
+const TYPE = 'DEVELOPER_ID_APPLICATION_G2';
 
-const TEMP_ROOT = path.join(__dirname, '..', '..', '.temp');
+// Each file's row, what fills the blanks of its path, and that path inside the Apple folder
+const APPLE_FILES = [
+  ['APPLE_CERTIFICATE', { type: TYPE }, `certificates/${TYPE}.cer`],
+  ['CSC_LINK', { type: TYPE }, `certificates/${TYPE}.p12`],
+  ['APPLE_CERTIFICATE_REQUEST', { type: TYPE }, `csr/${TYPE}/request.csr`],
+  ['APPLE_PRIVATE_KEY', { type: TYPE }, `csr/${TYPE}/private.key`],
+  ['APPLE_API_KEY', { keyId: 'FIXKEY123' }, 'AuthKey_FIXKEY123.p8'],
+  ['APPLE_PROFILE', { brandId: 'acme', type: 'MAC_APP_DISTRIBUTION', platform: 'MACOS' }, 'profiles/acme/MAC_APP_DISTRIBUTION/MACOS.mobileprovision'],
+];
 
-const appleTree = (root) => path.join(root, '.omega', 'certificates', 'apple');
-
-/** Stage a source root holding .omega/certificates/apple/. */
-function stage(t) {
-  const root = path.join(TEMP_ROOT, `certs-${process.pid}-${Math.random().toString(36).slice(2)}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-  return root;
-}
+/** <file> of the Apple folder of the brand or the company under <root>. */
+const inLevel = (root, level, file) => path.join(root, level, '.omega', 'certificates', 'apple', file);
 
 describe('certs', () => {
-  test('certs: the module exports the tree readers, and no delivery', () => {
-    const certs = require('../../src/certs.js');
+  test('each Apple file is the brand\'s own, else its company\'s, and a new one is filed in the company\'s folder', () => {
+    for (const [name, parts, file] of APPLE_FILES) {
+      const root = writeTree({ [inLevel('', 'company', file)]: 'company bytes', [inLevel('', 'brand', file)]: 'brand bytes' }, 'omega-certs-');
+      const found = (levels) => heldFile(name, { brandRoot: path.join(root, 'brand'), companyRoot: path.join(root, 'company'), ...levels, parts });
 
-    assert.deepStrictEqual(Object.keys(certs).sort(), ['EXPIRY_WARN_DAYS', 'certificateExpiry', 'signingTree']);
-  });
+      assert.strictEqual(found().path, inLevel(root, 'brand', file), name);
+      assert.strictEqual(found({ brandRoot: path.join(root, 'sibling') }).path, inLevel(root, 'company', file), name);
 
-  test('signingTree: each file is the brand\'s own, else its company\'s, and is written where it is held', (t) => {
-    const brandRoot = stage(t);
-    const companyRoot = `${brandRoot}-company`;
-    t.after(() => fs.rmSync(companyRoot, { recursive: true, force: true }));
-
-    const both = 'certificates/DEVELOPER_ID_APPLICATION_G2.p12';
-    const companyOnly = 'certificates/DEVELOPMENT.cer';
-    const brandOnly = 'AuthKey_FIXKEY123.p8';
-    for (const file of [both, companyOnly]) jetpack.write(path.join(appleTree(companyRoot), file), 'company bytes');
-    for (const file of [both, brandOnly]) jetpack.write(path.join(appleTree(brandRoot), file), 'brand bytes');
-
-    const tree = signingTree({ brandRoot, companyRoot });
-
-    assert.deepStrictEqual(tree.find(both), { path: path.join(appleTree(brandRoot), both), level: 'brand' });
-    assert.deepStrictEqual(tree.find(companyOnly), { path: path.join(appleTree(companyRoot), companyOnly), level: 'company' });
-    assert.strictEqual(tree.path(companyOnly), path.join(appleTree(companyRoot), companyOnly));
-    assert.strictEqual(tree.path(brandOnly), path.join(appleTree(brandRoot), brandOnly));
-  });
-
-  test('signingTree: a file no level holds is written to the company tree, or to the brand\'s when it has no company', (t) => {
-    const brandRoot = stage(t);
-    const companyRoot = `${brandRoot}-company`;
-    const ofCompany = signingTree({ brandRoot, companyRoot });
-    const alone = signingTree({ brandRoot, companyRoot: null });
-
-    assert.strictEqual(ofCompany.find('certificates/NOPE.p12'), null);
-    assert.strictEqual(ofCompany.path('certificates/NOPE.p12'), path.join(appleTree(companyRoot), 'certificates/NOPE.p12'));
-    assert.deepStrictEqual(ofCompany.dirs, [appleTree(brandRoot), appleTree(companyRoot)]);
-    assert.strictEqual(alone.path('certificates/NOPE.p12'), path.join(appleTree(brandRoot), 'certificates/NOPE.p12'));
-    assert.deepStrictEqual(alone.dirs, [appleTree(brandRoot)]);
+      const fresh = found({ brandRoot: path.join(root, 'sibling'), companyRoot: path.join(root, 'new-company') });
+      assert.deepStrictEqual([fresh.path, fresh.home], [null, inLevel(root, 'new-company', file)], name);
+    }
   });
 });

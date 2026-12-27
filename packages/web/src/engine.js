@@ -8,7 +8,6 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { isDeepStrictEqual } = require('node:util');
 const yaml = require('js-yaml');
 const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
 const { filters: { CACHE_TIMESTAMP }, jekyllCompat: { jekyllFilter } } = require('@omega.js/template-kit');
@@ -44,7 +43,7 @@ const { getEnvironment, setEnvironment } = require('@omega.js/config/environment
 const { registerHeadGlobals, headBrandTokens } = require('./head-globals.js');
 const {
   PAGE_CONFIG_SECTIONS, DEAD_SITE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
-  templateReads, randomIdReads, assignsRandomId, pageAuthError,
+  templateReads, randomIdReads, assignsRandomId, pageAuthError, pageConfigDelta, spellOutOff,
 } = require('./config-sections.js');
 
 const logger = new Logger('engine');
@@ -171,8 +170,7 @@ function buildConfig(eleventyConfig, options) {
     throw new Error(
       `[@omega.js/web:engine] config \`${deadValue.path}\` reads \`${deadValue.read.expression}\` — the brand config left `
       + `the \`site\` global, which is BUILD FACTS only (${SITE_FACT_KEYS.join(', ')}, plus the collections `
-      + `targets.web.collections declares). Spell it `
-      + `\`${deadValue.read.expression.replace(/^site\./, 'resolved.config.')}\` in omega.json5. `
+      + `targets.web.collections declares). Spell it \`${deadValue.read.expression.replace(/^site\./, 'resolved.config.')}\` in omega.json5. `
       + 'Run `npx omega migrate --target=<name> --execute` at the brand root to rewrite it (docs/web/index.md).',
     );
   }
@@ -182,6 +180,9 @@ function buildConfig(eleventyConfig, options) {
 
   // Reflect the active theme into the config templates render against
   config.theme = { ...(config.theme || {}), id: activeTheme };
+
+  // A section of `client` the brand turned off stays off under a page's own lines about it
+  if (config.client) config.client = spellOutOff(config.client);
 
   // ---- The brand's own collections, validated HERE, before anything reads them, so a
   // bad entry fails the config build instead of quietly generating nothing. Built-ins
@@ -961,14 +962,7 @@ function buildConfig(eleventyConfig, options) {
     if (!sections.length) return null;
 
     siteClient = siteClient || clientConfig(config);
-    const merged = clientConfig(pageConfig || config);
-    const delta = {};
-    for (const section of sections) {
-      if (!(section in merged) || isDeepStrictEqual(merged[section], siteClient[section])) continue;
-      delta[section] = merged[section];
-    }
-
-    return Object.keys(delta).length ? delta : null;
+    return pageConfigDelta(sections, siteClient, clientConfig(pageConfig || config));
   });
 
   // The manifest is a FUNCTION: an object handed to addGlobalData is snapshotted into the

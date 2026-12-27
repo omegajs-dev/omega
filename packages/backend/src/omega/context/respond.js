@@ -133,9 +133,10 @@ const methods = {
     // Attach properties (response header when a res exists + onto the Error itself)
     attachHeaderProperties(self, options, newError);
 
-    // Log: server faults as real errors, client faults as a warning line
+    // Log: server faults as real errors, client faults as a warning line. Either can hold the
+    // words of an outside service, which quote the address it refused
     if (isBetween(options.code, 500, 599)) {
-      self.error(newError);
+      self.error(redactTextForLog(newError));
 
       // Server faults capture to Sentry automatically — one rule, no per-call flags
       self.omega.sentry?.captureException?.(newError);

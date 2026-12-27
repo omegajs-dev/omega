@@ -14,6 +14,7 @@ const { mergeValue } = require('@omega.js/config/merge');
 const { SEND_AT_LIMIT, SENDGRID_TIMEOUT_MS, mailName } = require('../constants.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const prepare = require('../prepare.js');
+const { mailUtm, tagLinks } = require('../utm.js');
 const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
 const { User } = require('../../../helpers/account.js');
@@ -33,7 +34,8 @@ function Transactional(ctx) {
 /**
  * Build a complete SendGrid email object from settings.
  *
- * @param {object} settings - Email settings (to, cc, bcc, subject, template, etc.)
+ * @param {object} settings - Email settings (to, cc, bcc, subject, template, etc.), with `utm` the
+ *   `utm_` values of its links that win over the config's, `false` for none at all
  * @returns {object} SendGrid-ready email object
  * @throws {Error} On validation failure
  */
@@ -41,7 +43,7 @@ Transactional.prototype.build = async function (settings) {
   const self = this;
   const omega = self.omega;
   const admin = self.admin;
-  const ctx = self.ctx;
+  const ctx = self.ctx.forUser(soleRecipient(settings.to));
 
   // --- 1. Brand + sender ---
   const { brand, brandDomain, company } = prepare.resolveBrand(omega);
@@ -128,21 +130,11 @@ Transactional.prototype.build = async function (settings) {
   });
 
   // Render markdown content to HTML (if provided)
-  const utmCampaign = (settings.categories && settings.categories[0]) || settings.sender || templateName;
-  const utmOptions = {
-    brandId: brand.id,
-    campaign: utmCampaign,
-    type: 'transactional',
-    utm: settings.utm,
-  };
-  const contentHtml = prepare.renderContent(
-    {
-      content: settings?.data?.content?.message,
-      html: settings?.data?.content?.html,
-      trusted: settings.trustedContent,
-    },
-    utmOptions,
-  );
+  const contentHtml = prepare.renderContent({
+    content: settings?.data?.content?.message,
+    html: settings?.data?.content?.html,
+    trusted: settings.trustedContent,
+  });
 
   let templateData = prepare.buildTemplateData({
     brand,
@@ -165,16 +157,18 @@ Transactional.prototype.build = async function (settings) {
   // Goes through renderContent so this render honors the same trust decision as the
   // one above — a second html:true renderer here would reopen the escaped lane.
   if (templateData.content?.message && typeof templateData.content.message === 'string' && !templateData.content.message.startsWith('<')) {
-    const message = prepare.renderContent(
-      { content: templateData.content.message, trusted: settings.trustedContent },
-      utmOptions,
-    );
+    const message = prepare.renderContent({ content: templateData.content.message, trusted: settings.trustedContent });
 
     templateData = mergeValue(templateData, { content: { message } });
   }
 
   // Render through MJML template
-  const rendered = await prepare.render({ brand, template: templateName, data: templateData, utmOptions });
+  const utm = mailUtm(omega.config, {
+    kind: 'transactional',
+    name: powertools.arrayify(settings.categories)[0] || settings.sender || templateName,
+    utm: settings.utm,
+  });
+  const rendered = await prepare.render({ brand, template: templateName, data: templateData, utm });
 
   // --- 4. Assemble SendGrid object ---
   const sendAt = prepare.normalizeSendAt(settings.sendAt);
@@ -200,7 +194,7 @@ Transactional.prototype.build = async function (settings) {
   // only: the external lanes reject `html` through prepare.internalOnlyFieldFault()
   // before they ever reach here.
   if (settings.html) {
-    email.content = [{ type: 'text/html', value: settings.html }];
+    email.content = [{ type: 'text/html', value: tagLinks(settings.html, utm) }];
   }
 
   return email;
@@ -219,7 +213,7 @@ Transactional.prototype.send = async function (settings) {
   const self = this;
   const omega = self.omega;
   const admin = self.admin;
-  const ctx = self.ctx;
+  const ctx = self.ctx.forUser(soleRecipient(settings.to));
 
   const to = describeRecipients(settings.to);
 
@@ -345,7 +339,7 @@ function normalizeRecipients(input) {
  * @returns {string} e.g. `uid:abc, 2 addresses`, or '(none)'
  */
 function describeRecipients(input) {
-  const recipients = normalizeRecipients(input).map((entry) => entry._uid || entry._userDoc?.auth?.uid || null);
+  const recipients = recipientAccounts(input);
   const described = recipients.filter(Boolean).map((uid) => `uid:${uid}`);
   const addresses = recipients.length - described.length;
 
@@ -354,6 +348,18 @@ function describeRecipients(input) {
   }
 
   return described.length ? described.join(', ') : '(none)';
+}
+
+// The account of each recipient, null for one known by an address alone
+function recipientAccounts(input) {
+  return normalizeRecipients(input).map((entry) => entry._uid || entry._userDoc?.auth?.uid || null);
+}
+
+// The account a mail goes to when it goes to one alone, whom its lines then name
+function soleRecipient(input) {
+  const accounts = recipientAccounts(input);
+
+  return accounts.length === 1 ? accounts[0] : null;
 }
 
 async function resolveRecipients(recipients, admin, ctx) {
@@ -470,5 +476,8 @@ async function saveAuditTrail(email, messageId, admin, ctx) {
     .then(() => ctx.log(`Audit trail saved: ${messageId}`))
     .catch(e => ctx.error(`Audit trail failed: ${messageId}`, e));
 }
+
+// The job of the queued mails names a mail's readers in the same words
+Transactional.describeRecipients = describeRecipients;
 
 module.exports = Transactional;

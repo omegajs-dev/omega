@@ -41,7 +41,7 @@ export async function signInWithEmail(ctx, formData, wrong = WRONG_LOGIN) {
   const email = formData.email?.trim() || '';
   const password = formData.password || '';
 
-  logger.log('Attempting email sign-in for:', email);
+  logger.log('Attempting email sign-in');
 
   try {
     const userCredential = await attemptEmailSignIn(email, password);
@@ -97,7 +97,7 @@ export async function handleEmailSignup(ctx, formData) {
     if (error.code === 'auth/email-already-in-use') {
       // Try to sign in with the same credentials
       try {
-        logger.log('Email already in use, attempting to sign in instead:', email);
+        logger.log('Email already in use, attempting to sign in instead');
 
         await attemptEmailSignIn(email, password);
 

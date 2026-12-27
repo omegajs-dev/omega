@@ -4,7 +4,7 @@
  * reads npm and devkit make: a package's whole document and its tarball;
  * anything else is a 404.
  * npmEnv(registry, npmrc): the env of an npm that reads that registry and nothing
- * of the machine's. NO_REGISTRY: the setting of an npm with no registry to reach.
+ * of the machine's. NO_REGISTRY: npm-registry.js's setting of an npm with none to reach.
  * writeLock(root, registry, places): a project's lock.
  */
 
@@ -13,12 +13,10 @@ const http = require('node:http');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { mkTmp } = require('workkit-core/test');
+const { NO_REGISTRY } = require('../npm-registry.js');
 const { plainNpmPath } = require('./recorded-tools.js');
 const { ownEnv } = require('./with-env.js');
 const { writeTree } = require('./write-tree.js');
-
-/** What an env holds where npm has no registry to reach: a port `fetch` itself refuses, so nothing is ever asked. */
-const NO_REGISTRY = Object.freeze({ npm_config_registry: 'http://127.0.0.1:1/' });
 
 /**
  * @param {Object<string, object>} packages - Package name to what the registry holds of it: `latest`, `versions`,

@@ -22,6 +22,7 @@ const {
 const { buttonsOf } = require('../../lib/_mail-colors.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { stamp } = require('../../lib/_webhook-harness.js');
+const { assertNoneHolds } = require('../../lib/_request-lines.js');
 
 applyEnv(PROVIDER_KEYS);
 
@@ -44,21 +45,22 @@ function newsletterCampaign(extra = {}) {
 
 /**
  * One cron pass over the seeded campaign, on a brand whose `config` is the case's own when it
- * gives one; answers its documents, the reports and the provider calls.
+ * gives one, the model giving `answers`; answers its documents, the reports, the provider calls
+ * and the lines.
  */
-async function runCron(campaign, config = brandConfig()) {
+async function runCron(campaign, config = brandConfig(), answers) {
   const api = fakeProviderApi();
   const own = await ownFirestore({ docs: { [`marketing-campaigns/${CAMPAIGN_ID}`]: campaign } });
   const reports = [];
   const mail = async (settings) => { reports.push(settings); return { status: 'sent' }; };
-  const logs = await withCampaignCron(api, { admin: own.admin, config, mail }, async (pass, written) => {
+  const logs = await withCampaignCron(api, { admin: own.admin, config, mail, answers }, async (pass, written) => {
     await pass();
     return written;
   });
 
   const campaigns = [...await own.all()].filter(([docPath]) => docPath.startsWith('marketing-campaigns/'));
 
-  return { api, reports, campaigns, logged: logs.join(' | ').slice(0, 2000) };
+  return { api, reports, campaigns, logs, logged: logs.join(' | ').slice(0, 2000) };
 }
 
 describe('The newsletter run reports after the send, and keeps the report out of the stored campaign', () => {
@@ -129,4 +131,18 @@ describe('The newsletter run reports after the send, and keeps the report out of
 
     assert.deepStrictEqual(buttonsOf(cheerio.load(reports[0].data.content.message)), [{ label: 'Preview Newsletter', fill: '#ffd600', ink: '#111213' }]);
   });
+
+  for (const [fault, code, said] of [
+    ['that a later run tries again', undefined, 'Failed to process campaign:'],
+    ['that ends the campaign', 400, 'marked failed:'],
+  ]) {
+    test(`a refusal of the model ${fault} is on a line, without the address it quotes`, async () => {
+      const refusal = Object.assign(new Error('The account of owner@acme.test is closed.'), code ? { code } : {});
+
+      const { logs, logged } = await runCron(newsletterCampaign(), brandConfig(), { refusal });
+
+      assert.ok(logs.some((line) => line.includes(said) && line.includes('***')), logged);
+      assertNoneHolds(logs, ['owner@acme.test']);
+    });
+  }
 });

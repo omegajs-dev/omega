@@ -63,6 +63,13 @@ function trialingAccount(subscription) {
 
 const FREE_ACCOUNT = { subscription: { status: 'active', product: { id: 'basic', name: 'Basic' } } };
 
+/** A refusal as the backend sends one: its message in the body, its code in the properties header. */
+const refusal = (code, message) => ({
+  status: 400,
+  json: { message },
+  headers: { 'omega-properties': JSON.stringify({ additional: { code } }) },
+});
+
 /**
  * Open the tab for one account.
  * @param {object} stored - the stored document
@@ -116,5 +123,5 @@ async function billingStates(accounts, payment = paymentConfig()) {
 }
 
 module.exports = {
-  billingPage, billingStates, paymentConfig, paidAccount, trialingAccount, FREE_ACCOUNT, PRODUCTS, WEEK_FROM_NOW, MONTH_FROM_NOW,
+  billingPage, billingStates, paymentConfig, paidAccount, trialingAccount, refusal, FREE_ACCOUNT, PRODUCTS, WEEK_FROM_NOW, MONTH_FROM_NOW,
 };

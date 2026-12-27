@@ -9,7 +9,8 @@ export const REMINDER_DELAYS = [900, 10800, 86400, 172800, 259200];
 
 export const COLLECTION = 'payments-carts';
 
-// A cart's status. COMPLETED: closed by a purchase, a paying subscriber, a missing user
-// or a product no config holds, so the browser may open a new run on it. EXHAUSTED: every
-// reminder was sent, and no browser write restarts it (templates/firestore.framework.rules).
+// A cart's status. COMPLETED: closed by a purchase, a paying subscriber, a missing user, a
+// product no config holds or reminders that are off, so the browser may open a new run on it.
+// EXHAUSTED: every reminder was sent, and no browser write restarts it
+// (templates/firestore.framework.rules).
 export const STATUS = { PENDING: 'pending', COMPLETED: 'completed', EXHAUSTED: 'exhausted' };

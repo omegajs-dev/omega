@@ -206,7 +206,6 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
       assert.strictEqual(config.brand.id, 'staged');
       assert.strictEqual(config.theme.id, 'classy');
       assert.strictEqual(config.analytics.providers.google.id, 'G-STAGED');
-      assert.strictEqual(config.listings.chrome.id, 'abcdefghijklmnopqrstuvwxyzabcdef');
       // The build facts every surface spells the same way
       assert.strictEqual(config.runtime, 'browser-extension');
       assert.strictEqual(config.version, '3.1.4');
@@ -216,7 +215,8 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
       assert.strictEqual(config.omega, undefined);
 
       // A store artifact is public: nothing that provisions the brand
-      // rides in it.
+      // or publishes the extension rides in it.
+      assert.strictEqual(config.listings, undefined);
       assert.strictEqual(config.certificates, undefined);
       assert.strictEqual(config.account, undefined);
       assert.strictEqual(config.repo, undefined);

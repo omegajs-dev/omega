@@ -14,37 +14,52 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { slugify } from '@omega.js/client/modules/slugify.js';
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
+import { newestOnly } from '__main_assets__/js/libs/newest-only.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+
+// The parts of the page that take each other's place
+const PARTS = ['editor-form-card', 'editor-loading', 'editor-load-error', 'editor-success'];
 
 // State
 let formManager = null;
 let editUrl = null;
 let slugTouched = false;
 
+const beginLoad = newestOnly();
+
 // Module
 export default () => {
   return new Promise(async function (resolve) {
     await omega.dom.ready();
 
-    omega.auth.listen({ once: true }, async (state) => {
-      if (!state.user.authenticated) {
-        return;
-      }
+    const { authenticated } = await omega.auth.getUser();
 
-      editUrl = new URLSearchParams(window.location.search).get('post');
-
-      initForm();
-
-      if (editUrl) {
-        enterEditMode();
-      } else {
-        initSlugFollow();
-      }
-    });
+    if (authenticated) {
+      startEditor();
+    }
 
     return resolve();
   });
 };
+
+// Open the editor on the post the address names, else on a new one
+function startEditor() {
+  editUrl = new URLSearchParams(window.location.search).get('post');
+
+  initForm();
+
+  if (editUrl) {
+    enterEditMode();
+  } else {
+    initSlugFollow();
+  }
+}
+
+// Show one of PARTS, in place of whichever is there
+function showPart(part) {
+  PARTS.forEach((id) => document.getElementById(id)?.classList.toggle('d-none', id !== part));
+}
 
 // ============================================
 // Create mode
@@ -67,17 +82,18 @@ function initSlugFollow() {
   $slug.addEventListener('input', () => {
     slugTouched = $slug.value.trim() !== '';
   });
+
+  // The slug typed by hand is gone with the rest of an emptied form
+  formManager.$form.addEventListener('reset', () => { slugTouched = false; });
 }
 
 // ============================================
 // Edit mode
 // ============================================
 
-async function enterEditMode() {
+function enterEditMode() {
   const $note = document.getElementById('editor-mode-note');
   const $submitText = document.getElementById('editor-submit-text');
-  const $formCard = document.getElementById('editor-form-card');
-  const $loading = document.getElementById('editor-loading');
 
   if ($note) $note.textContent = 'Editing a live post. Title and body are editable, frontmatter is preserved';
   if ($submitText) $submitText.textContent = 'Save changes';
@@ -92,8 +108,17 @@ async function enterEditMode() {
     });
   });
 
-  if ($formCard) $formCard.classList.add('d-none');
-  if ($loading) $loading.classList.remove('d-none');
+  // FormManager empties the form when another admin signs in, who gets the post loaded for them
+  formManager.$form.addEventListener('reset', () => loadPost());
+
+  loadPost();
+}
+
+// Load the live post into the form, for whoever is signed in now
+async function loadPost() {
+  const isNewest = beginLoad();
+
+  showPart('editor-loading');
 
   try {
     const url = new URL(`${omega.getApiUrl()}/omega/content/post`);
@@ -109,6 +134,10 @@ async function enterEditMode() {
       log: true,
     });
 
+    if (!isNewest()) {
+      return;
+    }
+
     const $title = document.getElementById('editor-title');
     const $body = document.getElementById('editor-body');
     if ($title) $title.value = post?.title || '';
@@ -122,16 +151,17 @@ async function enterEditMode() {
       $details.classList.remove('d-none');
     }
 
-    if ($loading) $loading.classList.add('d-none');
-    if ($formCard) $formCard.classList.remove('d-none');
+    showPart('editor-form-card');
   } catch (error) {
     console.error('Failed to load post:', error);
 
-    const $error = document.getElementById('editor-load-error');
+    if (!isNewest()) {
+      return;
+    }
+
     const $message = document.getElementById('editor-load-error-message');
-    if ($loading) $loading.classList.add('d-none');
     if ($message) $message.textContent = error.message || 'Unknown error';
-    if ($error) $error.classList.remove('d-none');
+    showPart('editor-load-error');
   }
 }
 
@@ -176,6 +206,8 @@ function initForm() {
       payload.target = targetName();
     }
 
+    const { uid } = omega.auth.user;
+
     try {
       const response = await omega.request(`/omega/admin/post`, {
         method: editUrl ? 'PUT' : 'POST',
@@ -185,7 +217,10 @@ function initForm() {
         body: payload,
       });
 
-      showSuccess(response, payload);
+      // Somebody else can have signed in meanwhile: the post in the form is theirs to edit
+      if (isStillHere(uid)) {
+        showSuccess(response, payload);
+      }
     } catch (error) {
       console.error('Failed to save post:', error);
       formManager.showError(error.message || 'Failed to save the post');
@@ -210,8 +245,6 @@ function splitList(value) {
 
 // Swap the form for the success panel
 function showSuccess(response, payload) {
-  const $formCard = document.getElementById('editor-form-card');
-  const $success = document.getElementById('editor-success');
   const $title = document.getElementById('editor-success-title');
   const $detail = document.getElementById('editor-success-detail');
   const $view = document.getElementById('btn-view-post');
@@ -234,6 +267,5 @@ function showSuccess(response, payload) {
     $view.href = editUrl || siteUrl(`/blog/${payload.url}`);
   }
 
-  if ($formCard) $formCard.classList.add('d-none');
-  if ($success) $success.classList.remove('d-none');
+  showPart('editor-success');
 }

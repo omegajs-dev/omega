@@ -12,9 +12,12 @@ import signup from '../../../core/js/pages/signup/index.js';
 import reset from '../../../core/js/pages/reset/index.js';
 import token from '../../../core/js/pages/token/index.js';
 import agree from '../../../core/js/pages/agree/index.js';
+import app from '../../../core/js/pages/app/index.js';
+import notFound from '../../../core/js/pages/404/index.js';
 import checkout from '../../../core/js/pages/payment/checkout/index.js';
 import confirmation from '../../../core/js/pages/payment/confirmation/index.js';
-import { answerAccount } from './recorders.js';
+import { standIn } from '../../../dist/vendor/devkit/test/push-question.js';
+import { answerAccount, hearCaptures, wholeOf } from './recorders.js';
 
 const PAGES = {
   '/signin': signin,
@@ -22,12 +25,16 @@ const PAGES = {
   '/reset': reset,
   '/token': token,
   '/agree': agree,
+  '/app': app,
+  '/404': notFound,
   '/payment/checkout': checkout,
   '/payment/confirmation': confirmation,
 };
 
-// Where the tab keeps each event its pages counted, from one page to the next.
-const COUNTED = 'case:counted';
+/** Have the tab keep one more value under this key, from one page to the next. */
+function keep(key, value) {
+  sessionStorage.setItem(key, JSON.stringify([...JSON.parse(sessionStorage.getItem(key) ?? '[]'), value]));
+}
 
 /** The account's document as the case answers it. */
 async function readAccount(uid) {
@@ -43,8 +50,19 @@ async function readAccount(uid) {
 function count() {
   const { event } = analytics;
   analytics.event = (name, params, ...rest) => {
-    sessionStorage.setItem(COUNTED, JSON.stringify([...JSON.parse(sessionStorage.getItem(COUNTED) ?? '[]'), [name, params]]));
+    keep('case:counted', [name, params]);
     return event(name, params, ...rest);
+  };
+}
+
+/** Keep the page each question about notifications comes up on, which the person closes, and the page each push subscription is fetched on. */
+function keepPushes() {
+  standIn({ onAsked: () => keep('case:asked', window.location.pathname) });
+
+  const { subscribe } = PushManager.prototype;
+  PushManager.prototype.subscribe = function subscribeAndKeep(...args) {
+    keep('case:subscribed', window.location.pathname);
+    return subscribe.apply(this, args);
   };
 }
 
@@ -66,9 +84,9 @@ async function boot() {
   window.__accountChanged = answerAccount(readAccount);
   hearFinished(window.__accountChanged);
   count();
+  keepPushes();
+  hearCaptures((error) => keep('case:captured', wholeOf(error)));
   await omega.initialize(window.OMEGA_BUILD_JSON.config);
-  // An ask about notifications needs the worker, which the boot never waits for: here it is always there first
-  if (omega.config.serviceWorker.enabled) await omega.serviceWorker.register();
   await guard(context);
   if (omega.isDevelopment()) devPalette();
 

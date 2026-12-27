@@ -4,24 +4,19 @@
  * a browser is really subscribed.
  *
  * The page, its permissions, its service worker and the Firebase app are real.
- * Staged: a visitor's answer at the prompt, and a loader with no messaging to give.
+ * Staged: a visitor's answer at the prompt, a loader with no messaging to give,
+ * and Google's push service.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, before, after, needs, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
-const { startFirebase, AUTH_MODULES } = require('../lib/emulator.js');
+const { describe, test, before, after, needs, clientPage, happensWithin, SPAWN_TIMEOUT } = require('../../lib/door.js');
+const { startFirebase, AUTH_MODULES } = require('../../lib/emulator.js');
+const { pushPage, pushService, PUSH_ON, WITH_FIREBASE, QUESTION } = require('../../lib/push-page.js');
 
 const ORIGIN = 'https://brand.test';
 
-// A brand that has push on, its timed ask off: a case about that one arms it itself.
-const PUSH_ON = { ...PAGE_CONFIG, pushNotifications: { enabled: true, config: { autoRequest: 0 } } };
-
-// A brand whose Firebase app the boot creates; with nobody signed in it asks for nothing.
-const WITH_FIREBASE = {
-  ...PUSH_ON,
-  cloud: { config: { apiKey: 'test-key', projectId: 'test-project', appId: '1:1234567890:web:abc', messagingSenderId: '1234567890' } },
-};
+const HOUR = 60 * 60 * 1000;
 
 const LINK = 'https://brand.test/sale';
 
@@ -32,17 +27,6 @@ const FIREBASE_FILES = Object.fromEntries(['firebase-app-compat.js', 'firebase-m
 const FIREBASE_WORKER = `importScripts(${JSON.stringify(Object.keys(FIREBASE_FILES)).slice(1, -1)});
 firebase.initializeApp(${JSON.stringify(WITH_FIREBASE.cloud.config)});
 firebase.messaging();`;
-
-/** A page that can push: the Firebase app, a registered worker, and the given permissions. */
-async function pushPage(t, permissions, { routes = {}, config = {} } = {}) {
-  const opened = await clientPage({
-    permissions,
-    routes: { '/service-worker.js': { body: '' }, ...routes },
-    config: { ...WITH_FIREBASE, serviceWorker: { enabled: true }, ...config },
-  });
-  await t.waitFor(async () => assert.ok(await opened.call(({ omega }) => omega.state.serviceWorker !== null)), { timeout: SPAWN_TIMEOUT });
-  return opened;
-}
 
 // What the storage holds under `notifications`, after <run> on a page over <stored>.
 const storedAfter = (call, stored, run) => call(async ({ omega }, seed, source) => {
@@ -60,26 +44,27 @@ describe('notifications', () => {
     ['the same, the setting written as `false` alone', false],
     ['a person who allowed it before the brand turned it off', { enabled: false }, ['notifications']],
   ]) {
-    test(`Notifications Module > with the setting off > nothing is asked, loaded or thrown: ${named}`, async (t) => {
-      const { call } = await pushPage(t, permissions, { config: { pushNotifications } });
+    test(`Notifications Module > with the setting off > nothing is asked, loaded or thrown: ${named}`, async () => {
+      const { call } = await pushPage({ permissions, config: { pushNotifications } });
 
-      const seen = await call(async ({ omega }) => {
-        const asked = [];
+      const seen = await call(async ({ omega, question }) => {
         const errors = [];
-        // A visitor's click on the prompt, which a headless browser shows nobody.
-        Notification.requestPermission = async () => { asked.push('asked'); return 'granted'; };
+        question.standIn({ says: 'granted' });
         console.error = (...args) => { errors.push(args.map(String).join(' ')); };
         return {
           on: omega.notifications.isOn(),
           subscribed: await omega.notifications.subscribe(),
           allowed: await omega.notifications.requestPermission(),
+          synced: await omega.notifications.syncSubscription(),
           loaded: omega.firebaseApp.container.getProvider('messaging').isComponentSet(),
-          asked,
+          asked: question.timesAsked(),
           errors,
         };
       });
 
-      assert.deepStrictEqual(seen, { on: false, subscribed: { subscribed: false, token: null }, allowed: false, loaded: false, asked: [], errors: [] });
+      assert.deepStrictEqual(seen, {
+        on: false, subscribed: { subscribed: false, token: null }, allowed: false, synced: false, loaded: false, asked: 0, errors: [],
+      });
     });
   }
 
@@ -142,30 +127,33 @@ describe('notifications', () => {
     assert.deepStrictEqual((await storedAfter(granted.call, live, 'initialize')).stored, live);
   });
 
-  // The ask itself ends in a refusal here (no Firebase app), which the module prints.
-  for (const [named, config, asks] of [['a positive', { autoRequest: 5000 }, 1], ['no', {}, 0], ['a zero', { autoRequest: 0 }, 0]]) {
-    test(`Notifications Module > initialize > asks ${asks ? 'once, the delay after the first click,' : 'nobody'} with ${named} autoRequest`, async (t) => {
-      const { call, page, clock } = await clientPage({ config: PUSH_ON });
-      const printed = [];
-      page.on('console', (message) => printed.push(message.text()));
-      const asked = () => printed.filter((line) => /Auto-requesting/.test(line)).length;
+  for (const [named, { config, askedAgo = 0, asks = 0 }] of Object.entries({
+    'a positive autoRequest': { config: { autoRequest: 5000 }, asks: 1 },
+    'the same in a browser that asked a day ago': { config: { autoRequest: 5000 }, askedAgo: 24 * HOUR },
+    'no autoRequest': { config: {} },
+    'a zero autoRequest': { config: { autoRequest: 0 } },
+  })) {
+    test(`Notifications Module > initialize > asks ${asks ? 'once, the delay after the first click,' : 'nobody'} with ${named}`, async (t) => {
+      const { call, clock } = await pushPage();
+      const asked = () => call(({ question }) => question.timesAsked());
       const click = () => call(() => document.body.click());
 
       await clock.pause();
-      await call(({ omega }, given) => omega.notifications.initialize(given), config);
+      await call(({ omega }, given, ago) => {
+        if (ago) omega.storage.set('pushNotifications.timestamp', Date.now() - ago);
+        omega.notifications.initialize(given);
+      }, config, askedAgo);
       await clock.advance(20000);
-      assert.strictEqual(asked(), 0, 'a page nobody clicked asks nothing');
+      assert.strictEqual(await asked(), 0, 'a page nobody clicked asks nothing');
 
       await click();
       await click();
       await clock.advance(4000);
-      assert.strictEqual(asked(), 0, 'and neither does the click itself');
+      assert.strictEqual(await asked(), 0, 'and neither does the click itself');
 
       await clock.advance(2000);
-      // A line printed after the ask, so what came before it has arrived.
-      await call(() => console.log('read to here'));
-      await t.waitFor(() => assert.ok(printed.includes('read to here')), { timeout: SPAWN_TIMEOUT });
-      assert.strictEqual(asked(), asks);
+      await happensWithin(t, async () => assert.notStrictEqual(await asked(), 0), asks ? { timeout: SPAWN_TIMEOUT } : { timeout: 750, interval: 50 });
+      assert.strictEqual(await asked(), asks);
     });
   }
 
@@ -194,7 +182,8 @@ describe('notifications', () => {
     ['fcmOptions alone, on a message of data alone', { data: { title: 'Sale' }, fcmOptions: { link: LINK } }],
   ]) {
     test(`Notifications Module > onMessage > a push received with the tab open opens the link of ${named}`, async (t) => {
-      const { call, page, requests } = await pushPage(t, ['notifications'], {
+      const { call, page, requests } = await pushPage({
+        permissions: ['notifications'],
         routes: { '/service-worker.js': { body: FIREBASE_WORKER }, ...FIREBASE_FILES, [LINK]: { body: '' } },
       });
       await call(async ({ omega }) => {
@@ -228,8 +217,8 @@ describe('notifications', () => {
   });
 
   // A page whose loader resolves no messaging: no browser that passes the support gate gives that.
-  test('Notifications Module > with no messaging handle > subscribe says messaging is missing and releases its latch, getToken is null, onMessage answers a no-op', async (t) => {
-    const { call } = await pushPage(t, ['notifications']);
+  test('Notifications Module > with no messaging handle > subscribe says messaging is missing and releases its latch, getToken is null, onMessage answers a no-op', async () => {
+    const { call } = await pushPage({ permissions: ['notifications'] });
     const seen = await call(async ({ omega }) => {
       omega.loadFirebaseMessaging = async () => null;
       return {
@@ -248,20 +237,18 @@ describe('notifications', () => {
     await assert.rejects(call(({ omega }) => omega.notifications.subscribe()), { message: /Service Worker not registered/ });
   });
 
-  test('Notifications Module > subscribe > refuses when the browser has already denied', async (t) => {
-    const { call } = await pushPage(t, []);
+  test('Notifications Module > subscribe > refuses when the browser has already denied', async () => {
+    const { call } = await pushPage({ permissions: [] });
     await assert.rejects(call(({ omega }) => omega.notifications.subscribe()), { message: /Notification permission denied/ });
   });
 
-  test('Notifications Module > subscribe > asks on first run, and refuses when the answer is not a grant', async (t) => {
-    const { call } = await pushPage(t);
-    const seen = await call(async ({ omega }) => {
-      let asked = 0;
-      // A visitor's click on the prompt, which a headless browser shows nobody.
-      Notification.requestPermission = async () => { asked += 1; return 'denied'; };
+  test('Notifications Module > subscribe > asks on first run, and refuses when the answer is not a grant', async () => {
+    const { call } = await pushPage();
+    const seen = await call(async ({ omega, question }) => {
+      question.standIn({ says: 'denied' });
       const before = Notification.permission;
       const error = await omega.notifications.subscribe().then(() => null, ({ message }) => message);
-      return { before, asked, error };
+      return { before, asked: question.timesAsked(), error };
     });
     assert.deepStrictEqual(seen, { before: 'default', asked: 1, error: 'Notification permission denied' }, 'the prompt is shown exactly once');
   });
@@ -277,8 +264,8 @@ describe('notifications', () => {
   });
 
   // This Chrome reaches no push service, so messaging is there and its token cannot be had.
-  test('Notifications Module > syncSubscription > clears localStorage when the token can no longer be fetched', async (t) => {
-    const { call } = await pushPage(t, ['notifications']);
+  test('Notifications Module > syncSubscription > clears localStorage when the token can no longer be fetched', async () => {
+    const { call } = await pushPage({ permissions: ['notifications'] });
     assert.deepStrictEqual(await storedAfter(call, STALE, 'syncSubscription'), { answer: false, stored: CLEARED });
   });
 });
@@ -290,13 +277,48 @@ describe('notifications-record', { skip: needs('firebase', 'java') }, () => {
   before(async () => { firebase = await startFirebase('notifications'); });
   after(() => firebase?.stop());
 
+  /** A page on the emulators of a brand that has push on, for a visitor who allowed it. */
+  const allowedPage = ({ config, ...options } = {}) => firebase.page({
+    modules: AUTH_MODULES,
+    permissions: ['notifications'],
+    ...options,
+    config: {
+      ...firebase.config,
+      pushNotifications: PUSH_ON.pushNotifications,
+      cloud: { config: { ...WITH_FIREBASE.cloud.config, ...firebase.config.cloud.config } },
+      ...config,
+    },
+  });
+
+  test('Notifications Module > ask > a visitor who allowed it is subscribed with no question, an hour after the last one', async () => {
+    const account = await firebase.account();
+    const { html, routes } = pushService(firebase.projectId, `token-of-${account.uid}`);
+    const { call } = await allowedPage({
+      html,
+      routes: { ...routes, '/service-worker.js': { body: '' } },
+      config: { serviceWorker: { enabled: true } },
+      modules: { ...AUTH_MODULES, question: QUESTION },
+    });
+
+    const asked = await call(async ({ omega, auth, question }, given, ago) => {
+      question.standIn();
+      omega.storage.set('pushNotifications.timestamp', Date.now() - ago);
+      await auth.signIn(omega, given);
+      await omega.notifications.ask();
+      return question.timesAsked();
+    }, account, HOUR);
+
+    assert.strictEqual(asked, 0);
+    assert.strictEqual((await firebase.read(`notifications/token-of-${account.uid}`))?.owner, account.uid);
+  });
+
   for (const [named, answer] of [
     ['holds the visitor\'s answer on tracking, beside where they came from', { analytics: false, marketing: true, region: 'opt-in' }],
     ['of an app, which asks nobody, says that there is no answer', undefined],
   ]) {
     test(`Notifications Module > the record of a new subscription ${named}`, async () => {
       const account = await firebase.account();
-      const { call } = await firebase.page({ modules: AUTH_MODULES, permissions: ['notifications'] });
+      const { call } = await allowedPage();
 
       const saved = await call(async ({ omega, auth }, given, consent) => {
         const token = `token-of-${given.uid}`;
@@ -324,7 +346,7 @@ describe('notifications-record', { skip: needs('firebase', 'java') }, () => {
       const token = `token-of-${account.uid}`;
       const refused = { analytics: false, marketing: false, region: 'opt-out' };
       await firebase.seed(`notifications/${token}`, { token, owner: savedFor(account), trackingConsent: { analytics: true, marketing: true, region: 'opt-out' } });
-      const { call } = await firebase.page({ modules: AUTH_MODULES, permissions: ['notifications'] });
+      const { call } = await allowedPage();
 
       const [first, second] = await call(async ({ omega, auth }, given, consent, deviceToken) => {
         omega.getTrackingConsent = () => consent;

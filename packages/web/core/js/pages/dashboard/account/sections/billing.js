@@ -5,13 +5,15 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
-import { resolveFeatures, nextReset } from '@omega.js/client/modules/features.js';
+import { resolveFeatures } from '@omega.js/client/modules/features.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { usageCard } from '../modules/usage-card.js';
 
 const logger = createLogger('account:billing');
 
@@ -91,9 +93,13 @@ export async function init() {
 }
 
 // Load billing data
-export async function loadData(account, sharedPaymentConfig) {
+export async function loadData(account, last, sharedPaymentConfig) {
   if (!account.authenticated) {
     return;
+  }
+
+  if (last && last.user.uid !== account.uid) {
+    startOver();
   }
 
   paymentConfig = sharedPaymentConfig;
@@ -101,6 +107,26 @@ export async function loadData(account, sharedPaymentConfig) {
 
   updateUI(account);
   readPlanSwitchRequest();
+}
+
+// Put away what the last person's provider refused, the switch they asked for and whatever
+// stands open: none of it says anything of somebody else
+function startOver() {
+  uncancelSupported = true;
+  planSwitchSupported = true;
+  winbackSupported = true;
+  winbackClaimed = false;
+  pendingSwitch = null;
+
+  ['change-plan-modal', 'cancel-trial-warning-modal', 'cancel-winback-modal', 'cancel-retention-modal'].forEach((id) => {
+    bootstrap.Modal.getInstance(document.getElementById(id))?.hide();
+  });
+  ['uncancel-subscription-confirm', 'cancel-subscription-accordion'].forEach(closeFold);
+}
+
+// Close one of the card's two folds, one that never opened included
+function closeFold(id) {
+  bootstrap.Collapse.getInstance(document.getElementById(id))?.hide();
 }
 
 // Called when section is shown
@@ -355,6 +381,7 @@ async function openBillingPortal() {
     if ($manageBtn) $manageBtn.disabled = true;
     if ($btnText) $btnText.textContent = 'Opening...';
 
+    const { uid } = omega.auth.user;
     const response = await omega.request(`/omega/payments/portal`, {
       method: 'POST',
       timeout: 15000,
@@ -363,10 +390,13 @@ async function openBillingPortal() {
       },
     });
 
-    if (response.url) {
-      window.open(response.url, '_blank');
-    } else {
+    if (!response.url) {
       throw new Error('No portal URL returned');
+    }
+
+    // Somebody else has signed in meanwhile: the page is the last one's own, their card in it
+    if (isStillHere(uid)) {
+      window.open(response.url, '_blank');
     }
   } catch (error) {
     console.error('Failed to open billing portal:', error);
@@ -389,10 +419,12 @@ function setupUncancelConfirm() {
 }
 
 // Withdraw the scheduled cancellation so the subscription just keeps renewing.
-// Nothing is charged today — the provider resumes the existing term.
+// Nothing is charged today: the provider resumes the existing term. An answer that finds
+// somebody else signed in changes nothing on their card, here and in the calls below.
 async function uncancelSubscription($confirmBtn) {
   const $btnText = $confirmBtn.querySelector('.button-text');
   const originalText = $btnText?.textContent;
+  const { uid } = omega.auth.user;
 
   trackBilling('uncancel_submit');
 
@@ -409,17 +441,15 @@ async function uncancelSubscription($confirmBtn) {
       },
     });
 
-    logger.log('Cancellation withdrawn:', { productId: currentAccount?.subscription?.product?.id });
+    logger.log('Cancellation withdrawn');
 
-    // The webhook pipeline writes the real state — patch locally so the card
+    // The webhook pipeline writes the real state, so patch locally: the card
     // stops saying "cancellation scheduled" the moment the route succeeds
-    const currentSub = currentAccount?.subscription;
-    if (currentSub) {
-      currentSub.cancellation = { pending: false };
+    if (isStillHere(uid)) {
+      currentAccount.subscription.cancellation = { pending: false };
       updateUI(currentAccount);
+      closeFold('uncancel-subscription-confirm');
     }
-
-    collapseUncancelConfirm();
 
     omega.utilities.showNotification('Your subscription will continue as normal. You were not charged today.', 'success');
   } catch (error) {
@@ -430,9 +460,12 @@ async function uncancelSubscription($confirmBtn) {
     // for the session — the message already points at the billing portal, which
     // is the "Manage billing" button right beside it.
     if (error.properties?.additional?.code === 'not-supported-by-provider') {
-      uncancelSupported = false;
-      updateUI(currentAccount);
-      collapseUncancelConfirm();
+      if (isStillHere(uid)) {
+        uncancelSupported = false;
+        updateUI(currentAccount);
+        closeFold('uncancel-subscription-confirm');
+      }
+
       omega.utilities.showNotification(error.message, { type: 'warning', timeout: 8000 });
     } else {
       omega.utilities.showNotification(error.message || 'Failed to resume your subscription. Please try again later.', 'danger');
@@ -441,16 +474,6 @@ async function uncancelSubscription($confirmBtn) {
     $confirmBtn.disabled = false;
     if ($btnText) $btnText.textContent = originalText;
   }
-}
-
-function collapseUncancelConfirm() {
-  const $confirm = document.getElementById('uncancel-subscription-confirm');
-  if (!$confirm) {
-    return;
-  }
-
-  const bsCollapse = bootstrap.Collapse.getInstance($confirm);
-  if (bsCollapse) bsCollapse.hide();
 }
 
 // ─── Plan Switcher ──────────────────────────────────────────
@@ -817,6 +840,7 @@ async function changePlan($confirmBtn, $modal) {
 
   const $btnText = $confirmBtn.querySelector('.button-text');
   const originalText = $btnText?.textContent;
+  const { uid } = omega.auth.user;
 
   trackBilling('change_plan_submit');
 
@@ -837,22 +861,24 @@ async function changePlan($confirmBtn, $modal) {
 
     logger.log('Plan change requested:', selection);
 
-    // The webhook pipeline writes the real state — patch locally so the card
+    // The webhook pipeline writes the real state, so patch locally: the card
     // shows the plan they just picked
-    const currentSub = currentAccount?.subscription;
     const product = paymentConfig?.products?.find(candidate => candidate.id === selection.productId);
-    if (currentSub && product) {
-      currentSub.product = { id: product.id, name: product.name };
-      currentSub.payment = {
-        ...currentSub.payment,
-        frequency: selection.frequency,
-        price: productPrice(product, selection.frequency),
-      };
+    if (isStillHere(uid)) {
+      if (product) {
+        const currentSub = currentAccount.subscription;
+        currentSub.product = { id: product.id, name: product.name };
+        currentSub.payment = {
+          ...currentSub.payment,
+          frequency: selection.frequency,
+          price: productPrice(product, selection.frequency),
+        };
 
-      updateUI(currentAccount);
+        updateUI(currentAccount);
+      }
+
+      hidePlanSwitcher($modal);
     }
-
-    hidePlanSwitcher($modal);
 
     omega.utilities.showNotification(`You're now on the ${product?.name || selection.productId} plan. Your next invoice reflects the change.`, 'success');
   } catch (error) {
@@ -862,9 +888,12 @@ async function changePlan($confirmBtn, $modal) {
     // subscription at all, so retire the button for the session and let the
     // message send them to the billing portal
     if (error.properties?.additional?.code === 'not-supported-by-provider') {
-      planSwitchSupported = false;
-      updateUI(currentAccount);
-      hidePlanSwitcher($modal);
+      if (isStillHere(uid)) {
+        planSwitchSupported = false;
+        updateUI(currentAccount);
+        hidePlanSwitcher($modal);
+      }
+
       omega.utilities.showNotification(error.message, { type: 'warning', timeout: 8000 });
     } else {
       omega.utilities.showNotification(error.message || 'Failed to change your plan. Please try again later.', 'danger');
@@ -1034,6 +1063,7 @@ function setupWinbackOffer() {
 async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
   const $btnText = $acceptBtn.querySelector('.button-text');
   const originalText = $btnText?.textContent;
+  const { uid } = omega.auth.user;
 
   try {
     // Show loading state
@@ -1048,11 +1078,12 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
       },
     });
 
-    logger.log('Winback offer accepted:', { productId: currentAccount?.subscription?.product?.id });
+    logger.log('Winback offer accepted');
 
-    claimWinbackOffer(response?.discount);
-
-    bootstrap.Modal.getInstance($modal)?.hide();
+    if (isStillHere(uid)) {
+      claimWinbackOffer(response?.discount);
+      bootstrap.Modal.getInstance($modal)?.hide();
+    }
 
     trackBilling('winback_offer_accepted');
 
@@ -1076,13 +1107,15 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
       'unknown-provider',
     ];
     if (deadEndCodes.includes(error.properties?.additional?.code)) {
-      winbackSupported = false;
-      updateUI(currentAccount);
+      if (isStillHere(uid)) {
+        winbackSupported = false;
+        updateUI(currentAccount);
 
-      bootstrap.Modal.getInstance($modal)?.hide();
+        bootstrap.Modal.getInstance($modal)?.hide();
 
-      if ($accordion) {
-        bootstrap.Collapse.getOrCreateInstance($accordion, { toggle: false }).show();
+        if ($accordion) {
+          bootstrap.Collapse.getOrCreateInstance($accordion, { toggle: false }).show();
+        }
       }
 
       omega.utilities.showNotification(error.message, { type: 'warning', timeout: 8000 });
@@ -1237,8 +1270,8 @@ function setupCancellationForm() {
 
     // Capture state BEFORE the API call — the auth listener may update currentAccount
     // with Firestore data (cancellation.pending=true) before we reach the post-cancel code
-    const planBeforeCancel = currentAccount.plan;
-    const isTrialCancel = currentAccount.trialing;
+    const { plan: planBeforeCancel, trialing: isTrialCancel } = currentAccount;
+    const { uid } = omega.auth.user;
 
     logger.log('Cancelling:', { plan: planBeforeCancel, isTrialCancel });
 
@@ -1258,7 +1291,7 @@ function setupCancellationForm() {
       throw new Error(response.message || 'Failed to cancel subscription. Please try again.');
     }
 
-    logger.log('Cancel complete:', { isTrialCancel, productId: currentAccount?.subscription?.product?.id });
+    logger.log('Cancel complete:', { isTrialCancel });
 
     if (isTrialCancel) {
       cancelFormManager.showSuccess('Your trial has been cancelled. You\'ve been moved to the free plan. You can subscribe again anytime.');
@@ -1266,39 +1299,36 @@ function setupCancellationForm() {
       cancelFormManager.showSuccess('Your subscription has been cancelled. You\'ll continue to have access until the end of your current billing period.');
     }
 
+    // The card is somebody else's by now
+    if (!isStillHere(uid)) {
+      return;
+    }
+
     // Collapse the cancel form after a short delay
-    setTimeout(() => {
-      const $accordion = document.getElementById('cancel-subscription-accordion');
-      if ($accordion) {
-        const bsCollapse = bootstrap.Collapse.getInstance($accordion);
-        if (bsCollapse) bsCollapse.hide();
-      }
-    }, 1000);
+    setTimeout(() => closeFold('cancel-subscription-accordion'), 1000);
 
     // Update the UI to reflect cancellation
     // Re-read currentAccount.subscription since the auth listener may have replaced it
-    const currentSub = currentAccount?.subscription;
-    if (currentSub) {
-      if (isTrialCancel) {
-        // Trial cancellations are immediate — downgrade to basic
-        currentSub.status = 'cancelled';
-        currentSub.product = { id: 'basic', name: 'Basic' };
-        currentSub.cancellation = {
-          pending: false,
-          date: stamp(),
-        };
-      } else {
-        // Non-trial cancellations are pending until end of billing period
-        currentSub.cancellation = {
-          pending: true,
-          date: stamp(currentSub.expires?.timestampUNIX || 0),
-        };
-      }
-
-      logger.log('UI update after cancel:', { status: currentSub.status, productId: currentSub.product?.id, cancellationPending: currentSub.cancellation?.pending });
-
-      updateUI(currentAccount);
+    const currentSub = currentAccount.subscription;
+    if (isTrialCancel) {
+      // Trial cancellations are immediate: downgrade to basic
+      currentSub.status = 'cancelled';
+      currentSub.product = { id: 'basic', name: 'Basic' };
+      currentSub.cancellation = {
+        pending: false,
+        date: stamp(),
+      };
+    } else {
+      // Non-trial cancellations are pending until end of billing period
+      currentSub.cancellation = {
+        pending: true,
+        date: stamp(currentSub.expires?.timestampUNIX || 0),
+      };
     }
+
+    logger.log('UI update after cancel:', { status: currentSub.status, productId: currentSub.product?.id, cancellationPending: currentSub.cancellation?.pending });
+
+    updateUI(currentAccount);
   });
 }
 
@@ -1347,76 +1377,9 @@ function updateUsageInfo(account) {
     return;
   }
 
-  $container.innerHTML = features.map(renderUsageCard).join('');
+  $container.innerHTML = features.map(usageCard).join('');
 
   initializeTooltips($container);
-}
-
-// One feature's card: the month figure as the headline, a bar filled to the
-// share used, and a foot row with the day figure (paced features only) and the
-// moment each counter resets, in the viewer's local time. A limit of -1 is
-// unlimited: no share can be honest about it, so it gets no bar and no resets.
-function renderUsageCard(feature) {
-  const escape = omega.utilities.escapeHTML;
-  const format = (value) => escape(formatMetricValue(feature.id, value));
-  const isUnlimited = feature.limit < 0;
-  const percent = isUnlimited ? 0 : Math.min(100, Math.round((feature.used / feature.limit) * 100));
-
-  // The catalog's `icon` IS the class string, emitted verbatim.
-  const icon = feature.icon
-    ? `<i class="${escape(feature.icon)} fa-sm omega-usage-card__icon"></i>`
-    : '';
-  const name = feature.definition
-    ? `<span class="text-decoration-underline text-decoration-dotted cursor-help" data-bs-toggle="tooltip" data-bs-title="${escape(feature.definition)}">${escape(feature.name)}</span>`
-      + `<span class="visually-hidden"> &mdash; ${escape(feature.definition)}</span>`
-    : escape(feature.name);
-
-  // Only an override ABOVE the plan is a gift worth naming; a lower one is
-  // still the limit the card draws, with nothing to claim.
-  const extra = feature.override !== null ? feature.override - feature.planLimit : 0;
-  const credits = extra > 0
-    ? `<span class="omega-chip omega-usage-card__credits">+${format(extra)} credits</span>`
-    : '';
-
-  let modifier = '';
-  if (percent >= 80) {
-    modifier = ' omega-usage-card--danger';
-  } else if (percent >= 50) {
-    modifier = ' omega-usage-card--warn';
-  }
-
-  const headline = isUnlimited
-    ? 'Unlimited'
-    : `${format(feature.used)} of ${format(feature.limit)}`;
-
-  const bar = isUnlimited
-    ? ''
-    : `
-          <div class="omega-usage-card__bar" role="progressbar"
-               aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"
-               aria-label="${escape(`${feature.name} used this month`)}">
-            <div class="omega-usage-card__fill" style="width: ${percent}%"></div>
-          </div>`;
-
-  const foot = [
-    feature.day.limit >= 0
-      ? `<span>${format(feature.day.left)} of ${format(feature.day.limit)} left today</span>`
-        + `<span>Day resets ${escape(nextReset('day').toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</span>`
-      : '',
-    isUnlimited
-      ? ''
-      : `<span>Month resets ${escape(nextReset('month').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span>`,
-  ].join('');
-
-  return `
-        <div class="omega-usage-card${modifier}">
-          <div class="omega-usage-card__head">
-            <span class="omega-usage-card__name">${icon}${name}</span>${credits}
-          </div>
-          <div class="omega-usage-card__figure">${headline}</div>${bar}
-          ${foot ? `<div class="omega-usage-card__foot">${foot}</div>` : ''}
-        </div>
-      `;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────
@@ -1452,29 +1415,6 @@ function formatCurrency(amount, currency) {
     style: 'currency',
     currency: (currency || 'USD').toUpperCase(),
   }).format(amount); // amount is already in display dollars
-}
-
-// A feature's value in the units it is counted in. The NAME is never derived
-// here: the catalog holds it, so a brand that renames a
-// feature renames it in one place.
-function formatMetricValue(metricId, value) {
-  if (metricId === 'storage' || metricId === 'bandwidth') {
-    return formatBytes(value);
-  }
-  return value.toLocaleString();
-}
-
-function formatBytes(bytes, decimals = 2) {
-  if (bytes === 0) {
-    return '0 Bytes';
-  }
-
-  const k = 1024;
-  const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
 }
 
 function shuffleArray(arr) {

@@ -6,14 +6,17 @@
  * The fixture schema pins the renderer's RULES; the real-schema block pins the
  * inventory those rules produce per target.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 
 const {
   workflowSecretKeys, renderSecretsBlock, bakeKeys, publishSecretKeys,
   envFileKeys, renderEnvFileKeys, artifactEnvValues,
   WORKFLOW_OWNED_KEYS, DELIVERY_MODES, deliveredKeys, ENV_SCHEMA,
+  composeTargetEnv, loadEnv,
 } = require('../../src/index.js');
+const { ownHome } = require('../lib/_machine-home.js');
 
 // A miniature schema: one entry per rule the renderer applies.
 const FIXTURE = [
@@ -44,6 +47,29 @@ const COMPOSED = {
   OMEGA_FONTAWESOME_ROOT: 'x',
   OPENAI_API_KEY: 'x',
 };
+
+// ─── The keys `omega manage` alone reads, on the owner's machine ───
+
+const COMPANY_ENV = { APPLE_KEYCHAIN_PASSWORD: 'keychain', MRLOGO_API_KEY: 'mrlogo', DIRECTORY_SERVICE_ACCOUNT: '.omega/secrets/directory.json' };
+const BRAND_ENV = { LOGO_API_ID_TOKEN: 'id-token', OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_TEST: 'pinned' };
+const OWNER_KEYS = { ...COMPANY_ENV, ...BRAND_ENV };
+
+/** A brand of a company, with a `.env` at each: the brand's also holds ACME_WEBHOOK_KEY, a key of its own. */
+function stageOwnerKeys() {
+  const envFile = (values) => Object.entries(values).map(([key, value]) => `${key}="${value}"\n`).join('');
+  const root = writeTree({
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/.env': envFile(COMPANY_ENV),
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': envFile({ ...BRAND_ENV, ACME_WEBHOOK_KEY: 'own' }),
+  }, 'omega-config-owner-keys-');
+  const { env } = ownHome({
+    home: path.join(root, 'home'),
+    parent: { id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' },
+  }, Object.fromEntries(Object.keys(OWNER_KEYS).map((key) => [key, undefined])));
+
+  return { brandRoot: path.join(root, 'brand'), env };
+}
 
 describe('env-delivery', () => {
   test('DELIVERY_MODES: the three ways a key travels', () => {
@@ -293,6 +319,7 @@ describe('env-delivery', () => {
       'SSLCOM_USERNAME',
       'WIN_CSC_KEY_PASSWORD',
       'WIN_EV_TOKEN_PATH',
+      'WIN_TIMESTAMP_URL',
     ]);
 
     assert.deepStrictEqual(bakeKeys('desktop'), ['GOOGLE_ANALYTICS_SECRET'], 'a packaged app ships no .env');
@@ -396,6 +423,29 @@ describe('env-delivery', () => {
     // LAPTOP's composed .env: nothing renders them anywhere.)
     assert.ok(!envFileKeys('web', { values: COMPOSED }).includes('ACME_WEBHOOK_KEY'), 'no file mode on web, so no file line');
     assert.deepStrictEqual(envFileKeys('desktop', { values: COMPOSED }), []);
+  });
+
+  test('a key only `omega manage` reads is sent to no target and is in no `.env` of the backend, whichever level holds it; a key of the brand\'s own is in all of them', () => {
+    const { brandRoot, env } = stageOwnerKeys();
+    const watched = [...Object.keys(OWNER_KEYS), 'ACME_WEBHOOK_KEY'];
+    const seen = (keys) => watched.filter((key) => keys.includes(key));
+
+    for (const target of ['web', 'backend', 'desktop', 'extension']) {
+      const { values } = composeTargetEnv({ targetDir: path.join(brandRoot, 'targets', target), target, environment: 'production', env });
+      assert.deepStrictEqual(seen(publishSecretKeys(target, { values })), ['ACME_WEBHOOK_KEY'], target);
+
+      if (target !== 'backend') continue;
+      assert.deepStrictEqual(seen(envFileKeys(target, { values })), ['ACME_WEBHOOK_KEY'], 'the .env the workflow writes');
+      assert.deepStrictEqual(seen(Object.keys(artifactEnvValues(target, values))), ['ACME_WEBHOOK_KEY'], 'the .env the upload carries');
+    }
+  });
+
+  test('`omega manage` still reads those keys, the company\'s and the brand\'s alike', () => {
+    const { brandRoot, env } = stageOwnerKeys();
+
+    loadEnv(brandRoot, { environment: 'production', env });
+
+    assert.deepStrictEqual(Object.fromEntries(Object.keys(OWNER_KEYS).map((key) => [key, env[key]])), OWNER_KEYS);
   });
 
   test('the composed half never widens the schema half: no values, no additions', () => {

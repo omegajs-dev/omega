@@ -1,3 +1,4 @@
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const discountCodes = require('../../../libraries/payment/discount-codes.js');
 const isTrialing = require('../../../routes/payments/cancel/_is-trialing.js');
 const { deliverConversion, delivered } = require('../../../libraries/analytics/conversions.js');
@@ -459,7 +460,7 @@ async function resolveFirstCharge({ library, category, transitionName, eventType
   try {
     return await library.isFirstCharge(resource, chargeId, { records, ctx });
   } catch (e) {
-    ctx.warn(`FIRST CHARGE UNKNOWN: ${provider} could not say whether charge ${chargeId} was the first of ${unified?.payment?.resourceId || 'its subscription'}, so ${eventType} is reported as if it were not: ${e.message}`);
+    ctx.warn(`FIRST CHARGE UNKNOWN: ${provider} could not say whether charge ${chargeId} was the first of ${unified?.payment?.resourceId || 'its subscription'}, so ${eventType} is reported as if it were not: ${redactTextForLog(e.message)}`);
     return null;
   }
 }

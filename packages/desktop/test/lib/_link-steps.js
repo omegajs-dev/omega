@@ -8,7 +8,7 @@
  *   holds         how many second launches must be heard before the start goes on
  *   protocols     the brand's extra link types
  *   signIn        an object: omega's own sign-in runs to its end, and with `press` the app starts one
- *   session       main keeps its real Firebase session in `file`, on the Firebase of `cloud`; with `token` it signs in
+ *   session       main keeps its real Firebase session in `file`, on the Firebase of `cloud`: `token` signs it in, `signsOut` out
  */
 const fs = require('node:fs');
 const { app, shell } = require('electron');
@@ -86,6 +86,12 @@ function linkSteps(omega) {
         await omega.auth.signInWithCustomToken(session.token);
         await new Promise((resolve) => { omega.auth.listen(({ user }) => user.authenticated && resolve()); });
         tell({ moment: 'session kept' });
+      }
+      if (session?.signsOut) {
+        await omega.auth.settled;
+        await omega.auth.signOut();
+        await new Promise((resolve) => { omega.auth.listen(({ user }) => !user.authenticated && resolve()); });
+        tell({ moment: 'signed out' });
       }
       tell({ moment: 'started', ...opened });
     },

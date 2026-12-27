@@ -23,9 +23,6 @@ const GRANT_DATE_ID = 'marketing-emails-grant-date';
 let formManager = null;
 let pushFormManager = null;
 
-// Whose choice the toggle holds
-let filledFor = null;
-
 export function init() {
   const $form = document.getElementById(FORM_ID);
   if (!$form) {
@@ -61,7 +58,7 @@ export function init() {
 }
 
 // The first account, and each change of it: the grant date follows a Save by itself
-export function loadData(account) {
+export function loadData(account, last) {
   if (!account.authenticated || !formManager) {
     return;
   }
@@ -72,10 +69,10 @@ export function loadData(account) {
   }
 
   const isGranted = account.consent?.marketing?.status === 'granted';
-  const isNew = filledFor !== account.uid;
 
-  // A toggle the person has flipped stays so until it is saved, and is never somebody else's
-  if (isNew || !formManager.isDirty()) {
+  // A toggle the person has flipped stays so until it is saved. FormManager empties the form
+  // for the next one, so it is never somebody else's
+  if (!formManager.isDirty()) {
     $toggle.checked = isGranted;
     formManager.setDirty(false);
   }
@@ -97,8 +94,7 @@ export function loadData(account) {
   }
 
   // The push state is this browser's, not the account's: once for each person
-  if (isNew) {
-    filledFor = account.uid;
+  if (last?.user.uid !== account.uid) {
     initPushNotifications();
   }
 }

@@ -14,6 +14,7 @@ share the account.
 
 | Operation | What it does |
 |---|---|
+| `permissions` | Whether the SendGrid key may do what omega needs ([how a missing one is told](index.md#when-a-key-or-a-sign-in-lacks-a-permission)). It asks before the live backend sends an email with it. With marketing off, what only marketing email needs is left out. |
 | `domain-auth` | SendGrid domain authentication for `brand.url`'s domain. Missing → authenticate (`automatic_security` returns three CNAMEs under `emailauth.`), diff-sync those records into the Cloudflare apex zone, then validate — an interactive run polls until DNS propagates and SendGrid confirms. |
 | `link-branding` | SendGrid link branding for `brand.url`'s domain — the `emailurl.` host every transactional link is rewritten through. Missing → brand the links (`POST /v3/whitelabel/links` with subdomain `emailurl`), diff-sync both returned CNAMEs into the Cloudflare apex zone UNPROXIED, then validate — an interactive run polls until SendGrid confirms. On valid, the `emailurl` CNAME is PATCHed to proxied ([#693](https://github.com/omegajs-dev/omega/issues/693)). Skipped on a subdomain project: the apex records belong to the parent brand's walk. |
 | `sender-identity` | The verified senders Single Sends require, one per row of `@omega.js/backend`'s `SENDERS` (below). They auto-verify because `domain-auth` ran first. |
@@ -77,7 +78,7 @@ send time. A dry run names the groups it would create and writes nothing.
 ## With marketing email off
 
 - `marketing.campaigns.enabled: false` turns marketing email off, and it is the one off switch. The config check refuses `false` or `null` at any section above the unsubscribe groups ([config.md](../shared/config.md#validation)).
-- Three of the eight operations still run, since account and payment email need them too: `domain-auth`, `link-branding` and `unsubscribe-groups`. So the seven groups are made and their ids written with marketing off.
+- Four of the nine operations still run, since account and payment email need them too: `permissions`, `domain-auth`, `link-branding` and `unsubscribe-groups`. So the seven groups are made and their ids written with marketing off.
 - The other five serve marketing alone, so no sender, list, field, segment or webhook is read or written, and `OMEGA_WEBHOOK_KEY` is not minted here.
 - With no `SENDGRID_API_KEY` the service skips and asks for none, before it looks at `brand.url`: `marketing.campaigns.enabled = false, and no SENDGRID_API_KEY for account email`.
   - A person who picks "Disable" on the key's ask has written this very switch, so the ask never comes back.

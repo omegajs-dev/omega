@@ -1,9 +1,8 @@
 /**
- * The manager's readers of the brand secrets folder resolve the devkit paths.
+ * Where the manager's readers of a brand's Firebase key look for it: the brand's
+ * own `.omega/secrets/`, the place the cloud service saves it at.
  *
  * Proved where it is observable: the path the migrations service reads.
- * Devkit's own service-account.test.js holds the rest of the class shut by
- * reading every package's source.
  *
  * Offline by construction: both brands are temp dirs and no client is ever
  * built, since the key is unreadable on purpose.
@@ -13,9 +12,10 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 const { OPERATIONS } = require('../../src/config.js');
 const migrations = require('../../src/services/migrations/index.js');
+
+const BRAND_KEY = join('.omega', 'secrets', 'service-account.json');
 
 const brandConfig = {
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
@@ -39,21 +39,21 @@ function runMigrations(brandRoot) {
 }
 
 describe('secrets-paths', () => {
-  test('secrets paths: the migrations service names the devkit key path when none is minted', async () => {
+  test('secrets paths: the migrations service names the key\'s place when none is minted', async () => {
     const result = await runMigrations(stageBrand());
 
     assert.strictEqual(result.status, 'skipped');
-    assert.ok(result.reason.includes(SERVICE_ACCOUNT_REL), `the skip reason names ${SERVICE_ACCOUNT_REL}: ${result.reason}`);
+    assert.ok(result.reason.includes(BRAND_KEY), `the skip reason names ${BRAND_KEY}: ${result.reason}`);
   });
 
-  test('secrets paths: the migrations service reads the key from the devkit path', async () => {
+  test('secrets paths: the migrations service reads the key from that place', async () => {
     const brandRoot = stageBrand();
     // Unreadable on purpose: the service gets past the exists() check and dies
     // naming the file it opened, which is the whole assertion.
-    jetpack.write(join(brandRoot, SERVICE_ACCOUNT_REL), 'not json');
+    jetpack.write(join(brandRoot, BRAND_KEY), 'not json');
 
     await assert.rejects(runMigrations(brandRoot), (error) => {
-      assert.ok(error.message.includes(join(brandRoot, SERVICE_ACCOUNT_REL)), error.message);
+      assert.ok(error.message.includes(join(brandRoot, BRAND_KEY)), error.message);
       return true;
     });
   });

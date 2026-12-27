@@ -7,6 +7,7 @@
  * token warns with guidance and never fails. `analytics.providers.{provider}:
  * false` disables a provider and stops every ask (docs/manager/analytics.md).
  */
+const { envKeysByGroup } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
@@ -22,6 +23,9 @@ const { META_PIXEL, TIKTOK_PIXEL } = require('./lib/pixel-specs.js');
 
 // Operations that need the GA Admin API (and therefore propertyId + creds)
 const GOOGLE_OPERATIONS = new Set(['google-streams', 'google-firebase-link']);
+
+// The client the Google sign-in goes through: its id and its secret
+const GOOGLE_KEYS = envKeysByGroup()['google-oauth'];
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
@@ -40,16 +44,13 @@ module.exports.run = createServiceRunner({
     // for a Google credential it has no use for.
     if (!context.analyticsApi && analytics.providers?.google?.propertyId) {
       await requestServiceInput(context, serviceInputSpec('analytics', {
-        names: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+        names: GOOGLE_KEYS,
         label: 'Google Analytics',
       }));
     }
 
     const { env = process.env } = context.options || {};
-    const haveGoogleAuth = Boolean(
-      context.analyticsApi
-      || (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
-    );
+    const haveGoogleAuth = Boolean(context.analyticsApi) || GOOGLE_KEYS.every((key) => env[key]);
 
     // Missing property + creds available → offer the interactive account +
     // property selection/creation flow (lands both ids in omega.json5, and
@@ -87,9 +88,9 @@ module.exports.run = createServiceRunner({
       operations = operations.filter((op) => !GOOGLE_OPERATIONS.has(op.name));
     } else if (!haveGoogleAuth) {
       if (!havePixelWork) {
-        return { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the .env of the brand or its company)' };
+        return { skip: true, reason: `no ${GOOGLE_KEYS.join('/')} configured (set them in the .env of the brand or its company)` };
       }
-      console.log(chalk.dim('    ⊘ google operations skipped: no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET in the .env of the brand or its company'));
+      console.log(chalk.dim(`    ⊘ google operations skipped: no ${GOOGLE_KEYS.join('/')} in the .env of the brand or its company`));
       operations = operations.filter((op) => !GOOGLE_OPERATIONS.has(op.name));
     }
 

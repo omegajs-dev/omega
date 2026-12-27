@@ -9,7 +9,6 @@ const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { stamp } = require('@omega.js/account/stamp');
 const { mkTmp } = require('@omega.js/devkit/test');
-const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
 const { OPERATIONS } = require('../../src/config.js');
 const { DEFAULT_USER } = require('../../src/services/migrations/lib/user-schema.js');
@@ -34,7 +33,7 @@ function brandConfig(overrides = {}) {
 
 /** One run of the service; with a `project`, the brand holds that project's service account. */
 async function runService(config, { root = stageBrand(), project, options = { migration: true } } = {}) {
-  if (project) jetpack.write(join(root, SERVICE_ACCOUNT_REL), project.serviceAccount);
+  if (project) jetpack.write(join(root, '.omega', 'secrets', 'service-account.json'), project.serviceAccount);
 
   return service.run({
     brandId: 'fixture-brand',

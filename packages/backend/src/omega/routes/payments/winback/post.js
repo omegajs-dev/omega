@@ -1,5 +1,6 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import winback from '../../../libraries/payment/winback.js';
 import isTrialing from '../cancel/_is-trialing.js';
@@ -149,7 +150,7 @@ export default async ({ ctx, user, data }) => {
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to apply the winback offer via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
+    ctx.error(`Failed to apply the winback offer via ${provider}: uid=${uid}, sub=${resourceId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not apply your discount right now. Please try again shortly.', { code: 500 });
   }
 

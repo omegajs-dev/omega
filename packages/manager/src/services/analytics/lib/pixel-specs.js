@@ -4,10 +4,11 @@
  * configured accountId. `acquire` names the flow of a token that is MINTED
  * rather than pasted.
  *
- * WHERE a human gets the token is NOT here: its label, mint URL and hint are the
- * env schema's, in @omega.js/config.
+ * WHERE a human gets the token is NOT here: its label, mint URL, hint and
+ * permissions are the env schema's, in @omega.js/config.
  */
 const chalk = require('chalk').default;
+const { permissionNames } = require('@omega.js/config');
 
 const { acquireTikTokToken } = require('./tiktok-auth.js');
 
@@ -21,7 +22,7 @@ const META_PIXEL = {
   discoverAccounts: true,
   accountGuidance: 'Assign an ad account to the system user in Business Settings → Users → System users → Add assets',
   instructions: [
-    `1. Mint a Business Manager SYSTEM USER token with ${chalk.cyan('ads_management')} (the next step opens the page)`,
+    `1. Mint a Business Manager SYSTEM USER token with ${chalk.cyan(permissionNames('META_ACCESS_TOKEN').join(', '))} (the next step opens the page)`,
     '2. The ad account that token can see is selected for you, and the pixel is created on it',
     `3. The same token signs the Conversions API events ${chalk.cyan('@omega.js/backend')} sends`,
   ],

@@ -11,6 +11,7 @@
  *   retries the parent forever.
  */
 import fetch from 'wonderful-fetch';
+import { redactTextForLog } from '../../../../helpers/log-redaction.js';
 import safeCompare from '../../../../helpers/safe-compare.js';
 import env from '../../../../libraries/env.js';
 import { apiAddress } from '@omega.js/config/api-address';
@@ -104,7 +105,7 @@ export default async ({ ctx, omega }) => {
       failed += 1;
       const reason = r.status === 'rejected' ? r.reason?.message : (r.value?.error || 'unknown');
       failures.push({ brandId: brand.brandId, reason });
-      ctx.error(`marketing webhook forward: ${brand.brandId} failed:`, reason);
+      ctx.error(`marketing webhook forward: ${brand.brandId} failed:`, redactTextForLog(reason));
     }
   }
 

@@ -7,7 +7,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after, needs, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
-const { startFirebase, AUTH_MODULES } = require('../lib/emulator.js');
+const { startFirebase, uidOf, AUTH_MODULES } = require('../lib/emulator.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
 
@@ -15,9 +15,6 @@ const wait = { timeout: SPAWN_TIMEOUT };
 const OWN = 'GET /omega/user/subscription';
 const PUBLIC = 'GET /omega/health';
 const ANSWERS = { [OWN]: { json: { subscription: 'read' } }, [PUBLIC]: { json: { status: 'ok' } } };
-
-/** Whose token a request or an answer carries, null for none. */
-const uidOf = (token) => (token ? JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).user_id : null);
 
 describe('session-user', { skip: needs('firebase', 'java') }, () => {
   let firebase;

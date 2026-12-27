@@ -28,7 +28,7 @@ const [, FRONTMATTER] = ACCOUNT_SOURCE.split('---\n');
  * @returns {Promise<string>}
  */
 function render(template, config) {
-  const engine = new Liquid({ root: [path.join(BASE_THEME, '_includes'), path.join(CORE_DIR, '_includes')],jekyllInclude: true });
+  const engine = new Liquid({ root: [path.join(BASE_THEME, '_includes'), path.join(CORE_DIR, '_includes')], jekyllInclude: true });
 
   registerLiquid(engine, {
     site: {},

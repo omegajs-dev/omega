@@ -217,18 +217,18 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
     }, (value) => assert.deepStrictEqual(value, { heard: [NOBODY, told(ada, 'pro')], windows: 0 }));
 
     // ─── What comes while main reads ───
-    inAppTest('while main reads, a window opens, reads the store and gets its theme; what it asks of the account waits for the person', async () => {
+    inAppTest('while main reads, a window opens, reads the store and gets its theme; what main\'s own code asks of the account waits for the person', async () => {
       omega.storage.set('auth-restore-case', 'kept');
       const { release } = await readingAgain(given.ada);
       try {
         const page = await openWindow();
-        const asked = page(() => window.desktop.ipc.invoke('desktop:auth:get-user'));
+        const asked = omega.auth.getUser();
         const has = await page(async () => ({ stored: await window.desktop.storage.get('auth-restore-case'), theme: (await window.desktop.theme.get()).resolved }));
         const isReading = omega.auth.state === null;
 
         release();
-        const { uid, document } = await asked;
-        return { stored: has.stored, isThemed: has.theme === omega.theme.resolved(), isReading, uid, plan: document.subscription.product.id };
+        const { uid, plan: id } = await asked;
+        return { stored: has.stored, isThemed: has.theme === omega.theme.resolved(), isReading, uid, plan: id };
       } finally {
         closeWindows();
       }
@@ -348,7 +348,12 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
     }
   });
 
-  test('a link of the brand\'s own that opens the app waits for the account, and its route has the person signed in', async (t) => {
+  /**
+   * A launched app Ada signed in to and closed, and the backend of every launch of the case, which answers with the
+   * paid plan. `session` is what a next launch starts on, `asked` each address the backend was asked at, and
+   * `holds(until)` has it wait before an answer.
+   */
+  async function closedSignedIn(t) {
     let until = null;
     const asked = [];
     const api = http.createServer(async ({ url }, response) => {
@@ -364,15 +369,34 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
     }));
     applyEnv({ OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: String(api.address().port), OMEGA_AUTH_PORT: String(firebase.ports.auth) });
 
-    // An app somebody signed in to, and closed
     const session = { file: path.join(mkTmp('auth-restore-'), 'session.json'), cloud: firebase.config.cloud };
     const closed = linkApp(t, { session: { ...session, token: JSON.stringify({ uid: ada.uid }) } });
     await closed.reached('session kept');
     await closed.reached('started');
     await closed.close();
 
+    return { closed, session, asked, holds: (promise) => { until = promise; } };
+  }
+
+  test('runtime.log says who has signed in, who is back at the next start and who has signed out, by the id, and no line holds the address', async (t) => {
+    const said = (lines) => lines.map((line) => line.match(/Signed (?:in|out): .*/)?.[0]).filter(Boolean);
+    const { closed, session } = await closedSignedIn(t);
+    const first = closed.logged();
+
+    // The next launch clears the file of this one
+    const app = linkApp(t, { session: { ...session, signsOut: true } }, { closed });
+    await app.reached('signed out');
+    await app.close();
+    const second = app.logged();
+
+    assert.deepStrictEqual([said(first), said(second)], [[`Signed in: uid=${ada.uid}`], [`Signed in: uid=${ada.uid}`, `Signed out: uid=${ada.uid}`]]);
+    assert.deepStrictEqual([...first, ...second].filter((line) => line.includes(ada.email)), []);
+  });
+
+  test('a link of the brand\'s own that opens the app waits for the account, and its route has the person signed in', async (t) => {
+    const { closed, session, asked, holds } = await closedSignedIn(t);
     const { promise, resolve: release } = Promise.withResolvers();
-    until = promise;
+    holds(promise);
     asked.length = 0;
     const app = linkApp(t, { routes: [{ name: 'user', on: 'user/:id' }], session }, { argv: [`${BRAND_ID}://user/1`], closed });
     await app.reached('started');

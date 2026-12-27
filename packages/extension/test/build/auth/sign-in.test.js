@@ -100,7 +100,7 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
           Object.assign(globalThis, { realNow: now });
           Date.now = () => now() - back;
         }, ago);
-        await page.run(() => omega.signIn());
+        await page.run(() => omega.auth.signIn());
         await extension.inWorker(() => { Date.now = realNow; });
         return openedPage(t, extension);
       },
@@ -128,6 +128,16 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
     test(trip.name, async (t) => playTrip(trip, await tripApp(t)));
   }
 
+  test('omega.auth.signIn() in the popup has background open the website, and answers the address of that page', async (t) => {
+    const extension = await launch(t);
+    const popup = await bootedPage(t, extension);
+
+    const address = await popup.run(() => omega.auth.signIn());
+
+    assert.strictEqual(await openedPage(t, extension), address);
+    assert.strictEqual(address.split('?')[0], `${SITE}/signin`);
+  });
+
   test('.omega-signin in the popup opens the website\'s sign-in page in a tab, also when the popup closes at once', async (t) => {
     const extension = await launch(t);
     const popup = await bootedPage(t, extension);
@@ -149,7 +159,7 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
     const extension = await launch(t);
     const source = await extension.openPage(t, 'options');
     const sourceId = await source.run(async () => (await chrome.tabs.getCurrent()).id);
-    const address = await source.run(() => omega.signIn());
+    const address = await source.run(() => omega.auth.signIn());
     await extension.openPage(t, 'popup');   // the tab Chrome itself would show once the answer's is gone
 
     const tab = await extension.visit(t, answerOf(address, { token: 'a-token-1' }));
@@ -165,7 +175,7 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
     const source = await extension.openPage(t, 'options');
     const sourceId = await source.run(async () => (await chrome.tabs.getCurrent()).id);
     const isActive = (id) => extension.inWorker(async (tabId) => (await chrome.tabs.get(tabId)).active, id);
-    const address = await source.run(() => omega.signIn());
+    const address = await source.run(() => omega.auth.signIn());
     await t.waitFor(async () => assert.strictEqual(await isActive(sourceId), false, 'the page of the first press is in front'), ONCE);
 
     await extension.inWorker(async () => { await omega.auth.signIn(); });
@@ -191,7 +201,7 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
   test('a page that reports a sign-out while nobody is signed in does not end the sign-in that waits', async (t) => {
     const extension = await launch(t);
     const popup = await bootedPage(t, extension);
-    const address = await popup.run(() => omega.signIn());
+    const address = await popup.run(() => omega.auth.signIn());
 
     await reportSignOut(popup);
     await bring(t, extension, answerOf(address, { token: 'a-token-1' }));
@@ -223,14 +233,14 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
     assert.deepStrictEqual(await judged(extension), [true]);
   });
 
-  test('omega.signOut() on a page settles once background has signed out, and a sign-in right after it waits', async (t) => {
+  test('omega.auth.signOut() on a page settles once background has signed out, and a sign-in right after it waits', async (t) => {
     const extension = await launch(t);
     const popup = await bootedPage(t, extension);
     await signIn(t, extension);
 
-    await popup.run(() => omega.signOut());
+    await popup.run(() => omega.auth.signOut());
     const session = await extension.inWorker(() => omega.auth.getIdToken());
-    const address = await popup.run(() => omega.signIn());
+    const address = await popup.run(() => omega.auth.signIn());
     await bring(t, extension, answerOf(address, { token: 'a-token-2' }));
 
     assert.strictEqual(session, null);
@@ -257,12 +267,12 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
     await shows(t, popup, []);
 
     await reportSignOut(popup);
-    await popup.run(() => omega.signIn());
+    await popup.run(() => omega.auth.signIn());
     await openedPage(t, extension);   // and its tab is closed
     await shows(t, popup, [WAITING_LINE]);
     assert.strictEqual(await extension.inWorker(() => omega.auth.user.authenticated), false);
 
-    const address = await popup.run(() => omega.signIn());
+    const address = await popup.run(() => omega.auth.signIn());
     await bring(t, extension, answerOf(address, { token: 'a-token-1' }));
     await shows(t, popup, []);
     assert.strictEqual(await extension.inWorker(() => omega.auth.user.uid), UID);
@@ -308,7 +318,7 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
     await signIn(t, extension);
     await popup.run((uid) => omega.auth._handleAuthStateChange({ uid, email: 'ada@brand.test', emailVerified: true, providerData: [] }).then(() => {}), UID);
 
-    await popup.run(() => omega.signIn());
+    await popup.run(() => omega.auth.signIn());
     const { signInWaiting } = await askWhoIsSignedIn(popup);
 
     assert.strictEqual(signInWaiting, true, 'the sign-in waits');

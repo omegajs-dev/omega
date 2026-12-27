@@ -279,10 +279,8 @@ class Omega extends ClientOmega {
     // the last time says nothing (_syncWithMain)
     this._mainSpoke = 0;
 
-    // The auth click triggers the extension's pages carry, both opening in the user's
-    // browser. `omega-signout` is the client's: main signs out, and this window's own
-    // sign-out arrives on the broadcast below.
-    this.triggers.register('signin', () => this.signIn());
+    // The one auth trigger that is an app's own, as an extension page has it: the brand's
+    // /account page, in the user's browser. `omega-signin` and `omega-signout` are the client's
     this.triggers.register('account', () => ipc.invoke('desktop:auth:open-account'));
 
     // Warm the backend before the sync with main: its request ends in main's first backend
@@ -307,11 +305,11 @@ class Omega extends ClientOmega {
       }
     });
 
-    // Listen for sign-out broadcasts.
+    // Listen for sign-out broadcasts. This window's own session ends, and main hears of none
     ipc.on('desktop:auth:sign-out', async () => {
       this._mainSpoke += 1;
       try {
-        await this.auth.signOut();
+        await this.auth._signOutSession();
         this.logger.log('signed out via broadcast.');
       } catch (e) {
         this.logger.error('signOut (broadcast) failed:', e?.message);
@@ -377,48 +375,27 @@ class Omega extends ClientOmega {
       if (!result.needsSync || this._mainSpoke !== spoke) return;
 
       if (result.signOut) {
-        await this.auth.signOut();
+        await this.auth._signOutSession();
         this.logger.log('synced: signed out (main was signed out).');
       } else if (result.customToken) {
         await this.auth.signInWithCustomToken(result.customToken);
-        this.logger.log(`synced: signed in as ${result.user?.email || result.user?.uid}.`);
+        this.logger.log(`synced: signed in as uid=${result.user?.uid}.`);
       }
     } catch (e) {
       this.logger.warn('auth sync failed (non-fatal):', e?.message);
     }
   }
 
-  /**
-   * Start a sign-in through main: the website opens in the person's browser, and main
-   * and every renderer sign in once its answer comes back. The `.omega-signin` trigger
-   * runs this.
-   * @returns {Promise<string>} the address it opened; rejects when it could open none.
-   */
-  signIn() {
+  // `omega.auth.signIn()`, through main: the website opens in the person's browser, and main
+  // and every renderer sign in once its answer comes back. Resolves the address it opened.
+  _signIn() {
     return this.desktop.ipc.invoke('desktop:auth:sign-in');
   }
 
-  /**
-   * Sign out through main, so main and every renderer sign out together (the
-   * desktop:auth:sign-out broadcast). The `.omega-signout` trigger runs this;
-   * `omega.auth.signOut()` signs out this renderer alone.
-   * @returns {Promise<{ success: true }>} rejects with the Firebase error when the sign-out fails.
-   */
-  signOut() {
-    return this.desktop.ipc.invoke('desktop:auth:sign-out');
-  }
-
-  /**
-   * Main's account, main's authoritative answer rather than this renderer's own Firebase
-   * session. The paid plan of one that main could not read counts until its renewal date.
-   * @returns {Promise<User>} the class of `omega.auth.user`, signed out when nobody is signed in.
-   */
-  async getMainUser() {
-    const { document, identity, stale } = await this.desktop.ipc.invoke('desktop:auth:get-user');
-    // The client's own class: a second import of it here would be another one
-    const { constructor: User } = this.auth.user;
-
-    return new User(document, identity, { stale });
+  // `omega.auth.signOut()`, through main: main signs out, and has every renderer end its own
+  // session a moment later (the desktop:auth:sign-out broadcast). Rejects with Firebase's error.
+  async _signOut() {
+    await this.desktop.ipc.invoke('desktop:auth:sign-out');
   }
 
   // Desktop's own helpers beside the client's environment four and

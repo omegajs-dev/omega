@@ -26,15 +26,22 @@ emulator (`FUNCTIONS_EMULATOR`) and latched once-per-process everywhere else, an
 
 ### PII and secrets
 
-- **A normal line names a person by user id, never by address, name or phone number.** A backend line stays in Google's logs for weeks, and everybody who may read a brand's logs can read it.
-  - A person with no account is not named. A webhook's line gives the event's id beside the user's.
+- **A normal line names a person by user id, on every target.** It holds no email address, name, postal address, phone number or picture. A backend line stays in Google's logs for weeks, and everybody who may read a brand's logs can read it. A desktop app's `runtime.log` is the file a customer sends in.
+  - A person with no account is not named: a contact of a mailing list has the id of its request alone. A webhook's line gives the event's id beside the user's.
   - The address goes in a `debug` line beside the normal one, which is written only while `OMEGA_DEBUG` is on.
 - **A line never prints a document whole.** A user document carries `api.privateKey`, the consent records and the sign-up's IP, so one `JSON.stringify(user)` stores a live credential in plain text ([#632](https://github.com/omegajs-dev/omega/issues/632)).
   - The rule covers every object a caller hands in: log the identifier, not the payload. A payload's shape, its field names or a count, is fair game.
   - A secret that has to be acknowledged at all renders through backend's `redactSecret()` (`***<last 4> (<n> chars)`).
+  - A device is named by the last eight characters of its push token, `shownToken(token)`: whoever holds the whole one can push to it.
+  - A checkout or billing portal link is never printed, in the answer's line either: whoever holds it is let in.
+- **An outside service's own words can quote an address**, so they go through backend's `redactTextForLog()`. The line of a 5xx does that by itself.
+  - That holds for what it answers as well as for what it refuses: a sender list or a segment's query can hold an address.
+  - A result that carries such words, as a campaign's does, goes through `redactResponseForLog()`. What is answered and stored keeps them.
+- **An error is a document too.** A page prints and reports a service's refusal that can hold a person's words or address by its status or code, never as a `cause`: `wonderful-fetch` makes the message out of the service's whole answer, and Firebase can put the address and the sign-in on `customData`.
 - **The lines every backend request writes** (the request, its headers, its settings, the answer) hide the person by themselves, at any depth. `***` stands for:
   - a value that is an email address, `%40` in a web address counting as `@`;
-  - what stands under `firstName`, `lastName`, `displayName`, `phone`, `phoneNumber`, `telephone` or `personal`, and a name beside an address. The same names as a parameter of a web address count too.
+  - what stands under a key for a name, a phone number or a picture, under `personal`, or under `identity`, a connected account's profile (the list: `PERSON_KEYS` in `packages/backend/src/omega/helpers/log-redaction.js`). The same names as a parameter of a web address count too;
+  - a name beside an address.
 - **A route whose body is somebody else's words about a person** (a service's event, a mail) says `export const privateBody = true` beside its handler. Its lines hold the body's field names and the event's id and type, never a value ([routes.md](../backend/routes.md#a-route-whose-body-is-somebody-elses-words)).
   - The answer on the wire is never changed, only the log line.
 
@@ -48,6 +55,22 @@ headers included, so it never rides a request carrying ANY credential header —
 `authorization` token, or the `omega-admin-key` an internal call authenticates with
 ([#702](https://github.com/omegajs-dev/omega/issues/702)). Backend's
 `test/security/fetch-log-secrets.test.js` scans the source and fails that pairing.
+
+### Whose line it is
+
+- **The backend's logger names the person by itself.** `uid=<user id>` stands in the front of a line, right after the id of the request:
+
+```
+[@omega.js/backend:omega_api] <request id> uid=<user id>[ <prefix>]: message
+```
+
+- In a request it is the caller, from the sign-in on. In an event it is the account of the record: the Auth user, else `{uid}` in the document's path, else the document's `owner`. A brand's own routes and events get it with no change.
+- Work for somebody else goes on with `ctx.forUser(uid)`, and its lines name that account: a job that walks through many people, a mail, an admin who acts on a customer ([backend/index.md](../backend/index.md#context-ctx)).
+- A line written before anybody is known holds the id of its request alone. So does a payment dispute's, before its charge is found.
+- To read what happened to one person: [backend/cli-logs.md](../backend/cli-logs.md#following-one-person).
+- **An app and the website say it once at each change of person**: `Signed in: uid=<id>`, `Signed out: uid=<id>`, or `Nobody is signed in` at a start with nobody. Every line up to the next one is that person's.
+  - The line comes as the sign-in begins, before the account is read. So a read that fails is already under that person.
+  - At a switch from one person to another desktop and the extension's worker print two lines, the sign-out and the sign-in. The website prints the second alone.
 
 ### The two surfaces
 
@@ -64,7 +87,7 @@ headers included, so it never rides a request carrying ANY credential header —
   - Desktop's `src/lib/logger-lite.js` is its own: it also writes `runtime.log` and carries a window's lines to the main process.
 - **Backend** (Cloud Functions) is server-side runtime: in PRODUCTION Cloud Logging
   stamps every entry, so every level emits the tag ALONE —
-  `[@omega.js/backend:<module>] <invocation-id>[ <logPrefix>]: message`. Outside
+  `[@omega.js/backend:<module>] <request id>[ uid=<id>][ <logPrefix>]: message`. Outside
   production (the emulator's `>` prefix carries no time; plain local runs have
   nothing at all) the same `[HH:MM:SS]` bracket the build-time logger prints opens
   the line ([#130](https://github.com/omegajs-dev/omega/issues/130)). The module

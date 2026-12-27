@@ -1,6 +1,6 @@
 /**
- * The project id a target answers: read from .firebaserc when the config names
- * none, and kept the same in both by the consistency check. A fix that rewrites
+ * The project id a target answers: the config's, else its Firebase key's, else the one
+ * .firebaserc names. The consistency check keeps them the same, and a fix that rewrites
  * .firebaserc must also refresh the shared context's projectId, projectUrl and
  * firebaseRC, or every later check of the run still reads the demo project.
  */
@@ -11,10 +11,13 @@ const jetpack = require('fs-jetpack');
 
 const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/project-id-consistency.js');
 const DeployCommand = require('../../dist/cli/commands/deploy.js');
-const { resolveProjectId } = require('../../dist/cli/commands/firebase-init.js');
+const LogsCommand = require('../../dist/cli/commands/logs.js');
+const { resolveProjectId } = require('../../dist/cli/utils/project-id.js');
 const assert = require('node:assert/strict');
 const { loadConfig } = require('../../dist/vendor/config/index.js');
-const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');
+const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
+const { describe, test, mkTmp, ownEnv, writeTree, captureConsole } = require('@omega.js/backend/test');
 
 function stage(configProjectId, firebasercProjectId) {
   const tmp = mkTmp('backend-pid-');
@@ -91,6 +94,67 @@ describe('Project-id consistency: a brand target with no config file of its own'
     assert.strictEqual(loadConfig(target, 'backend').config.cloud.config.projectId, 'real-project-abc');
     assert.strictEqual(jetpack.exists(path.join(target, 'config')), false, 'the target gains no file of its own');
     assert.strictEqual(await check.run(), true);
+  });
+});
+
+describe('The project of a brand that holds its Firebase key', { skip: NO_RECORDED_TOOLS }, () => {
+  /** The target of a brand with a made-up key in its secrets folder, its config holding this `cloud.config`. */
+  function targetWithKey(cloudConfig) {
+    const root = writeTree({
+      'config/omega.json5': JSON.stringify({
+        brand: { id: 'pid-brand', name: 'PID Brand' },
+        cloud: { provider: 'firebase', config: cloudConfig },
+        targets: { backend: { type: 'backend' } },
+      }),
+      '.omega/secrets/service-account.json': '{ "project_id": "key-project" }',
+      'targets/backend/package.json': '{ "name": "pid-brand-backend", "version": "0.0.0" }',
+    }, 'backend-pid-key-');
+
+    return path.join(root, 'targets', 'backend');
+  }
+
+  /** The project each reader of a new target answers: a command that opens a Firebase client, `logs`, and the scaffold. */
+  async function projectsOf(t, target) {
+    captureConsole(t);
+    const { env, calls } = recordTools({ gcloud: { 'logging read': { stdout: '[]' } } });
+
+    const opened = resolveProjectId(target, { env });
+    await new LogsCommand({ firebaseProjectPath: target, argv: { _: ['logs:read'] }, options: {}, env }).execute();
+    await ensureTargetOffline({ projectDir: target });
+
+    return {
+      opened,
+      logs: calls()[0].args.find((arg) => arg.startsWith('--project=')),
+      firebaserc: jetpack.read(path.join(target, '.firebaserc'), 'json').projects.default,
+    };
+  }
+
+  test('is-the-key-s-own-when-the-config-names-none', async (t) => {
+    assert.deepStrictEqual(await projectsOf(t, targetWithKey({})), { opened: 'key-project', logs: '--project=key-project', firebaserc: 'key-project' });
+  });
+
+  test('is-the-key-s-own-for-the-check-too-over-an-older-firebaserc', async (t) => {
+    captureConsole(t);
+    const target = targetWithKey({});
+    const written = (file) => jetpack.read(path.join(target, file), 'json');
+    jetpack.write(path.join(target, '.firebaserc'), '{ "projects": { "default": "demo-project" } }');
+    const check = new ProjectIdConsistencyTest({ main: { firebaseProjectPath: target, projectId: 'demo-project' } });
+    // The staged copy of functions/ is another suite's
+    check.restage = () => {};
+
+    assert.strictEqual(await check.run(), false);
+    await check.fix();
+
+    assert.strictEqual(loadConfig(target, 'backend').config.cloud.config.projectId, 'key-project');
+    assert.strictEqual(written('.firebaserc').projects.default, 'key-project');
+    assert.strictEqual(written('service-account.json'), undefined, 'no made-up key stands before the brand\'s own');
+    assert.strictEqual(await check.run(), true);
+  });
+
+  test('is-the-config-s-when-it-names-one', async (t) => {
+    const target = targetWithKey({ projectId: 'config-project' });
+
+    assert.deepStrictEqual(await projectsOf(t, target), { opened: 'config-project', logs: '--project=config-project', firebaserc: 'config-project' });
   });
 });
 

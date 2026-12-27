@@ -17,7 +17,8 @@ const { describe, test, captureConsole, happensWithin } = require('@omega.js/bac
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
-const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { ownOmega, ownContext, render } = require('../lib/_own-omega.js');
+const { assertNoneHolds } = require('../lib/_request-lines.js');
 
 const TOKEN = '_test-notification-conversion-token';
 const OWNER = '_test-notification-owner';
@@ -41,6 +42,9 @@ function subscriptionDoc({ owner = null, trackingConsent } = {}) {
     ...(trackingConsent && { trackingConsent }),
   };
 }
+
+/** The key of an event as its delivery line shows it: the event, then the end of the token. */
+const keyedOnTheToken = (event) => new RegExp(`\\(event_id=${event}\\.\\S*${TOKEN.slice(-8)}\\)`);
 
 /** An instance on a Firestore of the case's own, `account` the subscriber's record in it. */
 async function backendWith(account) {
@@ -87,7 +91,7 @@ describe('notifications:on-write fires canonical notification conversions', () =
 
     assert.strictEqual(delivery.length, 1, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`);
     assert.strictEqual(delivery[0].startsWith('deliverConversion: notification_subscribe →'), true, `the canonical catalog name, not the hyphenated invention: ${delivery[0]}`);
-    assert.strictEqual(delivery[0].includes(`(event_id=notification_subscribe.${TOKEN})`), true, `the token is the stable per-doc key: ${delivery[0]}`);
+    assert.match(delivery[0], keyedOnTheToken('notification_subscribe'), 'the token is the stable per-doc key');
 
     // GA4 only: no ad platform maps a push subscription, and an unmapped
     // provider is a decision the catalog makes, not an event to invent.
@@ -105,7 +109,7 @@ describe('notifications:on-write fires canonical notification conversions', () =
 
     assert.strictEqual(delivery.length, 1, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`);
     assert.strictEqual(delivery[0].startsWith('deliverConversion: notification_unsubscribe →'), true, `the canonical catalog name: ${delivery[0]}`);
-    assert.strictEqual(delivery[0].includes(`(event_id=notification_unsubscribe.${TOKEN})`), true, `the token keys the unsubscribe too: ${delivery[0]}`);
+    assert.match(delivery[0], keyedOnTheToken('notification_unsubscribe'), 'the token keys the unsubscribe too');
   });
 
   test('an-update-fires-nothing', async (t) => {
@@ -131,8 +135,30 @@ describe('notifications:on-write fires canonical notification conversions', () =
     });
 
     assert.strictEqual(delivery.length, 1, `an anonymous device is still a subscription: ${delivery.join(' | ')}`);
-    assert.strictEqual(delivery[0].includes(`(event_id=notification_subscribe.${TOKEN})`), true, delivery[0]);
+    assert.match(delivery[0], keyedOnTheToken('notification_subscribe'));
   });
+});
+
+describe('notifications:on-write says what became of a subscription', () => {
+  // Words nothing but the record holds
+  const DOC = { ...subscriptionDoc({ owner: OWNER, trackingConsent: GRANTED }), tags: ['tag-of-the-device'], context: { client: { userAgent: 'browser-of-the-device' } } };
+  const WRITES = {
+    create: { before: undefined, after: DOC },
+    delete: { before: DOC, after: undefined },
+  };
+
+  for (const [write, pair] of Object.entries(WRITES)) {
+    test(`a ${write}: on one line, by the end of its token, and no normal line holds the record`, async (t) => {
+      const { calls } = await runHandler(t, { omega: await backendWith(), ...pair });
+      const lines = [...calls.log, ...calls.error].map((args) => args.map(render).join(' '));
+
+      assert.deepStrictEqual(
+        lines.filter((line) => line.includes('Notification subscription')).map((line) => line.slice(line.indexOf('Notification subscription'))),
+        [`Notification subscription ${write}: …${TOKEN.slice(-8)}`],
+      );
+      assertNoneHolds(lines, [TOKEN, 'tag-of-the-device', 'browser-of-the-device']);
+    });
+  }
 });
 
 describe('notifications:on-write follows what the person answered about tracking', () => {

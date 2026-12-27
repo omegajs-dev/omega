@@ -12,7 +12,7 @@
  */
 const { execFileSync } = require('node:child_process');
 
-const { assertGhReady } = require('./github-repo.js');
+const { assertGhReady, readRefusal } = require('./github-repo.js');
 
 /** Default exec boundary — execFileSync, injectable everywhere below (tests). */
 function defaultExecFn(file, args, options) {
@@ -63,23 +63,33 @@ function setActionsSecret(options) {
 // How many characters in a row a line may not share with a secret's value.
 const SHARED_RUN = 8;
 
+/** Whether a line gh wrote holds the value it was sent, or a run of it. */
+function echoes(line, value) {
+  const runs = Array.from({ length: Math.max(0, line.length - SHARED_RUN + 1) }, (_, at) => line.slice(at, at + SHARED_RUN));
+
+  return line.includes(value) || runs.some((run) => value.includes(run));
+}
+
 /**
- * Why gh refused a `secret set`: the first line it wrote on stderr. A gh (or a
- * wrapper) may echo its stdin there, so a line holding the value, or a run of it,
- * gives way to the first line of the error itself, the command, which names the key alone.
+ * Why gh refused a `secret set`: the line of the permission it lacks, else the first line it
+ * wrote on stderr. A gh (or a wrapper) may echo its stdin there, so no line holding the value,
+ * or a run of it, is read. When the first is one, the first line of the error itself, the
+ * command, which names the key alone, stands in.
  * @param {Error} error - What the exec threw.
  * @param {string} secret - The value that was sent.
+ * @param {string[]} args - The argv gh ran with.
+ * @param {object} [env] - The environment gh ran in (default: process.env).
  * @returns {string}
  */
-function refusalReason(error, secret) {
+function refusalReason(error, secret, args, env) {
   const [command] = String(error.message || error).split('\n', 1);
-  const [said] = String(error.stderr || '').trim().split('\n', 1);
-  const value = String(secret);
+  const lines = String(error.stderr || '').trim().split('\n');
+  const safe = lines.filter((line) => !echoes(line, String(secret)));
 
-  const runs = Array.from({ length: Math.max(0, said.length - SHARED_RUN + 1) }, (_, at) => said.slice(at, at + SHARED_RUN));
-  const echoes = said.includes(value) || runs.some((run) => value.includes(run));
+  const refusal = readRefusal(Object.assign(new Error(command), { stderr: safe.join('\n') }), args, { env });
+  if (refusal.refused) return refusal.message;
 
-  return said && !echoes ? said : command;
+  return lines[0] && safe[0] === lines[0] ? lines[0] : command;
 }
 
 /**
@@ -126,7 +136,7 @@ function publishActionsSecrets(options) {
       setActionsSecret({ repo, key, value: secrets[key], execFn, env });
       result.published.push(key);
     } catch (e) {
-      const message = refusalReason(e, secrets[key]);
+      const message = refusalReason(e, secrets[key], buildSecretArgs({ repo, key }), env);
       result.failed.push({ key, message });
       logger.error(`Failed to publish secret ${key}: ${message}`);
     }

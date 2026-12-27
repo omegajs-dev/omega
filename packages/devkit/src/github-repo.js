@@ -11,6 +11,8 @@
  */
 
 const { execFileSync } = require('node:child_process');
+const { refusedCall } = require('@omega.js/config/env-permissions');
+const { envSchemaEntry } = require('@omega.js/config/env-schema');
 
 // GitHub Pages serves the built site from one branch, the same one every OMEGA
 // web deploy pushes to.
@@ -24,30 +26,64 @@ const FREE_PLAN = 'free';
 // The one line each unusable gh state fails with: the command that fixes it.
 const GH_STATE_ERRORS = {
   missing: 'GitHub CLI (gh) is not installed. Install from: https://cli.github.com/',
-  'signed-out': 'GitHub CLI is not authenticated. Run: gh auth login (or set GH_TOKEN in the brand .env)',
+  'signed-out': `GitHub CLI is not authenticated. Run: ${envSchemaEntry('GH_TOKEN').signIn.run} (or set GH_TOKEN in the brand .env)`,
 };
 
 /**
+ * The call as the permission list reads it: `<METHOD> <address>` for an `api` one, else gh's own words.
+ * @param {string[]} args - The argv after `gh`.
+ * @returns {string}
+ */
+function callOf([command, ...words]) {
+  if (command !== 'api') return [command, ...words].join(' ');
+
+  const at = words.indexOf('-X');
+  return [at === -1 ? 'GET' : words[at + 1], ...words].join(' ');
+}
+
+/**
+ * The error of a failed call, worded as a missing permission when that is what GitHub refused: a
+ * 403 on which gh names the scope, or an answer that says a token has no access. Any other 403 is
+ * about the person or too many calls, and a 404 stays "not there".
+ * @param {Error} error - gh's failure, with its `stderr` as text, which it keeps.
+ * @param {string[]} args - The argv after `gh`.
+ * @param {object} [options] - `env` and `keyName`, as gh() takes them.
+ * @returns {Error} The same error, with config's `refused` when it is worded so.
+ */
+function readRefusal(error, args, { env, keyName } = {}) {
+  // GitHub's answer alone: gh's advice under it is for its own sign-in. A call gh makes over
+  // GraphQL, such as `repo create`, is answered with no status
+  const isAnswer = (line) => /\bHTTP 403\b/i.test(line) || /^GraphQL: .*Resource not accessible by/i.test(line);
+  const answer = error.stderr.split('\n').find(isAnswer);
+  const [, id] = /needs the "([^"]+)" scope/.exec(error.stderr) || [];
+  if (!answer || !(id || /Resource not accessible by/i.test(answer))) return error;
+
+  return refusedCall(error, { key: 'GH_TOKEN', call: callOf(args), id, said: answer.replace(/^(gh|GraphQL): /, ''), env, keyName });
+}
+
+/**
  * Run `gh` with an argv array and return its trimmed stdout.
- *
  * @param {string[]} args - The argv after `gh` (e.g. ['api', 'repos/o/r']).
  * @param {object} [options]
  * @param {function} [options.execFn] - Injectable `(file, args, opts) => stdout` (tests).
  * @param {string} [options.input] - The text sent on stdin, such as a JSON body for `--input -` (default: none).
  * @param {number} [options.timeout] - Milliseconds before the call is given up on (default: none).
  * @param {object} [options.env] - The environment `gh` runs in and is found on (default: process.env).
+ * @param {string} [options.keyName] - The key of `env` whose token this one call acts with, in place of gh's own.
  * @returns {string} Trimmed stdout ('' when gh printed nothing).
- * @throws {Error} When gh exits non-zero or times out, carrying its stderr (`.stderr`: every line, trimmed, '' when gh printed none).
+ * @throws {Error} When gh exits non-zero or times out, carrying its stderr (`.stderr`: every line, trimmed, '' when gh printed none), and, for a missing permission, config's `refused`.
  */
 function gh(args, options = {}) {
-  const { env = process.env, input, timeout } = options;
+  const { env = process.env, input, keyName, timeout } = options;
   const execFn = options.execFn || execFileSync;
+  const ghEnv = keyName ? { ...env, GH_TOKEN: env[keyName] } : env;
 
   try {
-    return String(execFn('gh', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], input, timeout, env })).trim();
+    return String(execFn('gh', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], input, timeout, env: ghEnv })).trim();
   } catch (error) {
     const stderr = String(error.stderr || '').trim();
-    throw Object.assign(new Error(`gh ${args.join(' ')} failed: ${stderr || error.message.trim()}`), { stderr });
+    const failure = Object.assign(new Error(`gh ${args.join(' ')} failed: ${stderr || error.message.trim()}`), { stderr });
+    throw readRefusal(failure, args, { env, keyName });
   }
 }
 
@@ -334,6 +370,7 @@ function ownerPlan(owner, options = {}) {
 module.exports = {
   gh,
   ghJson,
+  readRefusal,
   httpStatus,
   isNotFound,
   isMissingOrEmpty,

@@ -196,8 +196,10 @@ export async function connectPendingProvider(ctx, formData) {
     ctx.formManager.showSuccess(`${name} is connected to your account.`);
   } catch (error) {
     // They are signed in to their own account all the same, and can connect it on the account page
-    logger.error(`Could not connect ${name}:`, error);
-    omega.sentry.captureException(new Error('Failed to connect a pending provider', { cause: error }));
+    // By its code alone, in the report too: Firebase can put the address and the whole sign-in on the error
+    const reason = error.code || error.message;
+    logger.error(`Could not connect ${name}:`, reason);
+    omega.sentry.captureException(new Error(`Failed to connect a pending provider: ${reason}`));
   }
 
   followReturnUrl();
@@ -261,8 +263,8 @@ export async function handleRedirectResult(ctx) {
     }
     /* @dev-only:end */
 
-    // Log results for debugging
-    logger.log('Redirect result:', result);
+    // Whether there is one, never what it holds: it is the person's whole sign-in
+    logger.log('Redirect result:', Boolean(result));
 
     // If no result, return false to indicate no redirect was processed.
     // A tab that LEFT for an OAuth redirect must come back with a credential:
@@ -278,7 +280,7 @@ export async function handleRedirectResult(ctx) {
       return false;
     }
 
-    logger.log('Successfully authenticated via redirect:', result.user.email);
+    logger.log(`Successfully authenticated via redirect: uid=${result.user.uid}`);
 
     // Determine the provider from the result
     const providerId = result.providerId || result.user.providerData?.[0]?.providerId || 'unknown';
@@ -286,7 +288,7 @@ export async function handleRedirectResult(ctx) {
     const isNewUser = additionalUserInfo?.isNewUser;
     const pagePath = document.documentElement.getAttribute('data-page-path');
     const isSignupPage = pageOf(pagePath || '') === '/signup';
-    logger.warn('redirect additionalUserInfo:', additionalUserInfo, 'isNewUser:', isNewUser, 'pagePath:', pagePath, 'isSignupPage:', isSignupPage, 'operationType:', result.operationType);
+    logger.warn('redirect isNewUser:', isNewUser, 'pagePath:', pagePath, 'isSignupPage:', isSignupPage, 'operationType:', result.operationType);
 
     // Google quirk: if a new account was auto-created during a signin attempt
     // (user came back from OAuth via the redirect path on /signin, not /signup),
@@ -372,14 +374,13 @@ export async function signInWithProvider(ctx, providerId, action = 'signin') {
       try {
         // Try popup
         const result = await signInWithPopup(auth, provider);
-        logger.log('Successfully authenticated via popup:', result.user.email);
+        logger.log(`Successfully authenticated via popup: uid=${result.user.uid}`);
 
         // Track based on whether this is a new user. v9 modular SDK requires
         // getAdditionalUserInfo(result) — the legacy `result.additionalUserInfo`
         // direct property does NOT exist on UserCredential in v9+.
-        const additionalUserInfoPopup = getAdditionalUserInfo(result);
-        const isNewUser = additionalUserInfoPopup?.isNewUser;
-        logger.warn('popup additionalUserInfo:', additionalUserInfoPopup, 'isNewUser:', isNewUser, 'action:', action);
+        const isNewUser = getAdditionalUserInfo(result)?.isNewUser;
+        logger.warn('popup isNewUser:', isNewUser, 'action:', action);
 
         // Google quirk: signInWithPopup auto-creates accounts. If a brand-new visitor
         // clicks "Sign in with Google" on the SIGNIN page (not signup), reverse the

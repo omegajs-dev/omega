@@ -29,7 +29,7 @@ function ghRunnerName(org) {
 // nothing needs admin; OMEGA_RUNNER_HOME overrides it. The box's own config is
 // `<home>\.env`, read here before anything looks at process.env, so every
 // subcommand works from any directory (utils/runner-env.js).
-const { resolveRunnerHome, runnerEnvFile, runnerLogFile, loadRunnerEnv, ensureRunnerConfig, reconfigureRunnerEnv, runnerEnvReport, parseRunnerOrgs, sameRunnerOrgs, isTestRun, isScratchRunnerHome, assertTestSafeRunnerHome, runnerPrivateHome, ensureRunnerPrivateHome, ensureRunnerDirEnv } = require('../utils/runner-env.js');
+const { resolveRunnerHome, runnerEnvFile, runnerLogFile, loadRunnerEnv, ensureRunnerConfig, reconfigureRunnerEnv, runnerEnvReport, parseRunnerOrgs, sameRunnerOrgs, wordsOf, registrationRefused, isTestRun, isScratchRunnerHome, assertTestSafeRunnerHome, runnerPrivateHome, ensureRunnerPrivateHome, ensureRunnerDirEnv } = require('../utils/runner-env.js');
 const { ensureRunnerJobGuard, jobGuardListFiles } = require('../utils/runner-job-guard.js');
 const attachLogFile = require('../utils/attach-log-file.js');
 const RUNNER_HOME = resolveRunnerHome();
@@ -307,9 +307,8 @@ async function registerOrg(options) {
     const { data } = await octokit.rest.actions.createRegistrationTokenForOrg({ org });
     regToken = data.token;
   } catch (e) {
-    if (e.status === 403) {
-      throw new Error(`GH_TOKEN lacks admin:org scope for ${org}. Classic PATs need 'admin:org' (full) for runner registration. Re-issue at https://github.com/settings/tokens.`);
-    }
+    // GitHub takes admin:org alone here: the narrower manage_runners:org would not do
+    if (e.status === 403) throw registrationRefused(e, org, { env });
     throw e;
   }
 
@@ -885,7 +884,7 @@ function ensureWindows({ env }) {
 
 function ensureGhToken({ env }) {
   if (!env.GH_TOKEN) {
-    throw new Error('GH_TOKEN env var required. Classic PAT needs scopes: repo + workflow + admin:org. Set it before running runner commands.');
+    throw new Error(`GH_TOKEN env var required: ${wordsOf('GH_TOKEN')}. Set it before running runner commands.`);
   }
 }
 

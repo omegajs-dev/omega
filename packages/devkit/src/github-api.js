@@ -5,12 +5,14 @@
  * through the `gh` CLI instead (`github-repo.js`).
  */
 
+const { envSchemaEntry } = require('@omega.js/config/env-schema');
+
 const { scrubToken } = require('./git-auth.js');
 const { stopError } = require('./stop-signals.js');
 
 const API_BASE = 'https://api.github.com';
 // The one line for a run that needs a GitHub token and has none.
-const NO_TOKEN = 'No GitHub token: set GH_TOKEN in .env, or sign in with `gh auth login`';
+const NO_TOKEN = `No GitHub token: set GH_TOKEN in .env, or sign in with \`${envSchemaEntry('GH_TOKEN').signIn.run}\``;
 
 /** The headers every GitHub REST call here carries. */
 function ghHeaders(token) {

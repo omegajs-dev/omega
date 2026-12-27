@@ -64,14 +64,18 @@ function dispatch(omega, req, res) {
       try {
         await handleMcpRoute(req, res, { omega, routePath: mcpRoutePath });
       } catch (error) {
-        console.error('[@omega.js/backend:mcp] Request failed:', error);
+        // A failed lookup is a 503, "try again". Any other error is a 500, whatever its code
+        const code = error.code === 503 ? 503 : 500;
+
+        // Never respond(), which reports too: the answer below is MCP's own form
+        omega.logger.report(error, { code });
 
         if (res.headersSent) {
           res.end();
           return;
         }
 
-        sendJson(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: error.message } });
+        sendJson(res, code, { jsonrpc: '2.0', error: { code: -32603, message: error.message } });
       }
     });
   }

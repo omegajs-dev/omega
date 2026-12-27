@@ -8,7 +8,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
-const { authSite, addressOf, tokenFor, TOKEN, ORIGIN, SHORT_LINKS } = require('../lib/auth-site.js');
+const { authSite, signinWith, addressOf, tokenFor, TOKEN, ORIGIN, SHORT_LINKS } = require('../lib/auth-site.js');
 const { CART_ROUTES, WALLET_ROUTES } = require('../lib/checkout-boot.js');
 const { googleTrip, session, AUTH } = require('../lib/google-auth.js');
 
@@ -20,8 +20,6 @@ const SIGN_IN = 'main a[href="/signin"]';
 const FORGOT = 'main a[href="/reset"]';
 const LINK = '#link';
 const linkTo = (address, attributes = '') => `<a id="link" href="${address}" ${attributes}>Go</a>`;
-
-const signinWith = (query) => `/signin?${new URLSearchParams(query)}`;
 
 // Each way of signing in on `/signin`: what its address holds, and what the person does there.
 const WAYS = {
@@ -260,6 +258,28 @@ describe('auth-return-url', () => {
       await tab.lands('/');
 
       assert.strictEqual(requests(`GET ${link}`).length, 1);
+    });
+  }
+
+  // ---- A page that starts the sign-in itself ----------------------------------
+
+  const callsSignIn = (tab) => tab.page.evaluate(() => { window.__omega.auth.signIn(); });
+
+  for (const [named, prefix, start] of [
+    ['omega.auth.signIn() on a page', '', callsSignIn],
+    ['a press on an `.omega-signin` of a page', '', (tab) => tab.press('.omega-signin')],
+    ['omega.auth.signIn() on a site under a base path', '/shop', callsSignIn],
+  ]) {
+    test(`return url: ${named} opens the site's sign-in page, and leads back to the whole address`, async (t) => {
+      const { tab } = await authSite(t, { prefix, pages: { '/blog': '<button class="omega-signin">Sign in</button>' } });
+      await tab.open(`${prefix}/blog?tag=news`);
+      assert.strictEqual(await tab.who(), null, 'the premise: nobody is signed in');
+
+      await start(tab);
+      await tab.signIn();
+
+      await tab.lands(`${prefix}/blog?tag=news`);
+      assert.strictEqual(await tab.who(), 'a@brand.test');
     });
   }
 

@@ -6,8 +6,7 @@
  *   1. REPLYIFY_SERVICE_ACCOUNT (.env path to the SA JSON): full create +
  *      manage; a missing agentId plus `templateAgentId` mints the brand's
  *      own agent and writes its id back into omega.json5.
- *   2. REPLYIFY_API_KEY: recognized, product-API management not wired yet.
- *   3. Dashboard: interactive runs paste the agent id back, or Disable
+ *   2. Dashboard: interactive runs paste the agent id back, or Disable
  *      (`replyify.enabled: false`); other runs skip cleanly.
  */
 const chalk = require('chalk').default;
@@ -101,13 +100,6 @@ module.exports.run = createServiceRunner({
     }
 
     if (!db) {
-      if (env.REPLYIFY_API_KEY) {
-        return {
-          skip: true,
-          reason: 'REPLYIFY_API_KEY recognized, but product-API management is not wired yet: use the operator SA (REPLYIFY_SERVICE_ACCOUNT) or the dashboard',
-        };
-      }
-
       // The shared setup contract: the operator SA is asked for right
       // here — most brands are not the Replyify operator and answer Disable,
       // which retires the ask for good.

@@ -2,13 +2,17 @@
  * Access self-heal: the identity seam inside `npm start`, self-healing and
  * idempotent, so nobody runs a command by hand. Probe, then grant via a local
  * gcloud account as one change, then probe again. With nothing to try (no gcloud,
- * no other account, unknown identity, genuine faults) the original diagnostic
- * error from google-auth's 403 decoration stands, and no change is listed.
+ * no other account, unknown identity, a box the sign-in was never given, genuine
+ * faults) the original error of google-auth stands, and no change is listed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+const path = require('node:path');
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
+const jetpack = require('fs-jetpack');
 
+const { googleScopes } = require('@omega.js/config');
 const { ensureProjectAccess } = require('../../../src/services/cloud/lib/access-heal.js');
+const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
 const { ended, wordsOf, unsaid } = require('../../lib/changes.js');
 
 const PROJECT = 'fixture-proj';
@@ -176,6 +180,20 @@ describe('access-heal', () => {
 
     await assertUntried(t, fakeApi({ denyCount: 1, email: null }), exec, /does not have permission/);
     assert.strictEqual(exec.calls.length, 0);
+  });
+
+  test('access-heal: a sign-in that was never given the Google Cloud box is named by its line, and no role is given for it', async (t) => {
+    const tokenStorePath = path.join(mkTmp('omega-access-heal-'), 'google-tokens.json');
+    jetpack.write(tokenStorePath, { access_token: 'made-up', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: googleScopes(), account_email: MANAGE });
+    const refusal = {
+      code: 403, status: 'PERMISSION_DENIED', message: 'Request had insufficient authentication scopes.',
+      details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT', domain: 'googleapis.com' }],
+    };
+    // The client calls the global fetch, which has no seam
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ error: refusal }, { status: 403 }));
+    const api = new FirebaseAPI({ env: ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' }), tokenStorePath });
+
+    await assertUntried(t, api, fakeGcloud({ accounts: [OWNER, MANAGE] }), /^The Google sign-in is missing the permission "See, edit, configure, and delete your Google Cloud data"/);
   });
 
   test('access-heal: a probe fault that is no refusal of permission rethrows untouched', async (t) => {

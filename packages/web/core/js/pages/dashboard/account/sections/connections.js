@@ -7,6 +7,7 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { onUnlessOff } from '@omega.js/client/modules/switches.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 const logger = createLogger('account:connections');
@@ -41,7 +42,7 @@ export async function init() {
 }
 
 // Load connections data
-export async function loadData(account, sharedConnectionsConfig) {
+export async function loadData(account, last, sharedConnectionsConfig) {
   if (!account.authenticated) {
     return;
   }
@@ -354,7 +355,10 @@ function initializeAccountForm($form) {
   });
 
   formManager.on('submit', async ({ data }) => {
-    await handleDisconnect(data.provider, data.id);
+    // The cards are somebody else's by now
+    if (!await handleDisconnect(data.provider, data.id)) {
+      return;
+    }
 
     renderAccountCards(data.provider);
     updateConnectCard(data.provider, connectionsConfig?.[data.provider]);
@@ -377,24 +381,31 @@ async function handleConnect(providerId) {
   url.searchParams.set('action', 'authorize');
   url.searchParams.set('redirect', 'false');
 
+  const { uid } = omega.auth.user;
   const response = await omega.request(url.toString(), {
     method: 'GET',
     timeout: 30000,
     tries: 2,
   });
 
-  if (response.url && /^https?:\/\//i.test(response.url)) {
-    window.location.href = response.url;
-
-    // The page is leaving. Never resolve: the form stays `submitting` until the
-    // browser unloads it, so the card never redraws a second Connect button.
-    await new Promise(() => {});
-  } else {
+  if (!response.url || !/^https?:\/\//i.test(response.url)) {
     throw new Error(response.message || 'Failed to get authorization URL');
   }
+
+  // The address carries the request of whoever pressed, so it leads nobody else away
+  if (!isStillHere(uid)) {
+    return;
+  }
+
+  window.location.href = response.url;
+
+  // The page is leaving. Never resolve: the form stays `submitting` until the
+  // browser unloads it, so the card never redraws a second Connect button.
+  await new Promise(() => {});
 }
 
-// Handle disconnect action: one account, named by its identity id
+// Handle disconnect action: one account, named by its identity id. Whether the person who
+// pressed is still there to see it
 async function handleDisconnect(providerId, accountId) {
   const providerName = upperFirst(providerId);
   const displayName = getConnectionDisplayName(linkedAccounts(providerId)[accountId]);
@@ -410,20 +421,25 @@ async function handleDisconnect(providerId, accountId) {
   url.searchParams.set('provider', providerId);
   url.searchParams.set('id', accountId);
 
+  const { uid } = omega.auth.user;
   const response = await omega.request(url.toString(), {
     method: 'DELETE',
     timeout: 30000,
     tries: 2,
   });
 
-  if (response.success) {
-    // From the stored map itself: linkedAccounts() answers a filtered copy
-    delete accountData.connections[providerId][accountId];
-
-    return true;
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to disconnect');
   }
 
-  throw new Error(response.message || 'Failed to disconnect');
+  if (!isStillHere(uid)) {
+    return false;
+  }
+
+  // From the stored map itself: linkedAccounts() answers a filtered copy
+  delete accountData.connections[providerId][accountId];
+
+  return true;
 }
 
 // Called when section is shown

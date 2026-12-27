@@ -12,8 +12,10 @@ require('../lib/machine-floor.js');
 
 const { createSeoApi } = require('../../src/services/seo/lib/gh-api.js');
 const { createGitHub } = require('../../src/services/repo/lib/github.js');
+const { missingPermissionsOf } = require('../lib/edge-fixture.js');
 
 const OWNER = 'fixture-org';
+const NO_ACCESS = { status: 1, stderr: 'gh: Resource not accessible by personal access token (HTTP 403)\n' };
 // A repo whose own name holds a 404, behind a server that fails
 const FAILING = 'tool-404';
 const NOT_FOUND = { status: 1, stderr: 'gh: Not Found (HTTP 404)\n' };
@@ -25,7 +27,7 @@ describe('github-clients', { skip: NO_RECORDED_TOOLS }, () => {
     const { env, calls } = recordTools({ gh: { api: { stdin: true, stdout: '{}\n' } } });
     const body = { message: 'Update "$(id)" `now`', content: 'IyBUb29s', sha: 'abc' };
 
-    createSeoApi({ env }).putContents(`${OWNER}/tool`, 'docs/READ ME.md', body, 'item-token');
+    createSeoApi({ env: { ...env, ITEM_GH_TOKEN: 'item-token' } }).putContents(`${OWNER}/tool`, 'docs/READ ME.md', body, 'ITEM_GH_TOKEN');
 
     const [call, ...rest] = calls();
     assert.deepStrictEqual(rest, []);
@@ -35,12 +37,27 @@ describe('github-clients', { skip: NO_RECORDED_TOOLS }, () => {
 
   test('seo client: an item\'s token is that one call\'s GH_TOKEN, and the next call has the env\'s own', () => {
     const { env, calls } = recordTools({ gh: TOOL }, { keeps: ['GH_TOKEN'] });
-    const api = createSeoApi({ env: { ...env, GH_TOKEN: 'walk-token' } });
+    const api = createSeoApi({ env: { ...env, GH_TOKEN: 'walk-token', ITEM_GH_TOKEN: 'item-token' } });
 
-    api.getRepo(`${OWNER}/tool`, 'item-token');
+    api.getRepo(`${OWNER}/tool`, 'ITEM_GH_TOKEN');
     api.getRepo(`${OWNER}/tool`);
 
     assert.deepStrictEqual(calls().map((call) => call.env.GH_TOKEN), ['item-token', 'walk-token']);
+  });
+
+  test('seo client: an item\'s own token GitHub refuses is named by its key, and the run\'s summary lists it', (t) => {
+    const { env } = recordTools({ gh: { [`api repos/${OWNER}/tool/topics`]: NO_ACCESS } });
+    const run = { ...env, GH_TOKEN: 'walk-token', ITEM_GH_TOKEN: 'item-token' };
+    let line;
+
+    assert.throws(() => createSeoApi({ env: run }).getTopics(`${OWNER}/tool`, 'ITEM_GH_TOKEN'), ({ message }) => {
+      line = message;
+      return message.startsWith('ITEM_GH_TOKEN is missing the permission "repo"') && message.includes('Add it at https://github.com/settings/tokens ');
+    });
+
+    const missing = missingPermissionsOf(t, run);
+    assert.ok(missing.includes(line), missing);
+    assert.ok(!missing.includes('needs in all'), 'that key does the item\'s work alone, so the list of GH_TOKEN is not its');
   });
 
   test('seo client: a repo GitHub has is its record, and one it lacks is null', () => {

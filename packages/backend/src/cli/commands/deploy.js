@@ -17,6 +17,7 @@ const { refuseV1Functions } = require('../utils/v1-functions');
 const { deployAccount } = require('../utils/deploy-roles');
 const { loadConfig, loadEnv, assertValidConfig, targetNameFromDir } = require('@omega.js/config');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
+const { SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { dispatchTarget } = require('@omega.js/devkit/deploy');
 const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
 const { dryRunLine } = require('@omega.js/devkit/dry-run');
@@ -161,7 +162,7 @@ class DeployCommand extends BaseCommand {
         await stop.throwIfAsked();
 
         if (!deployAccount(self.firebaseProjectPath)) {
-          throw refusal('No service-account.json, and the functions run as the account it names. Run npx omega manage --service=cloud at the brand root.');
+          throw refusal(`No ${SERVICE_ACCOUNT_FILE}, and the functions run as the account it names. Run npx omega manage --service=cloud at the brand root.`);
         }
       }
 

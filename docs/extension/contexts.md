@@ -41,7 +41,7 @@ omega.initialize();
 
 | Kind | Contexts | Class | Adds |
 |---|---|---|---|
-| Page | popup, options, sidepanel, page | ONE subclass of `@omega.js/client`'s base class ([src/page-context.js](../../packages/extension/src/page-context.js)), told apart by the context name | the client's modules as properties (`omega.auth`, `omega.storage`, `omega.bindings`, `omega.firestore`, `omega.analytics`, `omega.utilities`, ...), `omega.signIn()` / `.signOut()`, theme module, auth sync with background |
+| Page | popup, options, sidepanel, page | ONE subclass of `@omega.js/client`'s base class ([src/page-context.js](../../packages/extension/src/page-context.js)), told apart by the context name | the client's modules as properties (`omega.auth`, `omega.storage`, `omega.bindings`, `omega.firestore`, `omega.analytics`, `omega.utilities`, ...), an `omega.auth.signIn()` and `.signOut()` that go through background, theme module, auth sync with background |
 | Background | background | the extension base ([src/omega.js](../../packages/extension/src/omega.js)) plus its own `omega.auth` | the auth source of truth (its own Firebase app, `omega.auth.user`, `.listen()`, `.signIn()`, `.signOut()`), the pages of the website as links (`omega.deepLink`, [auth.md](auth.md#links-into-the-extension)), the worker's `message` event, livereload in development |
 | Light | content, offscreen | the extension base | content runs the affiliatizer over the host page; offscreen hosts long-running work. Neither has auth |
 
@@ -79,13 +79,12 @@ The environment helpers are the same plain functions the runtime contexts call (
 1. **Boot the client**: `super.initialize(window.OMEGA_BUILD_JSON?.config)` (the snapshot the one `/build.js` the page template loads first assigns)
 2. **Run the theme module**: its default export, called with `{ omega, options }`
 3. **Track the launch**: the extension's own launch event, for the launch contexts
-4. **Listen to auth**: `omega.auth.listen((state) => { /* { user, denied, stale, termsRequired } */ })`
-5. **Install the broadcast / account / sign-out / auth-button listeners**: sign-in from another context, each change of the account handed to background, sign-out propagation, the `.omega-signin` / `.omega-account` triggers
-6. **Bind verts**: `[data-omega-vert]` elements, house/company lane only
-7. **Start the sync with background**: `syncWithBackground(omega)` from [src/lib/auth-helpers.js](../../packages/extension/src/lib/auth-helpers.js), over `omega.messenger`; see [auth.md](auth.md)
-8. **Return the instance**, the sync still running
+4. **Install the broadcast / account / sign-out / auth-button listeners**: sign-in from another context, each change of the account handed to background, sign-out propagation, the `.omega-account` trigger
+5. **Bind verts**: `[data-omega-vert]` elements, house/company lane only
+6. **Start the sync with background**: `syncWithBackground(omega)` from [src/lib/auth-helpers.js](../../packages/extension/src/lib/auth-helpers.js), over `omega.messenger`; see [auth.md](auth.md)
+7. **Return the instance**, the sync still running
 
-- So code that needs the person listens (`omega.auth.listen()`), and does not read `omega.auth.user` right after `initialize()`.
+- So code that needs the person listens (`omega.auth.listen()`) or asks once (`await omega.auth.getUser()`), and does not read `omega.auth.user` right after `initialize()`.
 
 - Background's `initialize()` wires the worker's `message` event, then the auth lane (`omega:syncAuth`, `omega:signIn` and `omega:signOut` from the page contexts, the `token` route of the website's sign-in page, the persisted session), then livereload in development.
 - The persisted session is restored before the worker answers anything: the messenger holds every message until the restore settles (`omega.messenger.holdUntil()`), and the links wait for it too. So a handler or a route registered on the worker's first turn reads the restored `omega.auth.user`, even for the message or the page that woke the worker. See [auth.md](auth.md).

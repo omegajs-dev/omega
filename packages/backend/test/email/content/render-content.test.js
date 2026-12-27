@@ -15,7 +15,6 @@ const { escapeHtml } = require('../../../dist/omega/libraries/email/constants.js
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { builtHtml } = require('../../lib/_built-email.js');
-const { linkOf } = require('../../lib/_mail-links.js');
 
 // The integration checks below prove the trust decision actually reaches the rendered
 // SendGrid payload: a unit test on renderContent alone would still pass if build()
@@ -98,40 +97,6 @@ describe('Email renderContent trust split (untrusted escapes, trusted renders)',
     const out = renderContent({ content: '**ignored**', html: '<p>first-party <b>html</b></p>' });
 
     assert.strictEqual(out, '<p>first-party <b>html</b></p>');
-  });
-
-  // ---------- UTM tagging survives the split ----------
-  test('UTM tagging still applies on the untrusted lane', () => {
-    const out = renderContent(
-      { content: '[link](https://example.com/page)' },
-      { brandId: 'testbrand', campaign: 'welcome', type: 'transactional' },
-    );
-
-    assert.ok(out.includes('utm_source=testbrand'), `UTM not applied: ${out}`);
-    assert.ok(out.includes('utm_campaign=welcome'), `UTM campaign missing: ${out}`);
-  });
-
-  test('a link that names a utm_source keeps it, and gets the other values beside it', () => {
-    const out = renderContent(
-      { content: '[the offer](https://partner.test/offer?utm_source=partner)' },
-      { brandId: 'testbrand', campaign: 'welcome', type: 'transactional' },
-    );
-
-    assert.deepStrictEqual(linkOf(out, 'the offer').utm, {
-      utm_source: 'partner',
-      utm_medium: 'email',
-      utm_campaign: 'welcome',
-      utm_content: 'transactional',
-    });
-  });
-
-  test('UTM tagging still applies on the trusted lane', () => {
-    const out = renderContent(
-      { content: '<a href="https://example.com/page">link</a>', trusted: true },
-      { brandId: 'testbrand', campaign: 'alert', type: 'transactional' },
-    );
-
-    assert.ok(out.includes('utm_source=testbrand'), `UTM not applied: ${out}`);
   });
 
   // ---------- Empty / passthrough behavior unchanged ----------

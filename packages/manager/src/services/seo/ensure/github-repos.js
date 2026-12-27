@@ -26,23 +26,22 @@ const { loadTemplate } = require('../templates/index.js');
 const MAX_STALE_FILES = 10;
 
 /**
- * The item's own GitHub token: the `.env` variable its `author.tokenEnv`
- * names, or null for the default gh auth when the key is absent. Any other
- * value, the empty string included, is a name: unset, it fails the item before
- * any API call.
+ * The `.env` key that holds the item's own GitHub token, which its
+ * `author.tokenEnv` names, or null for the default gh auth when that is absent.
+ * Any other value, the empty string included, is a name: unset, it fails the
+ * item before any API call.
  */
-function resolveToken(item, { env }) {
-  const variable = item.author?.tokenEnv;
-  if (variable === undefined) {
+function ownKeyOf(item, { env }) {
+  const keyName = item.author?.tokenEnv;
+  if (keyName === undefined) {
     return null;
   }
 
-  const value = env[variable];
-  if (!value) {
-    throw new Error(`seo item ${item.name}: author.tokenEnv names ${variable}, which is not set in .env`);
+  if (!env[keyName]) {
+    throw new Error(`seo item ${item.name}: author.tokenEnv names ${keyName}, which is not set in .env`);
   }
 
-  return value;
+  return keyName;
 }
 
 /**
@@ -50,11 +49,11 @@ function resolveToken(item, { env }) {
  * the authenticated user when the owner is a user account the token doesn't
  * control, so a repo that never appears fails naming the owner.
  */
-function waitForRepo(api, slug, owner, token) {
+function waitForRepo(api, slug, owner, keyName) {
   return pollUntil({
     attempts: 3,
     delayMs: 1500,
-    check: () => api.getRepo(slug, token),
+    check: () => api.getRepo(slug, keyName),
     failure: () => `repo not created at ${slug}: is "${owner}" an org (or user) this token can create repos in? `
       + `it may have been created under the authenticated account instead`,
   });
@@ -65,16 +64,16 @@ function waitForRepo(api, slug, owner, token) {
  *
  * @param {object} api - The seo client
  * @param {string} slug - `owner/name`
- * @param {string|null} token - The item's own token
+ * @param {string|null} keyName - The key of the item's own token
  * @param {object} repo - GitHub's record of the repo
  * @param {{ files: object[], topics: boolean }} managed - The template's files, and whether the item names topics
  * @returns {Promise<{ stale: string[], contents: Map<string, object|null>, topics: string[], starred: boolean }>}
  * @throws {Error} A list that cannot be read, or one with more files of its own than a parasite repo has
  */
-async function readRepo(api, slug, token, repo, { files, topics }) {
+async function readRepo(api, slug, keyName, repo, { files, topics }) {
   const templatePaths = new Set(files.map((file) => file.path));
 
-  const tree = await api.getTree(slug, token, repo.default_branch);
+  const tree = await api.getTree(slug, keyName, repo.default_branch);
   const stale = tree.filter((entry) => entry.type === 'blob' && !templatePaths.has(entry.path)).map((entry) => entry.path);
   if (stale.length > MAX_STALE_FILES) {
     throw new Error(
@@ -85,14 +84,14 @@ async function readRepo(api, slug, token, repo, { files, topics }) {
 
   const contents = new Map();
   for (const path of templatePaths) {
-    contents.set(path, await api.getContents(slug, path, token));
+    contents.set(path, await api.getContents(slug, path, keyName));
   }
 
   return {
     stale,
     contents,
-    topics: topics ? await api.getTopics(slug, token) : [],
-    starred: await api.isStarred(slug, token),
+    topics: topics ? await api.getTopics(slug, keyName) : [],
+    starred: await api.isStarred(slug, keyName),
   };
 }
 
@@ -109,7 +108,7 @@ async function reconcileItem(context, owner, item) {
   const { env = process.env } = options;
 
   const slug = `${owner}/${item.name}`;
-  const token = resolveToken(item, { env });
+  const keyName = ownKeyOf(item, { env });
   const description = item.description || '';
 
   // Every file's content first, so a template that breaks does so before anything is written
@@ -117,13 +116,13 @@ async function reconcileItem(context, owner, item) {
   const files = loadTemplate(item.template || 'developer-tool').files
     .map((file) => ({ path: file.path, content: file.generate ? file.generate(data) : file.content }));
 
-  let repo = await api.getRepo(slug, token);
+  let repo = await api.getRepo(slug, keyName);
   if (!repo) {
     const made = await change(context, {
       what: `create the repo ${slug}`,
       write: async () => {
-        await api.createRepo(slug, description, token);
-        return waitForRepo(api, slug, owner, token);
+        await api.createRepo(slug, description, keyName);
+        return waitForRepo(api, slug, owner, keyName);
       },
     });
     if (!made && !options.dryRun) return;
@@ -132,7 +131,7 @@ async function reconcileItem(context, owner, item) {
 
   // Null on a dry run alone: a repo that would be made holds its description and nothing else
   const held = repo
-    ? await readRepo(api, slug, token, repo, { files, topics: Boolean(item.topics?.length) })
+    ? await readRepo(api, slug, keyName, repo, { files, topics: Boolean(item.topics?.length) })
     : { stale: [], contents: new Map(), topics: [], starred: false };
 
   const commit = (fields) => ({
@@ -152,7 +151,7 @@ async function reconcileItem(context, owner, item) {
         message: `${current ? 'Update' : 'Add'} ${path}`,
         content: Buffer.from(content).toString('base64'),
         ...(current ? { sha: current.sha } : {}),
-      }), token),
+      }), keyName),
     });
     if (!made && !options.dryRun) refused = true;
   }
@@ -165,8 +164,8 @@ async function reconcileItem(context, owner, item) {
     await change(context, {
       what: `remove ${path} from ${slug}`,
       write: async () => {
-        const { sha } = await api.getContents(slug, path, token);
-        return api.deleteContents(slug, path, commit({ message: `Remove ${path}`, sha }), token);
+        const { sha } = await api.getContents(slug, path, keyName);
+        return api.deleteContents(slug, path, commit({ message: `Remove ${path}`, sha }), keyName);
       },
     });
   }
@@ -178,7 +177,7 @@ async function reconcileItem(context, owner, item) {
   if (differing.length > 0) {
     await change(context, {
       what: `set the ${differing.join(' and ')} of ${slug}`,
-      write: () => api.patchRepo(slug, wanted, token),
+      write: () => api.patchRepo(slug, wanted, keyName),
     });
   }
 
@@ -187,7 +186,7 @@ async function reconcileItem(context, owner, item) {
   if (item.topics?.length && sorted(held.topics) !== sorted(item.topics)) {
     await change(context, {
       what: `set the topics of ${slug}: ${item.topics.join(', ')}`,
-      write: () => api.putTopics(slug, item.topics, token),
+      write: () => api.putTopics(slug, item.topics, keyName),
     });
   }
 
@@ -195,7 +194,7 @@ async function reconcileItem(context, owner, item) {
   if (!held.starred) {
     await change(context, {
       what: `star ${slug}`,
-      write: () => api.starRepo(slug, token),
+      write: () => api.starRepo(slug, keyName),
     });
   }
 }
@@ -221,11 +220,15 @@ module.exports = async (context) => {
     } catch (error) {
       if (error?.stopped) throw error;
       console.log(`      ${chalk.red('✗')} ${error.message}`);
-      failures.push(`${slug}: ${error.message}`);
+      failures.push({ said: `${slug}: ${error.message}`, refused: Boolean(error.refused) });
     }
   }
 
   if (failures.length > 0) {
-    return { status: 'error', error: failures.join('; ') };
+    return {
+      status: 'error',
+      error: failures.map(({ said }) => said).join('; '),
+      refused: failures.every(({ refused }) => refused),
+    };
   }
 };

@@ -1,8 +1,8 @@
 /**
  * Preflight, run before any service: the gating env keys @omega.js/config's
  * missingEnvKeys says `manage` asks of each service (names only, never values)
- * and the Google scopes its REQUIRES row lists against the token store's
- * granted record, printed as ONE fix walkthrough instead of N mid-run skips.
+ * and the Google permissions it needs (googleScopes) against the ones Google
+ * gave, as saved, printed as ONE fix walkthrough instead of N mid-run skips.
  * Verdicts per failing service (absorb, never crash): `run` when interactive
  * and the run collects the fix itself, `skip` when it needs the operator (the
  * skip carries the missingEnv list the 🔑 summary aggregates), `error` under
@@ -16,7 +16,7 @@ const chalk = require('chalk').default;
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { isInside } = require('@omega.js/devkit/typed-path');
 
-const { serviceAskedKeys, targetType } = require('@omega.js/config');
+const { serviceAskedKeys, googleScopes, noteMissing, permissionById, permissionLine, targetType } = require('@omega.js/config');
 const { REQUIRES, serviceInputs, describeServiceInputs } = require('../config.js');
 const { isShared } = require('./answer-home.js');
 const { envHome, addByHand } = require('./env-secret.js');
@@ -35,7 +35,7 @@ const CLIENT_PACKAGE = '@omega.js/client';
 
 /** Shorten a Google scope URL to its trailing name for display. */
 function shortScope(scope) {
-  return scope.replace('https://www.googleapis.com/auth/', '');
+  return scope.split('/').at(-1);
 }
 
 /**
@@ -66,7 +66,7 @@ function readTokenStore({ brandRoot, companyRoot }) {
  * Check one service's declaration against the environment + token store.
  *
  * @param {string} serviceName - Service being checked
- * @param {object} declaration - REQUIRES row ({ why, scopes, prompted?, gates? })
+ * @param {object} declaration - REQUIRES row ({ why, prompted?, gates? })
  * @param {object} brandConfig - Merged brand config
  * @param {object} tokenStore - readTokenStore() result
  * @param {object} [options] - `env`: the environment checked (default: process.env)
@@ -90,7 +90,7 @@ function checkService(serviceName, declaration, brandConfig, tokenStore, { env =
 
   const missingEnv = envEntries.filter((entry) => !env[entry.name]);
 
-  const requiredScopes = declaration.scopes || [];
+  const requiredScopes = googleScopes(serviceName);
   let missingScopes = [];
   let noConsent = false;
 
@@ -173,11 +173,25 @@ function buildPending(finding) {
 }
 
 /**
+ * The line of each permission Google did not give and the service needs. It is kept for the run's
+ * summary when it holds a service of this walk back: an interactive run asks for it instead.
+ *
+ * @param {object} finding - A checkService finding.
+ * @param {{ kept: boolean, env: object }} options - Whether the summary lists it, and the run's environment.
+ * @returns {string[]}
+ */
+function permissionLines(finding, { kept, env }) {
+  const word = kept ? noteMissing : permissionLine;
+
+  return finding.missingScopes.map((scope) => word('GOOGLE_SIGN_IN', permissionById('GOOGLE_SIGN_IN', scope), { env }));
+}
+
+/**
  * Print the consolidated walkthrough, one block per failing
  * service: what's missing, why the service needs it, the exact fix, then
- * the rerun verb. Env VALUES never appear — names, labels, and mint URLs only.
+ * the rerun verb. Env VALUES never appear: names, labels, and mint URLs only.
  */
-function printWalkthrough(findings, gates, tokenStore, strict, folders) {
+function printWalkthrough(findings, gates, tokenStore, strict, { folders, walked, env }) {
   console.log('');
   console.log(`  ${chalk.yellow('⚑ Preflight')}: ${findings.length} service${findings.length === 1 ? ' is' : 's are'} missing requirements${strict ? chalk.red(' (--strict: failing hard)') : ''}:`);
 
@@ -193,6 +207,9 @@ function printWalkthrough(findings, gates, tokenStore, strict, folders) {
     console.log(`  ${chalk.yellow('✗')} ${chalk.bold(finding.service)}: missing ${chalk.bold(missingBits.join(', '))}`);
     if (finding.why) {
       console.log(`      ${chalk.dim('needed:')} ${finding.why}`);
+    }
+    for (const line of permissionLines(finding, { kept: gate.action !== 'run' && walked.includes(finding.service), env })) {
+      console.log(`      ${line}`);
     }
 
     for (const entry of finding.missingEnv) {
@@ -225,14 +242,15 @@ function printWalkthrough(findings, gates, tokenStore, strict, folders) {
  * Run the preflight over the services about to run. `gates` holds only the
  * services with findings; everything else runs untouched.
  * @param {object} params
- * @param {string[]} params.services - Services this manage run will walk
+ * @param {string[]} params.services - Services to look at, more than the run walks when a lane narrows it
+ * @param {string[]} [params.walked] - Services this manage run will walk (default: all of `services`)
  * @param {object} params.brandConfig - Merged brand config
  * @param {string} params.brandRoot - Brand monorepo root
  * @param {object} [params.company] - The resolved company, whose `.env` the fix line of a key every brand of it shares names
  * @param {object} params.options - Run options ({ strict?, dryRun?, env?, … })
  * @returns {{ findings: object[], gates: Object<string, { action: 'run'|'skip'|'error', reason: string, missingEnv: string[], needsInteractive?: string }> }}
  */
-function runPreflight({ services, brandConfig, brandRoot, company = null, options = {} }) {
+function runPreflight({ services, walked = services, brandConfig, brandRoot, company = null, options = {} }) {
   const interactive = canPrompt(options);
   const strict = Boolean(options.strict);
   const folders = { brandRoot, companyRoot: company?.dir };
@@ -269,7 +287,7 @@ function runPreflight({ services, brandConfig, brandRoot, company = null, option
   }
 
   if (findings.length > 0) {
-    printWalkthrough(findings, gates, tokenStore, strict, folders);
+    printWalkthrough(findings, gates, tokenStore, strict, { folders, walked, env: options.env });
   }
 
   return { findings, gates };

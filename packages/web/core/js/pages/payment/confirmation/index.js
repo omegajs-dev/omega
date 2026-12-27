@@ -39,16 +39,6 @@ async function initializeConfirmation() {
   // fire. The revenue TRUTH is the webhook's, always.
   trackPurchaseIfNeeded(state);
 
-  // Subscribe to push notifications on CTA click (requires user gesture).
-  // Wired before the verification wait so the CTAs are live immediately.
-  document.querySelectorAll('.btn').forEach(($btn) => {
-    $btn.addEventListener('click', () => {
-      omega.notifications.subscribe().catch((e) => {
-        logger.warn('Notification subscribe failed:', e.message);
-      });
-    }, { once: true });
-  });
-
   // The redirect is the provider's CLAIM; the webhook grants entitlement, and it
   // lands after the browser does, or never. Hold the page in `processing` until the
   // account itself carries the purchase. One that opened already answered has
@@ -68,6 +58,9 @@ async function initializeConfirmation() {
 
   // Trigger celebration animation — only for a purchase that really landed
   await triggerCelebration();
+
+  // Nothing waits for the buyer now, so the page asks about notifications (nobody waits for it)
+  omega.notifications.ask({ automatic: true });
 }
 
 // Parse URL parameters into minimal state

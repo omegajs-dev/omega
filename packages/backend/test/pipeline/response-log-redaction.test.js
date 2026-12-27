@@ -237,6 +237,18 @@ describe('Response log redaction: no credential reaches the Sending response lin
     assert.deepStrictEqual(JSON.parse(sent.text), userRecord(), 'the caller received a rewritten body');
   });
 
+  test('a-connected-account-and-a-picture-print-as-stars-and-the-answer-is-whole', async (t) => {
+    const answer = {
+      identity: { id: ACCOUNT_ID, username: 'ann_reader', picture: 'https://site.test/connected.jpg' },
+      profile: { photoURL: 'https://site.test/ann.jpg', emailVerified: true },
+    };
+
+    const { line, sent } = await respondWith(t, answer);
+
+    assert.ok(line.endsWith('Sending response (200): {"identity":"***","profile":{"photoURL":"***","emailVerified":true}}'), line);
+    assert.deepStrictEqual(JSON.parse(sent.text), answer);
+  });
+
   test('the-real-respond-error-path-logs-and-sends-the-same-string', async (t) => {
     // The error path stringifies a message, so the same call runs a string
     // through the same function: string in, string out, one line shape.

@@ -118,7 +118,7 @@ async function checkPassword({ accountBackend, apiKey }, email, password) {
       ? { words: `${chalk.green('✓')} password OK` }
       : { words: 'password to set', toSet: true };
   } catch (error) {
-    if (!error.refused) throw error;
+    if (!error.unchecked) throw error;
     return {
       words: `${chalk.yellow('⚠')} password not checked${chalk.dim(`, Google says: ${error.message}`)}`,
       refusal: `the password of ${email} was not checked, Google says: ${error.message}`,

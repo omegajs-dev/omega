@@ -27,18 +27,16 @@ credential never gates a run.
 
 The service also requires a `web` target: the contact form lives on the brand's website.
 
-## The three auth tiers (Ian 2026-07-13)
+## The two auth tiers
 
 1. **Operator SA**: `SLAPFORM_SERVICE_ACCOUNT` in the brand's or its company's `.env`, a path read as in [server.md](server.md#config-and-credentials).
    - Full create + manage: a missing `formId` with a `templateFormId` configured MINTS the brand's own form: a product user (email = brand contact email, password through the account service's owner channels) plus a doc shape-templated from the donor.
    - It writes the new id back into omega.json5, and the ensures converge name/settings/plan in the SAME run.
    - The account comes before the form it owns, both as changes of the setup: a dry run plans the two and steps aside.
    - When one of them is refused the service fails and no id is saved. The next run makes what is missing, the document of an account whose document was refused included.
-2. **User API key** — `SLAPFORM_API_KEY` is recognized, but management through the product's
-   public API lands when those routes are verified; today it is a named skip.
-3. **Dashboard** — an interactive run opens slapform.com and takes the pasted form id
+2. **Dashboard**: an interactive run opens slapform.com and takes the pasted form id
    (comment-preserving writeback, with a Disable option). Non-interactive and dry runs skip
-   cleanly.
+   cleanly, naming `SLAPFORM_SERVICE_ACCOUNT` as what is missing.
 
 ## Gotcha
 

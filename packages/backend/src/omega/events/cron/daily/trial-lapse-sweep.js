@@ -1,5 +1,6 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { deliverConversion, delivered } from '../../../libraries/analytics/conversions.js';
 import { buildAttributionContext, buildIdentity } from '../../../libraries/analytics/match-data.js';
@@ -29,7 +30,7 @@ const SWEEP_LIMIT = 200;
  * the only signal PayPal ever gives (it fires no trial-end event); the guard against
  * double-counting is `resolveTrialOutcomeConversion()` (../helpers/trial-lapse-sweep.js).
  */
-export default async ({ ctx, omega, context }) => {
+export default async ({ ctx: jobCtx, omega, context }) => {
   const admin = omega.firebase.admin;
 
   // The read stamp: any subscription write newer than this landed AFTER our snapshot,
@@ -40,7 +41,7 @@ export default async ({ ctx, omega, context }) => {
   const ceilingUNIX = now.timestampUNIX - GRACE_SECONDS;
   const floorUNIX = now.timestampUNIX - FLOOR_SECONDS;
 
-  ctx.log(`Checking for lapsed trials (expired between ${floorUNIX} and ${ceilingUNIX})...`);
+  jobCtx.log(`Checking for lapsed trials (expired between ${floorUNIX} and ${ceilingUNIX})...`);
 
   const snapshot = await admin.firestore()
     .collection('users')
@@ -52,11 +53,11 @@ export default async ({ ctx, omega, context }) => {
     .get();
 
   if (snapshot.empty) {
-    ctx.log('No expired trials to check');
+    jobCtx.log('No expired trials to check');
     return;
   }
 
-  ctx.log(`Sweeping ${snapshot.size} expired trial(s)...`);
+  jobCtx.log(`Sweeping ${snapshot.size} expired trial(s)...`);
 
   let lapsed = 0;
   let converted = 0;
@@ -68,6 +69,7 @@ export default async ({ ctx, omega, context }) => {
 
   for (const doc of snapshot.docs) {
     const uid = doc.id;
+    const ctx = jobCtx.forUser(uid);
 
     // Per-candidate isolation, like the runner's per-job isolation: one user whose
     // provider is unreachable must not cost every user behind them in the batch.
@@ -118,7 +120,7 @@ export default async ({ ctx, omega, context }) => {
         // "no such subscription" means gone; everything else is transient and waits
         // for the next run rather than fabricating a cancellation.
         if (!e.notFound) {
-          ctx.warn(`skip ${uid}: provider ${provider} could not confirm ${resourceId} (${e.message}) — retrying next run`);
+          ctx.warn(`skip ${uid}: provider ${provider} could not confirm ${resourceId} (${redactTextForLog(e.message)}), retrying next run`);
           skipped++;
           continue;
         }
@@ -206,14 +208,14 @@ export default async ({ ctx, omega, context }) => {
       reports.push(trackOutcome({ outcome, uid, ...result, omega, ctx }));
       lapsed++;
     } catch (e) {
-      ctx.error(`Failed to sweep ${uid}: ${e.message}`);
+      ctx.error(`Failed to sweep ${uid}: ${redactTextForLog(e.message)}`);
       failed++;
     }
   }
 
   await Promise.all(reports);
 
-  ctx.log(`Completed! (${lapsed} lapsed, ${converted} converted, ${skipped} skipped, ${failed} failed)`);
+  jobCtx.log(`Completed! (${lapsed} lapsed, ${converted} converted, ${skipped} skipped, ${failed} failed)`);
 };
 
 /**

@@ -7,7 +7,7 @@
 //
 // If Firebase fails to load, auth stays in no-op mode and logs the reason.
 
-const { AccountHolder, SAVED_KEY, User, sessionUser } = require('@omega.js/account');
+const { AccountHolder, SAVED_KEY, sessionUser } = require('@omega.js/account');
 const { signInMethod } = require('@omega.js/client/modules/sign-in-method.js');
 const { sitePage } = require('@omega.js/client/modules/site-page.js');
 const LoggerLite = require('./logger-lite.js');
@@ -21,7 +21,7 @@ const logger = new LoggerLite('auth');
 
 const FIREBASE_APP_NAME = 'omega-auth';
 
-// AccountHolder's `user`, `state`, `settled` and `listen()`, as every target has them, and
+// AccountHolder's `user`, `state`, `settled`, `getUser()` and `listen()`, as every target has them, and
 // main's own part. `state` is null until main knows who is signed in and has their account.
 const auth = Object.assign(new AccountHolder({ logger }), {
   _initialized:    false,
@@ -143,25 +143,19 @@ const auth = Object.assign(new AccountHolder({ logger }), {
       return auth._handleSyncRequest(contextUid, event);
     });
 
-    // Renderer asks main to sign out (a window's `omega-signout` trigger, or
-    // its `omega.signOut()`): main signs out and broadcasts to every window.
+    // Renderer asks main to sign out (its `omega.auth.signOut()`, which the
+    // `omega-signout` trigger runs): main signs out and broadcasts to every window.
     ipc.handle('desktop:auth:sign-out', (_payload, event) => {
       refuseForeign(auth._omega, event, 'sign in or out');
       return auth.signOut();
     });
 
-    // Renderer asks main for its account, in the shape a renderer pushes one:
-    // the stored document of `user` plus the identity of main's own session
-    // (never a token field), and what `state` says of it: a kept account needs
-    // its `stale` to be read right (`new User(document, identity, { stale })`).
-    ipc.handle('desktop:auth:get-user', (_payload, event) => auth._handleGetUser(event));
-
     // Renderer pushes the account its @omega.js/client follows in Firestore, at each
     // change of it: this is how main hears of a change after its own read.
     ipc.handle('desktop:auth:account-resolved', (payload, event) => auth._handleAccountResolved(payload, event));
 
-    // A renderer's `omega-signin` trigger, or its `omega.signIn()`. The address it answers holds
-    // the one-time value of the sign-in, which the store hides from every page.
+    // A renderer's `omega.auth.signIn()`, which its `omega-signin` trigger runs. The address it
+    // answers holds the one-time value of the sign-in, which the store hides from every page.
     ipc.handle('desktop:auth:sign-in', (_payload, event) => {
       refuseForeign(auth._omega, event, 'sign in or out');
       return auth.signIn();
@@ -178,24 +172,10 @@ const auth = Object.assign(new AccountHolder({ logger }), {
     auth._ipcRegistered = true;
   },
 
-  // `event` is the asking page's, null when main asks itself
-  async _handleGetUser(event) {
-    if (isForeign(auth._omega, event)) {
-      logger.warn('get-user: a page that is neither the app\'s nor the website\'s hears of nobody');
-      return { uid: null, document: new User().toJSON(), identity: null, denied: false, stale: false };
-    }
-
-    // The account may still be on its way: at the start, and right after a sign-in
-    await auth._landing?.promise;
-
-    const identity = auth._identity(auth._firebaseAuth?.currentUser);
-    const { user, denied, stale } = auth.state;
-    return { uid: identity ? identity.uid : null, document: user.toJSON(), identity, denied, stale };
-  },
-
   // UID-guarded: a push whose uid is not this session's (a stale push, or one from
   // before main signed in) lands nothing. Every window pushes each change, so the one
   // that main has already is nothing new, and main's listeners hear a change once.
+  // `event` is the asking page's, null when main asks itself
   _handleAccountResolved({ uid, document, identity, denied } = {}, event) {
     if (isForeign(auth._omega, event)) {
       logger.warn('account-resolved: dropped the account of a page that is neither the app\'s nor the website\'s');
@@ -213,8 +193,6 @@ const auth = Object.assign(new AccountHolder({ logger }), {
   },
 
   _handleAuthStateChange(user) {
-    logger.log(`auth state → ${user ? user.email : 'signed out'}`);
-
     const identity = auth._identity(user);
 
     // The account that is here belongs to ONE uid
@@ -331,8 +309,6 @@ const auth = Object.assign(new AccountHolder({ logger }), {
       if (user) {
         sendSiteWindows(auth._omega, { authSignout: 'true' });
       }
-
-      return { success: true };
     } catch (e) {
       logger.error('sign-out failed:', e.message);
       throw e;
@@ -385,7 +361,6 @@ const auth = Object.assign(new AccountHolder({ logger }), {
     }
 
     const { user } = await auth._signInSession(() => auth._firebaseModule.signInWithCustomToken(auth._firebaseAuth, token));
-    logger.log(`signed in: ${user.email || user.uid}`);
 
     // Broadcast the token to renderers so they can sign in with the SAME token.
     // Tokens expire in 1 hour and aren't stored.
@@ -408,10 +383,10 @@ const auth = Object.assign(new AccountHolder({ logger }), {
 
   /**
    * Sign main out and broadcast the sign-out to every renderer.
-   * @returns {Promise<{ success: true }>} rejects with the Firebase error when the sign-out fails.
+   * @returns {Promise<void>} settles once main has signed out; rejects with the Firebase error when the sign-out fails.
    */
   async signOut() {
-    return auth._handleSignOut();
+    await auth._handleSignOut();
   },
 
   // ─── Internals ────────────────────────────────────────────────────────────

@@ -27,7 +27,7 @@ Multiple bindings are **comma-separated**. The parser splits by comma first, the
 | Action | Syntax | Description |
 |--------|--------|-------------|
 | `@text` | `@text path` | Set text content |
-| `@value` | `@value path` | Set input/textarea value, and its default, so a form's reset goes back to the bound value. What a person typed stays for that person, typed before the script ran or before they signed in too: another person who signs in never gets it. After Back or a reload, what a field holds as the script starts counts as the browser's, and is written over |
+| `@value` | `@value path` | Set input/textarea value, and its default, so a form's reset goes back to the bound value. What a person typed stays for them, also from before the script ran or before they signed in. Another person who signs in never gets it, as in `FormManager`. After Back or a reload, what a field holds as the script starts counts as the browser's, and is written over |
 | `@show` | `@show condition` | Show element if truthy |
 | `@hide` | `@hide condition` | Hide element if truthy |
 | `@attr` | `@attr name path` | Set HTML attribute value |

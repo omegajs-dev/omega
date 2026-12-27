@@ -1,13 +1,13 @@
 /**
- * Google AdSense Management API v2 client — read-only by design (the API has
- * no site-management writes at all; the `adsense.readonly` scope makes that
- * explicit). Named-method surface over the shared GoogleOAuth2Client so
- * tests can fake it method-for-method.
+ * Google AdSense Management API v2 client, read-only by design: the API has
+ * no site-management writes at all, and the sign-in asks for reading alone.
+ * Named-method surface over the shared GoogleOAuth2Client so tests can fake it
+ * method-for-method.
  *
  * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the .env; the ONE
- * shared token store (GOOGLE_SCOPES union — one consent covers everything).
+ * shared token store (one consent covers every service of the manager).
  */
-const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
+const { GoogleOAuth2Client } = require('../../../lib/google-auth.js');
 
 const ADSENSE_API_BASE = 'https://adsense.googleapis.com/v2';
 
@@ -15,12 +15,12 @@ class GoogleAdsenseAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
     this.auth = new GoogleOAuth2Client({
+      service: 'advertising',
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath,
       brandRoot: options.brandRoot,
       companyRoot: options.companyRoot,
-      scopes: GOOGLE_SCOPES,
       env,
     });
   }

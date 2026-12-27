@@ -8,7 +8,7 @@
  * pages/account/billing/plan-switcher.test.js.
  *
  * The REAL module runs over the built pricing page, its visitor signed in through
- * the real SDK. Every landing is a dead address, so the page stays to be read.
+ * the real SDK, and followed on the open page. Every landing is a dead address, so it stays.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
@@ -49,6 +49,9 @@ const SUBSCRIBER = {
   },
 };
 
+/** An account on the pro plan, live. */
+const ON_PRO = { subscription: { ...SUBSCRIBER.subscription, product: { id: 'pro', name: 'Pro' } } };
+
 /** An account that never subscribed. */
 const VISITOR = { subscription: { product: { id: 'basic', name: 'Basic' }, status: 'active' } };
 
@@ -67,8 +70,9 @@ let pricingBody;
  * The REAL pricing page over one signed-in account, showing monthly prices.
  *
  * @param {object} t - the case's context
- * @param {object} account - the account's stored document
- * @returns {Promise<object>} `button(id)`, `navigate(id)` and `cadence(frequency)` over it
+ * @param {object|null} account - the account's stored document, null for nobody signed in
+ * @returns {Promise<object>} `button(id)`, `buttons()`, `navigate(id)` and `cadence(frequency)` over it, and what
+ *   happens to its person while it is open: `signsIn(account, email)`, `changes(account)` and `signsOut()`
  */
 async function loadPricingPage(t, account) {
   const { call, requests } = await brandPage({
@@ -99,6 +103,14 @@ async function loadPricingPage(t, account) {
       const $button = document.querySelector(`button[data-plan-id="${id}"]`);
       return { label: $button.textContent.trim(), disabled: $button.disabled, action: $button.dataset.planAction ?? null };
     }, planId),
+    /** Every plan's button, its words and its look, by plan. */
+    buttons: () => call(() => Object.fromEntries([...document.querySelectorAll('button[data-plan-id]')].map(($button) => [
+      $button.dataset.planId,
+      { label: $button.textContent.trim(), disabled: $button.disabled, action: $button.dataset.planAction ?? null, look: [...$button.classList].sort().join(' ') },
+    ]))),
+    signsIn: (document, email = null) => call(({ visit }, on, stored) => visit.signIn(on, stored), email, document),
+    changes: (document) => call(({ visit }, stored) => visit.change(stored), document),
+    signsOut: () => call(({ visit }) => visit.signOut()),
     /** Move the page's billing toggle, exactly as a click on it does. */
     cadence: (frequency) => call(({ pixels }, id) => {
       document.getElementById(id).click();
@@ -199,4 +211,42 @@ describe('pricing-switch-cta', () => {
     assert.deepStrictEqual(await page.button('pro'), { label: 'Get started', disabled: false, action: null }, 'no switch is advertised in the one state that cannot switch, and nothing re-routes the click to a modal that will not open');
     assert.deepStrictEqual(await page.button('premium'), { label: 'Current Plan', disabled: true, action: null }, 'the plan they are on still names itself, and is still not a button');
   });
+
+  // ---- A page that stays open ------------------------------------------------
+
+  const CURRENT = { label: 'Current Plan', disabled: true, action: null };
+  const SWITCHES = { label: 'Switch to This Plan', disabled: false, action: 'switch' };
+
+  test('pricing CTA: a visitor who signs in on the open page sees the plan they are on, and a switch on the other', async (t) => {
+    const page = await loadPricingPage(t, null);
+
+    await page.signsIn(SUBSCRIBER);
+
+    assert.deepStrictEqual([await page.button('premium'), await page.button('pro')], [CURRENT, SWITCHES]);
+  });
+
+  test('pricing CTA: a new plan moves the marks with it', async (t) => {
+    const page = await loadPricingPage(t, SUBSCRIBER);
+
+    await page.changes(ON_PRO);
+
+    assert.deepStrictEqual([await page.button('pro'), await page.button('premium')], [CURRENT, SWITCHES]);
+    assert.strictEqual((await page.navigate('premium')).url, 'https://brand.test/dashboard/account?product=premium&frequency=monthly#billing');
+  });
+
+  for (const [who, leaves] of [
+    ['a subscriber who signs out', (page) => page.signsOut()],
+    ['somebody with no plan who signs in over a subscriber', (page) => page.signsIn(VISITOR, 'bob@brand.test')],
+  ]) {
+    test(`pricing CTA: ${who} leaves every button as a visitor finds it, and a press leads to checkout`, async (t) => {
+      const built = await (await loadPricingPage(t, null)).buttons();
+      const page = await loadPricingPage(t, SUBSCRIBER);
+      assert.notDeepStrictEqual(await page.buttons(), built, 'the premise: the marks were there');
+
+      await leaves(page);
+
+      assert.deepStrictEqual(await page.buttons(), built);
+      assert.strictEqual((await page.navigate('pro')).url, 'https://brand.test/payment/checkout?product=pro&frequency=monthly');
+    });
+  }
 });

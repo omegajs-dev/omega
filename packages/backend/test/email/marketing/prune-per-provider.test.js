@@ -61,13 +61,13 @@ async function ownRun({ users = [], failing = [] } = {}) {
 
 /**
  * The real ctx a prune runs on, its instance over `admin` with this marketing block, a testing
- * run unless `env` names another. `written(level)` is the lines of that level, and `logs` the
- * ones a normal run prints.
+ * run unless `env` names another. `written(level)` is the lines of that level, and `calls` and
+ * `logs` are ownContext()'s.
  */
 function pruneCtx(admin, marketing = NEWSLETTER_ENABLED, env = {}) {
   const { ctx, calls, logs } = ownContext(ownOmega({ admin, config: { brand: BRAND, marketing }, env }));
 
-  return { ctx, logs, written: (level) => calls.filter((call) => call.level === level).map(({ line }) => line) };
+  return { ctx, calls, logs, written: (level) => calls.filter((call) => call.level === level).map(({ line }) => line) };
 }
 
 /** The whole cron entry on `ctx`, whose send (two clouds) keeps every campaign the re-engage stage hands it. */
@@ -445,6 +445,36 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     assert.strictEqual(writes[0]?.data.count, 1, `The recoverability count matches the deletes, got ${writes[0]?.data.count}`);
   });
 
+  // The one line about each, and the address it leaves to a debug line
+  const LEFT = {
+    'a subscriber already gone': { email: 'vanished@gmail.com', said: 'already gone', level: 'log', answer: async () => ({ success: true, skipped: true, reason: 'Subscriber not found' }) },
+    'a delete the provider refuses': { email: 'refused@gmail.com', said: 'delete failed', level: 'error', answer: async () => ({ success: false, error: 'Internal error' }) },
+    'a delete that throws': { email: 'thrown@gmail.com', said: 'delete failed', level: 'error', answer: async () => { throw new Error('socket hang up'); } },
+    'an account that does not load': { email: 'legacy@gmail.com', said: 'did not load', level: 'error', account: { plan: { id: 'premium' } } },
+  };
+
+  for (const [what, { email, said, level, account, answer }] of Object.entries(LEFT)) {
+    // An account the model refuses is one the subscriber always has
+    for (const uid of account ? ['_test-prune-0'] : ['_test-prune-0', null]) {
+      test(`stage 3: ${what}, ${uid ? 'with an account: its line names it' : 'with no account: its line names nobody'}, and a debug line alone holds the address`, async () => {
+        const { admin } = await ownRun({ users: uid ? [{ auth: { uid, email }, ...account }] : [] });
+        const { ctx, calls, logs } = pruneCtx(admin);
+
+        await withProviders({
+          beehiiv: {
+            listSubscriptions: async () => ({ success: true, subscriptions: [subscription({ email })] }),
+            removeContact: answer,
+          },
+        }, () => stageNewsletterPrune(ctx.omega, ctx));
+
+        const lines = calls.filter((call) => call.level !== 'debug' && call.line.includes(said));
+        assert.deepStrictEqual(lines.map((call) => [call.level, call.uid]), [[level, uid]], logs.join('\n'));
+        assert.deepStrictEqual(logs.filter((line) => line.includes(email)), []);
+        assert.ok(calls.some((call) => call.level === 'debug' && call.line.includes(email)), 'a debug line holds the address');
+      });
+    }
+  }
+
   // ─── 7. Paying customers are never pruned (stage 2's exclusion, stage 3's data) ───
   test('stage 3: a paying account is skipped and the free ones still go', async () => {
     const { admin, logged } = await ownRun({ users: [PAYING_USER, FREE_USER, CANCELLED_USER] });
@@ -695,35 +725,37 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     });
   }
 
-  test('entry: prune.enabled = true runs every lane', async () => {
-    const { admin, logged } = await ownRun();
-    const { ctx } = pruneCtx(admin, PRUNE_ENABLED, SENDING);
-    const deleted = [];
-    const removals = [];
-    const sent = [];
+  for (const [beside, marketing] of [['beside both lists turned on', PRUNE_ENABLED], ['and not a line about either list', { prune: { enabled: true } }]]) {
+    test(`entry: prune.enabled = true ${beside} runs every lane, each by its own numbers`, async () => {
+      const { admin, logged } = await ownRun();
+      const { ctx } = pruneCtx(admin, marketing, SENDING);
+      const deleted = [];
+      const removals = [];
+      const sent = [];
 
-    await onPruneDay(() => withProviders({
-      sendgrid: sendgridSeam([contact('cold@gmail.com', 'sg_1')], deleted),
-      beehiiv: {
-        listSubscriptions: async () => ({
-          success: true,
-          subscriptions: [subscription({ email: 'cold@gmail.com' })],
-        }),
-        removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
-      },
-    }, () => runEntry(ctx, sent)));
+      await onPruneDay(() => withProviders({
+        sendgrid: sendgridSeam([contact('cold@gmail.com', 'sg_1')], deleted),
+        beehiiv: {
+          listSubscriptions: async () => ({
+            success: true,
+            subscriptions: [subscription({ email: 'cold@gmail.com', openRate: 22 }), subscription({ email: 'quiet@gmail.com' })],
+          }),
+          removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
+        },
+      }, () => runEntry(ctx, sent)));
 
-    assert.deepStrictEqual(deleted, ['sg_1'], `The SendGrid lane still deletes, got ${JSON.stringify(deleted)}`);
-    assert.deepStrictEqual(removals, ['cold@gmail.com'], `The Beehiiv lane still deletes, got ${JSON.stringify(removals)}`);
-    assert.strictEqual(sent.length, 1, `The re-engagement campaign still sends, got ${sent.length}`);
+      assert.deepStrictEqual(deleted, ['sg_1'], `The SendGrid lane still deletes, got ${JSON.stringify(deleted)}`);
+      assert.deepStrictEqual(removals, ['quiet@gmail.com'], `The Beehiiv lane still deletes, by Beehiiv's own stats, got ${JSON.stringify(removals)}`);
+      assert.strictEqual(sent.length, 1, `The re-engagement campaign still sends, got ${sent.length}`);
 
-    const writes = await logged();
+      const writes = await logged();
 
-    assert.deepStrictEqual(writes.map((write) => write.path), [
-        `marketing-prune-logs/${BRAND.id}/runs/${logKey()}`,
-        `marketing-prune-logs/${BRAND.id}/runs/${logKey()}-newsletter`,
-      ], `Both lanes log their run doc, got ${JSON.stringify(writes.map((write) => write.path))}`);
-  });
+      assert.deepStrictEqual(writes.map((write) => write.path), [
+          `marketing-prune-logs/${BRAND.id}/runs/${logKey()}`,
+          `marketing-prune-logs/${BRAND.id}/runs/${logKey()}-newsletter`,
+        ], `Both lanes log their run doc, got ${JSON.stringify(writes.map((write) => write.path))}`);
+    });
+  }
 
   // A test that runs the daily jobs on the 1st would mail and delete a brand's real contacts
   for (const [lane, env] of [['a plain', { TEST_EXTENDED_MODE: undefined }], ['an extended', { TEST_EXTENDED_MODE: '1' }]]) {
@@ -763,5 +795,36 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
     assert.deepStrictEqual(run, { deleted: [], removals: [], sent: [] }, 'January 31st in UTC is no prune day, whatever day it is at UTC+14');
     assert.deepStrictEqual(await logged(), [], 'nothing ran, so nothing is logged');
+  });
+
+  // ─── 12. A refusal can quote the address it refused ───
+  const QUOTED = 'cold@gmail.com';
+  const REFUSAL = `The address ${QUOTED} is not verified.`;
+
+  /** That a line opens each of `stages` with the refusal, and none holds the address. */
+  function assertHidden(logs, stages) {
+    assert.deepStrictEqual(logs.filter((line) => line.includes(QUOTED)), []);
+    assert.deepStrictEqual(stages.filter((stage) => !logs.some((line) => line.includes(stage) && line.includes('The address *** is not verified.'))), [], logs.join('\n'));
+  }
+
+  test('stage 1: a re-engagement email SendGrid refuses has its line, without the address the refusal quotes', async () => {
+    const { ctx, logs } = pruneCtx((await ownRun()).admin, NEWSLETTER_ENABLED, SENDING);
+
+    await withProviderApi({ fetch: async () => new Response(REFUSAL, { status: 400 }) }, () => stageReengage(ctx.omega, ctx));
+
+    assertHidden(logs, ['Re-engagement result:']);
+  });
+
+  test('entry: each stage that throws a refusal has its line, without the address the refusal quotes', async () => {
+    const { ctx, logs } = pruneCtx((await ownRun()).admin, PRUNE_ENABLED, SENDING);
+    const refuse = async () => { throw new Error(REFUSAL); };
+    ctx.email.sendCampaign = refuse;
+
+    await onPruneDay(() => withProviders({
+      sendgrid: { resolveSegmentIds: refuse },
+      beehiiv: { listSubscriptions: refuse },
+    }, () => cron({ ctx, omega: ctx.omega })));
+
+    assertHidden(logs, ['Stage 1 (re-engagement) failed:', 'Stage 2 (SendGrid prune) failed:', 'Stage 3 (Beehiiv prune) failed:']);
   });
 });

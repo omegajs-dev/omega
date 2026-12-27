@@ -10,9 +10,8 @@
  */
 const assert = require('node:assert/strict');
 const cheerio = require('cheerio');
-const { describe, test, ownEnv, applyEnv } = require('@omega.js/backend/test');
-const { renderEmail, renderNewsletter } = require('../../../dist/omega/libraries/email/generators/lib/mjml-template.js');
-const { buildUnsubscribeUrl } = require('../../../dist/omega/libraries/email/prepare.js');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { renderNewsletter } = require('../../../dist/omega/libraries/email/generators/lib/mjml-template.js');
 const { buildEmail } = require('../../lib/_built-email.js');
 const {
   BRAND,
@@ -55,7 +54,7 @@ describe('A link with several values, in an email', () => {
     assert.strictEqual(typeof campaign, 'string', `one utm_campaign, got ${JSON.stringify(campaign)}`);
   });
 
-  test('a link written in markdown has both, and the utm_ values once each, though its text is tagged before the whole mail is', async () => {
+  test('a link written in markdown has both, and the utm_ values once each', async () => {
     const html = await mailOf({ message: `See [the plans](${CHECKOUT}?product=premium&frequency=monthly) we have.` });
 
     assert.deepStrictEqual(linkOf(html, 'the plans'), {
@@ -66,6 +65,7 @@ describe('A link with several values, in an email', () => {
   });
 
   test('so has one in the text of a newsletter', async () => {
+    const utm = { utm_source: 'acme', utm_medium: 'email', utm_campaign: 'weekly', utm_content: 'newsletter' };
     const { html } = await renderNewsletter({
       brand: BRAND,
       newsletterConfig: { template: 'clean' },
@@ -78,15 +78,11 @@ describe('A link with several values, in an email', () => {
         citations: [],
       },
       imagePaths: [],
-      campaign: 'weekly',
+      utm,
       sponsorships: [],
     });
 
-    assert.deepStrictEqual(linkOf(html, 'the plans'), {
-      address: CHECKOUT,
-      values: { product: 'premium', frequency: 'monthly' },
-      utm: { utm_source: 'acme', utm_medium: 'email', utm_campaign: 'weekly', utm_content: 'marketing' },
-    });
+    assert.deepStrictEqual(linkOf(html, 'the plans'), { address: CHECKOUT, values: { product: 'premium', frequency: 'monthly' }, utm });
   });
 
   test('an & written as a number is one too, as a browser reads it', async () => {
@@ -95,7 +91,7 @@ describe('A link with several values, in an email', () => {
     assert.deepStrictEqual(linkOf(html, 'the plans').values, { product: 'premium', frequency: 'monthly', discount: 'WELCOME15' });
   });
 
-  test('an address that has the text of a code in it keeps that text, in a button and in the text, which is tagged twice', async () => {
+  test('an address that has the text of a code in it keeps that text, in a button and in the text', async () => {
     const part = '#terms&lt;monthly';
     const html = await mailOf({
       message: `<p><a href="${CHECKOUT}${part.replace('&', '&amp;')}">the terms</a></p>`,
@@ -115,6 +111,18 @@ describe('The utm_ values of an email, on its every link', () => {
       Object.fromEntries(links.map((words) => [words, linkOf(html, words).utm.utm_campaign])),
       Object.fromEntries(links.map((words) => [words, 'account_welcome'])),
     );
+  });
+
+  test('a link in first-party markup has them as one in markdown does', async () => {
+    const html = await markupMailOf(`<p><a href="${CHECKOUT}">the plans</a></p>`);
+
+    assert.deepStrictEqual(linkOf(html, 'the plans').utm, { utm_source: 'acme', utm_medium: 'email', utm_campaign: 'account_welcome', utm_content: 'transactional' });
+  });
+
+  test('a link that names a utm_source keeps it, and gets the other values beside it', async () => {
+    const html = await mailOf({ message: 'See [the offer](https://partner.test/offer?utm_source=partner) of a partner.' });
+
+    assert.deepStrictEqual(linkOf(html, 'the offer').utm, { utm_source: 'partner', utm_medium: 'email', utm_campaign: 'account_welcome', utm_content: 'transactional' });
   });
 
   test('a value the mail\'s caller adds is on its button too', async () => {
@@ -198,32 +206,22 @@ describe('A link whose values are not omega\'s to change, in an email', () => {
     assert.strictEqual(utm.utm_medium, 'social');
   });
 
-  test('the unsubscribe link and a face of the feedback mail bring the values they were made with', async () => {
-    const unsubscribeUrl = buildUnsubscribeUrl({
-      email: 'customer@example.com',
-      groupId: 123,
-      template: 'feedback',
-      websiteUrl: BRAND.url,
-      env: ownEnv({ UNSUBSCRIBE_HMAC_KEY: 'unit-test-key' }),
-    });
-    const { html } = await renderEmail({
-      brand: BRAND,
-      template: 'feedback',
-      data: {
-        brand: BRAND,
-        company: { name: BRAND.name, images: {} },
-        content: {},
-        email: { subject: 'How are we doing?', preview: 'How are we doing?', unsubscribeUrl },
-        signoff: { type: 'team' },
-      },
-    });
+  test('the unsubscribe link, the link that confirms an address, and a face and the button of the feedback mail bring the values they were made with, beside the brand\'s own utm_ ones', async () => {
+    const confirm = 'https://acme.test/__/auth/action?mode=verifyEmail&oobCode=a-One_Time.code~1&apiKey=k&continueUrl=https%3A%2F%2Facme.test%2Fdashboard%3Fa%3D1%26b%3D2&lang=en';
+    const { content: [{ value: html }], headers } = await buildEmail(
+      { subject: 'How are we doing?', template: 'feedback', categories: ['engagement/feedback'] },
+      (config) => { config.brand.id = BRAND.id; },
+    );
+    const utm = { utm_source: 'acme', utm_medium: 'email', utm_campaign: 'engagement_feedback', utm_content: 'transactional' };
+    const [, unsubscribeUrl] = headers['List-Unsubscribe'].match(/^<(.*)>$/);
 
-    assert.deepStrictEqual(linkOf(html, 'Unsubscribe').values, valuesOf(unsubscribeUrl));
+    for (const [words, values] of [['Unsubscribe', valuesOf(unsubscribeUrl)], ['Excellent', { rating: 'love' }], ['I want to win', {}]]) {
+      const link = linkOf(html, words);
 
-    const { values, utm } = linkOf(html, 'Excellent');
+      assert.deepStrictEqual({ values: link.values, utm: link.utm }, { values, utm }, words);
+    }
 
-    assert.deepStrictEqual(values, { rating: 'love' });
-    assert.strictEqual(utm.utm_source, 'feedback-request-email', 'the source the mail names itself');
+    assert.deepStrictEqual(linkOf(await mailOf({ button: { text: 'Confirm your address', url: confirm } }), 'Confirm your address').values, valuesOf(confirm));
   });
 
   test('a mailto: link and one with a SendGrid tag are left alone', async () => {

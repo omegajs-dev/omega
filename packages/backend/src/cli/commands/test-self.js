@@ -10,6 +10,7 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const { linkFixtureDeps } = require('@omega.js/devkit/test/fixture-links');
 const { PACKAGE_ROOT, PACKAGE_JSON } = require('../../utils/package-root.js');
@@ -112,7 +113,7 @@ const selfTestMethods = {
    */
   ensureFixtureServiceAccount(fixture) {
     const crypto = require('crypto');
-    const saPath = path.join(fixture, 'service-account.json');
+    const saPath = path.join(fixture, SERVICE_ACCOUNT_FILE);
     const projectId = 'demo-omega-backend';
     const { privateKey } = crypto.generateKeyPairSync('rsa', {
       modulusLength: 2048,
@@ -134,7 +135,7 @@ const selfTestMethods = {
     try {
       writeJson(saPath, serviceAccount);
     } catch (e) {
-      this.logWarning(`Could not write fixture service-account.json: ${e.message}`);
+      this.logWarning(`Could not write fixture ${SERVICE_ACCOUNT_FILE}: ${e.message}`);
     }
   },
 

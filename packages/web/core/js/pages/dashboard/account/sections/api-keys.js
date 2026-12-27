@@ -5,6 +5,7 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 
 // Initialize section
 export function init() {
@@ -145,7 +146,7 @@ function setupResetApiKeyForm() {
     }
 
     // Somebody else can have come to the page since: the key is not theirs to see
-    if (omega.auth.user.uid === uid) {
+    if (isStillHere(uid)) {
       updateApiKey(response.privateKey);
     }
 

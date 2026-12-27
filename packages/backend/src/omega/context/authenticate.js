@@ -7,6 +7,7 @@
  * is a SEPARATE lane, so one request can be admin-authenticated AND target a
  * user. Credentials are logged presence + last-4 only. The default call settles
  * ONCE per request, and a later `ctx.usage` resolve reads that same answer.
+ * A credential that is not good is a visitor; one that could not be looked up is a 503.
  */
 
 const { jwtDecode } = require('jwt-decode');
@@ -15,6 +16,8 @@ const redactSecret = require('../helpers/redact-secret.js');
 const { projectUserForLog } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
 const { ensureUserDoc, isUserDoc } = require('../libraries/user-doc.js');
+const { readIdToken } = require('../libraries/auth-user.js');
+const { lookUp } = require('../libraries/look-up.js');
 
 const methods = {
   authenticate(options) {
@@ -36,6 +39,7 @@ const methods = {
  * @param {object} self - the Context.
  * @param {object} options - { resolve, debug, adminKey, authenticationToken, apiKey }
  * @returns {Promise<User|object>} ctx.user when resolving, else the raw caller.
+ * @throws {Error} 503 when a token or a key could not be looked up.
  */
 async function resolveCaller(self, options) {
   // Shortcuts
@@ -55,6 +59,7 @@ async function resolveCaller(self, options) {
 
   // Build the ID token from the request
   let idToken;
+  let foundIn;
   let adminKey;
 
   // Set options
@@ -112,107 +117,105 @@ async function resolveCaller(self, options) {
   if (authHeader.startsWith('Bearer ')) {
     // Read the ID Token from the Authorization header.
     idToken = authHeader.split('Bearer ')[1];
-
-    // Log the token (redacted — these lines land in Cloud Logging)
-    self.log('Found "Authorization" header', redactSecret(idToken));
+    foundIn = '"Authorization" header';
   } else if (req?.cookies?.__session) {
     // Read the ID Token from cookie.
     idToken = req.cookies.__session;
-
-    // Log the token (redacted — these lines land in Cloud Logging)
-    self.log('Found "__session" cookie', redactSecret(idToken));
-  } else if (
-    options.authenticationToken || data.authenticationToken
-    || options.apiKey || data.apiKey
-  ) {
+    foundIn = '"__session" cookie';
+  } else {
     // Read token OR API Key from options or data
     idToken = options.authenticationToken || data.authenticationToken
     || options.apiKey || data.apiKey;
+    foundIn = '"authenticationToken" parameter';
+  }
 
-    // Log the token (redacted — these lines land in Cloud Logging)
-    self.log('Found "authenticationToken" parameter', redactSecret(idToken));
-  } else {
-    // No token found
+  // No token found, or one that is no text: a body can hold any value, and only text is a key
+  if (!idToken || typeof idToken !== 'string') {
     return _resolve(user);
   }
+
+  // Log the token (redacted: these lines land in Cloud Logging)
+  self.log(`Found ${foundIn}`, redactSecret(idToken));
 
   // Check if the token is a JWT
   if (isJWT(idToken)) {
     // Check with firebase
-    try {
-      const decodedIdToken = await admin.auth().verifyIdToken(idToken);
+    const claims = await lookUp(() => readIdToken({ ctx: self, admin, token: idToken }));
 
-      // Log the token
-      if (options.debug) {
-        self.log('JWT token decoded', decodedIdToken.user_id);
-        self.debug('JWT token decoded, its address:', decodedIdToken.email);
-      }
-
-      // Get the user
-      const snapshot = await admin.firestore().doc(`users/${decodedIdToken.user_id}`).get();
-      let userDoc = snapshot.data();
-
-      // The first request of an account whose created event is late, or never came: a token
-      // this project signed proves the account is real, and its record is made behind an
-      // auth user that still exists, so no other uid can mint one.
-      if (!isUserDoc(userDoc)) {
-        ({ doc: userDoc } = await ensureUserDoc({
-          ctx: self,
-          admin: admin,
-          uid: decodedIdToken.user_id,
-          tag: 'auth:first-request',
-        }));
-      }
-
-      // Set the user. No record is an anonymous visitor, or an account that is gone
-      if (userDoc) {
-        user = Object.assign({}, user, userDoc);
-        authenticated = true;
-        user.auth.uid = decodedIdToken.user_id;
-        user.auth.email = decodedIdToken.email;
-
-        // The profile rides the token's claims (the API key lane has none)
-        identity = {
-          uid: decodedIdToken.user_id,
-          email: decodedIdToken.email,
-          displayName: decodedIdToken.name,
-          photoURL: decodedIdToken.picture,
-          emailVerified: decodedIdToken.email_verified,
-        };
-      }
-
-      // Log the user
-      if (options.debug) {
-        self.log('Found user doc', projectUserForLog(user));
-        self.debug('Found user doc', user);
-      }
-
-      // Return the user
-      return _resolve(user);
-    } catch (error) {
-      self.error('Error while verifying JWT:', error);
-
-      // Return the user
+    // A token that is not good is a visitor
+    if (!claims) {
       return _resolve(user);
     }
-  } else {
-    // Query by API key
-    await admin.firestore().collection(`users`)
-      .where('api.privateKey', '==', idToken)
-      .get()
-      .then((querySnapshot) => {
-        querySnapshot.forEach((doc) => {
-          user = Object.assign({}, user, doc.data());
-          authenticated = true;
-        });
-      })
-      .catch((error) => {
-        console.error('Error getting documents: ', error);
-      });
+
+    // Log the token
+    if (options.debug) {
+      self.log('JWT token decoded', claims.user_id);
+      self.debug('JWT token decoded, its address:', claims.email);
+    }
+
+    // Get the user
+    const userDoc = await lookUp(() => readUserDoc(self, claims.user_id));
+
+    // Set the user. No record is an anonymous visitor, or an account that is gone
+    if (userDoc) {
+      user = Object.assign({}, user, userDoc);
+      authenticated = true;
+      user.auth.uid = claims.user_id;
+      user.auth.email = claims.email;
+
+      // The profile rides the token's claims (the API key lane has none)
+      identity = {
+        uid: claims.user_id,
+        email: claims.email,
+        displayName: claims.name,
+        photoURL: claims.picture,
+        emailVerified: claims.email_verified,
+      };
+    }
+
+    // Log the user
+    if (options.debug) {
+      self.log('Found user doc', projectUserForLog(user));
+      self.debug('Found user doc', user);
+    }
 
     // Return the user
     return _resolve(user);
   }
+
+  // Query by API key
+  const found = await lookUp(() => admin.firestore().collection('users')
+    .where('api.privateKey', '==', idToken)
+    .get());
+
+  found.forEach((doc) => {
+    user = Object.assign({}, user, doc.data());
+    authenticated = true;
+  });
+
+  // Return the user
+  return _resolve(user);
+}
+
+/**
+ * The record of a signed-in account. The first request of one whose created event is late,
+ * or never came, makes it: a token this project signed proves the account is real, and the
+ * record is made behind an auth user that still exists, so no other uid can mint one.
+ * @param {object} self - the Context.
+ * @param {string} uid - the account.
+ * @returns {Promise<object|null>} the document, null for an account that gets none.
+ */
+async function readUserDoc(self, uid) {
+  const { admin } = self.omega.firebase;
+  const stored = (await admin.firestore().doc(`users/${uid}`).get()).data();
+
+  if (isUserDoc(stored)) {
+    return stored;
+  }
+
+  const { doc } = await ensureUserDoc({ ctx: self, admin, uid, tag: 'auth:first-request' });
+
+  return doc;
 }
 
 const isJWT = (token) => {

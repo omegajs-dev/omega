@@ -170,10 +170,10 @@ describe('contract', () => {
       assert.ok(buildJson, `${theme}: the OMEGA_BUILD_JSON snapshot is present`);
 
       const config = buildJson.config;
-      // The whole sentry PROVIDER block rides; @omega.js/client turns a DSN's
-      // presence into its own `sentry` contract, so the page composes none.
+      // @omega.js/client turns a DSN's presence into its own `sentry` contract, so
+      // the page composes none. The organization it is set up in is the manager's.
       assert.strictEqual(config.monitoring.providers.sentry.dsn, 'https://key@o1.ingest.sentry.io/1', `${theme}: the DSN rides`);
-      assert.strictEqual(config.monitoring.providers.sentry.org, 'contract-org', `${theme}: the whole provider block rides`);
+      assert.strictEqual(config.monitoring.providers.sentry.org, undefined, `${theme}: the organization stays out of the page`);
       assert.strictEqual(config.sentry, undefined, `${theme}: and the page composes no second home for it`);
       // The release tag's version half: the WEBSITE APP's own package version, so
       // every host tags `brand.id@version` instead of falling back to buildTime.

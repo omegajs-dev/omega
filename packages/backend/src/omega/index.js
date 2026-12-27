@@ -12,7 +12,7 @@ const path = require('path');
 const EventEmitter = require('events');
 const jetpack = require('fs-jetpack');
 const firebaseAdmin = require('firebase-admin');
-const { hasOmegaConfig, loadConfig, schemaDefaults, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
+const { hasOmegaConfig, loadConfig, schemaDefaults, loadEnv, formatErrors, backendProjectType, envEnvironment, envSchemaEntry, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const environment = require('@omega.js/config/environment');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
 const printAs = require('./helpers/print-as.js');
@@ -184,7 +184,7 @@ class Omega extends EventEmitter {
     options.sentry = typeof options.sentry === 'undefined' ? !options.runnerHost : options.sentry;
     options.reportErrorsInDev = typeof options.reportErrorsInDev === 'undefined' ? false : options.reportErrorsInDev;
     options.useFirebaseLogger = typeof options.useFirebaseLogger === 'undefined' ? true : options.useFirebaseLogger;
-    options.serviceAccountPath = typeof options.serviceAccountPath === 'undefined' ? 'service-account.json' : options.serviceAccountPath;
+    options.serviceAccountPath = typeof options.serviceAccountPath === 'undefined' ? envSchemaEntry('OMEGA_SERVICE_ACCOUNT_JSON').heldAt.target : options.serviceAccountPath;
     options.checkNodeVersion = typeof options.checkNodeVersion === 'undefined' ? true : options.checkNodeVersion;
     options.uniqueAppName = options.uniqueAppName || undefined;
     options.ctx = options.ctx || {};

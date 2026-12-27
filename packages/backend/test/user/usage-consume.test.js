@@ -11,11 +11,12 @@
  * emulator (_own-firestore.js): the caller signs in with their own document's API key.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const os = require('node:os');
+const { describe, test, mkTmp, happensWithin } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownOmega } = require('../lib/_own-omega.js');
-const { aroundReads } = require('../lib/_firestore-faults.js');
+const { aroundReads, failWrites } = require('../lib/_firestore-faults.js');
 
 // A 31-day month, so ceil(100 / 31) = 4 is a number the assertions can name.
 const IN_MARCH = new Date('2026-03-10T12:00:00.000Z');
@@ -55,9 +56,9 @@ function request(omega, account) {
 }
 
 // A counter over a project of the case's own on the emulator, which holds the
-// caller's own document beside `options.docs`. `read` is one document as it stands,
-// `counted.reads` every document path the counter read, and `another()` the counter
-// of a second request by the same caller.
+// caller's own document beside `options.docs`. `read` is one document as it stands, `admin`
+// what a case lays a fault on, `counted.reads` every document path the counter read, and
+// `another()` the counter of a second request by the same caller.
 async function attach(account, options) {
   options = options || {};
 
@@ -68,7 +69,7 @@ async function attach(account, options) {
   counted.reads = [];
   aroundReads(own.admin, { before: async (path) => { counted.reads.push(path); } });
 
-  return { usage, counted, another: () => request(omega, account).usage, read: own.read, writes: recordWrites(usage) };
+  return { usage, counted, another: () => request(omega, account).usage, admin: own.admin, read: own.read, writes: recordWrites(usage) };
 }
 
 // Every write of a counter, noted as it goes to Firestore: `attach` installs it,
@@ -78,12 +79,26 @@ function recordWrites(usage) {
   const writes = [];
   const write = usage.write;
 
-  usage.write = function (feature) {
-    writes.push({ feature: feature, uid: this.user.auth.uid, paths: this.mirrorPaths(feature), patch: this.countersPatch(feature) });
-    return write.call(this, feature);
+  usage.write = function (feature, amount) {
+    writes.push({ feature: feature, uid: this.user.auth.uid, paths: this.mirrorPaths(feature), patch: this.countersPatch(feature, amount) });
+    return write.call(this, feature, amount);
   };
 
   return writes;
+}
+
+/** A counter's three numbers as a record holds them: the month, the day and the total. */
+const numbersOf = ({ monthly, daily, total }) => [monthly, daily, total];
+
+/**
+ * Ten requests at once: each counter `build` answers has read `feature` before the first of
+ * them counts a use of it. Answers what each `consume` answered, and throws when one does.
+ */
+async function tenAtOnce(build, feature) {
+  const counters = Array.from({ length: 10 }, () => build());
+  await Promise.all(counters.map((counter) => counter.read(feature)));
+
+  return Promise.all(counters.map((counter) => counter.consume(feature)));
 }
 
 function account(overrides) {
@@ -173,8 +188,10 @@ describe('Usage.consume() — the counted-feature gate', () => {
 
     assert.deepStrictEqual(Object.keys(writes[0].patch.usage), ['saves'], JSON.stringify(writes[0].patch));
 
-    // Two requests of one account, each counting on the document as it arrived
-    await Promise.all([usage.consume('saves'), another().consume('exports')]);
+    // Two requests of one account at once, each on the numbers it read before either counts
+    const other = another();
+    await other.read('exports');
+    await Promise.all([usage.consume('saves'), other.consume('exports')]);
     const { saves, exports } = (await read('users/user-647')).usage;
 
     assert.strictEqual(saves.monthly, 3, 'both counts of the first feature stand');
@@ -396,7 +413,7 @@ describe('Usage.consume() — the counted-feature gate', () => {
   });
 
   test('forUser(uid).consume() writes the other account and its mirrors, and never the caller', async () => {
-    const { usage, writes } = await attach(account({ owns: { teams: ['team-caller'] } }), {
+    const { usage, writes, read } = await attach(account({ owns: { teams: ['team-caller'] } }), {
       docs: { [`users/${SELLER_UID}`]: seller({ owns: { teams: ['team-seller'] }, usage: { saves: { monthly: 3, daily: 0 } } }) },
     });
 
@@ -409,7 +426,7 @@ describe('Usage.consume() — the counted-feature gate', () => {
     assert.strictEqual(otherWrites.length, 1, 'one write per consume');
     assert.strictEqual(otherWrites[0].uid, SELLER_UID, 'the write targets the other account\'s document');
     assert.deepStrictEqual(otherWrites[0].paths, ['teams/team-seller'], JSON.stringify(otherWrites[0].paths));
-    assert.strictEqual(otherWrites[0].patch.usage.saves.monthly, 4);
+    assert.strictEqual((await read(`users/${SELLER_UID}`)).usage.saves.monthly, 4, 'its stored counter moved');
     assert.deepStrictEqual(writes, [], 'the caller\'s own counter must write nothing');
   });
 
@@ -496,5 +513,133 @@ describe('Usage.consume() — the counted-feature gate', () => {
     assert.strictEqual(left.used, 4, JSON.stringify(left));
     assert.strictEqual(otherWrites.length, 1, 'one write per consume');
     assert.strictEqual(otherWrites[0].uid, SELLER_UID, 'the uid the counter was bound to fills the document\'s missing one');
+  });
+});
+
+describe('requests at once: every use is counted', () => {
+  const PERSON = 'users/user-647';
+  const VISITOR = '203.0.113.7';
+
+  test('ten of one person count ten: this month, today and in all', async () => {
+    const { another, read } = await attach(account({ usage: { saves: { monthly: 30, daily: 1, total: 500 } } }));
+
+    await tenAtOnce(another, 'saves');
+
+    assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.saves), [40, 11, 510]);
+  });
+
+  test('each team the account owns counts the ten beside the uses it had', async () => {
+    const { another, read } = await attach(account({ owns: { teams: ['team-a', 'team-b'] }, usage: { saves: { monthly: 30, daily: 1, total: 500 } } }), {
+      docs: { 'teams/team-a': { name: 'Team A', usage: { saves: { monthly: 5, daily: 2, total: 8 } } } },
+    });
+
+    await tenAtOnce(another, 'saves');
+
+    assert.deepStrictEqual(numbersOf((await read('teams/team-a')).usage.saves), [15, 12, 18]);
+    assert.deepStrictEqual(numbersOf((await read('teams/team-b')).usage.saves), [10, 10, 10], 'one the account came to own today starts at 0');
+  });
+
+  test('ten of one visitor count ten', async () => {
+    const { another, read } = await attach(null);
+
+    await tenAtOnce(() => another().forKey(VISITOR), 'exports');
+
+    assert.deepStrictEqual(numbersOf((await read(`usage/${VISITOR}`)).exports), [10, 10, 10]);
+  });
+
+  test('ten of one visitor in the local store count ten, and ten more count twenty', async (t) => {
+    const store = mkTmp('omega-usage-store-');
+    const { another } = await attach(null);
+    // The local store is one file per name in the machine's temp folder, which a running backend shares
+    t.mock.method(os, 'tmpdir', () => store);
+    const visitor = () => another().configure({ unauthenticatedMode: 'local' }).forKey(VISITOR);
+    const stored = async () => (await visitor().read('exports')).used;
+
+    await tenAtOnce(visitor, 'exports');
+    const afterTen = await stored();
+    await tenAtOnce(visitor, 'exports');
+
+    assert.deepStrictEqual([afterTen, await stored()], [10, 20]);
+  });
+
+  test('with one use left all ten are answered, the record says so, and the next one is refused', async () => {
+    const { another, read } = await attach(account({ usage: { exports: { monthly: 19, daily: 0, total: 19 } } }));
+
+    await tenAtOnce(another, 'exports');
+    const error = await another().consume('exports').catch((e) => e);
+
+    assert.strictEqual((await read(PERSON)).usage.exports.monthly, 29);
+    assert.strictEqual(error.code, 429, `the next request is refused: ${error.message}`);
+  });
+
+  test('uses counted in memory and written as one number add to what another request stored meanwhile', async () => {
+    const { usage, another, read } = await attach(account({ usage: { saves: { monthly: 30, daily: 0, total: 500 } } }));
+
+    await usage.resolve();
+    [1, 1, 1].forEach((amount) => usage.count('saves', amount));
+    await another().consume('saves', 2);
+    await usage.write('saves', 3);
+
+    assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.saves), [35, 5, 505]);
+  });
+
+  test('a team the account names twice counts a use once', async () => {
+    const { usage, read } = await attach(account({ owns: { teams: ['team-a', 'team-a'] } }));
+
+    await usage.consume('saves');
+
+    assert.deepStrictEqual(numbersOf((await read('teams/team-a')).usage.saves), [1, 1, 1]);
+  });
+
+  test('a team\'s record that cannot be written ends the request, and the account counts nothing', async (t) => {
+    const { usage, admin, read } = await attach(account({ owns: { teams: ['team-a'] }, usage: { saves: { monthly: 30, daily: 1, total: 500 } } }));
+    failWrites(admin, (docPath) => docPath === 'teams/team-a');
+
+    const error = await usage.consume('saves').catch((e) => e);
+    // A write of the account's own could still be on its way when the request ends
+    const counted = await happensWithin(t, async () => assert.notDeepStrictEqual(numbersOf((await read(PERSON)).usage.saves), [30, 1, 500]), { timeout: 250, interval: 1 });
+
+    assert.strictEqual(error.code, 500, `the request ends with a server fault: ${error.message}`);
+    assert.strictEqual(counted, false, 'the account and its teams count together or not at all');
+  });
+});
+
+describe('a counter that cannot be read is our fault, never "nothing used"', () => {
+  const KEYED = 'usage/203.0.113.7';
+
+  /** Lose every read of `docPath`: the database's own error, and `end()`, after which it is read again. */
+  function loseReads(admin, docPath) {
+    const lost = new Error('14 UNAVAILABLE: read failed');
+    let down = true;
+    aroundReads(admin, { before: async (asked) => { if (down && asked === docPath) throw lost; } });
+
+    return { lost, end: () => { down = false; } };
+  }
+
+  /** That this is the one error of a failed lookup, the database's own behind it. */
+  function assertTryAgain(error, lost) {
+    assert.deepStrictEqual([error.code, error.message], [503, 'Something went wrong on our side. Try again in a moment.']);
+    assert.strictEqual(error.cause, lost);
+  }
+
+  test('a visitor is told to try again, by consume() and by read(), and nothing is counted', async () => {
+    const counters = { exports: { monthly: 3, daily: 3, total: 3 } };
+    const { usage, admin, read } = await attach(null, { docs: { [KEYED]: counters } });
+    const { lost, end } = loseReads(admin, KEYED);
+
+    const consumed = await usage.forKey('203.0.113.7').consume('exports').catch((e) => e);
+    const asked = await usage.forKey('203.0.113.7').read('exports').catch((e) => e);
+    end();
+
+    assertTryAgain(consumed, lost);
+    assertTryAgain(asked, lost);
+    assert.deepStrictEqual(await read(KEYED), counters);
+  });
+
+  test('forUser() of an account that cannot be read is told to try again', async () => {
+    const { usage, admin } = await attach(account(), { docs: { [`users/${SELLER_UID}`]: seller() } });
+    const { lost } = loseReads(admin, `users/${SELLER_UID}`);
+
+    assertTryAgain(await usage.forUser(SELLER_UID).consume('exports').catch((e) => e), lost);
   });
 });

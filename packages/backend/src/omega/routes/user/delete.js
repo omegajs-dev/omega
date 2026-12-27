@@ -23,6 +23,9 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Admin required', { code: 403 });
   }
 
+  // The lines from here on name the account acted on, not an admin who acts on it
+  ctx = ctx.forUser(uid);
+
   // Fetch user to check subscription status
   const userDoc = await admin.firestore().doc(`users/${uid}`).get();
 

@@ -2,12 +2,16 @@
  * Sentry API client (api/0) — organizations, teams, projects, client keys.
  * Named-method surface so tests can fake it method-for-method.
  *
- * Auth: SENTRY_AUTH_TOKEN in the `.env` cascade (a PERSONAL auth token with
- * project+team write scopes — org tokens are CI-scoped and cannot create
- * teams/projects). Multi-region SaaS: every org carries
- * links.regionUrl; setRegionUrl() repoints the client so all org-scoped
- * calls hit the org's home region.
+ * Auth: SENTRY_AUTH_TOKEN in the `.env` cascade (a PERSONAL auth token: org
+ * tokens are CI-scoped and cannot create teams/projects; its scopes stand on its
+ * env schema row). Multi-region SaaS: every org carries links.regionUrl;
+ * setRegionUrl() repoints the client so all org-scoped calls hit the org's home
+ * region.
  */
+const { refusedCall } = require('@omega.js/config');
+
+const { callText } = require('../../../lib/key-permissions.js');
+
 const SENTRY_API_BASE = 'https://sentry.io/api/0';
 
 class SentryAPI {
@@ -15,6 +19,8 @@ class SentryAPI {
     const { env = process.env } = options;
     this.authToken = options.authToken || env.SENTRY_AUTH_TOKEN;
     this.apiBase = SENTRY_API_BASE;
+    // Not enumerable: a client that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: env });
   }
 
   /** Repoint org-scoped calls at the org's home region (multi-region SaaS). */
@@ -48,7 +54,11 @@ class SentryAPI {
       const message = data?.detail
         || data?.message
         || (data ? JSON.stringify(data) : response.statusText);
-      throw new Error(`Sentry API error (${response.status}): ${message}`);
+      const error = new Error(`Sentry API error (${response.status}): ${message}`);
+      if (response.status === 403) {
+        refusedCall(error, { key: 'SENTRY_AUTH_TOKEN', call: callText(endpoint, options), said: message, env: this.env });
+      }
+      throw error;
     }
 
     return data;

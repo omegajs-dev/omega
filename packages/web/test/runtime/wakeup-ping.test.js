@@ -46,11 +46,12 @@ const NEWSLETTER = '<section><form class="newsletter-form"><input name="email"><
  * @returns {Promise<object>} what `casePage` hands back
  */
 async function unsettledPage(html = '') {
-  const opened = await brandPage({
-    html, routes: { [WAKEUP_ROUTE]: { json: {} }, [AFTER]: { json: {} } }, modules: MODULES, config: PAGE_CONFIG,
-  });
-  // A brand with Firebase, whose first answer has not come: every listener waits.
-  await opened.call(({ omega }) => { omega.config.cloud = { config: { apiKey: 'unanswered' } }; });
+  const opened = await brandPage({ html, routes: { [WAKEUP_ROUTE]: { json: {} }, [AFTER]: { json: {} } }, modules: MODULES });
+  // Nobody has said yet who is signed in: no state lands, and every listener waits.
+  await opened.call(async ({ omega }, config) => {
+    omega.auth._handleAuthStateChange = async () => {};
+    await omega.initialize(config);
+  }, PAGE_CONFIG);
 
   return opened;
 }
@@ -64,8 +65,16 @@ async function unsettledPage(html = '') {
  */
 async function bootPage(name, html) {
   const opened = await unsettledPage(html);
-  await opened.call(async (loaded, key) => {
-    await loaded[key].default({ omega: loaded.omega, options: {} });
+  await opened.call(async ({ omega, ...loaded }, key) => {
+    const { getUser } = omega.auth;
+    // A start that asks for the person ends only once there is one
+    const asks = new Promise((resolve) => {
+      omega.auth.getUser = () => {
+        resolve();
+        return getUser.call(omega.auth);
+      };
+    });
+    await Promise.race([loaded[key].default({ omega, options: {} }), asks]);
     await new Promise((resolve) => { setTimeout(resolve, 0); });
   }, name);
 

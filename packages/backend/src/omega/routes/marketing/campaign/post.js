@@ -15,6 +15,7 @@ import { buildCampaignDoc } from './utils.js';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import prepare from '../../../libraries/email/prepare.js';
 import { sendPushCampaign } from '../../../events/cron/helpers/marketing-campaigns.js';
+import { redactResponseForLog } from '../../../helpers/log-redaction.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
@@ -87,7 +88,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
       metadata: { updated: stamp() },
     }, { merge: true });
 
-    ctx.log('marketing/campaign sent:', { campaignId, status, results });
+    ctx.log('marketing/campaign sent:', { campaignId, status, results: redactResponseForLog(results) });
   }
 
   // Analytics

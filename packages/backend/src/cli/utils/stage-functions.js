@@ -11,11 +11,11 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
+const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, heldFolder, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { shownPath } = require('@omega.js/devkit/typed-path');
-const { resolveServiceAccountPath, SECRETS_DIR } = require('@omega.js/devkit/service-account');
+const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
 const { PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
@@ -197,8 +197,8 @@ function stageFunctions(options) {
   // ─── Service account: the authored chain (see resolveServiceAccountPath) ──
   const saSource = resolveServiceAccountPath(projectDir);
   if (saSource) {
-    jetpack.copy(saSource, path.join(distDir, 'service-account.json'), { overwrite: true });
-    staged.push('service-account.json');
+    jetpack.copy(saSource, path.join(distDir, SERVICE_ACCOUNT_FILE), { overwrite: true });
+    staged.push(SERVICE_ACCOUNT_FILE);
   }
 
   log(`Staged ${shownPath('dist', { env })}/ from ${shownPath('src', { env })}/ (${staged.length} steps)`);
@@ -263,7 +263,7 @@ function watchAndStage(options) {
   // `.env.<environment>` overlays are in, since one watch serves every lane and a
   // re-stage is idempotent.
   const TARGET_ROOT_INPUTS = new Set([
-    'package.json', 'service-account.json', BRAND_RULES_FILE,
+    'package.json', SERVICE_ACCOUNT_FILE, BRAND_RULES_FILE,
     ...ENV_ENVIRONMENTS.flatMap((environment) => envLayerFiles(ENV_FILE, environment)),
   ]);
   watch(projectDir, (event, filename) => {
@@ -288,7 +288,7 @@ function watchAndStage(options) {
   watch(path.join(projectDir, 'config'), restage('local config'));
   if (brandRoot) {
     watch(path.join(brandRoot, 'config'), restage('brand config'));
-    watch(path.join(brandRoot, SECRETS_DIR), restage('brand secrets'));
+    watch(path.join(brandRoot, heldFolder('OMEGA_SERVICE_ACCOUNT_JSON')), restage('brand secrets'));
   }
   if (companyRoot) {
     watch(path.join(companyRoot, 'config'), restage('company config'));

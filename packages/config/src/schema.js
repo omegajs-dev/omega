@@ -14,11 +14,12 @@
 // Rule sets kept in their own files, one concern each.
 const { MANAGER_RULES } = require('./schema-manager.js');
 const { AUTH_RULES } = require('./schema-auth.js');
-const { CLIENT_SECTIONS, CLIENT_RULES } = require('./schema-client.js');
+const { CLIENT_SECTIONS, MAIN_SECTIONS, CLIENT_RULES } = require('./schema-client.js');
 const { CLOUD_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
 const { EDGE_RULES } = require('./schema-edge.js');
 const { LISTING_RULES } = require('./schema-listings.js');
+const { MARKETING_RULES } = require('./schema-marketing.js');
 const { NODE_RULES } = require('./schema-node.js');
 const { OVERRIDE_RULES } = require('./schema-overrides.js');
 const { TRANSLATION_RULES, TRANSLATION_INCLUDE_DEFAULT } = require('./schema-translation.js');
@@ -421,6 +422,13 @@ const SHARED_SCHEMA = [
     enum:        WINBACK_DURATIONS,
     default:     'once',
     description: "How long the accepted offer lasts: 'once' (the next cycle only, the default) or 'forever' (a permanent price cut).",
+  },
+  {
+    path:        'payment.cartReminders.enabled',
+    type:        'boolean',
+    required:    false,
+    default:     true,
+    description: 'The five reminders for a cart left behind at the checkout. Defaults ON; false mails none, and a cart whose reminder falls due is closed, so turning it on again mails nobody about an old cart.',
   },
 
   // ── monitoring (role: error monitoring; provider-keyed) ──────────────────
@@ -856,96 +864,8 @@ const SHARED_SCHEMA = [
     description: 'false (or `reviews: false`) never asks a user for a public review after good feedback. Absent = on, and only a brand with `sites` asks.',
   },
 
-  // ── marketing (two roles: campaigns + newsletter, provider-keyed) ────────
-  // Enumerated field by field: as one opaque object, a typo in a list id or a publication
-  // id reads as nothing and the sync silently lands contacts in the wrong place.
-  {
-    path:        'marketing',
-    type:        'object',
-    required:    false,
-    description: 'Marketing automation: the campaigns + newsletter roles (each provider-keyed) and the prune switch.',
-  },
-  {
-    path:        'marketing.campaigns.enabled',
-    type:        'boolean',
-    required:    false,
-    default:     true,
-    description: 'Role-level switch for email marketing (default true). false turns off the backend contact sync and the campaigns, and `omega manage` keeps only what account and payment email needs: domain auth, link branding and the unsubscribe groups. It is the one off switch: `false` or `null` at a section above the groups fails the check, since every email needs its group.',
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.listId',
-    type:        'string',
-    required:    false,
-    description: "SendGrid Marketing list UUID the brand's contacts land in. Written back by the campaigns service; unset means contacts reach All Contacts only.",
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.orders',
-    type:        'integer',
-    required:    false,
-    description: "SendGrid unsubscribe (ASM) group id for order and billing email (receipts, renewals, refunds, plan changes). Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.",
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.hello',
-    type:        'integer',
-    required:    false,
-    description: "SendGrid unsubscribe (ASM) group id for onboarding email (welcome, checkup, feedback request). Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.",
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.account',
-    type:        'integer',
-    required:    false,
-    description: 'SendGrid unsubscribe (ASM) group id for account-action email (deletion, data requests), and the fallback for any send naming no group. Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.',
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.marketing',
-    type:        'integer',
-    required:    false,
-    description: "SendGrid unsubscribe (ASM) group id for promotional email (offers, win-back, abandoned cart) and every marketing Single Send. Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.",
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.security',
-    type:        'integer',
-    required:    false,
-    description: "SendGrid unsubscribe (ASM) group id for security email (password reset, 2FA, sign-in alerts). Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.",
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.newsletter',
-    type:        'integer',
-    required:    false,
-    description: "SendGrid unsubscribe (ASM) group id for newsletter email (announcements, industry news). Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.",
-  },
-  {
-    path:        'marketing.campaigns.providers.sendgrid.groups.internal',
-    type:        'integer',
-    required:    false,
-    description: "SendGrid unsubscribe (ASM) group id for internal alert email (dispute alerts, system notifications to the brand contact). Written back by the campaigns service, which provisions the group by name; ASM ids are per SendGrid ACCOUNT, so this is config and never code. Unset makes @omega.js/backend fail the send loudly.",
-  },
-  {
-    path:        'marketing.newsletter.enabled',
-    type:        'boolean',
-    required:    false,
-    default:     false,
-    description: 'Role-level switch for the newsletter (default false). Only true turns on the newsletter service, the backend subscriber sync and the recurring newsletter campaign, which pays for AI and mails the readers.',
-  },
-  {
-    path:        'marketing.newsletter.providers.beehiiv.publicationId',
-    type:        'string',
-    required:    false,
-    description: "Beehiiv publication id (e.g. 'pub_xxxxx') the brand's subscribers land in, and the id every inbound Beehiiv webhook event is matched against. Written back by the newsletter service.",
-  },
-  {
-    path:        'marketing.newsletter.content',
-    type:        'object|array',
-    required:    false,
-    description: "Newsletter-PIPELINE config (sources, categories, tone, template, theme, sponsorships), a single object or an array whose first entry the generator uses. Role-level on purpose: it configures @omega.js/backend's generator, not Beehiiv.",
-  },
-  {
-    path:        'marketing.prune.enabled',
-    type:        'boolean',
-    required:    false,
-    default:     false,
-    description: 'Monthly cold-contact prune across both providers (default false). Only true turns it on: it deletes contacts at the email services.',
-  },
+  // ── marketing (two roles: campaigns + newsletter, provider-keyed): its own file
+  ...MARKETING_RULES,
 
   // ── blog ─────────────────────────────────────────────────────────────────
   {
@@ -1627,4 +1547,4 @@ function configSections(target) {
   return [...new Set([...sectionsOf(SHARED_SCHEMA), ...sectionsOf(TARGET_SCHEMAS[target] || [])])].sort();
 }
 
-module.exports = { TRANSLATION_INCLUDE_DEFAULT, TARGETS, assertTargetType, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, WINBACK_DURATIONS, REPO_PROVIDERS, HOSTING_PROVIDERS, AMO_CATEGORIES, configSections };
+module.exports = { TRANSLATION_INCLUDE_DEFAULT, TARGETS, assertTargetType, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, MAIN_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, WINBACK_DURATIONS, REPO_PROVIDERS, HOSTING_PROVIDERS, AMO_CATEGORIES, configSections };

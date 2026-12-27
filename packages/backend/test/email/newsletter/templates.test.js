@@ -129,6 +129,9 @@ const SPONSORSHIPS = [
 
 const TEMPLATES = ['clean', 'editorial', 'field-report'];
 
+// The values an issue's links are tagged with, as the generator hands them over
+const UTM = { utm_source: 'testco', utm_medium: 'email', utm_campaign: 'fixture', utm_content: 'newsletter' };
+
 /**
  * Render a template against its native fixture (or a fixture override).
  */
@@ -151,7 +154,7 @@ async function render(templateName, structureOverrides = {}, overrides = {}) {
     newsletterConfig,
     structure,
     imagePaths: overrides.imagePaths !== undefined ? overrides.imagePaths : IMAGE_PATHS,
-    campaign: 'fixture',
+    utm: UTM,
   });
 }
 
@@ -227,11 +230,7 @@ describe('Newsletter template fixture suite', () => {
   test('a sponsor\'s link to another site has the brand\'s utm_ values, so the sponsor sees who sent the visit', step(async () => {
     const { html } = await render('clean', {}, { sponsorships: [{ ...SPONSORSHIPS[0], url: 'https://partner.example/offer' }] });
 
-    assert.deepStrictEqual(linkOf(html, 'Start free'), {
-      address: 'https://partner.example/offer',
-      values: {},
-      utm: { utm_source: 'testco', utm_medium: 'email', utm_campaign: 'fixture', utm_content: 'marketing' },
-    });
+    assert.deepStrictEqual(linkOf(html, 'Start free'), { address: 'https://partner.example/offer', values: {}, utm: UTM });
   }));
 
   test('signoff renders without dramatic dark-block treatment', step(async () => {

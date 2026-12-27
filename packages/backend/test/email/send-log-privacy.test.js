@@ -7,15 +7,17 @@
  * Logging keeps a line for the whole retention window, so the `Email.send():` line
  * never JSON.stringifies what it was handed. The whole send runs on a real instance,
  * its users in a project of the case's own on the emulator, up to the capture that
- * stands in for SendGrid; the assertions read every line it wrote. What SendGrid says of a
- * mail it refuses can quote the address, so its words are held to the same.
+ * stands in for SendGrid; the assertions read every line it wrote. What a mailing service
+ * says of a mail or a campaign can quote an address, so its words are held to the same.
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { providerModule } = require('../../dist/omega/libraries/email/providers/index.js');
+const { PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
 const { ownOmega, ownContext, ownMailer } = require('../lib/_own-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
-const { assertNoneHolds } = require('../lib/_request-lines.js');
+const { recordLines, assertNoneHolds } = require('../lib/_request-lines.js');
 
 // The leak fixture: a user document shaped the way a sender hands it to Email.send().
 const LEAKED_KEY = 'sk_test_fake_leak';
@@ -34,10 +36,12 @@ const RECIPIENTS = [
   { what: 'a plain address', to: 'somebody.else@test.dev', named: '1 address' },
 ];
 
-/** One send, and every line it wrote: `logs` as a normal run prints them, `calls` the debug ones too. */
+const OTHER_DOC = { auth: { uid: 'user-633', email: 'second@test.dev' } };
+
+/** One send of an admin's, and every line it wrote: `logs` as a normal run prints them, `calls` the debug ones too. */
 async function captureSend(to) {
-  const { admin } = await ownFirestore({ docs: { [`users/${USER_DOC.auth.uid}`]: USER_DOC } });
-  const { ctx, logs, calls } = ownMailer({ admin });
+  const { admin } = await ownFirestore({ docs: { [`users/${USER_DOC.auth.uid}`]: USER_DOC, [`users/${OTHER_DOC.auth.uid}`]: OTHER_DOC } });
+  const { ctx, logs, calls } = ownMailer({ admin, user: { auth: { uid: 'admin-1' }, roles: { admin: true } } });
 
   const { status } = await ctx.email.send({ to, subject: 'Your order', template: 'order' });
 
@@ -59,6 +63,21 @@ describe('Email.send() log privacy (a user named by id, an address counted, a do
       assertNoneHolds(logs, ['recipient@test.dev', 'somebody.else@test.dev', 'quentin', 'Your order']);
     });
   }
+
+  for (const { what, to } of RECIPIENTS.filter(({ named }) => named.startsWith('uid:'))) {
+    test(`a mail an admin sends to ${what}: every line of the send names that account`, async () => {
+      const { calls } = await captureSend(to);
+
+      assert.deepStrictEqual(calls.filter(({ uid }) => uid !== USER_DOC.auth.uid).map(({ line }) => line), []);
+    });
+  }
+
+  test('a mail an admin sends to two accounts: the first line says both, and the lines name the admin', async () => {
+    const { calls } = await captureSend(['user-632', 'user-633']);
+
+    assert.match(calls[0].line, /to=uid:user-632, uid:user-633,/);
+    assert.deepStrictEqual(calls.filter(({ uid }) => uid !== 'admin-1').map(({ line }) => line), []);
+  });
 
   test('a mail to a plain address: the debug lines hold the address and the subject', async () => {
     const { calls } = await captureSend('somebody.else@test.dev');
@@ -90,5 +109,80 @@ describe('Email.send() log privacy (a user named by id, an address counted, a do
 
     assert.ok(logs.some((line) => line.includes('The address *** does not exist.')), logs.join('\n'));
     assertNoneHolds(logs, [USER_DOC.auth.email]);
+  });
+});
+
+describe('A campaign: what a mailing service says is in the log, an address it quotes is not', () => {
+  const QUOTED = 'sales@test.dev';
+  const REFUSAL = { errors: [{ message: `The address ${QUOTED} is not verified.` }] };
+  const refused = () => Response.json(REFUSAL, { status: 400 });
+
+  // Each call a campaign makes of a service, by the function that makes it
+  const CALLS = {
+    sendgrid: {
+      resolveSenderIds: [],
+      resolveSegmentIds: [],
+      createSingleSend: [{ name: 'Sale' }],
+      scheduleSingleSend: ['ss_1', 'now'],
+      cancelSingleSend: ['ss_1'],
+      getSingleSend: ['ss_1'],
+      listSingleSends: [],
+    },
+    beehiiv: {
+      resolveSegmentIds: [],
+      createPost: [{ title: 'Sale' }],
+    },
+  };
+
+  /** Run `fn` with both services answered by `answer`: every line the process wrote meanwhile. */
+  async function linesOf(t, answer, fn) {
+    t.after(applyEnv(PROVIDER_KEYS));
+    // A service's file reads its publication off the process's one instance
+    campaignCtx();
+    const written = recordLines(t);
+
+    await withProviderApi({ fetch: async (address, init) => answer(new URL(address).pathname, init) }, fn);
+
+    return written().lines;
+  }
+
+  /** That `lines` holds one with each of `marks`, `***` where the address stood. */
+  function assertHiddenIn(lines, marks) {
+    assert.deepStrictEqual(marks.filter((mark) => !lines.some((line) => line.includes(mark) && line.includes('***'))), [], lines.join('\n'));
+  }
+
+  for (const [service, calls] of Object.entries(CALLS)) {
+    test(`${service} refuses each call: each refusal has its line, and none holds the address`, async (t) => {
+      const lines = await linesOf(t, refused, async () => {
+        for (const [call, args] of Object.entries(calls)) {
+          // The listing of segments hands its refusal on
+          await providerModule(service)[call](...args).catch(() => {});
+        }
+      });
+
+      assertNoneHolds(lines, [QUOTED]);
+      assertHiddenIn(lines, Object.keys(calls).map((call) => `${call} error:`));
+    });
+  }
+
+  test('sendgrid names an address in what it answers: each answer has its line, and none holds the address', async (t) => {
+    const answers = {
+      'GET /v3/verified_senders': { results: [{ id: 9, from_email: QUOTED }] },
+      'GET /v3/marketing/segments/2.0/sg_1': { query_dsl: `SELECT contact_id FROM contact_data WHERE primary_email = '${QUOTED}'` },
+      'POST /v3/marketing/segments/2.0': { id: 'sg_temp' },
+      'PUT /v3/marketing/singlesends/ss_1/schedule': REFUSAL,
+    };
+    const answer = (path, { method }) => (answers[`${method} ${path}`] ? Response.json(answers[`${method} ${path}`]) : refused());
+
+    const lines = await linesOf(t, answer, async () => {
+      const sendgrid = providerModule('sendgrid');
+      await sendgrid.resolveSenderIds();
+      const { cleanup } = await sendgrid.createBrandScopedSegment(['sg_1'], 'acme');
+      await cleanup();
+      await sendgrid.scheduleSingleSend('ss_1', 'now');
+    });
+
+    assertNoneHolds(lines, [QUOTED]);
+    assertHiddenIn(lines, ['senders loaded:', 'query_dsl:', 'extracted WHERE clause', 'creating temp segment', 'failed to delete temp segment', 'scheduleSingleSend response:']);
   });
 });

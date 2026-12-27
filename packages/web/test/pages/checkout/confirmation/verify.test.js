@@ -13,6 +13,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
+const { CONFETTI_ROUTE } = require('../../../lib/checkout-boot.js');
 const { CLOUD } = require('../../../lib/google-auth.js');
 const { keptSession } = require('../../../lib/kept-session.js');
 const { CORE_DIR } = require('../../../lib/web-target.js');
@@ -51,13 +52,7 @@ async function openPage({ search = '', account }) {
   const shopper = keptSession({ uid: 'test-uid', email: 'shopper@brand.test' });
   const opened = await casePage({
     url: `https://brand.test/payment/confirmation${search}`,
-    routes: {
-      ...shopper.routes,
-      // The confetti library, a CDN's: its first burst is the celebration
-      'GET https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js': {
-        body: 'window.confetti = () => { window.confetti = () => {}; window.celebrated(); };',
-      },
-    },
+    routes: { ...shopper.routes, ...CONFETTI_ROUTE },
   });
   const { load, call } = opened;
 

@@ -16,6 +16,18 @@ export default async ({ ctx, user }) => {
 
 `ctx.authenticate()` resolves the caller into `ctx.user` for code that runs outside the pipeline, and settles once per request.
 
+### When the caller cannot be looked up
+
+- **A failed lookup is never taken for "nobody".** The backend asks the database who calls, and Google whether a token is good. When either fails, the request ends with a 503. The route has not run, and nothing is counted.
+- The caller reads "Something went wrong on our side. Try again in a moment.", and `omega.request()` treats it as every 5xx. The first error stays in the log and goes to the error reports once, as the `cause`.
+- `ctx.authenticate()` rejects with that error, for code outside the pipeline.
+- **A key or a token that is not good makes a visitor**, and nothing is reported:
+  - a key of nobody, and any key that is no text;
+  - a token that is expired, forged, from another project, or of an account that is gone;
+  - a custom token, and one whose claims cannot be read.
+- `lookUp(work)` in [src/omega/libraries/look-up.js](../../packages/backend/src/omega/libraries/look-up.js) is what each such lookup runs through.
+- `accountByEmail(admin, email)` beside it finds the account of an address. It rejects when the lookup fails, and its caller decides.
+
 ### An account always has its record
 
 - `ensureUserDoc()` in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js) is the one writer of an account's base record, `users/{uid}`. Two places call it, so no single missed call leaves an account without one:

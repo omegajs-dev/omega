@@ -140,9 +140,9 @@ class Omega {
     this._bootGuard.step('config');
 
     // An already-RESOLVED config object, a path to a consumer project dir, or nothing. With
-    // nothing, the baked OMEGA_BUILD_JSON.config comes first (in a packaged app
-    // config/omega.json5 is inside the asar, not loadable from disk), then
-    // <appRoot>/config/omega.json5 for an unbundled dev load.
+    // nothing, the baked OMEGA_BUILD_JSON.config comes first (@omega.js/config's mainConfig,
+    // all a packaged app's main process has), then <appRoot>/config/omega.json5 for an
+    // unbundled dev load.
     if (typeof consumerConfig === 'string') {
       consumerConfig = loadResolvedConfig(consumerConfig);
     } else if (!consumerConfig) {
@@ -188,7 +188,8 @@ class Omega {
     // not partway through boot with a confusing stack trace.
     {
       const { validateConfig, formatErrors } = require('@omega.js/config');
-      // A packaged app's config is baked, build facts included: validate it as decorated
+      // A packaged app's config is baked, build facts included: validate it as decorated. A rule
+      // of a section the bake leaves out (`targets`, `platforms`) is silent here: the build asked it.
       const { errors } = validateConfig(this.config, { target: 'desktop', decorated: true });
       if (errors.length > 0) {
         throw new Error(`@omega.js/desktop: config validation failed. Fix the following in config/omega.json5:\n${formatErrors(errors)}`);

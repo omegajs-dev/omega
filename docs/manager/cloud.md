@@ -64,10 +64,12 @@ everything that depends on a backend.
 
 **Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` in the brand's or its company's `.env`; pasted at the question, both are saved in the company's. The first run prints an auth URL.
 
-- **One Google sign-in serves every brand of a company.** It is `.omega/auth/google-tokens.json`: the brand's own file when it has one, else its company's ([company.md](company.md)).
+- **One Google sign-in serves every brand of a company.** It is `.omega/auth/google-tokens.json`: the brand's own file when it has one, else its company's ([company.md](company.md)). Its row in the env schema, `GOOGLE_SIGN_IN`, says where it is kept and which permissions it needs ([config.md](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)).
   - A new sign-in is saved in the company's folder, or in the brand's when it has no company on this machine. A refreshed one goes back to the file it was read from.
   - The file is written whole or not at all, `0600` in a `0700` folder. A folder of that name counts as no sign-in.
-  - A brand's own copy wins even when it lacks an access omega needs, so that brand is asked again. Delete the copy to use the company's.
+  - It holds the permissions Google gave, not the ones omega asked for, so a box left empty is noticed. A box found empty while the sign-in is renewed is in that run's summary when nobody signs in again.
+  - A service asks for a new sign-in only when one of its own permissions is missing, and once in a run. After that its calls go out with what Google gave, and a refused one names the permission.
+  - A brand's own copy wins even when it lacks a permission omega needs, so that brand is asked again. Delete the copy to use the company's.
   - When Google refuses to refresh a sign-in, the run gives Google's own reason and the file: `Token refresh failed, need to re-authenticate: Google answered invalid_client, "The OAuth client was not found." (sign-in file: <file>)`. It says that deleting the brand's own copy uses the company's when the company holds one.
 - **With either key missing the sign-in stops and Google is not called**, even while a saved sign-in is still good: `Google sign-in stopped, Google was not called: no GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET in the .env of <brand folder> or <company folder>.` It holds for every service that signs in to Google.
 - **A sign-in works only with the Google app that made it.** A brand with a `GOOGLE_CLIENT_ID` of its own keeps a sign-in of its own: put an empty file at `.omega/auth/google-tokens.json` in that brand before its first one, or it is saved over the company's.
@@ -168,6 +170,10 @@ named step, not a warning — the run's status never changes for it.
 - **On the free plan some parts wait.** Google refuses them for want of billing: an API, the Firestore database and its recovery, the Realtime Database, sign-in, the storage bucket.
   - Each one warns and names the Blaze plan (`cloud.billingAccount`), so a brand that chose Spark keeps a run that exits 0.
   - The deploy roles of the compute service account wait too: Google makes that account with the APIs of the paid plan.
+- **Google says no in two ways, and its reason tells which.**
+  - `ACCESS_TOKEN_SCOPE_INSUFFICIENT`: the sign-in was never given that permission. The run names it ([how](index.md#when-a-key-or-a-sign-in-lacks-a-permission)) and gives no role, since a role does not help there.
+  - `IAM_PERMISSION_DENIED`, or no reason: this person has no role on the project. The run names the account and how to give it one.
+  - Any other reason keeps Google's own words. With an API that is off, omega gives no role either.
 - **Access self-heals before any operation runs.** A manage identity with no role on the project gets one through a local `gcloud` account that can give it, then the probe re-runs through a short IAM-propagation window.
   - Owner is tried first, then editor + firebase.admin, since a project outside an organization takes a new owner only by a console invitation.
   - It is one change, under `setup`: `✓ Done: give <account> a role on the project <id>`. A dry run only names it.
@@ -181,6 +187,7 @@ named step, not a warning — the run's status never changes for it.
   authenticated user's own email.
 - **Google sign-in's OAuth client cannot be created programmatically**, and its redirect URIs
   have no API either: instructions plus an interactive confirm, stamped in config.
+  - The client's credentials stay at Google. omega saves no copy of them.
 - **`authDomain` is the BRAND host** (Ian's ruling 2026-07-23): a first-party authDomain keeps
   `signInWithRedirect` working under storage partitioning, and the site self-hosts Firebase's
   `/__/auth/*` helper files at build time.

@@ -12,7 +12,7 @@ const cheerio = require('cheerio');
 const { describe, test, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { accountSection } = require('../lib/account-markup.js');
 const { accountPage, sectionModule } = require('../lib/account-page.js');
-const { authSite, SITE } = require('../lib/auth-site.js');
+const { authSite, signedIn, SITE } = require('../lib/auth-site.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { brandSite } = require('../lib/brand-site.js');
 const { AUTH } = require('../lib/google-auth.js');
@@ -143,48 +143,18 @@ describe('sign-in pages, notifications', () => {
   const OFF = { client: { pushNotifications: { enabled: false } } };
   const NOTHING = { asked: 0, loaded: false, errors: [] };
 
-  /** A person who signed in on the site of such a brand and landed on this address, the site's worker there. */
-  async function landed(t, brand, address, routes) {
-    const { tab } = await authSite(t, { brand, worker: true, routes });
-    await tab.open(`/signin?${new URLSearchParams({ returnUrl: address })}`);
-    await tab.signIn();
-    await tab.lands(address);
-    assert.ok(await tab.who(), 'precondition: the page has heard who is signed in');
-    return tab;
-  }
-
   /** What the page did about push, once it has had a moment to do anything. */
   async function pushes(t, tab) {
     await happensWithin(t, async () => assert.notDeepStrictEqual(await tab.pushes(), NOTHING), briefly);
     return tab.pushes();
   }
 
-  test('with them on, the page a person lands on after a sign-in asks', async (t) => {
-    const tab = await landed(t, ON, '/pricing');
-
-    await t.waitFor(async () => assert.ok((await tab.pushes()).asked > 0), wait);
-  });
-
   test('with them off, a signed-in person is asked nothing on any page, messaging is not loaded, and no error is logged', async (t) => {
-    const tab = await landed(t, OFF, '/pricing');
+    const { tab } = await signedIn(t, { brand: OFF, worker: true, at: '/pricing' });
     assert.deepStrictEqual(await pushes(t, tab), NOTHING);
 
     await tab.open('/dashboard/stream');
     assert.ok(await tab.who());
-    assert.deepStrictEqual(await pushes(t, tab), NOTHING);
-  });
-
-  test('with them off, a button pressed on the page after a payment asks nothing', async (t) => {
-    const tab = await landed(t, OFF, '/payment/confirmation?orderId=ORD-CASE-1', {
-      // The confetti library, a CDN's
-      'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js': { body: 'window.confetti = () => {};' },
-    });
-    await tab.page.waitForFunction(() => document.querySelector('main').innerText.includes('ORD-CASE-1'), wait);
-    // The button leads away: held on the page, so what the press did can be read
-    await tab.page.evaluate(() => { document.addEventListener('click', (event) => event.preventDefault()); });
-
-    await tab.press('main .btn[href="/"]');
-
     assert.deepStrictEqual(await pushes(t, tab), NOTHING);
   });
 
@@ -250,9 +220,9 @@ describe('sign-in pages, a website with no backend', () => {
     await call(async ({ account, security, orders, refund }) => {
       window.__errors = [];
       console.error = (...args) => { window.__errors.push(args.map(String).join(' ')); };
-      const user = account.userOf({ activity: { client: { platform: 'mac' } }, metadata: {} });
-      security.loadData(user);
-      await Promise.all([orders.loadData(user), refund.loadData(user)]);
+      const user = account.signedIn({ activity: { client: { platform: 'mac' } }, metadata: {} });
+      security.loadData(user, null);
+      await Promise.all([orders.loadData(user, null), refund.loadData(user, null)]);
     });
     const shown = () => call(() => ({
       orders: document.getElementById('orders-list').innerText.trim(),

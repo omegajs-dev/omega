@@ -25,7 +25,7 @@ export function buildCampaignPayload(formData) {
     subject: trimmed(c.subject),
     sendAt: dateTimeToISO(c.date, c.time),
 
-    // Config: no provider ticked is an empty list, which sends on every role that is on
+    // Config: no provider ticked is an empty list, which sends through the campaigns role alone
     test: Boolean(c.test),
     providers: Object.keys(providersCb).filter((p) => providersCb[p]),
 

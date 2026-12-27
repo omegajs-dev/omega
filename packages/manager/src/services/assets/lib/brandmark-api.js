@@ -12,6 +12,7 @@
 const { randomUUID } = require('node:crypto');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
+const { ENV_SCHEMA } = require('@omega.js/config');
 const { FirestoreREST, loadServiceAccount } = require('../../../lib/firestore-rest.js');
 const { createAuthAdmin } = require('../../../lib/auth-admin.js');
 const { ensureProductUser } = require('../../../lib/product-create.js');
@@ -22,9 +23,13 @@ const { createPasswordResolver } = require('../../account/lib/resolve-password.j
 const MRLOGO_API_URL = 'https://api.mrlogo.ai/backend-manager/logos';
 const MRLOGO_URL = 'https://mrlogo.ai';
 
-// The `.env` names of the credentials, strongest first. Any one that is set asks MrLogo.
-const MRLOGO_KEYS = ['MRLOGO_SERVICE_ACCOUNT', 'MRLOGO_API_KEY', 'LOGO_API_ID_TOKEN'];
-const [ACCOUNT_KEY, ...TOKEN_KEYS] = MRLOGO_KEYS;
+// The `.env` names of the credentials, strongest first. A row counts by its name, since the assets
+// service has other secrets. The one that names a file is the account key, wherever its row stands;
+// the others hold a token itself, in the order of their rows.
+const MRLOGO_ROWS = ENV_SCHEMA.filter((row) => row.secret && /^(?:MR)?LOGO_/.test(row.name));
+const ACCOUNT_KEY = MRLOGO_ROWS.find((row) => row.heldAt).name;
+const TOKEN_KEYS = MRLOGO_ROWS.filter((row) => !row.heldAt).map((row) => row.name);
+const MRLOGO_KEYS = [ACCOUNT_KEY, ...TOKEN_KEYS];
 
 function apiUrl({ env = process.env } = {}) {
   return env.MRLOGO_API_URL || MRLOGO_API_URL;

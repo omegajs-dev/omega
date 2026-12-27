@@ -100,7 +100,7 @@ Body: { action: 'subscribe' | 'unsubscribe' }
 - Requires authentication (uses the calling user's auth UID and email).
 - Rate-limited per-user via `ctx.usage.consume('email-preferences', 1, { limit: RATE_LIMIT })` (5 per counting period) — an anti-abuse gate with an explicit limit, not a plan feature ([usage-rate-limiting.md](usage-rate-limiting.md)).
 - Writes `consent.marketing.{status, grantedAt|revokedAt}` to the user doc with `source: 'account'` + server time + server IP.
-- Calls `mailer.sync(uid)` on subscribe, `mailer.remove(email)` on unsubscribe — hits both SendGrid + Beehiiv via the email library.
+- Calls `mailer.sync(uid)` on subscribe, `mailer.remove(email, { uid })` on unsubscribe (`uid`: the account its log lines name). Both reach SendGrid + Beehiiv via the email library.
 
 Note: `grantedAt.text` is `null` for account-page subscribes because the marketing label text is not currently passed from the frontend toggle (TODO if needed).
 
@@ -116,7 +116,7 @@ Body: { email, asmId, sig, action: 'subscribe' | 'unsubscribe' }
 - `sig = HMAC-SHA256(email, UNSUBSCRIBE_HMAC_KEY)` — proves we generated the link.
 - IP-rate-limited (5/day per IP).
 - **Also writes the user doc** if the email maps to a user — `consent.marketing.{status, revokedAt}` with `source: 'sendgrid'` (since HMAC links only appear in SendGrid email footers).
-- **Unsubscribe is cross-provider** — besides the SendGrid ASM suppression, the route calls `mailer.remove(email)` (best-effort) so the contact is removed from Beehiiv too. ASM suppression alone only stops SendGrid sends.
+- **Unsubscribe is cross-provider**: besides the SendGrid ASM suppression, the route calls `mailer.remove(email, { uid })` (best-effort) so the contact is removed from Beehiiv too. ASM suppression alone only stops SendGrid sends.
 - **Subscribe actually re-adds the contact** — the user-doc mirror writes `granted` BEFORE the provider calls, then the route calls `mailer.sync(uid)` when the email maps to a user (the fresh grant passes the library consent gate — no bypass flags) or `mailer.add({ email, source: 'resubscribe' })` when it doesn't. Best-effort, same testing guard as the ASM call.
 - Backward-compatible — old in-flight email links continue to work.
 
@@ -140,7 +140,7 @@ Each provider's `handleEvent` does the same shape of work:
 
 1. Look up the user by `auth.email` in THIS brand's Firestore. Silent skip if not found (the email may belong to a sibling brand — see "Parent forwarder" below).
 2. Write `consent.marketing.status = 'revoked'` with the appropriate `source` ('sendgrid' or 'beehiiv'), preserving `grantedAt` as informational audit history.
-3. Call `mailer.remove(email)` to sync the unsubscribe to the OTHER provider (best-effort, idempotent on 404).
+3. Call `mailer.remove(email, { uid })` to sync the unsubscribe to the OTHER provider (best-effort, idempotent on 404).
 
 **Supported event types:**
 

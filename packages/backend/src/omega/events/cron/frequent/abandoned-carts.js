@@ -1,5 +1,6 @@
 import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/abandoned-cart.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { onUnlessOff } from '@omega.js/config/env-when';
 import account from '../../../helpers/account.js';
 import products from '../../../libraries/payment/products.js';
 import { sendOrderEmail } from '../../firestore/payments-webhooks/transitions/send-email.js';
@@ -12,13 +13,16 @@ const { productById, resolvePrice } = products;
 // that it is left out, and the shopper gets the next one.
 const RETRY_FOR_SECONDS = 60 * 60;
 
+const remindersOn = onUnlessOff('payment.cartReminders.enabled');
+
 /**
  * Abandoned cart reminder cron job
  *
  * Queries payments-carts where status is pending and nextReminderAt has passed,
  * advances or closes each tracker, then sends its escalating email reminder and waits for it.
+ * With the reminders switched off it closes each due cart and mails nobody.
  */
-export default async ({ ctx, omega, context }) => {
+export default async ({ ctx: jobCtx, omega, context }) => {
   const admin = omega.firebase.admin;
   const nowUNIX = Math.floor(Date.now() / 1000);
 
@@ -30,11 +34,19 @@ export default async ({ ctx, omega, context }) => {
     .get();
 
   if (snapshot.empty) {
-    ctx.log('No abandoned carts due for reminders');
+    jobCtx.log('No abandoned carts due for reminders');
     return;
   }
 
-  ctx.log(`Processing ${snapshot.size} abandoned cart reminder(s)...`);
+  // Closed, never left due: the switch turned on again would then mail everyone about an old cart
+  if (!remindersOn(omega.config)) {
+    const closed = await closeDueCarts(snapshot.docs, jobCtx);
+
+    jobCtx.log(`Abandoned cart reminders: disabled (${remindersOn.path} = false), ${closed} due cart(s) closed`);
+    return;
+  }
+
+  jobCtx.log(`Processing ${snapshot.size} abandoned cart reminder(s)...`);
 
   let sent = 0;
   let exhausted = 0;
@@ -43,6 +55,7 @@ export default async ({ ctx, omega, context }) => {
   for (const doc of snapshot.docs) {
     const data = doc.data();
     const uid = data.owner;
+    const ctx = jobCtx.forUser(uid);
     const reminderIndex = data.reminderIndex || 0;
     const ref = doc.ref;
 
@@ -182,7 +195,7 @@ export default async ({ ctx, omega, context }) => {
     }
   }
 
-  ctx.log(`Completed! (${sent} sent, ${exhausted} exhausted, ${skipped} skipped)`);
+  jobCtx.log(`Completed! (${sent} sent, ${exhausted} exhausted, ${skipped} skipped)`);
 };
 
 /**
@@ -211,6 +224,31 @@ function closeCart(ref, status) {
     status: status,
     metadata: { updated: stamp() },
   }, { merge: true });
+}
+
+/**
+ * Close every due cart at COMPLETED, the status a later checkout may open again. A close that
+ * fails is logged, and the next run takes that cart
+ *
+ * @param {object[]} docs - The due carts' snapshots
+ * @param {object} jobCtx - The job's Context
+ * @returns {Promise<number>} How many were closed
+ */
+async function closeDueCarts(docs, jobCtx) {
+  let closed = 0;
+
+  for (const doc of docs) {
+    try {
+      await closeCart(doc.ref, STATUS.COMPLETED);
+      closed++;
+    } catch (e) {
+      const uid = doc.data().owner;
+
+      jobCtx.forUser(uid).error(`Error closing abandoned cart for uid=${uid}: ${e.message}`, e);
+    }
+  }
+
+  return closed;
 }
 
 /**

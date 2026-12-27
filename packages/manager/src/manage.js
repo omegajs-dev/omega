@@ -85,7 +85,8 @@ async function runService(serviceName, brand, options = {}, operations = OPERATI
       };
     }
 
-    return { status: 'error', error: tellFailure(error, `run ${serviceName}`) };
+    // A read refused for a missing permission ends this service alone, so the run finds the others too
+    return { status: 'error', error: tellFailure(error, `run ${serviceName}`), ...(error?.refused ? { goOn: true } : {}) };
   }
 }
 
@@ -235,13 +236,14 @@ async function runManage(startDir, options = {}) {
   // consulted, so an unwalked finding fails nothing.
   const preflight = runPreflight({
     services: askedServices || SERVICE_ORDER,
+    walked: servicesToRun,
     brandConfig: brand.config,
     brandRoot,
     company,
     options,
   });
 
-  const summary = new RunSummary();
+  const summary = new RunSummary({ env });
   const results = {};
 
   // Run each service in order
@@ -301,7 +303,7 @@ async function runManage(startDir, options = {}) {
 
     summary.add(brand.id, brand.config.brand?.name || brand.id, serviceName, result);
 
-    // A refused change holds nothing else back, so one run shows all that was refused
+    // A refusal, of a change or of a read, holds nothing else back, so one run shows all of them
     if (result.status === 'error' && !result.goOn && !options.continueOnError) {
       console.log(`  ${chalk.red(`Stopping due to error in ${serviceName}`)} ${chalk.dim('(--continue-on-error to keep going)')}`);
       break;

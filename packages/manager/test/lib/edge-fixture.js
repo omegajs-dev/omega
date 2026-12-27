@@ -1,11 +1,17 @@
 /**
  * Edge service fixtures shared by the edge test files: a real brand root, the
- * brand config loadBrand would produce, a recording fake CloudflareAPI, the
- * direct-handler context that bypasses the service's setup, and the whole
- * service walk with every read a converged zone answers.
+ * brand config loadBrand would produce, a recording fake CloudflareAPI whose
+ * refusals the real client words, the direct-handler context that bypasses the
+ * service's setup, the whole service walk with every read a converged zone
+ * answers, and what a run's summary lists of missing permissions.
  */
+const { stripVTControlCharacters } = require('node:util');
+const { ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const { DEFAULTS, OPERATIONS, templateObject } = require('../../src/config.js');
+const { loadBrand } = require('../../src/lib/brand.js');
+const { RunSummary } = require('../../src/lib/run-summary.js');
 const service = require('../../src/services/edge/index.js');
+const { CloudflareAPI } = require('../../src/services/edge/lib/cloudflare-api.js');
 const { wordsAfter } = require('./changes.js');
 const { makeBrandRoot } = require('./config-fixture.js');
 
@@ -17,12 +23,13 @@ const RUM_SITES = `/accounts/${ACCOUNT_ID}/rum/site_info`;
 const API_BASE = 'https://api.cloudflare.com/client/v4';
 const ROUTING = '/zones/zone-1/email/routing';
 const REMOVING = '− Removing: ';
+const MISSING = 'Permissions that are missing:';
 
 // The zone ensure lands the resolved zone id in omega.json5, so a fixture
 // root has to be a real brand root
 function tmpRoot() {
   return makeBrandRoot(`{
-  brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' },
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://${DOMAIN}' },
 }
 `);
 }
@@ -70,18 +77,51 @@ function pageOf(items, endpoint) {
   return new Page(result, { page, per_page: size, count: result.length, total_count: items.length, total_pages: Math.ceil(items.length / size) });
 }
 
+/** Cloudflare's envelope around the errors it refuses a call with, under its HTTP status. */
+const refusalOf = ({ errors, status }) => Response.json({ success: false, errors, messages: [], result: null }, { status });
+
+/**
+ * One refused call through the real client, whose error is the one a step gets. The client
+ * calls the global fetch, which has no seam, so that one answers this call and is put back
+ * before anything else can run.
+ */
+function refusedCall(endpoint, options, refusal) {
+  const { fetch } = globalThis;
+  let asked = false;
+  globalThis.fetch = async () => {
+    asked = true;
+    return refusalOf(refusal);
+  };
+  const answer = new CloudflareAPI({ env: { CLOUDFLARE_TOKEN: 'cfut_made-up' } }).makeRequest(endpoint, options);
+  globalThis.fetch = fetch;
+
+  if (!asked) throw new Error('the Cloudflare client waited before it asked, so the fixture could not answer it');
+  return answer;
+}
+
 /**
  * Recording fake CloudflareAPI. `responses` maps "METHOD endpoint" to a result
- * (or a function of the call: throw inside it to simulate API errors). Missing
- * keys throw, so any unexpected call fails loudly, but a list is keyed by its path
- * and answers each page of it, as Cloudflare does. A FormData body is kept
- * on the call as `form`, so a test can read its parts. `refuse` is asked
+ * (or a function of the call: an `apiError` thrown inside it is refused through the
+ * real client). Missing keys throw, so any unexpected call fails loudly, but a list
+ * is keyed by its path and answers each page of it, as Cloudflare does. A FormData
+ * body is kept on the call as `form`, so a test can read its parts. `refuse` is asked
  * about each write before its answer, and refuses it by throwing.
  */
 function fakeApi({ zones = [], responses = {}, refuse = () => {} } = {}) {
   const api = { calls: [], responses };
 
   api.makeRequest = async (endpoint, options = {}) => {
+    try {
+      return await api.answer(endpoint, options);
+    } catch (error) {
+      // The fake's own "no response" is a hole in the case, never an answer
+      if (!error.errors) throw error;
+      return refusedCall(endpoint, options, error);
+    }
+  };
+
+  /** What Cloudflare answers the call: its body, or the refusal thrown as an `apiError`. */
+  api.answer = async (endpoint, options = {}) => {
     const method = options.method || 'GET';
     const isFormData = options.body instanceof FormData;
     const call = {
@@ -201,14 +241,45 @@ function mailRouting({ enabled = false, status = enabled ? 'ready' : 'unconfigur
 function cloudflareFetch(api) {
   return async (url, options) => {
     try {
-      return Response.json(await api.makeRequest(String(url).replace(API_BASE, ''), options));
+      return Response.json(await api.answer(String(url).replace(API_BASE, ''), options));
     } catch (error) {
-      // The fake's own "no response" is a hole in the case, never an answer
       if (!error.errors) throw error;
-      return Response.json({ success: false, errors: error.errors, messages: [], result: null }, { status: error.status });
+      return refusalOf(error);
     }
   };
 }
+
+/**
+ * A whole `omega manage` over the fixture brand's zone, through the real client: converged
+ * but for `responses`, each write put to `refuse`. The token is a made-up one of a person.
+ * @param {import('node:test').TestContext} t - The case the address is answered for
+ * @param {{ responses?: object, refuse?: Function }} [zone] - As fakeApi takes them
+ * @returns {{ root: string, api: object, env: object }} The brand's root, the fake that
+ *   records the calls, and the env to run with
+ */
+function stageZoneRun(t, { responses = {}, refuse } = {}) {
+  const root = tmpRoot();
+  const api = fakeApi({
+    refuse,
+    responses: {
+      ...convergedResponses(loadBrand(root).config),
+      'GET /zones': [ZONE],
+      [`GET /zones?name=${DOMAIN}`]: [ZONE],
+      ...responses,
+    },
+  });
+  const cloudflare = cloudflareFetch(api);
+  // The client calls the global fetch, which has no seam, and nothing else may be asked
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (!String(url).startsWith(API_BASE)) throw new Error(`the run asked ${url}, which no case answers`);
+    return cloudflare(url, options);
+  });
+
+  return { root, api, env: ownEnv({ CLOUDFLARE_TOKEN: 'cfut_made-up', OMEGA_NON_INTERACTIVE: '1' }) };
+}
+
+// What the dns-records step hands on when it saw no other mail server, for a step that runs without it
+const RECORDS_READ = { foreignMx: [] };
 
 // Direct-handler context (bypasses setup, for focused per-operation tests)
 function handlerContext(config, api, extra = {}) {
@@ -220,7 +291,7 @@ function handlerContext(config, api, extra = {}) {
     zoneDomain: DOMAIN,
     isSubdomainProject: false,
     zoneId: 'zone-1',
-    serviceData: {},
+    serviceData: RECORDS_READ,
     options: {},
     // The runner's list for the one step
     changes: [],
@@ -229,7 +300,7 @@ function handlerContext(config, api, extra = {}) {
 }
 
 /** The whole edge service, setup included, over every operation in order. */
-function runService(config, api, options = {}, brandRoot = tmpRoot(), operations = OPERATIONS.edge) {
+function runService(config, api, options = {}, brandRoot = tmpRoot(), operations = OPERATIONS.edge, serviceData = {}) {
   return service.run({
     brandId: config.brand?.id || 'fixture-brand',
     brandRoot,
@@ -238,12 +309,18 @@ function runService(config, api, options = {}, brandRoot = tmpRoot(), operations
     targets: [],
     operations,
     options,
+    serviceData,
     cloudflareApi: api,
   });
 }
 
 /** The service with one step alone, or a list of them, so its answer is what a run reads of that step. */
-const runOnly = (steps, config, api, options = {}) => runService(config, api, options, undefined, OPERATIONS.edge.filter(({ name }) => [steps].flat().includes(name)));
+function runOnly(steps, config, api, options = {}) {
+  const operations = OPERATIONS.edge.filter(({ name }) => [steps].flat().includes(name));
+  const readsRecords = operations.some(({ name }) => name === 'dns-records');
+
+  return runService(config, api, options, undefined, operations, readsRecords ? {} : RECORDS_READ);
+}
 
 /**
  * A Web Analytics site in the shape Cloudflare's list returns: the zone it
@@ -285,11 +362,6 @@ function forbidden() {
   throw apiError([{ code: 10000, message: 'Authentication error' }], 403);
 }
 
-// A 403 known only by its HTTP status, with no code 10000 text
-function forbiddenByStatus() {
-  throw apiError([{ code: 9109, message: 'Unauthorized to access requested resource' }], 403);
-}
-
 function serverError() {
   throw apiError([{ code: 10001, message: 'Internal server error' }], 500);
 }
@@ -297,16 +369,29 @@ function serverError() {
 /** The names on each `− Removing:` line among printed `lines`, one array per line. */
 const removedNames = (lines) => wordsAfter(REMOVING, lines).map((names) => names.split(', '));
 
+/** What a run's summary lists of missing permissions among printed `lines`, from its heading on: '' for none. */
+function missingPermissionsSaid(lines) {
+  const printed = stripVTControlCharacters(lines.join('\n'));
+  const start = printed.indexOf(MISSING);
+  return start < 0 ? '' : printed.slice(start);
+}
+
+/** The same for a run with <env> that is over, its summary printed here. */
+function missingPermissionsOf(t, env) {
+  const lines = captureConsole(t);
+  new RunSummary({ env }).printSummary();
+  return missingPermissionsSaid(lines);
+}
+
 /**
  * The three account-level Web Analytics endpoints: the list, the create, and
  * an update per listed site. `pages` (arrays of sites) pages the list by
  * `?page=N` with Cloudflare's `result_info`, in place of a one-page `sites`.
- * `forbidden` makes all three answer 403: `true` with code 10000, 'status'
- * with another code. `writeError` makes the create and updates answer 500.
+ * `forbidden` makes all three refuse the token. `writeError` makes the create and
+ * updates answer 500.
  */
 function rumResponses({ sites = [], pages = null, forbidden: denied = false, writeError = false } = {}) {
-  const denial = denied === 'status' ? forbiddenByStatus : forbidden;
-  const answer = (value) => (denied ? denial : () => structuredClone(value));
+  const answer = (value) => (denied ? forbidden : () => structuredClone(value));
   const write = (value) => (writeError && !denied ? serverError : answer(value));
   const responses = {
     [`POST ${RUM_SITES}`]: write(rumSite({ siteTag: 'site-created', enabled: true })),
@@ -317,7 +402,7 @@ function rumResponses({ sites = [], pages = null, forbidden: denied = false, wri
     pages.forEach((page, i) => {
       const info = { page: i + 1, per_page: page.length, count: page.length, total_count: total, total_pages: pages.length };
       // structuredClone drops the class, so each answer builds its own Page
-      const listed = denied ? denial : () => new Page(structuredClone(page), info);
+      const listed = denied ? forbidden : () => new Page(structuredClone(page), info);
       responses[`GET ${RUM_SITES}/list?page=${i + 1}`] = listed;
       if (i === 0) responses[`GET ${RUM_SITES}/list`] = listed;
     });
@@ -420,6 +505,7 @@ function convergedResponses(config) {
 }
 
 module.exports = {
-  DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, ROUTING, tmpRoot, brandConfig, pageOf, fakeApi, dnsZone, mailRouting, cloudflareFetch, handlerContext, runService, runOnly,
-  convergedResponses, rumSite, rumResponses, apiError, forbidden, serverError, missingRuleset, unconfirmedInbox, removedNames,
+  DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, ROUTING, tmpRoot, brandConfig, pageOf, fakeApi, dnsZone, mailRouting, cloudflareFetch, stageZoneRun,
+  handlerContext, runService, runOnly, convergedResponses, rumSite, rumResponses, apiError, forbidden, serverError, missingRuleset, unconfirmedInbox, removedNames,
+  missingPermissionsSaid, missingPermissionsOf,
 };

@@ -69,7 +69,6 @@ describe('Newsletter markdown sponsors', () => {
       newsletterConfig: { template: 'clean' },
       structure: issue(),
       imagePaths: [],
-      campaign: 'fixture',
       sponsorships: [sponsor],
     });
 

@@ -84,10 +84,32 @@ function stagedConfig(targetDir) {
 const RETOUCH_MS = 250;
 
 /**
+ * Write one file, and the same again every RETOUCH_MS, until `check` stops throwing.
+ * macOS loses a write that lands before a watch's stream arms, and on a busy machine one
+ * after it too: lost, not delayed. No other file is written, so no other can bring what
+ * `check` waits for.
+ *
+ * @param {object} t - The case's context.
+ * @param {string} file - The one file written.
+ * @param {string} contents - Its contents.
+ * @param {function(): void} check - Throws until what the write causes is there.
+ * @param {number} [timeout] - The window.
+ */
+async function rewriteUntil(t, file, contents, check, timeout = SPAWN_TIMEOUT) {
+  let writtenAt = 0;
+
+  await t.waitFor(() => {
+    if (Date.now() - writtenAt >= RETOUCH_MS) {
+      jetpack.write(file, contents);
+      writtenAt = Date.now();
+    }
+    check();
+  }, { timeout });
+}
+
+/**
  * Wait until the watcher's log reports the re-stage a touch of `touchFile`
  * causes: proof that the FSEvents stream behind that directory is delivering.
- * A write landing before the stream arms is lost, not delayed, so the touch is
- * re-written every RETOUCH_MS until the line arrives.
  *
  * @param {object} t - The case's context.
  * @param {string[]} lines - The array the watcher's `log` sink pushes into.
@@ -98,15 +120,10 @@ const RETOUCH_MS = 250;
 async function waitUntilArmed(t, lines, touchFile, contents, { reason, timeout = SPAWN_TIMEOUT }) {
   const expected = `Re-staged dist/ (${reason} changed)`;
   const start = lines.length;
-  let touchedAt = 0;
 
-  await t.waitFor(() => {
-    if (Date.now() - touchedAt >= RETOUCH_MS) {
-      jetpack.write(touchFile, contents);
-      touchedAt = Date.now();
-    }
+  await rewriteUntil(t, touchFile, contents, () => {
     assert.ok(lines.slice(start).includes(expected), `The watcher never logged "${expected}" for ${touchFile}; it logged: ${JSON.stringify(lines.slice(start))}`);
-  }, { timeout });
+  }, timeout);
 }
 
 describe('Stage composes dist/.env from the cascade (brand root ← target override)', () => {
@@ -383,38 +400,28 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
   // input: a `.env.development` edit at the brand root (or in the target's
   // own root) has to reach a running dev server exactly like a `.env` edit.
   test('an-overlay-edit-re-stages-like-a-plain-env-edit', async (t) => {
-    const { root, brandRoot, targetDir } = seedBrand({
-      brandEnv: 'GH_TOKEN="brand-gh"\n',
-      brandEnvOverlays: { development: 'GH_TOKEN="dev-first"\n' },
-      targetEnv: 'SAFE_KEY="plain"\n',
-    });
+    // A brand per level, so a late event of one overlay never brings the other's re-stage
+    for (const level of ['brandRoot', 'targetDir']) {
+      const brand = seedBrand({
+        brandEnv: 'GH_TOKEN="brand-gh"\n',
+        brandEnvOverlays: { development: 'GH_TOKEN="dev-first"\n' },
+        targetEnv: 'SAFE_KEY="plain"\n',
+      });
+      const { targetDir } = brand;
 
-    stageFunctions({ projectDir: targetDir, environment: 'development' });
-    assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'dev-first', 'the first stage reads the overlay');
+      stageFunctions({ projectDir: targetDir, environment: 'development' });
+      assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'dev-first', 'the first stage reads the overlay');
 
-    const lines = [];
-    const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20, log: (line) => lines.push(line) });
+      const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20 });
+      t.after(() => watcher.close());
 
-    // An edit counts only once the re-stage names the overlay itself: macOS can
-    // replay the fixture's own writes to a fresh watcher, and those land before
-    // the armed handshake's touch, never after it.
-    const restagedFor = (reason, from) => t.waitFor(() => assert.ok(lines.slice(from).includes(`Re-staged dist/ (${reason} changed)`), `the watcher re-staged for ${reason}; it logged: ${JSON.stringify(lines.slice(from))}`), { timeout: SPAWN_TIMEOUT });
-
-    try {
-      await waitUntilArmed(t, lines, path.join(brandRoot, '.env'), 'GH_TOKEN="brand-gh"\n', { reason: 'brand .env' });
-      const brandEdit = lines.length;
-      jetpack.write(path.join(brandRoot, '.env.development'), 'GH_TOKEN="dev-second"\n');
-      await restagedFor('brand .env.development', brandEdit);
-      assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'dev-second', 'a brand-root .env.development edit re-stages');
-
-      await waitUntilArmed(t, lines, path.join(targetDir, '.env'), 'SAFE_KEY="plain"\n', { reason: '.env' });
-      const targetEdit = lines.length;
-      jetpack.write(path.join(targetDir, '.env.development'), 'GH_TOKEN="target-dev"\n');
-      await restagedFor('.env.development', targetEdit);
-      assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'target-dev', "the target root's own .env.development is a stage input too");
-    } finally {
-      watcher.close();
-      jetpack.remove(root);
+      // macOS can replay the fixture's own writes to a fresh watch, and that re-stage would carry
+      // the first edit along. By the second, only the overlay's own events are left.
+      for (const value of ['dev-second', 'dev-third']) {
+        await rewriteUntil(t, path.join(brand[level], '.env.development'), `GH_TOKEN="${value}"\n`, () => {
+          assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), value, `the edit of the overlay in ${brand[level]} reached dist/.env`);
+        });
+      }
     }
   });
 
@@ -431,8 +438,7 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
     t.after(() => watcher.close());
 
     await waitUntilArmed(t, lines, companyFile, companyConfig, { reason: 'company config' });
-    jetpack.write(companyFile, '{ payment: { currency: "GBP" } }\n');
-    await t.waitFor(() => assert.strictEqual(stagedConfig(targetDir).payment.currency, 'GBP'), { timeout: SPAWN_TIMEOUT });
+    await rewriteUntil(t, companyFile, '{ payment: { currency: "GBP" } }\n', () => assert.strictEqual(stagedConfig(targetDir).payment.currency, 'GBP'));
   });
 
   test('a-brand-with-no-company-watches-none', async (t) => {

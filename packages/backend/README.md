@@ -364,11 +364,12 @@ Built-in marketing system with multi-provider support (SendGrid + Beehiiv + FCM 
 
 - **Contact management** — add, sync, remove contacts across providers with custom field syncing
 - **Campaign CRUD** — `POST/GET/PUT/DELETE /marketing/campaign` with calendar-backed scheduling
-- **Recurring campaigns** — seasonal sales, newsletters with automatic sendAt advancement
+- **Two lists, two switches each**: a brand's SendGrid and Beehiiv lists are collected until it says `enabled: false`. omega's own monthly sales and weekly AI newsletter go out only with `recurring: { enabled: true }`
+- **Recurring campaigns**: a campaign of yours can repeat, each next date set by itself
 - **Newsletter generator** — AI-assembled newsletters from parent server content sources
 - **Newsletter-driven blog articles** — `content.article.enabled` expands the newsletter's lead section into a full blog post (via Ghostii → `admin/post`) and links to it with a "Read the full article" CTA
 - **Segment SSOT**: one list of segment definitions, resolved to provider IDs at runtime
-- **UTM auto-tagging**: every link of a marketing or transactional email gets the brand's `utm_` values
+- **UTM auto-tagging**: every link of every email gets `utm_` values, which [`marketing.utm`](../../docs/backend/email-system.md#utm-auto-tagging) changes or turns off, for all emails or one kind
 - **Contact pruning** — monthly 2-stage re-engagement + deletion of inactive contacts
 - **Template variables** — `{brand.name}`, `{holiday.name}`, `{season.name}`, `{date.*}` resolved at send time
 
@@ -425,7 +426,8 @@ export default async ({ ctx, omega, user }) => {
   ctx.log('Info message');
   ctx.warn('Warning message');
   ctx.error('Error message');
-  ctx.debug('Debug message');
+  ctx.debug('Debug message');                        // Written only with OMEGA_DEBUG set
+  ctx.forUser(uid).log('Names that account');        // Work for somebody else: the line has their uid
 
   // Environment (forwarded from omega)
   ctx.isDevelopment(); // true in emulator
@@ -677,6 +679,8 @@ user.plan;                // 'basic'
 ```
 
 The pipeline authenticates once per request before the route runs; `ctx.authenticate()` resolves the same answer for code outside the pipeline.
+
+A key or a token that is not good makes a visitor. One that could not be looked up, since the database failed, ends the request with a 503 that says to try again ([the rule](../../docs/backend/common-operations.md#when-the-caller-cannot-be-looked-up)).
 
 ## CLI Commands
 

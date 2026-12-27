@@ -36,7 +36,7 @@ export default async ({ ctx, data, analytics }) => {
     ? ['format']
     : (isAdmin && shouldCallExternalAPIs ? ALL_CHECKS : undefined);
 
-  const validation = await validateEmail(email, { checks, env });
+  const validation = await validateEmail(email, { checks, env, ctx });
 
   if (!validation.valid) {
     // For public requests, return generic success to prevent email enumeration
@@ -74,7 +74,7 @@ export default async ({ ctx, data, analytics }) => {
     // verify() passes a brand with no RECAPTCHA_SECRET_KEY, the key being optional,
     // and an empty-token 403 ahead of it would reject all of that brand's subscribes.
     if (!ctx.isTesting()) {
-      const recaptchaValid = await recaptcha.verify(data['g-recaptcha-response'], { env });
+      const recaptchaValid = await recaptcha.verify(data['g-recaptcha-response'], { env, ctx });
       if (!recaptchaValid) {
         return ctx.respond('Request could not be verified', { code: 403 });
       }
@@ -86,7 +86,7 @@ export default async ({ ctx, data, analytics }) => {
     try {
       await ctx.usage.forKey(ctx.request.geolocation.ip).consume('marketing-subscribe', 1, { limit: MARKETING_RATE_LIMIT });
     } catch (e) {
-      // Only a rate limit is a rate limit — a 500 from consume() (a Firestore
+      // Only a rate limit is a rate limit: a 5xx from consume() (a Firestore
       // outage, a misconfigured catalog) must not come back as one
       if (e.code !== 429) {
         throw e;

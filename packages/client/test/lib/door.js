@@ -2,7 +2,8 @@
  * The client suites' door: devkit's own words, a case skipped where no Chrome is
  * installed, and `casePage`, which hands each call the real client as `omega`
  * (`clientPage` opens one with it loaded). `PAGE_CONFIG` is the config to
- * initialize it with. A suite requires this file at its top and needs no other.
+ * initialize it with, and `clientBundle` the script those pages load. A suite
+ * requires this file at its top and needs no other.
  */
 const path = require('node:path');
 const devkit = require('@omega.js/devkit/test');
@@ -15,8 +16,7 @@ const { PAGE_CONFIG } = require('@omega.js/devkit/test/page-config');
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = path.join(ROOT, 'src');
 
-const casePage = createCasePage({
-  bundle: pageBundle({ frameworkRoot: ROOT, always: { omega: path.join(__dirname, 'page-omega.js') } }),
-});
+const clientBundle = pageBundle({ frameworkRoot: ROOT, always: { omega: path.join(__dirname, 'page-omega.js') } });
+const casePage = createCasePage({ bundle: clientBundle });
 
-module.exports = { ...devkit, ...skipMissingApp(devkit), casePage, clientPage: createBootedPage(casePage), PAGE_CONFIG, SRC };
+module.exports = { ...devkit, ...skipMissingApp(devkit), casePage, clientBundle, clientPage: createBootedPage(casePage), PAGE_CONFIG, SRC };

@@ -10,10 +10,10 @@ reads it in place ([#891](https://github.com/omegajs-dev/omega/issues/891)).
 - Each file is looked up on its own through the ONE cascade ([the ruling](../shared/rulings.md)): the brand's own `.omega/certificates/apple/`, else the same path in its company's tree (`company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)).
 - A brand holding no signing file uses its company's whole tree, and one that wants its own Apple account holds its own files. A standalone brand has its own alone.
 - Nothing checks that the files found belong together. A brand holding one half of a pair and its company the other does not sign: openssl refuses the export and the walk reports it.
-- ONE function answers for every surface, `signingTree` (`@omega.js/devkit/signing-tree`, also reached as `@omega.js/devkit/certs`): the walk here, and every desktop reader through the one derivation at the env load (`@omega.js/devkit/signing-env`).
-- **READ**: `find(rel)` is the brand's file, else the company's. A certificate the company answers prints `reused from company`.
-- **WRITE**: `path(rel)` is the place the file is already held, so a renewal replaces the file its read came from. A file no level holds goes to the company tree when the brand has a company on this machine, else to the brand's.
-- **The one exception is a `.p12`**: it is exported beside the `.cer` it is made from, so a brand's certificate never overwrites the company's `.p12`, and it is fresh or stale by the file in that folder.
+- ONE function answers for every surface, `@omega.js/config`'s `heldFile`, by the file's row in the env schema ([the rows](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)): the walk here, and every desktop reader through the one derivation at the env load (`@omega.js/devkit/signing-env`).
+- **READ**: its `path` is the brand's file, else the company's. A certificate the company answers prints `reused from company`.
+- **WRITE**: its `home` is the place the file is already held, so a renewal replaces the file its read came from. A file no level holds goes to the company tree when the brand has a company on this machine, else to the brand's.
+- **Two files are written beside another one**: a `.p12` beside the `.cer` it is made from, and a private key beside its request. So a brand's certificate never overwrites the company's `.p12`, and a `.p12` is fresh or stale by the file in that folder.
 
 Layout of a tree, under the gitignored `.omega/certificates/apple/` of the brand root or the company tree:
 

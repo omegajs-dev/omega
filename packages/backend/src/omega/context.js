@@ -31,7 +31,7 @@ class Context {
   /**
    * @param {object} omega - the Omega instance (the environment, config and process services).
    * @param {object} [exchange] - { req, res }: the HTTP exchange, absent for events and cron.
-   * @param {object} [options] - { accept, showOptionsLog, optionsLogString, fileSavePath, functionName, functionType, environment }
+   * @param {object} [options] - { accept, showOptionsLog, optionsLogString, fileSavePath, functionName, functionType, environment, uid }
    */
   constructor(omega, { req = null, res = null } = {}, options = {}) {
     options.accept = options.accept || 'json';
@@ -47,8 +47,15 @@ class Context {
     this.req = req;
     this.res = res;
 
-    // The request services, built on first read (see the getters below)
+    // The caller and its counter, built on first read (see the getters below) and shared
+    // with every context forUser() answers
     this._services = {};
+
+    // The services that log through this one context, so each forUser() has its own
+    this._bound = {};
+
+    // The account the lines name in place of the caller: an event's own, or the one forUser() gave
+    this._uid = options.uid || null;
 
     // Outside a function invocation (CLI lane, internal helpers) the module is the manager core
     this.meta = {
@@ -58,12 +65,12 @@ class Context {
       type: options.functionType || env.FUNCTION_SIGNATURE_TYPE || 'unknown',
     };
 
-    // The invocation id: the runtime's, else a fresh one
+    // The invocation id: the runtime's, else a fresh one. Node hands every header over in small letters
     try {
       const headers = (req && req.headers) || {};
 
-      this.id = headers['function-execution-id']
-        || headers['X-Cloud-Trace-Context']
+      this.id = plainId(headers['function-execution-id'])
+        || plainId(headers['x-cloud-trace-context'])
         || omega.utilities.randomId();
     } catch {
       this.id = this.startedAt;
@@ -97,6 +104,29 @@ class Context {
     return this._services.user;
   }
 
+  /** The account this context's lines name: the one it was given, else the signed-in caller, else null. */
+  get uid() {
+    return this._uid || this._services.user?.auth?.uid || null;
+  }
+
+  /**
+   * This context for another account: the same request, caller, usage counter and answer,
+   * its lines and its mails naming that account. The one it is called on stays as it is, so
+   * a job on many people at once never mixes them up.
+   * @param {string} [uid] - the account; with none, or the one named already, it answers itself.
+   * @returns {Context} the context whose lines name that account.
+   */
+  forUser(uid) {
+    if (!uid || uid === this.uid) {
+      return this;
+    }
+
+    // Built now, so the one counter logs as the caller whoever asks for it first
+    void this.usage;
+
+    return Object.assign(Object.create(this), { _uid: uid, _bound: {} });
+  }
+
   /** The counted-feature gate for this caller (services/usage.js). */
   get usage() {
     this._services.usage = this._services.usage || new Usage(this);
@@ -106,25 +136,25 @@ class Context {
 
   /** GA4 events as this caller (services/analytics.js). */
   get analytics() {
-    this._services.analytics = this._services.analytics || new Analytics(this);
+    this._bound.analytics = this._bound.analytics || new Analytics(this);
 
-    return this._services.analytics;
+    return this._bound.analytics;
   }
 
   /** Transactional and marketing email, logging through this context (libraries/email). */
   get email() {
     // Heavy, and most invocations send nothing
-    this._services.email = this._services.email || new (require('./libraries/email/index.js'))(this);
+    this._bound.email = this._bound.email || new (require('./libraries/email/index.js'))(this);
 
-    return this._services.email;
+    return this._bound.email;
   }
 
   /** The provider-agnostic AI surface, logging through this context (libraries/ai). */
   get ai() {
     // Heavy, and most invocations ask nothing
-    this._services.ai = this._services.ai || new (require('./libraries/ai/index.js'))(this);
+    this._bound.ai = this._bound.ai || new (require('./libraries/ai/index.js'))(this);
 
-    return this._services.ai;
+    return this._bound.ai;
   }
 
   /**
@@ -134,9 +164,9 @@ class Context {
    * @returns {object} the metadata block.
    */
   metadata(metadata, document) {
-    this._services.metadata = this._services.metadata || new Metadata(this);
+    this._bound.metadata = this._bound.metadata || new Metadata(this);
 
-    return this._services.metadata.set(metadata, document);
+    return this._bound.metadata.set(metadata, document);
   }
 
   // Environment helpers, forwarded from the Omega instance, the ONE source.
@@ -157,6 +187,16 @@ class Context {
   isTesting() {
     return this.omega.isTesting();
   }
+}
+
+/**
+ * The id a request header opens with (`<trace>/<span>;o=1`), and nothing after it: a visitor may
+ * send one, and it stands in the front of every line, where `uid=<somebody>` would pass for ours.
+ * @param {string} [value] - the header.
+ * @returns {string|undefined} its letters, digits and dashes; nothing when it opens with none.
+ */
+function plainId(value) {
+  return /^[a-z0-9-]+/i.exec(value || '')?.[0];
 }
 
 /**
@@ -243,7 +283,7 @@ printAs(Context, (ctx) => ({
   meta: ctx.meta,
   method: ctx.req?.method,
   path: ctx.req ? `${ctx.req.path || ctx.req.url || ''}`.split('?')[0] : undefined,
-  uid: ctx._services.user?.auth?.uid,
+  uid: ctx.uid,
 }));
 
 module.exports = Context;

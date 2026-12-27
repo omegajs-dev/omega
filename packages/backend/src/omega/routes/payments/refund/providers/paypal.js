@@ -8,6 +8,7 @@
  * derived the refund REFUSES rather than guessing at somebody's money.
  */
 const { addInterval } = require('@omega.js/config');
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
 const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
@@ -107,7 +108,7 @@ module.exports = {
       ctx.log(`PayPal subscription cancelled after refund: sub=${resourceId}, uid=${uid}`);
     } catch (e) {
       // Already cancelled — that's fine
-      ctx.log(`PayPal subscription cancel after refund failed (may already be cancelled): ${e.message}`);
+      ctx.log(`PayPal subscription cancel after refund failed (may already be cancelled): ${redactTextForLog(e.message)}`);
     }
 
     return {

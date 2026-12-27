@@ -39,15 +39,15 @@ const SUBSCRIPTIONS = /api\.beehiiv\.com\/v2\/publications\/[^/]+\/subscriptions
 // One page of the account's campaigns whose name holds a word
 const SINGLE_SEND_SEARCH = /api\.sendgrid\.com\/v3\/marketing\/singlesends\/search(?:\?|$)/;
 
-/** The brand config every case starts from: both roles on, each provider configured. */
+/** The brand config every case starts from: both roles on, each provider configured, and omega's own campaigns on in both. */
 function brandConfig() {
   return {
     brand: structuredClone(BRAND),
     // Its own parent, as a brand naming no company resolves
     company: { id: null, name: BRAND.name, url: BRAND.url, images: {} },
     marketing: {
-      campaigns: { enabled: true, providers: { sendgrid: { listId: 'lst_acme', groups: { ...GROUPS } } } },
-      newsletter: { enabled: true, providers: { beehiiv: { publicationId: PUBLICATION_ID } }, content: { template: 'clean', categories: ['platforms'], tone: 'direct' } },
+      campaigns: { enabled: true, recurring: { enabled: true }, providers: { sendgrid: { listId: 'lst_acme', groups: { ...GROUPS } } } },
+      newsletter: { enabled: true, recurring: { enabled: true }, providers: { beehiiv: { publicationId: PUBLICATION_ID } }, content: { template: 'clean', categories: ['platforms'], tone: 'direct' } },
       prune: { enabled: true },
     },
   };
@@ -71,6 +71,14 @@ function rowSenders() {
 function recurringNewsletter() {
   return recurringCampaigns().find((campaign) => campaign.id === '_recurring-newsletter');
 }
+
+// The free users' sale, one of omega's own campaigns, `{ id, doc, enforced }`, and the two groups of the
+// account it names, as fakeProviderApi() lists them
+const SALE = recurringCampaigns().find(({ id }) => id === '_recurring-sale-free');
+const SALE_SEGMENTS = Object.fromEntries([...SALE.doc.settings.segments, ...SALE.doc.settings.excludeSegments].map((name) => [
+  name,
+  { id: `sg_${name}`, query: `SELECT c.contact_id, c.updated_at FROM contact_data as c WHERE "group" = '${name}'` },
+]));
 
 // The one source the parent has for a newsletter, as its server answers it.
 const PARENT_SOURCE = {
@@ -306,12 +314,14 @@ const NEWSLETTER_FIXTURE = require('../fixtures/email/clean.json');
 /**
  * Stand in for the paid AI on `ctx`: a fit score for the source, the newsletter's structure and a png for each image.
  * @param {object} ctx - The run's ctx
- * @param {{ structure?: object, color?: string }} [answers] - The structure, the clean fixture unless given, and what each image is filled with
+ * @param {{ structure?: object, color?: string, refusal?: Error }} [answers] - The structure, the clean fixture unless given, what each image is filled with, and what every request but an image's ends in
  * @param {string[]} [asked] - Takes the name of each call
  */
-function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff' } = {}, asked = []) {
+function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff', refusal } = {}, asked = []) {
   ctx.ai.request = async (request) => {
     asked.push('ai.request');
+
+    if (refusal) throw refusal;
 
     return {
       content: (request.schema?.required || []).includes('scores')
@@ -334,21 +344,22 @@ const NEWSLETTER_CAMPAIGN_ID = 'campaign_1';
  * the case's own, then the cron's send of what it made when `sendAt` says when.
  * @param {object} api - A fakeProviderApi()
  * @param {object} [options]
+ * @param {object} [options.config] - Replaces the brand config; `options.settings` goes over the recurring newsletter's own
  * @param {object} [options.on] - The instance's own env (default: a run whose sends go out)
- * @param {object} [options.env] - The generator's `env` option
+ * @param {object} [options.env] - The generator's `env` option; `options.publishArticle` is its own of that name
  * @param {string|number} [options.sendAt] - When the campaign sends; nothing is sent without it
  * @param {object} [options.answers] - standInAi's
  * @returns {Promise<object|null>} What the generator returned
  */
-async function runNewsletter(api, { on, env, sendAt, answers } = {}) {
+async function runNewsletter(api, { config, settings, on, env, publishArticle, sendAt, answers } = {}) {
   const { admin } = await ownFirestore();
 
   return withProviderApi(api, async () => {
-    const { ctx } = campaignCtx({ admin, env: on });
+    const { ctx } = campaignCtx({ admin, config, env: on });
 
     standInAi(ctx, answers);
 
-    const generated = await newsletterGenerator.generate(ctx.omega, ctx, structuredClone(recurringNewsletter().doc.settings), { campaignId: NEWSLETTER_CAMPAIGN_ID, env });
+    const generated = await newsletterGenerator.generate(ctx.omega, ctx, { ...structuredClone(recurringNewsletter().doc.settings), ...settings }, { campaignId: NEWSLETTER_CAMPAIGN_ID, publishArticle, env });
 
     if (generated && sendAt) await ctx.email.sendCampaign({ ...generated, sendAt });
 
@@ -358,13 +369,13 @@ async function runNewsletter(api, { on, env, sendAt, answers } = {}) {
 
 /**
  * Run `fn(pass, logs)`, where `pass()` is one run of the real frequent campaigns
- * cron on a campaignCtx of `options`, the AI alone stood in for, its calls named in `api.aiCalls`.
+ * cron on a campaignCtx of `options`, the AI alone stood in for: it gives `options.answers`, its calls named in `api.aiCalls`.
  */
 function withCampaignCron(api, options, fn) {
   return withProviderApi(api, () => {
     const { ctx, logs } = campaignCtx(options);
 
-    standInAi(ctx, {}, api.aiCalls);
+    standInAi(ctx, options.answers, api.aiCalls);
 
     return fn(() => campaignCron({ ctx, omega: ctx.omega }), logs);
   });
@@ -413,6 +424,8 @@ module.exports = {
   brandConfig,
   rowSenders,
   recurringNewsletter,
+  SALE,
+  SALE_SEGMENTS,
   fakeProviderApi,
   PROVIDER_KEYS,
   withProviderApi,

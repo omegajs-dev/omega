@@ -58,6 +58,20 @@ function isInside(dir, at) {
 }
 
 /**
+ * A path with its links followed, as `isInside` needs both of its paths where a link may stand.
+ * The native call, so another case of the letters is the same folder too.
+ * @param {string} target - The path.
+ * @returns {string} The real path, or the absolute one as spelled when it is not there.
+ */
+function realPath(target) {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+/**
  * Which of a line's words are paths, by a row's `at`: every one, the places
  * listed, or the places listed for the word the line opens with.
  * @param {'all'|number[]|object} at - The row's `paths.at`.
@@ -145,4 +159,4 @@ function shownFile(file, { env = process.env, cwd = process.cwd() } = {}) {
   return shownPath(path.relative(cwd, file), { env, cwd });
 }
 
-module.exports = { resolveTyped, respell, isGlob, isInside, mapPathArgs, respellArgs, typedFromEnv, shownPath, shownFile };
+module.exports = { resolveTyped, respell, isGlob, isInside, realPath, mapPathArgs, respellArgs, typedFromEnv, shownPath, shownFile };

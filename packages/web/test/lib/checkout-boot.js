@@ -38,6 +38,12 @@ const WALLET_ROUTES = {
   'https://www.paypalobjects.com/webstatic/mktg/Logo/pp-logo-200px.png': { abort: true },
   'https://www.gstatic.com/instantbuy/svg/dark_gpay.svg': { abort: true },
 };
+// The receipt's confetti library, a CDN's: its first burst is the celebration, told to a page that listens (page/confirmation.js)
+const CONFETTI_ROUTE = {
+  'GET https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js': {
+    body: 'window.confetti = () => { window.confetti = () => {}; window.celebrated?.(); };',
+  },
+};
 
 /** The brand's catalog as build config hands it over: $100/yr, also monthly, trial on offer. */
 const SUBSCRIPTION = {
@@ -173,7 +179,7 @@ async function bootCheckout(t, {
 
 /**
  * The checkout's own modules in a page with no checkout on it: `state`, `discount`
- * and `api`, over the one state they share.
+ * and `api`, over the one state they share, and the page's `recorders` beside them.
  * @param {object} [options] - `search` (the query string) and `config` (client config beside the quiet one)
  * @returns {Promise<object>} what `casePage` hands back, with `bindings(values)` (what the page would publish
  *   with these values in the state), `applyCode(code, answer)` (type a code the server answers so: the state
@@ -185,9 +191,12 @@ async function checkoutModules({ search = '', config = {} } = {}) {
     url: `${CHECKOUT_URL}${search}`,
     routes: {
       [DISCOUNT]: () => ({ json: validated }),
-      [INTENT]: { json: { url: PROVIDER_CHECKOUT } },
+      [INTENT]: { json: { id: 'intent-1', orderId: 'order-1', url: PROVIDER_CHECKOUT } },
     },
-    modules: Object.fromEntries(['state', 'discount', 'api'].map((name) => [name, path.join(MODULES_DIR, `${name}.js`)])),
+    modules: {
+      ...Object.fromEntries(['state', 'discount', 'api'].map((name) => [name, path.join(MODULES_DIR, `${name}.js`)])),
+      recorders: path.join(__dirname, 'page', 'recorders.js'),
+    },
     config: { ...PAGE_CONFIG, ...config },
   });
   const { call, requests } = page;
@@ -216,4 +225,6 @@ async function checkoutModules({ search = '', config = {} } = {}) {
   };
 }
 
-module.exports = { bootCheckout, checkoutModules, SUBSCRIPTION, ELIGIBILITY, DISCOUNT, CART_ROUTES, WALLET_ROUTES };
+module.exports = {
+  bootCheckout, checkoutModules, SUBSCRIPTION, ELIGIBILITY, INTENT, DISCOUNT, PROVIDER_CHECKOUT, CART_ROUTES, WALLET_ROUTES, CONFETTI_ROUTE,
+};

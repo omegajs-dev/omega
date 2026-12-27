@@ -5,6 +5,7 @@
  * { png: Buffer, fallback, meta }.
  */
 const { emailTheme } = require('./email-theme.js');
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 
 const DEFAULT_MODEL = 'gpt-image-2';
 const DEFAULT_SIZE = '1024x1024';     // square reads best for flat section art
@@ -56,7 +57,7 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
 
       ctx.log(`Image generation attempt ${attempt + 1} returned no buffer`);
     } catch (e) {
-      ctx.error(`Image generation attempt ${attempt + 1} failed: ${e.message}`);
+      ctx.error(`Image generation attempt ${attempt + 1} failed: ${redactTextForLog(e.message)}`);
     }
   }
 

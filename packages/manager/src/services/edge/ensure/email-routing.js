@@ -166,9 +166,13 @@ module.exports = async function ensureEmailRouting(context) {
   let routing = await readRouting(api, zoneId);
 
   if (!routing?.enabled) {
-    // Cloudflare refuses to turn it on then (its error 2008)
-    const { foreignMx } = context.serviceData || {};
-    if (foreignMx) {
+    // What the dns-records step saw, nothing when it could not look. Beside another mail
+    // server Cloudflare refuses to turn routing on (its error 2008)
+    const { foreignMx } = context.serviceData;
+    if (!foreignMx) {
+      return warn('Email routing stays off: the zone\'s DNS records could not be read, so omega cannot tell whether another mail server takes the mail');
+    }
+    if (foreignMx.length > 0) {
       return warn(`Email routing stays off: Cloudflare refuses it beside another mail server, here ${foreignMx.join(', ')}. To keep that server, set domain.email.providers to false; else delete it, in the zone and in dns.records`);
     }
 

@@ -118,6 +118,58 @@ const COMPANY_KEYS = [
   'CSC_KEY_PASSWORD',
 ];
 
+// ─── Where a kept file sits, and how a person signs in ───
+
+const everyBrand = (file) => ({ brand: file, company: file });
+const APPLE_DIR = '.omega/certificates/apple';
+
+const HELD_AT = {
+  GOOGLE_SIGN_IN: everyBrand('.omega/auth/google-tokens.json'),
+  // It opens one Firebase project, so no company level
+  OMEGA_SERVICE_ACCOUNT_JSON: { target: 'service-account.json', brand: '.omega/secrets/service-account.json' },
+  CSC_LINK: { typed: true, ...everyBrand(`${APPLE_DIR}/certificates/{type}.p12`) },
+  APPLE_API_KEY: { typed: true, ...everyBrand(`${APPLE_DIR}/AuthKey_{keyId}.p8`) },
+  APPLE_CERTIFICATE: everyBrand(`${APPLE_DIR}/certificates/{type}.cer`),
+  APPLE_CERTIFICATE_REQUEST: everyBrand(`${APPLE_DIR}/csr/{type}/request.csr`),
+  APPLE_PRIVATE_KEY: everyBrand(`${APPLE_DIR}/csr/{type}/private.key`),
+  APPLE_PROFILE: everyBrand(`${APPLE_DIR}/profiles/{brandId}/{type}/{platform}.mobileprovision`),
+  CSC_INSTALLER_LINK: { typed: true },
+  SLAPFORM_SERVICE_ACCOUNT: { typed: true },
+  CHATSY_SERVICE_ACCOUNT: { typed: true },
+  REPLYIFY_SERVICE_ACCOUNT: { typed: true },
+  SERVER_SERVICE_ACCOUNT: { typed: true },
+  MRLOGO_SERVICE_ACCOUNT: { typed: true },
+  DIRECTORY_SERVICE_ACCOUNT: { typed: true },
+};
+
+const SIGN_IN = {
+  GH_TOKEN: { run: 'gh auth login', add: 'gh auth refresh -h github.com -s <permission>', store: 'GH_CONFIG_DIR' },
+  FIREBASE_SIGN_IN: { run: 'firebase login', store: 'XDG_CONFIG_HOME' },
+  GCLOUD_SIGN_IN: { run: 'gcloud auth login', store: 'CLOUDSDK_CONFIG' },
+  GOOGLE_SIGN_IN: { run: 'npx omega manage' },
+};
+
+/** What the schema says under <field>, by key. */
+const declared = (field) => Object.fromEntries(ENV_SCHEMA.filter((entry) => entry[field]).map((entry) => [entry.name, entry[field]]));
+
+// ─── What each pasted key must be allowed to do, in the words of its service's own page ───
+
+const PASTED_PERMISSIONS = {
+  CLOUDFLARE_TOKEN: [
+    'Zone > Zone > Edit', 'Zone > DNS > Edit', 'Zone > Zone Settings > Edit', 'Zone > Email Routing Rules > Edit',
+    'Account > Email Routing Addresses > Edit', 'Zone > Cache Rules > Edit', 'Zone > Config Rules > Edit', 'Zone > Single Redirect > Edit',
+    'Zone > Transform Rules > Edit', 'Zone > Managed Headers > Edit', 'Zone > Zone WAF > Edit', 'Zone > Workers Routes > Edit',
+    'Zone > Cache Purge > Purge', 'Account > Workers Scripts > Edit', 'Account > Account Settings > Edit',
+  ],
+  SENDGRID_API_KEY: ['Mail Send', 'Marketing', 'Sender Authentication', 'Unsubscribe Groups', 'Event Notification'],
+  BEEHIIV_API_KEY: [
+    'publications:read', 'custom_fields:read', 'custom_fields:write', 'segments:read', 'webhooks:read', 'webhooks:write',
+    'subscriptions:read', 'subscriptions:write', 'posts:write', 'identify:read',
+  ],
+  SENTRY_AUTH_TOKEN: ['org:read', 'team:write', 'project:write', 'project:read'],
+  META_ACCESS_TOKEN: ['ads_management'],
+};
+
 describe('env-schema', () => {
   test('every entry carries the full rule shape', () => {
     const groupIds = new Set(ENV_GROUPS.map((group) => group.id));
@@ -181,6 +233,26 @@ describe('env-schema', () => {
     const used = new Set(ENV_SCHEMA.map((entry) => entry.group));
     const unused = ENV_GROUPS.filter((group) => !used.has(group.id)).map((group) => group.id);
     assert.deepStrictEqual(unused, [], 'every declared group owns at least one key');
+  });
+
+  test('heldAt and signIn: every kept file and every sign-in is a row, and no file in a brand or company sits where git would take it', () => {
+    const heldAt = declared('heldAt');
+
+    assert.deepStrictEqual(heldAt, HELD_AT);
+    assert.deepStrictEqual(declared('signIn'), SIGN_IN);
+
+    // `.omega/` is on the ignore list of every brand and every company folder
+    const outside = Object.entries(heldAt).flatMap(([name, { brand, company }]) => [brand, company].filter((file) => file && !file.startsWith('.omega/')).map((file) => `${name}: ${file}`));
+    assert.deepStrictEqual(outside, []);
+  });
+
+  test('permissions: the hint of each pasted key names every one it needs, and only those five and the two sign-ins carry a list', () => {
+    assert.deepStrictEqual(Object.keys(declared('permissions')).sort(), [...Object.keys(PASTED_PERMISSIONS), 'GH_TOKEN', 'GOOGLE_SIGN_IN'].sort());
+
+    for (const [name, needed] of Object.entries(PASTED_PERMISSIONS)) {
+      const { hint = '' } = envSchemaEntry(name);
+      assert.deepStrictEqual(needed.filter((permission) => !hint.includes(permission)), [], `${name}: ${hint}`);
+    }
   });
 
   // A key with no reader is no inventory entry, and a public value lives in

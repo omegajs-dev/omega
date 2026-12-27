@@ -11,12 +11,13 @@
 
 - **Class**: `Auth`, an `AccountHolder` ([below](#the-account-a-target-holds-accountholder))
 - **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied, stale, termsRequired }`, or null before the first), `settled` (resolves when the first state lands)
-- **Key Methods**: `listen(options, callback)`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `signOut()`, `sessionUser()`, `getIdToken()`, `probeSession()`, `resume()`, `sendActivity()`, `settleTerms()`, `setSignInWaiting()`
+- **Key Methods**: `listen(callback)`, `getUser()`, `signIn()`, `signOut()`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `sessionUser()`, `getIdToken()`, `probeSession()`, `resume()`, `sendActivity()`, `settleTerms()`, `setSignInWaiting()`
 - **Bindings**: Updates the `auth` and `usage` context at each change of the account
-- **`sessionUser()`**: the Firebase user, once Firebase has restored the saved session, or `null` with nobody signed in. Right after a page load that takes a moment, so `getIdToken()`, `probeSession()`, `reload()` and `omega.request()` all ask it
+- **`signIn()` and `signOut()`** mean the whole app on every target ([below](#sign-in-and-sign-out-by-one-name))
+- **`sessionUser()`**: the Firebase user, once Firebase has restored the saved session, or `null` with nobody signed in. Its account may not have been read yet, so code that asks about the person takes [`getUser()`](#getuser-the-person-once). Right after a page load it takes a moment, so `getIdToken()`, `probeSession()`, `reload()` and `omega.request()` all ask it
 - **`getIdToken(forceRefresh)`**: the token of the person signed in, or `null` when nobody is. It rejects only when Firebase could make none
 - **`probeSession()`** ([#798](https://github.com/omegajs-dev/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
-- **Listener state**: `callback({ user, denied, stale, termsRequired })`
+- **Listener state**: `callback({ user, denied, stale, termsRequired }, last)`, `last` the state this listener heard before
   - `user` builds from the empty schema shape when the doc is not written yet, a NORMAL pending state
   - `denied` is true only when Firestore rules refused the read; web signs out on it
   - `stale` is true when the account could not be read: `user` is then the last one known ([below](#an-account-that-cannot-be-read))
@@ -56,7 +57,7 @@ const { user } = omega.auth;
 
 ### The account a target holds (`AccountHolder`)
 
-- **One class holds the signed-in account on every target**: `AccountHolder`, in `packages/account/src/account-holder.js`. This `Auth`, desktop's main `omega.auth` and the extension background's `omega.auth` each are one, so `user`, `state`, `settled` and `listen()` mean the same in all three
+- **One class holds the signed-in account on every target**: `AccountHolder`, in `packages/account/src/account-holder.js`. This `Auth`, desktop's main `omega.auth` and the extension background's `omega.auth` each are one, so `user`, `state`, `settled`, `getUser()` and `listen()` mean the same in all three
 - **The account follows the record.** A plan bought, cancelled or refunded somewhere else reaches an open page, an app and an extension with no reload and no click. So does a role, a name or a field of the brand's own. A brand writes no code for it
 
 | Where | Where its account comes from |
@@ -66,7 +67,8 @@ const { user } = omega.auth;
 | the extension's background | its own read over the backend, at each start of the worker and each sign-in, then what an open page tells it ([extension/auth.md](../extension/auth.md#the-account-in-the-background)) |
 
 - `state` is `null` and no listener is called until it is known who is signed in and what their account holds. With nobody signed in, the signed-out `User` lands then
-  - A page of a brand with no Firebase has nothing to wait for: `listen()` tells the signed-out `User` at once, and no state ever lands there
+  - On a page of a brand with no Firebase it lands inside `omega.initialize()`. So `settled` resolves there too, and the `auth` and `usage` bindings fill
+  - A listener set before `omega.initialize()` hears the same as one set after it, on every target
 - **Who hears which change.** Each record is compared with the last one as it was read:
 
 | What changed | `omega.auth.user` and the bindings | Listeners |
@@ -79,12 +81,36 @@ const { user } = omega.auth;
 | nothing | no | no |
 
 - The counters are what omega writes by itself, at each counted use and each visit. A page shows them through the `usage` bindings. So a listener that calls the backend never starts itself again through the use it was counted for
-- **A listener is called at each change of the account, not only at a sign-in.** Work that is for each person once compares `user.uid`
+- **`omega.auth.listen(callback)` is called at each change of the account, not only at a sign-in.** It answers the function that ends it. One registered after a state already landed catches up with it once, after `listen()` has returned
+- **`last`, the second argument, is the state this one listener heard before**, `null` at its first call. So `last?.user.uid !== user.uid` says that it is another person, or nobody, and one listener covers a sign-in, a sign-out, a switch and a new plan. The rule for a page, with an example: [page-contract.md](../web/page-contract.md#what-a-page-draws-in-code)
+  - A change of the counters alone calls nobody, so it is never a `last`
+  - A listener that a newer state overtakes before its catch-up hears only the newer one, with `last` as `null`
+- There is no `once`: `listen({ once: true }, callback)` throws and names `getUser()`
 - **A listener never writes to the record it is told about**, or it calls itself
-- **`once` listeners** (`listen({ once: true }, cb)`): wait for `auth.settled` (the first landed state), then receive the newest landed state. No cleanup needed
-- **Persistent listeners** (`listen({}, cb)`): receive every change listed above. One registered after a state already landed catches up with it once, on the next microtask
 - Every consumer of one change holds the SAME `User` instance, which is also `auth.user`. An answer for an older sign-in never lands ([#196](https://github.com/omegajs-dev/omega/issues/196))
 - **`reload()`** reads the account anew and tells every listener, changed or not, for a page with a "Try again" button. It waits for the restored session and resolves with the landed state. Nothing needs it after a save or a purchase, since the record is followed
+
+#### `getUser()`: the person, once
+
+- `await omega.auth.getUser()` answers the `User`, the signed-out one with nobody signed in. It is for one question, such as before a request. Whatever is drawn listens
+- It waits while a sign-in is on its way to land, one that begins meanwhile included. So right after a sign-in it answers the new person, and between two people never "nobody"
+- It never rejects. On a page whose start failed it never answers; `omega.ready` rejects and says why
+- `omega.auth.settled` waits for the first state alone, and `omega.auth.user` is the person at this moment
+
+#### Sign-in and sign-out by one name
+
+| Call | Website | Desktop window, extension page | Desktop main, extension background |
+|---|---|---|---|
+| `omega.auth.signIn()` | opens `/signin`, which leads back to this whole address | has main or the background open the website | opens the website |
+| `omega.auth.signOut()` | ends the browser's session | signs the whole app out, through main or the background | signs the app out, every window and page with it |
+
+- `signIn()` answers the address it opened, and rejects when it could open none. `signOut()` answers nothing, and rejects with the error
+- The classes `.omega-signin` and `.omega-signout` run the two, on a website's pages too
+- In a window and on an extension's page the session of the page itself ends a moment after `signOut()` has settled, on the app's word. No call signs out one window alone
+
+#### Whom the log names
+
+- Each target writes one line at each change of person: `Signed in: uid=<id>`, `Signed out: uid=<id>`, or `Nobody is signed in` at a start with nobody. Every line up to the next one is that person's ([logging.md](../shared/logging.md#whose-line-it-is))
 
 ### An account that cannot be read
 
@@ -135,7 +161,7 @@ const { user } = omega.auth;
 ### The activity request (`activity.js`)
 
 - After a sign-in and after a sign-up a browser tells the backend about the person it holds, in one request: `POST /omega/user/activity`. `Auth` hands every landed state to it, so a web page, a desktop window and an extension page send by the same rule
-- **It goes out** at the first landed account of a person, when it says they have not agreed or are not finished, or when the backend has not heard of them since they signed in, or for a day. Once per account and page load
+- **It goes out** at the first landed account of a person, when it says they have not agreed or are not finished, or when the backend has not heard of them since they signed in, or for a day. Once per account and page load: one a listener sends first is the page's own
 - **It carries** the page's context, and the token at hand (`freshToken: false`) with `keepalive`, so a closed tab loses nothing. Until the account is finished it also carries the ticks of its sign-up (`consent.<uid>` in `omega.storage`), the attribution and the answer about tracking
 - **It answers** `{ agreed }`. After a no the listeners hear the account once more, with `state.termsRequired` true, until a record says "agreed" or another person signs in. The finished record reaches the page by itself. Only a no from the backend sets it, never time, a missing record or a failed read
 - **Nothing waits for it.** When it fails nobody is signed out or sent away, and the next page load sends it again
@@ -195,12 +221,21 @@ const { user } = omega.auth;
 - The word for how a Firebase user signs in: `email` for a password, else the id of the first provider the account lists, such as `google.com`. It is `undefined` for an account that names none
 - An app signs in with a token, so only the account itself can say it. The `login` event of an extension and of a desktop app takes the word from here, and so does the backend's `sign_up` ([analytics.md](../shared/analytics.md#identity-is-not-an-event))
 
-## Forms (`form-manager.js`, `field-error.js`, `form-focus.js`)
+## Forms (`form-manager.js`, `field-error.js`, `form-focus.js`, `file-accept.js`)
 
 - **Class**: `FormManager`, one per form: `new FormManager(omega, '#my-form', options)`. How a page holds its submit button back: [page-contract.md](../web/page-contract.md#5-forms-gate-their-submit-control)
+- **A form is emptied when somebody signs in who is not the last person this page has seen**, before the bindings and the listeners fill it. The values go, and the field errors, the "unsaved" mark and the end of a form that was sent with them
+  - A visitor's words stay for whoever signs in. A person's own stay through a new plan, a sign-out and their own return
+  - Words typed after somebody signed out go too when another person signs in: the page cannot tell whose they are
+  - A form that a gate holds, or that waits for its data, stays held. One that is being sent ends ready for the next person, and its answer marks no field
+  - Emptying a form fires its `reset` event. A page that draws something beside its fields clears that there. A page that edits a record in the form loads it again there, or closes its dialog and lets go of the record's id
+- **`reset()`** does the same by hand. It also opens a form again that had ended "submitted", its button in its own words
+  - It opens one that is being sent, too. The answer to that submit still shows its notice, and changes nothing of the form any more
+- **`destroy()`** ends all of it, for a form that leaves the page for good
 - **A wrong field is said to a screen reader too.** Its error stands under it, the field gets `aria-invalid="true"`, and the error's text joins its `aria-describedby`. What the page wrote there stays
   - A group of radios gets the description alone, since a single radio may not carry `aria-invalid`
   - All of it goes when the person changes the field, and at the next submit
+  - A `submit` handler refuses values with `throwFieldErrors({ field: message })`. It throws, and the fields are marked as the submit ends. A handler that catches that error throws it on, or no field is marked
 - **The keyboard focus stays in the form.** The controls are disabled while it is sent, which takes the focus away. After that it goes:
   - to the first refused field, whether the form's own check refused it or the `submit` handler (`throwFieldErrors()`);
   - else back to what had it;
@@ -263,7 +298,9 @@ const { user } = omega.auth;
 - **Class**: `Firestore`
 - **Key Methods**: `doc(path)`, `collection(path)`
 - **Doc Methods**: `.get()`, `.set()`, `.update()`, `.delete()`, `.onSnapshot()`
-- **Query Methods**: `.where()`, `.orderBy()`, `.limit()`, `.startAt()`, `.endAt()`, `.get()`, `.onSnapshot()`
+- **Query Methods**: `.where()`, `.orderBy()`, `.limit()`, `.startAt()`, `.startAfter()`, `.endAt()`, `.get()`, `.onSnapshot()`
+  - `.startAt()` begins at its value and `.startAfter()` at the next one. Both take values of the fields the query is ordered by, never a document of `omega.firestore`
+  - To turn pages by id: `.orderBy('__name__').limit(20).startAfter(lastId)`
 - **`.onSnapshot(callback, errorCallback, options)`** follows a document or a query, and answers the function that stops it. `options` is Firestore's own, and the snapshot carries Firestore's `metadata`: with `{ includeMetadataChanges: true }` it also tells when the connection goes (`metadata.fromCache`) and comes back
   - A Firestore that does not load reaches the error callback too. An error ends the listener for good, as Firestore's own does
 - **A record nobody listens to is forgotten**, so a page that must have it with no connection keeps an `onSnapshot()` listener on it, or handles the error of `.get()`
@@ -272,19 +309,53 @@ const { user } = omega.auth;
 ## Notifications (`notifications.js`)
 
 - **Class**: `Notifications`
-- **Key Methods**: `isOn()`, `isSupported()`, `isSubscribed()`, `subscribe()`, `requestPermission()`, `unsubscribe()`, `getToken()`, `onMessage()`, `syncSubscription()`
+- **Key Methods**: `ask()`, `isAsking()`, `isOn()`, `isSupported()`, `isSubscribed()`, `subscribe()`, `requestPermission()`, `unsubscribe()`, `getToken()`, `onMessage()`, `syncSubscription()`
+- **`ask()`**: a page's own question. It asks each time it is called, at a moment the browser shows it ([below](#when-a-person-is-asked)). It answers nothing and never rejects: a failure is one warning in the log. Two calls at once are one question
+  - `ask({ automatic: true })` is how omega itself asks: at most once in 7 days
+- **`subscribe()`**: for a button that says so. It asks at once, saves the subscription and answers `{ subscribed, token }`, or rejects. The switch on the account page calls it
+- **`isAsking()`**: true while the browser's question stands. The exit popup reads it: the question takes the pointer and the focus off the page, and nobody leaves by that
 - **`isOn()`**: whether the brand asks for notifications at all, `client.pushNotifications.enabled` (on by default). Every ask reads it there, a brand's own included, so no caller checks it first
-  - With them off, `subscribe()` answers `{ subscribed: false, token: null }` and `requestPermission()` answers `false`. The browser asks nothing, no error is thrown, and the messaging SDK is not loaded
+  - With them off, `subscribe()` answers `{ subscribed: false, token: null }`, `requestPermission()` and `syncSubscription()` answer `false`, and `ask()` does nothing. The browser asks nothing, no error is thrown, and the messaging SDK is not loaded
 - **`isSupported()`**: synchronous. True when the browser has Notification, a service worker and the Push API, and Firebase is configured (`omega.firebaseApp`). It never loads the messaging SDK
-- **Messaging instance**: every method that needs it awaits `omega.loadFirebaseMessaging()`, so the SDK loads at the first subscribe, token read or foreground listener, once per page
+- **`getToken()`**: this browser's token, or `null` until the person has allowed notifications, and on a page with no service worker. It never asks
+- **`syncSubscription()`**: ties the subscription of a browser that allowed notifications to whoever is signed in, and never asks. A website runs it once for each person a page meets
+- **Messaging instance**: every method that needs it awaits `omega.loadFirebaseMessaging()`, once per page. A question comes before it, so a person who says no loads no SDK
 - **Storage**: Saves to localStorage and Firestore
   - The record in Firestore, `notifications/<token>`, holds the person's answer about tracking as `trackingConsent`. The backend counts the subscription by it and by the answer on the account ([analytics.md](../shared/analytics.md#consent))
 - **VAPID key**: read from `config.cloud.messaging.vapidKey`, omega.json5's one home for it. Public by design.
+
+### When a person is asked
+
+- **omega asks by itself** in these moments, and in no other:
+  - 60 seconds after the first click on a page, for a signed-in person as for a visitor. Who clicks nothing is asked nothing.
+  - At once on the first calm page after a sign-up, on the first calm page after a sign-in, and on a receipt once the purchase is confirmed.
+- **Never twice in 7 days by itself**, whichever of these moments comes. The rest counts for the browser, signed in or not, and it starts with every question somebody could see, a page's own and a pressed button's included.
+- **A brand's page asks** with one call, `omega.notifications.ask()`. It waits for no rest, so call it where something happened, never as each page opens.
+- **A person who asks for it** with a button is asked at that press: `subscribe()`, as the switch on the account page calls it.
+- **A page with something waiting asks nothing by itself**, and the next calm page does. It says so with `autoRequest: 0` in its frontmatter ([the lines](../web/frontmatter.md#a-page-that-asks-nothing-about-notifications)).
+- **Two settings** say how, under `client.pushNotifications.config`. Each is a number of milliseconds, or a sum in a string (`'1000 * 60'`):
+
+| Setting | Default | What it says |
+|---|---|---|
+| `autoRequest` | `1000 * 60` | The wait after the first click on a page. `0`: no question comes by itself, the one after a sign-in included. A confirmed receipt still asks, and so does a page's own `ask()` |
+| `timeout` | `1000 * 60 * 60 * 24 * 7` | The rest before omega asks the same browser again by itself. The last question's time is `pushNotifications.timestamp` in `omega.storage` |
+
+- **What `ask()` reads**, in this order:
+  1. Notifications are off, unsupported or blocked, or the page has no service worker: it does nothing.
+  2. They are allowed: it subscribes with no question, whatever the rest says.
+  3. The question is an automatic one, and this browser was asked within `timeout`: it does nothing.
+  4. Else it waits for a moment the browser shows a question, reads all this again, and asks.
+- **The moment.** Chrome and its relatives show a question at any time. Firefox and Safari, old ones too, show one only within a click, so there it comes at the next click.
+  - A click on a link, or anywhere in a form, is passed over. The wait goes on to the next one, and `ask()` stays pending meanwhile. A key, or a click before the call, never counts.
+  - A button whose own listener calls `ask()` asks at that click. A link, a control in a form and a click trigger (`omega.triggers`) do not: there `ask()` waits for the next click, and `subscribe()` asks at once.
+- **After a sign-in.** Pressing a button of the sign-in or sign-up form leaves a mark in the tab, and the next calm page asks and takes it off ([web/libs.md](../web/libs.md#the-question-after-a-sign-in)). Somebody who signed in for an app or for another program is not asked.
+- **A desktop window and an extension page ask nothing**, since they register no service worker. A desktop window that shows the brand's website is the website, and follows its rules.
 
 ## ServiceWorker (`service-worker.js`)
 
 - **Class**: `ServiceWorker`
 - **Key Methods**: `isSupported()`, `register()`, `ready()`, `postMessage()`, `onMessage()`, `getState()`, `unregisterAll()`
+- **`registered`**: a promise of the page's registration, or of `null` where the page registers none or it failed. The boot never waits for the worker, so code that needs the registration awaits this. It says nothing about an active worker: `ready()` does
 - **Registration policy**: `serviceWorker.enabled` (default true) registers at
   scope `/` with `updateViaCache: 'none'` on every init — dev included (the
   worker is how push/caching get tested locally, and same-scope registration

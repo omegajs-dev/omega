@@ -36,9 +36,13 @@ OMEGA Client is consumed through @omega.js/web, @omega.js/extension, or @omega.j
 
 ```javascript
 export default async ({ omega, options }) => {
-  omega.auth.listen({ once: true }, ({ user }) => {
+  // Whatever is drawn of a person: called at each change of the account
+  omega.auth.listen(({ user }) => {
     if (user.authenticated) { /* signed in: user.plan, user.profile.displayName */ }
   });
+
+  // One question, such as before a request
+  const user = await omega.auth.getUser();
 
   omega.utilities.escapeHTML(untrustedText);
   omega.firestore.doc('users/abc').get();
@@ -93,8 +97,9 @@ Pages built on this runtime follow the **page paint contract** ([docs/web/page-c
 - `denied` is true only when Firestore rules refused the account read. A document not written yet is the normal state right after signup and reads as an empty account.
 - `stale` is true when the account could not be read: `user` is the last one known, and a paid plan in it counts until its renewal date ([modules.md § An account that cannot be read](modules.md#an-account-that-cannot-be-read)).
 - `termsRequired` is true once the backend has said that this person has not agreed to the terms ([modules.md § The activity request](modules.md#the-activity-request-activityjs)).
-- `omega.auth.listen({ once: true }, (state) => { })` waits for the first landed state (`omega.auth.settled`), then fires once with the newest one.
-- `omega.auth.listen((state) => { })` fires at each change of the account, a change of the usage counters alone left out, and returns the unsubscribe. Registered after a state landed, it catches up with that state once.
+- `omega.auth.listen((state, last) => { })` fires at each change of the account, a change of the usage counters alone left out, and returns the unsubscribe. Registered after a state landed, it catches up with that state once. `last` is the state it heard before, so one comparison says whether it is somebody else.
+- `await omega.auth.getUser()` answers the person once, when no sign-in is on its way to land.
+- `omega.auth.signIn()` and `omega.auth.signOut()` mean the whole app, on every target ([modules.md § Sign-in and sign-out by one name](modules.md#sign-in-and-sign-out-by-one-name)).
 - `omega.auth.reload()` reads the account anew and tells every listener, for a page with a "Try again" button. A save or a purchase needs no call of it.
 - Bindings read the live `User`, so `auth.user.plan`, `auth.user.active` and `auth.user.authenticated` resolve through its getters, and `auth.user.profile.displayName` reads the sign-in's profile. The full path list: [docs/client/bindings.md](bindings.md).
 
@@ -193,7 +198,7 @@ One forced token refresh at a moment of doubt, and nothing else ([#798](https://
 |---|---|---|
 | `signed-out` | nobody is signed in | nothing; a probe on a signed-out client is a no-op |
 | `alive` | the refresh succeeded | nothing |
-| `gone` | one of the three codes that ARE a verdict: `auth/user-token-expired` (expired, revoked, or the account deleted), `auth/user-disabled`, `auth/invalid-refresh-token` | `signOut()`, whose `onAuthStateChanged` emission drives each surface's own policy listener |
+| `gone` | one of the three codes that ARE a verdict: `auth/user-token-expired` (expired, revoked, or the account deleted), `auth/user-disabled`, `auth/invalid-refresh-token` | ends this page's own session, whose `onAuthStateChanged` emission drives each surface's own policy listener |
 | `unknown` | every other error, with an auth code or none | keeps the user: a bad connection, a throttle and a failing Auth server are no verdict on the session, and neither is the "Backend starting" window. The SDK makes a code of whatever text a server fault sends (`auth/the-service-is-currently-unavailable.`), so the verdicts are named and never the faults |
 
 **Three moments, no timer.** The tab coming back into view (`visibilitychange` to visible) and the network coming back (`online`) are wired once per instance beside the auth state listener, guarded for a host with no `document` (the extension's background service worker). The third is a 401 on an authenticated `omega.request()`: the request layer calls its optional `onUnauthorized` dep WITHOUT awaiting it and throws the caller's error unchanged, so nothing waits on a token refresh and a failed probe is never the request's failure. Probes coalesce, one in flight per Auth instance, because focus, online and a 401 arrive together all the time and are all asking the same question. A periodic ping would be a request per open tab for nothing; page load and the hourly refresh stay Firebase's own.
@@ -215,9 +220,8 @@ omega.triggers.register('signout', async (event, element) => { /* ... */ });
 - **A trigger class means the framework owns the click**: the registry calls `preventDefault()` + `stopPropagation()` before the handler, so no default navigation and no page-level handler fires behind it.
 - **Registration arms the listener**, so a surface may register before or after `omega.initialize()`: order never matters. Re-registering a name REPLACES the handler with a warning; it never stacks, so a double boot cannot double-fire.
 - **Who registers what**: the client registers the GENERIC actions, and each surface its own.
-  - `omega-signout` is the client's, from `auth.setupEventListeners()`: confirm, sign out, notify. It runs the instance's own `omega.signOut()` where it carries one, else `omega.auth.signOut()`.
-  - A desktop window and an extension page carry one: it signs the whole app out, through main or through the background.
-  - `omega-signin` and `omega-account` are @omega.js/desktop's and @omega.js/extension's. The first runs `omega.signIn()`, which opens the website's `/signin`; the second opens its `/account`.
+  - `omega-signin` and `omega-signout` are the client's, from `auth.setupEventListeners()`, on every page of every target. The first runs `omega.auth.signIn()`. The second confirms, runs `omega.auth.signOut()` and notifies.
+  - `omega-account` is @omega.js/desktop's and @omega.js/extension's: it opens the website's `/account`.
   - `omega-password-toggle` (the password eye) is @omega.js/web's, from its global module.
 - Transport-free and DOM-only like `motion` / `icon-renderer`: inert where there is no document (desktop main, the extension service worker).
 

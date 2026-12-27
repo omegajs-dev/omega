@@ -1,4 +1,5 @@
 // Libraries
+import { shownLink } from '@omega.js/client/modules/shown-link.js';
 import omega from '@omega.js/web/runtime';
 
 // Global variables
@@ -31,7 +32,7 @@ function setupPage() {
   $launchButton = document.getElementById('launch-button');
   $downloadButton = document.getElementById('download-button');
   $errorAlert = document.getElementById('error-alert');
-  $spinner = document.querySelector('.spinner-border');
+  $spinner = document.querySelector('.omega-launch__dots');
 
   // Hide spinner initially (will be shown again on launch)
   $spinner.setAttribute('hidden', true);
@@ -60,13 +61,11 @@ function buildDeepLinkUrl() {
 
   // Find which path parameter is being used (if any)
   let appPath = '';
-  let pathParamUsed = null;
 
   for (const paramName of PATH_PARAM_NAMES) {
     const value = urlParams.get(paramName);
     if (value !== null) {
       appPath = value;
-      pathParamUsed = paramName;
       break;
     }
   }
@@ -100,13 +99,7 @@ function buildDeepLinkUrl() {
     finalUrl += separator + queryString;
   }
 
-  console.log('Deep link constructed:', {
-    baseUrl: baseUrl,
-    pathParam: pathParamUsed,
-    appPath: appPath,
-    passedParams: queryString,
-    finalUrl: finalUrl
-  });
+  console.log('Deep link constructed:', shownLink(finalUrl));
 
   return finalUrl;
 }

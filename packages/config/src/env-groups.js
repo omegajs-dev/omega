@@ -4,7 +4,9 @@
  * its section by `group`. `comment` is the boxed header, `notes` the plain
  * comment lines under it, and `file: false` marks a section that never
  * reaches a brand .env (docs/shared/config.md § The env schema says why).
+ * What a key must be allowed to do is its row's to say, never a comment's here.
  */
+const { ACCOUNT_KEYS } = require('./env-schema-accounts.js');
 
 const ENV_GROUPS = [
   // The license leads the file: it is the one key a human pastes before anything
@@ -22,8 +24,8 @@ const ENV_GROUPS = [
       'Unsubscribe key: signs the unsubscribe link in every email the backend sends.',
     ],
   },
-  { id: 'github', comment: 'GitHub (repo + seo services): `gh auth login` works instead of a token' },
-  { id: 'cloudflare', comment: 'Cloudflare (edge service + every DNS-writing flow): API token with Zone edit, Workers Scripts Read (account) and Workers Routes Read (zone), Edit for each to change workers or routes, plus Account Settings Write for Web Analytics' },
+  { id: 'github', comment: `GitHub (repo + seo services): \`${ACCOUNT_KEYS.GH_TOKEN.signIn.run}\` works instead of a token` },
+  { id: 'cloudflare', comment: 'Cloudflare (edge service, every DNS-writing flow and the website\'s cache purge): one API token for all of it' },
   { id: 'namecheap', comment: 'Namecheap registrar (domain service)' },
   { id: 'google-oauth', comment: 'Google OAuth client (cloud, analytics, search, advertising services)' },
   { id: 'captcha', comment: "Classic reCAPTCHA SECRET key - the brand's own, from its GCP reCAPTCHA console (captcha service); the public site key is config, captcha.providers.recaptcha.siteKey" },
@@ -33,15 +35,15 @@ const ENV_GROUPS = [
     notes: [
       'One token per platform: it CREATES the pixel on the ad account',
       '(analytics.providers.{meta,tiktok}.accountId) and signs the conversions it sends.',
-      'Meta: a Business Manager system-user token with ads_management; an interactive',
-      '`omega manage` walks you to the page, pastes it in here, and discovers the ad',
-      'account itself. TikTok: set its advertiser id in config first.',
+      'Meta: a Business Manager system-user token; an interactive `omega manage` walks',
+      'you to the page, names what the token needs, pastes it in here, and discovers the',
+      'ad account itself. TikTok: set its advertiser id in config first.',
     ],
   },
-  { id: 'monitoring', comment: 'Error monitoring (monitoring service, Sentry provider): a personal auth token with project+team write scopes' },
+  { id: 'monitoring', comment: 'Error monitoring (monitoring service, Sentry provider): a personal auth token' },
   { id: 'email-marketing', comment: 'Email marketing (campaigns + newsletter services: SendGrid + Beehiiv)' },
   { id: 'payment', comment: 'Payment providers (payment service; public halves live in omega.json5)' },
-  { id: 'service-accounts', comment: 'Operator service accounts (forms/chat/email/server/assets services): paths to service-account JSON files' },
+  { id: 'service-accounts', comment: 'Operator service accounts (forms/chat/email/server/directory/assets services): paths to service-account JSON files, and the Mr. Logo API key' },
   { id: 'apple', comment: 'Apple signing (certificates service; desktop/mobile targets)' },
   {
     id: 'desktop-publishing',
@@ -72,6 +74,16 @@ const ENV_GROUPS = [
     id: 'runtime',
     file: false,
     comment: 'Resolved at runtime, never hand-written into a brand .env',
+  },
+  {
+    id: 'kept',
+    file: false,
+    comment: 'A file or a sign-in kept where its row says, never a line in a .env',
+  },
+  {
+    id: 'signing-box',
+    file: false,
+    comment: 'A setting of the Windows signing box alone, kept in the box\'s own .env',
   },
 ];
 

@@ -1,8 +1,12 @@
 /**
- * npm-registry: where a package's document is, on the registry npm itself is set to.
+ * npm-registry: where a package's document is, on the registry npm itself is set to,
+ * and the setting of an npm that has none to reach.
  */
 
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
+
+/** What an env holds where npm has no registry to reach: a port `fetch` itself refuses, so nothing is ever asked. */
+const NO_REGISTRY = Object.freeze({ npm_config_registry: 'http://127.0.0.1:1/' });
 
 /**
  * A package's document on the registry npm is set to. npm takes the setting from
@@ -20,4 +24,4 @@ function packageUrl(packageName, { env = process.env } = {}) {
   return `${registry}/${encodeURIComponent(packageName).replace(/^%40/, '@')}`;
 }
 
-module.exports = { packageUrl };
+module.exports = { packageUrl, NO_REGISTRY };

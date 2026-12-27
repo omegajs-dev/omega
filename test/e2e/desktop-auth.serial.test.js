@@ -295,7 +295,7 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
       const { _handleAccountResolved } = omega.auth;
       omega.auth._handleAccountResolved = () => ({ accepted: false });
       try {
-        await waitFor(() => run(win.webContents, () => window.__omegaInstance.signIn()), { timeout: 30000 });
+        await waitFor(() => run(win.webContents, () => window.__omegaInstance.auth.signIn()), { timeout: 30000 });
         const signedIn = await answer();
         const { user, stale } = await waitFor(() => omega.auth.user.authenticated && omega.auth.state, { timeout: 30000 });
         // Whether they agreed is in their record alone: a sign-in that was not read says no
@@ -331,14 +331,13 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
       // Both sides start signed in, so the sign-out below cannot pass vacuously
       const before = { main: uidOfMain() !== null, window: await uidOfWindow() !== null };
 
-      const { success } = await omega.auth.signOut();
+      await omega.auth.signOut();
       const main = { uid: uidOfMain(), authenticated: omega.auth.user.authenticated };
       await waitFor(async () => (await uidOfWindow()) === null, { timeout: 30000, interval: 500 }).catch(() => {});
 
-      return { before, success, main, window: await uidOfWindow(), panel: await palette.whoIs(win, 'Signed out') };
+      return { before, main, window: await uidOfWindow(), panel: await palette.whoIs(win, 'Signed out') };
     }, (value) => assert.deepStrictEqual(value, {
       before: { main: true, window: true },
-      success: true,
       main: { uid: null, authenticated: false },
       window: null,
       panel: 'Signed out',

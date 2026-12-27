@@ -10,7 +10,7 @@
 const { runTrigger, subscriptionPayload, subscriberDocs, paidSubscription } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
-const { ownBackend, assertNoneHolds, assertRequestLineHolds } = require('../../../lib/_request-lines.js');
+const { mailingServices, ownBackend, assertNoneHolds, assertRequestLineHolds } = require('../../../lib/_request-lines.js');
 const disputes = require('../../../../dist/omega/events/firestore/payments-disputes/providers/test.js');
 const STRIPE_SESSION = require('../../../fixtures/stripe/checkout-session-completed.json');
 const PAYPAL_SUBSCRIPTION = require('../../../fixtures/paypal/subscription-active.json');
@@ -65,6 +65,29 @@ describe('the lines of a payment', () => {
 
     assert.ok(logs.some((line) => line.includes('Marketing sync after payment')), logs.join('\n'));
     assertIdAlone(logs);
+  });
+
+  test('of an event that names nobody, by a record of the provider\'s that does: each line after the record names the person, the mail\'s and the mailing lists\' too', async (t) => {
+    // The mail and the lists are clouds, and a testing run reaches neither
+    mailingServices(t);
+    t.mock.method(ownOmega().require('@sendgrid/mail').client, 'request', async () => [{ statusCode: 202, headers: { 'x-message-id': 'mail-1' } }, {}]);
+
+    const { store, calls } = await runTrigger({
+      ...IDS,
+      uid: null,
+      eventType: 'customer.subscription.created',
+      payload: subscriptionPayload(IDS),
+      seed: { [`users/${UID}`]: { auth: { uid: UID, email: EMAIL }, personal: { name: { first: 'Quentin', last: 'Featherstone' } }, subscription: { product: { id: 'basic', name: 'Basic' }, status: 'active' } } },
+      authUids: [UID],
+      env: { OMEGA_ENVIRONMENT: 'development', GCLOUD_PROJECT: undefined },
+    });
+    const since = calls.slice(calls.findIndex(({ line }) => line.startsWith('Fetched resource')) + 1);
+
+    assert.strictEqual(store.get(`payments-webhooks/${IDS.eventId}`).owner, UID, 'the record told whose it is');
+    for (const part of ['Email.send():', 'Email send succeeded', 'Marketing.sync()', `Webhook ${IDS.eventId} completed`]) {
+      assert.ok(since.some(({ line }) => line.includes(part)), `a line says "${part}": ${since.map(({ line }) => line).join('\n')}`);
+    }
+    assert.deepStrictEqual(since.filter(({ uid }) => uid !== UID).map(({ line }) => line), []);
   });
 
   test('as the provider tells of it: the key it comes with is in no line, the debug ones too, and what stands beside it is', async (t) => {

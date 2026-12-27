@@ -18,6 +18,9 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Admin required', { code: 403 });
   }
 
+  // The lines from here on name the account acted on, not an admin who acts on it
+  ctx = ctx.forUser(uid);
+
   // Create custom token
   const token = await admin.auth().createCustomToken(uid)
     .catch((e) => e);

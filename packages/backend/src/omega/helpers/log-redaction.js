@@ -35,11 +35,12 @@ const REDACTED_OBJECT = '***(redacted object)';
 // What a person's address, name or phone number logs as.
 const HIDDEN = '***';
 
-// The keys a person's name and phone number stand under, in normalizeKey()'s spelling:
-// omega's own, and the claims a linked account keeps (`given_name`, `family_name`).
+// The keys a person stands under, in normalizeKey()'s spelling: omega's own for a name, a phone
+// number and a picture, the claims a linked account keeps (`given_name`, `family_name`), and
+// `identity`, that account's profile, whose own keys each service names as it likes.
 const PERSON_KEYS = [
   'firstname', 'lastname', 'givenname', 'familyname', 'displayname',
-  'phone', 'phonenumber', 'telephone', 'personal',
+  'phone', 'phonenumber', 'telephone', 'photourl', 'personal', 'identity',
 ];
 
 // The keys that name a person only beside an address: a product has a `name` too.
@@ -304,6 +305,16 @@ function keyNames(value) {
 }
 
 /**
+ * How a line names a device: by the end of its push token, since whoever holds the whole
+ * one can push to it.
+ * @param {*} token - The push token, as an admin's request or a record holds it
+ * @returns {string} Its last eight characters, after an ellipsis
+ */
+function shownToken(token) {
+  return `…${String(token).slice(-8)}`;
+}
+
+/**
  * What a value under a credential key logs as.
  * @param {*} value - The value the credential key holds.
  * @returns {*} The rendered value.
@@ -342,5 +353,6 @@ module.exports = {
   describeBodyForLog,
   redactResponseForLog,
   redactTextForLog,
+  shownToken,
   keyNames,
 };

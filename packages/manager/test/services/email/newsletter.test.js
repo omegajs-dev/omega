@@ -1,7 +1,7 @@
 /**
- * Beehiiv service tests — all 4 operations against a method-level recording
- * fake. Proves skip semantics, the converged zero-mutation no-op,
- * publication resolution (config/state verify, auto-match by name, the
+ * Beehiiv service tests: every operation against a method-level recording
+ * fake. Proves skip semantics, what the key's scopes lack, the converged
+ * zero-mutation no-op, publication resolution (config/state verify, auto-match by name, the
  * manual-creation warn — publications have no create API), SSOT-driven
  * custom-field reconciliation diffed by display, the segments operation
  * (Beehiiv has no segment-create API — the API side never mutates; the
@@ -20,8 +20,10 @@ const { fieldsFor, segmentsFor } = require('../../../src/lib/backend-marketing.j
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { companyMachine } = require('../../lib/company-machine.js');
+const { missingPermissionsOf } = require('../../lib/edge-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { liveSite } = require('../../lib/live-site.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const service = require('../../../src/services/newsletter/index.js');
 const { BeehiivAPI } = require('../../../src/services/newsletter/lib/beehiiv-api.js');
 const { emailProviderForRole } = require('@omega.js/config');
@@ -32,9 +34,9 @@ applyEnv({ BEEHIIV_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
 const DOMAIN = 'fixture-brand.test';
 const BRAND_NAME = 'Fixture Brand';
 const PUB_ID = 'pub_fixture123';
-// Why the service skips on a config that names another provider, and on one whose switch nobody turned on
+// Why the service skips on a config that names another provider, and on one whose switch is off
 const NOT_PICKED = 'marketing.newsletter.providers does not pick beehiiv';
-const NOT_TRUE = 'marketing.newsletter.enabled is not true';
+const TURNED_OFF = 'marketing.newsletter.enabled: false';
 const WEBHOOK_KEY = 'fixture-webhook-key';
 const WEBHOOK_URL = `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`;
 const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA: do not edit manually)';
@@ -63,7 +65,13 @@ function brandConfig({ url = `https://${DOMAIN}`, company = { id: null, url, ima
   };
 }
 
-const READ_METHODS = ['getPublication', 'listPublications', 'getCustomFields', 'getSegments', 'listWebhooks'];
+// What omega needs of a key, by what Beehiiv's list calls it. A plan with no post API lists no `posts`
+const WHOLE_KEY = {
+  identify: ['read'], publications: ['read'], custom_fields: ['read', 'write'], segments: ['read'], webhooks: ['read', 'write'], subscriptions: ['read', 'write'],
+};
+const namesOf = (listed) => Object.entries(listed).flatMap(([resource, actions]) => actions.map((action) => `${resource}:${action}`));
+
+const READ_METHODS = ['getScopes', 'getPublication', 'listPublications', 'getCustomFields', 'getSegments', 'listWebhooks'];
 const MUTATING_METHODS = ['createCustomField', 'deleteCustomField', 'createWebhook', 'updateWebhook'];
 
 /** Method-level recording fake — a call with no configured response throws LOUDLY. */
@@ -89,6 +97,7 @@ function fakeBeehiiv(responses = {}) {
 /** Everything already matches — the whole service should be reads only. */
 function convergedResponses() {
   return {
+    getScopes: namesOf(WHOLE_KEY),
     getPublication: { id: PUB_ID, name: BRAND_NAME },
     getCustomFields: BEEHIIV_FIELDS.map((f, i) => ({ id: `bf${i}`, name: f.name, display: f.display, kind: KIND_MAP[f.type] })),
     getSegments: BEEHIIV_SEGMENTS.map((s, i) => ({ id: `bs${i}`, name: s.name })),
@@ -112,13 +121,14 @@ const WRITEBACK_CONFIG = `// Fixture Brand — hand-edited writeback target
 `;
 
 /**
- * A brand with a backend on a machine of its own, as `omega manage` loads it.
+ * A brand on a machine of its own, as `omega manage` loads it.
  * @param {object} [written]
  * @param {string} [written.brand] - The text of the brand's `marketing.newsletter`, no such line when absent
  * @param {string} [written.company] - The text of its company's
+ * @param {string} [written.targets] - The text of its targets, a backend alone unless given
  * @returns {{ config: object, brandRoot: string, env: object }} `env` holds the webhook key, never Beehiiv's
  */
-function loadedBrand({ brand, company } = {}) {
+function loadedBrand({ brand, company, targets = "backend: { type: 'backend' }" } = {}) {
   const line = (section) => (section ? `marketing: { newsletter: ${section} },` : '');
   const { env } = companyMachine(`{ ${line(company)} }`, { base: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }) });
   const brandRoot = makeBrandRoot(`{
@@ -126,7 +136,7 @@ function loadedBrand({ brand, company } = {}) {
     company: { id: 'fixture-co' },
     cloud: { provider: 'firebase', config: { projectId: 'fixture-live' } },
     ${line(brand)}
-    targets: { backend: { type: 'backend' } },
+    targets: { ${targets} },
   }`);
 
   return { config: loadBrand(brandRoot, { env }).config, brandRoot, env };
@@ -145,6 +155,18 @@ function runService(config, { beehiiv, options = {}, serviceData = {}, brandRoot
     serviceData,
     beehiivApi: beehiiv,
   });
+}
+
+/** One run over a converged publication, Beehiiv's list of what the key may do read by the real client as <answer>. */
+async function runWithKey(t, answer) {
+  // The client calls the global fetch, which has no seam
+  t.mock.method(globalThis, 'fetch', await liveSite(t, { 'https://api.beehiiv.com/v2/workspaces/permissions': answer }));
+  const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, BEEHIIV_API_KEY: 'bh-made-up' });
+  const api = fakeBeehiiv({ ...convergedResponses(), getScopes: () => new BeehiivAPI({ env }).getScopes() });
+
+  const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { env } });
+
+  return { api, env, result };
 }
 
 // ─── What Beehiiv refuses ────────────────────────────────────────────────────
@@ -217,10 +239,9 @@ describe('newsletter', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   // What the brand and its company write about the newsletter, and why the run then skips it
   for (const [what, { brand, company, reason }] of Object.entries({
-    'no line anywhere': { reason: NOT_TRUE },
-    'the brand\'s enabled: false': { brand: '{ enabled: false }', reason: NOT_TRUE },
-    'the brand\'s false over its company\'s true': { brand: '{ enabled: false }', company: '{ enabled: true }', reason: NOT_TRUE },
-    'a null at the switch': { brand: '{ enabled: null }', reason: NOT_TRUE },
+    'the brand\'s enabled: false': { brand: '{ enabled: false }', reason: TURNED_OFF },
+    'the brand\'s false over its company\'s true': { brand: '{ enabled: false }', company: '{ enabled: true }', reason: TURNED_OFF },
+    'its company\'s false alone': { company: '{ enabled: false }', reason: TURNED_OFF },
     'a null for the whole section': { brand: 'null', reason: 'marketing.newsletter: null' },
     'a false for the whole section': { brand: 'false', reason: 'marketing.newsletter: false' },
   })) {
@@ -254,8 +275,50 @@ describe('newsletter', () => {
     }
   });
 
+  test('newsletter: a brand with a backend that writes nothing and has no Beehiiv key is told which key is missing', async (t) => {
+    captureConsole(t);
+    const { config, brandRoot, env } = loadedBrand();
+
+    const result = await runService(config, { brandRoot, options: { env } });
+
+    assert.strictEqual(result.status, 'skipped');
+    assert.deepStrictEqual(result.missingEnv, ['BEEHIIV_API_KEY']);
+  });
+
+  test('newsletter: in a terminal that brand is asked for the key, and "Disable" is remembered: the next run asks nothing', async (t) => {
+    captureConsole(t);
+    const { config, brandRoot, env } = loadedBrand();
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const running = runService(config, { brandRoot, options: { env } });
+    await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
+    assert.strictEqual((await running).status, 'skipped');
+
+    const { config: written } = loadBrand(brandRoot, { env });
+    assert.strictEqual(written.marketing.newsletter.enabled, false, readConfigSource(brandRoot));
+
+    // An ask would wait on keys never typed, so the run settling proves there was none
+    const next = await runService(written, { brandRoot, options: { env } });
+    assert.strictEqual(next.reason, TURNED_OFF);
+  });
+
+  test('newsletter: a brand with no backend is asked for no key', async (t) => {
+    const { config, brandRoot, env } = loadedBrand({ targets: "web: { type: 'web' }" });
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    // An ask would wait on keys never typed, so the run settling proves there was none
+    const result = await runService(config, { brandRoot, options: { env } });
+
+    assert.strictEqual(result.status, 'skipped');
+    assert.deepStrictEqual(result.missingEnv || [], []);
+  });
+
   // Beehiiv is the provider of a brand that names none
   for (const [what, written] of Object.entries({
+    'no line anywhere': {},
+    'a null at the switch': { brand: '{ enabled: null }' },
     'the brand\'s enabled: true': { brand: '{ enabled: true }' },
     'enabled: true with an empty providers': { brand: '{ enabled: true, providers: {} }' },
     'its company\'s enabled: true alone': { company: '{ enabled: true }' },
@@ -292,7 +355,7 @@ describe('newsletter', () => {
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
-  test('newsletter: fully converged brand is a zero-mutation no-op across all 4 operations', async () => {
+  test('newsletter: fully converged brand is a zero-mutation no-op across every operation', async () => {
     const api = fakeBeehiiv(convergedResponses());
 
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
@@ -301,6 +364,40 @@ describe('newsletter', () => {
     assert.deepStrictEqual(api.mutations(), []);
     assert.strictEqual(result.changes, undefined);
     assert.strictEqual(result.state.publicationId, PUB_ID);
+  });
+
+  // ─── What the key may do, looked at before it is needed ──────────────────────
+  for (const [what, answer, name, without] of [
+    ['a key that cannot write subscribers', { status: 200, body: { data: { ...WHOLE_KEY, subscriptions: ['read'] } } }, 'subscriptions:write', 'add, find or remove a subscriber'],
+    // Beehiiv refuses the list itself to a key that may not read it
+    [
+      'a key that may not list what it may do',
+      { status: 403, body: { status: 403, statusText: 'Forbidden', errors: [{ message: 'Not allowed', code: 'TOKEN_FORBIDDEN' }] } },
+      'identify:read',
+      'list what the key may do',
+    ],
+  ]) {
+    test(`permissions: ${what} is a warning with the line for ${name}, and every other step runs`, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+      const { api, env, result } = await runWithKey(t, answer);
+
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(operationsOf(result.warned), ['permissions']);
+      assert.match(result.warned[0].reason, /^BEEHIIV_API_KEY is missing 1 permission/);
+      assert.ok(api.callsTo('listWebhooks').length > 0, 'the last step ran');
+      const line = `BEEHIIV_API_KEY is missing the permission "${name}": without it omega cannot ${without}. Add it at https://app.beehiiv.com/settings/workspace/api`;
+      assert.ok(lines.join('\n').includes(line), lines.join('\n'));
+      assert.strictEqual(missingPermissionsOf(t, env).split(line).length - 1, 1);
+    });
+  }
+
+  test('permissions: a key Beehiiv lists no posts for passes, since a plan with no post API has none to list', async (t) => {
+    const { api, env, result } = await runWithKey(t, { status: 200, body: { data: WHOLE_KEY } });
+
+    assert.strictEqual(result.status, 'success', result.reason);
+    assert.strictEqual(api.callsTo('getScopes').length, 1, 'the check is one read');
+    assert.strictEqual(missingPermissionsOf(t, env), '');
   });
 
   // ─── What Beehiiv refuses ────────────────────────────────────────────────────

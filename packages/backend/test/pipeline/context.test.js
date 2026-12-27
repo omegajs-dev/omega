@@ -17,9 +17,10 @@ const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js')
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownOmega } = require('../lib/_own-omega.js');
+const { buildUser, recordingResponse } = require('../lib/_route-harness.js');
 const { idTokenOf } = require('../lib/_signup-lane.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, captureConsole } = require('@omega.js/backend/test');
 
 let booted = null;
 const omega = () => (booted = booted || bootOmega());
@@ -188,6 +189,61 @@ describe('Context shape + report() + one-door error semantics', () => {
     assert.strictEqual(ctx.constant, undefined, 'the pastTime constant is gone');
     assert.strictEqual(ctx.settings, undefined, 'ctx.data replaces ctx.settings');
     assert.strictEqual(ctx.parseMultipartFormData, undefined, 'parseMultipart() replaces it');
+  });
+});
+
+describe('ctx.forUser(): the same request, for somebody else', () => {
+  /** The ctx of a request `caller` is signed in to. */
+  function requestOf(caller) {
+    const req = { method: 'POST', headers: {}, path: '/accounts', query: {}, body: {} };
+    const ctx = new Context(omega(), { req, res: recordingResponse() }, { functionName: 'accounts' });
+
+    // Where authenticate() lands the caller
+    ctx._services.user = buildUser({ auth: { uid: caller } });
+
+    return ctx;
+  }
+
+  test('lines written in turns each name their own account, and the first ctx still names the caller', (t) => {
+    const ctx = requestOf('caller-1');
+    ctx.setLogPrefix('walk()');
+    const ada = ctx.forUser('ada');
+    const grace = ctx.forUser('grace');
+    const lines = captureConsole(t);
+
+    for (const one of [ada, grace, ctx, ada, ctx, grace]) one.log('here');
+
+    // Without the time a local line opens with
+    assert.deepStrictEqual(
+      lines.map((line) => line.replace(/^\[[\d:]+\] /, '')),
+      ['ada', 'grace', 'caller-1', 'ada', 'caller-1', 'grace'].map((uid) => `[@omega.js/backend:accounts] ${ctx.id} uid=${uid} walk(): here`),
+    );
+  });
+
+  test('the request, the caller, the usage counter and the answer are the same ones', () => {
+    const ctx = requestOf('caller-1');
+    const others = [ctx.forUser('ada'), ctx.forUser('grace')];
+
+    // Compared as booleans, since a failed compare of a part prints the env its instance runs on, and
+    // read off the others first, since a counter is built on its first read
+    for (const part of ['usage', 'user', 'request', 'res']) {
+      assert.deepStrictEqual(others.map((other) => other[part] === ctx[part]), [true, true], `one ${part}`);
+    }
+    assert.strictEqual(ctx.user.uid, 'caller-1');
+  });
+
+  test('no id, or the one it names already, answers the same ctx', () => {
+    const ctx = requestOf('caller-1');
+    const ada = ctx.forUser('ada');
+
+    assert.deepStrictEqual([undefined, null, 'caller-1'].map((uid) => ctx.forUser(uid) === ctx), [true, true, true]);
+    assert.deepStrictEqual([undefined, null, 'ada'].map((uid) => ada.forUser(uid) === ada), [true, true, true]);
+  });
+
+  test('ctx.uid is the account the lines name, and null with nobody', () => {
+    const ctx = requestOf('caller-1');
+
+    assert.deepStrictEqual([ctx.uid, ctx.forUser('ada').uid, new Context(omega()).uid], ['caller-1', 'ada', null]);
   });
 });
 

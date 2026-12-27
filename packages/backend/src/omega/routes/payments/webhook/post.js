@@ -68,6 +68,9 @@ export default async ({ ctx, omega }) => {
 
   const { eventId, eventType, category, resourceType, resourceId, chargeId, refundId, raw, uid } = parsed;
 
+  // Nobody is signed in: the lines from here on name the account the event names, if it does
+  ctx = ctx.forUser(uid);
+
   ctx.log(`Parsed webhook: eventId=${eventId}, eventType=${eventType}, category=${category || 'null'}, resourceType=${resourceType || 'null'}, uid=${uid || 'null'}, api_version=${raw?.api_version || 'unknown'}`);
 
   // Let the provider decide if this event type is relevant

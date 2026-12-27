@@ -6,6 +6,9 @@ publication webhook pointed at the parent backend's forwarder.
 
 ## What it reconciles
 
+- **`permissions`**: whether the Beehiiv key may do what omega needs ([how a missing one is told](index.md#when-a-key-or-a-sign-in-lacks-a-permission)). It asks before the live backend adds a subscriber with it.
+  - Beehiiv lists `posts` only on a plan with the post API, so the check does not judge it.
+  - A key that may not list its own permissions gets one warning that says so, and the other steps still run.
 - **`publication`** — resolved from `marketing.newsletter.providers.beehiiv.publicationId`,
   else auto-matched by brand name/id across the account's publications. Publications CANNOT be
   created via API: when nothing matches, the exact values to copy are printed, an interactive
@@ -34,15 +37,16 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 
 | Key | Meaning |
 |---|---|
-| `marketing.newsletter.enabled` | Off until the brand or its company writes `true`. Till then the service skips, saying `marketing.newsletter.enabled is not true`, and asks for no key. It reads the shared line, never one under `targets.backend`. |
+| `marketing.newsletter.enabled` | The list is collected until the brand or its company writes `false`. Then the service skips, names that line and asks for no key. "Disable" at the ask for the key writes it. It reads the shared line, never one under `targets.backend`. |
+| `marketing.newsletter.recurring.enabled` | Whether omega writes and sends a newsletter by itself, off by default. The service does not read it ([the two switches](../backend/marketing-campaigns.md#what-omega-sends-by-itself)). |
 | `marketing.newsletter.providers.beehiiv` | The vendor is a KEY under `providers`. A brand that writes no `providers` has this one, the newsletter role's own. |
 | `marketing.newsletter.providers.beehiiv: false` | Skip, with that line as the reason, and no key asked. So does `null` there, and `false` or `null` at `providers`. The rule is config's `emailRoleOn('newsletter')`, the one the backend reads ([config.md](../shared/config.md#one-provider-per-role)). |
 | `marketing.newsletter.providers.beehiiv.publicationId` | The publication; written back when resolved. |
 | `company.id` | Whose backend the webhook points at: the RESOLVED `company.url`, which is this brand's own url when it names no company ([#677](https://github.com/omegajs-dev/omega/issues/677)). |
 | `company.webhooks: false` | The one deliberate opt-out: the provider ACCOUNT is shared and its single account-level webhook belongs to somebody else, so the walk leaves it alone. |
 
-**Credentials**: `BEEHIIV_API_KEY`, saved in the brand's `.env` alone, since it switches the newsletter on; `OMEGA_WEBHOOK_KEY` is minted by the
-setup contract, never asked for.
+- **Credentials**: `BEEHIIV_API_KEY`, asked of a brand with a backend target. It is saved in the brand's `.env` alone, since one in its company's would turn the list on for every brand of it.
+- `OMEGA_WEBHOOK_KEY` is minted by the setup contract, never asked for.
 
 ## Gotchas
 

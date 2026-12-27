@@ -96,4 +96,16 @@ describe('admin/post schemas: the deploy flag survives validation', () => {
       globalThis.fetch = savedFetch;
     }
   });
+
+  test('dispatch: what GitHub says of a refusal is in the log, an address it quotes is not', async (t) => {
+    const dispatchDeploy = require('../../../../dist/omega/routes/admin/post/dispatch-deploy.js');
+    t.mock.method(globalThis, 'fetch', async () => new Response('dev@test.dev may not run this workflow', { status: 403 }));
+
+    const { ctx, logs } = ownContext(ownOmega());
+    const octokit = { rest: { git: { getRef: async ({ ref }) => ({ data: { ref: `refs/${ref}`, object: { sha: 'head-deploy' } } }) } } };
+    const { deployDispatched } = await dispatchDeploy(ctx, octokit, { deploy: true, target: 'admin', githubUser: 'acme', githubRepo: 'acme-omega' });
+
+    assert.strictEqual(deployDispatched, false);
+    assert.ok(logs.some((line) => line.includes('*** may not run this workflow')), logs.join('\n'));
+  });
 });

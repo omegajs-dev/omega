@@ -16,6 +16,7 @@ import { ready as domReady } from './dom.js';
 import { createLogger } from './logger.js';
 import { CLICK_ID_KEYS } from './attribution.js';
 import { showFieldError, clearFieldError } from './field-error.js';
+import { matchesAccept } from './file-accept.js';
 import { FormFocus } from './form-focus.js';
 import { isPlainObject } from '@omega.js/config/merge';
 
@@ -101,6 +102,12 @@ export class FormManager {
     // Field errors (populated during validation)
     this._fieldErrors = {};
 
+    // How many people the form was emptied for, by which a submit knows whether it is still theirs
+    this._handedOn = 0;
+
+    // The submit the form is in, by the data it sends, or null: its answer or a reset takes the form out of it
+    this._sending = null;
+
     // Track this instance for shared beforeunload handler
     _instances.add(this);
 
@@ -150,6 +157,9 @@ export class FormManager {
     // Handle page restored from bfcache (e.g., back button after OAuth redirect)
     this._pageShowHandler = (e) => this._handlePageShow(e);
     window.addEventListener('pageshow', this._pageShowHandler);
+
+    // Nothing of one person stays in the form for the next one
+    this._stopHandingOn = this.omega.auth._onNextPerson(() => this._handOn());
 
     // Initialize file drop zones
     this._initFileDropZones();
@@ -367,11 +377,21 @@ export class FormManager {
     // Clear previous field errors
     this.clearFieldErrors();
 
+    // Somebody else can sign in while this one is checked or sent. The form is theirs then:
+    // nothing typed for this one goes out, and its answer closes nothing and marks no field
+    const handedOn = this._handedOn;
+    const isStillTheirs = () => this._handedOn === handedOn;
+
     // Run validation BEFORE transitioning to submitting state
     const validationPassed = await this._runValidation(data, $submitButton);
-    if (!validationPassed) {
+    if (!validationPassed || !isStillTheirs()) {
       return;
     }
+
+    // A reset can open the form for something else while this one is sent, the next record say, and
+    // that one can be sent too. The answer to this one gives the form back only while it is in it
+    this._sending = data;
+    const isInThis = () => this._sending === data;
 
     // Transition to submitting, which takes the focus off whatever had it in here
     this._focus.hold();
@@ -401,21 +421,23 @@ export class FormManager {
       }
       /* @dev-only:end */
 
-      // Success - clear dirty state
-      this.setDirty(false);
-      this._showSpinner(false);
+      if (isInThis()) {
+        // Success - clear dirty state
+        this.setDirty(false);
+        this._showSpinner(false);
 
-      if (this.config.resetOnSuccess) {
-        this.$form.reset();
-      }
+        if (this.config.resetOnSuccess && isStillTheirs()) {
+          this._empty();
+        }
 
-      if (this.config.allowResubmit) {
-        this._setState('ready');
-        this._setDisabled(false);
-      } else {
-        this._setState('submitted');
-        this._showSubmittedText();
-        // Stay disabled - no more submissions allowed
+        if (this.config.allowResubmit || !isStillTheirs()) {
+          this._setState('ready');
+          this._setDisabled(false);
+        } else {
+          this._setState('submitted');
+          this._showSubmittedText();
+          // Stay disabled - no more submissions allowed
+        }
       }
     } catch (error) {
       /* @dev-only:start */
@@ -425,11 +447,22 @@ export class FormManager {
       /* @dev-only:end */
 
       // Error - go back to ready and show error
-      this._setState('ready');
-      this._setDisabled(false);
-      this._showSpinner(false);
+      if (isInThis()) {
+        this._setState('ready');
+        this._setDisabled(false);
+        this._showSpinner(false);
+
+        // The fields the handler refused (throwFieldErrors): marked here, where the form is known to be still theirs
+        if (isStillTheirs()) {
+          Object.assign(this._fieldErrors, error._fieldErrors);
+          this._displayFieldErrors();
+        }
+      }
+
       this.showError(error.message || 'An error occurred');
     }
+
+    if (isInThis()) this._sending = null;
 
     this._returnFocus();
   }
@@ -753,14 +786,10 @@ export class FormManager {
 
 
   /**
-   * Programmatically set field errors and display them (for use in submit handler)
+   * Refuse values from a submit handler, by field name. It throws, and the fields are marked as the submit ends.
    */
   throwFieldErrors(errors) {
-    for (const [fieldName, message] of Object.entries(errors)) {
-      this._fieldErrors[fieldName] = message;
-    }
-    this._displayFieldErrors();
-    throw new Error('Validation failed');
+    throw Object.assign(new Error('Validation failed'), { _fieldErrors: errors });
   }
 
   /**
@@ -921,15 +950,6 @@ export class FormManager {
   }
 
   /**
-   * Get nested value using dot notation
-   */
-  _getNested(obj, path) {
-    return path.split('.').reduce((current, key) => {
-      return current && current[key] !== undefined ? current[key] : undefined;
-    }, obj);
-  }
-
-  /**
    * Collect form data as plain object (supports dot notation for nested fields)
    * Respects inputGroup filter when set - only includes fields matching the group
    */
@@ -1045,7 +1065,9 @@ export class FormManager {
   }
 
   /**
-   * Reset the form: its values, and what was wrong with the last ones
+   * Reset the form: its values, and what was wrong with the last ones. One that is being sent, or
+   * was sent and takes no second submit, is open again, its buttons in their own words. An answer
+   * that is still on its way changes nothing of it then.
    */
   reset() {
     /* @dev-only:start */
@@ -1054,10 +1076,40 @@ export class FormManager {
     }
     /* @dev-only:end */
 
+    this._empty();
+    this._sending = null;
+
+    if (['submitting', 'submitted'].includes(this.state)) {
+      this._showSpinner(false);
+      this._setDisabled(false);
+      this._focus.reopen();
+    }
+
+    this._setState('ready');
+  }
+
+  // Put every field back as it was built, and take away what was said of the values it held
+  _empty() {
     this.setDirty(false);
     this.clearFieldErrors();
     this.$form.reset();
-    this._setState('ready');
+
+    // The name of a chosen file is drawn beside its field, which no reset reaches
+    this.$form.querySelectorAll('[data-file-drop].file-drop-has-file').forEach(($zone) => {
+      this._updateFileDropName($zone.querySelector('input[type="file"]'), $zone);
+    });
+  }
+
+  // Somebody else has signed in. A form that a gate holds, that waits for its data or that is
+  // being sent stays in that state: what it waits for is what arms it
+  _handOn() {
+    this._handedOn += 1;
+
+    if (this.state === 'submitted') {
+      this.reset();
+    } else {
+      this._empty();
+    }
   }
 
   /**
@@ -1076,8 +1128,8 @@ export class FormManager {
   }
 
   /**
-   * Tear down this instance: leave the shared beforeunload registry and
-   * detach window listeners. Call when the form leaves the DOM for good
+   * Tear down this instance: leave the shared beforeunload registry, detach
+   * window listeners and end the emptying for the next person. Call when the form leaves the DOM for good
    * (view swap, modal teardown) — otherwise the instance accumulates in
    * the module-level Set and a stale dirty flag can block navigation.
    * Form-element listeners die with the element; only window-level ones
@@ -1086,6 +1138,7 @@ export class FormManager {
   destroy() {
     _instances.delete(this);
     window.removeEventListener('pageshow', this._pageShowHandler);
+    this._stopHandingOn();
   }
 
   /**
@@ -1129,15 +1182,7 @@ export class FormManager {
    * @returns {boolean} - true if a honeypot field has a value (bot detected)
    */
   _isHoneypotFilled() {
-    const $honeypots = this.$form.querySelectorAll(HONEYPOT_SELECTOR);
-
-    for (const $field of $honeypots) {
-      if ($field.value && $field.value.trim() !== '') {
-        return true;
-      }
-    }
-
-    return false;
+    return [...this.$form.querySelectorAll(HONEYPOT_SELECTOR)].some(($field) => $field.value?.trim());
   }
 
   /**
@@ -1307,7 +1352,7 @@ export class FormManager {
 
     for (const file of files) {
       // Filter by accept attribute if present
-      if (acceptAttr && !this._fileMatchesAccept(file, acceptAttr)) {
+      if (acceptAttr && !matchesAccept(file, acceptAttr)) {
         continue;
       }
 
@@ -1370,62 +1415,6 @@ export class FormManager {
 
     $zone.classList.add('file-drop-has-file');
     $zone.classList.remove('file-drop-error');
-  }
-
-  /**
-   * Check if a file matches an accept attribute value
-   * @param {File} file - The file to check
-   * @param {string} accept - The accept attribute value (e.g., "image/*,.pdf")
-   * @returns {boolean}
-   */
-  _fileMatchesAccept(file, accept) {
-    const types = accept.split(',').map((t) => t.trim().toLowerCase());
-    const fileName = file.name.toLowerCase();
-    const fileType = (file.type || '').toLowerCase();
-
-    // Common extension-to-MIME-category map for when browser doesn't provide file.type
-    const extToCategory = {
-      '.jpg': 'image/', '.jpeg': 'image/', '.png': 'image/', '.gif': 'image/',
-      '.webp': 'image/', '.svg': 'image/', '.bmp': 'image/', '.ico': 'image/',
-      '.pdf': 'application/pdf',
-    };
-
-    for (const type of types) {
-      // Extension match (e.g., ".pdf")
-      if (type.startsWith('.')) {
-        if (fileName.endsWith(type)) {
-          return true;
-        }
-        continue;
-      }
-
-      // Wildcard MIME match (e.g., "image/*")
-      if (type.endsWith('/*')) {
-        const prefix = `${type.slice(0, -2)}/`;
-
-        // Check actual MIME type
-        if (fileType && fileType.startsWith(prefix)) {
-          return true;
-        }
-
-        // Fallback: check extension when browser doesn't provide MIME type
-        if (!fileType) {
-          const ext = `.${fileName.split('.').pop()}`;
-          const guessedCategory = extToCategory[ext] || '';
-          if (guessedCategory.startsWith(prefix)) {
-            return true;
-          }
-        }
-        continue;
-      }
-
-      // Exact MIME match (e.g., "application/pdf")
-      if (fileType === type) {
-        return true;
-      }
-    }
-
-    return false;
   }
 
   /**

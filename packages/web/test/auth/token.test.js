@@ -9,7 +9,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
-const { authSite, addressOf, tokenFor, TOKEN, ACTIVITY, ORIGIN } = require('../lib/auth-site.js');
+const { authSite, signedIn, signinWith, addressOf, tokenFor, TOKEN, ACTIVITY, ORIGIN } = require('../lib/auth-site.js');
 const { googleTrip, session, claimsOf, AUTH } = require('../lib/google-auth.js');
 const { notAgreed, askedToAgree, agree, NOT_AGREED } = require('../lib/terms.js');
 
@@ -37,17 +37,6 @@ const CANCEL = '#token-cancel';
 const SWITCH = '#token-switch';
 const ERROR = '#token-error';
 const SIGN_UP = 'main a[href="/signup"]';
-
-/** The site with person A signed in on it. */
-async function signedIn(t, options) {
-  const site = await authSite(t, options);
-  await site.tab.open('/signin');
-  await site.tab.signIn(A);
-  await site.tab.lands('/');
-  // Its address is there before its scripts
-  assert.strictEqual(await site.tab.who(), A);
-  return site;
-}
 
 /** Open the page as this program does, and wait for its question. */
 async function ask(tab, program) {
@@ -274,7 +263,7 @@ describe('auth-token-page', () => {
     test(`token: a person who has not agreed to the terms meets them before the question of the ${program}, and the question after`, async (t) => {
       const answered = Promise.withResolvers();
       const { tab, requests } = await authSite(t, notAgreed({ before: () => answered.promise }));
-      await tab.open(`/signin?${new URLSearchParams({ returnUrl: PROGRAMS[program] })}`);
+      await tab.open(signinWith({ returnUrl: PROGRAMS[program] }));
       await tab.signIn(B);
       await tab.lands(PROGRAMS[program]);
       await t.waitFor(() => assert.strictEqual(requests(ACTIVITY).length, 1), wait);
@@ -352,8 +341,6 @@ describe('auth-token-page', () => {
     await switchAccount(tab);
     await tab.pressGoogle();
     await tab.lands(PROGRAMS.app);
-    // Left in the middle of its start, the page holds up the browser's database for the next one
-    await tab.question();
     assert.deepStrictEqual(prompts(), ['select_account']);
 
     await tab.open('/signin?authSignout=true');
@@ -407,13 +394,7 @@ describe('auth-token-page', () => {
 
   test('token: a sign-out in another tab after "Allow" takes the token neither to the sign-in page nor to the console', async (t) => {
     const { tab, newTab } = await signedIn(t);
-    // The console's lines of every page of the tab, each page handing them on as it is left.
-    await tab.page.evaluateOnNewDocument(() => {
-      window.addEventListener('pagehide', () => {
-        const before = JSON.parse(sessionStorage.getItem('case:printed') ?? '[]');
-        sessionStorage.setItem('case:printed', JSON.stringify([...before, ...window.__seen.printed]));
-      });
-    });
+    const readPrinted = await tab.keepPrinted();
     await ask(tab, 'extension');
     await tab.press(ALLOW);
     await handed(t, tab, 'extension');
@@ -428,7 +409,7 @@ describe('auth-token-page', () => {
 
     await tab.signUp(B);
     await tab.question();
-    const printed = await tab.page.evaluate(() => [...JSON.parse(sessionStorage.getItem('case:printed')), ...window.__seen.printed]);
+    const printed = await readPrinted();
     assert.notStrictEqual(printed.length, 0, 'precondition: the console was read');
     assert.deepStrictEqual(printed.filter((line) => line.includes(tokenFor(''))), []);
   });

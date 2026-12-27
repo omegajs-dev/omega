@@ -121,7 +121,7 @@ const EDGE_RULES = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: "Cloudflare Web Analytics for the zone: the beacon Cloudflare injects at the edge (static.cloudflareinsights.com), outside the consent gate. The edge service's `web-analytics` operation turns the account's RUM site for the zone on or off to match; the token needs \"Account Settings Write\".",
+    description: "Cloudflare Web Analytics for the zone: the beacon Cloudflare injects at the edge (static.cloudflareinsights.com), outside the consent gate. The edge service's `web-analytics` operation turns the account's RUM site for the zone on or off to match, with the one CLOUDFLARE_TOKEN.",
   },
   {
     path:        'edge.providers.cloudflare.cacheRules',

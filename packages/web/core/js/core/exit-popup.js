@@ -4,7 +4,7 @@ import { event } from '__main_assets__/js/libs/analytics.js';
 
 /**
  * Exit Popup Module: arm the exit-intent detection and build `omega.exitPopup`.
- * @param {object} omega - the web runtime instance (config, storage, dom, sentry).
+ * @param {object} omega - the web runtime instance (config, storage, dom, notifications, sentry).
  * @returns {{ show: function(object=): void }} the exit popup API; `show(overrides)`
  *   opens the popup with `overrides` deep-merged over the configured content.
  */
@@ -23,6 +23,10 @@ export function createExitPopup(omega) {
 
   // Determine if we should show the popup
   let shouldShow = timeSinceLastShown >= config.timeout;
+
+  // Whether leaving opens it now. The browser's own question about notifications takes the
+  // pointer and the focus off the page too, and nobody leaves by it
+  const isDue = () => shouldShow && !omega.notifications.isAsking();
 
   // Wait for DOM to be ready
   omega.dom.ready().then(() => {
@@ -90,14 +94,14 @@ export function createExitPopup(omega) {
     // 1. Mouse leave detection (desktop) - leaving from the top
     document.addEventListener('mouseleave', (e) => {
       // Only trigger if mouse is leaving from the top (Y <= 0)
-      if (shouldShow && e.clientY <= 0) {
+      if (isDue() && e.clientY <= 0) {
         showExitPopup();
       }
     });
 
     // 2. Window blur detection - user switches tabs or clicks outside browser
     window.addEventListener('blur', () => {
-      if (shouldShow) {
+      if (isDue()) {
         showExitPopup();
       }
     });

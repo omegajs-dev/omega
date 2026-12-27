@@ -21,7 +21,7 @@ export default async ({ ctx, omega, user }) => {
   try {
     await ctx.usage.consume('confirm-address', 1, { limit: MARKETING_RATE_LIMIT });
   } catch (e) {
-    // Only a rate limit is a rate limit: a 500 from consume() must not come back as one
+    // Only a rate limit is a rate limit: a 5xx from consume() must not come back as one
     if (e.code !== 429) {
       throw e;
     }

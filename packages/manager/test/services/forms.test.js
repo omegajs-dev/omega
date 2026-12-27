@@ -72,7 +72,7 @@ function subscription(planId = 'grandmaster', planName = 'Grandmaster') {
  * One run of the service, the operator credential naming the case's `project` (none: no credential)
  * or the `keyFile` given, as the `.env` line writes it.
  */
-function runService(config, { project, keyFile = project?.keyFile, options = {}, brandRoot = BARE_ROOT, companyRoot = null } = {}) {
+function runService(config, { project, keyFile = project?.keyFile, options = {}, vars = {}, brandRoot = BARE_ROOT, companyRoot = null } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot,
@@ -82,7 +82,7 @@ function runService(config, { project, keyFile = project?.keyFile, options = {},
     targets: [],
     operations: OPERATIONS.forms,
     options: {
-      env: ownEnv({ SLAPFORM_SERVICE_ACCOUNT: keyFile, SLAPFORM_API_KEY: undefined, OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: PASSWORD }),
+      env: ownEnv({ SLAPFORM_SERVICE_ACCOUNT: keyFile, OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: PASSWORD, ...vars }),
       ...options,
     },
     serviceData: {},
@@ -146,10 +146,10 @@ describe('forms', () => {
     assert.match(result.reason, /forms\.providers\.slapform\.formId/);
   });
 
-  test('forms: skips without SLAPFORM_SERVICE_ACCOUNT in .env', async () => {
-    const result = await runService(brandConfig());
+  test('forms: with a Slapform API key and no service account in .env, the skip names SLAPFORM_SERVICE_ACCOUNT as what is missing', async () => {
+    const result = await runService(brandConfig(), { vars: { SLAPFORM_API_KEY: 'a-key-nothing-reads' } });
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /SLAPFORM_SERVICE_ACCOUNT/);
+    assert.deepStrictEqual(result.missingEnv, ['SLAPFORM_SERVICE_ACCOUNT']);
   });
 
   // ─── The key file a relative path names ──────────────────────────────────────

@@ -33,8 +33,8 @@ prints one line, `⊘ no operations`, and returns success.
 
 ## Where signing material lives now
 
-- The tree, its two levels and the write side: [certificates](certificates.md) and
-  `@omega.js/devkit/signing-tree`.
+- The tree, its two levels and the write side: [certificates](certificates.md). Where each file
+  is kept: its row of [the env schema](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission).
 - The derivation every desktop reader shares, and what `validate-certs` judges:
   [the desktop guide's signing section](../desktop/index.md).
 - What a deploy pushes to a runner, and the ladder that refuses to ship unsigned:

@@ -1,4 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
+import { shownToken } from '../../../helpers/log-redaction.js';
 import { deliverConversion, delivered } from '../../../libraries/analytics/conversions.js';
 import { buildAttributionContext, buildIdentity } from '../../../libraries/analytics/match-data.js';
 
@@ -25,11 +26,11 @@ export default async ({ ctx, omega, context, change }) => {
     eventType = 'create';
   }
 
-  // Log
-  ctx.log('Notification subscription write:', {
+  // The end of the token alone, and no word of the record, which says where the device is
+  ctx.log(`Notification subscription ${eventType}: ${shownToken(context.params.token)}`);
+  ctx.debug(`Notification subscription ${eventType}, the record:`, {
     after: dataAfter,
     before: dataBefore,
-    eventType: eventType,
     resource: context.resource,
     params: context.params,
   });
@@ -48,8 +49,6 @@ export default async ({ ctx, omega, context, change }) => {
       token: context.params.token,
       data: dataBefore,
     });
-
-    ctx.log('Notification subscription deleted:', dataBefore);
 
     return dataBefore;
   }
@@ -73,8 +72,6 @@ export default async ({ ctx, omega, context, change }) => {
       token: context.params.token,
       data: dataAfter,
     });
-
-    ctx.log('Notification subscription created:', dataAfter);
 
     return dataAfter;
   }
@@ -124,10 +121,11 @@ async function trackNotification({ omega, ctx, event, token, data }) {
       identity: buildIdentity({ uid: data.owner }),
       trackingConsent: trackingConsent,
       eventId: `${event}.${token}`,
+      shownEventId: `${event}.${shownToken(token)}`,
       ctx: ctx,
       omega: omega,
     }));
   } catch (e) {
-    ctx.error(`Notification ${event} tracking failed for ${token}:`, e);
+    ctx.error(`Notification ${event} tracking failed for ${shownToken(token)}:`, e);
   }
 }

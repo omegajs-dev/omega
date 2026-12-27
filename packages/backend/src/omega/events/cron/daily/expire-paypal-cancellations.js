@@ -11,7 +11,7 @@ import transitions from '../../firestore/payments-webhooks/transitions/index.js'
  * and the write: anything stamped after this run's read is the newer truth, and the
  * cron stands down.
  */
-export default async ({ ctx, omega, context }) => {
+export default async ({ ctx: jobCtx, omega, context }) => {
   const admin = omega.firebase.admin;
 
   const now = stamp();
@@ -19,7 +19,7 @@ export default async ({ ctx, omega, context }) => {
   // The read stamp: any payment write newer than this landed AFTER this run's snapshot
   const sweepReadUNIX = now.timestampUNIX;
 
-  ctx.log('Checking for expired PayPal pending cancellations...');
+  jobCtx.log('Checking for expired PayPal pending cancellations...');
 
   let processed = 0;
   let skipped = 0;
@@ -27,6 +27,7 @@ export default async ({ ctx, omega, context }) => {
   await omega.utilities.iterateCollection(async (batch, index) => {
     for (const doc of batch.docs) {
       const uid = doc.id;
+      const ctx = jobCtx.forUser(uid);
 
       // Re-read: the batch snapshot above may be many writes old by the time this
       // candidate's turn comes, and the doc in hand is the one being written to
@@ -170,5 +171,5 @@ export default async ({ ctx, omega, context }) => {
     log: true,
   });
 
-  ctx.log(`Completed! Processed=${processed}, Skipped=${skipped}`);
+  jobCtx.log(`Completed! Processed=${processed}, Skipped=${skipped}`);
 };

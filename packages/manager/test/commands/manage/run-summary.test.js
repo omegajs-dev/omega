@@ -1,13 +1,35 @@
 // Tests for src/lib/run-summary.js — focused on the needs-interactive
 // aggregate (any handler output sub-object may carry
 // `needsInteractive: '<what an interactive run would do>'`), the blessed
-// retry command and the count of changes. Full breakdown rendering is exercised
-// by the manage/company integration tests.
+// retry command, the count of changes and the permissions a run found missing.
+// Full breakdown rendering is exercised by the manage/company integration tests.
 
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+
+// The machine registry is per-machine state: this file's runs write into a temp home
+require('../../lib/machine-floor.js');
+
+const { permissionNames } = require('@omega.js/config');
 const { RunSummary } = require('../../../src/lib/run-summary.js');
+const { runManage } = require('../../../src/manage.js');
+const { ended } = require('../../lib/changes.js');
+const { apiError, brandConfig, convergedResponses, forbidden, missingPermissionsSaid, stageZoneRun } = require('../../lib/edge-fixture.js');
+
+const DNS_RECORDS = 'GET /zones/zone-1/dns_records';
+
+/** One run of the edge service over a zone that lacks three of its DNS records, each refused by `refuse`. */
+async function runThreeRefused(t, refuse) {
+  const held = convergedResponses(brandConfig())[DNS_RECORDS].slice(3);
+  const { root, env } = stageZoneRun(t, { responses: { [DNS_RECORDS]: held }, refuse });
+  const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+  const { results } = await runManage(root, { service: 'edge', env });
+
+  assert.deepStrictEqual(ended(results.edge), ['failed', 'failed', 'failed']);
+  return missingPermissionsSaid(lines);
+}
 
 /** Print the summary with the case's console.log captured; returns the joined text. */
 function captureSummary(t, summary) {
@@ -182,5 +204,20 @@ describe('run-summary', () => {
     const text = captureSummary(t, summary);
 
     assert.ok(text.includes('edge: the zone request was refused'));
+  });
+
+  // ─── Permissions that are missing ────────────────────────────────────────────
+  test('run-summary: a permission three refused writes lacked is listed once, then every permission the key needs', async (t) => {
+    const missing = await runThreeRefused(t, forbidden);
+
+    const [lines, needed] = missing.split('CLOUDFLARE_TOKEN needs in all: ');
+    assert.strictEqual(lines.split('CLOUDFLARE_TOKEN is missing the permission "Zone > DNS > Edit"').length - 1, 1, missing);
+    assert.deepStrictEqual(permissionNames('CLOUDFLARE_TOKEN').filter((name) => !needed?.includes(name)), [], missing);
+  });
+
+  test('run-summary: three writes refused for a reason that is no missing permission leave that part out', async (t) => {
+    const missing = await runThreeRefused(t, () => { throw apiError([{ code: 1015, message: 'Not allowed on this plan' }], 403); });
+
+    assert.strictEqual(missing, '');
   });
 });

@@ -27,14 +27,12 @@ function valuesOf(address) {
 }
 
 /**
- * Where a link of the mail leads, and what it brings along.
- * @param {string} html - The mail
- * @param {string} words - Words of the link's text
+ * Where a link leads, and what it brings along.
+ * @param {string} href - The whole address
  * @returns {{ address: string, values: object, utm: object }} The address without its values, and
  *   valuesOf() in two: `utm` the ones named `utm_`, `values` the rest
  */
-function linkOf(html, words) {
-  const href = hrefOf(html, words);
+function partsOf(href) {
   const { origin, pathname } = new URL(href);
   const entries = Object.entries(valuesOf(href));
   const isUtm = ([name]) => name.startsWith('utm_');
@@ -46,4 +44,14 @@ function linkOf(html, words) {
   };
 }
 
-module.exports = { hrefOf, valuesOf, linkOf };
+/** partsOf() of the mail's one link whose text holds these words. */
+function linkOf(html, words) {
+  return partsOf(hrefOf(html, words));
+}
+
+/** partsOf() of the mail's every link to a website, in their order: no `mailto:` one, and no mark SendGrid fills in later. */
+function webLinksOf(html) {
+  return cheerio.load(html)('a[href^="http"]').toArray().map((node) => partsOf(node.attribs.href));
+}
+
+module.exports = { hrefOf, valuesOf, linkOf, webLinksOf };

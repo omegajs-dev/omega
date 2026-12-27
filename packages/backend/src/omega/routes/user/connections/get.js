@@ -1,4 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { buildContext, connectionRecords, resolveConnection, returnUrlError, missingClientId } from './_context.js';
 import { disabledProviderError } from './_providers.js';
 import { generateCsrfToken, generatePkcePair, encryptState } from './_state.js';
@@ -18,6 +19,9 @@ export default async ({ ctx, user, data }) => {
   // behalf. `authorize` does not: the URL it answers is opened by the
   // connecting user's OWN browser
   const context = await buildContext({ ctx, user, data, honorUid: data.action === 'status' });
+
+  // It names the account the call acts on
+  ctx = context.ctx;
 
   if (context.error) {
     return ctx.respond(context.error.message, { code: context.error.code });
@@ -194,7 +198,7 @@ async function checkConnection(context, id, record) {
     clientSecret,
     token: storedToken,
   }))).catch((e) => {
-    ctx.log('Connections status check failed, the record stays', { provider: data.provider, message: e.message });
+    ctx.log('Connections status check failed, the record stays', { provider: data.provider, message: redactTextForLog(e.message) });
     return 'error';
   });
 

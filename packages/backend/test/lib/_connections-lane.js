@@ -44,9 +44,10 @@ function laneRequest(omega) {
   const { ctx, logs } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, { functionName: 'connections' });
   const respond = ctx.respond;
 
-  ctx.respond = (message, options) => {
+  // A ctx for somebody else answers here too, in its own name
+  ctx.respond = function (message, options) {
     answers.push({ message, options: { ...options } });
-    return respond.call(ctx, message, options);
+    return respond.call(this, message, options);
   };
 
   return { ctx, redirects, logs, answered: () => answers.at(-1) || {} };

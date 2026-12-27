@@ -8,6 +8,7 @@ const yaml = require('js-yaml');
 const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/desktop/test');
 const { builtApp, buildApp } = require('../../lib/_built-app.js');
+const { packedBy } = require('../../lib/_packed.js');
 
 // A title no file of the framework holds.
 const BRAND_TITLE = 'Tools of the staged brand';
@@ -46,14 +47,6 @@ function panelScripts(root) {
 /** The scripts of that page that draw the panel. */
 const drawing = (root) => panelScripts(root).filter(({ text }) => text.includes('omega-devbar-tab'));
 
-/** Whether a file goes into the packaged app, by the list the build wrote and electron-builder's own reading of it. */
-function packs(root) {
-  const { files } = yaml.load(fs.readFileSync(path.join(root, 'dist', 'electron-builder.yml'), 'utf8'));
-  const { FileMatcher } = require(require.resolve('app-builder-lib/out/fileMatcher', { paths: [path.dirname(require.resolve('electron-builder/package.json'))] }));
-  const isPacked = new FileMatcher(root, root, (text) => text, files).createFilter();
-  return (file) => isPacked(path.join(root, file), { isDirectory: () => false });
-}
-
 describe('dev palette: what a build makes', () => {
   let development = null;
   let production = null;
@@ -80,7 +73,7 @@ describe('dev palette: what a build makes', () => {
 
     await buildApp(root, { environment: 'production', tasks: ['bundle', 'html', 'build-config'] });
 
-    const isPacked = packs(root);
+    const isPacked = packedBy(yaml.load(fs.readFileSync(path.join(root, 'dist', 'electron-builder.yml'), 'utf8')).files);
     const answers = (files) => files.map((file) => [file, isPacked(file)]);
     const ofPanel = [PAGE, script.file, SOURCE];
     const ofApp = ['dist/main.bundle.js', 'dist/build.js', 'dist/views/main/index.html', 'dist/assets/js/components/main.bundle.js', 'src/integrations/tray/index.js'];

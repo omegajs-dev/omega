@@ -174,25 +174,20 @@ describe('auth (main, unit)', () => {
     });
 
     // The harness booted on the default config, which has no apiKey, so these
-    // are the handlers the no-apiKey branch of initialize registered
-    test('IPC handlers are registered', step(() => ({
-      syncRequest: omega.ipc.hasHandler('desktop:auth:sync-request'),
-      signOut: omega.ipc.hasHandler('desktop:auth:sign-out'),
-      getUser: omega.ipc.hasHandler('desktop:auth:get-user'),
-    })), ({ syncRequest, signOut, getUser }) => {
-      assert.strictEqual(syncRequest, true);
-      assert.strictEqual(signOut, true);
-      assert.strictEqual(getUser, true);
-    });
+    // are the handlers the no-apiKey branch of initialize registered. A window reads its own
+    // account, so main has none that answers for it.
+    test('IPC handlers are registered', step(() => (
+      ['sync-request', 'sign-in', 'sign-out', 'account-resolved', 'get-user'].filter((name) => omega.ipc.hasHandler(`desktop:auth:${name}`))
+    )), (names) => assert.deepStrictEqual(names, ['sync-request', 'sign-in', 'sign-out', 'account-resolved']));
 
-    // The public surface is exactly the account, its listener, and the five
+    // The public surface is exactly the account, the two ways to read it, and the five
     // session calls; `user` and `listen` hold what the snapshot, plan and roles
     // getters and onAuthChange held.
-    test('the public surface: user, listen, signIn, finishSignIn, signInWithCustomToken, signOut, getIdToken', step(() => {
+    test('the public surface: user, getUser, listen, signIn, finishSignIn, signInWithCustomToken, signOut, getIdToken', step(() => {
       const auth = omega.auth;
       const typeOf = (names) => Object.fromEntries(names.map((name) => [name, typeof auth[name]]));
       return {
-        present: typeOf(['listen', 'signIn', 'finishSignIn', 'signInWithCustomToken', 'signOut', 'getIdToken']),
+        present: typeOf(['getUser', 'listen', 'signIn', 'finishSignIn', 'signInWithCustomToken', 'signOut', 'getIdToken']),
         absent: typeOf(['getCurrentUser', 'getResolvedPlan', 'getResolvedRoles', 'onAuthChange', 'handleAuthToken']),
       };
     }), ({ present, absent }) => {
@@ -282,10 +277,9 @@ describe('auth (main, unit)', () => {
       assert.strictEqual(reason, 'firebase-not-loaded');
     });
 
-    test('sign-out IPC succeeds when nothing is signed in', step(async () => {
-      const result = await omega.ipc.invoke('desktop:auth:sign-out');
-      return result.success;
-    }), (success) => assert.strictEqual(success, true));
+    test('sign-out IPC answers nothing, with nobody signed in too', step(async () => (
+      await omega.ipc.invoke('desktop:auth:sign-out') ?? 'nothing'
+    )), (answer) => assert.strictEqual(answer, 'nothing'));
 
     // A signed-in session whose Firebase signOut fails: the failure reaches the
     // renderer's invoke, and no window is told to sign itself out.
@@ -322,47 +316,7 @@ describe('auth (main, unit)', () => {
       assert.strictEqual(signOutBroadcast, false);
     });
 
-    test('get-user IPC answers the signed-out account and no identity when no current user', step(async () => {
-      const result = await omega.ipc.invoke('desktop:auth:get-user');
-      return {
-        uid: result.uid,
-        identity: result.identity,
-        document: result.document,
-        stored: omega.auth.user.toJSON(),
-        authenticated: new User(result.document).authenticated,
-      };
-    }), ({ uid, identity, document, stored, authenticated }) => {
-      assert.strictEqual(uid, null);
-      assert.strictEqual(identity, null);
-      assert.deepStrictEqual(document, stored);
-      assert.strictEqual(authenticated, false);
-    });
-
-    // Without them a page takes an old plan, or an empty account, for what the record says
-    test('get-user IPC says what the account is worth: `stale` for one that could not be read, `denied` for one that was refused', step(async () => {
-      const { auth, ipc } = omega;
-      const { _firebaseAuth } = auth;
-      const person = { uid: 'u-worth', email: 'worth@y.z' };
-      const answers = [];
-      auth._firebaseAuth = stagedSession(person);
-      try {
-        for (const read of [{ document: {} }, { failed: true }, { denied: true }]) {
-          await auth.begin(person)(read);
-          const { uid, stale, denied } = await ipc.invoke('desktop:auth:get-user');
-          answers.push({ uid, stale, denied });
-        }
-        return answers;
-      } finally {
-        auth._firebaseAuth = _firebaseAuth;
-        await auth.begin(null)({ document: {} });
-      }
-    }), (answers) => assert.deepStrictEqual(answers, [
-      { uid: 'u-worth', stale: false, denied: false },
-      { uid: 'u-worth', stale: true, denied: false },
-      { uid: 'u-worth', stale: false, denied: true },
-    ]));
-
-    // A renderer's `omega-signin` trigger, `omega.signIn()` in a window, lands here.
+    // A renderer's `omega-signin` trigger, `omega.auth.signIn()` in a window, lands here.
     test('sign-in IPC starts main\'s own sign-in, which opens <website>/signin in the user\'s browser', () => (
       withSignIn({ omega, waitFor }, async ({ opened }) => {
         await omega.ipc.invoke('desktop:auth:sign-in');

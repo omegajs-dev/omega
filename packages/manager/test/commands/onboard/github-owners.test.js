@@ -5,9 +5,10 @@
  * exec answering canned output; nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 
 // A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
@@ -78,6 +79,24 @@ describe('github-owners', () => {
     assert.strictEqual(await asked, 'acme', 'Enter takes the best match from the injected runner\'s list');
     assert.ok(files.length > 0, 'the owners came through the injected runner');
     assert.ok(files.every((file) => file === 'gh'), JSON.stringify(files));
+  });
+
+  test('askOwner: a sign-in that may not list the organizations is told which permission it lacks, never that it is signed out', async (t) => {
+    const lines = captureConsole(t);
+    const signedIn = createGh({ user: 'jane' });
+    const execFn = (file, args, options) => {
+      if (args[1] !== 'user/orgs') return signedIn(file, args, options);
+      const stderr = 'gh: You need at least read:org scope or user scope to list your organizations. (HTTP 403)\ngh: This API operation needs the "read:org" scope. To request it, run:  gh auth refresh -h github.com -s read:org\n';
+      throw Object.assign(new Error('gh exited 1'), { stderr });
+    };
+
+    assert.strictEqual(await askOwner({ brandId: 'acme', execFn, env: {} }), null);
+
+    const said = stripVTControlCharacters(lines.join('\n'));
+    assert.match(said, /The GitHub sign-in is missing the permission "read:org": .*Run `gh auth refresh -h github\.com -s read:org`/);
+    assert.match(said, /Set repo\.owner in config\/omega\.json5 later\./);
+    assert.ok(!said.includes('not signed in'), said);
+    assert.strictEqual(await askOwner({ brandId: 'acme', defaultOwner: 'someone', execFn, env: {} }), 'someone', 'the origin remote still answers');
   });
 
   test('the fake gh takes (file, args) only: called with the words alone, it throws', () => {

@@ -8,9 +8,10 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, ownEnv, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { BRAND, fakeProviderApi, PROVIDER_KEYS, NEWSLETTER_FIXTURE, NEWSLETTER_CAMPAIGN_ID, runNewsletter } = require('../../lib/_campaign-harness.js');
+const { BRAND, brandConfig, fakeProviderApi, PROVIDER_KEYS, NEWSLETTER_FIXTURE, NEWSLETTER_CAMPAIGN_ID, runNewsletter } = require('../../lib/_campaign-harness.js');
 const { githubDouble } = require('../../lib/_cms-target-harness.js');
 const { seedLiveRepo, inPlaceOf } = require('../../lib/_live-repo.js');
+const { recordLines, assertNoneHolds } = require('../../lib/_request-lines.js');
 
 // The GitHub token stays the run's own: the live case signs in with it
 const { GH_TOKEN: _standIn, ...OTHER_KEYS } = PROVIDER_KEYS;
@@ -50,6 +51,54 @@ describe('Where a newsletter\'s files are uploaded', () => {
     assert.ok(generated, 'the newsletter is written, so there were files to upload');
     assert.deepStrictEqual(api.githubCalls(), [], 'no request leaves');
     assert.strictEqual(generated.assets.folderUrl, null, 'and there is no folder');
+  });
+
+  test('files and a linked article GitHub refuses: each has its line, without the address the refusal quotes', async (t) => {
+    const quoted = 'octocat@acme.test';
+    const words = `Commits by ${quoted} are blocked.`;
+    const api = fakeProviderApi({ github: { fetch: async () => Response.json({ message: words }, { status: 403 }) } });
+    const answer = api.fetch;
+
+    // Ghostii writes the article, and the post route answers what GitHub told it
+    api.fetch = async (address, init) => {
+      const { pathname } = new URL(address);
+
+      if (pathname.endsWith('/write/article')) return Response.json({ title: 'An article', body: 'Its text.' });
+      if (pathname.endsWith('/omega/admin/post')) return new Response(words, { status: 500 });
+      return answer(address, init);
+    };
+
+    const config = brandConfig();
+    config.marketing.newsletter.content.article = { enabled: true };
+
+    const written = recordLines(t);
+    const generated = await runNewsletter(api, { config, publishArticle: true });
+    const { lines } = written();
+
+    assert.ok(generated, 'the newsletter is written all the same');
+    assertNoneHolds(lines, [quoted]);
+    for (const what of ['asset upload failed', 'publishArticle failed']) {
+      assert.ok(lines.some((line) => line.includes(what) && line.includes('Commits by *** are blocked.')), `${what}: ${lines.join('\n')}`);
+    }
+  });
+
+  test('a linked article Ghostii refuses to write: it has its line, without the address the refusal quotes', async (t) => {
+    const quoted = 'editor@acme.test';
+    const api = fakeProviderApi();
+    const answer = api.fetch;
+    api.fetch = async (address, init) => (new URL(address).pathname.endsWith('/write/article')
+      ? new Response(`${quoted} has no articles left.`, { status: 402 })
+      : answer(address, init));
+
+    const config = brandConfig();
+    config.marketing.newsletter.content.article = { enabled: true };
+
+    const written = recordLines(t);
+    assert.ok(await runNewsletter(api, { config }), 'the newsletter is written all the same');
+    const { lines } = written();
+
+    assertNoneHolds(lines, [quoted]);
+    assert.ok(lines.some((line) => line.includes('linked article failed: *** has no articles left.')), lines.join('\n'));
   });
 });
 

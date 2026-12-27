@@ -4,8 +4,8 @@
  * key every framework's runtime reads. A DSN is public by design.
  *
  * SENTRY_AUTH_TOKEN must be a PERSONAL auth token: Sentry's "organization
- * tokens" are CI-scoped and cannot create teams or projects. Its scopes:
- * docs/manager/monitoring.md.
+ * tokens" are CI-scoped and cannot create teams or projects. Its scopes are the
+ * `permissions` of its env schema row (@omega.js/config).
  */
 const { chosenProvider } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');

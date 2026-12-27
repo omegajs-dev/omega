@@ -90,7 +90,7 @@ function runService(config, { project, options = {}, vars = {}, brandRoot = BARE
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.chat,
-    options: { env: ownEnv({ CHATSY_SERVICE_ACCOUNT: project?.keyFile, CHATSY_API_KEY: undefined, ...vars }), ...options },
+    options: { env: ownEnv({ CHATSY_SERVICE_ACCOUNT: project?.keyFile, ...vars }), ...options },
     serviceData: {},
   });
 }
@@ -222,10 +222,10 @@ describe('chat', () => {
     assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.agentId/);
   });
 
-  test('chat: skips without CHATSY_SERVICE_ACCOUNT in .env', async () => {
-    const result = await runService(brandConfig());
+  test('chat: with a Chatsy API key and no service account in .env, the skip names CHATSY_SERVICE_ACCOUNT as what is missing', async () => {
+    const result = await runService(brandConfig(), { vars: { CHATSY_API_KEY: 'a-key-nothing-reads' } });
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /CHATSY_SERVICE_ACCOUNT/);
+    assert.deepStrictEqual(result.missingEnv, ['CHATSY_SERVICE_ACCOUNT']);
   });
 
   test('setup: interactive Disable writes chatsy.enabled: false, keeps the section\'s other keys, and skips the service', async () => {

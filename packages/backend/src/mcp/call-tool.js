@@ -3,7 +3,8 @@
  * checked the tool exists and is visible to this role. A consumer handler tool runs
  * in-process with `{ ctx, omega, user, params }`; every other tool is a route,
  * called over HTTP with the caller's token. Either answer becomes the MCP text
- * content, and a throw becomes an isError result naming the tool.
+ * content, and a throw becomes an isError result naming the tool. A handler tool's
+ * server fault is reported here; a route has reported its own.
  */
 
 /**
@@ -18,10 +19,12 @@
  * @returns {Promise<object>} the MCP CallTool result.
  */
 async function callTool({ tool, ctx, user, omega, client, args }) {
+  // A consumer handler tool runs here, outside the route pipeline; every
+  // other tool is a route the client calls over HTTP
+  const runsHere = tool.handler && tool._consumer;
+
   try {
-    // A consumer handler tool runs here, outside the route pipeline; every
-    // other tool is a route the client calls over HTTP
-    const result = tool.handler && tool._consumer
+    const result = runsHere
       ? await tool.handler({ ctx, omega, user, params: args || {} })
       : await client.call(tool.method, tool.path, args || {});
 
@@ -33,6 +36,11 @@ async function callTool({ tool, ctx, user, omega, client, args }) {
       content: [{ type: 'text', text }],
     };
   } catch (error) {
+    // What the pipeline does with a route's throw: report() captures a server fault, never a 4xx
+    if (runsHere) {
+      ctx.report(error);
+    }
+
     const message = error.response
       ? JSON.stringify(error.response, null, 2)
       : error.message;

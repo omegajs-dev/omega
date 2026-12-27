@@ -35,7 +35,6 @@ const {
   encode,
 } = require('./constants.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const { tagLinks } = require('./utm.js');
 const { envReader } = require('../env.js');
 const { renderEmail } = require('./generators/lib/mjml-template.js');
 
@@ -122,28 +121,22 @@ function resolveSender({ sender, from, group }, brand, brandDomain, omega) {
 }
 
 /**
- * Render content to HTML, with UTM link tagging. Accepts markdown OR pre-rendered HTML.
+ * Render content to HTML. Accepts markdown OR pre-rendered HTML. Its links get no `utm_` value
+ * here: one campaign's text can go out as two kinds of mail, so the finished mail is tagged.
  *
  * @param {object} options
  * @param {string} [options.content] - Markdown, the lane untrusted content arrives on: raw
  *   HTML is DISABLED unless `trusted` is set
  * @param {string} [options.html] - Pre-rendered HTML (skips markdown); never untrusted input
  * @param {boolean} [options.trusted] - Allow raw HTML inside `content`: first-party callers only
- * @param {object} utmOptions - tagLinks()'s options ({ brandId, campaign, type, utm }), which render() takes too
  * @returns {string} Email-safe HTML
  */
-function renderContent({ content, html, trusted }, utmOptions) {
-  let rendered = html || '';
-
-  if (!rendered && content) {
-    rendered = (trusted ? mdTrusted : mdUntrusted).render(content);
+function renderContent({ content, html, trusted }) {
+  if (html || !content) {
+    return html || '';
   }
 
-  if (rendered && utmOptions) {
-    rendered = tagLinks(rendered, utmOptions);
-  }
-
-  return rendered;
+  return (trusted ? mdTrusted : mdUntrusted).render(content);
 }
 
 // The send/campaign fields that hand the renderer raw HTML, or the trust to render
@@ -311,11 +304,11 @@ function buildTemplateData({
  * @param {object} options.brand - Resolved brand
  * @param {string} options.template - Template name ('card', 'plain', 'order', etc.)
  * @param {object} options.data - Complete template data tree
- * @param {object} [options.utmOptions] - The options the mail's text was tagged with, for the template's own links
+ * @param {object} [options.utm] - The values its links get, mailUtm()'s answer
  * @returns {Promise<{ html: string, mjml: string, errors: object[] }>}
  */
-async function render({ brand, template, data, utmOptions }) {
-  return renderEmail({ brand, template: template || 'card', data, utmOptions });
+async function render({ brand, template, data, utm }) {
+  return renderEmail({ brand, template: template || 'card', data, utm });
 }
 
 module.exports = {

@@ -5,10 +5,23 @@ import { stamp } from './stamp.js';
 const logger = createLogger('push');
 const syncLogger = createLogger('push:sync');
 
+// When the browser was last asked, whoever asked
+const ASKED_AT = 'pushNotifications.timestamp';
+
+// Whether this is Chromium, which alone shows the question at any time. The others show it within
+// a click, and refuse it elsewhere without a word
+const showsAnytime = () => 'userAgentData' in navigator;
+
 class Notifications {
   constructor(omega) {
     this.omega = omega;
     this._requestInProgress = false;
+
+    // The ask() under way, or null, whether a page ordered it, and whether the browser's question
+    // stands (isAsking)
+    this._pendingAsk = null;
+    this._isOrdered = false;
+    this._isAsking = false;
   }
 
   initialize(config) {
@@ -53,12 +66,7 @@ class Notifications {
     const handleClick = () => {
       document.removeEventListener('click', handleClick);
 
-      setTimeout(() => {
-        logger.log('Auto-requesting notification permissions...');
-        this.subscribe().catch(err => {
-          logger.error('Auto-subscription failed:', err.message);
-        });
-      }, delay);
+      setTimeout(() => this.ask({ automatic: true }), delay);
     };
 
     document.addEventListener('click', handleClick);
@@ -92,44 +100,127 @@ class Notifications {
     }
   }
 
-  // Subscribe to push notifications. With them off it answers, and asks nothing
+  /**
+   * Ask at a moment the browser shows it. A page's own call always asks, since the brand chose the
+   * moment. Somebody who has allowed notifications is subscribed with no question. The rule:
+   * docs/client/modules.md § Notifications.
+   * @param {object} [options]
+   * @param {boolean} [options.automatic] - omega's own questions: at most one in `timeout`
+   * @returns {Promise<void>} settles once there is nothing more to do, and never rejects. Two
+   *   calls at once are one question, and a page's own lifts the rest for both.
+   */
+  ask({ automatic = false } = {}) {
+    this._isOrdered ||= !automatic;
+    this._pendingAsk ??= this._askPolitely()
+      .catch((error) => logger.warn('Not subscribed:', error.message));
+
+    return this._pendingAsk;
+  }
+
+  async _askPolitely() {
+    try {
+      // The one wait before the gates. From here to the `finally` nothing waits once it is a no,
+      // so a page's call never joins a question that was given up
+      const swRegistration = await this.omega.serviceWorker.registered;
+      if (!swRegistration || !this._mayAsk()) {
+        return;
+      }
+
+      if (Notification.permission !== 'granted') {
+        await this._untilShown();
+
+        // The wait can be long, and another tab can have asked meanwhile
+        if (!this._mayAsk()) {
+          return;
+        }
+      }
+
+      await this.subscribe();
+    } finally {
+      this._pendingAsk = null;
+      this._isOrdered = false;
+    }
+  }
+
+  // Whether ask() has anything to do here: a yes to save, or a question that is ordered or due
+  _mayAsk() {
+    if (!this.isOn() || !this.isSupported() || Notification.permission === 'denied') {
+      return false;
+    }
+
+    const { config, storage } = this.omega;
+
+    return Notification.permission === 'granted'
+      || this._isOrdered
+      || Date.now() - storage.get(ASKED_AT, 0) >= config.pushNotifications.config.timeout;
+  }
+
+  // Wait for a moment the browser shows a question: now, or the next click of a person that is
+  // about nothing else. One on a link leaves the page, and one in a form is on its way to
+  // something. What was pressed before says nothing: it can have been either
+  _untilShown() {
+    return new Promise((resolve) => {
+      if (showsAnytime()) {
+        resolve();
+        return;
+      }
+
+      const handleClick = (event) => {
+        if (!event.isTrusted || event.target.closest('a, form')) {
+          return;
+        }
+
+        document.removeEventListener('click', handleClick);
+        resolve();
+      };
+
+      document.addEventListener('click', handleClick);
+    });
+  }
+
+  // Whether the browser's question stands now: it takes the pointer and the focus off the page
+  isAsking() {
+    return this._isAsking;
+  }
+
+  // Subscribe to push notifications: for a button that says so. It knows no rest and waits for no
+  // moment. With notifications off it answers, and asks nothing
   async subscribe(options = {}) {
     if (!this.isOn()) {
       logger.log('Not asking: notifications are off for this brand');
       return { subscribed: false, token: null };
     }
 
+    if (!this.isSupported()) {
+      throw new Error('Push notifications are not supported');
+    }
+
+    if (this._requestInProgress) {
+      throw new Error('Subscription request already in progress');
+    }
+
+    this._requestInProgress = true;
+
     try {
-      if (!this.isSupported()) {
-        throw new Error('Push notifications are not supported');
+      // Get service worker registration
+      const swRegistration = await this.omega.serviceWorker.registered;
+      if (!swRegistration) {
+        throw new Error('Service Worker not registered');
       }
 
-      if (this._requestInProgress) {
-        throw new Error('Subscription request already in progress');
+      // Request notification permission if not already answered. Before the messaging SDK: a
+      // click counts for a moment only, and a no needs no SDK
+      const permission = Notification.permission === 'default'
+        ? await this._askPermission()
+        : Notification.permission;
+      if (permission !== 'granted') {
+        throw new Error('Notification permission denied');
       }
-
-      this._requestInProgress = true;
 
       // Get Firebase messaging
       const messaging = await this.omega.loadFirebaseMessaging();
       if (!messaging) {
         throw new Error('Firebase Messaging not initialized');
-      }
-
-      // Get service worker registration
-      const swRegistration = this.omega.state.serviceWorker;
-      if (!swRegistration) {
-        throw new Error('Service Worker not registered');
-      }
-
-      // Request notification permission if not already granted
-      if (Notification.permission === 'default') {
-        const permission = await this._askPermission();
-        if (permission !== 'granted') {
-          throw new Error('Notification permission denied');
-        }
-      } else if (Notification.permission === 'denied') {
-        throw new Error('Notification permission denied');
       }
 
       // Get FCM token
@@ -154,13 +245,9 @@ class Notifications {
         uid: this.omega.auth.user.uid
       });
 
-      this._requestInProgress = false;
       return { subscribed: true, token };
-
-    } catch (error) {
+    } finally {
       this._requestInProgress = false;
-      console.error('Subscribe error:', error);
-      throw error;
     }
   }
 
@@ -209,25 +296,35 @@ class Notifications {
   }
 
   /**
-   * Ask the browser, and COUNT the asking: the permission trio makes the
-   * drop-off between being asked and saying yes visible.
+   * Ask the browser, COUNT the asking and start its rest: the permission trio makes
+   * the drop-off between being asked and saying yes visible.
    *
-   * Only a real prompt is counted — a permission the browser has already been
-   * answered for shows the visitor no UI at all. A DISMISSED prompt leaves the
+   * Only a question somebody can see counts: none for a permission that was answered, nor
+   * outside a click where the browser wants one. A DISMISSED prompt leaves the
    * permission at 'default' and fires neither outcome on purpose: the visitor
    * denied nothing, and the gap between requested and answered is the dismissal.
    *
    * @returns {Promise<string>} The browser's permission after the ask.
    */
   async _askPermission() {
-    const prompted = Notification.permission === 'default';
-    const analytics = this.omega.analytics;
+    // A browser with no `userActivation` does not say whether this is a click, so it counts there
+    const prompted = Notification.permission === 'default'
+      && (showsAnytime() || (navigator.userActivation?.isActive ?? true));
+    const { analytics, storage } = this.omega;
 
     if (prompted) {
+      storage.set(ASKED_AT, Date.now());
       analytics.event('notification_permission_request');
     }
 
-    const permission = await Notification.requestPermission();
+    let permission;
+    this._isAsking = true;
+
+    try {
+      permission = await Notification.requestPermission();
+    } finally {
+      this._isAsking = false;
+    }
 
     if (prompted && permission === 'granted') {
       analytics.event('notification_permission_grant');
@@ -238,10 +335,16 @@ class Notifications {
     return permission;
   }
 
-  // Get current FCM token
+  // Get current FCM token, null until notifications are allowed: Firebase would ask by itself
   async getToken() {
     try {
-      if (!this.isSupported()) {
+      if (!this.isSupported() || Notification.permission !== 'granted') {
+        return null;
+      }
+
+      // With none handed in, Firebase would look for a worker file of its own
+      const swRegistration = await this.omega.serviceWorker.registered;
+      if (!swRegistration) {
         return null;
       }
 
@@ -251,8 +354,6 @@ class Notifications {
       }
 
       const { getToken } = await import('firebase/messaging');
-      const swRegistration = this.omega.state.serviceWorker;
-
       const tokenOptions = { serviceWorkerRegistration: swRegistration };
       if (this._vapidKey) { tokenOptions.vapidKey = this._vapidKey; }
       return await getToken(messaging, tokenOptions);
@@ -329,11 +430,14 @@ class Notifications {
     }
   }
 
-  // Sync subscription when auth state changes or on page load.
-  // Re-fetches the current FCM token — if it changed (browser rotated it,
-  // service worker was re-registered, etc.), saves the new token to Firestore
-  // and updates localStorage. Clears the subscribed state if the token is gone.
+  // Tie this browser's subscription to whoever is signed in, and never ask: the FCM token is read
+  // again, saved to Firestore when it or its owner changed, and kept in localStorage. A token that
+  // is gone clears the subscribed state. With notifications off it touches nothing
   async syncSubscription() {
+    if (!this.isOn()) {
+      return false;
+    }
+
     try {
       const storage = this.omega.storage;
       const storedNotification = storage.get('notifications');

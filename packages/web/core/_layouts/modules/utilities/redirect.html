@@ -3,6 +3,12 @@ layout: frontend/core/cover
 
 meta:
   index: false
+
+config:
+  client:
+    pushNotifications:
+      config:
+        autoRequest: 0      # no question about notifications comes by itself
 ---
 {% capture url %}{{ resolved.redirect.url | default: resolved.config.url | omega_liquify }}{% endcapture %}
 {% capture querystring %}{{ resolved.redirect.querystring }}{% endcapture %}

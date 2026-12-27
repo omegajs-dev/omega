@@ -1,4 +1,5 @@
 import path from 'path';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 
 // Where a portal session returns to when the caller names no URL of its own, or
@@ -52,13 +53,14 @@ export default async ({ ctx, omega, user, data }) => {
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
     // sentence, never an SDK message naming our internals.
-    ctx.error(`Failed to create ${provider} portal session: uid=${uid}, error=${e.message}`);
+    ctx.error(`Failed to create ${provider} portal session: uid=${uid}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not open your billing portal right now. Please try again shortly.', { code: 500 });
   }
 
   ctx.log(`Portal session created: uid=${uid}, provider=${provider}`);
 
-  return ctx.respond({ url: result.url });
+  // Never printed: whoever holds the link is let in
+  return ctx.respond({ url: result.url }, { log: false });
 };
 
 /**

@@ -9,6 +9,7 @@ const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const { VALID_PROMPT_ROLES, normalizePrompt, loadContent } = require('../prompt.js');
 const { parseToolArguments } = require('../tool-arguments.js');
 const env = require('../../env.js');
+const { projectUserForLog, redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 // Constants
 const DEFAULT_MODEL = 'gpt-5.4-mini';
@@ -410,16 +411,14 @@ OpenAI.prototype.request = function (options) {
     const attempt = { count: 0 };
 
     function _log() {
-      if (!options.log)  {
-        return;
+      if (options.log) {
+        ctx.log('callOpenAI():', ...arguments);
       }
-
-      ctx.log('callOpenAI():', ...arguments);
     }
 
 
-    // Log
-    _log('Starting', options);
+    // Log. Never the options whole: they hold the caller's document and a key of the request's own
+    _log('Starting', { model: options.model, maxTokens: options.maxTokens, user: projectUserForLog(options.user) });
 
 
     // Direct-messages mode: a unified messages[] array IS the full conversation, so
@@ -964,7 +963,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
       })
     } catch (e) {
       // Never the response itself: a tool call's arguments can hold a customer's details
-      ctx.error(`Error parsing response (id=${r.id}, status=${r.status})`, e);
+      ctx.error(`Error parsing response (id=${r.id}, status=${r.status})`, redactTextForLog(e));
 
       // Retry
       if (attempt.count < retries && triggers.includes('parse')) {
@@ -981,7 +980,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
     const message = parsed?.message || e.message;
 
     // Log
-    ctx.error(`Error requesting (type=${type}, message=${message})`, e);
+    ctx.error(`Error requesting (type=${type}, message=${redactTextForLog(message)})`, redactTextForLog(e));
 
     // Check for invalid request error
     if (type === 'invalid_request_error') {

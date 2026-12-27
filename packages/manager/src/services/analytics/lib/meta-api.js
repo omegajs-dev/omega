@@ -4,11 +4,15 @@
  * normalized to the shared pixel shape ({ id, name }) the provisioning flow
  * consumes (lib/pixel-provision.js).
  *
- * Auth: META_ACCESS_TOKEN in the brand .env — a Business Manager SYSTEM-USER
- * token with ads_management on the ad account. ONE Meta token per brand: the
- * same key @omega.js/backend's Conversions API sender reads, on the same
- * Graph API version.
+ * Auth: META_ACCESS_TOKEN in the brand .env, a Business Manager SYSTEM-USER
+ * token that may act on the ad account. ONE Meta token per brand: the same key
+ * @omega.js/backend's Conversions API sender reads, on the same Graph API
+ * version.
  */
+const { refusedCall } = require('@omega.js/config');
+
+const { callText } = require('../../../lib/key-permissions.js');
+
 const META_API_VERSION = 'v21.0'; // matches @omega.js/backend's conversions sender
 const API_BASE = `https://graph.facebook.com/${META_API_VERSION}`;
 
@@ -45,8 +49,13 @@ class MetaMarketingAPI {
 
     if (!response.ok) {
       // Graph errors are { error: { message, type, code } } and the message
-      // is the human half: a bracketed code, then "Requires ads_management permission"
-      throw new Error(`Meta API error (${response.status}): ${data?.error?.message || response.statusText}`);
+      // is the human half: a bracketed code, then the permission it requires
+      const { code, message = response.statusText } = data?.error || {};
+      const error = new Error(`Meta API error (${response.status}): ${message}`);
+      if (code === 10 || (code >= 200 && code <= 299)) {
+        refusedCall(error, { key: 'META_ACCESS_TOKEN', call: callText(endpoint, options), said: message, env: this.env });
+      }
+      throw error;
     }
 
     return data;

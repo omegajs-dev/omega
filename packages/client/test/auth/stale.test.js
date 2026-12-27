@@ -38,8 +38,8 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
   });
   after(() => firebase?.stop());
 
-  // Runs in the page: note what a listener hears from now on. A config starts the client of a page
-  // that has just been loaded first: with none, `listen()` answers for a site with no Firebase.
+  // Runs in the page: note what a listener hears from now on. A config starts the client first, on
+  // a page that has just been loaded.
   const hear = async ({ omega, auth }, starts = null) => {
     if (starts) await omega.initialize(starts);
     window.heard = [];

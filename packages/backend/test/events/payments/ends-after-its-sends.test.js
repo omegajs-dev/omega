@@ -41,18 +41,26 @@ const BUYER = { auth: { uid: UID, email: 'buyer@example.com' }, personal: { name
  * A person's first subscription, its event still to be run.
  * @param {object} answers - `send` answers the order's mail, and `sync` the mailing lists;
  *   `losesTheWrite` lets the one batch of the plan, the order and the intent fail
- * @returns {Promise<object>} `run()`, every line it writes in `calls`, and `state()`: how the event, the
- *   person's plan and the transition's claim stand
+ * @returns {Promise<object>} `run()`, every line it writes in `calls`, `state()`: how the event, the
+ *   person's plan and the transition's claim stand, and `steps`: that a run which loses the write says
+ *   that it failed, as it says so, beside what the case adds
  */
 async function firstPayment({ send, sync = async () => ({}), losesTheWrite = false }) {
   const own = await ownFirestore({ docs: { [`payments-webhooks/${EVENT_ID}`]: EVENT, [`users/${UID}`]: BUYER }, authUids: [UID] });
   // A development boot that finds a GCLOUD_PROJECT points the process's own console elsewhere
   const { ctx, calls } = ownContext(ownOmega({ config: CONFIG, admin: own.admin, env: { OMEGA_ENVIRONMENT: 'development', GCLOUD_PROJECT: undefined } }));
   Object.assign(ctx.email, { send, sync });
-  if (losesTheWrite) failWrites(own.admin, (docPath) => docPath === `users/${UID}`);
+  const steps = [];
+  if (losesTheWrite) {
+    failWrites(own.admin, (docPath, data) => {
+      if (docPath === `payments-webhooks/${EVENT_ID}` && data.status === 'failed') steps.push('says so');
+      return docPath === `users/${UID}`;
+    });
+  }
 
   return {
     calls,
+    steps,
     state: async () => ({
       event: (await own.read(`payments-webhooks/${EVENT_ID}`)).status,
       plan: (await own.read(`users/${UID}`)).subscription.product.id,
@@ -95,15 +103,16 @@ describe('the function of a payment', () => {
 describe('the function of a payment that fails', () => {
   test('says so only once its slow order mail is out, so a retry finds the claim given back', async (t) => {
     const mail = Promise.withResolvers();
-    const { state, run } = await firstPayment({ send: () => mail.promise, losesTheWrite: true });
+    const { calls, steps, state, run } = await firstPayment({ send: () => mail.promise, losesTheWrite: true });
 
     const running = run();
-    await t.waitFor(async () => assert.strictEqual((await state()).claim, 'claimed'), { timeout: SPAWN_TIMEOUT });
-    const saidEarly = await happensWithin(t, async () => assert.strictEqual((await state()).event, 'failed'), { timeout: 250, interval: 1 });
+    // Right after this line it says so, unless it waits for the mail
+    await t.waitFor(() => assert.ok(calls.some(({ line }) => line.startsWith(`Webhook ${EVENT_ID} failed`))), { timeout: SPAWN_TIMEOUT });
+    steps.push('the mail is out');
     mail.resolve({ status: 'sent' });
     await running;
 
-    assert.strictEqual(saidEarly, false);
+    assert.deepStrictEqual(steps, ['the mail is out', 'says so']);
     assert.deepStrictEqual(await state(), { event: 'failed', plan: 'basic', claim: 'failed' });
   });
 });

@@ -10,6 +10,7 @@
  * - POST /handler/post route
  * - marketing-campaigns cron job (type: 'push')
  */
+const { redactTextForLog, shownToken } = require('../helpers/log-redaction.js');
 const { isCapturing } = require('./capture-gate.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
@@ -97,13 +98,13 @@ function buildPayload(brand, { title, body, icon, clickAction }) {
 async function processTokens(ctx, notification, options, response) {
   const omega = ctx.omega;
   const fail = (what, e) => {
-    ctx.error(what, e);
+    ctx.error(what, redactTextForLog(e));
     response.error = response.error || e.message;
   };
 
   // Specific token — send directly
   if (options.token) {
-    ctx.log(`Sending to specific token: ${options.token}`);
+    ctx.log(`Sending to specific token: ${shownToken(options.token)}`);
 
     try {
       await sendBatch(ctx, [options.token], 0, notification, response);
@@ -255,11 +256,11 @@ async function cleanTokens(ctx, batch, results, id, response) {
 
       return admin.firestore().doc(`${PATH_NOTIFICATIONS}/${item.token}`).delete()
         .then(() => {
-          ctx.log(`Deleted bad token: ${item.token} (${item.error.code})`);
+          ctx.log(`Deleted bad token: ${shownToken(item.token)} (${item.error.code})`);
           response.deleted++;
         })
         .catch((e) => {
-          ctx.error(`Failed to delete bad token: ${item.token}`, e);
+          ctx.error(`Failed to delete bad token: ${shownToken(item.token)}`, e);
         });
     })
     .filter(Boolean);

@@ -1,27 +1,20 @@
 /**
  * The signing paths, found ONCE, so every reader after this reads one full path. A path typed
  * in a `.env` names the target's file, else the brand's, else its company's. CSC_LINK and
- * APPLE_API_KEY nobody typed come from the signing tree, the brand's file over its company's;
- * with none, the key stays unset and electron-builder's Keychain discovery is the default.
+ * APPLE_API_KEY nobody typed come from the kept file their env schema row names, the brand's
+ * over its company's; with none, the key stays unset and electron-builder's Keychain discovery
+ * is the default. No provisioning profile: Developer ID distribution needs none.
  *
  * A file that cannot be found or USED is a PROBLEM the caller speaks; only a path that climbs
- * out of its level throws. No provisioning profile: Developer ID distribution needs none.
+ * out of its level throws.
  */
 const { execFileSync } = require('node:child_process');
-const { join } = require('node:path');
-const { findBrandRoot, typedFile, shownValue } = require('@omega.js/config');
+const { findBrandRoot, resolveCompanyRoot, envSchemaEntry, typedFileKeys, typedFile, heldFile, shownValue } = require('@omega.js/config');
 
 const { refusal } = require('./scaffold-guard.js');
-const { signingTree } = require('./signing-tree.js');
 
-// Tree-relative paths, the ONE home of both: the certificates walk writes them
-// here and every reader asks this module for them.
-const CERT_REL = join('certificates', 'DEVELOPER_ID_APPLICATION_G2.p12');
-const authKeyRel = (keyId) => `AuthKey_${keyId.trim()}.p8`;
-
-// The `.env` keys that name a signing FILE. The Windows keys name what the Windows
-// machine holds, so they are never here: this machine must not look for either.
-const SIGNING_FILE_KEYS = ['CSC_LINK', 'CSC_INSTALLER_LINK', 'APPLE_API_KEY'];
+// The certificate a direct download is signed with
+const SIGNING_TYPE = 'DEVELOPER_ID_APPLICATION_G2';
 
 // A file pasted as base64, the line breaks `base64` wraps it at included. A slash is base64
 // too, so it tells nothing; the dot of a file's extension is not, so no path matches.
@@ -29,7 +22,7 @@ const INLINE_BASE64 = /^[A-Za-z0-9+/=\r\n]{200,}$/;
 
 /**
  * What the value of a signing key is, told by its text alone: nothing is read from disk.
- * @param {string} value - The value of one of SIGNING_FILE_KEYS.
+ * @param {string} value - The value of a key whose line holds the path of a file (typedFileKeys).
  * @returns {'url'|'inline'|'path'} A web address, the file itself, or the path of the file.
  */
 function signingValueKind(value) {
@@ -104,7 +97,8 @@ function findTypedPaths({ env, values, targetDir, brandRoot }) {
   const problems = [];
   const climbing = [];
 
-  for (const key of SIGNING_FILE_KEYS) {
+  // A Windows signing key names what the Windows machine holds, so its row is no typed file
+  for (const key of typedFileKeys('desktop')) {
     const typed = values[key];
     if (!isSet(typed) || signingValueKind(typed) !== 'path') continue;
 
@@ -128,72 +122,84 @@ function findTypedPaths({ env, values, targetDir, brandRoot }) {
 }
 
 /**
- * Find each typed path, then what the target's tree implies for a key nobody typed. MUTATES `values`.
+ * Find each typed path, then the kept file of a key nobody typed. MUTATES `values`.
  * @param {object} input
  * @param {object} input.env - The environment the levels are resolved and openssl is run in.
  * @param {object} [input.values] - The map to read and derive into (default: `env` itself); the
  *   secrets publish hands the target's composed values, which hold no `PATH`.
- * @param {string} input.targetDir - The target root; its brand names the tree.
+ * @param {string} input.targetDir - The target root; its brand holds the kept files.
  * @returns {{ derived: Array<{ key: string, value: string }>, problems: Array<{ key: string, reason: string }> }}
  *   `derived` the full paths found; `problems` a typed path that names no file, its value kept,
- *   and a file of the tree that cannot be used, its key left unset.
+ *   and a kept file that cannot be used, its key left unset.
  * @throws {Error} A refusal coded 'LEVEL_PATH': a typed path climbs out of its level.
  */
 function deriveSigningEnv({ env, values = env, targetDir }) {
   const brandRoot = findBrandRoot(targetDir);
   const typed = findTypedPaths({ env, values, targetDir, brandRoot });
-  // Outside a brand there is no tree, so there is nothing more to derive
-  const tree = brandRoot ? deriveFromTree({ env, values, brandRoot }) : { derived: [], problems: [] };
+  // Outside a brand nothing is kept, so there is nothing more to derive
+  const kept = brandRoot ? deriveKeptFiles({ env, values, brandRoot }) : { derived: [], problems: [] };
 
   // Last, so a caller that catches it holds what every other key derived
   if (typed.climbing.length > 0) {
     throw Object.assign(refusal(typed.climbing.join('\n')), { code: 'LEVEL_PATH' });
   }
 
-  return { derived: [...typed.derived, ...tree.derived], problems: [...typed.problems, ...tree.problems] };
+  return { derived: [...typed.derived, ...kept.derived], problems: [...typed.problems, ...kept.problems] };
 }
 
 /**
- * The signing tree's half: CSC_LINK and APPLE_API_KEY when nobody typed them. MUTATES `values`.
+ * A lookup of the kept file a signing key names, the brand's company found once for every key.
+ * @param {object} input - deriveSigningEnv's, `brandRoot` the target's.
+ * @returns {function(string): object|null} heldFile's answer for a key; null for APPLE_API_KEY
+ *   with no APPLE_API_KEY_ID, since the file's name carries the id.
+ */
+function keptFiles({ env, values, brandRoot }) {
+  const roots = { brandRoot, companyRoot: resolveCompanyRoot(brandRoot, { env }) };
+  const parts = { type: SIGNING_TYPE, keyId: values.APPLE_API_KEY_ID };
+
+  return (key) => (key === 'APPLE_API_KEY' && !isSet(values.APPLE_API_KEY_ID) ? null : heldFile(key, { ...roots, parts }));
+}
+
+/**
+ * The kept files' half: CSC_LINK and APPLE_API_KEY when nobody typed them. MUTATES `values`.
  *
  * @param {object} input - deriveSigningEnv's, `brandRoot` the target's.
  * @returns {{ derived: Array<object>, problems: Array<object> }} deriveSigningEnv's rows.
  */
-function deriveFromTree({ env, values, brandRoot }) {
+function deriveKeptFiles({ env, values, brandRoot }) {
   const derived = [];
   const problems = [];
-  const tree = signingTree({ brandRoot, env });
+  const keptFile = keptFiles({ env, values, brandRoot });
 
   // CSC_LINK: the Developer ID Application certificate.
   if (!isSet(values.CSC_LINK)) {
-    const found = tree.find(CERT_REL);
+    const { path } = keptFile('CSC_LINK');
 
-    if (found) {
+    if (path) {
       if (!isSet(values.CSC_KEY_PASSWORD)) {
-        problems.push({ key: 'CSC_LINK', reason: `${found.path} is there but CSC_KEY_PASSWORD is unset, so it cannot be opened` });
+        problems.push({ key: 'CSC_LINK', reason: `${path} is there but CSC_KEY_PASSWORD is unset, so it cannot be opened` });
       } else {
-        const check = opensWith(found.path, values.CSC_KEY_PASSWORD, { env });
+        const check = opensWith(path, values.CSC_KEY_PASSWORD, { env });
 
         if (check.tooling) {
-          problems.push({ key: 'CSC_LINK', reason: `${check.tooling}, so ${found.path} cannot be verified` });
+          problems.push({ key: 'CSC_LINK', reason: `${check.tooling}, so ${path} cannot be verified` });
         } else if (!check.opens) {
-          problems.push({ key: 'CSC_LINK', reason: `CSC_KEY_PASSWORD does not open ${found.path}` });
+          problems.push({ key: 'CSC_LINK', reason: `CSC_KEY_PASSWORD does not open ${path}` });
         } else {
-          values.CSC_LINK = found.path;
-          derived.push({ key: 'CSC_LINK', value: found.path });
+          values.CSC_LINK = path;
+          derived.push({ key: 'CSC_LINK', value: path });
         }
       }
     }
   }
 
-  // APPLE_API_KEY: the App Store Connect key, whose FILENAME carries the id,
-  // so an unset APPLE_API_KEY_ID means there is no path to look for.
-  if (!isSet(values.APPLE_API_KEY) && isSet(values.APPLE_API_KEY_ID)) {
-    const found = tree.find(authKeyRel(values.APPLE_API_KEY_ID));
+  // APPLE_API_KEY: the App Store Connect key
+  if (!isSet(values.APPLE_API_KEY)) {
+    const path = keptFile('APPLE_API_KEY')?.path;
 
-    if (found) {
-      values.APPLE_API_KEY = found.path;
-      derived.push({ key: 'APPLE_API_KEY', value: found.path });
+    if (path) {
+      values.APPLE_API_KEY = path;
+      derived.push({ key: 'APPLE_API_KEY', value: path });
     }
   }
 
@@ -217,14 +223,14 @@ function signingPathCandidates({ env, values = env, targetDir }) {
     return [];
   }
 
-  const { dirs } = signingTree({ brandRoot, env });
+  const keptFile = keptFiles({ env, values, brandRoot });
 
-  return [
-    { key: 'CSC_LINK', rel: CERT_REL },
-    { key: 'APPLE_API_KEY', rel: isSet(values.APPLE_API_KEY_ID) ? authKeyRel(values.APPLE_API_KEY_ID) : null },
-  ]
-    .filter((candidate) => candidate.rel)
-    .map(({ key, rel }) => ({ key, paths: dirs.map((dir) => join(dir, rel)) }));
+  return typedFileKeys('desktop')
+    // CSC_INSTALLER_LINK is only ever typed
+    .filter((key) => envSchemaEntry(key).heldAt.brand)
+    .map((key) => ({ key, held: keptFile(key) }))
+    .filter(({ held }) => held)
+    .map(({ key, held }) => ({ key, paths: held.places }));
 }
 
-module.exports = { deriveSigningEnv, signingPathCandidates, signingValueKind, opensWith, authKeyRel, CERT_REL, SIGNING_FILE_KEYS };
+module.exports = { deriveSigningEnv, signingPathCandidates, signingValueKind, opensWith };

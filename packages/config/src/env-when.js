@@ -35,10 +35,10 @@ function holds(path) {
 }
 
 /**
- * A marketing switch (`marketing.<key>.enabled`: the campaigns and newsletter
- * roles, the monthly prune), read by its own schema default: onUnlessOff where
- * that is `true`, onlyWhenOn where it is `false`.
- * @param {string} key - The switch's section (`campaigns`, `newsletter`, `prune`).
+ * A marketing switch (`marketing.<key>.enabled`: the campaigns and newsletter roles, what
+ * omega sends through each by itself, the monthly prune), read by its own schema default:
+ * onUnlessOff where that is `true`, onlyWhenOn where it is `false`.
+ * @param {string} key - The switch's section (`campaigns`, `newsletter.recurring`, `prune`, ...).
  * @returns {function} The rule.
  */
 function marketingOn(key) {
@@ -193,17 +193,16 @@ function any(...rules) {
  * of its row, the pick too when none is named. The one rule the backend, `omega manage` and
  * the key asks read.
  * @param {string} role - `campaigns` or `newsletter`.
- * @returns {function} The rule, with `offLine(config)`: while the rule is off, why. The line that
- *   turned it off, the switch first (`marketing.newsletter.providers.beehiiv: false`), or
- *   `marketing.newsletter.enabled is not true` at a switch that is off by default. And with
- *   `pick(config)`: the service `providers` picks whatever the switch says, null for none.
+ * @returns {function} The rule, with `offLine(config)`: while the rule is off, the line that turned
+ *   it off, as written and the switch first (`marketing.newsletter.enabled: false`), else that
+ *   `providers` does not pick the service. And with `pick(config)`: the service `providers` picks
+ *   whatever the switch says, null for none.
  */
 function emailRoleOn(role) {
   const { id } = emailProviderForRole(role);
   const providers = `marketing.${role}.providers`;
   const service = `${providers}.${id}`;
   const switchOn = marketingOn(role);
-  const offByDefault = !switchOn({});
 
   // The row's own service while nobody names one. A `false` or `null` at `providers` or above
   // it is a line somebody wrote, never "no service named"
@@ -216,12 +215,8 @@ function emailRoleOn(role) {
   const picked = rule((config) => pick(config) === id, { text: `${providers}=${id}`, path: providers });
 
   const offLine = (config) => {
-    const on = switchOn(config);
-    // A `null` at a switch that is on by default leaves it on, so its path is walked only while it is off
-    const off = offAt(config, on ? service : switchOn.path);
-
-    // A `false` at the switch itself may be the default, a line the brand never wrote
-    if (!on && offByDefault && (!off || off.path === switchOn.path)) return `${switchOn.path} is not true`;
+    // A `null` at the switch leaves it on, so its path is walked only while it is off
+    const off = offAt(config, switchOn(config) ? service : switchOn.path);
 
     return off ? `${off.path}: ${off.value}` : `${providers} does not pick ${id}`;
   };

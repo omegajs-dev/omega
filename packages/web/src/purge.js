@@ -8,10 +8,34 @@
  * post-deploy nicety, not a gate.
  */
 const fetch = require('wonderful-fetch');
-const { brandHost, defaultAddressReason } = require('@omega.js/config');
+const { brandHost, cloudflareRefusal, defaultAddressReason, refusedCall } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 const API = 'https://api.cloudflare.com/client/v4';
+
+/** The `errors` of Cloudflare's answer to a failed call, which the fetch helper gives as the message, or null. */
+function errorsIn(failure) {
+  try {
+    return JSON.parse(failure.message).errors ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Word a call Cloudflare did not do: the permission the token lacks, else Cloudflare's own errors.
+ *
+ * @param {string} call - `<METHOD> <address>`
+ * @param {object[]} errors - The `errors` of its answer
+ * @param {object} options - `status` of the answer, and `env` holding the token
+ * @returns {Error}
+ */
+function failedCall(call, errors, { status, env }) {
+  const error = new Error(`Cloudflare purge failed: ${errors.length ? JSON.stringify(errors) : 'unknown error'}`);
+  const said = cloudflareRefusal(status, errors);
+
+  return said ? refusedCall(error, { key: 'CLOUDFLARE_TOKEN', call, said, env }) : error;
+}
 
 /**
  * Purge the site's Cloudflare zone cache (purge_everything).
@@ -23,6 +47,7 @@ const API = 'https://api.cloudflare.com/client/v4';
  * @param {boolean} [options.dryRun] - resolve + plan, send nothing
  * @param {function} [options.fetcher] - injection point for tests (default: wonderful-fetch)
  * @returns {Promise<{ status: 'purged'|'planned'|'skipped', reason?: string, zone?: string, zoneName?: string }>}
+ * @throws {Error} When Cloudflare refuses: the line of the permission the token lacks, or its own errors
  */
 async function purgeZoneCache(options) {
   const { config, dryRun = false, fetcher = fetch, env = process.env } = options;
@@ -33,6 +58,17 @@ async function purgeZoneCache(options) {
   }
 
   const headers = { Authorization: `Bearer ${token}` };
+  // A line names the page by how the token starts, so it reads the one that was used
+  const tokenEnv = { ...env, CLOUDFLARE_TOKEN: token };
+  const ask = async (method, route, body) => {
+    try {
+      return await fetcher(`${API}${route}`, { method, response: 'json', headers, ...(body ? { body } : {}) });
+    } catch (failure) {
+      const errors = errorsIn(failure);
+      if (!errors) throw failure;
+      throw failedCall(`${method.toUpperCase()} ${route}`, errors, { status: failure.status, env: tokenEnv });
+    }
+  };
 
   // Zone id: explicit config wins; otherwise look it up by apex domain
   let zone = config.edge && config.edge.providers && config.edge.providers.cloudflare && config.edge.providers.cloudflare.zone;
@@ -46,7 +82,7 @@ async function purgeZoneCache(options) {
     if (!apex) {
       return { status: 'skipped', reason: 'no edge.providers.cloudflare.zone in config and no brand.url to derive the zone from' };
     }
-    const lookup = await fetcher(`${API}/zones?name=${apex}`, { method: 'get', response: 'json', headers });
+    const lookup = await ask('get', `/zones?name=${apex}`);
     const match = lookup && lookup.result && lookup.result[0];
     if (!match) {
       return { status: 'skipped', reason: `no Cloudflare zone named ${apex} visible to this token` };
@@ -59,23 +95,11 @@ async function purgeZoneCache(options) {
     return { status: 'planned', zone, zoneName };
   }
 
-  const result = await fetcher(`${API}/zones/${zone}/purge_cache`, {
-    method: 'post',
-    response: 'json',
-    headers,
-    body: { purge_everything: true },
-  });
+  const route = `/zones/${zone}/purge_cache`;
+  const result = await ask('post', route, { purge_everything: true });
 
   if (!result || result.success !== true) {
-    const errors = (result && result.errors) || [];
-    const detail = errors.length ? JSON.stringify(errors) : 'unknown error';
-    // Code 10000 on purge_cache with a token that could READ the zone =
-    // missing permission (DNS-scoped tokens hit this — the exact live
-    // rehearsal failure): purging needs Zone → Cache Purge → Purge.
-    const hint = errors.some((error) => error.code === 10000)
-      ? ' — the token lacks the Cache Purge permission: edit it at https://dash.cloudflare.com/profile/api-tokens and add Zone → Cache Purge → Purge'
-      : '';
-    throw new Error(`Cloudflare purge failed: ${detail}${hint}`);
+    throw failedCall(`POST ${route}`, (result && result.errors) || [], { env: tokenEnv });
   }
 
   return { status: 'purged', zone, zoneName };

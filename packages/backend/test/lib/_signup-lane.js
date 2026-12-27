@@ -54,22 +54,34 @@ function person(name, { by = 'google', displayName = null, created = CREATED.tim
     : { ...named, emailVerified: true, providerData: [{ providerId: 'google.com', uid: `google-${name}`, email, ...(displayName && { displayName }) }] };
 }
 
-/** The unsigned token the emulator issues an account, for a project of the case's own. */
-function idTokenOf({ uid, email }, projectId) {
-  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const now = Math.floor(Date.now() / 1000);
+/** An unsigned token whose claims are the text `claims`, whatever it says, under `header`. */
+function tokenHolding(claims, header = { alg: 'none', typ: 'JWT' }) {
+  return [JSON.stringify(header), claims, ''].map((part) => Buffer.from(part).toString('base64url')).join('.');
+}
 
-  return `${part({ alg: 'none', typ: 'JWT' })}.${part({
+/**
+ * The unsigned token the emulator issues an account, for a project of the case's own.
+ * @param {object} account - { uid, email }, with no email for an anonymous visitor
+ * @param {string} projectId - The project it is issued for
+ * @param {object} [options]
+ * @param {boolean} [options.expired] - One whose hour is over
+ * @param {object} [options.header] - Another header than the emulator's
+ * @returns {string} The token
+ */
+function idTokenOf({ uid, email }, projectId, { expired = false, header } = {}) {
+  const issued = Math.floor(Date.now() / 1000) - (expired ? 2 * 3600 : 0);
+
+  return tokenHolding(JSON.stringify({
     iss: `https://securetoken.google.com/${projectId}`,
     aud: projectId,
-    auth_time: now,
-    iat: now,
-    exp: now + 3600,
+    auth_time: issued,
+    iat: issued,
+    exp: issued + 3600,
     sub: uid,
     user_id: uid,
     ...(email && { email }),
     firebase: { sign_in_provider: email ? 'google.com' : 'anonymous', identities: {} },
-  })}.`;
+  }), header);
 }
 
 /** The event Google sends for an account made or deleted, from the account as Auth holds it. */
@@ -254,4 +266,4 @@ function assertMailedOnce(mails, { welcome }) {
   assert.deepStrictEqual(mails, [...new Set(mails)], 'and no mail twice');
 }
 
-module.exports = { signupLane, person, idTokenOf, assertMailedOnce, TICKS, CREATED, BROWSER, ACTIVITY };
+module.exports = { signupLane, person, idTokenOf, tokenHolding, assertMailedOnce, TICKS, CREATED, BROWSER, ACTIVITY };

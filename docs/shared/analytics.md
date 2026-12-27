@@ -29,7 +29,7 @@ interop.
 | `adapters/google.js` · `meta.js` · `tiktok.js` | One file per provider: where attribution attaches |
 | `transports/browser.js` | Executes a descriptor against the page globals, guarded ([#306](https://github.com/omegajs-dev/omega/issues/306)) |
 | `consent.js` | The consent seam — `createConsentGate(providerFn)`, categories, `GRANT_ALL` |
-| `attribution.js` | The campaign URL parameters: `UTM_KEYS`, `CLICK_ID_KEYS`, `CAMPAIGN_PARAMS` (GA4's name to its utm key) and `campaignParams(tags)` |
+| `attribution.js` | The campaign URL parameters: `UTM_KEYS` (handed on from its home, `@omega.js/config/utm`), `CLICK_ID_KEYS`, `CAMPAIGN_PARAMS` (GA4's name to its utm key) and `campaignParams(tags)` |
 | `core.js` | GA4 Measurement Protocol semantics (device_id/client_id/user_id derivation, payload shape) |
 | `logger.js` | This package's binding of the one runtime logger, `[@omega.js/analytics:<module>]` ([logging.md](logging.md#the-two-surfaces)) |
 
@@ -257,8 +257,12 @@ BOTH.**
 | Placement | Why | Examples |
 |---|---|---|
 | `server` | The browser cannot be trusted for revenue, and the outcome is only known where it happened | `refund`, `trial_convert`, `trial_lapse`, `subscription_cancel`, `subscription_uncancel`, `subscription_plan_change`, `subscription_renew`, `payment_recovered`, `user_delete` |
-| `client` | The event IS the interaction: nothing server-side ever sees it | `view_item`, `add_to_cart`, `begin_checkout`, `add_payment_info`, `page_view`, `file_download`, `user_terms_action` (on `/agree`: `agree`, `sign_out` or `delete`, once it is done), the exit-popup, consent, notification-permission and account-navigation events |
+| `client` | The event IS the interaction: nothing server-side ever sees it | `view_item`, `add_to_cart`, `begin_checkout`, `add_payment_info`, `page_view`, `file_download`, `user_terms_action` (on `/agree`: `agree`, `sign_out` or `delete`, once it is done; a sign-out in another tab counts too), the exit-popup, consent, notification-permission and account-navigation events |
 | `both` | Ad platforms need the browser signal for retargeting AND the server signal for truth | `sign_up`, `purchase`, `trial_start` |
+
+- **`notification_permission_request` counts a question somebody could see**, and no other. One the browser was answered before is none, and neither is one outside a click in Firefox or Safari, which show nothing then.
+  - A Firefox before 120 and a Safari before 16.4 do not say whether this is a click, so each one counts there.
+  - A yes counts as `notification_permission_grant` and a no as `notification_permission_deny`. A question that was closed counts as neither: the gap is how many closed it.
 
 When both halves fire, both must carry the SAME event id so the platform collapses them into
 one conversion (Meta's deduplication, TikTok's `event_id`). Sending both without the id is
@@ -511,8 +515,8 @@ keys that fire would have carried (providers separated by ` | `, since each summ
 of its own):
 
 ```
-[@omega.js/backend:omega_api] deliverConversion [meta]: sign_up blocked (dev) — nothing sent (event_id=sign_up.<uid>)
-[@omega.js/backend:omega_api] deliverConversion: sign_up → google skipped (not selected) | meta blocked (dev) sent em,fn,ln,external_id,client_ip_address,client_user_agent,fbp; empty ph,ct,st,zp,country,db,ge,fbc | tiktok blocked (dev) sent … (event_id=sign_up.<uid>)
+[@omega.js/backend:omega_api] <request id> uid=<uid>: deliverConversion [meta]: sign_up blocked (dev) — nothing sent (event_id=sign_up.<uid>)
+[@omega.js/backend:omega_api] <request id> uid=<uid>: deliverConversion: sign_up → google skipped (not selected) | meta blocked (dev) sent em,fn,ln,external_id,client_ip_address,client_user_agent,fbp; empty ph,ct,st,zp,country,db,ge,fbc | tiktok blocked (dev) sent … (event_id=sign_up.<uid>)
 ```
 
 A real send is therefore proved the way **Verifying** says below — a live drive read in the

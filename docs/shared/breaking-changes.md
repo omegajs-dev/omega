@@ -17,6 +17,118 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-26: a website asks about notifications at a calm moment, by itself once in 7 days ([#1641](https://github.com/omegajs-dev/omega/issues/1641))
+
+- A signed-in person was asked as each page opened, until they answered. Now omega asks nobody by itself twice in 7 days, and its question comes 60 seconds after the first click on a page ([when a person is asked](../client/modules.md#when-a-person-is-asked)). By hand, for another rest: write `client.pushNotifications.config.timeout`.
+- A page of your own asks with one call, `omega.notifications.ask()`, which waits for no rest. By hand, for code of your own that calls `subscribe()` as a page opens: take it out, or call `ask()` where something happened. Keep `subscribe()` behind a button that says so.
+- `subscribe()` no longer prints its own error, and rejects as before. By hand, for code that counted on that line: print it in your `catch`.
+- `omega.notifications.getToken()` never asks, and answers `null` until notifications are allowed. By hand, for code that counted on its question: call `subscribe()`.
+- `omega.state` is gone: it held the page's service worker alone. By hand, for code that read `omega.state.serviceWorker`: await `omega.serviceWorker.registered`.
+- `autoRequest: 0` also stops the question after a sign-in. By hand, for a brand that has it and wants that question: call `ask({ automatic: true })` on the page people land on, which keeps the 7 days.
+- omega's sign-in pages, checkout and redirects ask nothing by themselves. By hand, for a sign-in page, a checkout or a launcher of your own: write [the quiet lines](../web/frontmatter.md#a-page-that-asks-nothing-about-notifications).
+- A section of `client` that the brand turned off with a bare `false` stays off under a page's own lines about it, where any line turned it on. By hand, for a page that counted on that: add `enabled: true` ([the four sections](config.md#resolution)).
+- The exit popup stays closed while the browser's question is open. By hand: nothing.
+
+## 2026-12-26: one way to ask who is signed in, and pages that are ready for the next person ([#1617](https://github.com/omegajs-dev/omega/issues/1617), [#1616](https://github.com/omegajs-dev/omega/issues/1616), [#1593](https://github.com/omegajs-dev/omega/issues/1593))
+
+- By hand, for code of your own on a page, in an app or in an extension, take the name on the right:
+
+| You wrote | Write |
+|---|---|
+| `omega.auth.listen({ once: true }, callback)`, for one question such as a request | `await omega.auth.getUser()`, a promise of a `User`. The old call throws |
+| the same, for anything that is drawn | `omega.auth.listen(callback)`, which hears every change |
+| `omega.getMainUser()` in a desktop window, `answer.uid` and `answer.document` | `omega.auth.user`, or `await omega.auth.getUser()`: `user.uid`, `user.plan` |
+| `omega.signIn()`, `omega.signOut()` | `omega.auth.signIn()`, `omega.auth.signOut()` |
+
+- `omega.auth.signOut()` in a desktop window signs the whole app out, where it signed out that window alone. By hand: nothing takes its place, since no call signs out one window.
+- `signOut()` answers nothing. By hand, for code that read `success` off it: await it, and catch a failure.
+- `omega.auth.getUser()` is not web-manager's call of that name, which gave the Firebase user or `null` at once. By hand, for code that came over from it: await it, and test `user.authenticated`.
+- `omega.auth.signIn()` and `.omega-signin` work on a website too. By hand, for a website with a `signin` trigger of its own: take it out. It replaces omega's, with a warning in the console.
+- **A brand with no Firebase hears "signed out"** once `omega.initialize()` has run, no longer inside `listen()`. By hand:
+  - code that counted on it at once listens as elsewhere;
+  - code that asked `omega.auth.state` whether the brand has Firebase asks `omega.firebaseApp`, since the state is no longer `null` there.
+- A listener gets the state it heard before as its second argument, `callback(state, last)`. By hand, for code that kept the last `uid` itself: it can use that ([the rule](../web/page-contract.md#what-a-page-draws-in-code)).
+- **A `FormManager` form is emptied when somebody else signs in.** By hand, for a page that emptied it itself: take that out. For a page that draws something beside the fields: clear it at the form's `reset` event.
+- `formManager.reset()` opens a form again that was sent, or is being sent from its own `submit` handler. By hand, for a page that counted on it staying closed: leave the call out. `resetOnSuccess: true` empties a form with `allowResubmit: false` and keeps it closed.
+- `formManager.throwFieldErrors()` only throws, and the fields are marked as the submit ends. By hand, for a `submit` handler that caught that error and threw another one, or none: throw the same error on.
+- `/admin/studio` asks for the admin role, as the other admin pages do. By hand: give the role to each person of your team who works there, on `/admin/users`.
+- No admin page shows the chat. By hand: nothing.
+- The account page's team part no longer fills a `#pending-invites` list, which no page of omega holds. Its "cancel" button never cancelled an invite. By hand, for a page of your own with that list: fill it in the page's own script.
+
+## 2026-12-26: a log line names the person it is about ([#1194](https://github.com/omegajs-dev/omega/issues/1194))
+
+- A backend line has `uid=<id>` right after the id of its request, as soon as the person is known ([whose line it is](logging.md#whose-line-it-is)). A website, an app and an extension say who is signed in at each change. By hand: nothing.
+- By hand, for an alert or a filter of your own that reads the front of a backend line: `uid=<id>` can stand before the colon.
+- By hand, for a line of your own that prints an address or a name: print the user id, or nothing. In a backend `ctx.forUser(uid)` names another account than the caller ([how](../backend/index.md#context-ctx)).
+
+## 2026-12-26: omega says which permission a key lacks ([#1523](https://github.com/omegajs-dev/omega/issues/1523))
+
+- When a service refuses a call for a missing permission, `omega manage` names the key or the sign-in, the permission and where to add it ([how](../manager/index.md#when-a-key-or-a-sign-in-lacks-a-permission)).
+- By hand: run `npx omega manage` once. Its summary names each permission that is missing, and under it the whole list of that key. Add them all in one go.
+  - A Cloudflare token is best given its whole list, the "Edit" ones and "Cache Purge". One token then serves every brand of a company.
+  - A Beehiiv key needs `identify:read` for the check. Without it the run warns once and goes on.
+  - A Sentry token cannot be changed: make a new one. `team:read` is no longer needed.
+- `web-analytics` without "Account Settings" fails its step, and the command exits 1, where it warned. By hand, for a brand that wants no Web Analytics: `edge.providers.cloudflare.webAnalytics.enabled: false`.
+- A Google box left empty is noticed: the service that needs it asks for a new sign-in in a terminal. By hand: tick every box.
+
+## 2026-12-26: a page, an app and `GET /omega/brand` hold no setup values ([#1580](https://github.com/omegajs-dev/omega/issues/1580))
+
+- A page, an app and `GET /omega/brand` no longer hold the setup values of `analytics`, `captcha`, `company`, `listings`, `monitoring` and `payment` ([what they hold](config.md#the-browser-subset-one-client-flag-one-omega_build_json-one-buildjs-894-743)). `brand.contact.carbonCopy`, who gets a copy of each email, reaches neither.
+- By hand, for page code that reads one: ask a route of the brand's own backend for it, or write the value under `client`.
+- `omega.config.listings` is gone from an extension's pages, and `omega.config.app` holds `productName` alone. By hand:
+  - a page that links to its store listing writes the address itself, or under `client`;
+  - an app reads its version from `omega.getVersion()`.
+- `GET /omega/brand` answers `brand`, `connections`, `payment` and `cloud`, and no `repo` and no `reviews`. By hand, for a program that reads one: put it in a route of your own.
+- **A packaged desktop app held the whole config of the brand and its company**, the billing account and the admins' addresses among it, in files anyone can open. No key and no password was in it. The main process gets a page's sections now and the ones it reads itself.
+  - By hand, for main-process code that reads another section of `omega.config`: write the value under `client`. A remote script that reads one gets nothing either.
+  - By hand, for a desktop app that is out: ship a new version. The one that is installed still holds them.
+- A page that turns off a whole section or one provider under its own `config:` is given it as off, where the site's own stood in. By hand: nothing.
+
+## 2026-12-26: a mailing list is collected by itself, and omega's own mail to it has a switch ([#1568](https://github.com/omegajs-dev/omega/issues/1568))
+
+- `marketing.newsletter.enabled` is on by default. It says that the Beehiiv list is collected and that a person can send to it. omega's four monthly sales and its weekly AI newsletter have a switch each, `recurring.enabled`, off by default ([the four switches](../backend/marketing-campaigns.md#what-omega-sends-by-itself)).
+- By hand, for a brand that wants its sales or its AI newsletter to go on: write `recurring: { enabled: true }` under `marketing.campaigns` or `marketing.newsletter`. The brand's file or its company's will do. Do it before the next backend deploy.
+- By hand, for a brand that wrote `marketing.newsletter.enabled: false` only to stop the AI newsletter: delete that line, so Beehiiv collects.
+- By hand, for a brand that wants no Beehiiv: keep `false` there, or pick "Disable" when `omega manage` asks for the key. It asks each brand with a backend and no `BEEHIIV_API_KEY`.
+- The sales a brand has already stay in its admin calendar and are skipped each month. By hand: delete them there. They do not come back.
+- An account made before is not added to Beehiiv by this. It gets there with its next payment, or when its owner opts in again. By hand, for one account: `PUT /marketing/contact` with its `uid`, as an admin.
+- **A campaign that names no list goes out through SendGrid alone**, where it went to every list that was on. By hand, for one that should reach Beehiiv: tick "Newsletter" in the admin calendar, or write `providers: ['campaigns', 'newsletter']`.
+- With `marketing.prune.enabled: true` the monthly clean-up covers Beehiiv too, by Beehiiv's own numbers ([contact pruning](../backend/marketing-campaigns.md#contact-pruning)). By hand: nothing.
+- The reminders for a cart left behind stay on. By hand, to stop them: write `payment.cartReminders.enabled: false`.
+
+## 2026-12-26: the links of every mail carry the brand's `utm_` values ([#1621](https://github.com/omegajs-dev/omega/issues/1621))
+
+- One config section, `utm`, sets the `utm_` values on the links of every mail or of one kind ([the section](../backend/email-system.md#utm-auto-tagging)). It turns them off too. A brand that writes nothing keeps its values, but for the ones below.
+- By hand, for a report that filters on an old value: take the new one.
+
+| Mail | It said | It says |
+|---|---|---|
+| The feedback mail | `utm_source=feedback-request-email`, `utm_campaign=amazon-100-giftcard-promo` | `utm_source=<the brand's id>`, `utm_campaign=engagement_feedback` |
+| A newsletter written by hand | `utm_content=marketing` | `utm_content=newsletter` |
+
+- omega's five built-in campaigns carry no values of their own. One a brand has already keeps the values stored in it, and those win over the config. By hand, to let the config reach it: open it in `/admin/calendar`, empty its utm fields and save.
+- A mail your code hands over as a complete page (`html`) is tagged now, and so is a finished Beehiiv body (`contentHtml`). By hand, for one with a signed link: send it with `utm: false`.
+
+## 2026-12-26: a key only `omega manage` reads stays on your computer ([#1580](https://github.com/omegajs-dev/omega/issues/1580))
+
+- omega took a key it did not know for one of the brand's own, and sent it to every target. So eight keys that only `omega manage` read went out from the `.env` of a brand or its company. They landed in the secrets of the brand's GitHub repo and in the live backend's `.env`.
+- Five have a row now and are sent nowhere: `MRLOGO_API_KEY`, `LOGO_API_ID_TOKEN`, `APPLE_KEYCHAIN_PASSWORD`, `DIRECTORY_SERVICE_ACCOUNT` and each `OMEGA_ACCOUNT_PASSWORD__<EMAIL>` ([what a row says](config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)). `omega manage` reads them as before.
+- Three did nothing and are gone: `SLAPFORM_API_KEY`, `CHATSY_API_KEY` and `REPLYIFY_API_KEY`. By hand: delete their lines first. A line that stays is still sent, as a key of the brand's own.
+- By hand, for a brand or a company with one of the eight in its `.env`:
+  1. Delete the copy of each on GitHub: `gh secret delete <KEY> --repo <the brand's repo>`.
+  2. Deploy the backend once, so its uploaded `.env` loses them.
+  3. Change a password that was sent.
+- `omega manage` no longer writes `.omega/secrets/google-oauth.json`, which nothing read. By hand: delete the file.
+- **Seven names are omega's own now**: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_REQUEST`, `APPLE_PRIVATE_KEY`, `APPLE_PROFILE`, `GOOGLE_SIGN_IN`, `FIREBASE_SIGN_IN` and `GCLOUD_SIGN_IN`. A key under one of them reaches no target any more. By hand, for code of your own that reads one, for Sign in with Apple say: give the key another name.
+- The brand's Firebase key names the project where the config names none ([the order](../backend/cli-logs.md)). By hand: nothing, or write `cloud.config.projectId`.
+- `WIN_TIMESTAMP_URL` has a row too, and goes to the desktop app alone. By hand, for a brand with a desktop app: commit `.github/workflows/desktop-build.yml`, which gains its line at the next omega command there.
+
+## 2026-12-26: every use is counted, also when many requests come at once ([#1619](https://github.com/omegajs-dev/omega/issues/1619))
+
+- Requests of one person at the same moment were counted as one. Each counts now, on the account, its mirror records and a visitor's counter ([what a limit does then](../backend/usage-rate-limiting.md#many-requests-at-once)). By hand: nothing, unless a line below names you.
+- By hand, for code that calls `ctx.usage.write(feature)` itself: hand it the number too, `ctx.usage.write(feature, amount)`. Without it the call ends in a 500.
+- A mirror record is added to, and the daily and the monthly reset clear it, where each use wrote the account's numbers there. By hand: nothing.
+
 ## 2026-12-25: every backend function runs on Cloud Functions v2 ([#1533](https://github.com/omegajs-dev/omega/issues/1533))
 
 - omega's functions keep their names and run on v2, on Node 24, with 512 MB of memory and a whole processor. Google does not move a function to v2 under its own name, so a live project's old ones are deleted once.
@@ -85,7 +197,7 @@ input, not its implementation. The legacy repos stay read-only reference
 | You wrote | Write |
 |---|---|
 | `omega.openAuthFlow()` in a desktop app's main process | `omega.auth.signIn()` |
-| `omega.auth.openPage()` on an extension page | `omega.signIn()`, which a desktop window has too |
+| `omega.auth.openPage()` on an extension page | `omega.auth.signIn()`, which a desktop window has too |
 | `omega.auth.openPage({ path })`, for another page of the website | `omega.extension.tabs.create({ url })` |
 | `omega.getAuthUrl()`, and opened the address yourself | `omega.auth.signIn()`, which opens it. No app takes the answer of an address made another way |
 | `omega.auth.handleToken(token)` in an `auth/token` route of your own | `omega.auth.finishSignIn(ctx.url)`, with the whole address |
@@ -94,7 +206,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - `omega.authFlow` is gone, and `authSourceTabId` is no longer in the website's address. By hand, for code that reads one: take it out.
 - An extension's "Sign in" opens the website's `/signin`, where it opened `/token`: somebody signed out sees the sign-in form first, not the sign-up form. By hand: nothing.
-- `omega.signOut()` on an extension page is new. It signs the whole extension out, and `.omega-signout` runs it. By hand: nothing.
+- `omega.auth.signOut()` on an extension page signs the whole extension out, through the background, and `.omega-signout` runs it. By hand: nothing.
 - `omega.auth.signOut()` in an extension's background signs every open page out too, where it ended the background's own session alone. By hand, for background code that tells the pages itself: take that out.
 - **A desktop window that shows your website follows the app's sign-in and sign-out** ([auth.md](../desktop/auth.md#a-window-that-shows-the-website)). By hand, for a brand that passes them on to such a window itself: take that code out.
 - **A window of your own that shows neither the app's `dist` files nor the brand's website is handed no sign-in token.** By hand, for one that signed in that way: show one of the two in it.
@@ -113,7 +225,7 @@ input, not its implementation. The legacy repos stay read-only reference
 - **A page that says who may see it under a bare `auth:` fails its build**, since `auth` is a section of the config now. It got a warning, and was open to everybody. By hand: write it under `config.client.auth` ([frontmatter.md](../web/frontmatter.md#config--omegajson5-overridden-for-this-page)).
 - `client.pushNotifications.enabled: false` turns every question about notifications off, the one after a sign-in and a payment too, and takes the push card off the account page.
   - `omega.notifications.subscribe()` answers `{ subscribed: false, token: null }` then, where it asked. By hand, for code of your own: no check of the setting is needed first.
-  - By hand, for a brand that only meant the question that comes after a while: leave it on, and write `client.pushNotifications.config.autoRequest: 0`.
+  - By hand, for a brand that only meant the question that comes by itself: leave it on, and write `client.pushNotifications.config.autoRequest: 0`. That stops the one after a sign-in too, and a confirmed receipt still asks.
 - A website whose brand declares no backend target calls none: no sign-up details, no wakeup, nobody led to `/agree`. By hand, for a website used alone whose backend lives in another repo: write `backend: { type: 'backend' }` under its `targets`.
 - A brand with no logo has its name where the logo stands, and no broken image. By hand: nothing.
 - `benefits_title` and `benefits_note` set the two fixed lines beside the sign-up form, in the page's data file. By hand: nothing.
@@ -150,7 +262,6 @@ input, not its implementation. The legacy repos stay read-only reference
 - **The key `auth` in the app's store is main's own.** No window can read it, change it or hear of it ([storage.md](../desktop/storage.md#the-keys-main-keeps-for-itself)). By hand, for an app that keeps a value of its own under `auth`: move it to another key in the same release, since the first start writes over it.
 - The key `signIn` in the app's store is main's own too. By hand, for an app that keeps a value of its own there: move it to another key.
 - A link that opens the app reaches its route once the account is there, ten seconds later at most. By hand: nothing.
-- **`omega.getMainUser()` answers a `User`**, the class of `omega.auth.user`, where it gave `{ uid, document, identity }`. By hand: read `user.uid` and `user.plan` in place of `answer.uid` and `answer.document`, and drop your own `new User(...)`.
 
 ## 2026-12-25: a development app and extension sign in to the local backend ([#1535](https://github.com/omegajs-dev/omega/issues/1535))
 
@@ -172,7 +283,9 @@ input, not its implementation. The legacy repos stay read-only reference
 ## 2026-12-25: a copied brand no longer takes the real one's place ([#1485](https://github.com/omegajs-dev/omega/issues/1485))
 
 - `~/.omega/brands.json` keeps the folder it names for as long as that folder holds the brand. A run in a copy says so and changes nothing ([a brand in two folders](../manager/company.md#a-brand-in-two-folders)).
-- By hand, on a computer whose list names the wrong folder today: delete or rename that folder, or delete the brand's line in the file, then run any omega verb in the right one. A run there no longer takes the line back by itself.
+- By hand, on a computer whose list names the wrong folder today: delete or rename that folder, or delete the brand's line in the file, then run any omega verb in the right one.
+  - A wrong folder in the computer's temp folder needs nothing of that: a run in the right one takes the line back ([how](../manager/company.md#a-copy-in-the-temp-folder)).
+  - A line whose folder is inside an `@omega.js` package, such as `my-app`, is a template of omega's. By hand: delete it.
 - A company whose folder is gone from where the list names it prints one line. By hand: run any omega verb in the company's folder once.
 - A Google sign-in with no `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` stops and names the folders it read, also while a saved sign-in is still good. By hand: put the key in the `.env` it names.
 - Connecting an account, and refreshing one, answer 500 where the brand set no client id for that service. By hand: write `CONNECTIONS_<PROVIDER>_CLIENT_ID`.
@@ -265,7 +378,7 @@ input, not its implementation. The legacy repos stay read-only reference
 ## 2026-12-25: a link in an email keeps every value it carries ([#1569](https://github.com/omegajs-dev/omega/issues/1569), [#1586](https://github.com/omegajs-dev/omega/issues/1586), [#1570](https://github.com/omegajs-dev/omega/issues/1570))
 
 - A button or a link with two or more values arrived with the first one alone. A campaign's own `utm_` values reach the button and the footer too, not the text alone. By hand: nothing.
-- omega adds `utm_` values to every link of a mail, so a signed link to a file breaks ([why](../backend/email-system.md#utm-auto-tagging)). By hand: put such a file on a page of your site and link to that page.
+- omega adds `utm_` values to every link of a mail, so a signed link to a file breaks ([why](../backend/email-system.md#utm-auto-tagging)). By hand: send that mail with `utm: false`.
 - An abandoned cart's mails name the product and its price, open that checkout, and promise no discount. By hand: nothing.
 - A mail greets by a stored first name only when it is one: letters, spaces, apostrophes, hyphens and the dots of initials, up to 40 characters ([what counts](../backend/email-system.md#personalization)). Anything else, such as a web address or a digit, is greeted as a person with no name, and stays off the mailing lists. By hand: nothing.
 
@@ -298,11 +411,12 @@ input, not its implementation. The legacy repos stay read-only reference
 - A website used alone keeps the file at its own root. Where the old one had no markers, its line `translations/** linguist-generated=true` ends up under Custom. By hand: delete it, or leave it.
 - A website's deploy warns of a link to a page that is not there, right before it publishes ([the link check](../web/test-framework.md#the-internal-link-check)). The site goes out all the same. `omega test` alone named one. By hand: fix the link, or excuse it in `config/link-exceptions.json5`.
 
-## 2026-12-24: the newsletter and the monthly prune are off until a brand turns them on ([#1544](https://github.com/omegajs-dev/omega/issues/1544))
+## 2026-12-24: the monthly prune is off until a brand turns it on ([#1544](https://github.com/omegajs-dev/omega/issues/1544))
 
-- `marketing.newsletter.enabled` and `marketing.prune.enabled` are off by default, and only `true` turns one on ([marketing-campaigns.md](../backend/marketing-campaigns.md#contact-pruning)). `omega manage` took both as on, a running backend as off, and a `null` turned them on.
-- By hand, to have either job: write `enabled: true` under the shared `marketing`, in the brand or its company.
-- By hand, for a brand that writes them under `targets.backend` alone: move the lines up to the shared `marketing`, the only ones `omega manage` reads.
+- `marketing.prune.enabled` is off by default, and only `true` turns it on ([marketing-campaigns.md](../backend/marketing-campaigns.md#contact-pruning)). `omega manage` took it as on, a running backend as off, and a `null` turned it on.
+- By hand, to have the job: write `prune: { enabled: true }` under the shared `marketing`, in the brand or its company.
+- By hand, for a brand that writes a switch of `marketing` under `targets.backend` alone: move the line up to the shared `marketing`, the only one `omega manage` reads.
+- The switches of the newsletter: [the note on the two lists](#2026-12-26-a-mailing-list-is-collected-by-itself-and-omegas-own-mail-to-it-has-a-switch-1568).
 - A running backend lays no sample config of omega's under the brand's any more, so a brand that names none of its own has:
   - no error reports sent to a sample Sentry address. By hand, for reports of your own: write `monitoring.providers.sentry.dsn`;
   - no Trustpilot review asked for after good feedback. By hand, to go on asking: write `reviews: { sites: ['trustpilot.com'] }`;
@@ -799,7 +913,7 @@ input, not its implementation. The legacy repos stay read-only reference
   - The services re-derive most facts; an interactive manage asks again for the VAPID pair and for each confirmation.
   - By hand: copy each fact the [Two homes, not three](#two-homes-not-three--the-omegastatejson-cache-retired-434) table names to its home, then delete those sections, keeping `deploy` and every other record section.
 - **`.omega/deploys.json`**: its records are unread, so each target reads "not deployed yet" until its next deploy. By hand: copy each record under the `deploy` section of `.omega/state.json` (a record already there wins), then delete the file.
-- **`.omega/secrets/oauth.json`**: unread, so the cloud service's Google sign-in step finds no client. By hand: write `.omega/secrets/google-oauth.json` as `{ "clientId": <googleClientId>, "clientSecret": <googleClientSecret> }` and delete `oauth.json`.
+- **`.omega/secrets/oauth.json`**: nothing reads it. By hand: delete it.
 
 ## 2026-12-17: the assets service names macOS `mac` ([#1384](https://github.com/omegajs-dev/omega/issues/1384))
 
@@ -847,10 +961,10 @@ input, not its implementation. The legacy repos stay read-only reference
 - Inside the brand's own zone, config is the whole list: worker routes; cache, redirect, configuration, security and response header rules; and email forwarding rules that config does not name are removed, hand-made ones included. A catch-all config does not ask for is turned off ([edge.md](../manager/edge.md#what-the-edge-steps-delete)).
 - An empty or unset list removes everything of its kind, and `domain.email.forwarding: false` removes every forwarding rule.
 - Account-wide workers are still removed only when they carry this brand's `omega:<brand.id>` tag alone.
-- The `workers` step reads the account's workers and the zone's routes on every apex brand's walk, so `CLOUDFLARE_TOKEN` needs "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level). A token without either fails the step, naming the missing permission.
+- The `workers` step reads the account's workers and the zone's routes on every apex brand's walk, so `CLOUDFLARE_TOKEN` needs the permissions for both. A token without either fails the step, naming the missing one.
 - It hits every apex brand: the first walk after this change removes whatever the zone holds and config does not name.
 - By hand, per brand, before the next `npx omega manage`:
-  - add "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level) to `CLOUDFLARE_TOKEN` in the Cloudflare dashboard, the Edit form of each to write or delete a worker or route;
+  - give `CLOUDFLARE_TOKEN` [its whole list of permissions](#2026-12-26-omega-says-which-permission-a-key-lacks-1523) in the Cloudflare dashboard;
   - move any hand-made rule, worker route or forwarding rule the zone should keep into `config/omega.json5`; `npx omega manage --dry-run` prints a `− Removing:` line naming what would go.
 
 ## 2026-12-14: the omega plugin has one name, and omega never moves a machine's `omega` marketplace ([#1318](https://github.com/omegajs-dev/omega/issues/1318), [#1313](https://github.com/omegajs-dev/omega/issues/1313))
@@ -989,7 +1103,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - The target checks inside `omega test` and `omega dev` read and write local files only. The live campaign check, the live index sync and the storage lifecycle check are gone, and so are the `--offline` and `--seed-campaigns` flags.
 - A missing `firestore.indexes.json` takes the framework template; it is no longer pulled from the live project.
-- The five recurring marketing campaigns (`_recurring-*`) come from the deployed backend: its frequent campaign cron creates any that is missing and puts back their enforced fields on every run, unless `marketing.campaigns.enabled` is false. Nothing to do by hand.
+- omega's five recurring marketing campaigns (`_recurring-*`) come from the deployed backend. Its frequent campaign cron creates a missing one and puts back the enforced fields, while the campaign's list and its `recurring.enabled` switch are both on. That switch is off by default. By hand, for a brand that wants them: [turn it on](#2026-12-26-a-mailing-list-is-collected-by-itself-and-omegas-own-mail-to-it-has-a-switch-1568).
 - By hand: drop `--offline` and `--seed-campaigns` from any script that passes them. Pull live indexes with `npx omega indexes --target=<backend>`, and deploy them with `npx omega deploy`.
 - By hand, the storage lifecycle policy the removed check set on the live project, one delete rule per bucket:
   - `gs://us.artifacts.<projectId>.appspot.com` (the Cloud Functions build artifacts) deletes objects older than 1 day, and `gs://bm-backup-firestore-<projectId>` (the Firestore backups) those older than 30 days.
@@ -1039,7 +1153,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
-| A word in a campaign's `settings.providers` (a `marketing-campaigns` doc, `POST`/`PUT /marketing/campaign`, `sendCampaign()`) | A word that is no role (`sendgrid`, `beehiiv`, a typo) was dropped in silence, so the campaign went to the roles left in the list, or to none. The admin calendar's checkboxes wrote `sendgrid` and `beehiiv` | Only the role words `campaigns` and `newsletter`. Any other word fails the campaign with a coded 400 naming it (keyed by that word in the results), and nothing is sent on any role, so the cron marks it `failed` ([marketing-campaigns.md](../backend/marketing-campaigns.md#campaign-types)). It hits a stored campaign, or a caller of your own, still naming a provider | In every pending or recurring `marketing-campaigns` doc and every caller of your own, write `sendgrid` as `campaigns` and `beehiiv` as `newsletter` in `settings.providers`, or drop the key to send through every role that is on |
+| A word in a campaign's `settings.providers` (a `marketing-campaigns` doc, `POST`/`PUT /marketing/campaign`, `sendCampaign()`) | A word that is no role (`sendgrid`, `beehiiv`, a typo) was dropped in silence, so the campaign went to the roles left in the list, or to none. The admin calendar's checkboxes wrote `sendgrid` and `beehiiv` | Only the role words `campaigns` and `newsletter`. Any other word fails the campaign with a coded 400 naming it (keyed by that word in the results), and nothing is sent on any role, so the cron marks it `failed` ([marketing-campaigns.md](../backend/marketing-campaigns.md#campaign-types)). It hits a stored campaign, or a caller of your own, still naming a provider | In every pending or recurring `marketing-campaigns` doc and every caller of your own, write `sendgrid` as `campaigns` and `beehiiv` as `newsletter` in `settings.providers`. For both, name both: `['campaigns', 'newsletter']`. With the key dropped the campaign goes out through `campaigns` alone |
 | The newsletter generator's result (`generators/newsletter.js` `generate()`) | The topical tags came back as `tags`, and the generator created its own Beehiiv post before the campaign send created a second one | The tags come back as `contentTags`, which the campaign send carries as the post's tags, and the result gains `report`, the report email's facts. The generator creates no post: `sendCampaign()` publishes the one post. It hits code of your own that calls `generate()` and reads `tags` | Read `contentTags` where your code read `tags` |
 | `assets.beehiivPostId` on a generated `marketing-campaigns` doc | The id of the post the generator created | Gone. The one post's id is the doc's `results.newsletter.id`, written from the campaign send | Read `results.newsletter.id` where you read `assets.beehiivPostId`. Docs already written keep their old field |
 
@@ -1084,7 +1198,7 @@ input, not its implementation. The legacy repos stay read-only reference
 |---|---|---|---|
 | The auth return-destination query param (web, desktop, extension, backend CLI) | `authReturnUrl` on `/signin`, `/signup`, `/reset` and `/token`, in desktop's `getAuthUrl()` chain, in the extension's `omega.auth.openPage({ authReturnUrl })`, and in the URL `npx omega auth:token --return` prints; the web helper `updateAuthReturnUrl()` | `returnUrl` on every hop. A desktop app and an extension build no such address themselves: `omega.auth.signIn()` opens it. Nothing reads the old name, so an `authReturnUrl` is ignored and the auth page goes to its default ([web/libs.md](../web/libs.md#the-way-back-after-a-sign-in)). It hits every brand whose own code builds an auth link or calls either name, and every INSTALLED desktop or extension app built before this release: its sign-in never returns to the app | Rename `authReturnUrl` to `returnUrl` in every link and redirect of your own, take the call of `updateAuthReturnUrl()` out (a page with the policy `unauthenticated` keeps the address for its tab by itself), and start an app's sign-in with `omega.auth.signIn()`. Then ship the desktop and extension apps alongside the website deploy |
 | `brand.contact.person` (config) and the signup emails' signoff | `brand.contact.person` (`name`, `firstName`, `image`, `url`, `urlText`) in `omega.json5`; the welcome, discount-nudge and checkup emails signed off as that person and failed without one | Gone from the config schema: a config still carrying it fails the load as an undeclared key. The three sends sign off as the brand's team, and a send names a person only when its caller passes its own `personal` signoff ([backend/email-system.md](../backend/email-system.md)). It hits every brand whose config carries the block | Run `npx omega migrate --execute` at the brand root: it deletes `brand.contact.person`. By hand, delete the block from `config/omega.json5` |
-| Desktop sign-out on a failure (main and renderer) | Main's `omega.auth.signOut()` and the renderer's `omega.signOut()` resolved `{ success: false, error }` when the Firebase sign-out failed, so the `.omega-signout` trigger showed its success notice | Both resolve `{ success: true }` or reject with the Firebase error; a failed sign-out broadcasts nothing, and the trigger shows its failure notice ([desktop/auth.md](../desktop/auth.md#sign-out-flow)). It hits desktop code that reads `success` off either call | Wrap each call your own code makes in `try`/`catch` (or `.catch()`) where it read `success`, and await it, so a failure is never an unhandled rejection |
+| Desktop sign-out on a failure (main and renderer) | Main's `omega.auth.signOut()` and the renderer's `omega.signOut()` resolved `{ success: false, error }` when the Firebase sign-out failed, so the `.omega-signout` trigger showed its success notice | Both are `omega.auth.signOut()`, which answers nothing and rejects with the Firebase error; a failed sign-out broadcasts nothing, and the trigger shows its failure notice ([desktop/auth.md](../desktop/auth.md#sign-out-flow)). It hits desktop code that reads `success` off either call | Wrap each call your own code makes in `try`/`catch` (or `.catch()`) where it read `success`, and await it, so a failure is never an unhandled rejection |
 | A brand's own top-level keys on the user document (account, every surface) | The account schema's root stripped every key it did not declare, so a brand's `users/{uid}.notes` never reached `User`, `ctx.user`, desktop main's or the extension background's `auth.user`, or `toJSON()`; a stored `plan` was ignored | The root passes a brand's own top-level keys through into `User` on every surface ([client/modules.md](../client/modules.md)). A stored key named like a `User` property (`authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid`, `toJSON`, `profile`) throws, naming it, and the framework Firestore rules now deny a client write of any of those names. It hits a brand whose user documents still carry a legacy top-level `plan` (that user's `User` throws), and code that counted on an unknown key being stripped from `toJSON()` or an API response | Run `npx omega manage --migration=users` at the brand root to audit, then `--migration=users --execute`: it deletes a legacy top-level `plan` (folding it into `subscription` when the document has none). Rename any other stored key of your own that carries one of those names, and stop writing a key you never meant to keep |
 
 ## 2026-10-19: the Jekyll-era filters take `omega_*` names ([#830](https://github.com/omegajs-dev/omega/issues/830))
@@ -1169,7 +1283,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
-| Cloudflare Web Analytics on the brand zone | A dashboard switch only; the manager never touched it | `edge.providers.cloudflare.webAnalytics.enabled`, default `true`, reconciled by the edge service's `web-analytics` operation. The first manage run of a brand whose zone has no Web Analytics site CREATES one with automatic install, so the zone starts injecting the beacon, which sits outside the consent gate. Every update sends `auto_install: true`, so a site set up for a hand-installed snippet becomes an automatic one ([edge.md](../manager/edge.md)) | A brand that must not carry the beacon sets `edge.providers.cloudflare.webAnalytics.enabled: false` in `config/omega.json5` before its next manage run. Add "Account Settings Write" to `CLOUDFLARE_TOKEN`, or the operation warns and skips |
+| Cloudflare Web Analytics on the brand zone | A dashboard switch only; the manager never touched it | `edge.providers.cloudflare.webAnalytics.enabled`, default `true`, reconciled by the edge service's `web-analytics` operation. The first manage run of a brand whose zone has no Web Analytics site CREATES one with automatic install, so the zone starts injecting the beacon, which sits outside the consent gate. Every update sends `auto_install: true`, so a site set up for a hand-installed snippet becomes an automatic one ([edge.md](../manager/edge.md)) | A brand that must not carry the beacon sets `edge.providers.cloudflare.webAnalytics.enabled: false` in `config/omega.json5` before its next manage run. Give `CLOUDFLARE_TOKEN` "Account Settings", or the operation fails and names it |
 
 ## 2026-10-02: the backend refuses a connection provider that is not enabled ([#1071](https://github.com/omegajs-dev/omega/issues/1071))
 
@@ -1196,7 +1310,6 @@ input, not its implementation. The legacy repos stay read-only reference
 |---|---|---|---|
 | The repo block's owner | `repo: { provider: 'github', org: 'Acme-Org' }` | `repo: { provider: 'github', owner: 'Acme-Org' }`: a GitHub user or org, GitHub's own word for it. The strict schema refuses `repo.org`, naming `npx omega migrate` | Run `npx omega migrate --execute` at the brand root: it moves `repo.org` to `repo.owner` |
 | `omega onboard`'s owner flag | `--org=<owner>` | `--owner=<owner>`; `--org` is no flag at all, so it writes no `repo` block | Type `--owner` where a script passed `--org` |
-| The `/brand` payload's `repo` | `{ provider, org }` | `{ provider, owner }` | A client reading `repo.org` from the payload reads `repo.owner` |
 | A seo content item's owner override | `org` on an item of `seo.github.content` | `owner` on the item. The strict schema refuses `seo.github.content[<i>].org`, naming `npx omega migrate`, at load, in `config/omega.json5` and in the `config/seo.json5` sidecar alike | Run `npx omega migrate --execute` at the brand root: it moves each item's `org` to `owner`, in `config/omega.json5` and in `config/seo.json5` |
 
 ## 2026-10-01: a default desktop format owes its keys ([#1035](https://github.com/omegajs-dev/omega/issues/1035))
@@ -1341,12 +1454,12 @@ and its banners keep their names.
 | Web page features | `omega.library().showExitPopup()` and the rest of the `omega.library()` / `omega._library` bag | Properties of the web instance: `omega.appearance`, `omega.shell`, `omega.motion`, `omega.exitPopup.show()` (`exitPopup` is null when the popup is off) | Rewrite each `omega.library()` read to the property |
 | Client accessors | `omega.auth()`, `omega.utilities().escapeHTML(x)`, `omega.firestore()`, `omega.bindings()`, `omega.storage()`, `omega.dom()`, `omega.sentry()`, and the rest | `omega.auth`, `omega.utilities.escapeHTML(x)`, `omega.firestore`, `omega.bindings`, `omega.storage`, `omega.dom`, `omega.sentry` | Drop the `()` after every module name; a missed site throws `is not a function` |
 | `@omega.js/client` default export | A live singleton, imported anywhere | The base class `Omega` and no instance: web, the extension page contexts and the desktop renderer each export the one instance | Import the instance from the host framework (`@omega.js/web/runtime`, the extension context, `@omega.js/desktop/renderer`), never from `@omega.js/client` |
-| The signed-in user | `auth.getUser()` (the Firebase profile, or null), `auth.isAuthenticated()`, `auth.resolveSubscription(account)` | `auth.user`, a `User`: `authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid`, the stored fields (`user.roles`, `user.subscription`), and `user.profile.{displayName,photoURL,emailVerified}` | Replace each call with the property. A `if (user)` check reads `user.authenticated`, since `auth.user` is never null |
+| The signed-in user | `auth.getUser()` (the Firebase profile, or null), `auth.isAuthenticated()`, `auth.resolveSubscription(account)` | `auth.user`, a `User`: `authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid`, the stored fields (`user.roles`, `user.subscription`), and `user.profile.{displayName,photoURL,emailVerified}` | Replace each call with the property. A `if (user)` check reads `user.authenticated`, since `auth.user` is never null. `auth.getUser()` is another call today: a promise of that `User` |
 | The auth listener state | `auth.listen((state) => …)` with `{ user, account, resolved, accountDenied }` | `{ user, denied }`: `user` is the one `User`, `denied` is true only when rules refused the account read. `auth.reload()` re-reads the account and resolves with the new state | Read `state.account.*` and `state.resolved.*` off `state.user`, and `state.accountDenied` as `state.denied` |
 | Bindings | Three roots: `auth.user` (the Firebase profile), `auth.account.*` and `auth.resolved.*` | ONE root, `auth.user`: `auth.user.plan`, `auth.user.active`, `auth.user.roles.admin`, `auth.user.profile.displayName`, `auth.user.profile.photoURL`. `usage` stays its own root | Rewrite each `data-omega-bind`: `auth.account.x` and `auth.resolved.x` read `auth.user.x`, `auth.user.displayName` reads `auth.user.profile.displayName`, and `@show auth.user` reads `@show auth.user.authenticated` |
 | `FormManager` | `new FormManager('#form', options)`, the class importing the singleton | `new FormManager(omega, '#form', options)` | Pass the instance first |
 | Click triggers | `registerTrigger('name', handler)` from `@omega.js/client/modules/triggers.js` | `omega.triggers.register('name', handler)` | Rewrite each registration; the class stays `omega-<name>` |
-| Extension auth page and messaging | `openAuthPage()`; `messenger.onMessage = (message, sender, sendResponse) => { }`; `messenger` absent in background and offscreen | `omega.signIn()`; `messenger.onMessage(handler)`, which returns the unsubscribe; `messenger` on every context, and background's `omega.auth.user` built from the whole account document | Rewrite the call and every `onMessage` assignment |
+| Extension auth page and messaging | `openAuthPage()`; `messenger.onMessage = (message, sender, sendResponse) => { }`; `messenger` absent in background and offscreen | `omega.auth.signIn()`; `messenger.onMessage(handler)`, which returns the unsubscribe; `messenger` on every context, and background's `omega.auth.user` built from the whole account document | Rewrite the call and every `onMessage` assignment |
 | Desktop main auth | `manager.omega` (the client bridge): `getCurrentUser()`, `onAuthChange(fn)`, `getResolvedPlan()`, `getResolvedRoles()` | `omega.auth`: `.user` (a `User` built from the whole account document), `.listen(fn)`, `.signIn()`, `.signOut()`, `.getIdToken()` | `getCurrentUser()` reads `omega.auth.user`, `onAuthChange` is `listen`, and the plan and roles read `omega.auth.user.plan` and `omega.auth.user.roles` |
 | Desktop renderer | `manager.omega` for the client; `manager.storage` and `window.desktop.*` for the main process | The renderer instance extends the client (`omega.auth`, `omega.firestore`); everything that crosses to main is `omega.desktop.{ipc,storage,theme,fontawesome,autoUpdater,analytics,context,usage,remoteConfig}`. `omega.storage` is the page store; the app store is `omega.desktop.storage` | Read the client off the instance, and the app store as `omega.desktop.storage` |
 | Desktop integrations (`src/integrations/<tray,menu,context-menu>/index.js`) | `module.exports = ({ manager, tray }) => { }` | `module.exports = ({ omega, tray }) => { }` (menu and context menu likewise) | Rename the argument |
@@ -1768,7 +1881,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 | Service names (the last eight) | Services still carried their PROVIDER's name: `github` / `cloudflare` / `recaptcha` / `search-console` / `adsense` / `slapform` / `chatsy` / `replyify` ([#418](https://github.com/omegajs-dev/omega/issues/418)) | Every service now matches its config ROLE key: `repo` / `edge` / `captcha` / `search` / `advertising` / `forms` / `chat` / `email`. The provider KEYS underneath are unchanged (`repo.providers.github`, `edge.providers.cloudflare`, `captcha.providers.recaptcha`, `search.providers.searchConsole`, `advertising.providers.adsense`, `forms.providers.slapform`, `inbound.chat.providers.chatsy`, `inbound.email.providers.replyify`) — the service is the role, the provider is a value | Update `--service=<name>` in any script or cron (`--service=cloudflare` is now `--service=edge`, …) and expect the walk's `[NAME]` log tag to change with it |
 | AGENTS.md healing | Line 1 imported `@node_modules/@omega.js/manager/AGENTS.md`; the walk rewrote that target and scrubbed the cp244 marker/skeleton lines | Superseded by the marked `AGENTS.md` of the 2026-09-29 section above: the next manage converges the file, every manager import dropped, every other line landing under Custom | Delete the generated heading and a leftover cp244 `<!-- ^ OMEGA framework agent guide ... -->` comment from under Custom by hand: the converge keeps both as your lines ([2026-12-17](#2026-12-17-omega-stops-cleaning-up-text-an-older-omega-wrote-1366)) |
 | package.json script healing | Script values leading with the `omega-manager` bin token were healed to `omega` on every walk | Missing `manage: "omega manage"` and `deploy: "omega deploy"` scripts are minted; no existing value is ever rewritten, an old `start: "omega"`, `manage: "omega"` and the `omega-manager` token included | Set `start: "omega dev"` and `manage: "omega manage"` by hand where they still read `omega` ([2026-12-17](#2026-12-17-omega-stops-cleaning-up-text-an-older-omega-wrote-1366)). Replace the leading `omega-manager` token with `omega` by hand (arguments unchanged) — unedited, the script fails at run time with command-not-found: no `omega-manager` bin exists (Ian retired the vestigial shim, 2026-08-05) |
-| Secrets store | `omega-manager/.output/<id>/secrets/*.json` | The brand's `.omega/secrets/*` plus the `.env` cascade (local → brand → company) | Move the files into the brand's `.omega/secrets/`; secret VALUES belong in `.env`, never in `omega.json5`. The Google OAuth client changed shape (`oauth.json` `{ googleClientId, googleClientSecret }` → `google-oauth.json` `{ clientId, clientSecret }`, [#501](https://github.com/omegajs-dev/omega/issues/501)): write `google-oauth.json` from it by hand and delete `oauth.json` ([2026-12-17](#2026-12-17-omega-stops-converting-old-brand-folders-and-files-1383)); nothing reads the old name |
+| Secrets store | `omega-manager/.output/<id>/secrets/*.json` | The brand's `.omega/secrets/*` plus the `.env` cascade (local → brand → company) | Move the files into the brand's `.omega/secrets/`; secret VALUES belong in `.env`, never in `omega.json5`. Leave `oauth.json`, the Google OAuth client, behind: nothing reads it |
 | Brand assets | `omega-manager/.brands/<id>/assets/` | The brand repo's `assets/` (logo sources, templates); derived variants land in the gitignored `.omega/assets/` | Copy the source assets into the brand repo; a manage cycle regenerates the derived set |
 | Entry point | `npm start` inside the omega-manager repo, all brands at once, `--brand <id>` to narrow | `npx omega` (or `npm run manage`) inside the BRAND root — one brand, always; `--service=<name>` still narrows to one service | Run the manage cycle from the brand repo; there is no cross-brand run |
 | Retired flags | `--bump`, `--build`, `--sync`, `--deploy`, `--exec`, `--dirty`, `--force-recreate` | Gone with the multi-repo-clone model | Use the per-target verbs instead: `omega deploy` at the brand root fans out (backend → web → extension/desktop), `omega update` handles version bumps. The drop calls are recorded in [#78](https://github.com/omegajs-dev/omega/issues/78) |

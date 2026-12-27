@@ -5,12 +5,11 @@
 const assert = require('node:assert/strict');
 const { describe, inApp, fixtureOnly } = require('@omega.js/desktop/test');
 
-const METHODS = ['signIn', 'signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getVersion'];
-
 describe('the renderer instance in its built view', { skip: fixtureOnly() }, () => {
   inApp('boot', { view: 'main' }, ({ test, waitFor }) => {
-    test('renderer exports ONE instance of a subclass of the client base, with omega.desktop the bridge', async () => {
+    test('renderer exports ONE instance of a subclass of the client base, with omega.desktop the bridge, and the account\'s calls on omega.auth alone', async () => {
       const omega = await waitFor(() => window.__omegaInstance);
+      const callsOf = (target) => ['getUser', 'signIn', 'signOut', 'getMainUser'].filter((name) => typeof target[name] === 'function');
       return {
         ownClass: omega instanceof omega.Omega,
         subclass: omega.Omega !== window.__omegaClient && omega instanceof window.__omegaClient,
@@ -18,8 +17,8 @@ describe('the renderer instance in its built view', { skip: fixtureOnly() }, () 
         ownPageStore: omega.storage !== window.desktop.storage,
         authenticated: omega.auth.user.authenticated,
         document: typeof omega.auth.user.toJSON(),
-        methods: ['signIn', 'signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getVersion']
-          .filter((name) => typeof omega[name] === 'function'),
+        methods: ['enableFontAwesome', 'getWebsiteUrl', 'getVersion'].filter((name) => typeof omega[name] === 'function'),
+        account: { onOmega: callsOf(omega), onAuth: callsOf(omega.auth) },
       };
     }, (value) => assert.deepStrictEqual(value, {
       ownClass: true,
@@ -28,7 +27,8 @@ describe('the renderer instance in its built view', { skip: fixtureOnly() }, () 
       ownPageStore: true,
       authenticated: false,
       document: 'object',
-      methods: METHODS,
+      methods: ['enableFontAwesome', 'getWebsiteUrl', 'getVersion'],
+      account: { onOmega: [], onAuth: ['getUser', 'signIn', 'signOut'] },
     }));
   });
 

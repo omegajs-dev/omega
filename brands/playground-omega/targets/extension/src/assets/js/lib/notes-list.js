@@ -18,9 +18,13 @@ export function mountNotes({ omega }) {
   const $empty = document.getElementById('notes-empty');
 
   const load = async () => {
+    const { uid } = omega.auth.user;
     const { notes } = await askBackground(omega, 'notes:list');
 
-    renderNotes({ omega, $list, $empty, notes });
+    // Somebody else can have signed in meanwhile
+    if (omega.auth.user.uid === uid) {
+      renderNotes({ omega, $list, $empty, notes });
+    }
   };
 
   // One delegated listener serves every delete button the list ever draws
@@ -50,20 +54,18 @@ export function mountNotes({ omega }) {
     await load();
   });
 
-  // Whose list is on the page: null for nobody, undefined before the first state
-  let shownFor;
-
   // A signed-in user gets their list, a signed-out one an empty list (the view's
   // bindings show the sign-in prompt). A change of the same account loads nothing.
-  omega.auth.listen(({ user }) => {
-    if (user.uid === shownFor) {
+  omega.auth.listen(({ user }, last) => {
+    if (last?.user.uid === user.uid) {
       return;
     }
 
-    shownFor = user.uid;
+    // The last person's list goes at once. That there are no notes is for an answer to say
+    $list.replaceChildren();
+    $empty.hidden = true;
 
     if (!user.authenticated) {
-      renderNotes({ omega, $list, $empty, notes: [] });
       return;
     }
 

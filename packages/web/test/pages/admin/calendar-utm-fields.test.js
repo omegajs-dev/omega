@@ -8,7 +8,8 @@
 const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { UTM_KEYS } = require('@omega.js/client/modules/attribution.js');
-const { calendarPage, markup } = require('../../lib/calendar-page.js');
+const { adminMarkup } = require('../../lib/admin-markup.js');
+const { calendarPage } = require('../../lib/calendar-page.js');
 
 const SAVE = 'POST /omega/marketing/campaign';
 
@@ -65,7 +66,7 @@ describe('calendar-utm-fields', () => {
   test('a layout that still types utm inputs ends with one input per utm key', async () => {
     const anchor = '<div class="row g-2" id="utm-fields">';
     const typed = UTM_KEYS.map((key) => `<div class="col-md-6"><input type="text" name="campaign.utm.${key}" placeholder="${key}"></div>`).join('');
-    const layout = markup();
+    const layout = adminMarkup('calendar/index');
     assert.ok(layout.includes(anchor), 'the layout has the utm row');
 
     const { call } = await calendarPage({ html: layout.replace(anchor, anchor + typed) });

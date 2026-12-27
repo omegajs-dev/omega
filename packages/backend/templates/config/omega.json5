@@ -180,7 +180,8 @@
     backend: {
       type: 'backend',
       marketing: {
-        // Marketing email is on until you write `enabled: false` here.
+        // This list is collected, and you can send to it, until you write `enabled: false` here.
+        // OPT-IN: omega sends its own monthly sales only once you write `recurring: { enabled: true }`.
         campaigns: {
           providers: {
             sendgrid: {
@@ -188,7 +189,8 @@
             },
           },
         },
-        // OPT-IN: no newsletter is written or sent until you write `enabled: true` here.
+        // This list is collected, and you can send to it, until you write `enabled: false` here.
+        // OPT-IN: omega writes and sends its own newsletter only once you write `recurring: { enabled: true }`.
         newsletter: {
           providers: {
             beehiiv: {

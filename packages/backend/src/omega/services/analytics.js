@@ -2,6 +2,7 @@ const fetch = require('wonderful-fetch');
 const moment = require('moment');
 const { v5: uuidv5 } = require('uuid');
 const { hashEmail, hashPhoneE164, hashGA4Name, hashGA4Street, ga4Place, ga4PostalCode, ga4Country } = require('../libraries/analytics/match-data.js');
+const { redactTextForLog } = require('../helpers/log-redaction.js');
 const printAs = require('../helpers/print-as.js');
 
 // The identity the server itself sends as (the boot event)
@@ -11,6 +12,9 @@ const UUID_REGEX = /[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{
 const BLOCKED_USER_AGENTS = [
   /(node-fetch)/ig,
 ];
+
+// The runs that have said the secret is missing, each by the `meta` all its contexts share
+const saidNoSecret = new WeakSet();
 
 /**
  * Analytics: the request service that sends GA4 Measurement Protocol events
@@ -176,7 +180,11 @@ class Analytics {
       self.ctx.debug('analytics(): Not initializing because missing analyticsId', self.analyticsId);
       return;
     } else if (!self.analyticsSecret) {
-      self.ctx.log('analytics(): Not initializing because missing analyticsSecret', self.analyticsSecret);
+      // Once a run: a job has one of these for each person it works on
+      if (!saidNoSecret.has(self.ctx.meta)) {
+        saidNoSecret.add(self.ctx.meta);
+        self.ctx.log('analytics(): Not initializing because missing analyticsSecret', self.analyticsSecret);
+      }
       return;
     }
 
@@ -334,7 +342,7 @@ class Analytics {
       }
     })
     .catch((e) => {
-      ctx.error('analytics().event(): Failed', e);
+      ctx.error('analytics().event(): Failed', redactTextForLog(e));
     });
 
     // Return

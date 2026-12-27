@@ -25,6 +25,7 @@ const OPERATIONS = {
   ],
 
   repo: [
+    { name: 'permissions', ensure: true }, // What the GitHub sign-in (or token) may do, checked before a deploy needs it
     { name: 'repo', ensure: true },       // The SOURCE repo `<brand.id>-omega` exists at the brand's visibility
     { name: 'website', ensure: true },    // One `<brand.id>-<name>` repo + Pages per GitHub-hosted web target
     { name: 'runners', ensure: true },    // Org runner group serves the public repo (desktop + self-hosted Windows signer)
@@ -95,6 +96,7 @@ const OPERATIONS = {
   ],
 
   campaigns: [
+    { name: 'permissions', ensure: true },     // What the SendGrid key may do, checked before the live backend needs it
     { name: 'domain-auth', ensure: true },     // Domain authentication (DKIM CNAMEs via Cloudflare, one-pass validate)
     { name: 'link-branding', ensure: true },   // Link branding for emailurl.<domain> (create + validate, then the CNAME flips proxied)
     { name: 'sender-identity', ensure: true }, // One verified sender per @omega.js/backend SENDERS row, for Single Sends
@@ -106,6 +108,7 @@ const OPERATIONS = {
   ],
 
   newsletter: [
+    { name: 'permissions', ensure: true },   // What the Beehiiv key may do, checked before the live backend needs it
     { name: 'publication', ensure: true },   // Publication access (config/state id, auto-match by name; creation is manual)
     { name: 'custom-fields', ensure: true }, // @omega.js/backend custom fields (@omega.js/backend's marketing SSOT, diffed by display)
     { name: 'segments', ensure: true },      // @omega.js/backend segments verified (no create API — instructions when missing)

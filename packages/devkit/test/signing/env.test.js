@@ -13,9 +13,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { deriveSigningEnv, signingPathCandidates, CERT_REL } = require('../../src/signing-env.js');
+const { deriveSigningEnv, signingPathCandidates } = require('../../src/signing-env.js');
 
 const appleTree = (root) => path.join(root, '.omega', 'certificates', 'apple');
+const CERT_REL = path.join('certificates', 'DEVELOPER_ID_APPLICATION_G2.p12');
 
 const PASSWORD = 'fixture-password';
 const KEY_ID = 'FIXKEY1234';

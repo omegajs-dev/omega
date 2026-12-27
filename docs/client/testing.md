@@ -27,6 +27,7 @@ node test/runtime/storage.test.js     # one file, run on its own
 | `test/lib/door.js` | The door every page suite requires at its top, and no other: devkit's own words, plus `casePage`, `clientPage`, `PAGE_CONFIG` and `SRC` (the package's `src/`) |
 | `test/lib/page-omega.js` | The one `Omega` a page holds, not yet initialized. A `call` is handed it as `omega` |
 | `test/lib/emulator.js` | `startFirebase(name)`: devkit's `startFirebase` on the suite's own `demo-omega-client-<name>` project and the client's rules, plus its page binding: `config`, the quiet `PAGE_CONFIG` under devkit's emulator `config`, and `page()` |
+| `test/lib/push-page.js` | `pushPage(options)`: a page that can push, its worker registered and the browser's question answered by devkit's stand-in. `openPushPage` does not wait for the worker, `clickBrowser` opens it as Firefox and Safari have it, and `pushService` stands in for Google's push service |
 | `test/lib/page/*.js` | Page modules: what a suite's cases share inside the page, loaded by name |
 
 - A suite with nothing in it for a browser takes `@omega.js/devkit/test` and stays on Node: the pure modules, the source pins, and `runtime/request`, which asks a real server on a loopback port.

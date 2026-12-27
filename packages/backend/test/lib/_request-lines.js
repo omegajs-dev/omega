@@ -21,6 +21,9 @@ const realFetch = globalThis.fetch;
 // The levels a normal run prints. `debug` is the one it drops
 const NORMAL_LEVELS = ['log', 'info', 'warn', 'error'];
 
+// The front of a line: omega's tag, the id of the request, whom it names, and a job's own prefix
+const FRONT = /^(?:\[[\d:]+\] )?\[@omega\.js\/backend:[^\]]+\] ([^\s:]+)(?: uid=([^\s:]+))?(?: [^:]+)?:/;
+
 // An admin a case may put in its Firestore: `key` signs a request in as them, and `named` finds
 // both their address and their name
 const ADMIN = {
@@ -50,17 +53,22 @@ const MAILING_SERVICES = {
  * Stand both mailing services in for the rest of the case. A request to this machine goes
  * out for real, and any other to the `fetch` that stood before, such as modelServer()'s.
  * @param {object} t - The case
+ * @param {Object<string, function(object, string): object|Response>} [answers] - What each host answers,
+ *   given the request's body and path: a body, or a whole Response for one that refuses
  */
-function mailingServices(t) {
+function mailingServices(t, answers = MAILING_SERVICES) {
   const before = globalThis.fetch;
 
   globalThis.fetch = async (address, init = {}) => {
-    const { hostname } = new URL(address);
-    const answer = MAILING_SERVICES[hostname];
+    const { hostname, pathname } = new URL(address);
+    const answer = answers[hostname];
 
     if (['127.0.0.1', 'localhost'].includes(hostname)) return realFetch(address, init);
+    if (!answer) return before(address, init);
 
-    return answer ? Response.json(answer(init.body ? JSON.parse(init.body) : {})) : before(address, init);
+    const answered = answer(init.body ? JSON.parse(init.body) : {}, pathname);
+
+    return answered instanceof Response ? answered : Response.json(answered);
   };
   // By hand, since Node puts a method a case mocks twice back to its first mock
   t.after(() => { globalThis.fetch = before; });
@@ -87,7 +95,7 @@ function recordLines(t) {
  * @param {Object<string, object>} [options.docs] - The documents it starts with, by path
  * @param {object} [options.config] - Top-level config keys, each replacing the fixture's whole
  * @param {Object<string, string>} [options.env] - Vars set on its own env
- * @returns {Promise<object>} ownFirestore's answer, `omega`, and `ask({ path, method, body, key })`: one
+ * @returns {Promise<object>} ownFirestore's answer, `omega`, and `ask({ path, method, body, headers, key })`: one
  *   request, signed in by the account's API key when `key` names one, as `{ status, text, lines, debug }`
  */
 async function ownBackend(t, { docs, config = {}, env = {} } = {}) {
@@ -110,16 +118,31 @@ async function ownBackend(t, { docs, config = {}, env = {} } = {}) {
   return {
     ...own,
     omega,
-    async ask({ key, ...request }) {
+    async ask({ key, headers, ...request }) {
       const written = recordLines(t);
       const { status, text } = await serveOnce(omega.functions.omega_api, {
         ...request,
-        headers: { 'x-forwarded-for': '203.0.113.9', ...(key && { authorization: `Bearer ${key}` }) },
+        headers: { 'x-forwarded-for': '203.0.113.9', ...(key && { authorization: `Bearer ${key}` }), ...headers },
       });
 
       return { status, text, ...written() };
     },
   };
+}
+
+/**
+ * What the front of each line says, in the lines' order: which request it is of, and whom it names.
+ * @param {string[]} lines - Lines a ctx wrote; one with no front fails the case
+ * @returns {Array<{ id: string, uid: string|undefined }>} `uid` is undefined where the front names nobody
+ */
+function frontsOf(lines) {
+  return lines.map((line) => {
+    const front = line.match(FRONT);
+
+    assert.ok(front, `the line opens with omega's tag and the id of its request: ${line}`);
+
+    return { id: front[1], uid: front[2] };
+  });
 }
 
 /** That no line holds one of `words`, however it is spelled. */
@@ -143,4 +166,4 @@ function assertRequestLineHolds(lines, words) {
   assert.deepStrictEqual(words.filter((word) => !line.includes(word)), [], `the request's line holds ${words.join(', ')}: ${line}`);
 }
 
-module.exports = { ADMIN, mailingServices, recordLines, ownBackend, assertNoneHolds, assertOneHolds, assertRequestLineHolds };
+module.exports = { ADMIN, mailingServices, recordLines, ownBackend, frontsOf, assertNoneHolds, assertOneHolds, assertRequestLineHolds };

@@ -6,7 +6,7 @@
 import omega from '@omega.js/web/runtime';
 import '../../../themes/bootstrap/_theme.js';
 import * as billing from '../../../core/js/pages/dashboard/account/sections/billing.js';
-import { userOf } from './account.js';
+import { signedIn } from './account.js';
 
 // Every dialog and collapse Bootstrap opened or shut, in order: `show:<id>`, `hide:<id>`.
 const moves = [];
@@ -22,10 +22,11 @@ for (const kind of ['modal', 'collapse']) {
 
 let account = null;
 
-/** Hand the section an account and the brand's payment config, as the page does on an auth state. */
+/** Hand the section an account, the state before it and the brand's payment config, as the page does on an auth state. */
 export async function loadAccount(stored, payment) {
-  account = userOf(stored);
-  await billing.loadData(account, payment);
+  const last = account && { user: account };
+  account = signedIn(stored);
+  await billing.loadData(account, last, payment);
 }
 
 /** Boot the section the way the page does: its controls wired, then the account. */

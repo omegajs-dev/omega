@@ -38,7 +38,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
                     email: { providers: { replyify: { enabled, agentId, templateAgentId, updateAgentInfo, plan, discount } } } },
   analytics:      { enabled, providers: { google: { id, propertyId, accountId }, meta: { id, accountId }, tiktok: { id, accountId, appId } } },   // #524: the pixel/measurement id is the RUNTIME value; propertyId/accountId are the platform ids the manager reconciles against (never secrets: tokens stay in .env). tiktok.appId: the DEVELOPER APP the token mint authorizes through (#448/#635): public config; the app secret is pasted once and never saved
   advertising:    { providers: { adsense: { client, displaySlot, inArticleSlot, inFeedSlot, multiplexSlot }, inhouse: { source } }, fallback, tags: [] },   // C4 cp105; inhouse source: 'self' | 'company' | full URL (ads spec). #527: `client` is the ONE adsense switch — its presence drives the managed account, the ad units and the ads.txt record together (no `units`, no `enabled`). Role-level: `fallback: 'inhouse'` is the lane a provider miss falls through to (false/absent ends at the built-in promo), `tags` are the brand's contextual targeting tags
-  payment:        { currency, providers: { stripe: { publishableKey }, paypal: { clientId }, chargebee: { site }, coinbase: { enabled } }, products: […], winback: { enabled, percent, amount, duration } },   // currency: the ISO 4217 code every price in `products` is quoted in, default `USD` (#850). One currency per brand, named by the pricing page's JSON-LD, the checkout and the backend's order history alike; the successor to the retired `targets.web.currency`. #642: coinbase (Coinbase Commerce, crypto, one-time purchases only) is the one provider switched by an explicit `enabled`, default OFF: its whole credential is the secret COINBASE_COMMERCE_API_KEY, so there is no public datum to gate on. winback = the cancel-flow save offer (#268), on by default at 50% off the next cycle; see below
+  payment:        { currency, providers: { stripe: { publishableKey }, paypal: { clientId }, chargebee: { site }, coinbase: { enabled } }, products: […], winback: { enabled, percent, amount, duration }, cartReminders: { enabled } },   // currency: the ISO 4217 code every price in `products` is quoted in, default `USD` (#850). One currency per brand, named by the pricing page's JSON-LD, the checkout and the backend's order history alike; the successor to the retired `targets.web.currency`. #642: coinbase (Coinbase Commerce, crypto, one-time purchases only) is the one provider switched by an explicit `enabled`, default OFF: its whole credential is the secret COINBASE_COMMERCE_API_KEY, so there is no public datum to gate on. winback = the cancel-flow save offer (#268), on by default at 50% off the next cycle; see below. cartReminders = the five mails for a cart left behind, on by default (docs/backend/payment-system.md § Abandoned cart reminders)
   monitoring:     { enabled, providers: { sentry: { org, dsn, environment, sampleRate, tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, scrubEmail, attachScreenshot, bundlePatterns: [] } } },   // #425: the monitor is a KEY under `providers`. dsn presence IS the runtime enable signal; environment unset = the host's gate names it; scrubEmail defaults true (email OFF), attachScreenshot is desktop-only, bundlePatterns + the two replay rates browser-only (replay defaults to 0 — opt-in, #485). docs/shared/monitoring.md
   auth:           { providers: { google | facebook | twitter | github: { enabled, id, name, logo } } },   // the ways to sign in beside an email and a password. Google is on, the other three are off. See "Sign-in providers" below
   connections:    { <provider>: { enabled, max, scope: [], name, logo, description } },   // #771/#788: per-provider USER-CONNECTION settings, keyed by provider name; public values only (the credentials are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The provider set is OPEN — a brand ships its own as `targets/backend/src/connections/<name>.js` — so the section stays free-form. See below
@@ -54,7 +54,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   domain:         { enabled, providers: { namecheap: {} }, email: { providers: { cloudflare: {} }, forwarding: [] } },   // TWO roles (#425): the REGISTRAR is the one key under `providers` (namecheap is the one the service drives by API; every other registrar gets manual instructions), the mailbox provider the one key under `email.providers`. Presence picks; no entry = nothing chosen, and the service skips; `false` at a provider's key turns that one off, and at either email key means none
   certificates:   { enabled, providers: { apple: { bundleIdPrefix, capabilities: [], profiles: [], certificates: [] } } },   // Apple signing for desktop/mobile targets. bundleIdPrefix ('com.mycompany' + brand.id composes the bundle id) is the brand's own, else its company's; the credentials live in .env (APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_TEAM_ID)
   reviews:        { enabled, sites: [] },
-  marketing:      { campaigns: { enabled, providers: { sendgrid: { listId, groups: { orders, hello, account, marketing, security, newsletter, internal } } } }, newsletter: { enabled, providers: { beehiiv: { publicationId } }, content: […] }, prune: { enabled } },   // #425: each role names its vendor as a KEY under `providers`; `enabled` and the newsletter `content` PIPELINE blob stay role-level. `campaigns.enabled` is on until a brand writes `false`, `newsletter.enabled` and `prune.enabled` are off until one writes `true` (docs/backend/marketing-campaigns.md). `groups` holds the SendGrid unsubscribe (ASM) group ids, one set per ACCOUNT, so the campaigns service provisions them by name and writes the ids here (#649)
+  marketing:      { utm: { enabled, utm_source, utm_medium, utm_campaign, utm_content, utm_term }, transactional: { utm }, campaigns: { enabled, recurring: { enabled }, utm, providers: { sendgrid: { listId, groups: { orders, hello, account, marketing, security, newsletter, internal } } } }, newsletter: { enabled, recurring: { enabled }, utm, providers: { beehiiv: { publicationId } }, content: […] }, prune: { enabled } },   // #425: each role names its vendor as a KEY under `providers`; `enabled`, `recurring` and the newsletter `content` PIPELINE blob stay role-level. Both roles' `enabled` are on until a brand writes `false`; `recurring.enabled`, what omega sends by itself, and `prune.enabled` are off until one writes `true` (docs/backend/marketing-campaigns.md). `utm` is the `utm_` values on the links of every mail, or of one kind of mail (docs/backend/email-system.md § UTM Auto-Tagging). `groups` holds the SendGrid unsubscribe (ASM) group ids, one set per ACCOUNT, so the campaigns service provisions them by name and writes the ids here (#649)
   blog:           { /* AI blog-content settings (Ghostii pipeline) */ },
   devlog:         { enabled, providers: { ghostii: { orgs, lookbackDays, … } } },   // commit-digest devlog (#553): `enabled: true` PUBLISHES AI-written posts to the live site, so it is case 3: the literal true is the only ON, and absence is off
   seo:            { github: { content: [] } },   // the manager's parasite-SEO content repos; big blocks may live in the `config/seo.json5` sidecar, which the loader reads as this section (same merge, same checks). The site-wide SEARCH POSTURE is NOT here: it is `targets.web.meta.index`, the same name a page writes (#564)
@@ -163,9 +163,11 @@ schema defaults ← framework defaults ← company ← company.<environment> ←
   subset. It is the same deep merge, one layer higher: `… ← local targets[name] ← page config:`.
   Nothing else in the config chain knows about it. The membership rule runs both ways: a page
   restating a config section BARE is a build error, and a key under `config:` that no omega.json5
-  section answers to is a build error too. Page machinery — `meta`, `schema`, `layout`,
-  `permalink` — is not config and has no home in this file at all
+  section answers to is a build error too. Page machinery (`meta`, `schema`, `layout`,
+  `permalink`) is not config and has no home in this file at all
   ([docs/web/frontmatter.md](../web/frontmatter.md)).
+  - A page turns off a whole section or one provider with `false` ([how](../web/frontmatter.md#config--omegajson5-overridden-for-this-page)).
+  - A section of `client` with a switch of its own that the brand turned off with a bare `false` stays off under a page's lines about it. A page that wants it on writes `enabled: true` too. The four are `consent`, `exitPopup`, `pushNotifications` and `serviceWorker`.
 - The merged `targets` map rides along on the resolved config so enabled-target enumeration
   survives (`getEnabledTargets()`), in the brand's own order ([Targets](#targets-every-key-is-a-name-886));
   the `enabled` flag on the result says whether the resolved
@@ -187,6 +189,7 @@ schema defaults ← framework defaults ← company ← company.<environment> ←
 - A writer whose format has no null (a plist, a browser manifest) leaves a null key out (`withoutNulls`): a null in a merged result means "no value" at every level, as an empty `.env` value does.
 - **What the levels of the config chain say is merged first, and laid over omega's defaults after.** So a thing one level turns off and a stronger one turns on again has omega's defaults, such as its id and its name.
   - Nothing a level said below the `false` comes back.
+  - The short form and the switch differ there. Under a company's `marketing.utm: false` a brand that writes only `utm_source` has its values on again. Under `utm: { enabled: false }` they stay off.
   - A page's own `config:` block is not one of those levels: it lies over the finished config.
 - `deepMerge(...layers)` folds whole layers (a falsy layer is skipped) and returns a copy sharing nothing with its inputs: the config chain.
 - `mergeValue(base, over)` merges two VALUES and never clones, so an untouched branch is shared: the per-page lanes, where a copy of the whole config on every render would cost a walk.
@@ -527,7 +530,7 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   One name, one shape, at every level.
   - The parent is read by the SAME loader as the brand's own config, on the parent's brand root: every layer, the schema defaults, no target, the production view, and no line written in the machine registry.
   - `name`, `url` and `images` come from that load, and so does `cloud.config`: the parent's own Firebase block, under the key name it already has, which is what a parent reader needs to reach a parent on a default Pages host.
-  - Only the sections `PARENT_SECTIONS` in `company.js` names are carried (`cloud.config` today), never the whole parent config, because the whole `company` section ships to every browser. A later need adds one section to that one list.
+  - Only the sections `PARENT_SECTIONS` in `company.js` names are carried (`cloud.config` today), never the whole parent config. A later need adds one section to that one list. A page gets less still: `name`, `url`, `credit` and `cloud.config.projectId` ([The browser subset](#the-browser-subset-one-client-flag-one-omega_build_json-one-buildjs-894-743)).
   - The parent's load never fails the brand's: the parent's schema errors are its own, a parent whose load throws gives its brands-file line's name and url and an empty `cloud.config` (one warning line), and two brands naming each other end the walk at the second visit.
 - **A brand with no `company` key resolves to `{ id: null, name: brand.name, url: brand.url,
   images: {}, credit: false, cloud: { config: <its own> } }`**, and a `self` brand's `cloud.config` is its own too,
@@ -547,7 +550,7 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   - A leftover `brands` (the discovery roots of an earlier company design) is such a key, and `omega migrate` in the company brand deletes it ([#1375](https://github.com/omegajs-dev/omega/issues/1375)).
 - **WHERE that repo is on this machine is a cache, never configuration**: `~/.omega/brands.json` (`OMEGA_HOME` moves it), keyed by `brand.id`. A `loadConfig()` keeps its own brand's line right, and nobody maintains the file.
   - A dry run of a manager verb, and a bare `omega bump`, leave the list as it is. One of `omega deploy` does not.
-  - A line keeps its folder while that folder still holds the brand. A run in a copy of a brand warns, naming both folders, and writes nothing. To use the copy, delete or rename the other folder, then run any omega verb in it ([company.md](../manager/company.md)).
+  - A line keeps its folder while that folder still holds the brand. A run in a copy of a brand warns, naming both folders, and writes nothing. A folder in the temp folder gives its line up to one outside, and a folder of a framework package never gets one ([company.md](../manager/company.md#a-brand-in-two-folders)).
   - A company that has never been loaded here prints ONE line per run (`Company <id> is not on this machine: inheritance off…`), and one whose folder is gone or holds no config prints `Company <id> is no longer at <folder>: …`. The run continues with no company layer.
   - A write prunes only the lines whose root is missing on disk, lands as one atomic rename, and never rewrites a registry file it cannot parse. `OMEGA_DEBUG` prints each write's caller and its kept and pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
 - **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves it, and the mirror push carries the answer and then removes it.
@@ -810,6 +813,10 @@ own list derives from it, so a new key is **one entry**, never four edits.
   label:       'Snap Store credentials',       // the human name an ask opens with
   url:         'https://snapcraft.io/account', // the page that MINTS it
   hint:        'Run `snapcraft export-login -`', // how to get it there
+  heldAt:      { brand: '.omega/…' },  // where its file is kept, one path per level (below)
+  signIn:      { run: 'gh auth login' }, // the command a person signs in with (below)
+  permissions: [{ name: 'Mail Send', … }], // what it must be allowed to do (below)
+  box:         { use: 'signing', required: true }, // the Windows signing box asks for it (below)
   description: 'What the key drives.',
 }
 ```
@@ -820,8 +827,8 @@ own list derives from it, so a new key is **one entry**, never four edits.
   and every extension store key ended up with a mint page in NEITHER place: no service
   declared them, so nobody could be asked for them. `serviceInputSpec` fills each ask from
   here now, and the registry keeps only its own fields (the reason shown, the gate's label,
-  where Disable writes `false`, whether the ask is pasted mid-run, whether it gates, the
-  Google scopes): no key name and no "when". `url: null` is a deliberate statement that
+  where Disable writes `false`, whether the ask is pasted mid-run, whether it gates): no key
+  name, no permission and no "when". `url: null` is a deliberate statement that
   no page mints the value, and such an entry owes a `hint` saying where it does come from.
   The sweep test (`packages/manager/test/commands/manage/service-input.test.js`) holds the line: no
   label/url/hint in the registry, a label on every pasted key, and a url (or an explicit
@@ -830,7 +837,11 @@ own list derives from it, so a new key is **one entry**, never four edits.
   - `url` is the page a human pastes the value from: the manage walk's Enter-to-open ask walks to it, and a publish prints it when the key is missing.
   - A `url: null` entry's `hint` names the real source, such as a token a portal authorization returns or a path on the developer's own machine.
 - **`answerLevel: 'company'` says where a paste is saved**: 32 keys carry it, and `CSC_KEY_PASSWORD`, which omega makes. The rule: [Whose answer it is](#whose-answer-it-is-answerlevel).
-- **The rows sit in three files**, one list: `src/env-schema.js`, `src/env-schema-apple.js` (the Apple signing files) and `src/env-schema-stores.js` (the browser stores).
+- **The rows sit in five files**, one list, spread together in `src/env-schema.js`:
+  - `src/env-schema-accounts.js`: the keys with permissions, the sign-ins and the service accounts;
+  - `src/env-schema-apple.js`: the Apple signing files;
+  - `src/env-schema-windows.js`: Windows signing, and the settings of the signing box;
+  - `src/env-schema-stores.js`: the browser stores.
 
 - **`generated:` is the mint switch.** Those keys have no dashboard behind them, so the
   manager writes them into a brand `.env` — at onboard, and on every manage that finds
@@ -940,7 +951,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   | `holds(path)` | the config path holds a value |
   | `onUnlessOff(path)` | the switch is not `false`, at the path or any section above it: absent means on. Its home is `src/switches.js` (`@omega.js/config/switches`), which loads nothing else, so a web page can carry it: browser code imports it from `@omega.js/client/modules/switches.js`, and every other reader from `@omega.js/config/env-when`, which hands it on |
   | `onlyWhenOn(path)` | the switch is `true`: absent, `null`, `false` and any other value are off, at the path or any section above it. The twin of `onUnlessOff`, in the same file |
-  | `marketingOn(key)` | the one read of a marketing switch, `marketing.<key>.enabled`, by the schema's own default: `onUnlessOff` for `campaigns`, `onlyWhenOn` for `newsletter` and `prune` |
+  | `marketingOn(key)` | the one read of a marketing switch, `marketing.<key>.enabled`, by the schema's own default: `onUnlessOff` for `campaigns` and `newsletter`, `onlyWhenOn` for `campaigns.recurring`, `newsletter.recurring` and `prune` |
   | `emailRoleOn(role)` | an email role (`campaigns`, `newsletter`) is on: its switch is on (`marketingOn`), and `marketing.<role>.providers` picks the service that does its job, [omega's own](#one-provider-per-role) while it names none. The one rule the backend, `omega manage` and the two key asks read |
   | `SERVICE_SWITCHES.<service>` | each manager service's own switch rule (`onUnlessOff`, or `marketingOn` for `campaigns` and `newsletter`), keyed by service: the one home of its path. The manager's `REQUIRES` row reads its `.path` as the `disablePath` "Disable permanently" lands `false` at |
   | `chosen(path, name)` | the provider is the chosen one: a `providers` map picks by presence, a plain value by equality (`chosen('monitoring.providers', 'sentry')`) |
@@ -955,8 +966,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   - `campaigns` keeps [the steps account email needs](../manager/campaigns.md#with-marketing-email-off);
   - `newsletter` asks `emailRoleOn`, so `omega manage` and the backend's log give one reason.
 - `emailRoleOn(role)` also carries `offLine(config)`, the words for a log while the role is off, the switch first:
-  - `marketing.newsletter.enabled is not true` for a switch that is off by default, whether the brand wrote nothing or `false`;
-  - else the line that turned the role off, as it is written: `marketing.newsletter: null`, `marketing.campaigns.enabled: false` or `marketing.newsletter.providers.beehiiv: false`;
+  - the line that turned the role off, as it is written: `marketing.newsletter: false`, `marketing.campaigns.enabled: false` or `marketing.newsletter.providers.beehiiv: false`;
   - else `marketing.<role>.providers does not pick <id>`.
 - And it carries `pick(config)`, the service `providers` picks whatever the switch says, null for none.
 - **`askedWhen` maps each asking service to its rule** (`asks({ edge: …, domain: … })` for the
@@ -1003,13 +1013,86 @@ own list derives from it, so a new key is **one entry**, never four edits.
   rebuilt from the cascade every verb, so a credential the brand root retires stops being
   served the moment it is dropped.
 - **`group:` picks the .env section**, and `ENV_GROUPS` owns the file order plus each
-  section's comment. A group marked `file: false` (the `runtime` group) never reaches a
-  brand `.env` at all: those keys resolve some other way (from config at boot, from the
-  target's own `.env`, from the developer's own shell), so they are neither rendered as placeholders nor composed.
+  section's comment. A group marked `file: false` never reaches a brand `.env` at all, so its
+  keys are neither rendered as placeholders nor composed:
+  - `runtime`: resolved some other way (from config at boot, from the target's own `.env`, from the developer's own shell);
+  - `kept`: a file or a sign-in kept where its row says;
+  - `signing-box`: a setting of the Windows signing box alone.
 - **Runtime/platform vars are NOT in the schema**: `FIREBASE_CONFIG`,
   `FUNCTIONS_EMULATOR`, `GCLOUD_PROJECT`, the `OMEGA_*_PORT` map, the test-mode
   switches. They are the runtime's facts about itself, not a brand's credentials, and
   the frameworks read them directly.
+
+### What a row says of a file, a sign-in or a permission
+
+- **Every way omega gets into a service is one row**: a pasted key, a key file, a certificate, a sign-in. Optional fields say the rest of it:
+
+| Field | What it says |
+|---|---|
+| `heldAt` | Where its file is kept, one path for each level that may hold it: `target`, `brand`, `company`. A level that is not named is never asked. `typed: true` says that the line in `.env` holds the path of the file |
+| `signIn` | How a person signs in: `run`, the command, `add`, the one that adds a permission, and `store`, the variable naming the folder where the program itself keeps the sign-in |
+| `permissions` | What it must be allowed to do, one entry for each permission (below) |
+| `service` | What a line calls the service: `Cloudflare` |
+| `renew` | `true` where what a key may do cannot be changed once it is made, so a missing permission takes a new key |
+| `accountPage` | Where a token is edited that the account owns and no person does, beside the row's `url` (Cloudflare's) |
+| `box` | The Windows signing box asks for it: `use`, for `runner` or `signing`, and `required` ([runner.md](../desktop/runner.md#environment-variables)) |
+
+- **A key with a row goes only where its row says.** So a key only `omega manage` reads, such as `APPLE_KEYCHAIN_PASSWORD` or an `OMEGA_ACCOUNT_PASSWORD__<EMAIL>`, stays on the owner's machine. A key with no row is the brand's own and goes to every target.
+- **A kept file is found by one function**, `heldFile(name, roots)`: the strongest level that holds it, and `home`, where a new one is written. That is the place it is held, else the company's folder, else the brand's.
+
+| Row | Its file |
+|---|---|
+| `GOOGLE_SIGN_IN` | brand and company: `.omega/auth/google-tokens.json` |
+| `OMEGA_SERVICE_ACCOUNT_JSON` | target: `service-account.json`; brand: `.omega/secrets/service-account.json`. Never the company, since a key opens one project |
+| `CSC_LINK` | typed; brand and company: `.omega/certificates/apple/certificates/{type}.p12` |
+| `APPLE_API_KEY` | typed; brand and company: `.omega/certificates/apple/AuthKey_{keyId}.p8` |
+| `APPLE_CERTIFICATE` | brand and company: `.omega/certificates/apple/certificates/{type}.cer` |
+| `APPLE_CERTIFICATE_REQUEST` | brand and company: `.omega/certificates/apple/csr/{type}/request.csr` |
+| `APPLE_PRIVATE_KEY` | brand and company: `.omega/certificates/apple/csr/{type}/private.key` |
+| `APPLE_PROFILE` | brand and company: `.omega/certificates/apple/profiles/{brandId}/{type}/{platform}.mobileprovision` |
+| `CSC_INSTALLER_LINK`, and the `*_SERVICE_ACCOUNT` keys of the other products | typed |
+
+- A caller fills a blank such as `{type}` through `parts`. One with no value throws, and so does a row with no path.
+- A typed path is asked first, through [`typedFile`](../manager/company.md#a-path-typed-in-env).
+- A sign-in that a program keeps itself has a row as well:
+
+| Row | Signs in with | Kept by |
+|---|---|---|
+| `GH_TOKEN` | `gh auth login`, while neither `GH_TOKEN` nor `GITHUB_TOKEN` is set | `gh`, in `GH_CONFIG_DIR` |
+| `GOOGLE_SIGN_IN` | `npx omega manage` | omega, in the file above |
+| `FIREBASE_SIGN_IN` | `firebase login` | `firebase`, in `XDG_CONFIG_HOME` |
+| `GCLOUD_SIGN_IN` | `gcloud auth login` | `gcloud`, in `CLOUDSDK_CONFIG` |
+
+- **A permission is typed on its row and nowhere else**, so a new one is one entry. The `hint` of a pasted key is built from its own, and `googleScopes(service)` gives the scopes a Google sign-in asks for. An entry says:
+
+| Field of an entry | What it says |
+|---|---|
+| `name` | Its name on the service's page |
+| `ids` | What the service itself calls it, where that differs |
+| `for` | What omega cannot do without it |
+| `on` | A pattern that finds it from the call that was refused, `<METHOD> <address> <body>`. One only the backend or a deploy uses has none |
+| `unchecked` | `true`: the check ahead does not judge it, and only a refused call names it |
+| `marketing` | `true`: only marketing email needs it |
+| `services` | On Google's: the services of `omega manage` that need it |
+
+- What a run says of a missing one: [manager/index.md](../manager/index.md#when-a-key-or-a-sign-in-lacks-a-permission). `GITHUB_TOKEN` counts as `GH_TOKEN` in a line.
+- **The guard is `scripts/env-readers.test.js`.** Over the shipped code outside `packages/config`, it names the line of a key with no row, a list of two keys or more, a Google scope, or the name of a kept file. One key read where it is used is no fault.
+  - A typed permission it names in `packages/config` too, a row's own `permissions` aside. It cannot see one that is an everyday word, such as `repo`.
+
+#### What stays out of the list, and why
+
+| What | Why |
+|---|---|
+| The local https certificate | `mkcert` makes it on a machine, for that machine |
+| The tokens of a brand's own users, such as their connected Google | They are that user's data, in the brand's database (`users/<uid>`, field `connections`). The app they connect through is on the list, as `CONNECTIONS_*` |
+| A name the brand picks itself: its own keys, those an edge worker lists under `secrets`, an SEO item's `author.tokenEnv` | Only the brand knows it |
+| `CSC_NAME`, `WIN_CSC_LINK`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `GOOGLE_APPLICATION_CREDENTIALS` | The names belong to electron-builder and to Google |
+| The MCP router's own `.env` | Its keys are the user's, for servers the user adds |
+| Webhook addresses | Built from `brand.url` and `OMEGA_WEBHOOK_KEY`, and kept nowhere |
+| The deployed backend's own access | Google gives it its identity, with no key |
+| A secret a workflow template names | The template names it at the step that uses it, and the guard fails on one the schema does not send there |
+| The two scopes in `firestore-rest.js` and `auth-admin.js` | A service account key has none of its own, so each call asks for the one it needs |
+| The tables of `omega migrate`, and `scripts/copy-legacy-env.js` | They hold old names, for the one move of an old brand |
 
 ### One key, one entry — the environment supplies the value — #586
 
@@ -1347,6 +1430,7 @@ bare `.0` step is a key named `0`, never a position. A list with nothing declare
 
 - **A section holds an object** ([#1197](https://github.com/omegajs-dev/omega/issues/1197)): `node: 24` answers `config.node has wrong type: got number, expected object`. It covers every section the schema knows only by the keys below it.
   - `false` passes this check. On a section whose own `enabled` the schema declares, `false` is the short form of `enabled: false`: the part is off on every surface. A default-on switch is read by the one rule `onUnlessOff` ([The env schema](#the-env-schema-srcenv-schemajs--581)).
+    - Whether a section has such a switch is one test, `hasSwitch(schema, path)` in `src/switches.js` (`@omega.js/config/switches`).
   - **`marketing.campaigns` is the one exception.** The unsubscribe groups of every email, account and payment email included, are kept under it.
     - So `false` or `null` fails the check at `marketing`, `marketing.campaigns`, its `providers`, `providers.sendgrid` and `providers.sendgrid.groups`. One line names the path and the right switch, `marketing.campaigns.enabled: false`.
     - The check reads the config as each target gets it, so a line under `targets.<name>` fails too.
@@ -1710,9 +1794,9 @@ site. Three cases:
 
 | Case | The switch | The read | Examples |
 |------|-----------|----------|----------|
-| **1. Data-bearing** — the feature cannot run without a value only the brand can supply | that DATA's presence | `if (value)` | `advertising.providers.adsense.client`, `monitoring.providers.sentry.dsn`, `analytics.providers.*.id`, `edge.providers.cloudflare.zone`, `advertising.providers.inhouse.source` |
-| **2. Zero-data**: the framework can run it for every brand with no input | `enabled`, default ON | `onUnlessOff(path)`: a `false` at the switch or at any section above it is off, anything else is on | `forms.providers.slapform.enabled`, `inbound.chat.providers.chatsy.enabled`, `search.providers.searchConsole.enabled`, `edge.providers.cloudflare.enabled`, `marketing.campaigns.enabled`, `targets.web.meta.index`, the manager's own `enabled`, `server.enabled`, `assets.enabled`, `payment.enabled`, `seo.enabled`, `certificates.enabled`, `account.enabled` |
-| **3. Consequential** — it costs money, publishes to the world, or is irreversible | `enabled`, default OFF | `onlyWhenOn(path)`, `value === true`: only `true` is on, so `null` is off | `directory.enabled`, `devlog.enabled`, `marketing.newsletter.enabled`, `marketing.prune.enabled`, `targets.desktop.platforms.mac.mas.enabled` |
+| **1. Data-bearing**: the feature cannot run without a value only the brand can supply | that DATA's presence | `if (value)` | `advertising.providers.adsense.client`, `monitoring.providers.sentry.dsn`, `analytics.providers.*.id`, `edge.providers.cloudflare.zone`, `advertising.providers.inhouse.source` |
+| **2. Zero-data**: the framework can run it for every brand with no input | `enabled`, default ON | `onUnlessOff(path)`: a `false` at the switch or at any section above it is off, anything else is on | `forms.providers.slapform.enabled`, `inbound.chat.providers.chatsy.enabled`, `search.providers.searchConsole.enabled`, `edge.providers.cloudflare.enabled`, `marketing.campaigns.enabled`, `marketing.newsletter.enabled`, [`marketing.utm.enabled`](../backend/email-system.md#utm-auto-tagging), `payment.cartReminders.enabled`, `targets.web.meta.index`, the manager's own `enabled`, `server.enabled`, `assets.enabled`, `payment.enabled`, `seo.enabled`, `certificates.enabled`, `account.enabled` |
+| **3. Consequential**: it costs money, publishes to the world, or is irreversible | `enabled`, default OFF | `onlyWhenOn(path)`, `value === true`: only `true` is on, so `null` is off | `directory.enabled`, `devlog.enabled`, `marketing.campaigns.recurring.enabled`, `marketing.newsletter.recurring.enabled`, `marketing.prune.enabled`, `targets.desktop.platforms.mac.mas.enabled` |
 
 - **A block by itself NEVER enables.** Authoring `providers: { adsense: {} }` is an opt-IN
   to being asked, not an ON — the case-1 data or the case-2/3 `enabled` still decides.
@@ -1766,7 +1850,7 @@ user's email instead of asking.
 - **The pick is the last one named that is not `false` or `null`.** The merge puts the names a more specific level writes last ([Merge rules](#merge-rules)), so a brand's pick wins over its company's, an environment file's over its own base, and a target's over the shared keys. It wins also when the company names that provider too, and it keeps the settings the company gave it.
 - **`false` turns a provider off**, at a registrar, a mailbox, the devlog writer, the blog writer, the translation engine and the newsletter alike. `null` clears the value below it, so it is no pick either.
 - **SendGrid sends the campaigns and Beehiiv the newsletter until a brand turns one off**: each is on its role's row in `src/email-providers.js`. A brand that writes no `providers`, or `providers: {}`, keeps it.
-  - `false` or `null` at `marketing.newsletter.providers` or at its `beehiiv` turns the newsletter off in the backend and in `omega manage`, whatever its switch says.
+  - `false` or `null` at `marketing.newsletter.providers` or at its `beehiiv` turns the newsletter off in the backend and in `omega manage`, its list included, whatever its switch says.
 - **Two more jobs have a default of omega's own**, which any other live name beats: `ghostii` writes the blog and `claude` translates when nobody names one. `false` at that name turns it off like any other.
 - With no pick left, none is chosen: `omega manage` asks for a registrar or a mailbox as if none was named, the blog job writes nothing, the devlog refuses, and translation is off.
 - Marketing email is switched off with `marketing.campaigns.enabled: false` alone. The unsubscribe groups of every email live under its provider's key, so [the check](#validation) refuses `false` or `null` there and above.
@@ -1845,18 +1929,24 @@ Three surfaces hand a config to a browser: web's pages and its service worker, d
 renderer windows, and every extension page plus its service worker. What may go in is ONE
 decision, declared once and made once, and it is DELIVERED one way:
 
-- **The declaration** is `CLIENT_SECTIONS` in [src/schema-client.js](../../packages/config/src/schema-client.js):
-  a per-SECTION `client` flag. `true` ships the whole section (its keys are public by
-  design, and a secret-shaped key can never be in the file at all); an ARRAY of dot-paths
-  ships only that section's public half, for a section whose other keys are
-  provisioning-only. No row means the browser never sees it. Today: `advertising`,
-  `analytics`, `app`, `brand`, `captcha`, `client`, `company`, `connections`, `features`,
-  `listings`, `monitoring`, `payment`, `theme` ride whole; `cloud` rides
-  `['config', 'messaging.vapidKey']` (the Firebase WEB config is public, the GCP account
-  facts beside it are not).
-  - `auth` rides `['providers']`, what a page calls each way to sign in, and never the backend's cap on sign-ups beside it.
-  - `forms` rides `['providers.slapform.enabled', 'providers.slapform.formId']`, the contact form's switch and its id, and `inbound` the three chatsy leaves the widget reads.
-  - A NEW section defaults to invisible, which fails as a missing feature rather than as a leak.
+- **The declaration** is `CLIENT_SECTIONS` in [src/schema-client.js](../../packages/config/src/schema-client.js), one row for each section a browser may see. `true` ships the whole section, an array only those leaves. No row means the browser never sees it.
+  - `advertising`, `client`, `connections`, `features` and `theme` ride whole. Every other section rides by its leaves, so a new leaf stays in the build until a page reads it.
+  - A NEW section defaults to invisible, which fails as a missing feature rather than as a leak. `listings` has no row: only the builds and the manager read it.
+
+| Section | What a page gets of it | What stays in, for instance |
+|---|---|---|
+| `analytics` | the `id` of Google, Meta and TikTok | the accounts and the property they are set up in |
+| `app` | `productName` | what the desktop build signs and packs by |
+| `auth` | `providers`, what a page calls each way to sign in | the backend's cap on sign-ups |
+| `brand` | `id`, `name`, `url`, `description`, `tagline`, `type`, `font`, `contact.email`, `contact.phone`, `address`, `color`, `images` | `contact.carbonCopy`, who gets a copy of each email |
+| `captcha` | `providers.recaptcha.siteKey` | |
+| `cloud` | `config`, the Firebase web config, which is public by design, and `messaging.vapidKey` | the billing account, the organization |
+| `company` | `name`, `url`, `credit`, `cloud.config.projectId` | the rest of the parent's Firebase config |
+| `forms` | the contact form's switch and its id | the template, the plan |
+| `inbound` | the chat widget's switch, agent and settings | |
+| `monitoring` | what the error reporter starts with | the organization its projects are made in |
+| `payment` | `currency`, `products`, `winback`, and what turns each checkout button on | the fraud rules (`providers.stripe.radar`) |
+
 - **The function** is `clientConfig(resolved)`
   ([src/client-config.js](../../packages/config/src/client-config.js)): the flagged
   sections, plus the build FACTS a surface composes onto the config before baking it
@@ -1902,13 +1992,14 @@ decision, declared once and made once, and it is DELIVERED one way:
   request (#346), so a site built before the emulator came up still serves the map of the
   stack running right now.
 
-  Desktop's MAIN and PRELOAD bundles are the one exception, and not to the file: they are
-  Node, they boot from the WHOLE resolved config inside the asar, and they keep carrying it
-  as a define plus a banner.
+- **Desktop's main and preload bundles carry a cut of their own**, as a define plus a banner, since they are Node. Anyone can unpack an app and read it, so it is a page's cut and what the main process alone reads:
+  - `MAIN_SECTIONS`, beside `CLIENT_SECTIONS`, says what that is: `autoUpdate`, `omega.authPersistence`, `protocol`, `protocols`, `remoteConfig`, `remoteScripts`, `restartManager`, `startup` and `windows`. `mainConfig(resolved)` makes the cut.
+  - At an app's start the rules on `platforms`, `targets`, `repo` and `marketing` are silent, since the build has asked them.
+- **`GET /omega/brand` and `POST /omega/special/electron-client` answer from the same cut** as a page: `brand`, `connections`, `payment` and `cloud`, and nothing else.
 
-  A web page whose own `config:` block (#607) changes what a runtime reader sees emits ONE
+- **A web page whose own `config:` block (#607) changes what a runtime reader sees** emits ONE
   more line after the loader tag, `Object.assign(self.OMEGA_BUILD_JSON.config, <delta>)`,
-  naming only the sections that actually differ.
+  naming only the sections that actually differ, an empty one where the page left nothing of it.
 - **`@omega.js/client` is handed `OMEGA_BUILD_JSON.config`** by the same call on all three
   surfaces, and it owns the mapping onto its own contract: the `client` blob IS its top
   level, `cloud.config` is the Firebase home it boots from, and
@@ -2517,16 +2608,29 @@ const {
   envLevelFiles,       // (startDir, { environment, env }?) → [{ level, file }], weakest first: the one list of the chain's .env files (no environment = base files only)
   envFileValues,       // (content) → { KEY: value }: the values one .env file holds, an empty value dropped
   LEVELS,              // ['framework', 'company', 'brand', 'target']: the ONE cascade's levels, weakest first
-  levelFile,           // (relPath | relPath[], { targetRoot?, brandRoot?, companyRoot?, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); `companyRoot` null = no company, left out = resolved from brandRoot; an empty path, an absolute one and one that climbs out throw
+  levelFile,           // (relPath | relPath[] | { <level>: path }, { targetRoot?, brandRoot?, companyRoot?, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); `companyRoot` null = no company, left out = resolved from brandRoot; an empty path, an absolute one and one that climbs out throw
   levelDir,            // (relPath | relPath[], { ...the same, isDir? }) → { path, level } | null: the strongest level holding a FOLDER, won whole; `isDir` is the check asked of each level (the web passes its recorded read)
-  levelTree,           // (folder, { brandRoot, companyRoot?, env }) → { dirs, find(rel), path(rel) }: one folder a brand and its company both hold. `find` is levelFile's answer; `path` is where that file is written: the place it is held, else the company's folder, else the brand's when it has no company here; `dirs` is for a message only
+  heldFile,            // (name, { targetRoot?, brandRoot?, companyRoot?, env, parts? }) → { path, level, home, places }: the file an env schema row names (`heldAt`). `path` and `level` are levelFile's answer, or null; `home` is where the file is written; `places` every full path asked, strongest first; `parts` fills the blanks
+  heldFolder,          // (name) → that row's folder in a brand or a company, up to its first blank (`.omega/auth`)
+  typedFileKeys,       // (target) → the keys of that target whose `.env` line holds the path of a file (`heldAt.typed`), in schema order
+  permissionNames,     // (name) → the names of a row's permissions, in its order
+  permissionIds,       // (permission) → the service's own words for it: its `ids`, else its name
+  accessTitle,         // (name, env?, keyName?) → what a line calls the key or the sign-in: `GH_TOKEN`, `The GitHub sign-in`
+  permissionById,      // (name, id) → the entry the service calls by that word | null
+  permissionLine,      // (name, permission, { env, said, keyName }?) → the one line for a missing permission
+  refusedCall,         // (error, { key, call, id?, said, env?, keyName? }) → the same error, worded as that line and kept for the run's summary; `refused` on it is `{ key, permission }`
+  noteMissing,         // (name, permission, { env }?) → that line, for a check that found it missing before any call; kept for the summary too
+  missingPermissions,  // (env?) → the lines a run kept, one for each permission
+  neededPermissions,   // (env?) → the whole list of each key a run found one missing on
+  cloudflareRefusal,   // (status, errors) → what Cloudflare said when a call was refused for a permission | null. `refusedCall` and this one are also on `@omega.js/config/env-permissions`
+  googleScopes,        // (service?) → the scopes the Google sign-in asks for: one service's of `omega manage`, or every one
   typedFile,           // (typed, { targetRoot?, brandRoot, companyRoot?, env }) → { path, places }: the file a path typed in a `.env` names. A full path is read as it is, a relative one is levelFile's answer; `path` null when no level holds it, `places` every full path asked, strongest first
   shownValue,          // (value) → that value as a message may print it: itself when it reads like a file's name, else its length alone, so a secret pasted where a path goes is never shown
   resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); file() is the company level's own file at a path, or null; a parent on this machine is read through loadConfig
-  resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile, levelDir and levelTree
+  resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile, levelDir and heldFile
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
-  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line a loadConfig keeps right for its own brand, never from a copy of it, and not at all when it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates)
+  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line a loadConfig keeps right for its own brand, never from a copy of it, but for one it takes back from a copy in the temp folder; none for a folder of a framework package, and none when the load is passed `record: false` (`omega status`, a parent company's read)
   readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
   COMPANY_RESOLVED_DIR,  // 'config/company-resolved': the shared files it hands beside it, the runner's company tree
@@ -2589,8 +2693,9 @@ const {
   targetType,          // (id) → that type's row | null (`custom`, an unknown id)
   // The browser subset (#894): what a browser surface may see, and the one wrapper it is baked in
   clientConfig,        // (resolved + this build's facts) → the blob every browser surface bakes as OMEGA_BUILD_JSON.config
+  mainConfig,          // (resolved + this build's facts) → the same for a desktop app's main process and preload: a page's cut and MAIN_SECTIONS
   CLIENT_FACT_KEYS,    // the build facts that ride beside the client sections (runtime, environment, version, buildTime, target, url, backend, dev)
   signInProviders,     // (config) → the four sign-in providers, each whole and in the config's order, `enabled` read by its own default (Sign-in providers, above)
-  TARGETS, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS,
+  TARGETS, SHARED_SECTIONS, CLIENT_SECTIONS, MAIN_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS,
 } = require('@omega.js/config');
 ```

@@ -46,6 +46,8 @@ consent to spend the call. Interactive runs ask for optional art direction; dry 
 mint.
 
 - `MRLOGO_SERVICE_ACCOUNT` is a path: a relative one is the brand's own file, else the one in its company's folder ([server.md](server.md#config-and-credentials)).
+- The strongest one set is used, in that order. `LOGO_API_ID_TOKEN` is a sign-in token pasted for one run, since it lives an hour, so no `.env` offers a line for it.
+- omega sends none of the three to a target.
 - A MrLogo call that is refused leaves the brand without a logo, and the next run asks again.
 
 ## The starter logo

@@ -5,6 +5,7 @@
  * The first test checks a hand-kept hook list (update it with the JS); the
  * second genuinely derives the binding inventory from the rendered
  * page and checks it against the state module, so a dropped binding fails.
+ * The third runs the page's own `api` module, and reads what it prints.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,6 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
 const { buildWith, miniData } = require('../../lib/build.js');
+const { checkoutModules, SUBSCRIPTION, PROVIDER_CHECKOUT } = require('../../lib/checkout-boot.js');
 const { CORE_DIR, THEMES_DIR, BASE_THEME } = require('../../lib/web-target.js');
 
 const build = () => buildWith(miniData, {}, 'checkout-page-test');
@@ -96,6 +98,21 @@ describe('checkout-page', () => {
     // The fatal-error pair is the one that decides which half of the page shows
     assert.ok(checkout.includes('@show checkout.error.show'), 'error container shows on error');
     assert.ok(checkout.includes('@hide checkout.error.show'), 'checkout content hides on error');
+  });
+
+  test('contract: the console names a new intent by its ids, and no line of it holds the payment link', async () => {
+    const { call, bindings, sendIntent } = await checkoutModules({ config: { environment: 'production' } });
+    await bindings({ product: SUBSCRIPTION, frequency: 'annually' });
+    await call(({ recorders }) => {
+      globalThis.printed = [];
+      recorders.hearConsole(globalThis.printed);
+    });
+
+    await sendIntent();
+
+    const printed = await call(() => globalThis.printed);
+    assert.strictEqual(printed.filter((line) => line.includes('intent-1') && line.includes('order-1')).length, 1);
+    assert.deepStrictEqual(printed.filter((line) => line.includes(PROVIDER_CHECKOUT)), []);
   });
 
   test('the page wears the classy language: panels, receipt card, brand-lockup head', async () => {

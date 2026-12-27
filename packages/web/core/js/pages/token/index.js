@@ -7,7 +7,9 @@ import { replaceChildren } from '@omega.js/client/modules/dom.js';
 import { isLoopback } from '@omega.js/client/modules/loopback.js';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { shownLink } from '@omega.js/client/modules/shown-link.js';
+import { forgetSignIn } from '__main_assets__/js/libs/auth/arrival.js';
 import { followReturnUrl, readReturnUrl, switchAccount } from '__main_assets__/js/libs/auth/return-url.js';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 const logger = createLogger('token');
@@ -81,6 +83,9 @@ export default function () {
   // once the person says yes. A desktop app and an extension sign in here too, so
   // it is their first-launch cold start as well.
   omega.request(WAKEUP_ROUTE, { wakeup: true });
+
+  // Whoever is here signed in for a program, whatever they answer it, not to stay on this site
+  forgetSignIn();
 
   const $ask = document.getElementById('token-ask');
   const $question = document.getElementById('token-question');
@@ -156,7 +161,7 @@ export default function () {
   // (core/js/core/auth.js), which leads back to this whole address.
   async function isClearedFor(user) {
     // Another account can come, or the person can answer, while the backend is asked
-    const isStillAsked = () => !answered && omega.auth.user.uid === user.uid;
+    const isStillAsked = () => !answered && isStillHere(user.uid);
 
     // The question of an account before this one would press "Allow" for this one
     if (!user.agreed) {

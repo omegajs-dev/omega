@@ -127,9 +127,13 @@ async function processTokenize({ ctx, data }) {
 
   // Validate CSRF token
   if (storedCsrf !== stateData.csrf) {
-    ctx.log('CSRF mismatch', { stored: storedCsrf, received: stateData.csrf });
+    // Without the two values: whoever holds them can finish somebody else's connect
+    ctx.log(`CSRF mismatch: the value stored for ${stateData.provider} is not the one received`);
     return ctx.respond('Invalid OAuth session', { code: 400 });
   }
+
+  // The state is the connecting account's own, so the lines from here on name that account
+  ctx = ctx.forUser(stateData.uid);
 
   // The session is SINGLE-USE, so it is spent here, before anything can fail: deleting it
   // on the success path alone would leave the verifier and the CSRF token behind for a
@@ -290,6 +294,9 @@ async function processRefresh({ ctx, user, data }) {
   // An admin may pass `uid`: a refresh happens AT THE PROVIDER, on the user's
   // behalf, and needs no browser
   const context = await buildContext({ ctx, user, data, honorUid: true });
+
+  // It names the account the call acts on
+  ctx = context.ctx;
 
   if (context.error) {
     return ctx.respond(context.error.message, { code: context.error.code });

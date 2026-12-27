@@ -12,6 +12,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
+const { refusedCall } = require('@omega.js/config');
 const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
 const { googleError } = require('../../lib/cloud-fixture.js');
 
@@ -59,6 +60,10 @@ const NO_ANSWER = [
   googleError('Internal error encountered.', 'INTERNAL'),
   googleError('Quota exceeded for quota metric \'Read requests\'.', 'RESOURCE_EXHAUSTED'),
   new TypeError('fetch failed'),
+  // The sign-in was never given the permission, as the Google client words it
+  refusedCall(googleError('Request had insufficient authentication scopes.', 'PERMISSION_DENIED'), {
+    key: 'GOOGLE_SIGN_IN', call: 'GET https://firebase.googleapis.com/v1beta1/projects/fixture-proj', said: 'Request had insufficient authentication scopes.', env: {},
+  }),
 ];
 
 /** getAncestry's answer: the project first, then each `[type, id]` above it, nearest first. */

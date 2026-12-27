@@ -7,6 +7,7 @@ import { resolvedBrandHost } from '@omega.js/client/modules/brand-host.js';
 import { isSitePath } from '@omega.js/client/modules/site-path.js';
 import omega from '@omega.js/web/runtime';
 import { takeCredential } from '__main_assets__/js/libs/auth/address-credentials.js';
+import { forgetSignIn } from '__main_assets__/js/libs/auth/arrival.js';
 import { retryOrphanCleanup } from '__main_assets__/js/libs/auth/orphan.js';
 import { followReturnUrl, readReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { trackLogin } from '__main_assets__/js/libs/auth/tracking.js';
@@ -14,6 +15,17 @@ import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
 const logger = createLogger('auth:session-params');
+
+/**
+ * Start a sign-in by address, which leaves the page itself once the NEW sign-in is done.
+ * Without the flag, the core/auth.js listener leaves for whoever was signed in already. No
+ * clear on success: the page navigates away. Nobody uses the form here, so the mark of an
+ * earlier try of it goes (libs/auth/arrival.js).
+ */
+function takePage() {
+  window.__OMEGA_CUSTOM_TOKEN_SIGNIN = true;
+  forgetSignIn();
+}
 
 /**
  * After a sign-in by address that failed, its parameter already out of the address:
@@ -86,17 +98,13 @@ export async function handleCustomTokenSignin() {
 
   try {
     logger.log('Signing in with custom token');
-
-    // This handler leaves the page itself, once the NEW sign-in is done. Without the
-    // flag, the core/auth.js listener leaves for whoever was signed in already. No
-    // clear on success: the page navigates away.
-    window.__OMEGA_CUSTOM_TOKEN_SIGNIN = true;
+    takePage();
 
     const { getAuth, signInWithCustomToken } = await import('@firebase/auth');
     const auth = getAuth();
 
     const userCredential = await signInWithCustomToken(auth, customToken);
-    logger.log('Custom token sign-in successful:', userCredential.user.email || userCredential.user.uid);
+    logger.log(`Custom token sign-in successful: uid=${userCredential.user.uid}`);
 
     trackLogin('custom-token');
 
@@ -132,11 +140,7 @@ export async function handlePrivateKeySignin() {
     // Never the key itself: it is a credential sitting in a url somebody saved,
     // and a console line is the easiest place for it to leak from.
     logger.log('Signing in with private key');
-
-    // Same deal as the custom-token lane above, and the SAME flag: what this
-    // handler ends up doing IS a custom-token sign-in, and the core/auth.js
-    // listener must not race it with its authenticated-default redirect.
-    window.__OMEGA_CUSTOM_TOKEN_SIGNIN = true;
+    takePage();
 
     // `auth: false` because the key IS the credential — the default lane would
     // overwrite this header with the (absent) signed-in user's ID token.
@@ -156,7 +160,7 @@ export async function handlePrivateKeySignin() {
     const auth = getAuth();
 
     const userCredential = await signInWithCustomToken(auth, customToken);
-    logger.log('Private key sign-in successful:', userCredential.user.email || userCredential.user.uid);
+    logger.log(`Private key sign-in successful: uid=${userCredential.user.uid}`);
 
     trackLogin('private-key');
 
@@ -218,9 +222,9 @@ export async function checkSubdomainAuth() {
     return false;
   }
 
-  // The page before is kept once the first account state lands
-  const state = await new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
-  if (await isSentOn(state)) {
+  // The page before is kept once it is known who is signed in
+  await omega.auth.getUser();
+  if (await isSentOn(omega.auth.state)) {
     return true;
   }
 

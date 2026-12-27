@@ -7,6 +7,7 @@
 
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { closeWhenEmptied } from '__main_assets__/js/libs/form-dialog.js';
 import { DISPLAY_TYPES, formatDateUTC, formatTimeUTC, todayUTC } from './calendar-core.js';
 import { renderEmailPreview, renderPushPreview } from './campaign-preview.js';
 import {
@@ -114,6 +115,10 @@ export default class CalendarEvents {
       allowResubmit: true,
     });
 
+    // The campaign goes at once, before the dialog has faded: an emptied form is no edit of it
+    const beginSave = closeWhenEmptied(this.formManager, this.$editorModal.id);
+    this.formManager.$form.addEventListener('reset', () => { this.editingCampaignId = null; });
+
     this.formManager.on('validation', ({ $submitButton }) => {
       const action = $submitButton?.value || 'save';
       if (action === 'delete' || action === 'test') {
@@ -123,6 +128,7 @@ export default class CalendarEvents {
 
     this.formManager.on('submit', async ({ data, $submitButton }) => {
       const action = $submitButton?.value || 'save';
+      const closeDialog = beginSave();
 
       if (action === 'delete') {
         if (!this.editingCampaignId) { return; }
@@ -131,7 +137,7 @@ export default class CalendarEvents {
           return;
         }
         await campaignRequest('DELETE', { id: this.editingCampaignId });
-        this._getEditorModal().hide();
+        closeDialog();
         return;
       }
 
@@ -160,7 +166,7 @@ export default class CalendarEvents {
         await campaignRequest('POST', payload);
         this.formManager.showSuccess('Campaign created');
       }
-      this._getEditorModal().hide();
+      closeDialog();
     });
   }
 

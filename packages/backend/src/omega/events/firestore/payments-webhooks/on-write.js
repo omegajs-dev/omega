@@ -11,6 +11,7 @@ import { instanceEnv } from '../../../libraries/env.js';
 import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
 import { takeJob } from '../../../libraries/take-job.js';
 import account from '../../../helpers/account.js';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { closeOpenCart } from './close-cart.js';
 
 /**
@@ -176,17 +177,18 @@ export default async ({ ctx, context, change }) => {
       return;
     }
 
+    // The provider's record says who this event belongs to, by the uid we put on it, and
+    // every line from here on names them. The payload's uid would let an event naming a REAL
+    // resource steer its write onto any uid the caller typed; and some payloads
+    // (PAYMENT.SALE) carry none, while the parent subscription does.
+    const providerUid = library.getUid ? library.getUid(resource) : null;
+    ctx = ctx.forUser(providerUid);
+
     // v2 resources spell the field `status`, v1 sale resources spell it `state`:
     // reading only the first reports `status=unknown` on a fetch that plainly
     // succeeded, which is exactly the confusion this line exists to prevent.
     const resourceStatus = resource.status ?? resource.state ?? 'unknown';
     ctx.log(`Fetched resource: type=${resourceType}, id=${resourceId}, status=${resourceStatus}, source=provider API`);
-
-    // The provider's record says who this event belongs to, by the uid we put on it. The
-    // payload's uid would let an event naming a REAL resource steer its write onto any
-    // uid the caller typed; and some payloads (PAYMENT.SALE) carry none, while the
-    // parent subscription does.
-    const providerUid = library.getUid ? library.getUid(resource) : null;
 
     // A Chargebee hosted-page checkout puts no uid on the subscription, but the page's
     // pass_thru_content holds ours, and that is a record of the PROVIDER's. Consult it
@@ -215,6 +217,7 @@ export default async ({ ctx, context, change }) => {
       }
     } else {
       const passThruResult = await library.resolveUidFromHostedPage?.(resourceId, ctx);
+      ctx = ctx.forUser(passThruResult?.uid);
 
       if (passThruResult?.uid) {
         // The hosted page answered, so it is the record that steers — and a payload
@@ -252,7 +255,7 @@ export default async ({ ctx, context, change }) => {
     if (resolvedFromPassThru && resourceType === 'subscription' && library.setMetaData) {
       underway.push(library.setMetaData(resource, { uid, orderId: passThruOrderId }, { env: instanceEnv(omega) })
         .then(() => ctx.log(`Backfilled meta_data on subscription ${resourceId} + customer: uid=${uid}, orderId=${passThruOrderId}`))
-        .catch((e) => ctx.error(`Failed to backfill meta_data on ${resourceType} ${resourceId}: ${e.message}`)));
+        .catch((e) => ctx.error(`Failed to backfill meta_data on ${resourceType} ${resourceId}: ${redactTextForLog(e.message)}`)));
     }
 
     const now = stamp();
@@ -290,7 +293,7 @@ export default async ({ ctx, context, change }) => {
     // Last, so a throw anywhere above still settles as `failed`
     await transitions.settleClaim({ admin, claim: claimTicket, status: 'done' });
   } catch (e) {
-    ctx.error(`Webhook ${eventId} failed: ${e.message}`, e);
+    ctx.error(`Webhook ${eventId} failed:`, redactTextForLog(e));
 
     // Ahead of the stamp: the sweep retries a `failed` event at once, and a retry that met
     // this run's claim would finish the payment with no mail and no lists
@@ -311,14 +314,14 @@ export default async ({ ctx, context, change }) => {
     await transitions.settleClaim({ admin, claim: claimTicket, status: 'failed' });
 
     if (e.permanent) {
-      ctx.error(`PERMANENT FAILURE: webhook ${eventId} (provider=${dataAfter.provider}, event=${dataAfter.event?.type || 'unknown'}) cannot be processed by any retry — dead-lettered on its first attempt: ${e.message}`);
+      ctx.error(`PERMANENT FAILURE: webhook ${eventId} (provider=${dataAfter.provider}, event=${dataAfter.event?.type || 'unknown'}) cannot be processed by any retry — dead-lettered on its first attempt: ${redactTextForLog(e.message)}`);
     }
 
     // A REFUSED event is already terminal: only the stamp recording it failed, and the
     // retry sweep re-lands that. Return before the payload-derived intent write below,
     // the one doc a refused forgery could still reach.
     if (refused) {
-      ctx.warn(`Webhook ${eventId} was REFUSED and its refusal stamp did not land (${e.message}) — nothing else is written for a refused event, and the retry sweep re-lands the stamp`);
+      ctx.warn(`Webhook ${eventId} was REFUSED and its refusal stamp did not land (${redactTextForLog(e.message)}): nothing else is written for a refused event, and the retry sweep re-lands the stamp`);
 
       return;
     }
@@ -424,7 +427,7 @@ function resolveOrderIdAfterFailure({ dataAfter, library, ctx }) {
   try {
     return library.getOrderId(rawObject) || null;
   } catch (e) {
-    ctx.error(`resolveOrderIdAfterFailure(): ${dataAfter.provider} getOrderId() threw on the webhook payload: ${e.message}`, e);
+    ctx.error(`resolveOrderIdAfterFailure(): ${dataAfter.provider} getOrderId() threw on the webhook payload:`, redactTextForLog(e));
     return null;
   }
 }
@@ -728,7 +731,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
           ctx.log(`Marketing sync after payment of ${uid}: ${summarizeResults(r)}`);
           ctx.debug(`Marketing sync after payment of ${uid}:`, r);
         })
-        .catch((e) => ctx.error('Marketing sync after payment failed:', e)));
+        .catch((e) => ctx.error('Marketing sync after payment failed:', redactTextForLog(e))));
     } else {
       ctx.log('Marketing sync skipped (testing mode)');
     }

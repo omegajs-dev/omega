@@ -9,38 +9,41 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
-const { User } = require('../../../dist/vendor/account/index.js');
+const { AccountHolder } = require('../../../dist/vendor/account/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, steps } = require('@omega.js/extension/test');
 
 const AUTH_HELPERS = pathToFileURL(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'auth-helpers.js')).href;
 
 // A page context's omega: its request layer, its auth and its messenger, with
-// everything the sync touches recorded in the order it happened. The auth
-// settles as the real signed-out `User` the client lands.
-function makeContext({ needsSync = false } = {}) {
+// everything the sync touches recorded in the order it happened. Its auth is the
+// real account holder, whose person is on their way until the case calls `land()`.
+function makeContext() {
   const requests = [];
   const timeline = [];
+  const told = [];
+  const auth = Object.assign(new AccountHolder(), { setSignInWaiting() {} });
+  const land = auth.begin({ uid: 'ada', email: 'ada@brand.test' });
 
   return {
     requests,
     timeline,
+    told,
+    land() {
+      timeline.push('account');
+      land({ document: {} });
+    },
     context: {
       request: async (url, options = {}) => {
         requests.push({ url, options });
         timeline.push(options.wakeup ? 'wakeup' : url);
       },
-      auth: {
-        listen: (options, callback) => {
-          timeline.push('auth-settle');
-          callback({ user: new User(), denied: false, stale: false });
-        },
-        setSignInWaiting: () => {},
-      },
+      auth,
       messenger: {
-        send: async (message) => {
-          timeline.push(message.command);
-          return { needsSync, signInWaiting: false };
+        send: async ({ command, payload }) => {
+          timeline.push(command);
+          told.push(payload.uid);
+          return { needsSync: false, signInWaiting: false };
         },
       },
     },
@@ -52,23 +55,28 @@ describe('wakeup ping: a surface warms the backend before it waits on auth', () 
 
   test('syncWithBackground fires exactly one wakeup, aimed at the shared route', step(async () => {
     const { syncWithBackground } = await import(AUTH_HELPERS);
-    const { context, requests } = makeContext();
+    const { context, requests, land } = makeContext();
 
-    await syncWithBackground(context);
+    const synced = syncWithBackground(context);
+    land();
+    await synced;
 
     assert.strictEqual(requests.length, 1);
     assert.strictEqual(requests[0].url, WAKEUP_ROUTE);
     assert.strictEqual(requests[0].options.wakeup, true);
   }));
 
-  test('the ping goes out BEFORE the auth settle and the background round trip', step(async () => {
+  test('the ping goes out BEFORE the account lands, and background is told who the page holds once it has', step(async () => {
     const { syncWithBackground } = await import(AUTH_HELPERS);
-    const { context, timeline } = makeContext();
+    const { context, timeline, told, land } = makeContext();
 
-    await syncWithBackground(context);
+    const synced = syncWithBackground(context);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepStrictEqual(timeline, ['wakeup']);
+    land();
+    await synced;
 
-    assert.strictEqual(timeline[0], 'wakeup');
-    assert.strictEqual(timeline[1], 'auth-settle');
-    assert.strictEqual(timeline[2], 'omega:syncAuth');
+    assert.deepStrictEqual(timeline, ['wakeup', 'account', 'omega:syncAuth']);
+    assert.deepStrictEqual(told, ['ada']);
   }));
 });

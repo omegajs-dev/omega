@@ -100,16 +100,16 @@ describe('security-fixes', () => {
     const reader = fs.openSync(storePath, 'r');
     t.after(() => fs.closeSync(reader));
 
-    new GoogleOAuth2Client({ tokenStorePath: storePath, scopes: ['a'] }).saveTokens({ access_token: 'new' });
+    new GoogleOAuth2Client({ tokenStorePath: storePath }).saveTokens({ access_token: 'new' });
 
     assert.strictEqual(fs.readFileSync(reader, 'utf8'), old);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(storePath, 'utf8')), { refresh_token: 'fake', access_token: 'new', scopes: ['a'] });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(storePath, 'utf8')), { refresh_token: 'fake', access_token: 'new' });
   });
 
   test('saveTokens writes the token store 0600 in a 0700 dir', { skip: process.platform === 'win32' }, () => {
     const root = mkTmp('omega-secfix-');
     const storePath = path.join(root, 'auth', 'google-tokens.json');
-    const client = new GoogleOAuth2Client({ tokenStorePath: storePath, scopes: ['a'] });
+    const client = new GoogleOAuth2Client({ tokenStorePath: storePath });
 
     client.saveTokens({ refresh_token: 'fake', access_token: 'fake' });
 

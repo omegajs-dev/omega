@@ -22,6 +22,7 @@ const CAMPAIGN = {
   subject: 'Scheduled',
   template: 'card',
   data: { content: { title: 'Scheduled', message: 'A body for the schedule.' } },
+  providers: ['campaigns', 'newsletter'],
 };
 
 describe('normalizeSendAt: the unix second a send is due', () => {

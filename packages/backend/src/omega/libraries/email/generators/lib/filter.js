@@ -9,6 +9,8 @@
  * Fit scoring is a single AI call (one round-trip for the whole pool), using
  * the provider's own default model unless the config names one.
  */
+const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
+
 const FIT_THRESHOLD = 6; // 0-10 scale; only sources scoring >= this make it through
 
 const FILTER_SCHEMA = {
@@ -81,7 +83,7 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
       ctx.log(`Newsletter filter: AI returned no scores. Raw content: ${JSON.stringify(aiResult.content)?.slice(0, 500)}`);
     }
   } catch (e) {
-    ctx.error(`Filter failed: ${e.message}. Falling back to no filtering.`);
+    ctx.error(`Filter failed: ${redactTextForLog(e.message)}. Falling back to no filtering.`);
     return {
       kept: sources,
       scores: [],

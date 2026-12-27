@@ -15,7 +15,7 @@ const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
 
 const { ZONE, brandConfig, fakeApi, handlerContext, runOnly, forbidden, removedNames } = require('../../lib/edge-fixture.js');
-const { assertRefusedAlone, wordsOf } = require('../../lib/changes.js');
+const { operationsOf, assertRefusedAlone, wordsOf } = require('../../lib/changes.js');
 const ensureWorkers = require('../../../src/services/edge/ensure/workers.js');
 
 // Tests must never see a real token from the shell environment
@@ -104,9 +104,6 @@ function sharedAccount() {
     ],
   };
 }
-
-const SCRIPTS_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Scripts Read" permission (account level), so the workers step cannot read the account\'s workers: add it to the token';
-const ROUTES_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Routes Read" permission (zone level), so the workers step cannot read the zone\'s routes: add it to the token';
 
 /** The recording fake over `account`, answering every write the step could send; `overrides` replace answers, and each write is put to `refuse`. */
 function accountApi(account, overrides = {}, refuse = undefined) {
@@ -320,16 +317,21 @@ describe('edge-workers', () => {
     }
   });
 
-  test('workers: a 403 on either list rejects naming the missing permission, and nothing is written', async () => {
-    const denials = [[`GET ${SCRIPTS}`, SCRIPTS_DENIED], [`GET ${ROUTES}`, ROUTES_DENIED]];
-
-    for (const [read, message] of denials) {
+  for (const [list, read, name, without] of [
+    ['the account\'s workers', `GET ${SCRIPTS}`, 'Account > Workers Scripts > Edit', 'upload or remove a worker'],
+    ['the zone\'s routes', `GET ${ROUTES}`, 'Zone > Workers Routes > Edit', 'write the worker routes'],
+  ]) {
+    test(`workers: a refused read of ${list} fails the step with the line for that permission, and nothing is written`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
       const api = accountApi(sharedAccount(), { [read]: forbidden });
 
-      await assert.rejects(ensureWorkers(proxyContext(api)), { message });
-      assert.deepStrictEqual(api.mutations(), [], `a write went out past the 403 on ${read}`);
-    }
-  });
+      const { failed } = await runOnly('workers', configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} }), api);
+
+      assert.deepStrictEqual(operationsOf(failed), ['workers']);
+      assert.ok(failed[0].reason.startsWith(`CLOUDFLARE_TOKEN is missing the permission "${name}": without it omega cannot ${without}. `), failed[0].reason);
+      assert.deepStrictEqual(api.mutations(), []);
+    });
+  }
 
   test('workers: one worker Cloudflare refuses fails the step by name and gets no route, and the other worker and its route are made', async (t) => {
     captureConsole(t);

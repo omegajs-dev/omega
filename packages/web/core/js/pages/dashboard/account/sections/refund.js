@@ -6,6 +6,7 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { fetchOrders, refundableOrders, takeRefundRequest } from '../modules/orders.js';
 
 // Refund reasons (will be shuffled on each render)
@@ -34,13 +35,13 @@ export async function init() {
 }
 
 // Load refund section data: at the first account, and at each change of it
-export async function loadData(account) {
+export async function loadData(account, last) {
   if (!account.authenticated) {
     return;
   }
 
   // The purchases of the person before are not this one's to pick, whatever the request says
-  if (currentAccount?.uid !== account.uid) {
+  if (last?.user.uid !== account.uid) {
     refundable = [];
   }
 
@@ -61,7 +62,7 @@ async function offerRefundable(uid, history) {
   const orders = await history;
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (currentAccount.uid !== uid) {
+  if (!isStillHere(uid)) {
     return;
   }
 

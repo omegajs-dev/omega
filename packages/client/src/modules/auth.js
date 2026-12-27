@@ -2,7 +2,7 @@
 // builds, so a document resolved here is byte-identical to one resolved there.
 // The browser never assigns `User.generators`: $uuid/$randomId/$apiKey fields
 // resolve to null (real values always come from the backend-written doc).
-import { AccountHolder, SAVED_KEY, User, sessionUser } from '@omega.js/account';
+import { AccountHolder, SAVED_KEY, sessionUser } from '@omega.js/account';
 import { resolveFeatures } from '@omega.js/account/features';
 import { Activity } from './activity.js';
 import { createLogger } from './logger.js';
@@ -24,8 +24,8 @@ const SIGN_IN_WAITS = 'You\'re not signed in yet. Finish on the website, or pres
 
 /**
  * A page's auth: the Firebase session, and the account of it held as on every target
- * (`user`, `state`, `settled` and `listen()` are AccountHolder's). The account comes from
- * Firestore's listener on the person's record, so each change of it reaches the page by itself.
+ * (`user`, `state`, `settled`, `getUser()` and `listen()` are AccountHolder's). The account
+ * comes from Firestore's listener on the person's record, so each change reaches the page by itself.
  */
 class Auth extends AccountHolder {
   constructor(omega) {
@@ -41,6 +41,11 @@ class Auth extends AccountHolder {
 
     // Ends the listener on the record, or null while none runs
     this._stopFollowing = null;
+
+    // The last person signed in on this page, by uid, and who asks to hear of the next one
+    // (_onNextPerson)
+    this._lastPerson = null;
+    this._nextPersonCallbacks = new Set();
 
     // The one probe in flight, or null (see probeSession)
     this._sessionProbe = null;
@@ -61,23 +66,9 @@ class Auth extends AccountHolder {
     return sessionUser(this.omega.firebaseAuth);
   }
 
-  // AccountHolder's listen(). With no Firebase no state ever lands, so the caller hears the
-  // signed-out user at once. The same condition as initialize(): a config with a project id
-  // alone resolves, for the addresses made from it, and boots no Firebase.
-  listen(options, callback) {
-    if (!this.omega._resolveFirebaseConfig()?.apiKey) {
-      const tell = typeof options === 'function' ? options : callback;
-
-      tell({ user: new User(), denied: false, stale: false, termsRequired: false });
-
-      return () => {};
-    }
-
-    return super.listen(options, callback);
-  }
-
-  // Called by the Omega instance when Firebase auth state changes. Not awaited
-  // by the caller, since the account read must never block Firebase's callback.
+  // Called by the Omega instance when Firebase auth state changes, and with null as a page with
+  // no Firebase starts. Not awaited by the caller, since the account read must never block
+  // Firebase's callback.
   _handleAuthStateChange(firebaseUser) {
     return this._start(firebaseUser);
   }
@@ -187,19 +178,53 @@ class Auth extends AccountHolder {
     this._activity.follow(this.state, this._firebaseUser);
   }
 
-  // The page's own: the bindings, the sign-in line, and `termsRequired` in the state, the
-  // backend's word that this person has not agreed
+  // The page's own: the forms, the bindings, the sign-in line, and `termsRequired` in the
+  // state, the backend's word that this person has not agreed
   _beforeListeners(isNews) {
     this.state.termsRequired = this._activity.requiresTerms(this.user);
 
-    // Bindings read the live User, so `auth.user.plan` resolves through its getter
-    this.omega.bindings.update({
-      auth: { user: this.user, stale: this.state.stale },
-      usage: this._resolveUsage(this.user),
-    });
+    // First of all: the bindings and the listeners fill what is emptied here
+    this._meetPerson(this.user.uid);
+
+    // Bindings read the live User, so `auth.user.plan` resolves through its getter. A host with
+    // no document has none to fill
+    if (this.omega.doc) {
+      this.omega.bindings.update({
+        auth: { user: this.user, stale: this.state.stale },
+        usage: this._resolveUsage(this.user),
+      });
+    }
 
     if (isNews) {
       this._drawSignInNotice();
+    }
+  }
+
+  /**
+   * Hear of somebody who signs in and is not the last person this page has seen, before the
+   * bindings and the listeners do. A page's first person is none, nor is one who comes back:
+   * what a visitor typed stays for whoever signs in, and a person's own stays for them.
+   * @param {Function} callback
+   * @returns {Function} ends it
+   */
+  _onNextPerson(callback) {
+    this._nextPersonCallbacks.add(callback);
+
+    return () => this._nextPersonCallbacks.delete(callback);
+  }
+
+  // Take note of who is signed in, null for nobody, and tell of the next person
+  _meetPerson(uid) {
+    if (!uid || uid === this._lastPerson) {
+      return;
+    }
+
+    const isNext = this._lastPerson !== null;
+
+    this._lastPerson = uid;
+
+    if (isNext) {
+      this._nextPersonCallbacks.forEach((callback) => callback());
     }
   }
 
@@ -251,10 +276,8 @@ class Auth extends AccountHolder {
 
   // Show the line, or take it away, by who is signed in now
   _drawSignInNotice() {
-    // Until the first state lands nobody knows, and with no Firebase none ever does
-    const isKnown = this.state || !this.omega._resolveFirebaseConfig()?.apiKey;
-
-    if (!this._signInWaiting || !isKnown || this.user.authenticated) {
+    // Until the first state lands nobody knows
+    if (!this._signInWaiting || !this.state || this.user.authenticated) {
       this._$signInNotice?.remove();
       this._$signInNotice = null;
       return;
@@ -360,7 +383,8 @@ class Auth extends AccountHolder {
       // emission is what drives every surface's policy listener.
       if (SESSION_OVER_CODES.has(code)) {
         logger.warn(`Session is gone (${code}); signing out`);
-        await this.signOut();
+        // This page's session alone. A desktop app's own is another one, with a verdict of its own
+        await this._signOutSession();
         return 'gone';
       }
 
@@ -404,23 +428,46 @@ class Auth extends AccountHolder {
     }
   }
 
-  // Sign out the current user
+  /**
+   * Start the brand's sign-in: a website opens its sign-in page, which leads back to this one,
+   * and a window or an extension page has the app open the website. `.omega-signin` runs this.
+   * @returns {Promise<string>} the address it opened; rejects when it could open none
+   */
+  async signIn() {
+    return this.omega._signIn();
+  }
+
+  /**
+   * Sign the person out of the whole app. `.omega-signout` runs this.
+   * @returns {Promise<void>} settles once the app has signed out; rejects with the error
+   */
   async signOut() {
+    await this.omega._signOut();
+  }
+
+  // End this page's own session alone: a website has no other, and in an app its holder says
+  // when (desktop's main process, the extension's background), or Firebase that it is over.
+  async _signOutSession() {
     try {
-      const { signOut } = await import('firebase/auth');
-      await signOut(this.omega.firebaseAuth);
-      return true;
+      await super._signOutSession(this.omega.firebaseAuth, {
+        // A page holds no sign-in that waits: the app does
+        forget: async () => {},
+        signOut: async (firebaseAuth) => {
+          const { signOut } = await import('firebase/auth');
+          await signOut(firebaseAuth);
+        },
+      });
     } catch (error) {
       console.error('Sign out error:', error);
       throw error;
     }
   }
 
-  // Register the GENERIC auth triggers on the shared click-trigger registry.
-  // `omega-signout` is the one cross-surface trigger: web, desktop and
-  // extension all get it from here; surface-specific ones (the extension's
-  // `omega-signin`) are registered by that surface.
+  // Register the GENERIC auth triggers on the shared click-trigger registry: every surface
+  // gets these two from here. The apps' own `omega-account` is registered by each.
   setupEventListeners() {
+    this.omega.triggers.register('signin', () => this.signIn());
+
     this.omega.triggers.register('signout', async () => {
       try {
         // Show confirmation
@@ -428,10 +475,7 @@ class Auth extends AccountHolder {
           return;
         }
 
-        // Sign out. An instance with its own `signOut()` signs out more than
-        // this page (desktop: main, which then signs every window out), so it
-        // wins over this page's session alone.
-        await (this.omega.signOut ? this.omega.signOut() : this.signOut());
+        await this.signOut();
 
         // Show success notification
         this.omega.utilities.showNotification('Successfully signed out.', 'success');

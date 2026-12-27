@@ -18,9 +18,9 @@ const SURFACES = ['popup.js', 'options.js', 'sidepanel.js', 'page.js'];
 const PAGE_CONTEXT = read('page-context.js');
 const NON_SURFACES = ['content.js', 'background.js', 'offscreen.js'];
 const VERTS_LIB = read('lib', 'verts.js');
-// What the baked snapshot may carry is @omega.js/config's declaration: one row
-// per section, read by all three browser bakes.
-const { CLIENT_SECTIONS } = require('../../../dist/vendor/config/index.js');
+// What the baked snapshot carries is @omega.js/config's cut, the one all three
+// browser bakes are written from.
+const { clientConfig } = require('../../../dist/vendor/config/index.js');
 
 describe('verts auto-bind: surface wiring + house-lane pin + build-JSON plumbing', () => {
   const step = steps();
@@ -51,11 +51,16 @@ describe('verts auto-bind: surface wiring + house-lane pin + build-JSON plumbing
     assert.match(VERTS_LIB, /new MutationObserver\(/);
   }));
 
-  test('the client subset carries advertising + company (the house lane\'s config)', step(() => {
-    // The inhouse source 'company' derives its api URL from company.url, so
-    // both sections have to reach a browser: one schema row each, and the
-    // bake test (build/bundle/build-json-bake) proves the artifact carries them.
-    assert.strictEqual(CLIENT_SECTIONS.advertising, true);
-    assert.strictEqual(CLIENT_SECTIONS.company, true);
+  test('an extension page is given what the house lane reads of its config', step(() => {
+    // The inhouse source 'company' finds the parent's API by its url, and by its project id
+    // on a default Pages host. The bake test (build/bundle/build-json-bake) proves the
+    // artifact is written from this same cut.
+    const house = {
+      advertising: { providers: { inhouse: { source: 'company' } }, tags: ['music'], fallback: 'inhouse' },
+      company: { url: 'https://parent.example.com', cloud: { config: { projectId: 'parent-prod' } } },
+    };
+    const { advertising, company } = clientConfig(house);
+
+    assert.deepStrictEqual({ advertising, company }, house);
   }));
 });

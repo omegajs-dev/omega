@@ -56,7 +56,8 @@ module.exports = {
 
     const session = await stripe.billingPortal.sessions.create(sessionParams);
 
-    ctx.log(`Stripe portal session created: uid=${uid}, customerId=${customer.id}, url=${session.url}`);
+    // Never its link: whoever holds it is let in
+    ctx.log(`Stripe portal session created: uid=${uid}, customerId=${customer.id}`);
 
     return { url: session.url };
   },

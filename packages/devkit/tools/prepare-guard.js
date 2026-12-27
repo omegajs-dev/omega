@@ -14,7 +14,7 @@ const path = require('path');
 // yet (a runner's fresh clone, the playground snapshot), so it requires only
 // the devkit sources that need nothing but the stdlib and each other.
 const { isMonorepoRoot } = require('../src/monorepo-root');
-const { isInside } = require('../src/typed-path');
+const { isInside, realPath } = require('../src/typed-path');
 
 // npm's own commands that (re)build a dependency tree, and so reach into a
 // file:-linked package and re-run its prepare. Anything else (pack, publish,
@@ -28,19 +28,6 @@ const UNGUARDED_PREPARE = 'node -e "require(\'prepare-package\')()"';
 // file:-linked package's prepare before the checkout that owns it has been installed,
 // when no node_modules/@omega.js/devkit link exists to resolve through.
 const GUARDED_PREPARE = 'node -e "require(\'../devkit/tools/prepare-guard\').run()"';
-
-/**
- * Resolve a path to its real location, tolerating one that does not exist.
- * @param {string} target - Path to resolve.
- * @returns {string} The real path, or the resolved path when it does not exist.
- */
-function realPath(target) {
-  try {
-    return fs.realpathSync(target);
-  } catch (e) {
-    return path.resolve(target);
-  }
-}
 
 /**
  * Walk up from a package directory to the monorepo root that contains it.

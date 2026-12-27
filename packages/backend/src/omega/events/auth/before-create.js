@@ -66,7 +66,7 @@ async function countSignup({ ctx, omega, context }) {
   try {
     await usage.consume('signups', 1, { limit: maxSignupsPerDay });
   } catch (e) {
-    // ONLY a rate limit is a rate limit. consume() also throws a 500 (a Firestore outage,
+    // ONLY a rate limit is a rate limit. consume() also throws a 5xx (a Firestore outage,
     // a feature the catalog does not define), and calling that "too many signups from your
     // IP" is a diagnosis nobody can act on, told to a user who did nothing wrong.
     if (e.code !== 429) {

@@ -110,7 +110,7 @@ describe('Email provider rows: files, operations, field views and the role gate'
 
     assert.strictEqual(off(['newsletter']), 'the newsletter role is off (no BEEHIIV_API_KEY)');
     assert.strictEqual(off(['campaigns', 'newsletter']), both);
-    assert.strictEqual(off(undefined), both, 'no roles means every one');
+    assert.strictEqual(off(undefined), 'the campaigns role is off (marketing.campaigns.enabled: false)', 'no roles means SendGrid\'s alone');
 
     // The config alone has the newsletter on
     assert.strictEqual(off(['newsletter'], { keys: false }), null);
@@ -164,7 +164,7 @@ describe('Email provider rows: files, operations, field views and the role gate'
     assert.strictEqual(api.singleSends().length, 0, 'the campaigns role is not reached');
   });
 
-  test('a campaign sent with every role off answers each role\'s own reason, with no code that would end it for good', async () => {
+  test('a campaign for both roles sent with both off answers each role\'s own reason, with no code that would end it for good', async () => {
     const api = fakeProviderApi();
     const config = brandConfig();
 
@@ -176,6 +176,7 @@ describe('Email provider rows: files, operations, field views and the role gate'
       subject: 'Every role off',
       template: 'card',
       data: { content: { title: 'Off', message: 'Never sent.' } },
+      providers: ['campaigns', 'newsletter'],
       sendAt: 'now',
     }));
 

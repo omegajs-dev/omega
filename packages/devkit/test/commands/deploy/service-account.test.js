@@ -7,13 +7,16 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const { recordBrand, resolveCompanyRoot } = require('@omega.js/config');
-const { resolveServiceAccountPath, SERVICE_ACCOUNT_REL } = require('../../../src/service-account.js');
+const { resolveServiceAccountPath } = require('../../../src/service-account.js');
+
+// Where `omega manage` saves the key of a brand's Firebase project
+const BRAND_KEY = path.join('.omega', 'secrets', 'service-account.json');
 
 describe('service-account', () => {
   test('the target\'s own key is used over the brand\'s', () => {
     const brandRoot = writeTree({
       'config/omega.json5': `{ brand: { id: 'fixture' } }`,
-      [SERVICE_ACCOUNT_REL]: '{}',
+      [BRAND_KEY]: '{}',
       'targets/backend/service-account.json': '{}',
     }, 'omega-service-account-');
     const target = path.join(brandRoot, 'targets', 'backend');
@@ -24,17 +27,17 @@ describe('service-account', () => {
   test('a folder named like the target\'s key never hides the brand\'s', () => {
     const brandRoot = writeTree({
       'config/omega.json5': `{ brand: { id: 'fixture' } }`,
-      [SERVICE_ACCOUNT_REL]: '{}',
+      [BRAND_KEY]: '{}',
       'targets/backend/service-account.json/notes.md': 'a folder',
     }, 'omega-service-account-');
 
-    assert.strictEqual(resolveServiceAccountPath(path.join(brandRoot, 'targets', 'backend')), path.join(brandRoot, SERVICE_ACCOUNT_REL));
+    assert.strictEqual(resolveServiceAccountPath(path.join(brandRoot, 'targets', 'backend')), path.join(brandRoot, BRAND_KEY));
   });
 
   test('a key in the company\'s folder alone is no target\'s key: it opens another project', () => {
     const root = writeTree({
       'parent/config/omega.json5': `{ brand: { id: 'parent-brand' }, company: { id: 'self' } }`,
-      [path.join('parent', 'company', SERVICE_ACCOUNT_REL)]: '{}',
+      [path.join('parent', 'company', BRAND_KEY)]: '{}',
       'child/config/omega.json5': `{ brand: { id: 'child-brand' }, company: { id: 'parent-brand' } }`,
       'child/targets/backend/package.json': '{}',
     }, 'omega-service-account-company-');

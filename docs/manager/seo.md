@@ -51,6 +51,8 @@ put the token in `.env` and write `author.tokenEnv` by hand.
 **Credentials**: the default `gh` CLI auth, plus those per-item author overrides. A headless walk
 with a signed-out `gh` skips the service like a missing key, naming `GH_TOKEN`.
 
+- When GitHub refuses an item's own token, the line names the key `author.tokenEnv` gives ([how a missing permission is told](index.md#when-a-key-or-a-sign-in-lacks-a-permission)). The other items still run.
+
 ## Gotcha: the collision guardrail
 
 A parasite repo this handler created contains only the template's files, so before ANY write

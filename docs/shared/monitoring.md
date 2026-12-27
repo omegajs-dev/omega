@@ -178,6 +178,8 @@ which the SDK records around `history.replaceState` — including the strip that
 from `event.request.url` (which `httpContext` attaches at capture time). A module constant, not
 config: a page never opts its own credentials back into an event ([#661](https://github.com/omegajs-dev/omega/issues/661)).
 
+- An error report takes the page's last console lines along. So a line in a browser follows the rule on people too: a user id, and never an address or a name ([logging.md](logging.md#pii-and-secrets)).
+
 ## How the config reaches a browser
 
 The client reads a `sentry: { enabled, config }` namespace on its init blob, and it maps that

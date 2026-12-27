@@ -135,10 +135,23 @@ describe('runner command: install', () => {
 
     await assert.rejects(
       () => runner({ _: ['runner', 'register-org', org], _home: mkTmp('omega-runner-register-'), env: boxEnv() }),
-      /lacks admin:org scope/,
+      /^Error: Could not register a runner on /,
     );
 
     assert.deepStrictEqual(deleted, ['1']);
+  });
+
+  test('given a GH_TOKEN GitHub refuses the registration to, then register-org says which permission it lacks, where to add it and what GitHub said', async (t) => {
+    // GitHub is a cloud: this box has no runner there yet, and may register none
+    t.mock.method(globalThis, 'fetch', async (address, { method }) => (method === 'GET'
+      ? Response.json({ runners: [] })
+      : Response.json({ message: 'Resource not accessible by personal access token' }, { status: 403 })));
+
+    await assert.rejects(runner({ _: ['runner', 'register-org', 'acme'], _home: mkTmp('omega-runner-refused-'), env: boxEnv() }), ({ message }) => {
+      assert.ok(message.startsWith('Could not register a runner on acme: GH_TOKEN is missing the permission "admin:org": '), message);
+      assert.ok(message.includes('Add it at https://github.com/settings/tokens (GitHub said: Resource not accessible by personal access token'), message);
+      return true;
+    });
   });
 
   test('given a test run that does not hand in all three steps, then install, and start on a bare box, refuse naming them and write nothing', async (t) => {

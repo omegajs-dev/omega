@@ -9,11 +9,9 @@
  * A new migration is a handler in ensure/ plus its row in operations.js
  * OPERATIONS.migrations. What each one does: docs/manager/migrations.md.
  */
-const { join } = require('node:path');
-const jetpack = require('fs-jetpack');
+const { relative } = require('node:path');
 const chalk = require('chalk').default;
-const { hasTargetOfType } = require('@omega.js/config');
-const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
+const { hasTargetOfType, heldFile } = require('@omega.js/config');
 
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { FirestoreREST, loadServiceAccount } = require('../../lib/firestore-rest.js');
@@ -58,11 +56,12 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: 'shared Firebase project (owning brand runs migrations)' };
     }
 
-    if (!jetpack.exists(join(context.brandRoot, SERVICE_ACCOUNT_REL))) {
-      return { skip: true, reason: `no service account at ${SERVICE_ACCOUNT_REL} (run the cloud service first)` };
+    const key = heldFile('OMEGA_SERVICE_ACCOUNT_JSON', { brandRoot: context.brandRoot });
+    if (!key.path) {
+      return { skip: true, reason: `no service account at ${relative(context.brandRoot, key.home)} (run the cloud service first)` };
     }
 
-    const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, { brandRoot: context.brandRoot, companyRoot: null });
+    const serviceAccount = loadServiceAccount(key.path, { brandRoot: context.brandRoot, companyRoot: null });
     return { operations: filteredOperations, authAdmin: createAuthAdmin(serviceAccount), firestore: new FirestoreREST(serviceAccount) };
   },
 });

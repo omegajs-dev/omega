@@ -12,7 +12,7 @@
  */
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
-const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
+const { GoogleOAuth2Client } = require('../../../lib/google-auth.js');
 const { isRefused } = require('../../../lib/refused.js');
 
 // The code of an error a long-running operation itself reported, told from a look that failed
@@ -34,16 +34,14 @@ const DOMAIN_CLAIM_POLL = { maxAttempts: 3, delayMs: 1000, pendingOk: true };
 
 class FirebaseAPI {
   constructor(options = {}) {
-    // GOOGLE_SCOPES (the manager-wide union) — one consent covers every
-    // Google service; see google-auth.js
     const { env = process.env } = options;
     this.auth = new GoogleOAuth2Client({
+      service: 'cloud',
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath || null,
       brandRoot: options.brandRoot,
       companyRoot: options.companyRoot,
-      scopes: GOOGLE_SCOPES,
       env,
     });
   }
@@ -54,18 +52,19 @@ class FirebaseAPI {
 
   /**
    * Read a thing that may not be there. A refusal (a 404, a 403) says it is not. A read that
-   * failed says nothing: taken for "not there", the caller would make the thing again.
+   * failed says nothing, and neither does a sign-in that lacks the permission: taken for "not
+   * there", the caller would make the thing again.
    *
    * @param {string} url
    * @param {object} [options] - As request() takes them
    * @returns {Promise<object|null>} Google's answer, null for a refusal
-   * @throws {Error} The failure itself: too many requests, a fault at Google, no answer
+   * @throws {Error} The failure itself: too many requests, a fault at Google, no answer, a missing permission
    */
   async _readOrNull(url, options) {
     try {
       return await this.request(url, options);
     } catch (error) {
-      if (isRefused(error.httpStatus)) return null;
+      if (isRefused(error.httpStatus) && !error.refused) return null;
       throw error;
     }
   }
@@ -475,9 +474,8 @@ class FirebaseAPI {
   }
 
   /**
-   * Email of the AUTHORIZING user — the only always-valid consent-screen
-   * supportEmail. Null when the cached token predates the userinfo.email
-   * scope (re-consent adds it).
+   * Email of the AUTHORIZING user, the only always-valid consent-screen
+   * supportEmail. Null when Google does not tell it.
    */
   async getAuthenticatedEmail() {
     const info = await this._readOrNull('https://www.googleapis.com/oauth2/v2/userinfo');

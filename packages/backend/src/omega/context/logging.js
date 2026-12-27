@@ -4,8 +4,9 @@
  *
  * `debug` writes nothing unless `OMEGA_DEBUG` is set, so a fat payload (a full
  * UserRecord, a raw webhook body) belongs there; every other level always writes.
- * Every line opens with `[@omega.js/backend:<module>]`, the invocation's function
- * name. The contract: docs/shared/logging.md.
+ * Every line opens with `[@omega.js/backend:<module>] <invocation id>`, the module being
+ * the invocation's function name, then `uid=<id>` once the account it is about is known
+ * (ctx.uid). The contract: docs/shared/logging.md.
  */
 const { instanceEnv } = require('../libraries/env.js');
 
@@ -61,11 +62,12 @@ const methods = {
       return;
     }
 
+    const who = self.uid ? ` uid=${self.uid}` : '';
     const prefix = self.logPrefix ? ` ${self.logPrefix}:` : ':';
 
     // Prepend the local time bracket (outside production only), the identity tag,
-    // the invocation id, and the log prefix
-    logs.unshift(`${localTimestamp(self)}${identityTag(self)} ${self.id}${prefix}`);
+    // the invocation id, the account it is about, and the log prefix
+    logs.unshift(`${localTimestamp(self)}${identityTag(self)} ${self.id}${who}${prefix}`);
 
     // Get the log level
     const level = logs[1];

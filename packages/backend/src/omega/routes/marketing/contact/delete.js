@@ -7,6 +7,7 @@
  * would re-add the contact the admin just removed.
  */
 import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
+import { accountByEmail } from '../../../libraries/look-up.js';
 
 export default async ({ ctx, omega, data, analytics }) => {
 
@@ -27,14 +28,20 @@ export default async ({ ctx, omega, data, analytics }) => {
     return ctx.respond('Email is required', { code: 400 });
   }
 
+  // The lines from here on name the account behind the address, where there is one
+  const uid = await findAccount({ ctx, omega, email });
+  ctx = ctx.forUser(uid);
+
   // Remove from providers
   const mailer = ctx.email;
-  const providerResults = await mailer.remove(email);
+  const providerResults = await mailer.remove(email, { uid });
 
   // Mirror the removal to the user doc's consent so future syncs hit the email
   // library's consent gate instead of silently re-adding the contact
   // (best-effort, silent when the email maps to no user)
-  await mirrorRevokedConsent({ ctx, omega, email });
+  if (uid) {
+    await mirrorRevokedConsent({ ctx, omega, email, uid });
+  }
 
   // Log result: the person at debug alone
   ctx.log(`marketing/contact delete result: ${summarizeResults(providerResults)}`);
@@ -53,30 +60,25 @@ export default async ({ ctx, omega, data, analytics }) => {
 };
 
 /**
- * Write consent.marketing.status = 'revoked' (source: 'admin') to the user doc that
- * matches the removed email. Same lookup + write shape as the marketing webhook
- * providers' revoke write. Silent when no user matches.
+ * The account behind the removed address.
+ *
+ * @returns {Promise<string|null>} Its uid, or null when there is none or the lookup failed.
  */
-async function mirrorRevokedConsent({ ctx, omega, email }) {
-  const admin = omega.firebase.admin;
+async function findAccount({ ctx, omega, email }) {
+  const account = await accountByEmail(omega.firebase.admin, email).catch((e) => {
+    ctx.error('marketing/contact delete: Failed to look up user by email:', e);
+    return null;
+  });
 
-  const snapshot = await admin.firestore().collection('users')
-    .where('auth.email', '==', email)
-    .limit(1)
-    .get()
-    .catch((e) => {
-      ctx.error('marketing/contact delete: Failed to look up user by email:', e);
-      return null;
-    });
+  return account?.id || null;
+}
 
-  if (!snapshot || snapshot.empty) {
-    return; // Silent — email may not map to a current user
-  }
-
-  const uid = snapshot.docs[0].id;
-
-  // Write consent.marketing.status = 'revoked' (preserve grantedAt — informational audit trail)
-  await admin.firestore().doc(`users/${uid}`).set({
+/**
+ * Write consent.marketing.status = 'revoked' (source: 'admin') to the account's user doc,
+ * the marketing webhook providers' revoke write. `grantedAt` stays, for the record.
+ */
+async function mirrorRevokedConsent({ ctx, omega, email, uid }) {
+  await omega.firebase.admin.firestore().doc(`users/${uid}`).set({
     consent: {
       marketing: {
         status: 'revoked',

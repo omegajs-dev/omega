@@ -7,6 +7,8 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
+import { closeWhenEmptied } from '__main_assets__/js/libs/form-dialog.js';
 
 // Module
 export default () => {
@@ -62,6 +64,12 @@ function selectRating(ratingId) {
   $ratingInput.value = ratingId;
 }
 
+// Take the rating back: its mark and its hidden field, which no reset of the form reaches
+function clearRating() {
+  document.querySelectorAll('.feedback-rating-btn').forEach(($btn) => $btn.classList.remove('active'));
+  document.getElementById('feedback-rating-input').value = '';
+}
+
 // Setup form handling
 function setupForm() {
   const formManager = new FormManager(omega, '#feedback-form', {
@@ -71,6 +79,10 @@ function setupForm() {
     submittingText: 'Submitting...',
     submittedText: 'Thank you!',
   });
+
+  // FormManager empties the form when somebody else signs in
+  formManager.$form.addEventListener('reset', clearRating);
+  closeWhenEmptied(formManager, 'review-modal');
 
   // Custom validation: require a rating selection
   formManager.on('validation', ({ data, setError }) => {
@@ -82,6 +94,7 @@ function setupForm() {
   formManager.on('submit', async ({ data }) => {
     trackFeedbackSubmit(data.rating);
 
+    const { uid } = omega.auth.user;
     const response = await omega.request(`/omega/user/feedback`, {
       method: 'POST',
       timeout: 30000,
@@ -95,19 +108,18 @@ function setupForm() {
 
     formManager.showSuccess('Thank you for your feedback! Your input helps us improve.');
 
-    // Check if the backend wants us to prompt for a review
+    // Check if the backend wants us to prompt for a review. The dialog holds the words of
+    // whoever wrote them, so it never opens for somebody who signed in meanwhile
     const review = response?.review;
-    if (!review?.promptReview || !review?.reviewURL) {
+    if (!review?.promptReview || !review?.reviewURL || !isStillHere(uid)) {
       return;
     }
 
     showReviewModal(review.reviewURL, data);
   });
 
-  // Wait for auth state before enabling the form
-  omega.auth.listen({ once: true }, () => {
-    formManager.ready();
-  });
+  // The form goes out as the person signed in, so it waits until that is known
+  omega.auth.getUser().then(() => formManager.ready());
 }
 
 // Show the review prompt modal

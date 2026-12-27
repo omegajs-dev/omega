@@ -15,7 +15,6 @@ const attachLogFile = require('../../dist/vendor/devkit/attach-log-file.js');
 const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 const { startRegistry, npmEnv, writeLock } = require('../../dist/vendor/devkit/test/loopback-registry.js');
 const { recordTools, plainNpmPath } = require('../../dist/vendor/devkit/test/recorded-tools.js');
-const { SERVICE_ACCOUNT_REL } = require('../../dist/vendor/devkit/service-account.js');
 
 // A project no deploy reaches: a demo id is the emulator's own
 const PROJECT = 'demo-fixture';
@@ -134,7 +133,7 @@ function targetDir({ brandRoot, version = '0.0.0', shared, refused, project, ind
 
   if (project) {
     jetpack.write(path.join(dir, '.firebaserc'), JSON.stringify({ projects: { default: PROJECT } }));
-    jetpack.write(path.join(root, brandRoot ? SERVICE_ACCOUNT_REL : 'service-account.json'), SERVICE_ACCOUNT);
+    jetpack.write(path.join(root, brandRoot ? '.omega/secrets/service-account.json' : 'service-account.json'), SERVICE_ACCOUNT);
   }
 
   return { root, dir };

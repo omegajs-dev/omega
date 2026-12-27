@@ -21,7 +21,7 @@ const { ownOmega } = require('../lib/_own-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { readRegistry } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, applyEnv, writeTree, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, writeTree, captureConsole, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RANDOM_ID_8 = /^[A-Za-z0-9]{8}$/;
@@ -435,6 +435,32 @@ describe('a printed instance or ctx shows its summary, never a secret', () => {
     assert.strictEqual(omegaSummary.cwd, FIXTURE_DIR, 'and the folder it runs in');
     assert.strictEqual(omegaSummary.version, instance.version, 'and its version');
     assert.strictEqual(omegaSummary.project, instance.project.projectId, 'and the project by its id');
+  });
+
+  test('a-ctx-for-somebody-else-prints-that-account\'s-id-and-nothing-new', async (t) => {
+    const { ctx } = await usedWorld(t);
+    const other = ctx.forUser('ada-lovelace');
+
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(other)), { ...JSON.parse(JSON.stringify(ctx)), uid: 'ada-lovelace' });
+    assert.strictEqual(printed(other), printed(ctx).replace(UID, 'ada-lovelace'));
+  });
+
+  test('the-starting-line-of-an-openai-request-names-its-model-its-token-limit-and-the-callers-id-and-no-key-or-address', async (t) => {
+    const ownKey = 'marker-key-of-the-request-q7';
+    const wire = recordWire(t);
+    const ctx = requestCtx(await ownWorld({ docs: { [`users/${UID}`]: callerDoc(CALLER_KEY) } }), CALLER_KEY);
+    await ctx.authenticate();
+    const calls = captureConsole(t, ['log'], { raw: true });
+
+    await ctx.ai.request({ ...AI_REQUEST, log: true, apiKey: ownKey, model: 'gpt-5-nano', maxTokens: 321 });
+
+    const starting = calls.log.find((args) => args.includes('Starting'));
+    assert.strictEqual(wire.some(({ authorization }) => authorization === `Bearer ${ownKey}`), true, 'the premise: the request sent with its own key');
+    assert.ok(starting, 'the request has its line');
+    // Past the front, which names the caller too
+    const said = printed(starting.slice(1));
+    assert.deepStrictEqual(['gpt-5-nano', '321', UID].filter((part) => !said.includes(part)), []);
+    assertHides(said, { 'request\'s own key': ownKey, 'private key': CALLER_KEY, 'address': 'caller@test.dev', ...SECRETS }, 'the starting line');
   });
 
   test('an-instance-never-initialized-prints-and-stringifies-without-throwing', async () => {

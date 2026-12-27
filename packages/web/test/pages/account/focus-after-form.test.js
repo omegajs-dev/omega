@@ -31,7 +31,7 @@ async function dataRequest(request, arrived = Promise.resolve()) {
   await opened.page.addStyleTag(HIDES);
   await opened.call(async ({ account, section }) => {
     await section.init();
-    await section.loadData(account.userOf({}));
+    await section.loadData(account.signedIn({}), null);
     await section.onShow();
   });
 

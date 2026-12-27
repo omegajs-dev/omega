@@ -6,6 +6,8 @@
 const Marketing = require('../../../libraries/email/marketing/index.js');
 const { User } = require('../../../helpers/account.js');
 const { instanceEnv } = require('../../../libraries/env.js');
+const { accountByEmail } = require('../../../libraries/look-up.js');
+const { redactResponseForLog, redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 // The Beehiiv lane's inactivity rule, mirroring the SendGrid engagement_inactive_6m
 // segment (libraries/email/constants.js) with Beehiiv's own numbers: `received_gte: 5`
@@ -79,7 +81,7 @@ async function stageReengage(omega, ctx) {
     sendAt: 'now',
   });
 
-  ctx.log('Marketing prune: Re-engagement result:', result);
+  ctx.log('Marketing prune: Re-engagement result:', redactResponseForLog(result));
 }
 
 /**
@@ -132,7 +134,7 @@ async function stagePrune(omega, ctx) {
     const exportResult = await campaignsProvider.getSegmentContacts(tempPrune.segmentId, 180000);
 
     if (!exportResult.success) {
-      ctx.error('Marketing prune: Failed to export segment:', exportResult.error);
+      ctx.error('Marketing prune: Failed to export segment:', redactTextForLog(exportResult.error));
       return;
     }
 
@@ -164,7 +166,7 @@ async function stagePrune(omega, ctx) {
 
         // A failed export leaves paying customers unknown; an empty one has none
         if (!paidExport.success) {
-          ctx.error(`Marketing prune: the subscription_paid export failed (${paidExport.error}), so paying customers cannot be excluded; pruning nothing this run`);
+          ctx.error(`Marketing prune: the subscription_paid export failed (${redactTextForLog(paidExport.error)}), so paying customers cannot be excluded; pruning nothing this run`);
           return;
         }
 
@@ -199,7 +201,7 @@ async function stagePrune(omega, ctx) {
       if (deleteResult.success) {
         totalDeleted += batch.length;
       } else {
-        ctx.error('Marketing prune: Batch delete failed:', deleteResult.error);
+        ctx.error('Marketing prune: Batch delete failed:', redactTextForLog(deleteResult.error));
       }
     }
 
@@ -243,7 +245,7 @@ async function stageNewsletterPrune(omega, ctx) {
   });
 
   if (!listing.success) {
-    ctx.error('Marketing prune: Failed to list Beehiiv subscriptions:', listing.error);
+    ctx.error('Marketing prune: Failed to list Beehiiv subscriptions:', redactTextForLog(listing.error));
     return;
   }
 
@@ -269,11 +271,12 @@ async function stageNewsletterPrune(omega, ctx) {
   for (let i = 0; i < targets.length; i += NEWSLETTER_DELETE_CHUNK) {
     const batch = targets.slice(i, i + NEWSLETTER_DELETE_CHUNK);
     const results = await Promise.allSettled(
-      batch.map(subscription => newsletterProvider.removeContact(subscription.email))
+      batch.map(({ email, uid }) => newsletterProvider.removeContact(email, { ctx: ctx.forUser(uid) }))
     );
 
     results.forEach((result, index) => {
-      const email = batch[index].email;
+      const { email, uid } = batch[index];
+      const userCtx = ctx.forUser(uid);
 
       // `deleted`, not `success`: a subscriber who vanished between the listing
       // and the delete comes back { success: true, skipped: true }, and counting
@@ -281,11 +284,12 @@ async function stageNewsletterPrune(omega, ctx) {
       if (result.status === 'fulfilled' && result.value?.deleted) {
         emails.push(email);
       } else if (result.status === 'fulfilled' && result.value?.skipped) {
-        ctx.log('Marketing prune: Beehiiv subscriber already gone, skipping');
-        ctx.debug('Marketing prune: Already gone from Beehiiv:', email);
+        userCtx.log('Marketing prune: Beehiiv subscriber already gone, skipping');
+        userCtx.debug('Marketing prune: Already gone from Beehiiv:', email);
       } else {
-        ctx.error('Marketing prune: Beehiiv delete failed:', result.reason?.message || result.value?.error);
-        ctx.debug('Marketing prune: Beehiiv delete failed for:', email);
+        // Beehiiv's own words can quote the address
+        userCtx.error('Marketing prune: Beehiiv delete failed:', redactTextForLog(result.reason?.message || result.value?.error));
+        userCtx.debug('Marketing prune: Beehiiv delete failed for:', email);
       }
     });
   }
@@ -305,7 +309,7 @@ async function stageNewsletterPrune(omega, ctx) {
  * @param {object} admin - firebase-admin instance
  * @param {object} ctx - Assistant (for logging)
  * @param {Array<object>} candidates - Subscriptions inactive by Beehiiv's stats
- * @returns {{ targets: Array<object>, skippedPaid: number }}
+ * @returns {{ targets: Array<{ email: string, uid?: string }>, skippedPaid: number }}
  */
 async function excludePayingSubscribers(admin, ctx, candidates) {
   const targets = [];
@@ -315,16 +319,19 @@ async function excludePayingSubscribers(admin, ctx, candidates) {
   for (let i = 0; i < candidates.length; i += NEWSLETTER_DELETE_CHUNK) {
     const batch = candidates.slice(i, i + NEWSLETTER_DELETE_CHUNK);
     const lookups = await Promise.allSettled(
-      batch.map(subscription => Marketing.readUserByEmail(admin, subscription.email))
+      batch.map(subscription => accountByEmail(admin, subscription.email))
     );
 
     lookups.forEach((lookup, index) => {
+      const { email } = batch[index];
+
       if (lookup.status === 'rejected') {
-        unread.push({ email: batch[index].email, error: lookup.reason });
+        unread.push({ email, error: lookup.reason });
         return;
       }
 
-      const userDoc = lookup.value;
+      const userDoc = lookup.value?.data();
+      const uid = userDoc?.auth?.uid;
 
       // A user document the account model refuses (a legacy top-level `plan`)
       // cannot be judged paid or not, so its subscriber is kept and the rest
@@ -334,15 +341,17 @@ async function excludePayingSubscribers(admin, ctx, candidates) {
       try {
         paid = !!userDoc && new User(userDoc).active;
       } catch (e) {
-        ctx.error('Marketing prune: Skipping a Beehiiv subscriber, its user document did not load:', e.message);
-        ctx.debug('Marketing prune: Skipped for an unloadable user document:', batch[index].email);
+        const userCtx = ctx.forUser(uid);
+
+        userCtx.error('Marketing prune: Skipping a Beehiiv subscriber, its user document did not load:', e.message);
+        userCtx.debug('Marketing prune: Skipped for an unloadable user document:', email);
         return;
       }
 
       if (paid) {
         skippedPaid++;
       } else {
-        targets.push(batch[index]);
+        targets.push({ email, uid });
       }
     });
   }

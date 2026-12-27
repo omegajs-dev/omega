@@ -10,9 +10,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const jetpack = require('fs-jetpack');
+const { googleScopes } = require('@omega.js/config');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
-const { GOOGLE_SCOPES } = require('../../src/lib/google-auth.js');
 const service = require('../../src/services/search/index.js');
 const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../lib/changes.js');
 const { denied, googleError } = require('../lib/cloud-fixture.js');
@@ -64,7 +64,7 @@ function verifiedBefore() {
 
 /** Leave Google's sign-in under a root, the brand's or its company's, as a person's consent does. */
 const signIn = (root, token) => jetpack.write(path.join(root, '.omega', 'auth', 'google-tokens.json'), {
-  access_token: token, refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES,
+  access_token: token, refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: googleScopes(),
 });
 
 // A run on the service's own client, which reads that sign-in and opens no browser

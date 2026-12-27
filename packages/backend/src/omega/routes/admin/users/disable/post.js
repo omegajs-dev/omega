@@ -30,6 +30,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('You cannot disable your own account.', { code: 400 });
   }
 
+  // The lines from here on name the account acted on, not the admin who acts on it
+  ctx = ctx.forUser(uid);
+
   const record = await admin.auth().updateUser(uid, { disabled }).catch((e) => e);
 
   if (record instanceof Error) {

@@ -8,7 +8,6 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
 const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
@@ -26,6 +25,7 @@ const {
 const { OPERATIONS } = require('../../../src/config.js');
 const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { apiError, forbidden } = require('../../lib/edge-fixture.js');
+const { snapshot } = require('../../lib/tree-snapshot.js');
 
 // Tests must never see real credentials from the shell environment
 applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined });
@@ -176,7 +176,7 @@ const isOnItself = (what) => what.includes(SIGN_ROLE)
 const ensureOAuthConsent = require('../../../src/services/cloud/ensure/oauth-consent.js');
 const cloudService = require('../../../src/services/cloud/index.js');
 const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
-const { GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
+const { googleScopes } = require('@omega.js/config');
 
 /** The real Google client, the one that reads Google's answers: only its requests stand in. */
 const clientOver = (request) => Object.assign(new FirebaseAPI({ clientId: 'x', clientSecret: 'y' }), { request });
@@ -963,63 +963,39 @@ describe('cloud', () => {
     assert.strictEqual(api.callsTo('initializeIdentityPlatform').length, 0); // config existed
   });
 
-  test('authentication: wrong-project OAuth client is flagged, credentials not saved', async () => {
+  test('authentication: wrong-project OAuth client is flagged', async () => {
     const api = fakeFirebase({
       ...convergedResponses(),
       getIdpConfig: { enabled: true, clientId: '999999-other.apps.googleusercontent.com', clientSecret: 's' },
     });
-    const brandRoot = tmpRoot();
 
-    const result = await runOnly('authentication', api, { brandRoot });
+    const result = await runOnly('authentication', api);
 
     assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
   });
 
-  test('authentication: a project number that cannot be read stops the step, and no credentials are saved', async () => {
+  test('authentication: a project number that cannot be read stops the step', async () => {
     const api = fakeFirebase({ ...convergedResponses(), getProjectNumber: denied });
-    const brandRoot = tmpRoot();
 
-    const result = await runOnly('authentication', api, { brandRoot });
+    const result = await runOnly('authentication', api);
 
     assert.strictEqual(result.status, 'error');
     assert.deepStrictEqual(operationsOf(result.failed), ['authentication']);
     assert.match(result.failed[0].reason, /The caller does not have permission/);
     assert.ok(!result.goOn, 'a read that fails stops the run');
-    assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
   });
 
-  test('authentication: an unchanged google-oauth.json is NOT rewritten on the next run', async () => {
-    const handler = require('../../../src/services/cloud/ensure/authentication.js');
+  // The project's client for visitors holds a secret, and nothing omega runs reads it off this machine
+  test('authentication: with Google sign-in on and set up, no file of the brand is written or changed', async () => {
     const api = fakeFirebase(convergedResponses());
-    // Redirect URIs already confirmed, so the run reaches the secret write
-    // without the interactive flow
-    const context = handlerContext(brandConfig({ cloud: { oauthRedirectsConfigured: true } }), api);
-    const secretsPath = path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json');
+    const brandRoot = tmpRoot();
+    const before = snapshot(brandRoot);
 
-    await handler(context);
-    assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret');
+    // The redirect addresses are confirmed already, an answer that would be saved in the config
+    const result = await runOnly('authentication', api, { brandRoot, config: brandConfig({ cloud: { oauthRedirectsConfigured: true } }) });
 
-    // Backdate so a rewrite is unmistakable (same-ms writes hide behind mtime)
-    const backdated = new Date(Date.now() - 60_000);
-    fs.utimesSync(secretsPath, backdated, backdated);
-
-    await handler(context);
-
-    assert.ok(fs.statSync(secretsPath).mtimeMs < Date.now() - 30_000, 'a converged secret is read-compared, never re-written');
-  });
-
-  test('authentication: a DRIFTED google-oauth.json is rewritten', async () => {
-    const handler = require('../../../src/services/cloud/ensure/authentication.js');
-    const api = fakeFirebase(convergedResponses());
-    const context = handlerContext(brandConfig({ cloud: { oauthRedirectsConfigured: true } }), api);
-    const secretsPath = path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json');
-
-    jetpack.write(secretsPath, { clientId: `${PROJECT_NUMBER}-abc.apps.googleusercontent.com`, clientSecret: 'rotated-away' });
-
-    await handler(context);
-
-    assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret', 'the console is the source of truth — a stale secret is replaced');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(snapshot(brandRoot), before);
   });
 
   test('authentication: interactive redirect-URI confirm, asked even under --yes, records completion in config', async (t) => {
@@ -1051,7 +1027,7 @@ describe('cloud', () => {
     ['a project that has none', false, null],
     ['a project another brand set it up in', { enabled: false }, convergedResponses().getIdpConfig],
   ]) {
-    test(`authentication: Google sign-in off, on ${named}: one line says so, and nothing is warned, opened, asked, saved or changed`, async (t) => {
+    test(`authentication: Google sign-in off, on ${named}: one line says so, and nothing is warned, opened, asked or changed`, async (t) => {
       const lines = captureConsole(t);
       const opened = [];
       t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
@@ -1070,7 +1046,6 @@ describe('cloud', () => {
       assert.strictEqual(said.length, 1, said.join('\n'));
       assert.ok(said[0].includes('Google sign-in is off (auth.providers.google)'), said[0]);
       assert.deepStrictEqual(opened, []);
-      assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
       assert.deepStrictEqual(api.mutations(), []);
     });
   }
@@ -1432,7 +1407,7 @@ describe('cloud', () => {
     t.mock.method(global, 'fetch', async () => Response.json({}));
     const companyRoot = mkTmp('omega-cloud-company-');
     const signIn = path.join(companyRoot, '.omega', 'auth', 'google-tokens.json');
-    jetpack.write(signIn, { access_token: 'company-token', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES });
+    jetpack.write(signIn, { access_token: 'company-token', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: googleScopes() });
     const config = brandConfig();
 
     // The whole service, so its own Google client reads the file the line names

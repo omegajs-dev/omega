@@ -36,9 +36,10 @@ function parseResult(result) {
  * @param {string} email
  * @param {object} [options]
  * @param {object} [options.env] - The env object the key is read from (default `process.env`)
+ * @param {object} [options.ctx] - The Context to log through (default the console)
  * @returns {Promise<{ valid: boolean, status?: string, subStatus?: string, error?: string, provider: string }>}
  */
-async function verify(email, { env } = {}) {
+async function verify(email, { env, ctx = console } = {}) {
   try {
     const data = await fetch(
       `https://api.neverbounce.com/v4.2/single/check?key=${envReader({ env }).get('NEVERBOUNCE_API_KEY')}&email=${encodeURIComponent(email)}`,
@@ -46,13 +47,13 @@ async function verify(email, { env } = {}) {
     );
 
     if (data.status !== 'success') {
-      console.error('NeverBounce API error:', data.message || data.status);
+      ctx.error('NeverBounce API error:', redactTextForLog(data.message || data.status));
       return { valid: true, error: data.message || `Unexpected status: ${data.status}`, provider: 'neverbounce' };
     }
 
     if (data.result == null) {
       // By its fields alone: the answer holds the address
-      console.error('NeverBounce unexpected response, its fields:', keyNames(data));
+      ctx.error('NeverBounce unexpected response, its fields:', keyNames(data));
       return { valid: true, error: 'Unexpected response format', provider: 'neverbounce' };
     }
 
@@ -65,7 +66,7 @@ async function verify(email, { env } = {}) {
       provider: 'neverbounce',
     };
   } catch (e) {
-    console.error('NeverBounce validation error:', redactTextForLog(e));
+    ctx.error('NeverBounce validation error:', redactTextForLog(e));
     return { valid: true, error: e.message, provider: 'neverbounce' };
   }
 }

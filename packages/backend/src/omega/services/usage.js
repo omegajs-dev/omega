@@ -11,6 +11,7 @@
 
 const { User } = require('../helpers/account.js');
 const printAs = require('../helpers/print-as.js');
+const { lookUp } = require('../libraries/look-up.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 // @omega.js/account is a private workspace package, and the vendor hook rewrites this
@@ -26,6 +27,24 @@ try {
 // Where an anonymous key's counters live when the brand stores them in
 // Firestore (the default) — one document per key, wiped daily by the cron.
 const ANONYMOUS_COLLECTION = 'usage';
+
+/**
+ * A feature's counters after some more uses: the one sum made in this process,
+ * for the numbers a request holds and for the local store. Firestore makes its own.
+ * @param {object} counters - What was counted so far, {} for nothing
+ * @param {number} amount - How many uses more
+ * @param {object} last - The stamp of the last use
+ * @returns {object} The counters, a new object
+ */
+function addUses(counters, amount, last) {
+  return {
+    ...counters,
+    monthly: (counters.monthly || 0) + amount,
+    daily: (counters.daily || 0) + amount,
+    total: (counters.total || 0) + amount,
+    last,
+  };
+}
 
 /**
  * The counted-feature gate for one request (`ctx.usage`), a request service.
@@ -220,13 +239,13 @@ class Usage {
    * The account a forUser() counter counts on, read once. Never healed or
    * created: a uid with no document is a 404, and nothing is written.
    * @returns {Promise<User>} The account at users/{uid}
-   * @throws {Error} 404 when users/{uid} does not exist
+   * @throws {Error} 404 when users/{uid} does not exist, 503 when it cannot be read
    */
   async loadAccount() {
     const self = this;
 
-    const snapshot = await self.ctx.omega.firebase.admin.firestore().doc(`users/${self.uid}`).get();
-    const data = snapshot.data();
+    const ref = self.ctx.omega.firebase.admin.firestore().doc(`users/${self.uid}`);
+    const data = (await lookUp(() => ref.get())).data();
 
     if (!data) {
       throw self.ctx.report(`usage: no account at users/${self.uid}`, { code: 404 });
@@ -236,26 +255,33 @@ class Usage {
   }
 
   /**
+   * The store of anonymous keys in `unauthenticatedMode: 'local'`, one object per process.
+   * @returns {object} The store (services/storage.js)
+   */
+  localStore() {
+    const self = this;
+
+    self.storage = self.storage || self.ctx.omega.storage({ name: ANONYMOUS_COLLECTION, temporary: true, clear: false, log: false });
+
+    return self.storage;
+  }
+
+  /**
    * The stored counters for this counter's anonymous key.
-   * @returns {Promise<object>} feature id → counters
+   * @returns {Promise<object>} feature id → counters, {} for a key with no record
+   * @throws {Error} 503 when the record cannot be read: never taken for "nothing used"
    */
   async loadKeyed() {
     const self = this;
 
     if (self.options.unauthenticatedMode !== 'firestore') {
-      self.storage = self.storage || self.ctx.omega.storage({ name: ANONYMOUS_COLLECTION, temporary: true, clear: false, log: false });
-
-      return self.storage.get(`users.${self.key}.usage`, {}).value() || {};
+      // A copy: the store hands out its own object, and count() would already move it
+      return structuredClone(self.localStore().get(`users.${self.key}.usage`, {}).value());
     }
 
-    const found = await self.ctx.omega.firebase.admin.firestore().doc(`${ANONYMOUS_COLLECTION}/${self.key}`)
-      .get()
-      .then((r) => r.data())
-      .catch((e) => {
-        self.ctx.report(`Usage.loadKeyed(): Error fetching usage data: ${e}`, { code: 500 });
-      });
+    const ref = self.ctx.omega.firebase.admin.firestore().doc(`${ANONYMOUS_COLLECTION}/${self.key}`);
 
-    return found || {};
+    return (await lookUp(() => ref.get())).data() || {};
   }
 
   /**
@@ -369,7 +395,7 @@ class Usage {
 
     self.count(feature, amount);
 
-    await self.write(feature);
+    await self.write(feature, amount);
 
     const counted = explicit ? self.explicitState(feature, options.limit) : self.state(feature);
 
@@ -381,8 +407,8 @@ class Usage {
   }
 
   /**
-   * Move the counters in memory. `total` never resets; `last` records when the
-   * feature moved.
+   * Move the counters in memory: what this request read, plus its own uses, for its
+   * next check and its answer. `total` never resets; `last` records when the feature moved.
    * @param {string} feature - Feature id
    * @param {number} amount - How much to count
    * @returns {Usage} this
@@ -393,16 +419,7 @@ class Usage {
     const now = self.options.today ? new Date(self.options.today) : new Date();
 
     self.user.usage = self.user.usage || {};
-
-    const counters = self.user.usage[feature] || {};
-
-    self.user.usage[feature] = {
-      ...counters,
-      monthly: (counters.monthly || 0) + amount,
-      daily: (counters.daily || 0) + amount,
-      total: (counters.total || 0) + amount,
-      last: stamp(now),
-    };
+    self.user.usage[feature] = addUses(self.user.usage[feature] || {}, amount, stamp(now));
 
     // Log the counter this moved, not the whole user document
     self.log(`Usage.count(): Counted ${amount} ${feature} for ${self.key || self.user?.auth?.uid || 'unauthenticated'}`, self.user.usage[feature]);
@@ -411,15 +428,28 @@ class Usage {
   }
 
   /**
-   * The write payload for ONE feature: that feature's counters and nothing else,
-   * so two features counted in the same second cannot overwrite each other.
-   * @param {string} feature - Feature id
-   * @returns {object} { usage: { <feature>: counters } }
+   * What write() merges into each record: "add N" on ONE feature's numbers, never a
+   * sum, so requests that read the same number cannot write over each other.
+   * @param {string} feature - Feature id, counted in memory before: `last` is that use's
+   * @param {number} amount - How many uses to add
+   * @returns {object} { usage: { <feature>: counters } }, or { <feature>: counters } for a key
    */
-  countersPatch(feature) {
+  countersPatch(feature, amount) {
     const self = this;
 
-    return { usage: { [feature]: (self.user.usage || {})[feature] } };
+    // Heavy (it brings Firestore's client), and only a stored use needs it
+    const { FieldValue } = require('firebase-admin/firestore');
+
+    const counters = {
+      monthly: FieldValue.increment(amount),
+      daily: FieldValue.increment(amount),
+      total: FieldValue.increment(amount),
+      last: self.user.usage[feature].last,
+    };
+
+    return self.key
+      ? { [feature]: counters }
+      : { usage: { [feature]: counters } };
   }
 
   /**
@@ -451,50 +481,51 @@ class Usage {
   }
 
   /**
-   * Persist one feature's counters: the user document and every mirror, in ONE
-   * parallel write.
+   * Store more uses of ONE feature: on the account and every mirror in one batch, so
+   * they count together or not at all, or on the anonymous key's own record.
    * @param {string} feature - Feature id
+   * @param {number} amount - How many uses to add to the stored count
    * @returns {Promise<void>}
+   * @throws {Error} 500 when the write failed: nothing is stored then
    */
-  async write(feature) {
+  async write(feature, amount) {
     const self = this;
 
-    const admin = self.ctx.omega.firebase.admin;
-    const counters = (self.user.usage || {})[feature];
+    if (self.key && self.options.unauthenticatedMode !== 'firestore') {
+      const store = self.localStore();
+      const path = `users.${self.key}.usage.${feature}`;
 
-    if (self.key) {
-      if (self.options.unauthenticatedMode !== 'firestore') {
-        self.storage = self.storage || self.ctx.omega.storage({ name: ANONYMOUS_COLLECTION, temporary: true, clear: false, log: false });
-        self.storage.set(`users.${self.key}.usage.${feature}`, counters).write();
+      // Read and written with no wait in between, so no other request lands meanwhile
+      const stored = addUses(store.get(path, {}).value(), amount, self.user.usage[feature].last);
 
-        self.log(`Usage.write(): Wrote ${feature} to local storage`, counters);
-
-        return;
-      }
-
-      await admin.firestore().doc(`${ANONYMOUS_COLLECTION}/${self.key}`)
-        .set({ [feature]: counters }, { merge: true })
-        .catch((e) => {
-          throw self.ctx.report(e, { code: 500 });
-        });
+      store.set(path, stored).write();
+      self.log(`Usage.write(): Wrote ${feature} to local storage`, stored);
 
       return;
     }
 
-    const patch = self.countersPatch(feature);
-    const paths = [`users/${self.user.auth.uid}`, ...self.mirrorPaths(feature)];
+    // Each record once: `owns` can name one twice, and a second write would count twice
+    const paths = self.key
+      ? [`${ANONYMOUS_COLLECTION}/${self.key}`]
+      : [...new Set([`users/${self.user.auth.uid}`, ...self.mirrorPaths(feature)])];
 
-    await Promise.all(paths.map((path) => admin.firestore().doc(path).set(patch, { merge: true })))
-      .then(() => {
-        self.log(`Usage.write(): Wrote ${feature} to ${paths.length} document(s)`, counters);
-      })
-      .catch((e) => {
-        throw self.ctx.report(e, { code: 500 });
-      });
+    try {
+      const firestore = self.ctx.omega.firebase.admin.firestore();
+      const patch = self.countersPatch(feature, amount);
+      const batch = firestore.batch();
+
+      paths.forEach((path) => batch.set(firestore.doc(path), patch, { merge: true }));
+
+      await batch.commit();
+    } catch (e) {
+      throw self.ctx.report(e, { code: 500 });
+    }
+
+    self.log(`Usage.write(): Wrote ${feature} to ${paths.length} document(s)`, self.user.usage[feature]);
   }
 
   /**
-   * The counters this account arrived with — the `omega-properties` header's
+   * The counters this request read, plus its own uses: the `omega-properties` header's
    * `usage.current`. Empty until the counter has RESOLVED: a route that never
    * counted read nothing, and the header must not force a read to report one.
    * @returns {object} feature id → counters

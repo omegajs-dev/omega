@@ -119,28 +119,21 @@ describe('app-state (main)', () => {
         lastLaunchAt: Date.now() - 1000,
         lastQuitAt:   Date.now() - 500,
         sentinel:     false,
-        version:      '0.9.0',     // previous version
+        version:      '0.0.0-before',     // no version this app ever runs as
       });
 
-      // Force the omega instance's reported version to differ.
-      const origConfig = omega.config.app;
-      omega.config.app = { ...origConfig, version: '1.0.0' };
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
 
-      try {
-        omega.appState._initialized = false;
-        await omega.appState.initialize(omega);
-
-        return {
-          version: omega.appState.getVersion(),
-          previousVersion: omega.appState.getPreviousVersion(),
-          upgraded: omega.appState.wasUpgraded(),
-        };
-      } finally {
-        omega.config.app = origConfig;
-      }
-    }), ({ version, previousVersion, upgraded }) => {
-      assert.strictEqual(version, '1.0.0');
-      assert.strictEqual(previousVersion, '0.9.0');
+      return {
+        running: omega.getVersion(),
+        version: omega.appState.getVersion(),
+        previousVersion: omega.appState.getPreviousVersion(),
+        upgraded: omega.appState.wasUpgraded(),
+      };
+    }), ({ running, version, previousVersion, upgraded }) => {
+      assert.strictEqual(version, running);
+      assert.strictEqual(previousVersion, '0.0.0-before');
       assert.strictEqual(upgraded, true);
     });
 
@@ -152,21 +145,14 @@ describe('app-state (main)', () => {
         lastLaunchAt:    Date.now() - 1000,
         lastQuitAt:      Date.now() - 500,
         sentinel:        false,
-        version:         '1.0.0',
+        version:         omega.getVersion(),
         previousVersion: '0.9.0',
       });
 
-      const origConfig = omega.config.app;
-      omega.config.app = { ...origConfig, version: '1.0.0' };
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
 
-      try {
-        omega.appState._initialized = false;
-        await omega.appState.initialize(omega);
-
-        return { upgraded: omega.appState.wasUpgraded(), previousVersion: omega.appState.getPreviousVersion() };
-      } finally {
-        omega.config.app = origConfig;
-      }
+      return { upgraded: omega.appState.wasUpgraded(), previousVersion: omega.appState.getPreviousVersion() };
     }), ({ upgraded, previousVersion }) => {
       assert.strictEqual(upgraded, false);
       // Should preserve the historical previousVersion rather than nuking it.

@@ -174,8 +174,8 @@ Add these CSS classes to HTML elements for declarative auth UI:
 
 | Class | Action |
 |---|---|
-| `.omega-signin` | Runs `omega.signIn()`: opens your website's `/signin` in a new tab, and signs every context in once its answer is back |
-| `.omega-signout` | Asks, then runs `omega.signOut()`: signs every context out |
+| `.omega-signin` | Runs `omega.auth.signIn()`: opens your website's `/signin` in a new tab, and signs every context in once its answer is back |
+| `.omega-signout` | Asks, then runs `omega.auth.signOut()`: signs every context out |
 | `.omega-account` | Opens `/account` page on your website |
 
 ```html

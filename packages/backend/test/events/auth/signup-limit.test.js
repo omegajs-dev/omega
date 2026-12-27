@@ -1,20 +1,23 @@
 /**
  * Test: the gate of a new account: the per-IP daily signup cap,
  * targets.backend.auth.signup.maxPerIpPerDay, whose default has one home, the config
- * schema, and what counts toward it.
+ * schema, what counts toward it, and whom the lines of a sign-up name.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { loadConfig } = require('../../lib/_shared-config.js');
 const { writeJson } = require('../../../dist/vendor/devkit/write-json.js');
+const events = require('../../../dist/omega/events.js');
 const { resolveSignupLimit } = require('../../../dist/omega/events/auth/utils.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
-const beforeCreate = loadHandler(require.resolve('../../../dist/omega/events/auth/before-create.js'));
+const BEFORE_CREATE = require.resolve('../../../dist/omega/events/auth/before-create.js');
+const beforeCreate = loadHandler(BEFORE_CREATE);
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, writeTree } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { failWrites } = require('../../lib/_firestore-faults.js');
+const { recordLines, frontsOf } = require('../../lib/_request-lines.js');
 
 /**
  * A brand on disk with a backend target, its own file holding `targetsBackend`,
@@ -44,11 +47,20 @@ const HOOK = `export default async ({ omega, user }) => {
 };
 `;
 
+const UID = 'user-647';
+
+/** What the trigger is handed of a sign-up of `email` from IP, `sentAgo` milliseconds after Google sent the call. */
+const signUpOf = ({ email = 'someone@example.com', sentAgo = 0 } = {}) => ({
+  user: { uid: UID, email },
+  // Google names the time in this form
+  context: { ipAddress: IP, timestamp: new Date(Date.now() - sentAgo).toUTCString() },
+});
+
 /**
  * A backend capping signups at LIMIT, over a project of the case's own on the emulator.
- * `signUp()` is one signup from the one address, through the real before-create and its
- * real counter, and answers what it threw, if anything: of `email`, `sentAgo` milliseconds
- * after Google sent the call. `counted()` is how many of today's signups count.
+ * `signUp()` is one signup, as signUpOf() takes it, through the real before-create and its
+ * real counter, and answers what it threw, if anything. `counted()` is how many of today's
+ * signups count.
  */
 async function ownBackend() {
   const { admin, read } = await ownFirestore();
@@ -59,13 +71,7 @@ async function ownBackend() {
     omega,
     HttpsError: omega.firebase.functions.https.HttpsError,
     counted: async () => (await read(`usage/${IP}`))?.signups.daily ?? 0,
-    signUp: ({ email = 'someone@example.com', sentAgo = 0 } = {}) => beforeCreate({
-      ctx: ownContext(omega).ctx,
-      omega,
-      user: { uid: 'user-647', email },
-      // Google names the time in this form
-      context: { ipAddress: IP, timestamp: new Date(Date.now() - sentAgo).toUTCString() },
-    }).catch((e) => e),
+    signUp: (of) => beforeCreate({ ctx: ownContext(omega).ctx, omega, ...signUpOf(of) }).catch((e) => e),
   };
 }
 
@@ -134,8 +140,30 @@ describe('what counts toward the cap', () => {
     assert.strictEqual(await signUp({ sentAgo: 7000 }), undefined, 'it is not refused');
 
     assert.strictEqual(await counted(), 0);
-    assert.deepStrictEqual(omega.hookAsked, ['user-647']);
+    assert.deepStrictEqual(omega.hookAsked, [UID]);
     assert.strictEqual(await signUp(), undefined);
     assert.strictEqual(await counted(), 1, 'a call just sent counts');
   });
+});
+
+describe('whom the lines of a sign-up name', () => {
+  const SIGN_UPS = {
+    'one that is counted': { before: 0, says: 'Usage.count()', code: undefined },
+    'one past the cap, which is refused': { before: LIMIT, says: 'Client error (429)', code: 'resource-exhausted' },
+  };
+
+  for (const [what, { before, says, code }] of Object.entries(SIGN_UPS)) {
+    test(`${what}: its account, on each line, the counter's too`, async (t) => {
+      const { omega, signUp } = await ownBackend();
+      for (let n = 0; n < before; n++) await signUp();
+      const written = recordLines(t);
+
+      const thrown = await events.run(omega, BEFORE_CREATE, signUpOf()).catch((e) => e);
+      const { lines } = written();
+
+      assert.strictEqual(thrown?.code, code);
+      assert.ok(lines.some((line) => line.includes(says)), `a line says "${says}": ${lines.join('\n')}`);
+      assert.deepStrictEqual(lines.filter((line) => frontsOf([line])[0].uid !== UID), []);
+    });
+  }
 });

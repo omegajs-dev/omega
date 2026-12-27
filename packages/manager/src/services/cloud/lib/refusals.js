@@ -4,6 +4,7 @@
  * the acting account and its remedies below it, which name accounts and policies of their own.
  */
 const { firstLine } = require('../../../lib/change.js');
+const { reasonOf } = require('../../../lib/google-auth.js');
 
 // The word as Google writes it (`Billing must be enabled`, `BILLING_NOT_ENABLED`), never as a part
 // of an account's address, a project's id, a link, a permission or the Billing API's name
@@ -32,7 +33,7 @@ function alreadyThere(error) {
  * @returns {string|undefined} What must happen first
  */
 function needsBlaze(error) {
-  const { reason } = (error.details || []).find((detail) => detail.reason) || {};
+  const reason = reasonOf(error);
   const forBilling = reason ? reason.includes('BILLING') : BILLING.test(firstLine(error));
 
   return forBilling ? 'the project is not on the paid Blaze plan (cloud.billingAccount)' : undefined;

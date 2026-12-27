@@ -23,43 +23,27 @@ describe('sanitize-signing-env', () => {
     assert.strictEqual('WIN_CSC_LINK' in env, false);
   });
 
-  test('the Windows signing keys are covered, and no runner-logon key is', () => {
-    // The self-hosted signer reads all of these; an empty placeholder left on
-    // any of them would reach signtool's arguments as an empty string.
-    const env = {
-      WIN_EV_TOKEN_PATH:    '',
-      WIN_CSC_KEY_PASSWORD: '  ',
-      WIN_TIMESTAMP_URL:    '',
-      SIGNTOOL_PATH:        '',
-    };
-    const removed = sanitizeSigningEnv(env);
+  test('an empty line for any signing key reads as not set, and a real value stays', () => {
+    // A signer takes an empty placeholder for a value: a path, an argument or a login of nothing
+    const signingKeys = [
+      'CSC_LINK', 'CSC_KEY_PASSWORD', 'CSC_INSTALLER_LINK', 'CSC_INSTALLER_KEY_PASSWORD',
+      'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'APPLE_TEAM_ID',
+      'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SIGNTOOL_PATH', 'WIN_TIMESTAMP_URL',
+      // The cloud signing services
+      'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT',
+      'SSLCOM_USERNAME', 'SSLCOM_PASSWORD', 'SSLCOM_CREDENTIAL_ID', 'DIGICERT_API_KEY', 'DIGICERT_KEYPAIR_ALIAS',
+      // electron-builder's own names
+      'CSC_NAME', 'WIN_CSC_LINK', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD',
+    ];
+    const envOf = (value) => Object.fromEntries(signingKeys.map((key) => [key, value]));
 
-    assert.deepStrictEqual(removed.sort(), [
-      'SIGNTOOL_PATH',
-      'WIN_CSC_KEY_PASSWORD',
-      'WIN_EV_TOKEN_PATH',
-      'WIN_TIMESTAMP_URL',
-    ]);
-    assert.strictEqual(Object.keys(env).length, 0);
+    const empty = { ...envOf(''), PATH: '/usr/bin' };
+    assert.deepStrictEqual(sanitizeSigningEnv(empty).sort(), [...signingKeys].sort());
+    assert.deepStrictEqual(empty, { PATH: '/usr/bin' });
 
-    // The runner has no service and no task to hand an account to, so nothing
-    // reads a logon key.
-    assert.ok(!sanitizeSigningEnv.SIGNING_ENV_KEYS.includes('WIN_RUNNER_LOGON_ACCOUNT'), `expected ${JSON.stringify(sanitizeSigningEnv.SIGNING_ENV_KEYS)} not to include ${JSON.stringify('WIN_RUNNER_LOGON_ACCOUNT')}`);
-    assert.ok(!sanitizeSigningEnv.SIGNING_ENV_KEYS.includes('WIN_RUNNER_LOGON_PASSWORD'), `expected ${JSON.stringify(sanitizeSigningEnv.SIGNING_ENV_KEYS)} not to include ${JSON.stringify('WIN_RUNNER_LOGON_PASSWORD')}`);
-  });
-
-  test('real values are NEVER touched', () => {
-    const env = {
-      CSC_LINK: 'config/certs/developer-id-application.p12',
-      CSC_KEY_PASSWORD: 'hunter2',
-      APPLE_TEAM_ID: 'ABCDE12345',
-    };
-    const removed = sanitizeSigningEnv(env);
-
-    assert.deepStrictEqual(removed, []);
-    assert.strictEqual(env.CSC_LINK, 'config/certs/developer-id-application.p12');
-    assert.strictEqual(env.CSC_KEY_PASSWORD, 'hunter2');
-    assert.strictEqual(env.APPLE_TEAM_ID, 'ABCDE12345');
+    const filled = envOf('a-real-value');
+    assert.deepStrictEqual(sanitizeSigningEnv(filled), []);
+    assert.deepStrictEqual(filled, envOf('a-real-value'));
   });
 
   test('unset keys stay unset (no accidental creation)', () => {

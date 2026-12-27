@@ -1,4 +1,5 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { accountByEmail } = require('../../../../libraries/look-up.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -50,19 +51,15 @@ module.exports = {
 
     ctx.debug(`Test dispute provider: the customer email of alert ${alert.id}:`, email);
 
-    const snapshot = await admin.firestore()
-      .collection('users')
-      .where('auth.email', '==', email)
-      .limit(1)
-      .get();
+    const account = await accountByEmail(admin, email);
 
-    if (snapshot.empty) {
+    if (!account) {
       ctx.log(`Test dispute provider: no user has the customer email of alert ${alert.id}`);
       return null;
     }
 
-    const uid = snapshot.docs[0].id;
-    const subscription = snapshot.docs[0].data().subscription || {};
+    const uid = account.id;
+    const subscription = account.data().subscription || {};
     const price = parseFloat(subscription.payment?.price || 0);
 
     // Amount is half the real provider's match, and the half that makes an

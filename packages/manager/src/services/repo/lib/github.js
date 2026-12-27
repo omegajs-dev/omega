@@ -9,6 +9,7 @@
  * The gh check before the first call is lib/gh-gate.js.
  */
 const {
+  gh,
   ghJson,
   isNotFound,
   getRepo,
@@ -62,14 +63,27 @@ function getRunnerGroupRepositories(org, groupId, { env }) {
 }
 
 /**
+ * The scopes of the token gh acts with, off the header GitHub puts on any answer: gh's own
+ * sign-in and a classic token have it, a token of the fine-grained kind does not.
+ * @param {object} options - `env`, the environment gh runs in.
+ * @returns {string[]|null} The scopes, null for a token that lists none.
+ */
+function getScopes({ env }) {
+  const header = /^x-oauth-scopes:(.*)$/im.exec(gh(['api', 'user', '-i'], { env }));
+
+  return header && header[1].split(',').map((scope) => scope.trim()).filter(Boolean);
+}
+
+/**
  * The GitHub surface the repo service's steps call, built once the gh gate passed.
  * Tests pass their own object of the same shape through `context.githubApi`.
  * @param {object} [options]
  * @param {object} [options.env] - The environment every call's `gh` runs in (default `process.env`).
- * @returns {object} `{ getRepo, ensureRepo, getPages, ensurePages, ownerPlan, getUser, getRunnerGroups, getRunnerGroupRepositories }`.
+ * @returns {object} `{ getScopes, getRepo, ensureRepo, getPages, ensurePages, ownerPlan, getUser, getRunnerGroups, getRunnerGroupRepositories }`.
  */
 function createGitHub({ env = process.env } = {}) {
   return {
+    getScopes: () => getScopes({ env }),
     getRepo: (owner, name) => getRepo(owner, name, { env }),
     ensureRepo: (repo, options) => ensureRepo(repo, { ...options, env }),
     getPages: (owner, name) => getPages(owner, name, { env }),

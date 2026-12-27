@@ -30,11 +30,13 @@ function resolveSectionImageFn(newsletterConfig) {
 const { renderMarkdown } = require('./lib/markdown-renderer.js');
 const { escapeHtml, safeUrl, senderFrom } = require('../constants.js');
 const { resolveTemplateVars } = require('../template-vars.js');
+const { mailUtm, tagMarkdownLinks } = require('../utm.js');
 const { uploadAssets, USE_CDN_URLS, REPO_OWNER, REPO_NAME } = require('./lib/image-host.js');
 const { buildPublicConfig } = require('../../../routes/brand/public-config.js');
 const { writeArticle, publishArticle } = require('../../../libraries/content/ghostii.js');
 const { trackContentSource, resolveSources } = require('../../../libraries/content/source-resolver.js');
 const { isCapturing } = require('../../capture-gate.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 /**
  * @param {object} omega - the @omega.js/backend instance; `ctx` is the caller's Context
@@ -53,7 +55,7 @@ async function generate(omega, ctx, settings, opts = {}) {
     return null;
   }
 
-  // The newsletter switch is the caller's gate (the campaign cron reads it through config's emailRoleOn)
+  // The switches are the caller's gate: the campaign cron asks for the newsletter role and its `recurring`
   const rawContent = omega.config?.marketing?.newsletter?.content;
 
   if (!rawContent) {
@@ -200,7 +202,7 @@ async function generate(omega, ctx, settings, opts = {}) {
       sources: filteredSources,
       publish: !!opts.publishArticle,
     }).catch((e) => {
-      ctx.error(`Newsletter generator: linked article failed — ${e.message}`);
+      ctx.error(`Newsletter generator: linked article failed: ${redactTextForLog(e.message)}`);
       return null;
     });
   };
@@ -221,15 +223,14 @@ async function generate(omega, ctx, settings, opts = {}) {
   // The campaign's own sponsorships win over the config's
   const sponsorships = settings?.sponsorships || config?.sponsorships || [];
 
-  // The links are tagged here and never again, so the names in braces are filled in now
-  const { name, utm } = resolveTemplateVars({ ...settings }, brand);
+  // Tagged here, so the two copies for pasting by hand carry what the post does
+  const utm = mailUtm(omega.config, { name: 'newsletter', ...resolveTemplateVars({ ...settings }, brand), kind: 'newsletter' });
 
   const { html, mjml } = await renderNewsletter({
     brand,
     newsletterConfig: config,
     structure,
     imagePaths,
-    campaign: name,
     utm,
     sponsorships,
   });
@@ -237,12 +238,12 @@ async function generate(omega, ctx, settings, opts = {}) {
   // 3a. Programmatic markdown view: same `structure`, walked by code (no AI), one
   //     ## block per section for Beehiiv's block editor. `summary` is a separate
   //     short recap the AI wrote during the structure step.
-  const markdown = renderMarkdown({
+  const markdown = tagMarkdownLinks(renderMarkdown({
     structure,
     brand,
     imagePaths,
     sponsorships,
-  });
+  }), utm);
 
   const summaryText = (structure.summary || '').trim();
 
@@ -273,7 +274,7 @@ async function generate(omega, ctx, settings, opts = {}) {
     markdownUrl = upload.markdownUrl || null;
     summaryUrl = upload.summaryUrl || null;
   } catch (e) {
-    ctx.error(`Newsletter generator: asset upload failed: ${e.message}`);
+    ctx.error(`Newsletter generator: asset upload failed: ${redactTextForLog(e.message)}`);
   }
 
   // 3c. The report email's facts. The campaign send publishes the post, so the
@@ -443,11 +444,12 @@ async function buildLinkedArticle({ omega, ctx, brand, config, structure, source
     }
 
     ctx.log(`Newsletter generator: publishArticle returned no path — treating as unpublished`);
-    return { url, slug, path: null, published: false, article };
   } catch (e) {
-    ctx.error(`Newsletter generator: publishArticle failed — ${e.message}`);
-    return { url, slug, path: null, published: false, article };
+    // The post route answers GitHub's refusal in GitHub's words
+    ctx.error(`Newsletter generator: publishArticle failed: ${redactTextForLog(e.message)}`);
   }
+
+  return { url, slug, path: null, published: false, article };
 }
 
 /**

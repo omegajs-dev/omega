@@ -32,7 +32,7 @@ The bridge handles all three.
 
 ### Signing in
 
-**An app never collects credentials.** There is no login form to build: `.omega-signin` in a view, `omega.signIn()` in a window and `omega.auth.signIn()` in main all open the brand's website in the person's own browser. Never open its `/signin` page yourself: the app waits for no answer then, and takes none.
+**An app never collects credentials.** There is no login form to build: `.omega-signin` in a view and `omega.auth.signIn()`, in a window and in main alike, open the brand's website in the person's own browser. Never open its `/signin` page yourself: the app waits for no answer then, and takes none.
 
 - It is the one sign-in every target runs on, `createSignIn()` ([client/modules.md](../client/modules.md#sign-in-of-an-app-sign-injs)). `lib/_sign-in.js` is the desktop's part of it: how a page opens, and how the answer comes back.
 - **The app finishes only a sign-in it started itself.** A link with a token nobody asked for signs nobody in.
@@ -83,17 +83,18 @@ When a renderer window opens (cold or warm), it asks main for the current state:
 3. Every answer also says whether a sign-in waits (`signInWaiting`), so the window shows the line too.
 4. A sign-in or a sign-out that comes while main is asked is newer than its answer, which is dropped then.
 
-- **The window's `omega.initialize()` does not wait for this**: with a slow network it would hold the whole page. So code that reads `omega.auth.user` right after it can find nobody for a moment. Listen instead: `omega.auth.listen()`.
+- **The window's `omega.initialize()` does not wait for this**: with a slow network it would hold the whole page. So code that reads `omega.auth.user` right after it can find nobody for a moment. Listen instead, or ask once: `omega.auth.listen()`, `await omega.auth.getUser()`.
 
 ### Sign-out flow
 
-Main code calls `omega.auth.signOut()`; a renderer calls `omega.signOut()`, which a click on any `.omega-signout` element runs (@omega.js/client's trigger: confirm, then `desktop:auth:sign-out` to main). Either way:
+`omega.auth.signOut()` is one call in main and in a window, and signs the whole app out from both. A click on any `.omega-signout` element runs it too (@omega.js/client's trigger: confirm, then `desktop:auth:sign-out` to main). Either way:
 
 1. Main signs out its own Firebase.
 2. Main broadcasts `desktop:auth:sign-out` IPC to all renderers.
-3. Each renderer signs out its own Firebase, on that broadcast alone (the clicked window included), so nothing signs out twice.
+3. Each renderer signs out its own Firebase, on that broadcast alone (the clicked window included), so nothing signs out twice. A window's own session ends a moment after the call has settled.
 
-A failed sign-out stops at step 1: nothing is broadcast, `omega.auth.signOut()` and `omega.signOut()` reject with the Firebase error, and the `.omega-signout` trigger shows its failure notice.
+- A failed sign-out stops at step 1: nothing is broadcast, `omega.auth.signOut()` rejects with the Firebase error in main and in the window, and the `.omega-signout` trigger shows its failure notice.
+- **No call signs out one window alone.** A window whose own session Firebase has ended signs itself out, and main stays signed in.
 
 ## Public API
 
@@ -108,12 +109,16 @@ omega.auth.user;
 //   → User: .authenticated .uid .email .plan .active .trialing .cancelling .everPaid .agreed,
 //     .roles, .subscription, ..., .profile { displayName, photoURL, emailVerified }
 
+// The same `User` for one question, once no sign-in is on its way to land. It never rejects.
+await omega.auth.getUser();
+
 // The newest landed `{ user, denied, stale }`, or null while the account is still on its way
 omega.auth.state;
 
 // Subscribe to state changes (e.g. to refresh tray/menu items). Called with that state at
-// each change, first when the account has landed. Main never says "signed out" before it knows.
-const off = omega.auth.listen(({ user, stale }) => {
+// each change, first when the account has landed, and with the state it heard before (`last`).
+// Main never says "signed out" before it knows.
+const off = omega.auth.listen(({ user, stale }, last) => {
   omega.tray.refresh();
   omega.menu.refresh();
 });
@@ -140,8 +145,8 @@ await omega.auth.getIdToken();
 // attaches that token itself (the renderer's and the extension's shape).
 await omega.request('/notes', { method: 'POST', body: { text: 'hi' } });
 
-// Sign main out and broadcast the sign-out to every renderer. Rejects with the
-// Firebase error when the sign-out fails, and nothing is broadcast.
+// Sign main out and broadcast the sign-out to every renderer. Answers nothing, and rejects
+// with the Firebase error when the sign-out fails: nothing is broadcast then.
 await omega.auth.signOut();
 ```
 
@@ -152,9 +157,8 @@ await omega.auth.signOut();
 
 | Waits for the account | Does not wait |
 |---|---|
-| main code that asks: `await omega.auth.settled`, or `omega.auth.listen({ once: true }, …)` | `omega.initialize()` |
-| the links that came in during the start ([deep-link.md](deep-link.md)) | opening a window |
-| a window that asks for main's account (`omega.getMainUser()`) | every other message of a window: the storage, the theme, the icons, the menu |
+| main code that asks: `await omega.auth.settled`, or `await omega.auth.getUser()` | `omega.initialize()` |
+| the links that came in during the start ([deep-link.md](deep-link.md)) | opening a window, and every message of one: the storage, the theme, the icons, the menu |
 
 - **After that main follows its windows.** It cannot run Firestore, so it follows no record itself. Each window does, and pushes the WHOLE stored document at each change (`desktop:auth:account-resolved`, uid-guarded).
   - So a plan bought in the browser reaches `omega.auth.user` in main by itself. `user.plan`, `user.active` and `user.roles.admin` read the same there as in the window.
@@ -169,30 +173,29 @@ await omega.auth.signOut();
 ```js
 // The renderer's own account, from @omega.js/client
 omega.auth.user;                        // a User, the same class main holds
-omega.auth.listen(({ user, denied, stale }) => { });
-
-// Main's authoritative account, once main has it: a `User`, the class of omega.auth.user,
-// signed out when nobody is signed in. A kept plan ends at its renewal date.
-const user = await omega.getMainUser();
+await omega.auth.getUser();             // the same, once it is known who that is
+omega.auth.listen(({ user, denied, stale }, last) => { });
 
 // Start a sign-in through main: the website opens in the person's browser, and main and
-// every renderer sign in once its answer is back. Rejects when no page could be opened.
-await omega.signIn();
+// every renderer sign in once its answer is back. Answers the address it opened, and
+// rejects when no page could be opened.
+await omega.auth.signIn();
 
-// Sign out through main (broadcasts to every renderer). Rejects with the
-// Firebase error when the sign-out fails, and the .omega-signout trigger shows
-// its failure notice. omega.auth.signOut() signs out this renderer alone.
-await omega.signOut();
+// Sign the whole app out, through main (broadcasts to every renderer). Rejects with the
+// Firebase error when the sign-out fails, and the .omega-signout trigger shows its
+// failure notice.
+await omega.auth.signOut();
 ```
+
+- A window asks main for no account. It follows the person's record itself, and main's account comes from it.
 
 The renderer's `omega.initialize()` automatically:
 - Boots @omega.js/client (so renderer-side Firebase is available).
 - Wires the auth bridge (`desktop:auth:sync-request` on load + listens for broadcasts).
-- Registers the auth click triggers the extension's pages carry, so a view signs in with markup
-  alone: `.omega-signin` runs `omega.signIn()` (`desktop:auth:sign-in`),
-  `.omega-account` opens the website's `/account` page in the user's browser
-  (`desktop:auth:open-account`), and `.omega-signout` (@omega.js/client's) runs `omega.signOut()`,
-  signing the whole app out through main (`desktop:auth:sign-out`).
+- Carries the auth click triggers, so a view signs in with markup alone. @omega.js/client's
+  `.omega-signin` runs `omega.auth.signIn()` (`desktop:auth:sign-in`) and its `.omega-signout`
+  runs `omega.auth.signOut()` (`desktop:auth:sign-out`). The desktop's own `.omega-account` opens
+  the website's `/account` page in the user's browser (`desktop:auth:open-account`).
 - Runs @omega.js/client's **full auth cycle** (`omega.auth.listen()`): waits for auth to settle,
   follows the account in Firestore, lands one `User` at each change, and auto-populates the
   **`data-omega-bind` bindings**, so @omega.js/desktop app views use the same reactive HTML as
@@ -319,7 +322,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 <button id="signout">Sign out</button>
 <script>
   document.getElementById('signout').addEventListener('click', async () => {
-    await omega.signOut();   // goes through main, propagates everywhere
+    await omega.auth.signOut();   // goes through main, propagates everywhere
   });
 </script>
 ```
@@ -329,10 +332,9 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 | Channel | Direction | Payload | Description |
 |---|---|---|---|
 | `desktop:auth:sync-request` | renderer → main | `{ contextUid }` | "I'm at this UID, are we in sync?" The answer also says whether a sign-in waits (`signInWaiting`). |
-| `desktop:auth:sign-out` | renderer → main | (none) | "Sign me (and everyone) out." The `.omega-signout` trigger and `omega.signOut()`; main runs `omega.auth.signOut()`. Refused to a page that is neither the app's own nor the website's. |
-| `desktop:auth:get-user` | renderer → main | (none) | Read main's account: `{ uid, document, identity, denied, stale }`, once it has landed. A page that is neither the app's own nor the website's hears of nobody. |
+| `desktop:auth:sign-out` | renderer → main | (none) | "Sign me (and everyone) out." The window's `omega.auth.signOut()`, and the `.omega-signout` trigger with it; main runs its own. Refused to a page that is neither the app's own nor the website's. |
 | `desktop:auth:account-resolved` | renderer → main | `{ uid, document, identity, denied }` | The account this renderer's client follows, at each change; main builds `omega.auth.user` from it (uid-guarded). Never a stale one. |
-| `desktop:auth:sign-in` | renderer → main | (none) | The `.omega-signin` trigger and `omega.signIn()`: main runs `omega.auth.signIn()` and answers the address it opened, which holds the one-time value. Refused to the same pages as the sign-out. |
+| `desktop:auth:sign-in` | renderer → main | (none) | The window's `omega.auth.signIn()`, and the `.omega-signin` trigger with it: main runs its own and answers the address it opened, which holds the one-time value. Refused to the same pages as the sign-out. |
 | `desktop:auth:open-account` | renderer → main | (none) | The `.omega-account` trigger: main opens `<getWebsiteUrl()>/account` in the user's browser. |
 | `desktop:auth:plan-changed` | main → the windows on the app's own files or the website | `{ document }` | Main landed a new account, from a window's push or its own read. Never sent for a stale one. |
 | `desktop:auth:sign-in-waiting` | main → all renderers | `{ waiting }` | A sign-in begins to wait for the person, or waits no more. |
@@ -352,6 +354,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 - `test/boot/auth/sign-in-launch.test.js` starts the built app again with the answer on its start line, and reads the real `runtime.log` for a token.
 - `test/boot/site-window.test.js` holds a window that shows the website.
 - None of them opens a browser or asks Google anything: the case gives both answers.
+- A case that waits until main has heard a window makes a round trip on another channel, `window.desktop.storage.get()`. A page of another site is refused by the store, so there it is no round trip.
 
 ### The real-surface e2e lane (monorepo root)
 

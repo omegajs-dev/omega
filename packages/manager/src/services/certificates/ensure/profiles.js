@@ -1,16 +1,15 @@
 /**
  * Ensure provisioning profiles exist for the brand's bundle ID × every
- * applicable cert type/platform combo, downloading each to the signing tree's
- * profiles/{BRAND_ID}/{CERT_TYPE}/{PLATFORM}.mobileprovision
- * (delete the local file to force a re-download). The brand segment matters:
- * a new profile lands in the company's shared tree, but it binds ONE bundle
- * ID, so without the segment sibling brands overwrite each other's.
+ * applicable cert type/platform combo, downloading each to the place the
+ * APPLE_PROFILE row names (delete the local file to force a re-download). The
+ * brand's own folder in it matters: a new profile lands in the company's shared
+ * tree, but it binds ONE bundle ID, so without it sibling brands overwrite each
+ * other's.
  *
  * Reads the bundle ID + certificateMap the previous handlers stashed in
  * state. Device lists are fetched lazily, only when a development
  * profile actually needs creating.
  */
-const { join } = require('node:path');
 const chalk = require('chalk').default;
 const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
 const { change } = require('../../../lib/change.js');
@@ -27,7 +26,7 @@ const {
 } = require('../lib/profile-manager.js');
 
 module.exports = catchAgreements(async (context) => {
-  const { appleClient, tree, brandConfig, brandId, serviceData } = context;
+  const { appleClient, signingFile, brandConfig, brandId, serviceData } = context;
   const dryRun = context.options?.dryRun || false;
 
   // The step that makes a bundle ID or a certificate says itself why there is none
@@ -71,7 +70,7 @@ module.exports = catchAgreements(async (context) => {
 
       const profileName = `${brandName} - ${certType} (${platform})`;
       const profileKey = `${certType.toLowerCase()}-${platform.toLowerCase()}`;
-      const profileFile = join('profiles', brandId, certType, `${platform}.mobileprovision`);
+      const local = signingFile('APPLE_PROFILE', { brandId, type: certType, platform });
 
       console.log(`      ${chalk.dim('•')} ${chalk.cyan(profileName)}`);
 
@@ -80,11 +79,11 @@ module.exports = catchAgreements(async (context) => {
       if (validProfile) {
         profileMap[profileKey] = { id: validProfile.id, expirationDate: validProfile.attributes.expirationDate };
 
-        if (!tree.find(profileFile)) {
+        if (!local.path) {
           if (dryRun) {
             dryRunPlan(`download the profile ${profileName}`);
           } else {
-            await downloadProfile(appleClient, validProfile.id, tree.path(profileFile));
+            await downloadProfile(appleClient, validProfile.id, local.home);
           }
         } else {
           console.log(`        ${chalk.green('✓')} Valid profile exists ${chalk.dim(`(expires ${validProfile.attributes.expirationDate})`)}`);
@@ -115,7 +114,7 @@ module.exports = catchAgreements(async (context) => {
       if (!made) continue;
 
       const newProfile = made.answer;
-      await downloadProfile(appleClient, newProfile.id, tree.path(profileFile));
+      await downloadProfile(appleClient, newProfile.id, local.home);
       profileMap[profileKey] = { id: newProfile.id, expirationDate: newProfile.attributes.expirationDate };
     }
   }

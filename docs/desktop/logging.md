@@ -140,6 +140,17 @@ The boot summary has two parallel blocks: **RAW inputs** (what the OS / shell ga
 
 The `via:` annotation on `wasLaunchedAtLogin()` distinguishes a real login launch (`via:macos-wasOpenedAtLogin`) from a flag-based simulation (`via:argv-flag` — i.e. the user passed `--omega-launched-at-login`).
 
+- **Who is signed in** gets one line at each change of person, by user id alone:
+
+```
+(main)     Signed in: uid=abc123
+(main)     Signed out: uid=abc123
+(main)     Nobody is signed in
+```
+
+- Every line up to the next one is that person's. Main and each window write their own ([../shared/logging.md](../shared/logging.md#whose-line-it-is)).
+- No line holds an address, a name or a picture ([../shared/logging.md](../shared/logging.md#pii-and-secrets)).
+
 **App lifecycle events** (logged from `main.js`):
 
 ```

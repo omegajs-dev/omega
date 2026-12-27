@@ -26,7 +26,9 @@ reload ([the session probe](../client/index.md#the-session-probe-omegaauthprobes
 [#798](https://github.com/omegajs-dev/omega/issues/798)).
 
 - It runs at each change of the account, in the middle of a visit too. An admin whose role is taken away leaves the admin page at once.
-- What is asked once for each person is asked at their first account on the page alone: the question about notifications, and the check for an account left over from a sign-up that could not be undone.
+- What runs once for each person runs at their first account on the page alone:
+  - the check for an account left over from a sign-up that could not be undone;
+  - on a page they stay on, notifications. A browser that allowed them is tied to the person. Somebody who just signed in is asked, and nobody else is at that moment ([when a person is asked](../client/modules.md#when-a-person-is-asked)).
 - An account that could not be read (`stale`, [client/modules.md](../client/modules.md#an-account-that-cannot-be-read)) sends nobody away for a missing role, and deletes nobody: both wait for one that was read. The backend refuses an admin page's data by itself.
 
 ## 2. User data arrives through bindings
@@ -37,16 +39,45 @@ fills the `auth`, `usage`, `config` and `device` roots on every page when auth
 settles (`packages/client/src/modules/auth.js`). Page code does not repeat that
 work.
 
-Page code awaits auth for exactly one reason: to make a request that needs the
-user. Never to decide whether to draw something.
-
+- Page code asks who is signed in for two reasons alone. One is a request that needs the person: `await omega.auth.getUser()`. The other is something of theirs that no binding can draw ([below](#what-a-page-draws-in-code)). It never holds static content back for it.
 - The picture, the name and the email of the person this browser knows are there in the first frame, from the copy it keeps, and the bindings correct them in place ([the early script](../client/bindings.md#the-early-script)).
-- The page follows the account, so the bindings fill again at each change of it. A page that draws from the account in code does so in `omega.auth.listen()`, which is called at each change too.
+- The page follows the account, so the bindings fill again at each change of it: a sign-in, a sign-out, a switch to another person, a new plan.
 - A change never writes over what a person has typed. A form fills from the account while nobody has touched it, and for a new person; else its text stays until it is saved. The account page is the worked example (`core/js/pages/dashboard/account/sections/profile.js`).
-- **One person can follow another with nobody signed in between.** A sign-in link opened in another tab does that. The worked examples are `modules/orders.js` and `modules/sessions.js` of the account page, with the sections that read them. Code that keeps something of a person:
-  - keeps whose it is;
-  - takes it off the page at once for the next one;
-  - draws no answer that was asked for somebody else.
+- `FormManager` empties a form when somebody else signs in ([client/modules.md](../client/modules.md#forms-form-managerjs-field-errorjs-form-focusjs-file-acceptjs)). So a page never does that itself.
+
+### What a page draws in code
+
+- A page that draws something of a person in code does so in one `omega.auth.listen()` that stays:
+  1. What depends on the person is drawn from the state, in the listener, each time.
+  2. `last?.user.uid !== user.uid` is another person, or nobody. What was kept for the last one goes, and their own is asked for.
+  3. After an `await`, draw only while `omega.auth.user.uid` is still that person's.
+- One person can follow another with nobody signed in between: a sign-in link opened in another tab does that.
+- A field outside a form is emptied in the same listener, when the person is another one: only the fields of a `FormManager` form are emptied by themselves.
+  - What a visitor typed may stay for whoever signs in, as in a `FormManager` form
+
+```javascript
+omega.auth.listen(async ({ user }, last) => {
+  // The same person again, with a new plan say: their list stays
+  if (last?.user.uid === user.uid) {
+    return;
+  }
+
+  // The last person's list goes at once. That there are no notes is for an answer to say
+  $list.replaceChildren();
+  $empty.hidden = true;
+
+  if (!user.authenticated) {
+    return;
+  }
+
+  const { notes } = await omega.request('/notes');
+
+  // Somebody else can have signed in meanwhile
+  if (omega.auth.user.uid === user.uid) {
+    drawNotes(notes);
+  }
+});
+```
 
 ## 3. An answer the visitor acts on resolves ONCE
 
@@ -67,6 +98,7 @@ the money line and trial spot live under `order`, written once when eligibility
 answers.
 
 - Who is signed in is not one of these answers: it may be shown early and corrected. Where a person acts on it, the action waits for the landed state, as the pay buttons of the checkout and the "Allow" question of `/token` do.
+- Another person, or a new plan, is a new question: its spot is drawn again. The checkout alone loads again at another person, since its price may not change under the reader's eyes.
 
 ## 4. Every wait has a deadline and a named fallback
 

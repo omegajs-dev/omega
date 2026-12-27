@@ -2,9 +2,9 @@
  * `omega test --scope=all` on a backend target, against a REAL emulator: the one
  * suite here that boots one, through the verb, for a scratch target of its own whose
  * config pins free ports under the ephemeral range, never the classic ones. Two target
- * suites record what each saw into the target, a third runs a second `omega test`
- * that adopts the running emulator, one framework suite runs after them, the run
- * happens once, and each case reads it.
+ * suites record what each saw into the target, a third writes events while the functions
+ * load again, a fourth runs a second `omega test` that adopts the running emulator, one
+ * framework suite runs after them, the run happens once, and each case reads it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, marked, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, freePins, runVerb } = require('../../lib/_backend-target.js');
 
-// An emulator boot, the seed, two suites and a second verb adopting the boot: several spawn timeouts.
+// An emulator boot, the seed, three suites and a second verb adopting the boot: several spawn timeouts.
 // The hook that awaits the run has one more, so the run's own limit ends first.
 const EMULATOR_TIMEOUT = SPAWN_TIMEOUT * 9;
 
@@ -111,6 +111,62 @@ test('${name} records what its file saw', async () => {
 
 const FILES = ['a', 'b'];
 
+// The target's functions: omega's, and one of its own that leaves a line per event beside the target.
+const PINGED_INDEX = `const fs = require('node:fs');
+const path = require('node:path');
+const omega = require('@omega.js/backend');
+
+omega.initialize({});
+
+const { firestore } = omega.firebase.functions;
+
+omega.functions.pingsOnCreate = firestore.onDocumentCreated('pings/{id}', ({ context }) => {
+  fs.appendFileSync(path.join(__dirname, '..', 'pings.txt'), \`\${context.params.id}\\n\`);
+});
+
+module.exports = omega.functions;
+`;
+
+// A target suite that has the running emulator load the functions again, as a save in src/ does, and
+// makes an event twice a second until it has. The emulator hands each one over once, so the suite
+// records, at `reload.json`, the ones that never came. Between two events its connection is idle, as
+// between two of a person's.
+const RELOAD_SUITE = `const fs = require('node:fs');
+const path = require('node:path');
+const { test, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+
+const ROOT = path.join(__dirname, '..', '..');
+const ENTRY = path.join(ROOT, 'dist', 'index.js');
+const PINGS = path.join(ROOT, 'pings.txt');
+
+const loads = () => fs.readFileSync(path.join(ROOT, 'dist', 'emulator.log'), 'utf8').split('Loaded functions definitions').length;
+const came = () => (fs.existsSync(PINGS) ? fs.readFileSync(PINGS, 'utf8').split('\\n').filter(Boolean) : []);
+
+test('events are made while the functions load again', { timeout: SPAWN_TIMEOUT * 2 }, async (t) => {
+  const { admin } = await emulator();
+  const sent = [];
+  const send = async () => {
+    sent.push(\`ping-\${sent.length}\`);
+    await admin.firestore().collection('pings').doc(sent.at(-1)).set({ sent: true });
+  };
+  const lost = () => sent.filter((id) => !came().includes(id));
+  const allCame = () => t.waitFor(() => { if (lost().length > 0) throw new Error(\`\${lost()} never came\`); }, { timeout: SPAWN_TIMEOUT / 2 });
+
+  await send();
+  await allCame();
+
+  const before = loads();
+  fs.writeFileSync(ENTRY, fs.readFileSync(ENTRY));
+  while (loads() === before) {
+    await send();
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }
+  // A lost one never comes: the record below says so, not this wait
+  await allCame().catch(() => {});
+  fs.writeFileSync(path.join(ROOT, 'reload.json'), JSON.stringify({ sent: sent.length, lost: lost() }));
+});
+`;
+
 // One framework suite the run takes beside the target's, as typed in the target, and one of its cases.
 const FRAMEWORK_SUITE = 'node_modules/@omega.js/backend/test/runtime/sanitize.test.js';
 const FRAMEWORK_CASE = 'strips-script-tags';
@@ -152,12 +208,14 @@ test('a second omega test runs in the target', { timeout: SPAWN_TIMEOUT * 3 }, a
 describe('omega test on a backend target, against a real emulator', () => {
   let run;
 
-  // One target with the hook, two recording suites and the adopting one, run once; its cases read the one run.
+  // One target with the hook, three recording suites and the adopting one, run once; its cases read the one run.
   before(async () => {
     const pins = await freePins();
     const dir = backendTarget({
+      'src/index.js': PINGED_INDEX,
       'test/_init.js': INIT_HOOK,
       ...Object.fromEntries(FILES.map((name) => [`test/runner-facts/${name}.test.js`, FACTS_SUITE(name, pins)])),
+      'test/runner-facts/reload.test.js': RELOAD_SUITE,
       'test/runner-facts/z-adopt.test.js': ADOPT_SUITE,
       'test/adopt-probe/probe.test.js': PROBE_SUITE,
     }, { ports: pins });
@@ -172,6 +230,7 @@ describe('omega test on a backend target, against a real emulator', () => {
       database: Object.fromEntries(FILES.map((name) => [name, record(`database-${name}.json`)])),
       facts: Object.fromEntries(FILES.map((name) => [name, record(`facts-${name}.json`)])),
       listening: Object.fromEntries(FILES.map((name) => [name, record(`listening-${name}.json`)])),
+      reload: record('reload.json'),
       adopt: record('adopt.json'),
       adoptFacts: record('adopt-facts.json'),
       setupPids: fs.existsSync(setupFile) ? fs.readFileSync(setupFile, 'utf8').split('\n').filter(Boolean) : [],
@@ -254,5 +313,11 @@ describe('omega test on a backend target, against a real emulator', () => {
     assert.strictEqual(seededBefore.length, 1, `it seeded and ran the setup once before its suite\n${adopt.output}`);
     assert.strictEqual(setupPids.filter((pid) => pid === String(adopt.pid)).length, 1, 'and never again');
     assert.strictEqual(adoptFacts.basic.signedIn, adoptFacts.basic.seeded, 'its suite signs in as basic on the keys its own seed wrote');
+  });
+
+  test('a Firestore event made while the functions load again still reaches its function, where npm has no registry to reach', () => {
+    const { result, reload } = run;
+    assert.notStrictEqual(reload, null, `the reloading suite ran\n${result.output}`);
+    assert.deepStrictEqual(reload.lost, [], `none of the ${reload.sent} events is lost`);
   });
 });

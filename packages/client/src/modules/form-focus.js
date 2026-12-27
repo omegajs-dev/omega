@@ -11,6 +11,9 @@ export class FormFocus {
 
     // What had the focus in the form as its work began, or null
     this._$held = null;
+
+    // The line a form that is closed for good says so in, or null (giveBack)
+    this._$closed = null;
   }
 
   /** Note what has the focus, right before the form's controls are disabled. */
@@ -51,8 +54,15 @@ export class FormFocus {
       $target.tabIndex = -1;
       $target.textContent = closedText;
       this.$form.append($target);
+      this._$closed = $target;
     }
 
     $target.focus({ preventScroll: true });
+  }
+
+  /** Take that line away again: the form is open for another submit. */
+  reopen() {
+    this._$closed?.remove();
+    this._$closed = null;
   }
 }

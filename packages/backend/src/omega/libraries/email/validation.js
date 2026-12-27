@@ -58,6 +58,7 @@ const ALL_CHECKS = ['format', 'disposable', 'corporate', 'localPart', 'typo', 'd
  * @param {object} [options]
  * @param {Array<string>} [options.checks] - Which checks to run (default: DEFAULT_CHECKS)
  * @param {object} [options.env] - The env object the mailbox key is read from (default `process.env`)
+ * @param {object} [options.ctx] - The Context the mailbox check logs through (default the console)
  * @returns {{ valid: boolean, checks: { format?: object, disposable?: object, corporate?: object, localPart?: object, mailbox?: object } }}
  */
 async function validate(email, options = {}) {
@@ -179,7 +180,7 @@ async function validate(email, options = {}) {
 
   // 7. Mailbox verification (NeverBounce preferred, ZeroBounce fallback)
   if (checks.has('mailbox')) {
-    const { env } = options;
+    const { env, ctx } = options;
     const reader = envReader({ env });
     const provider = reader.has('NEVERBOUNCE_API_KEY')
       ? neverbounceProvider
@@ -190,7 +191,7 @@ async function validate(email, options = {}) {
       return result;
     }
 
-    const mailboxResult = await provider.verify(email, { env });
+    const mailboxResult = await provider.verify(email, { env, ctx });
     result.checks.mailbox = mailboxResult;
 
     if (!mailboxResult.valid) {

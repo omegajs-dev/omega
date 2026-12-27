@@ -12,6 +12,7 @@
  */
 const fetch = require('wonderful-fetch');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('@omega.js/config/analytics-providers');
+const { redactTextForLog } = require('../../helpers/log-redaction.js');
 const env = require('../env.js');
 
 // @omega.js/analytics is a private workspace package: the bare name resolves in the
@@ -59,16 +60,16 @@ function resolveTrackingConsent(trackingConsent) {
 /**
  * Deliver one canonical event to every provider that maps it.
  * @param {object} options
- * @param {string} options.event - The canonical event name (a catalog entry).
- * @param {object} [options.params] - The canonical params for that event.
+ * @param {string} options.event - The canonical event name (a catalog entry), its params in `options.params`.
  * @param {object} [options.attribution] - From match-data.js, as is `options.identity`.
  * @param {object|null} [options.trackingConsent] - The consent snapshot that rode the payload.
  * @param {string[]} [options.providers] - The ones THIS half of a `both` event owns; absent = all.
  * @param {string} options.eventId - The platform dedupe id for this fire.
+ * @param {string} [options.shownEventId] - What the lines show in its place, for an id that holds a secret.
  * @param {object} options.omega - The Omega instance; `options.ctx` is the route/event context.
  * @returns {object[]} One `{ provider, outcome }` per provider, `sending` on the ones sent.
  */
-function deliverConversion({ event, params = {}, attribution = {}, identity = {}, trackingConsent = null, providers = null, eventId, ctx, omega }) {
+function deliverConversion({ event, params = {}, attribution = {}, identity = {}, trackingConsent = null, providers = null, eventId, shownEventId = eventId, ctx, omega }) {
   const granted = resolveTrackingConsent(trackingConsent);
   const context = { attribution: attribution };
   const results = [];
@@ -78,7 +79,7 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
   // revenue. It gets its OWN outcome and one loud line, and never throws: a webhook
   // that has already taken the money must not die on a misspelling.
   if (!entryFor(event)) {
-    ctx.error(`deliverConversion: [unknown canonical event] ${event} — not in the catalog; nothing sent (event_id=${eventId})`);
+    ctx.error(`deliverConversion: [unknown canonical event] ${event} — not in the catalog; nothing sent (event_id=${shownEventId})`);
 
     return Object.keys(ANALYTICS_PROVIDERS).map((provider) => ({ provider, outcome: 'skipped (unknown event)' }));
   }
@@ -87,7 +88,7 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
   // caller may be a webhook that has already taken the money.
   const unknown = (providers || []).filter((id) => !analyticsProvider(id));
   if (unknown.length) {
-    ctx.warn(`deliverConversion: [unknown provider] ${unknown.join(', ')} in the providers of ${event}, selects nothing (event_id=${eventId})`);
+    ctx.warn(`deliverConversion: [unknown provider] ${unknown.join(', ')} in the providers of ${event}, selects nothing (event_id=${shownEventId})`);
   }
 
   for (const { id: provider, consentCategory } of Object.values(ANALYTICS_PROVIDERS)) {
@@ -121,7 +122,7 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
     // intentional (development AND testing). It sits AFTER the resolve so the dev
     // trace still names which providers would have fired, and with what.
     if (!ctx.isProduction()) {
-      ctx.log(`deliverConversion [${provider}]: ${event} blocked (dev) — nothing sent (event_id=${eventId})`);
+      ctx.log(`deliverConversion [${provider}]: ${event} blocked (dev) — nothing sent (event_id=${shownEventId})`);
       results.push({ provider, outcome: 'blocked (dev)', descriptor, match });
       continue;
     }
@@ -133,14 +134,14 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
         ? { provider, outcome: sending, descriptor, match }
         : { provider, outcome: 'sent', descriptor, match, sending });
     } catch (e) {
-      ctx.error(`deliverConversion [${provider}] failed: ${e.message}`, e);
+      ctx.error(`deliverConversion [${provider}] failed:`, redactTextForLog(e));
       results.push({ provider, outcome: 'failed' });
     }
   }
 
   // ` | ` between providers, because each one's match summary carries commas of
   // its own — one line per fire is still the contract.
-  ctx.log(`deliverConversion: ${event} → ${results.map((result) => [result.provider, result.outcome, result.match].filter(Boolean).join(' ')).join(' | ')} (event_id=${eventId})`);
+  ctx.log(`deliverConversion: ${event} → ${results.map((result) => [result.provider, result.outcome, result.match].filter(Boolean).join(' ')).join(' | ')} (event_id=${shownEventId})`);
 
   return results;
 }
@@ -384,7 +385,7 @@ function post(url, options, { provider, descriptor, ctx }) {
       ctx.log(`deliverConversion [${provider}]: ${descriptor.name} delivered`);
     })
     .catch((e) => {
-      ctx.error(`deliverConversion [${provider}] failed: ${e.message}`, e);
+      ctx.error(`deliverConversion [${provider}] failed:`, redactTextForLog(e));
     });
 }
 

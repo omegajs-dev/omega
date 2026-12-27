@@ -13,7 +13,7 @@ const { LISTEN, NETWORK_CHECK } = require('../../dist/vendor/devkit/test/firebas
 const { arrived } = require('../lib/arrived.js');
 const { authSite } = require('../lib/auth-site.js');
 const { brandPage } = require('../lib/brand-page.js');
-const { googleAuth, returnFromProvider, AUTH, CLOUD, REDIRECT_PENDING } = require('../lib/google-auth.js');
+const { googleAuth, returnFromProvider, session, AUTH, CLOUD, REDIRECT_PENDING } = require('../lib/google-auth.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 
 const MODULES = {
@@ -514,7 +514,8 @@ describe('auth-policy', () => {
   test('auth policy: a change of the account does not ask a person about notifications a second time', async (t) => {
     let plan = 'basic';
     const { tab } = await authSite(t, {
-      brand: { client: {} },
+      // No rest between two questions, which would hide a second one
+      brand: { client: { pushNotifications: { config: { timeout: 0 } } } },
       worker: true,
       account: () => ({ subscription: { product: { id: plan }, status: 'active' } }),
     });
@@ -527,6 +528,10 @@ describe('auth-policy', () => {
       assert.ok(times > 0, 'the precondition: this page asks');
       return times;
     }, { timeout: SPAWN_TIMEOUT });
+    // What is guarded is that this page takes a person up once: with the mark of their sign-in back
+    // in the tab, a page that took them up again would ask
+    await tab.forgetsSignIn();
+    await tab.page.evaluate(() => { window.__omega.storage.session.set('justSignedIn', true); });
 
     plan = 'premium';
     assert.strictEqual(await tab.accountChanged(), 'premium', 'the open page has the change');
@@ -579,5 +584,86 @@ describe('auth-policy', () => {
       button: document.querySelector('button[type="submit"]').disabled,
     }));
     assert.deepStrictEqual(form, { disabled: [true, false], state: 'ready', spinnerGone: true, button: false }, 'the form is handed back, not left disabled behind spinners');
+  });
+});
+
+// The console of a page goes along with each error report
+describe('auth-console', () => {
+  const ADA = { uid: 'uid-of-ada', email: 'ada.lovelace@brand.test' };
+  const NAME = 'Ada Lovelace';
+  const PICTURE = 'https://pictures.test/portrait.jpg';
+  // One word finds both the address and the name
+  const PRIVATE = ['lovelace', 'portrait.jpg'];
+
+  // What Google holds of her, whichever way she comes
+  const ROUTES = {
+    [AUTH.password]: session(ADA),
+    [AUTH.customToken]: session(ADA),
+    [AUTH.idp]: {
+      json: {
+        ...session(ADA).json, localId: ADA.uid, email: ADA.email, displayName: NAME, photoUrl: PICTURE, providerId: 'google.com',
+        isNewUser: false, rawUserInfo: JSON.stringify({ email: ADA.email, name: NAME, picture: PICTURE }),
+      },
+    },
+    [AUTH.lookup]: { json: { users: [{ localId: ADA.uid, email: ADA.email, displayName: NAME, photoUrl: PICTURE, emailVerified: true }] } },
+    [PICTURE]: { body: '' },
+  };
+
+  const WAYS = {
+    'a password': { address: '/signin', act: (tab) => tab.signIn(ADA.email) },
+    'Google by redirect': { address: '/signin', act: (tab) => tab.pressGoogle() },
+    'Google by popup': { address: '/signin?authPopup=true', act: (tab) => tab.pressGoogle() },
+    'a custom token': { address: '/signin?authCustomToken=a-token', act: () => {} },
+    'a private key': { address: '/signin?authPrivateKey=pk-of-ada', act: () => {} },
+  };
+
+  for (const [way, { address, act }] of Object.entries(WAYS)) {
+    test(`auth console: a sign-in by ${way} says who by the id, and no line holds the address, the name or the picture`, async (t) => {
+      const { tab } = await authSite(t, { routes: ROUTES, isShipped: true });
+      const printed = await tab.keepPrinted();
+
+      await tab.open(address);
+      await act(tab);
+      await tab.lands('/');
+      await t.waitFor(async () => assert.ok((await printed()).some((line) => line.includes('state changed:') && line.includes(ADA.uid))), { timeout: SPAWN_TIMEOUT });
+
+      const lines = await printed();
+      assert.deepStrictEqual(lines.filter((line) => PRIVATE.some((word) => line.toLowerCase().includes(word))), []);
+    });
+  }
+
+  for (const [page, address, said] of [
+    ['a short link', '/login?authCustomToken=the-secret#the-secret', 'Final URL:'],
+    ['/app', '/app?path=settings&token=the-secret', 'Deep link constructed:'],
+  ]) {
+    test(`auth console: ${page} says where it leads, and nothing of what stands behind the \`?\` or the \`#\` of its address`, async (t) => {
+      const { tab } = await authSite(t, { routes: ROUTES, isShipped: true });
+      const printed = await tab.keepPrinted();
+
+      await tab.open(address);
+      const lines = await t.waitFor(async () => {
+        const heard = await printed();
+        assert.ok(heard.some((line) => line.includes(said)));
+        return heard;
+      }, { timeout: SPAWN_TIMEOUT });
+
+      assert.deepStrictEqual(lines.filter((line) => line.includes('the-secret')), []);
+    });
+  }
+
+  test('auth console: an address with no page is printed and reported without what stands behind its `?` or its `#`', async (t) => {
+    const { tab } = await authSite(t, { routes: ROUTES, isShipped: true });
+    const printed = await tab.keepPrinted();
+
+    await tab.open('/nowhere/?token=the-secret#the-secret');
+    // The page takes the slash off and loads again
+    const { lines, reports } = await t.waitFor(async () => {
+      const heard = { lines: await printed(), reports: await tab.captured() };
+      assert.strictEqual(heard.reports.filter((report) => report.includes('404 at')).length, 2);
+      return heard;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    assert.ok(lines.some((line) => line.includes('Redirecting to')));
+    assert.deepStrictEqual([...lines, ...reports].filter((said) => said.includes('the-secret')), []);
   });
 });

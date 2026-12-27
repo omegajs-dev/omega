@@ -1,4 +1,5 @@
 import path from 'path';
+import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { takeJob } from '../../../libraries/take-job.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
@@ -49,6 +50,9 @@ export default async ({ ctx, context, change }) => {
 
     // Search for the matching charge
     const match = await providerModule.searchAndMatch(alert, ctx);
+
+    // The alert names nobody, the charge it is about does
+    ctx = ctx.forUser(match?.uid);
 
     const now = stamp();
 
@@ -114,7 +118,7 @@ export default async ({ ctx, context, change }) => {
 
     ctx.log(`Dispute ${alertId} resolved: refund=${result.refundStatus}, cancel=${result.cancelStatus}`);
   } catch (e) {
-    ctx.error(`Dispute ${alertId} failed: ${e.message}`, e);
+    ctx.error(`Dispute ${alertId} failed:`, redactTextForLog(e));
 
     await disputeRef.set({
       status: 'failed',

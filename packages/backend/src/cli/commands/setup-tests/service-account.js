@@ -1,7 +1,9 @@
 const { generateKeyPairSync } = require('node:crypto');
+const path = require('node:path');
 const BaseTest = require('./base-test');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
+const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 /**
@@ -34,7 +36,7 @@ function buildDemoServiceAccount(projectId) {
 
 class ServiceAccountTest extends BaseTest {
   getName() {
-    return 'has correct service-account.json';
+    return `has correct ${SERVICE_ACCOUNT_FILE}`;
   }
 
   async run() {
@@ -45,7 +47,7 @@ class ServiceAccountTest extends BaseTest {
 
     // Make sure the service account exists
     if (!serviceAccount) {
-      console.error(chalk.red('Missing service-account.json'));
+      console.error(chalk.red(`Missing ${SERVICE_ACCOUNT_FILE}`));
       return false;
     }
 
@@ -54,10 +56,8 @@ class ServiceAccountTest extends BaseTest {
 
   /** First existing SA in devkit's one lookup; target root as the write default. */
   resolveSaPath() {
-    const { resolveServiceAccountPath } = require('@omega.js/devkit/service-account');
-
     return resolveServiceAccountPath(this.self.firebaseProjectPath)
-      || `${this.self.firebaseProjectPath}/service-account.json`;
+      || path.join(this.self.firebaseProjectPath, SERVICE_ACCOUNT_FILE);
   }
 
   async fix() {
@@ -65,16 +65,16 @@ class ServiceAccountTest extends BaseTest {
     // only reads the file on the PRODUCTION branch, but setup and tooling
     // expect it to exist.
     if (this.isDemoProject) {
-      const saPath = `${this.self.firebaseProjectPath}/service-account.json`;
+      const saPath = path.join(this.self.firebaseProjectPath, SERVICE_ACCOUNT_FILE);
       writeJson(saPath, buildDemoServiceAccount(this.self.projectId));
       this.restage();
-      console.log(chalk.green(`  ✓ Generated fake service-account.json for demo project ${chalk.bold(this.self.projectId)} (throwaway local key)`));
+      console.log(chalk.green(`  ✓ Generated fake ${SERVICE_ACCOUNT_FILE} for demo project ${chalk.bold(this.self.projectId)} (throwaway local key)`));
       return;
     }
 
     console.log(chalk.red(`There is no automatic fix for this check.`));
     console.log(chalk.red(`Please install a service account --> ${chalk.yellow.red(`${this.self.projectUrl}/settings/serviceaccounts/adminsdk`)}`));
-    throw new Error('Missing or incorrect service-account.json');
+    throw new Error(`Missing or incorrect ${SERVICE_ACCOUNT_FILE}`);
   }
 }
 

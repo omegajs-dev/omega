@@ -828,6 +828,19 @@ describe('edge', () => {
     });
   }
 
+  test('email-routing: mail routing is not turned on when the zone\'s records may not be read, and the step says so', async () => {
+    const config = mailConfig();
+    const responses = { ...convergedResponses(config), ...neverHadMail(), 'GET /zones/zone-1/dns_records': forbidden };
+    const api = fakeApi({ zones: [ZONE], responses });
+
+    const result = await runOnly(['dns-records', 'email-routing'], config, api);
+
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual(operationsOf(result.failed), ['dns-records']);
+    assert.deepStrictEqual(operationsOf(result.warned), ['email-routing']);
+    assert.match(result.warned[0].reason, /DNS records could not be read/);
+  });
+
   // ─── A brand's own record ────────────────────────────────────────────────────
   for (const [label, own, kept] of [
     ['a mail server written with a dot at its end', { type: 'MX', name: '@', content: 'mx.corp-mail.test.', priority: 10 }, 'mx.corp-mail.test'],
@@ -1036,8 +1049,8 @@ describe('edge', () => {
 
   // ─── A read Cloudflare refuses, where the answer could pass for "off" ────────
   for (const [step, { read, zone }] of Object.entries(READS)) {
-    for (const [code, refusal, reason] of [[403, forbidden, /Authentication error/], [500, serverError, /Internal server error/]]) {
-      test(`${step}: its read answered with ${code} stops the step, and nothing is written`, async () => {
+    for (const [code, refusal, reason, goesOn] of [[403, forbidden, /Authentication error/, true], [500, serverError, /Internal server error/, false]]) {
+      test(`${step}: its read answered with ${code} stops the step, nothing is written, and the run ${goesOn ? 'goes on to find what else the token lacks' : 'ends there'}`, async () => {
         const config = mailConfig();
         const responses = convergedResponses(config);
         const api = fakeApi({ zones: [ZONE], responses: { ...responses, ...zone(responses), [read]: refusal } });
@@ -1048,7 +1061,7 @@ describe('edge', () => {
         assert.strictEqual(result.status, 'error');
         assert.deepStrictEqual(operationsOf(result.failed), [step]);
         assert.match(result.failed[0].reason, reason);
-        assert.ok(!result.goOn, 'a read that fails stops the run');
+        assert.strictEqual(Boolean(result.goOn), goesOn);
       });
     }
   }

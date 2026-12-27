@@ -29,9 +29,10 @@ let _fieldIdCache = null;
  * Fetch custom field definitions from SendGrid and build a name → id map.
  * Cached in memory for the lifetime of the process.
  *
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {object} Map of field name → SendGrid field ID
  */
-async function resolveFieldIds() {
+async function resolveFieldIds({ ctx = console } = {}) {
   if (_fieldIdCache) {
     return _fieldIdCache;
   }
@@ -49,11 +50,11 @@ async function resolveFieldIds() {
       _fieldIdCache[field.name] = field.id;
     }
 
-    console.log(`SendGrid resolveFieldIds: ${Object.keys(_fieldIdCache).length} fields loaded:`, _fieldIdCache);
+    ctx.log(`SendGrid resolveFieldIds: ${Object.keys(_fieldIdCache).length} fields loaded:`, _fieldIdCache);
 
     return _fieldIdCache;
   } catch (e) {
-    console.error('SendGrid resolveFieldIds error:', e);
+    ctx.error('SendGrid resolveFieldIds error:', redactTextForLog(e));
     return {};
   }
 }
@@ -89,11 +90,11 @@ async function resolveSenderIds() {
       }
     }
 
-    console.log(`SendGrid resolveSenderIds: ${Object.keys(_senderIdCache).length} senders loaded:`, _senderIdCache);
+    console.log(`SendGrid resolveSenderIds: ${Object.keys(_senderIdCache).length} senders loaded:`, redactTextForLog(_senderIdCache));
 
     return _senderIdCache;
   } catch (e) {
-    console.error('SendGrid resolveSenderIds error:', e);
+    console.error('SendGrid resolveSenderIds error:', redactTextForLog(e));
     return {};
   }
 }
@@ -132,7 +133,7 @@ async function resolveSegmentIds() {
   } catch (e) {
     // Thrown, not an empty map: an empty map reads as every key unknown, a coded
     // 400 config fault, while an outage is a code-less failure (success: false)
-    console.error('SendGrid resolveSegmentIds error:', e);
+    console.error('SendGrid resolveSegmentIds error:', redactTextForLog(e));
     throw e;
   }
 }
@@ -175,7 +176,7 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
   for (const id of segmentIds) {
     console.log(`SendGrid createBrandScopedSegment: fetching query for segment ${id}...`);
     const query = await getSegmentQuery(id);
-    console.log(`SendGrid createBrandScopedSegment: segment ${id} query_dsl:`, query || '(empty)');
+    console.log(`SendGrid createBrandScopedSegment: segment ${id} query_dsl:`, redactTextForLog(query || '(empty)'));
 
     // A segment with no condition would drop out of the AND and widen the
     // audience to the whole brand, so the scoped segment resolves to nothing
@@ -187,7 +188,7 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
     }
 
     whereParts.push(`(${whereMatch[1].trim()})`);
-    console.log(`SendGrid createBrandScopedSegment: extracted WHERE clause from ${id}:`, whereMatch[1]);
+    console.log(`SendGrid createBrandScopedSegment: extracted WHERE clause from ${id}:`, redactTextForLog(whereMatch[1]));
   }
 
   if (whereParts.length === 0) {
@@ -198,7 +199,7 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
   const combinedQuery = `SELECT contact_id, updated_at FROM contact_data WHERE ${whereParts.join(' AND ')}`;
   const name = `${tempSegmentPrefix(brandId || 'global')}${Date.now()}`;
 
-  console.log('SendGrid createBrandScopedSegment: creating temp segment', { name, combinedQuery });
+  console.log('SendGrid createBrandScopedSegment: creating temp segment', { name, combinedQuery: redactTextForLog(combinedQuery) });
 
   const start = Date.now();
   const data = await fetch(`${BASE_URL}/marketing/segments/2.0`, {
@@ -222,7 +223,7 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
         });
         console.log(`SendGrid cleanup: deleted temp segment ${data.id} (${name})`);
       } catch (e) {
-        console.error(`SendGrid cleanup: failed to delete temp segment ${data.id}:`, e.message);
+        console.error(`SendGrid cleanup: failed to delete temp segment ${data.id}:`, redactTextForLog(e.message));
       }
     },
   };
@@ -237,9 +238,10 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
  * @param {object} options
  * @param {Array<object>} options.contacts - Array of contact objects ({ email, first_name, last_name, custom_fields })
  * @param {Array<string>} [options.listIds] - List IDs to add contacts to
+ * @param {object} [options.ctx] - The Context to log through (default the console)
  * @returns {{ success: boolean, jobId?: string, error?: string }}
  */
-async function upsertContacts({ contacts, listIds }) {
+async function upsertContacts({ contacts, listIds, ctx = console }) {
   try {
     const body = { contacts };
 
@@ -261,7 +263,7 @@ async function upsertContacts({ contacts, listIds }) {
 
     return { success: false, error: data.errors?.[0]?.message || 'Unknown error' };
   } catch (e) {
-    console.error('SendGrid upsertContacts error:', redactTextForLog(e));
+    ctx.error('SendGrid upsertContacts error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -274,9 +276,10 @@ async function upsertContacts({ contacts, listIds }) {
  * after a marketing sync.
  *
  * @param {string} email
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {Promise<object|null>}
  */
-async function findContact(email) {
+async function findContact(email, { ctx = console } = {}) {
   try {
     const searchData = await fetch(`${BASE_URL}/marketing/contacts/search/emails`, {
       method: 'post',
@@ -292,7 +295,7 @@ async function findContact(email) {
     if (e.status === 404) {
       return null;
     }
-    console.error('SendGrid findContact error:', redactTextForLog(e));
+    ctx.error('SendGrid findContact error:', redactTextForLog(e));
     return null;
   }
 }
@@ -301,12 +304,13 @@ async function findContact(email) {
  * Remove a contact from SendGrid by email address.
  *
  * @param {string} email
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {{ success: boolean, jobId?: string, skipped?: boolean, error?: string }}
  */
-async function removeContact(email) {
+async function removeContact(email, { ctx = console } = {}) {
   try {
     // Step 1: Get contact ID by email
-    const contact = await findContact(email);
+    const contact = await findContact(email, { ctx });
 
     if (!contact?.id) {
       return { success: true, skipped: true, reason: 'Contact not found' };
@@ -328,7 +332,7 @@ async function removeContact(email) {
 
     return { success: false, error: deleteData.errors?.[0]?.message || 'Delete failed' };
   } catch (e) {
-    console.error('SendGrid removeContact error:', redactTextForLog(e));
+    ctx.error('SendGrid removeContact error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -342,13 +346,14 @@ async function removeContact(email) {
  * succeeds, but the contact lands in SendGrid's global pool, not the brand's
  * list. Fix: run the manager's `campaigns` service to populate the config.
  *
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {string|null} List ID or null if not configured
  */
-function getListId() {
+function getListId({ ctx = console } = {}) {
   const listId = instance().config.marketing?.campaigns?.providers?.sendgrid?.listId;
 
   if (!listId) {
-    console.warn(
+    ctx.warn(
       'SendGrid: marketing.campaigns.providers.sendgrid.listId is not set in config. '
       + 'Contact will be added to All Contacts only, not the brand list. '
       + 'Run OMEGA to populate.',
@@ -430,7 +435,7 @@ async function createSingleSend({ name, subject, htmlContent, from, sendTo, excl
 
     return { success: false, error: data.errors?.[0]?.message || 'Unknown error' };
   } catch (e) {
-    console.error('SendGrid createSingleSend error:', e);
+    console.error('SendGrid createSingleSend error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -452,7 +457,7 @@ async function scheduleSingleSend(singleSendId, sendAt) {
       body: { send_at: sendAt },
     });
 
-    console.log('SendGrid scheduleSingleSend response:', JSON.stringify(data, null, 2));
+    console.log('SendGrid scheduleSingleSend response:', redactTextForLog(JSON.stringify(data, null, 2)));
 
     if (data.send_at || data.status === 'scheduled') {
       return { success: true };
@@ -460,7 +465,7 @@ async function scheduleSingleSend(singleSendId, sendAt) {
 
     return { success: false, error: data.errors?.[0]?.message || 'Schedule failed' };
   } catch (e) {
-    console.error('SendGrid scheduleSingleSend error:', e);
+    console.error('SendGrid scheduleSingleSend error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -482,7 +487,7 @@ async function cancelSingleSend(singleSendId) {
 
     return { success: true };
   } catch (e) {
-    console.error('SendGrid cancelSingleSend error:', e);
+    console.error('SendGrid cancelSingleSend error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -503,7 +508,7 @@ async function getSingleSend(singleSendId) {
 
     return data.id ? data : null;
   } catch (e) {
-    console.error('SendGrid getSingleSend error:', e);
+    console.error('SendGrid getSingleSend error:', redactTextForLog(e));
     return null;
   }
 }
@@ -528,7 +533,7 @@ async function listSingleSends(options) {
 
     return data.result || [];
   } catch (e) {
-    console.error('SendGrid listSingleSends error:', e);
+    console.error('SendGrid listSingleSends error:', redactTextForLog(e));
     return [];
   }
 }
@@ -541,9 +546,10 @@ async function listSingleSends(options) {
  * @param {string} [options.firstName]
  * @param {string} [options.lastName]
  * @param {object} [options.customFields] - Pre-built custom_fields object (keyed by SendGrid field IDs)
+ * @param {object} [options.ctx] - The Context to log through (default the console)
  * @returns {{ success: boolean, jobId?: string, listId?: string, error?: string }}
  */
-async function addContact({ email, firstName, lastName, company, customFields }) {
+async function addContact({ email, firstName, lastName, company, customFields, ctx = console }) {
   const contact = {
     email: email.toLowerCase(),
     first_name: firstName || undefined,
@@ -553,20 +559,21 @@ async function addContact({ email, firstName, lastName, company, customFields })
 
   // Add company to custom fields if provided (requires field provisioned via OMEGA)
   if (company) {
-    const idMap = await resolveFieldIds();
+    const idMap = await resolveFieldIds({ ctx });
     const companyFieldId = idMap['user_personal_company'];
     if (companyFieldId) {
       contact.custom_fields[companyFieldId] = company;
     }
   }
 
-  const listId = getListId();
+  const listId = getListId({ ctx });
 
-  console.log(`SendGrid addContact: list=${listId || '(none)'}, customFields=${Object.keys(contact.custom_fields).length}`);
+  ctx.log(`SendGrid addContact: list=${listId || '(none)'}, customFields=${Object.keys(contact.custom_fields).length}`);
 
   const result = await upsertContacts({
     contacts: [contact],
     listIds: listId ? [listId] : [],
+    ctx,
   });
 
   if (result.success && listId) {
@@ -585,12 +592,13 @@ async function addContact({ email, firstName, lastName, company, customFields })
  * come back unmapped are ones OMEGA has yet to provision, a real, actionable warn.
  *
  * @param {object} userDoc - User document from Firestore
+ * @param {object} [options] - { ctx }: the Context to log through (default the console)
  * @returns {object} Custom fields keyed by SendGrid field ID (e.g., { e1_T: 'basic' })
  */
-async function buildFields(userDoc) {
+async function buildFields(userDoc, { ctx = console } = {}) {
   const values = resolveFieldValues(userDoc, instance().config);
   const owned = new Set(fieldsForProvider('sendgrid'));
-  const idMap = await resolveFieldIds();
+  const idMap = await resolveFieldIds({ ctx });
   const fields = {};
 
   const unmapped = [];
@@ -610,7 +618,7 @@ async function buildFields(userDoc) {
   }
 
   if (unmapped.length) {
-    console.warn(`SendGrid buildFields: ${unmapped.length} field(s) have no SendGrid ID (skipped):`, unmapped);
+    ctx.warn(`SendGrid buildFields: ${unmapped.length} field(s) have no SendGrid ID (skipped):`, unmapped);
   }
 
   return fields;
@@ -701,7 +709,7 @@ async function getSegmentContacts(segmentId, maxWaitMs = 60000) {
     console.error(`SendGrid getSegmentContacts: Timed out after ${maxWaitMs}ms (${pollCount} polls)`);
     return { success: false, error: 'Export timed out' };
   } catch (e) {
-    console.error('SendGrid getSegmentContacts error:', e);
+    console.error('SendGrid getSegmentContacts error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }
@@ -733,7 +741,7 @@ async function bulkDeleteContacts(contactIds) {
 
     return { success: false, error: data.errors?.[0]?.message || 'Delete failed' };
   } catch (e) {
-    console.error('SendGrid bulkDeleteContacts error:', e);
+    console.error('SendGrid bulkDeleteContacts error:', redactTextForLog(e));
     return { success: false, error: e.message };
   }
 }

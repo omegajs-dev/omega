@@ -92,7 +92,6 @@ async function mail(template, { color, theme } = {}, changes = {}) {
     newsletterConfig: { template, theme },
     structure: { ...structuredClone(ISSUES[template]), ...changes },
     imagePaths: [],
-    campaign: 'fixture',
   });
 
   return html.toLowerCase();

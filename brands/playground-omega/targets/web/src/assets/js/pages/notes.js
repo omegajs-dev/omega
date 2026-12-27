@@ -19,8 +19,6 @@ export default async ({ omega }) => {
     $list: document.getElementById('notes-list'),
     $empty: document.getElementById('notes-empty'),
   };
-  // Whose notes are on the page: null for nobody, undefined before the first state
-  let shownFor;
 
   // One delegated listener serves every delete button the list ever renders
   elements.$list.addEventListener('click', async (event) => {
@@ -53,20 +51,20 @@ export default async ({ omega }) => {
   // Every sign-in, sign-out and change of the account. The counter is a brand key on
   // the user document, bumped by the on-create trigger a moment after each POST, and
   // the account is followed live, so it arrives here by itself.
-  omega.auth.listen(({ user }) => {
+  omega.auth.listen(({ user }, last) => {
     omega.bindings.update({ notes: { created: user.notes?.created || 0 } });
 
-    // The list is loaded once for each person, not at each change of their account
-    if (user.uid === shownFor) {
+    // The same person again, with a new plan say: their list stays
+    if (last?.user.uid === user.uid) {
       return;
     }
 
-    shownFor = user.uid;
+    // The last person's list goes at once. That there are no notes is for an answer to say
+    elements.$list.replaceChildren();
+    elements.$empty.hidden = true;
 
-    // The auth policy already keeps a signed-out visitor off this page, so this
-    // only clears what a sign-out mid-session leaves behind
+    // The auth policy already keeps a signed-out visitor off this page
     if (!user.authenticated) {
-      renderNotes({ omega, ...elements, notes: [] });
       return;
     }
 
@@ -76,15 +74,17 @@ export default async ({ omega }) => {
 };
 
 /**
- * Fetch the signed-in user's notes and draw them.
+ * Fetch the signed-in user's notes and draw them, unless somebody else has signed in meanwhile.
  * @param {object} options - { omega, $list, $empty }
- * @returns {Promise<object[]>} the notes drawn
+ * @returns {Promise<object[]>} the notes fetched
  */
 export async function loadNotes({ omega, $list, $empty }) {
-  const response = await omega.request(`${NOTES_ROUTE}?limit=20`);
-  const notes = response.notes;
+  const { uid } = omega.auth.user;
+  const { notes } = await omega.request(`${NOTES_ROUTE}?limit=20`);
 
-  renderNotes({ omega, $list, $empty, notes });
+  if (omega.auth.user.uid === uid) {
+    renderNotes({ omega, $list, $empty, notes });
+  }
 
   return notes;
 }

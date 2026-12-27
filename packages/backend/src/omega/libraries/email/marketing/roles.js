@@ -11,6 +11,9 @@ const { envReader } = require('../../env.js');
 // The role words (campaigns, newsletter), one per provider row
 const ROLES = Object.values(EMAIL_PROVIDERS).map((row) => row.role);
 
+// Where a campaign that names no role goes: one list alone, or a person on both gets it twice
+const DEFAULT_ROLES = ['campaigns'];
+
 /**
  * Why a role is off, in the words of a log: the config line that turned it off
  * (config's emailRoleOn), else the missing env key on its provider's row.
@@ -51,13 +54,13 @@ function roleOn(config, role, options) {
  * newsletter and the monthly prune print: `the campaigns role is off (<why>)` for each.
  *
  * @param {object} config - omega.config
- * @param {string[]} [roles] - The role words a send names; none means every role
+ * @param {string[]} [roles] - The role words a send names; none means DEFAULT_ROLES
  * @param {object} [options] - roleOff()'s
  * @returns {string|null} Null while one of them is on, for an empty list, and for a word that
  *   is no role: sendCampaign() answers those two
  */
 function rolesOff(config, roles, options) {
-  const asked = roles || ROLES;
+  const asked = roles || DEFAULT_ROLES;
 
   if (!asked.length || asked.some((word) => !ROLES.includes(word) || roleOn(config, word, options))) {
     return null;
@@ -78,4 +81,4 @@ function roleProvider(role) {
   return providerModule(emailProviderForRole(role).id);
 }
 
-module.exports = { ROLES, roleOff, roleOn, rolesOff, roleProvider };
+module.exports = { ROLES, DEFAULT_ROLES, roleOff, roleOn, rolesOff, roleProvider };

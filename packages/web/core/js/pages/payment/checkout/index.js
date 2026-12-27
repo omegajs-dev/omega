@@ -11,6 +11,7 @@ import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/abandoned-cart.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { switchAccount } from '__main_assets__/js/libs/auth/return-url.js';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
@@ -168,6 +169,16 @@ async function initializeCheckout() {
     // both async answers are in (page-contract.md, rule 5)
     setupForm();
 
+    // The trial, the price and the pay buttons are each answered once on this page (page-contract.md,
+    // rules 3 and 5), so it loads again for somebody else. A sign-out is the page guard's
+    omega.auth.listen({}, ({ user }, last) => {
+      if (last && user.authenticated && last.user.uid !== user.uid) {
+        // What the last one typed is no reason to ask whether to leave
+        formManager.setDirty(false);
+        window.location.reload();
+      }
+    });
+
     // Sync radio button to match URL frequency
     formManager.setData({ frequency: state.frequency });
 
@@ -196,7 +207,7 @@ async function initializeCheckout() {
 
     // The load-time tracking wants the signed-in user, which is its own wait —
     // never the money line's.
-    authSettled().then(() => {
+    omega.auth.getUser().then(() => {
       // Track begin_checkout
       trackBeginCheckout(state);
 
@@ -232,12 +243,6 @@ function failOrder(error) {
 async function noTrialToAsk() {
   state.trialEligibility = false;
   state.trialEligible = false;
-}
-
-// Auth settle, as a promise. Two things want the signed-in user: the
-// eligibility route, and the load-time tracking. Neither waits on the other.
-function authSettled() {
-  return new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
 }
 
 // Ask the server whether this visitor may trial, bounded by ELIGIBILITY_TIMEOUT_MS.
@@ -298,8 +303,8 @@ async function askTrialEligibility(urlParams) {
   }
   /* @dev-only:end */
 
-  // Wait for auth state to settle before any authorized calls
-  await authSettled();
+  // Wait until it is known who is signed in before any authorized calls
+  await omega.auth.getUser();
 
   return fetchTrialEligibility();
 }
@@ -345,17 +350,21 @@ function setupForm() {
     const provider = resolveProvider(paymentMethod);
 
     // Create payment intent and redirect
+    const { uid } = omega.auth.user;
     const response = await createPaymentIntent({
       state,
       provider,
       formData: formManager.getData(),
     });
 
-    // Clear dirty state so FormManager doesn't trigger "leave site" prompt
-    formManager.setDirty(false);
+    // An answer for somebody who has left sends nobody to pay: the page loads again for the next one
+    if (isStillHere(uid)) {
+      // Clear dirty state so FormManager doesn't trigger "leave site" prompt
+      formManager.setDirty(false);
 
-    // Redirect to provider checkout
-    window.location.href = response.url;
+      // Redirect to provider checkout
+      window.location.href = response.url;
+    }
 
     // Never resolves -- we're navigating away
     return new Promise(() => {});

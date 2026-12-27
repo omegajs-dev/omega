@@ -4,9 +4,9 @@
  * over the shared GoogleOAuth2Client so tests can fake it method-for-method.
  *
  * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the .env; the ONE
- * shared token store (GOOGLE_SCOPES union — one consent covers everything).
+ * shared token store (one consent covers every service of the manager).
  */
-const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
+const { GoogleOAuth2Client } = require('../../../lib/google-auth.js');
 
 const API_BASE = 'https://analyticsadmin.googleapis.com/v1beta';
 const API_BASE_ALPHA = 'https://analyticsadmin.googleapis.com/v1alpha';
@@ -15,12 +15,12 @@ class GoogleAnalyticsAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
     this.auth = new GoogleOAuth2Client({
+      service: 'analytics',
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath,
       brandRoot: options.brandRoot,
       companyRoot: options.companyRoot,
-      scopes: GOOGLE_SCOPES,
       env,
     });
   }

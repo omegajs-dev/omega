@@ -32,8 +32,11 @@ const BRAND_WITHOUT_URL = { id: 'acme', name: 'Acme' };
 
 const COLLECTION = 'marketing-campaigns';
 
-// Both email services on, so a due campaign reaches the send
-const MARKETING = { campaigns: { enabled: true, providers: { sendgrid: {} } }, newsletter: { enabled: true, providers: { beehiiv: {} } } };
+// Both email services on, and omega's own campaigns in both, so a due campaign reaches the send
+const MARKETING = {
+  campaigns: { enabled: true, recurring: { enabled: true }, providers: { sendgrid: {} } },
+  newsletter: { enabled: true, recurring: { enabled: true }, providers: { beehiiv: {} } },
+};
 
 // The campaigns the cron makes for such a brand, which no case here counts
 const BUILT_IN = recurringCampaigns().map(({ id }) => id);

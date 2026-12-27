@@ -26,9 +26,9 @@ export async function renewToken(omega) {
 }
 
 /** Every state one listener hears from now on, in order. */
-export function record(omega, options = {}) {
+export function record(omega) {
   const states = [];
-  omega.auth.listen(options, (state) => states.push(state));
+  omega.auth.listen((state) => states.push(state));
   return states;
 }
 

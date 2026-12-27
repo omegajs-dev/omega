@@ -13,7 +13,7 @@
 ```javascript
 // A web page module: the host hands the instance in
 export default async ({ omega, options }) => {
-  omega.auth.listen({ once: true }, ({ user }) => { /* ... */ });
+  omega.auth.listen(({ user }) => { /* drawn at each change of the account */ });
   omega.utilities.escapeHTML(untrustedText);
   omega.config.environment; // 'development' | 'testing' | 'production'
 };
@@ -30,17 +30,19 @@ export default async ({ omega, options }) => {
 │   └── modules/               # Feature modules
 │       ├── activity.js        # The one request after a sign-in or a sign-up, and the terms check
 │       ├── analytics.js       # Runtime event tracking (@omega.js/analytics core)
-│       ├── auth.js            # Firebase Auth, and the account the page follows: auth.user, listen, reload
+│       ├── auth.js            # Firebase Auth, and the account the page follows: auth.user, getUser, listen, signIn, signOut
 │       ├── bindings.js        # Reactive DOM data binding
+│       ├── chat.js            # The brand's chat widget, told who is signed in by the account listener
 │       ├── deep-link.js       # createDeepLink(): the one listener for links that open an app
 │       ├── device.js          # Local device stats
 │       ├── dom.js             # pageDocument, loadScript, ready, whenParsed (the parse wait), whenSettled (the settle scheduler), replaceChildren
+│       ├── firebase-databases.js # Frees a page of the one before it, while Firebase makes its databases
 │       ├── firebase-services.js # The Firestore and messaging loaders (first use, never boot)
 │       ├── firestore.js       # Firestore wrapper with chainable queries
 │       ├── form-manager.js    # FormManager, constructed per form with the instance
 │       ├── icons.js           # omega.icons: the Font Awesome auto-render
 │       ├── identity-paint.js  # The web's early script, which draws the saved copy of the signed-in person
-│       ├── notifications.js   # FCM push notifications
+│       ├── notifications.js   # FCM push notifications, and when a person is asked about them
 │       ├── request.js         # omega.request() and createRequest()
 │       ├── sentry.js          # Error tracking integration
 │       ├── service-worker.js  # SW registration and messaging
@@ -54,7 +56,7 @@ export default async ({ omega, options }) => {
 │                              #   logger, icon-core, icon-renderer, features,
 │                              #   reveal-stagger, site-page, loopback, page-of,
 │                              #   shown-link, sign-in-method, field-error,
-│                              #   form-focus
+│                              #   file-accept, form-focus
 ├── dist/                      # Transpiled ES5 output (generated)
 └── test/                      # Tests
 ```
@@ -67,7 +69,7 @@ Omega (index.js)
 ├── Auth → Omega (bindings, storage, firestore, Firebase), AccountHolder from @omega.js/account, Activity
 ├── Bindings → Omega
 ├── Firestore → Omega (loadFirebaseFirestore)
-├── Notifications → Omega (storage, firestore, loadFirebaseMessaging)
+├── Notifications → Omega (storage, firestore, serviceWorker, loadFirebaseMessaging)
 ├── ServiceWorker → Omega
 ├── Sentry → Omega (dynamic import once the page is idle), @omega.js/monitoring/browser
 ├── Triggers, Icons, Motion (standalone services, built once)
@@ -94,7 +96,23 @@ Omega (index.js)
 - Both import their SDK, create the instance and resolve the same promise to every caller, so two callers at once share one import and one instance. The loaders live in `src/modules/firebase-services.js`; the memo is the instance's.
 - "Firebase is configured" means `omega.firebaseApp` exists, and every caller gates on it first: a loader called on a page with no Firebase app rejects by name. A signed-out visitor on a page with no Firestore reader never downloads the Firestore SDK.
 - `notifications.isSupported()` stays synchronous: the browser's own support (Notification, service worker, Push API) and a configured Firebase, never the messaging SDK.
+- The boot starts the service worker's registration and never waits for it. `omega.serviceWorker.registered` is the promise of it, which `notifications.js` awaits before it asks or reads a token.
 - The `firebaseFirestore` and `firebaseMessaging` getters are gone; [breaking-changes.md](../shared/breaking-changes.md) has the step.
+
+#### A page that is left while it starts
+
+- Chrome keeps a page that was left, so that Back is instant. It also keeps one it is still making a database for, and every later ask for that database waits, in every tab of the site. The next page would then sit without its account.
+- Chrome drops a kept page when a message reaches it over a `BroadcastChannel`. So `src/modules/firebase-databases.js` holds the channel `omega:firebase-databases` for as long as Firebase makes databases in a page, and posts on it all that time:
+
+| Held through | From | Until |
+|---|---|---|
+| the start of a page (`announceStart`) | Firebase Auth is made | the sign-in's database and Firebase's own are there |
+| the load of messaging (`announceDatabases`) | its instance is made | Firebase's `isSupported()` has answered |
+
+- **Call either one in the same task as the ask for the databases.** Chrome never puts a page away in the middle of a task.
+- For a signed-in person the channel is held until Google has answered about the account. So a page left before that loads anew on Back. A page whose start is over comes back at once.
+- Only Firebase's inside tells when its own databases are there. Where it does not, the page warns once and holds the channel for good: it finds its account, and loads anew on Back.
+- A browser with no `BroadcastChannel` starts the page without it.
 
 ## Sentry Initialization
 

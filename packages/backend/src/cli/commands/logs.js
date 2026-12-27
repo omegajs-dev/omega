@@ -4,9 +4,10 @@ const fs = require('fs');
 const { execSync, spawn } = require('child_process');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { resolveProjectId } = require('./firebase-init');
-const { runServiceName } = require('@omega.js/config');
+const { resolveProjectId } = require('../utils/project-id');
+const { isDemoProject, runServiceName } = require('@omega.js/config');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 
 const SEVERITY_COLORS = {
@@ -43,11 +44,11 @@ class LogsCommand extends BaseCommand {
       return;
     }
 
-    // Resolve project ID
-    const projectId = this.resolveProject();
-    if (!projectId) {
-      this.logError('Could not resolve project ID.');
-      this.log(chalk.gray(`  Ensure ${shownPath('service-account.json', { env: this.env })}, ${shownPath('.firebaserc', { env: this.env })}, or GCLOUD_PROJECT exists.`));
+    // A demo-* project, `demo-project` when nothing names one, is unknown to Google
+    const projectId = resolveProjectId(this.firebaseProjectPath, { env: this.env });
+    if (isDemoProject(projectId)) {
+      this.logError(`${projectId} lives on this computer alone, so it has no logs at Google.`);
+      this.log(chalk.gray(`  Set the live project: cloud.config.projectId in config/omega.json5, else the Firebase key (${shownPath(SERVICE_ACCOUNT_FILE, { env: this.env })}), else ${shownPath('.firebaserc', { env: this.env })}, else GCLOUD_PROJECT.`));
       return;
     }
 
@@ -317,31 +318,6 @@ class LogsCommand extends BaseCommand {
     const timeTag = chalk.gray(timeStr);
 
     this.log(`${timeTag} ${severityTag} ${fnTag} ${message}`);
-  }
-
-  /**
-   * Resolve the project ID without initializing firebase-admin.
-   */
-  resolveProject() {
-    const projectDir = this.firebaseProjectPath;
-
-    // Try the authored service-account chain first (target root → brand
-    // secrets — most reliable for production; no stage required)
-    const { resolveServiceAccountPath } = require('../utils/stage-functions');
-    const serviceAccountPath = resolveServiceAccountPath(projectDir);
-    if (serviceAccountPath) {
-      try {
-        const sa = JSON.parse(jetpack.read(serviceAccountPath));
-        if (sa.project_id) {
-          return sa.project_id;
-        }
-      } catch (e) {
-        // Fall through
-      }
-    }
-
-    // Fall back to shared resolver
-    return resolveProjectId(projectDir, { env: this.env });
   }
 
   /**

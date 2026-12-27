@@ -7,7 +7,7 @@
  * config does not ask for.
  */
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv, ownEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, ownEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { makeBrandRoot } = require('../../lib/config-fixture.js');
@@ -35,13 +35,15 @@ const QR_RULE = {
 };
 
 /**
- * One row per rule step: its phase, one rule for its config list, `configure`
- * setting that list to the given rules, and `unset` removing it.
+ * One row per rule step: its phase, the permission a token needs for it, one rule for
+ * its config list, `configure` setting that list to the given rules, and `unset`
+ * removing it.
  */
 const STEPS = [
   {
     step: 'cache-rules',
     phase: 'http_request_cache_settings',
+    permission: 'Zone > Cache Rules > Edit',
     action: 'set_cache_settings',
     configure: (cloudflare, rules) => { cloudflare.cacheRules = rules; },
     rule: { name: 'Fixture: Fonts', expression: '(http.request.uri.path wildcard r"/fonts/*")', edgeTtl: 600, browserTtl: 600, enabled: true },
@@ -49,6 +51,7 @@ const STEPS = [
   {
     step: 'rules-redirect',
     phase: 'http_request_dynamic_redirect',
+    permission: 'Zone > Single Redirect > Edit',
     action: 'redirect',
     configure: (cloudflare, rules) => { cloudflare.rules.redirect = rules; },
     rule: QR_RULE,
@@ -56,6 +59,7 @@ const STEPS = [
   {
     step: 'rules-configuration',
     phase: 'http_config_settings',
+    permission: 'Zone > Config Rules > Edit',
     action: 'set_config',
     configure: (cloudflare, rules) => { cloudflare.rules.configuration = rules; },
     unset: (cloudflare) => { delete cloudflare.rules.configuration; },
@@ -64,6 +68,7 @@ const STEPS = [
   {
     step: 'rules-response-headers',
     phase: 'http_response_headers_transform',
+    permission: 'Zone > Transform Rules > Edit',
     action: 'rewrite',
     configure: (cloudflare, rules) => { cloudflare.rules.responseHeaders = rules; },
     rule: { name: 'Fixture: Frame guard', expression: 'true', headers: { 'X-Frame-Options': 'SAMEORIGIN' }, enabled: true },
@@ -71,6 +76,7 @@ const STEPS = [
   {
     step: 'rules-security',
     phase: 'http_request_firewall_custom',
+    permission: 'Zone > Zone WAF > Edit',
     action: 'skip',
     configure: (cloudflare, rules) => { cloudflare.rules.security = rules; },
     rule: {
@@ -320,13 +326,14 @@ describe('edge-rules', () => {
       assert.deepStrictEqual(second.writes, []);
     });
 
-    test(`${row.step}: a write Cloudflare refuses fails the step, and the service, with Cloudflare's reason`, async () => {
+    // An update's address names a ruleset by its id, so the phase in the body tells the five apart
+    test(`${row.step}: a refused update fails the step, and the service, with the line for ${row.permission}, Cloudflare's reason at its end`, async () => {
       const { api, serve } = stepWorld(row, [], { refuse: forbidden });
 
       const result = await serve();
 
       assert.strictEqual(api.mutations().length, 1, 'the write was sent');
-      assertRefusedAlone(result, row.step, /Authentication error/);
+      assertRefusedAlone(result, row.step, new RegExp(`CLOUDFLARE_TOKEN is missing the permission "${escapeRegex(row.permission)}".*Authentication error`));
     });
   }
 

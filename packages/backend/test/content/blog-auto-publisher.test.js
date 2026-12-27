@@ -18,6 +18,7 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const blogJob = loadHandler(require.resolve('../../dist/omega/events/cron/daily/blog-auto-publisher.js'));
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { assertNoneHolds } = require('../lib/_request-lines.js');
 
 describe('content/blog-auto-publisher', () => {
   // ============================
@@ -409,18 +410,22 @@ describe('content/blog-auto-publisher', () => {
 const HARBOUR = { id: 'harbour', title: 'Harbour reopens', text: 'Ships came in again.' };
 const RAINFALL = { id: 'rainfall', title: 'Record rainfall', text: 'Streets were flooded.' };
 
+// An address a server that refuses a call names in its answer
+const QUOTED = 'editor@news.test';
+
 /**
- * Run the daily job once as an extended testing run does, on a database of its own.
+ * Run the daily job once, on a database of its own, as an extended testing run does unless `env` says otherwise.
  * @param {object} t - The case's own context, with which the stand-ins end
  * @param {object} options
  * @param {object[]} options.stories - What the one feed holds
  * @param {number} [options.quantity] - How many articles each entry asks for
  * @param {object[]} [options.entries] - What each `blog.content` entry has of its own, all on that feed
  * @param {object} [options.blog] - The rest of the brand's `blog` section
- * @returns {Promise<{ written: string[], posts: number, marked: string[] }>} `written` is the id of
- *   each article's story, `posts` how many went to the website, `marked` what the database now holds
+ * @param {string} [options.refused] - The path whose server refuses each call, quoting QUOTED
+ * @param {object} [options.env] - The run's own environment
+ * @returns {Promise<object>} `written`, the ids of the stories used, `posts`, how many were sent, `marked` and `logs`
  */
-async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { providers: { ghostii: {} } } }) {
+async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { providers: { ghostii: {} } }, refused, env }) {
   const own = await ownFirestore();
   const omega = ownOmega({
     admin: own.admin,
@@ -428,8 +433,9 @@ async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { 
       repo: { provider: 'github', owner: 'Acme-Org' },
       blog: { enabled: true, ...blog, content: entries.map((own) => ({ quantity, chance: 1, sources: ['$feed:https://news.test/feed'], ...own })) },
     },
-    env: { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: 'true' },
+    env: { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: 'true', ...env },
   });
+  const { ctx, logs } = ownContext(omega);
   const written = [];
   let posts = 0;
 
@@ -438,6 +444,7 @@ async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { 
     const { pathname } = new URL(url);
     const story = stories.find(({ id }) => pathname === `/${id}`);
 
+    if (pathname === refused) return new Response(`Ask ${QUOTED} for a way in.`, { status: 403 });
     if (story) return new Response(`<article>${story.text}</article>`);
 
     switch (pathname) {
@@ -468,9 +475,9 @@ async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { 
     }
   });
 
-  await blogJob({ omega, ctx: ownContext(omega).ctx, context: {} });
+  await blogJob({ omega, ctx, context: {} });
 
-  return { written, posts, marked: await own.changed() };
+  return { written, posts, marked: await own.changed(), logs };
 }
 
 describe('The daily blog job on an extended testing run', () => {
@@ -514,4 +521,24 @@ describe('The daily blog job on an extended testing run', () => {
 
     assert.deepStrictEqual(written, []);
   });
+});
+
+describe('The daily blog job, refused by a server whose words quote an address', () => {
+  const PAGE = 'https://news.test/page';
+
+  for (const [what, refused, line, options] of [
+    ['the feed', '/feed', 'loadFeed(): Failed to fetch feed'],
+    ['a story of the feed', '/harbour', 'resolveFeedItem(): Failed to extract content'],
+    ['a page the brand names', '/page', 'resolvePick(): Error fetching URL', { entries: [{ sources: [PAGE] }] }],
+    ['the writer', '/writeGlobal/write/article', 'harvest(): Error requesting article'],
+    // A testing run sends no post
+    ['the website', '/omega/admin/post', 'harvest(): Error uploading post', { env: { OMEGA_ENVIRONMENT: 'production', TEST_EXTENDED_MODE: undefined } }],
+  ]) {
+    test(`${what}: the refusal has its line, and no line holds the address`, async (t) => {
+      const { logs } = await extendedRun(t, { stories: [HARBOUR], refused, ...options });
+
+      assert.ok(logs.some((entry) => entry.includes(line) && entry.includes('***')), logs.join('\n'));
+      assertNoneHolds(logs, [QUOTED]);
+    });
+  }
 });

@@ -79,8 +79,8 @@ console.log('OMEGA Client initialized!');
 Anywhere after that:
 
 ```javascript
-omega.auth.listen({ once: true }, ({ user }) => {
-  if (user.authenticated) console.log(user.email, user.plan);
+omega.auth.listen(({ user }) => {
+  if (user.authenticated) showPlan(user.plan); // at each change of the account
 });
 omega.utilities.escapeHTML(untrustedText);
 ```
@@ -193,7 +193,8 @@ await omega.initialize({
   pushNotifications: {
     enabled: true,
     config: {
-      autoRequest: 60000               // Auto-request after 60s of first click
+      autoRequest: 60000,              // Ask 60s after the first click on a page (0: never by itself)
+      timeout: 604800000               // Never ask the same browser twice in 7 days by itself
     }
   },
 
@@ -314,20 +315,16 @@ Firebase Authentication, and the signed-in account as one `User` that follows th
 ```javascript
 const auth = omega.auth;
 
-// Listen once: waits for auth to settle, fires exactly once
-auth.listen({ once: true }, ({ user, denied, stale }) => {
-  if (user.authenticated) {
-    console.log('Logged in:', user.email, 'on plan', user.plan);
-  } else {
-    console.log('Not logged in');
+// Fires at a sign-in, a sign-out and each change of the account, such as a plan that was
+// just bought in another tab. `last` is the state this listener heard before, null at first
+const unsubscribe = auth.listen(({ user, denied, stale }, last) => {
+  if (last?.user.uid !== user.uid) {
+    console.log('Somebody else, or nobody:', user.uid);
   }
 });
 
-// Persistent listener: fires at a sign-in, a sign-out and each change of the account,
-// such as a plan that was just bought in another tab
-const unsubscribe = auth.listen(({ user }) => {
-  console.log('Auth changed:', user.email || 'signed out', user.plan);
-});
+// One question: the person, once it is known who that is
+const person = await auth.getUser();
 
 // The current user, any time (a signed-out User until auth settles)
 if (auth.user.authenticated) {
@@ -337,7 +334,10 @@ if (auth.user.authenticated) {
 // Read the account anew, for a "Try again" button. A purchase or a save needs no call of it
 const { user } = await auth.reload();
 
-// Sign in
+// Start the brand's sign-in: a website opens /signin and comes back, an app opens the website
+await auth.signIn();
+
+// Sign in on this page, with what a form of yours asked for
 await auth.signInWithEmailAndPassword('user@example.com', 'password');
 
 // Sign in with custom token (from backend)
@@ -347,10 +347,10 @@ await auth.signInWithCustomToken('custom-jwt-token');
 const idToken = await auth.getIdToken();
 const freshToken = await auth.getIdToken(true); // Force refresh
 
-// Sign out
+// Sign out, of the whole app where the page is one of an app
 await auth.signOut();
 
-// Stop persistent listener
+// Stop the listener
 unsubscribe();
 ```
 
@@ -358,8 +358,8 @@ unsubscribe();
 
 On page load, Firebase Auth takes time to restore the user session. Then the page follows the person's record, and each change of it builds ONE state (`{ user, denied, stale, termsRequired }`) before anything reads it. Every listener, `auth.user` and the bindings hold that same `User`. `auth.settled` resolves the first time a state lands, so consumers never see an intermediate/unknown state.
 
-- `{ once: true }`: Waits for `auth.settled`, calls the callback once with the newest landed state, done. No cleanup needed.
-- `{}` (persistent): Fires at each change of the account, a change of the usage counters alone left out; registered after a state already landed, it catches up with that state once, asynchronously.
+- A listener fires at each change of the account, a change of the usage counters alone left out. Registered after a state already landed, it catches up with that state once, asynchronously.
+- For one answer there is `await auth.getUser()`. A listener takes no `once` ([docs/client/modules.md](../../docs/client/modules.md#getuser-the-person-once)).
 - `stale` is true when the account could not be read, on a lost connection say: `user` is the last one known, and a paid plan in it counts until its renewal date ([docs/client/modules.md](../../docs/client/modules.md#an-account-that-cannot-be-read)).
 - `denied` is true only when Firestore rules refused the account read. An account document not written yet (right after signup) is a normal, empty account.
 - `termsRequired` is true once the backend has said that this person has not agreed to the terms. A website leads them to `/agree`.
@@ -398,15 +398,15 @@ On page load, Firebase Auth takes time to restore the user session. Then the pag
 
 - The browser keeps a small copy of the person: uid, email, name, picture, plan, roles and usage, with no token and no key. The next page of a website shows them from its first frame, and a page with no connection still has their plan.
 - After a sign-in and a sign-up the client tells the backend about the person by itself, in one request (`POST /omega/user/activity`). Nothing on the page waits for it. A brand with no backend sends none.
-- An app signs in through the brand's website, a desktop app and an extension alike: `omega.signIn()` opens it. The module behind it, `createSignIn()`, is in [docs/client/modules.md](../../docs/client/modules.md#sign-in-of-an-app-sign-injs).
+- An app signs in through the brand's website, a desktop app and an extension alike: `omega.auth.signIn()` opens it. The module behind it, `createSignIn()`, is in [docs/client/modules.md](../../docs/client/modules.md#sign-in-of-an-app-sign-injs).
 
 **HTML Auth Classes**:
 - `.omega-signout` - Sign out button (shows confirmation dialog). In a desktop window and on an extension page it signs the whole app out
-- `.omega-signin` - Sign in button of a desktop window and an extension page
+- `.omega-signin` - Sign in button, on every page of every target
 
 Usage:
 ```javascript
-auth.listen({ once: true }, ({ user }) => {
+auth.listen(({ user }) => {
   if (!user.active) {
     // User is on free plan or subscription ended
   }
@@ -432,10 +432,11 @@ auth.listen({ once: true }, ({ user }) => {
 // ❌ Reads signed out on page load: the account has not landed yet
 if (auth.user.active) { showProTools(); }
 
-// ✅ Wait for auth to settle first
-auth.listen({ once: true }, ({ user }) => {
-  if (user.active) { showProTools(); }
-});
+// ✅ Drawn at each change of the account, a new plan or another person included
+auth.listen(({ user }) => drawProTools(user.active));
+
+// ✅ One question, asked once
+if ((await auth.getUser()).active) { startExport(); }
 
 // ✅ Waits by itself. null with nobody signed in
 const token = await auth.getIdToken();
@@ -571,11 +572,11 @@ const results = await db.collection('users')
   .limit(20)
   .get();
 
-// Pagination
+// Pagination by id: the next page begins after the last one of this page
 const page2 = await db.collection('users')
-  .orderBy('name')
-  .startAt('M')
-  .endAt('N')
+  .orderBy('__name__')
+  .limit(20)
+  .startAfter(lastId)
   .get();
 ```
 
@@ -596,7 +597,10 @@ if (notifications.isSupported()) {
 // Check subscription status
 const isSubscribed = await notifications.isSubscribed();
 
-// Subscribe
+// Ask now, or at the next click where the browser wants one. It waits for no rest
+notifications.ask();
+
+// Subscribe, for a button that says so: asks at once
 try {
   const result = await notifications.subscribe();
   console.log('Token:', result.token);
@@ -609,7 +613,7 @@ try {
 // Unsubscribe
 await notifications.unsubscribe();
 
-// Get current token
+// Get current token, null until the person has allowed notifications
 const token = await notifications.getToken();
 
 // Listen for foreground messages
@@ -624,7 +628,8 @@ await notifications.syncSubscription();
 **Features**:
 - Stores subscription in localStorage and Firestore
 - Tracks device context (platform, runtime, device)
-- Auto-requests after configurable delay post-click
+- Asks by itself 60 seconds after the first click on a page, and never twice in 7 days ([when a person is asked](../../docs/client/modules.md#when-a-person-is-asked))
+- `notifications.isAsking()` is true while the browser's question stands
 - Syncs with user authentication state
 - Asks nobody where the brand has them off (`client.pushNotifications.enabled: false`): `subscribe()` answers `{ subscribed: false, token: null }`. `notifications.isOn()` says which it is
 
@@ -645,6 +650,9 @@ const registration = await sw.register({
   path: '/service-worker.js',
   scope: '/'
 });
+
+// The page's registration once it is made, or null where there is none
+await sw.registered;
 
 // Wait for ready state
 await sw.ready();
