@@ -1,13 +1,15 @@
 /**
- * An account that cannot be read: the page keeps the last one omega knew for this person, says that it
- * is `stale`, and counts a paid plan in it until its date. The next read that answers takes its place.
+ * The last account omega knew for a person. A page shows it at once, `saved`, until the server has
+ * answered. When the record cannot be read the page keeps it, `stale`, and counts a paid plan in it until
+ * its date. The next read that answers takes its place.
  *
  * The real SDK reads from emulators of the suite's own, and a read fails for real: the way to Firestore
  * is gone, or the rules refuse. A date comes on the page's own clock, which the case moves. Each table of
  * the rule, on a clock and a store in memory, is the account package's (account-holder, saved-account).
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, needs, SPAWN_TIMEOUT } = require('../lib/door.js');
+const path = require('node:path');
+const { describe, test, before, after, needs, SRC, SPAWN_TIMEOUT } = require('../lib/door.js');
 const { LISTEN } = require('@omega.js/devkit/test/firebase-emulator');
 const { settledDoc } = require('@omega.js/devkit/test/settled-doc');
 const { stamp } = require('@omega.js/account/stamp');
@@ -16,17 +18,21 @@ const { startFirebase, connection, AUTH_MODULES: modules } = require('../lib/emu
 const MINUTE = 60 * 1000;
 
 const planDoc = (id, more = {}) => ({ subscription: { product: { id }, status: 'active', ...more } });
-const RECORD = { ...planDoc('pro'), roles: { editor: true }, usage: { credits: { monthly: 7 } }, notes: { created: 3 } };
+const RECORD = {
+  ...planDoc('pro'), roles: { editor: true }, usage: { credits: { monthly: 7 } }, personal: { location: { city: 'London' } }, notes: { created: 3 },
+};
 
-// What a page shows of the account, and the note that says it is an old one.
-const HTML = '<i data-omega-bind="auth.user.plan"></i><b data-omega-bind="usage.credits.monthly"></b><p data-omega-bind="@show auth.stale" hidden>old</p>';
+// What a page shows of the account, a part for those who pay, and the two notes: that it is an old one, and that it is the saved one.
+const HTML = `<i data-omega-bind="auth.user.plan"></i><b data-omega-bind="usage.credits.monthly"></b>
+  <u data-omega-bind="@show auth.user.active" hidden>paid</u>
+  <p data-omega-bind="@show auth.stale" hidden>old</p><s data-omega-bind="@show auth.saved" hidden>saved</s>`;
 const COUNTED = {
   features: { credits: { name: 'Credits', usage: {} } },
   payment: { products: ['basic', 'pro', 'max'].map((id) => ({ id, name: id, type: 'subscription', features: { credits: 100 } })) },
 };
 
 // What a listener was told, with the plan the page showed at that moment.
-const told = (plan, { stale = false, denied = false } = {}) => ({ plan, stale, denied, shown: plan });
+const told = (plan, { stale = false, denied = false, isSaved = false } = {}) => ({ plan, stale, denied, isSaved, shown: plan });
 
 describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
   let firebase;
@@ -38,15 +44,16 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
   });
   after(() => firebase?.stop());
 
-  // Runs in the page: note what a listener hears from now on. A config starts the client first, on
-  // a page that has just been loaded.
+  // Runs in the page: note what a listener hears from now on, and whom it was handed last. A config
+  // starts the client after it, on a page that has just been loaded.
   const hear = async ({ omega, auth }, starts = null) => {
-    if (starts) await omega.initialize(starts);
     window.heard = [];
     window.reported = auth.callsOf(omega.sentry, 'captureException');
-    omega.auth.listen(({ user, stale, denied }) => window.heard.push({
-      plan: user.plan, stale, denied, shown: document.querySelector('i').textContent,
-    }));
+    omega.auth.listen(({ user, stale, denied, saved }) => {
+      window.handed = user;
+      window.heard.push({ plan: user.plan, stale, denied, isSaved: saved === true, shown: document.querySelector('i').textContent });
+    });
+    if (starts) await omega.initialize(starts);
   };
 
   /** What a case does with a page of <account>'s, its way to Firestore being <line>. */
@@ -77,11 +84,18 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
         account: { uid: user.uid, plan: user.plan, isEditor: user.roles.editor === true, credits: user.usage.credits?.monthly ?? null, notes: user.notes?.created ?? null },
         stale: state.stale,
         denied: state.denied,
+        hasAgreed: user.agreed,
         page: { plan: text('i'), credits: text('b'), hasNote: !document.querySelector('p').hidden },
         saved: auth.saved(),
         heard: window.heard,
         reported: window.reported.length,
       };
+    }),
+    heard: () => opened.call(() => window.heard),
+    /** What it shows to those who pay, whether the saved account's note stands, and the count of the feature. */
+    shows: () => opened.call(() => {
+      const [paid, note] = ['u', 's'].map((selector) => !document.querySelector(selector).hidden);
+      return { paid, note, credits: document.querySelector('b').textContent };
     }),
   });
 
@@ -108,8 +122,106 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
     return watched(opened, { account, doc, line });
   }
 
+  /** That page started, <changes> made to the record since; the server's answer about it waits for `arrive()`. */
+  async function waitingPage(doc, changes = {}) {
+    const page = await nextPage(doc);
+    await page.write(changes);
+    await page.call(({ omega, auth }) => { window.reads = auth.holdReads(omega); });
+    await page.call(hear, config);
+    await page.call(({ auth }) => auth.until(() => window.reads.count() === 1));
+    return { ...page, arrive: () => page.call(() => window.reads.release()) };
+  }
+
   const until = (t, page, check) => t.waitFor(async () => check(await page.look()), { timeout: SPAWN_TIMEOUT });
   const hears = (t, page, ...states) => until(t, page, ({ heard }) => assert.deepStrictEqual(heard, states));
+
+  // ─── Before the server has answered ───
+  const SAVED_PRO = told('pro', { isSaved: true });
+
+  test('a page shows the saved account before the server has answered: the part for those who pay, the note that it is saved and the count of a feature, and its listener has the whole of it', async () => {
+    const page = await waitingPage(RECORD);
+
+    assert.deepStrictEqual(await page.heard(), [SAVED_PRO]);
+    assert.deepStrictEqual(await page.shows(), { paid: true, note: true, credits: '7' });
+    const handed = await page.call(() => {
+      const { personal, roles, notes } = window.handed;
+      return { city: personal.location.city, isEditor: roles.editor, notes };
+    });
+    assert.deepStrictEqual(handed, { city: 'London', isEditor: true, notes: { created: 3 } });
+  });
+
+  test('a record that says Basic by now takes the part for those who pay away again, and the note', async (t) => {
+    const page = await waitingPage(RECORD, planDoc('basic'));
+    assert.deepStrictEqual(await page.shows(), { paid: true, note: true, credits: '7' }, 'the premise: they stand there');
+
+    await page.arrive();
+
+    await hears(t, page, SAVED_PRO, told('basic'));
+    assert.deepStrictEqual(await page.shows(), { paid: false, note: false, credits: '7' });
+  });
+
+  test('somebody who signs in over another, and whose copy is there, finds the form emptied before the page shows their saved plan', async () => {
+    const [ada, bob] = [await firebase.account({ doc: planDoc('basic') }), await firebase.account({ doc: planDoc('max') })];
+    const { call, page } = await firebase.page({
+      modules: { ...modules, forms: path.join(SRC, 'modules', 'form-manager.js') },
+      html: `${HTML}<form id="form"><input name="note"><button type="submit">Send</button></form>`,
+      config,
+    });
+    // His own sign-in leaves his copy, which another tab brings back once she is here
+    const copy = await call(async ({ omega, auth, forms }, first, second) => {
+      await auth.signIn(omega, second);
+      const kept = auth.saved();
+      await auth.signIn(omega, first);
+      window.form = new forms.FormManager(omega, '#form');
+      return kept;
+    }, ada, bob);
+    await page.type('[name="note"]', 'Words of Ada');
+
+    const seen = await call(async ({ omega, auth }, saved, { email, password }) => {
+      omega.storage.set('auth', saved);
+      const reads = auth.holdReads(omega);
+      const shown = [];
+      const { update } = omega.bindings;
+      omega.bindings.update = (data) => {
+        if (data.auth) shown.push({ uid: data.auth.user.uid, plan: data.auth.user.plan, typed: document.querySelector('[name="note"]').value });
+        return update.call(omega.bindings, data);
+      };
+      await omega.auth.signInWithEmailAndPassword(email, password);
+      await auth.until(() => reads.count() === 1);
+      return { shown, plan: document.querySelector('i').textContent };
+    }, copy, bob);
+
+    assert.deepStrictEqual(seen, { shown: [{ uid: bob.uid, plan: 'max', typed: '' }], plan: 'max' });
+  });
+
+  // The new record is a longer one, so its copy cannot take the old one's place in a store with no room left.
+  const STORY = { story: 'A word more. '.repeat(500) };
+  const fillStore = () => {
+    let text = '';
+    for (let size = 2 ** 22; size >= 1;) {
+      try {
+        localStorage.setItem('case:filler', text + 'x'.repeat(size));
+        text += 'x'.repeat(size);
+      } catch {
+        size = Math.floor(size / 2);
+      }
+    }
+  };
+
+  test('in a browser with no room left the page still lands the server\'s account and reports no error, and the next one shows the older copy first, then the server\'s account', async (t) => {
+    const page = await openPage(RECORD);
+    await page.call(fillStore);
+
+    await page.write({ ...planDoc('max'), ...STORY });
+    await hears(t, page, told('max'));
+    const { saved, reported } = await page.look();
+    assert.deepStrictEqual([saved.user.subscription.product.id, reported], ['pro', 0], 'the last copy that was written stays');
+
+    await page.page.reload();
+    await page.load(modules);
+    await page.start();
+    assert.deepStrictEqual([await page.heard(), (await page.look()).reported], [[SAVED_PRO, told('max')], 0]);
+  });
 
   // ─── What lands ───
   test('an open page whose connection goes keeps the whole account and says it is stale; back again, it takes the change made meanwhile, Basic as well', async (t) => {
@@ -153,7 +265,7 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
     });
   }
 
-  test('a page that opens with no connection has the plan, the roles and the counters the last one saved, and leaves the copy as it is', async () => {
+  test('a page that opens with no connection has the whole account the last one saved, a brand\'s own field and the agreement in it, and leaves the copy as it is', async () => {
     const page = await nextPage(RECORD);
     const saved = await page.call(({ auth }) => auth.saved());
     assert.strictEqual(saved.user.subscription.product.id, 'pro', 'the premise: there is one');
@@ -163,12 +275,13 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
 
     const seen = await page.look();
     assert.deepStrictEqual(seen, {
-      account: { uid: page.account.uid, plan: 'pro', isEditor: true, credits: 7, notes: null },
+      account: { uid: page.account.uid, plan: 'pro', isEditor: true, credits: 7, notes: 3 },
       stale: true,
       denied: false,
+      hasAgreed: true,
       page: { plan: 'pro', credits: '7', hasNote: true },
       saved,
-      heard: [told('pro', { stale: true })],
+      heard: [SAVED_PRO, told('pro', { stale: true })],
       reported: 0,
     });
   });
@@ -202,7 +315,7 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
     assert.deepStrictEqual((await page.look()).heard, [told('basic', { stale: true })]);
   });
 
-  test('a copy somebody has changed to a better plan counts for nothing where the record is read', async () => {
+  test('a copy somebody has changed to a better plan counts until the record is read, and for nothing from then on', async () => {
     const page = await nextPage(RECORD);
     const changed = await page.call(({ omega, auth }) => {
       omega.storage.set('auth.user.subscription.product.id', 'max');
@@ -213,7 +326,7 @@ describe('auth-stale', { skip: needs('firebase', 'java') }, () => {
     await page.start();
 
     const { heard, saved } = await page.look();
-    assert.deepStrictEqual(heard, [told('pro')]);
+    assert.deepStrictEqual(heard, [told('max', { isSaved: true }), told('pro')]);
     assert.strictEqual(saved.user.subscription.product.id, 'pro');
   });
 

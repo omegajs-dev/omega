@@ -114,7 +114,7 @@ function resolvePageAsset(map, base) {
  * Build the js + css bundles for a site, returning the asset manifest.
  * @param {object} options
  * @param {string[]} options.layers - ordered layer roots; `options.themeRoots` names the theme dirs among them
- * @param {string} options.outDir - site output dir; `themesDir`, `coreDir` and `clientEntry` back the import aliases
+ * @param {string} options.outDir - site output dir; `themesDir` and `coreDir` back the import aliases
  * @param {string[]} [options.sectionRoots] - section/component/hero roots, consumer first, then theme layers
  * @param {string} [options.pathPrefix] - base path for emitted `url()`s; manifest URLs stay root-relative
  * @param {boolean} [options.dev] - stable names, no minify, so rendered HTML survives an asset rebuild
@@ -276,8 +276,8 @@ async function buildAssets(options) {
 
     // devkit's bundle() composes the shared parts (deps hook, `@dev-only` strip,
     // minify by mode, a source map in every mode, the timing line), so only the
-    // boot plugin and entry shape live here. `omega dev` rebuilds one-shot from
-    // its own source watcher: always mode 'build', with dev as the OUTPUT rule.
+    // boot plugin and entry shape live here. `omega dev` calls this again for each
+    // batch of saves its watcher tells, with dev as the OUTPUT rule.
     const result = await bundle({
       frameworkRoot: PACKAGE_ROOT,
       entries: entryPoints,
@@ -290,7 +290,7 @@ async function buildAssets(options) {
       outdir: path.join(options.outDir, 'assets', 'js'),
       entryNames: options.dev ? '[dir]/[name]' : '[dir]/[name]-[hash]',
       chunkNames: 'chunks/[name]-[hash]',
-      plugins: [bootPlugin, consumerAliasPlugin({ coreDir: options.coreDir, themesDir: options.themesDir, clientEntry: options.clientEntry })],
+      plugins: [bootPlugin, consumerAliasPlugin({ coreDir: options.coreDir, themesDir: options.themesDir })],
       define: { 'process.env.NODE_ENV': options.dev ? '"development"' : '"production"' },
       env: options.env,
     });

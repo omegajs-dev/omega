@@ -1,8 +1,8 @@
 // Libraries
 const build = require('../../build.js');
 const logger = build.logger('html');
-const watcherLogger = build.logger('html:watcher');
-const { src, dest, watch, series } = require('gulp');
+const { src, dest, series } = require('gulp');
+const { watchTask } = require('../../utils/watch-task.js');
 const { Transform } = require('node:stream');
 const jetpack = require('fs-jetpack');
 const path = require('path');
@@ -26,7 +26,6 @@ const input = [
   '!src/views/**/_*.html',
 ];
 const output = 'dist/views';
-const delay = 250;
 
 // Main task
 function html(complete) {
@@ -138,27 +137,6 @@ function processHtml(templateContent) {
   });
 }
 
-// Watcher task
-function htmlWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Log
-  watcherLogger.log('Watching for changes...');
-
-  // Watch for changes
-  watch(input, { delay: delay, dot: true }, html)
-    .on('change', function (path) {
-      watcherLogger.log(`File ${path} was changed`);
-    });
-
-  // Complete
-  return complete();
-}
-
 // Export task
-module.exports = series(html, htmlWatcher);
+module.exports = series(html, watchTask('html', input, html));
 module.exports.html = html;

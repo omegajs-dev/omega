@@ -1,26 +1,16 @@
 const jetpack = require('fs-jetpack');
 const { loadHandler } = require('../../libraries/load-handler.js');
+const { resolvedLimit } = require('../../helpers/resolved-config.js');
 
 /**
- * Resolve the per-IP daily signup cap the beforeUserCreated guard enforces.
- *
- * Config home: targets.backend.auth.signup.maxPerIpPerDay, which the config
- * loader overlays at the top level like every other target key. Its default
- * lives in the @omega.js/config schema, which the loader merges lowest, so a
- * resolved config always carries the value; a config without it was never
- * resolved, and the guard refuses to run on a guess.
+ * The daily signup cap of one network the beforeUserCreated guard enforces, which a brand sets at
+ * targets.backend.auth.signup.maxPerIpPerDay.
  *
  * @param {object} config - The resolved config (omega.config).
- * @returns {number} Signups allowed per client IP per day.
+ * @returns {number} Signups allowed per client network per day.
  */
 function resolveSignupLimit(config) {
-  const limit = config?.auth?.signup?.maxPerIpPerDay;
-
-  if (!Number.isInteger(limit) || limit < 1) {
-    throw new Error(`[@omega.js/backend:auth] auth.signup.maxPerIpPerDay must resolve to a positive integer, got ${JSON.stringify(limit)}; the config was not loaded through @omega.js/config`);
-  }
-
-  return limit;
+  return resolvedLimit(config, 'auth.signup.maxPerIpPerDay');
 }
 
 /**

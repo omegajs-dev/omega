@@ -75,7 +75,7 @@ Every item in @omega.js/desktop's default template carries a stable id you can t
 | `main/hide` | Hide | |
 | `main/hide-others` | Hide Others | |
 | `main/show-all` | Show All | |
-| `main/relaunch` | Relaunch | Restarts the app, without the link it was started with ([deep-link.md](deep-link.md#a-relaunch-opens-no-link-again)) |
+| `main/relaunch` | Relaunch | Restarts the app as `omega.relaunch()` does: it asks first where a form holds typed text ([windows.md](windows.md#a-form-somebody-typed-in)), and opens no link again ([deep-link.md](deep-link.md#a-relaunch-opens-no-link-again)). With an update downloaded it is its install, a forced quit that asks nobody |
 | `main/quit` | Quit | |
 
 ### File menu (win/linux equivalents of the App menu)
@@ -84,7 +84,7 @@ Every item in @omega.js/desktop's default template carries a stable id you can t
 |---|---|---|
 | `file/close` | Close (mac only) | |
 | `file/preferences` | Preferences… (win/linux) | `visible:false` by default |
-| `file/relaunch` | Relaunch (win/linux) | |
+| `main/relaunch` | Relaunch (win/linux) | The same item under the same id as on macOS |
 | `file/quit` | Exit | |
 
 ### Cross-platform

@@ -263,6 +263,7 @@ BOTH.**
 - **`notification_permission_request` counts a question somebody could see**, and no other. One the browser was answered before is none, and neither is one outside a click in Firefox or Safari, which show nothing then.
   - A Firefox before 120 and a Safari before 16.4 do not say whether this is a click, so each one counts there.
   - A yes counts as `notification_permission_grant` and a no as `notification_permission_deny`. A question that was closed counts as neither: the gap is how many closed it.
+- **`user_section_view` is counted once the server's account is there**, and once for each click in the account page's menu.
 
 When both halves fire, both must carry the SAME event id so the platform collapses them into
 one conversion (Meta's deduplication, TikTok's `event_id`). Sending both without the id is

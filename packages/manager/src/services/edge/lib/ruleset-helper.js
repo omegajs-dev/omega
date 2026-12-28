@@ -1,13 +1,13 @@
 /**
- * ensureRules(), the one logic of the five Cloudflare rule steps (cache, redirect,
- * configuration, response headers, security), and what every step of a zone shares.
- *
+ * ensureRules(), the one logic of the six Cloudflare rule steps (cache, redirect,
+ * configuration, request headers, response headers, security), and what every step of a
+ * zone shares.
  *   GET    /zones/{id}/rulesets/phases/{phase}/entrypoint   (read)
  *   POST   /zones/{id}/rulesets                             (a phase never used)
  *   PUT    /zones/{id}/rulesets/{rulesetId}                 (one that holds rules)
- *
  * Config is the phase's whole list: a rule is matched by its name (Cloudflare's
- * `description`), and one config does not name is dropped, hand-made or nameless.
+ * `description`), and one config does not name is dropped, hand-made or nameless. A step
+ * that says which rules are its own (request headers) leaves every other one alone.
  */
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
@@ -104,17 +104,16 @@ function baseDiffers(current, expected) {
 
 /**
  * Make one phase of the zone hold config's rules, in config's order, with one write.
- *
  * @param {object} context - Handler context
- * @param {string} spec.key - The step's name, which names its cached read
- * @param {string} spec.phase - Cloudflare's phase
- * @param {string} spec.label - What a line calls the rules, e.g. 'cache rules'
+ * @param {string} spec.key - The step's name, for its cached read, `spec.phase` Cloudflare's phase, and `spec.label` what a line calls its rules
  * @param {string} spec.name - The ruleset's name, and `spec.description` its description, when it is made
  * @param {object[]} spec.rules - Config's rules
  * @param {Function} spec.expected - (configRule, currentRule) => the rule the zone should hold
  * @param {Function} spec.differs - (current, expected) => whether the zone's rule has to change
+ * @param {Function} [spec.own] - (rule) => whether it is the step's own: every other one stays as it is, before those, and one `spec.sibling` says yes to may stand behind
+ * @param {Function} [spec.hide] - (rule) => the rule as the read on disk holds it
  */
-async function ensureRules(context, { key, phase, label, name, description, rules, expected, differs }) {
+async function ensureRules(context, { key, phase, label, name, description, rules, expected, differs, own, sibling = () => false, hide = (rule) => rule }) {
   if (!hasZone(context)) return;
 
   const { cloudflareApi: api, brandRoot } = context;
@@ -124,31 +123,38 @@ async function ensureRules(context, { key, phase, label, name, description, rule
   const ruleset = await fetchRuleset(api, zoneId, phase);
   const current = ruleset?.rules || [];
   console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${current.length} items)`)}`);
-  cacheRead(brandRoot, key, { count: current.length, ruleset });
+  cacheRead(brandRoot, key, { count: current.length, ruleset: ruleset && { ...ruleset, rules: ruleset.rules?.map(hide) } });
 
   // === COMPARE === a rule that matches stays the zone's own object, so one look tells a
   // list that is new, shorter or in another order from the one the zone holds
-  const kept = pruneRules(current, rules.map((rule) => rule.name));
-  const list = rules.map((configRule) => {
+  const others = own ? current.filter((rule) => !own(rule)) : [];
+  const kept = pruneRules(current.filter((rule) => !others.includes(rule)), rules.map((rule) => rule.name));
+
+  // Two brands of one zone each keep a rule for a host of their own, so the order of the two
+  // means nothing, and neither brand's run moves its rule behind the other's
+  const last = own ? current.findLastIndex(own) : -1;
+  const behind = last >= 0 && current.slice(last + 1).every(sibling) ? current.slice(last + 1) : [];
+
+  const list = [...others.filter((rule) => !behind.includes(rule)), ...rules.map((configRule) => {
     const currentRule = kept.get(configRule.name);
     const rule = expected(configRule, currentRule);
     if (currentRule && !differs(currentRule, rule)) return currentRule;
 
     console.log(`      ${chalk.dim('·')} ${currentRule ? 'update' : 'create'} ${chalk.cyan(`"${configRule.name}"`)}`);
     return rule;
-  });
+  }), ...behind];
 
   if (list.length === current.length && list.every((rule, index) => rule === current[index])) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
     return;
   }
   if (list.length === current.length && list.every((rule) => current.includes(rule))) {
-    console.log(`      ${chalk.dim('·')} put the rules in config's order`);
+    console.log(`      ${chalk.dim('·')} ${own ? 'put it after the zone\'s other rules' : 'put the rules in config\'s order'}`);
   }
 
   // === CHANGE ===
   await change(context, {
-    what: `${ruleset ? 'update' : 'create'} the ${label} (${list.length} in config)`,
+    what: `${ruleset ? 'update' : 'create'} the ${label}${own ? '' : ` (${list.length} in config)`}`,
     write: () => (ruleset
       ? api.makeRequest(`/zones/${zoneId}/rulesets/${ruleset.id}`, {
         method: 'PUT',

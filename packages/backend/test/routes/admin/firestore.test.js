@@ -1,6 +1,6 @@
 /**
- * Test: GET/POST /admin/firestore
- * Tests the admin Firestore read/write endpoints, and what a write logs
+ * Test: GET/POST/DELETE /admin/firestore
+ * Tests the admin Firestore read/write/delete endpoints, and what a write logs
  * Requires admin authentication
  */
 
@@ -104,5 +104,79 @@ describe('An admin who writes a user\'s record to Firestore', () => {
     assert.deepStrictEqual(written, document, 'the record is written as it was sent');
     assertOneHolds(lines, ['users/user-1', 'auth', 'personal', 'attribution']);
     assertNoneHolds(lines, ['quentin', 'featherstone', 'key-of-the-user', ...ADMIN.named]);
+  });
+});
+
+describe('DELETE /admin/firestore', () => {
+  const PERSON = { auth: { uid: 'user-1', email: 'user-1@omegajs-test.dev' }, api: { privateKey: 'key-of-the-user' } };
+  const DOCS = {
+    ...ADMIN.docs,
+    'users/user-1': PERSON,
+    'users-signups/user-1': { status: 'completed' },
+    'feedback/feedback-1': { text: 'Nice' },
+    'feedback/feedback-1/replies/reply-1': { text: 'Thank you' },
+    'recipes/soup': { serves: 4 },
+  };
+
+  /**
+   * A backend that holds these documents, and one delete of it by an admin.
+   * @param {object} t - The case
+   * @returns {Promise<{ remove: function(string): Promise<Array>, changed: function(): Promise<string[]> }>} `remove(path)` answers the
+   *   status and what the route said, a refusal without the tag of its request; `changed()` each document that is not as it was
+   */
+  async function backendOf(t) {
+    const { ask, changed } = await ownBackend(t, { docs: DOCS });
+    const remove = async (path) => {
+      const { status, text } = await ask({ path: '/omega/admin/firestore', method: 'DELETE', body: { path }, key: ADMIN.key });
+
+      return [status, status === 200 ? JSON.parse(text) : text.replace(/ \([^()]*\)$/, '')];
+    };
+
+    return { remove, changed };
+  }
+
+  test('the document goes and no other, and the same call again is a 404', async (t) => {
+    const { remove, changed } = await backendOf(t);
+
+    assert.deepStrictEqual(await remove('feedback/feedback-1'), [200, { success: true, deleted: 'feedback/feedback-1' }]);
+    assert.deepStrictEqual(await changed(), ['feedback/feedback-1']);
+    assert.deepStrictEqual(await remove('feedback/feedback-1'), [404, 'Document not found']);
+  });
+
+  test('a path that is no document is a 400 that names it, and nothing goes', async (t) => {
+    const { remove, changed } = await backendOf(t);
+
+    for (const path of ['feedback', 'feedback/feedback-1/replies']) {
+      assert.deepStrictEqual(await remove(path), [400, `Not a document path: ${path}`]);
+    }
+
+    for (const path of ['', 'feedback/', 'feedback//feedback-1']) {
+      assert.strictEqual((await remove(path))[0], 400, `"${path}"`);
+    }
+
+    assert.deepStrictEqual(await changed(), []);
+  });
+
+  test('an account is a 400 that names the route for it, and its record stays however the path is spelled', async (t) => {
+    const { remove, changed } = await backendOf(t);
+
+    assert.deepStrictEqual(await remove('users/user-1'), [400, 'An account is deleted with DELETE /omega/user, which ends its sign-in too']);
+
+    // Firestore reads each of these as the same document
+    for (const path of ['/users/user-1', 'users/user-1/']) {
+      assert.strictEqual((await remove(path))[0], 400, path);
+    }
+
+    assert.deepStrictEqual(await changed(), []);
+  });
+
+  test('a record of a brand\'s own goes, and so does one of omega\'s whose collection only starts like the accounts\'', async (t) => {
+    const { remove, changed } = await backendOf(t);
+
+    for (const path of ['recipes/soup', 'users-signups/user-1']) {
+      assert.deepStrictEqual(await remove(path), [200, { success: true, deleted: path }]);
+    }
+
+    assert.deepStrictEqual((await changed()).sort(), ['recipes/soup', 'users-signups/user-1']);
   });
 });

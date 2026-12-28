@@ -13,6 +13,7 @@ const os       = require('os');
 const jetpack  = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { isInside } = require('@omega.js/devkit/typed-path');
+const { watchFiles } = require('@omega.js/devkit/watch');
 
 const build  = require('../build.js');
 const logger   = build.logger('runner');
@@ -1318,44 +1319,28 @@ async function monitor(options) {
     ? fs.statSync(file).size
     : 0;
 
-  let inFlight = false;
-  let buffer = '';
-
-  function pump() {
-    if (inFlight) return;
-    if (!fs.existsSync(file)) return;
-    inFlight = true;
-    const stream = fs.createReadStream(file, { start: pos });
-    stream.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
-      let nl;
-      while ((nl = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, nl);
-        buffer = buffer.slice(nl + 1);
-        if (line.trim()) renderLine(line);
-        pos += Buffer.byteLength(line, 'utf8') + 1;
-      }
-    });
-    stream.on('end', () => { inFlight = false; });
-    stream.on('error', (e) => {
-      inFlight = false;
+  // Print the whole lines after `pos`: one still being written waits for its end
+  const pump = () => {
+    let written;
+    try {
+      written = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
+    } catch (e) {
       logger.warn(`monitor read failed: ${e.message}`);
-    });
-  }
-
-  pump();
-
-  // Watch for size changes. fs.watchFile polls (default 5s) which is fine here —
-  // we don't need sub-second latency on a sign-monitor.
-  fs.watchFile(file, { interval: 500 }, (curr, prev) => {
-    // File rotated / truncated — reset.
-    if (curr.size < pos) {
-      pos = 0;
-      buffer = '';
-      logger.log('(log truncated — replaying from start)');
+      return;
     }
-    if (curr.size > pos) pump();
-  });
+    // File rotated or truncated: reset
+    if (written.length < pos) {
+      pos = 0;
+      logger.log('(log truncated, replaying from start)');
+    }
+    const lines = written.subarray(pos, written.lastIndexOf('\n') + 1).toString('utf8').split('\n');
+    lines.filter((line) => line.trim()).forEach((line) => renderLine(line));
+    pos = Math.max(pos, written.lastIndexOf('\n') + 1);
+  };
+
+  // Watched ahead of the first print, so an event written between the two is told
+  watchFiles({ paths: file, quietMs: 0, holds: true, onChange: pump });
+  pump();
 
   // Keep alive forever.
   await new Promise(() => {});

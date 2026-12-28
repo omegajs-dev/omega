@@ -58,7 +58,7 @@ export function init() {
 }
 
 // The first account, and each change of it: the grant date follows a Save by itself
-export function loadData(account, last) {
+export function loadData(account, last, config, saved) {
   if (!account.authenticated || !formManager) {
     return;
   }
@@ -93,8 +93,9 @@ export function loadData(account, last) {
     formManager.ready();
   }
 
-  // The push state is this browser's, not the account's: once for each person
-  if (last?.user.uid !== account.uid) {
+  // The push state is this browser's, not the account's: once for each person, and it is tied to
+  // them, so once the server has said who is there
+  if (!saved && (last?.saved || last?.user.uid !== account.uid)) {
     initPushNotifications();
   }
 }

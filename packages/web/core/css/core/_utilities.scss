@@ -38,9 +38,12 @@ $submit-not-ready: 'form[data-form-state]:not([data-form-state="ready"]) :is(but
   }
 }
 
-// Visual guard: match Bootstrap's native :disabled appearance before JS sets the attribute
+// Visual guard: match Bootstrap's native :disabled appearance before JS sets the attribute, and
+// in a part that is inert, whose buttons the browser itself takes no press of
 [data-page-loading] button.btn,
 [data-page-loading] .btn-action,
+[inert] button.btn,
+[inert] .btn-action,
 #{$submit-not-ready} {
   opacity: var(--bs-btn-disabled-opacity);
   color: var(--bs-btn-disabled-color);

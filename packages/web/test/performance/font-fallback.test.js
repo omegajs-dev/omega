@@ -18,7 +18,7 @@ const {
 
 const { buildAssets } = require('../../dist/assets.js');
 const { MINI } = require('../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 // Own the css-lane out dir per process, so a second run never wipes it.
 const OUT = path.join(WEB, '.omega', `font-fallback-out-${process.pid}`);
@@ -40,7 +40,6 @@ async function buildCss(themeRoots, name, overrides = {}) {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir,
-    clientEntry: CLIENT_ENTRY,
     only: 'css',
     ...overrides,
   });

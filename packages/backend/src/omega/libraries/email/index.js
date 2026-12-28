@@ -84,6 +84,18 @@ Email.prototype.remove = function (email, options) {
 };
 
 /**
+ * Whether an address is on this brand's mailing lists.
+ *
+ * @param {string} email - Email address to look for
+ * @param {object} [options] - { uid }: the account behind it, which the lines name
+ * @returns {Promise<{ campaigns: object|null, newsletter: object|null }>} See Marketing.find()
+ * @throws {Error} When a provider did not answer
+ */
+Email.prototype.find = function (email, options) {
+  return this._marketing.find(email, options);
+};
+
+/**
  * Create and optionally schedule a marketing campaign across enabled providers.
  *
  * @param {object} settings - See Marketing.sendCampaign() for full options

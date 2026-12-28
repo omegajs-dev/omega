@@ -10,6 +10,7 @@
 const pipeline = require('../../dist/omega/pipeline.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/test');
+const { ownBackend } = require('../lib/_request-lines.js');
 
 const { isDevOnlyRouteBlocked } = pipeline;
 
@@ -64,6 +65,35 @@ describe('Health route (public liveness probe)', () => {
     assert.notStrictEqual(response.data.projectId, 'evil-project', 'projectId is read from config, never echoed');
     assert.notStrictEqual(response.data.environment, 'production', 'environment is resolved, never echoed');
     assert.deepStrictEqual(Object.keys(response.data).sort(), [...PAYLOAD_KEYS].sort(), 'No caller-supplied key should appear in the payload');
+  });
+
+  test('an-admin-reads-whether-the-edge-key-fits-and-nobody-else-does', async (t) => {
+    const EDGE_KEY = 'made-up-edge-key';
+    const ADMIN = { 'omega-admin-key': 'made-up-admin-key' };
+    /** What one probe of a backend that holds `held` answers a request with these headers. */
+    const probe = async (held, headers) => {
+      const { ask } = await ownBackend(t, { env: { OMEGA_ADMIN_KEY: ADMIN['omega-admin-key'], OMEGA_EDGE_KEY: held } });
+      const { status, text } = await ask({ path: '/omega/health', headers });
+
+      assert.strictEqual(status, 200, text);
+      return JSON.parse(text);
+    };
+
+    for (const [held, brought, edgeKey] of [
+      ['', undefined, 'none'],
+      ['', EDGE_KEY, 'none'],
+      [EDGE_KEY, undefined, 'missing'],
+      [EDGE_KEY, 'another-key', 'missing'],
+      [EDGE_KEY, EDGE_KEY, 'valid'],
+    ]) {
+      const { edgeKey: said, ...others } = await probe(held, { ...ADMIN, ...(brought && { 'omega-edge-key': brought }) });
+
+      assert.strictEqual(said, edgeKey, `the backend holds "${held}", the request brought "${brought}"`);
+      assert.deepStrictEqual(Object.keys(others).sort(), [...PAYLOAD_KEYS].sort());
+    }
+
+    const visitor = await probe(EDGE_KEY, { 'omega-edge-key': EDGE_KEY });
+    assert.deepStrictEqual(Object.keys(visitor).sort(), [...PAYLOAD_KEYS].sort(), 'a visitor gets the documented fields alone');
   });
 
   test('answers-in-production-and-under-the-emulator', async () => {

@@ -18,8 +18,6 @@ window.bootstrap = bootstrap;
 
 // Import tooltip initialization (the shared core-layer helper)
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
-// Import hero demo form initialization
-import initHeroDemoForm from './js/hero-demo-form.js';
 
 // Initialize theme components when DOM is ready
 export default async function ({ omega, options }) {
@@ -27,7 +25,4 @@ export default async function ({ omega, options }) {
 
   // Generic Bootstrap initializations
   initializeTooltips();
-
-  // Initialize hero demo form if present
-  initHeroDemoForm(omega);
 }

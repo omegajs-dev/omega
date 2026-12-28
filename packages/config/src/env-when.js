@@ -10,6 +10,7 @@
  * that ask).
  */
 
+const { appleApps, pushEnvironments } = require('./apple-apps.js');
 const { getAtPath, offAt } = require('./paths.js');
 const { SHARED_SCHEMA } = require('./schema.js');
 const { chosenProvider } = require('./providers.js');
@@ -24,6 +25,8 @@ const { windowsSigningStrategy, DEFAULT_WINDOWS_SIGNING_STRATEGY } = require('./
 const DESKTOP = 'desktop';
 // What a refusal adds after a default format's path, so nobody hunts for the switch
 const ON_BY_DEFAULT = 'on by default until set to false';
+// The list of a brand's apps at Apple (apple-apps.js)
+const APPLE_APPS_PATH = 'certificates.providers.apple.apps';
 
 /**
  * A config path holds a value (any truthy one).
@@ -156,6 +159,27 @@ function signsWith(strategy, provider) {
 }
 
 /**
+ * The config names an app at Apple: a listed one, whatever the brand's targets, or its own
+ * identifier with a `push`, where a target signs with it.
+ * @returns {function} The rule.
+ */
+function namesAppleApps() {
+  return rule((config) => appleApps(config).length > 0, { text: APPLE_APPS_PATH, path: APPLE_APPS_PATH });
+}
+
+/**
+ * An app of the brand is sent to from this sender, in this push environment.
+ * @param {string} sender - A target type that may send ('backend', 'desktop').
+ * @param {string} environment - 'sandbox' or 'production'.
+ * @returns {function} The rule.
+ */
+function sendsPush(sender, environment) {
+  const test = (config) => pushEnvironments(config, { from: sender }).some((entry) => entry.environment === environment);
+
+  return rule(test, { text: APPLE_APPS_PATH, path: APPLE_APPS_PATH });
+}
+
+/**
  * The cloud project is not a `demo-` one, which is local only. No id yet is
  * "not chosen", not demo: the cloud service asks so it can pick one.
  * @returns {function} The rule.
@@ -261,4 +285,4 @@ const SERVICE_SWITCHES = {
   account: onUnlessOff('account.enabled'),
 };
 
-module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, onlyWhenOn, marketingOn, emailRoleOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };
+module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, onlyWhenOn, marketingOn, emailRoleOn, chosen, hasTarget, ships, signsWith, namesAppleApps, sendsPush, realProject, all, any, asks, targetViews, formatShips };

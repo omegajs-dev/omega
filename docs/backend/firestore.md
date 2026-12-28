@@ -92,26 +92,46 @@ The stamp is the route's, never the schema's: a schema declares input, and the c
 ## Response Format
 
 - **Return data in the same structure as Firestore.** Do NOT reshape, rename, or restructure fields (e.g., don't convert `metadata.created.timestamp` to `createdAt`).
-- For single document responses: `{ id: docId, ...docData }`
-- For collection responses: `[{ id: docId, ...docData }, ...]`
+- For single document responses: `{ ...docData, id: docId }`
+- For collection responses: `[{ ...docData, id: docId }, ...]`
+- The `id` comes last, so the document's own id wins over a stored field named `id`.
 - **Redaction:** Delete sensitive fields entirely from the response object. Do NOT replace them with `'[REDACTED]'`.
+  - An account's record is the exception: `withoutSecrets()` answers `null` for each secret the account's schema names and keeps its key ([which ones](../client/modules.md#the-saved-copy)).
 
 ```javascript
-// ✅ CORRECT — mirror the Firestore doc
+// ✅ CORRECT: mirror the Firestore doc
 const doc = await admin.firestore().doc(`items/${id}`).get();
-return ctx.respond({ item: { id: doc.id, ...doc.data() } });
+return ctx.respond({ item: { ...doc.data(), id: doc.id } });
 
-// ❌ WRONG — reshaping into a different structure
+// ❌ WRONG: reshaping into a different structure
 return ctx.respond({ item: { id, name: doc.data().name, createdAt: doc.data().metadata.created.timestamp } });
 
-// ✅ CORRECT — redact by deleting
+// ✅ CORRECT: redact by deleting
 const data = doc.data();
-delete data.api?.privateKey;
-return ctx.respond({ item: { id: doc.id, ...data } });
+delete data.accessCode;
+return ctx.respond({ item: { ...data, id: doc.id } });
 
-// ❌ WRONG — redact by replacing
-data.api.privateKey = '[REDACTED]';
+// ❌ WRONG: redact by replacing
+data.accessCode = '[REDACTED]';
 ```
+
+## The raw database routes
+
+- Four routes reach any document, a brand's own included. They are an admin's alone, by the admin key or an account with `roles.admin`.
+
+| Route | What it does |
+|---|---|
+| `GET /omega/admin/firestore` | Reads the document at `path`. It answers the document itself, and `{}` when none is there |
+| `POST /omega/admin/firestore/query` | Runs the queries it is given and answers `[{ path, data }]` |
+| `POST /omega/admin/firestore` | Creates the document at `path`, or changes it. `merge: false` writes over it whole |
+| `DELETE /omega/admin/firestore` | Deletes the document at `path`: `{ success: true, deleted: '<path>' }`, or a 404 |
+
+- A delete of a path that names no document, such as `feedback`, is a 400.
+- **An account is never deleted here.** `users/<uid>` is a 400 that names `DELETE /omega/user`, which ends the sign-in too.
+- Deleting a document leaves its subcollections.
+- An order deleted here lets that person take a second free trial, since omega knows a first trial by its order.
+- **A read answers every field, secrets included.** One account without its secrets: [`GET /omega/admin/users`](common-operations.md#read-an-account-or-list-them).
+- Which records have routes of their own: [routes.md](routes.md#the-records-omega-keeps-and-their-routes).
 
 ## User-doc keys the framework owns
 

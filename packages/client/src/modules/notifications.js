@@ -242,7 +242,7 @@ class Notifications {
         subscribed: true,
         token: token,
         timestamp: new Date().toISOString(),
-        uid: this.omega.auth.user.uid
+        uid: (await this.omega.auth.getUser()).uid
       });
 
       return { subscribed: true, token };
@@ -472,7 +472,7 @@ class Notifications {
       storage.set('notifications', {
         subscribed: true,
         token: currentToken,
-        uid: this.omega.auth.user.uid,
+        uid: (await this.omega.auth.getUser()).uid,
         timestamp: new Date().toISOString(),
       });
 
@@ -488,7 +488,8 @@ class Notifications {
   async _saveSubscription(token) {
     try {
       const firestore = this.omega.firestore;
-      const user = this.omega.auth.user;
+      // Whoever is still signing in is waited for: the token is read a while after it was asked for
+      const user = await this.omega.auth.getUser();
       const storage = this.omega.storage;
 
       if (!token) {

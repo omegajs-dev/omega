@@ -416,6 +416,20 @@ describe('schema', () => {
     ]) assert.deepStrictEqual(errorsOf(auth), [line]);
   });
 
+  // A backend with no number for the day cannot count a visitor, so neither section on the way to it is ever off.
+  test('usage: the section and what stands in it for visitors who are not signed in have no off', () => {
+    const { validateConfig } = require('../../src/validate.js');
+    const errorsOf = (usage) => validateConfig({ brand: { id: 'mini', name: 'MiniCo' }, usage }, { target: 'backend' }).errors;
+
+    assert.deepStrictEqual(errorsOf({ signedOut: { maxPerDay: 10 } }), []);
+    for (const [usage, line] of [
+      [false, 'config.usage has wrong type: got boolean, expected object'],
+      [null, 'config.usage has wrong type: got null, expected object'],
+      [{ signedOut: false }, 'config.usage.signedOut has wrong type: got boolean, expected object'],
+      [{ signedOut: null }, 'config.usage.signedOut has wrong type: got null, expected object'],
+    ]) assert.deepStrictEqual(errorsOf(usage), [line]);
+  });
+
   // The client blob stays un-enumerated by design; these four @omega.js/client keys are
   // declared because a brand AUTHORS them.
   test('the client keys a brand authors are declared', () => {

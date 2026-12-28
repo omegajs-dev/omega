@@ -216,7 +216,7 @@ describe('edge', () => {
     }
   });
 
-  test('edge: subdomain project uses the parent zone and only runs zone + dns-records', async () => {
+  test('edge: subdomain project uses the parent zone and only runs zone, dns-records and the rule of its own API, which a brand with no backend has none of', async () => {
     const sub = `app.${DOMAIN}`;
     const config = brandConfig(`https://${sub}`);
     const api = fakeApi({
@@ -242,7 +242,7 @@ describe('edge', () => {
   });
 
   // ─── Idempotency: the converged zone ─────────────────────────────────────────
-  test('edge: fully converged zone is a zero-mutation no-op across all 12 operations', async () => {
+  test('edge: fully converged zone is a zero-mutation no-op across all 13 operations', async () => {
     const config = brandConfig();
     const api = fakeApi({ zones: [ZONE], responses: convergedResponses(config) });
 

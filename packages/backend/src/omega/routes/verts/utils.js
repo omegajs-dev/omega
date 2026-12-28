@@ -296,7 +296,7 @@ async function getInventory(omega, options) {
       }
 
       for (const doc of snapshot.docs) {
-        verts.push({ id: doc.id, ...doc.data() });
+        verts.push({ ...doc.data(), id: doc.id });
       }
 
       lastDoc = snapshot.docs[snapshot.docs.length - 1];
@@ -340,14 +340,9 @@ async function getVertById(omega, id, options) {
     return cached;
   }
 
-  const admin = omega.firebase.admin;
-  const doc = await admin.firestore().doc(`verts/${id}`).get();
+  const doc = await omega.utilities.getRecord('verts', id);
 
-  if (!doc.exists) {
-    return null;
-  }
-
-  return { id: doc.id, ...doc.data() };
+  return doc && { ...doc.data(), id: doc.id };
 }
 
 /**

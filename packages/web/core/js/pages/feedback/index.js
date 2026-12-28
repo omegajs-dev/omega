@@ -54,14 +54,11 @@ function selectRating(ratingId) {
   // Remove active state from all buttons
   $buttons.forEach($b => $b.classList.remove('active'));
 
-  // Set active state on target button
-  const $target = document.querySelector(`.feedback-rating-btn[data-rating="${ratingId}"]`);
-  if (!$target) {
-    return;
-  }
-
-  $target.classList.add('active');
-  $ratingInput.value = ratingId;
+  // Set active state on target button. The id can come from the address: it goes in no selector, and one
+  // no button has is no rating
+  const $target = [...$buttons].find(($b) => $b.dataset.rating === ratingId);
+  $target?.classList.add('active');
+  $ratingInput.value = $target ? ratingId : '';
 }
 
 // Take the rating back: its mark and its hidden field, which no reset of the form reaches
@@ -111,7 +108,7 @@ function setupForm() {
     // Check if the backend wants us to prompt for a review. The dialog holds the words of
     // whoever wrote them, so it never opens for somebody who signed in meanwhile
     const review = response?.review;
-    if (!review?.promptReview || !review?.reviewURL || !isStillHere(uid)) {
+    if (!review?.promptReview || !review?.reviewURL || !await isStillHere(uid)) {
       return;
     }
 

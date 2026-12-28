@@ -1,20 +1,13 @@
 import jetpack from 'fs-jetpack';
 import { exec } from 'child_process';
+import { requireAdmin } from '../../helpers/guards.js';
 
 export default async ({ ctx, user, analytics }) => {
 
   // Send analytics event
   analytics.event('restart', {});
 
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required', { code: 403 });
-  }
+  requireAdmin(user);
 
   // Log
   ctx.log('Restarting...');

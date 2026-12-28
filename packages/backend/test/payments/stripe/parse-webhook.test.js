@@ -188,6 +188,19 @@ describe('Stripe parseWebhook() event categorization', () => {
     assert.strictEqual(result.resourceId, 'sub_new', 'Should use subscription ID');
   });
 
+  // Whose invoice it is hangs on the subscription it names, never on why it was billed
+  for (const billingReason of ['subscription_cycle', 'manual']) {
+    test(`invoice-of-a-subscription-billed-as-${billingReason}-answers-the-subscription's-uid`, async () => {
+      const result = parseWebhook({
+        id: 'evt_inv_two_uids',
+        type: 'invoice.payment_failed',
+        data: { object: { ...FIXTURE_INVOICE_SUB, billing_reason: billingReason, metadata: { uid: 'user-of-the-invoice' } } },
+      });
+
+      assert.strictEqual(result.uid, 'test-uid-sub-fail', 'The subscription\'s metadata comes before the invoice\'s own');
+    });
+  }
+
   // ─── invoice.payment_failed: one-time ───
   test('invoice-onetime-failure-category', async () => {
     const result = parseWebhook({

@@ -9,6 +9,7 @@
 const os = require('os');
 const path = require('path');
 const uuid = require('uuid');
+const { EDGE_KEY, canHaveEdgeKey } = require('@omega.js/config/edge-key');
 const { deepMerge } = require('@omega.js/config/merge');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
@@ -16,13 +17,17 @@ const { User } = require('./helpers/account.js');
 const Usage = require('./services/usage.js');
 const Analytics = require('./services/analytics.js');
 const Metadata = require('./services/metadata.js');
-const { instanceEnv } = require('./libraries/env.js');
+const { get: envValue, instanceEnv } = require('./libraries/env.js');
+const { proxyOf } = require('./helpers/address.js');
 const printAs = require('./helpers/print-as.js');
 const logging = require('./context/logging.js');
 const respond = require('./context/respond.js');
 const authenticate = require('./context/authenticate.js');
 const parse = require('./context/parse.js');
-const { getClient } = require('./context/client-info.js');
+const { getClient, takeOffEdgeHeaders } = require('./context/client-info.js');
+
+// The lines about the edge key that each instance has printed, since each is printed once
+const saidOfEdgeKey = new WeakMap();
 
 /**
  * The context of one handler invocation.
@@ -94,6 +99,10 @@ class Context {
       console.log(options.optionsLogString);
     }
 
+    if (this.request) {
+      noteEdgeKey(this);
+    }
+
     this.tmpdir = path.resolve(os.tmpdir(), options.fileSavePath, uuid.v4());
   }
 
@@ -157,6 +166,11 @@ class Context {
     return this._bound.ai;
   }
 
+  /** Notifications to the brand's phone apps at Apple: the instance's own, so every request shares one signature. */
+  get push() {
+    return this.omega.push;
+  }
+
   /**
    * Stamp a document's metadata block (services/metadata.js).
    * @param {object} [metadata] - { tag }: the tag to stamp, else a fresh uuid.
@@ -200,9 +214,32 @@ function plainId(value) {
 }
 
 /**
+ * Name the command for a brand whose requests come through Cloudflare without the key, once
+ * for each instance. A brand that cannot have a key hears nothing: the command makes it none.
+ * @param {Context} ctx - the context, its request read.
+ */
+function noteEdgeKey(ctx) {
+  const { addressFrom, edgeKey, geolocation } = ctx.request;
+  let line;
+
+  if (addressFrom === 'claimed') {
+    line = 'OMEGA_EDGE_KEY is not set: run npx omega manage, then npx omega deploy';
+  } else if (edgeKey === 'missing' && proxyOf(geolocation.ip) === 'cloudflare') {
+    line = 'A request came through Cloudflare without OMEGA_EDGE_KEY: run npx omega manage';
+  }
+
+  const said = saidOfEdgeKey.get(ctx.omega) || new Set();
+
+  if (line && !said.has(line) && canHaveEdgeKey(ctx.omega.config)) {
+    saidOfEdgeKey.set(ctx.omega, said.add(line));
+    ctx.warn(line);
+  }
+}
+
+/**
  * The parsed request of an HTTP exchange.
  * @param {Context} ctx - the context being built (its meta and omega are set).
- * @param {object} req - the request.
+ * @param {object} req - the request, which loses the headers the brand's Cloudflare zone set.
  * @param {object} options - the context options (`accept`).
  * @returns {object} ctx.request.
  */
@@ -213,7 +250,13 @@ function buildRequest(ctx, req, options) {
   request.method = req.method || undefined;
 
   // Set geolocation + client data from headers (client-info.js owns the header vocabulary)
-  const client = getClient(req.headers, req);
+  const client = getClient(req.headers, req, { edgeKey: envValue(EDGE_KEY, { env: instanceEnv(ctx.omega) }) });
+
+  takeOffEdgeHeaders(req);
+
+  // Who named the address, and whether the request brought the brand's key
+  request.addressFrom = client.addressFrom;
+  request.edgeKey = client.edgeKey;
 
   request.geolocation = {
     ip: client.ip,

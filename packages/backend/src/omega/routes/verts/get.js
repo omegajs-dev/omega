@@ -3,47 +3,36 @@
  * Admin-only. Used by the admin dashboard.
  *
  * Query params:
- *   id    — Get a single vert by ID
- *   limit — Max results (default 100)
+ *   id: get a single vert by ID
+ *   limit: page size, 1 to 100 (default 100)
+ *   startAfter: the `nextCursor` of the page before
  */
+import { requireAdmin } from '../../helpers/guards.js';
+
 export default async ({ ctx, omega, user, data }) => {
-
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
-
-  const admin = omega.firebase.admin;
+  requireAdmin(user);
 
   // Single vert by ID
   if (data.id) {
-    const doc = await admin.firestore().doc(`verts/${data.id}`).get();
+    const doc = await omega.utilities.getExisting('verts', data.id, 'Vert');
 
-    if (!doc.exists) {
-      return ctx.respond('Vert not found', { code: 404 });
-    }
-
+    // Never printed, as in the list: they are the stored documents, whole
     return ctx.respond({
       success: true,
-      vert: { id: doc.id, ...doc.data() },
-    });
+      vert: { ...doc.data(), id: doc.id },
+    }, { log: false });
   }
 
   // List verts
-  const snapshot = await admin.firestore().collection('verts')
-    .limit(parseInt(data.limit, 10) || 100)
-    .get();
-
-  const verts = snapshot.docs.map(doc => ({
-    id: doc.id,
-    ...doc.data(),
-  }));
+  const { docs: verts, nextCursor } = await omega.utilities.listDocs('verts', {
+    limit: data.limit,
+    startAfter: data.startAfter,
+  });
 
   return ctx.respond({
     success: true,
     verts,
     count: verts.length,
-  });
+    nextCursor,
+  }, { log: false });
 };

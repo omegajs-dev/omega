@@ -99,7 +99,7 @@ The test runner calls `initialize({ runnerHost: true })`: that alone turns off t
 | `functions` | The Cloud Functions map the consumer exports |
 | `server` | `{ app, server }` once a custom-server backend listens, else `null` |
 | `handlers` | The pre/post hook bag, keyed by function name ([routes.md](routes.md#new-event-handler)) |
-| `utilities`, `email`, `ai`, `storage(options)` | The process services, built once: `utilities` with the instance, so it is there before `initialize()`, `storage` in `initialize()`, and `email` and `ai` on their first read, since they load every mail and AI library |
+| `utilities`, `email`, `ai`, `push`, `storage(options)` | The process services, built once: `utilities` with the instance, so it is there before `initialize()`, `storage` in `initialize()`, and `email`, `ai` and `push` on their first read, since the first two load every mail and AI library |
 | `createAccount({ kind, email, password })` | Make an account from code, for a person or for a program ([common-operations.md](common-operations.md#make-an-account-from-code)) |
 | `sentry` | The capture handle, `null` when reporting is off |
 | `routes.run(name, { req, res }, options)` | Run a request through the pipeline as the named consumer route, from the consumer's own function |
@@ -112,11 +112,12 @@ The test runner calls `initialize({ runnerHost: true })`: that alone turns off t
 
 One class for routes, events and cron (`src/omega/context.js`, its methods mixed in from `src/omega/context/`). One instance wraps one request, or one trigger invocation; `ctx.request` is `null` outside HTTP.
 
-- **Fields**: `omega`, `req`, `res`, `id`, `tag`, `meta` (`{ startTime, name, environment, type }`, `startTime` a `{ timestamp, timestampUNIX }` pair naming one whole second), `startedAt` (the same start in milliseconds, for a duration), `tmpdir`, `data` (the validated input), and `request.{method,url,path,headers,body,query,data,geolocation,client,type,referrer,multipart}`.
+- **Fields**: `omega`, `req`, `res`, `id`, `tag`, `meta` (`{ startTime, name, environment, type }`, `startTime` a `{ timestamp, timestampUNIX }` pair naming one whole second), `startedAt` (the same start in milliseconds, for a duration), `tmpdir`, `data` (the validated input), and `request.{method,url,path,headers,body,query,data,geolocation,client,type,referrer,multipart,addressFrom,edgeKey}`.
+  - `request.addressFrom` says who named the caller's address, and `request.edgeKey` how the request stands with [the brand's edge key](../manager/edge.md#the-edge-key): `valid`, `missing` or `none`.
   - `id` stands in the front of every line of the request. It is Google's own id of the call, else the first part of its trace id, else a fresh one.
   - `uid` is the account the lines name, or `null`: the one `forUser()` gave, else the signed-in caller. An event's context is given its account as it is made, so its usage counter names it too ([logging.md](../shared/logging.md#whose-line-it-is)).
   - `tmpdir` is the request's own folder, its uploaded files in it. It is removed once the request has answered, so a handler that goes on working after its answer copies what it needs first.
-- **Request services**, each built on first read: `ctx.user` (a `User` from `@omega.js/account`, signed out until `authenticate()` resolves the caller), `ctx.usage`, `ctx.analytics`, `ctx.email`, `ctx.ai`, and `ctx.metadata(metadata, document)`.
+- **Request services**, each built on first read: `ctx.user` (a `User` from `@omega.js/account`, signed out until `authenticate()` resolves the caller), `ctx.usage`, `ctx.analytics`, `ctx.email`, `ctx.ai`, `ctx.push` (the instance's own), and `ctx.metadata(metadata, document)`.
 - **Methods**: `log warn error info debug notice critical emergency` and `setLogPrefix()`; `respond(payload, options)`, `redirect(url, options)`, `report(error, options)`; `authenticate(options)`; `parseMultipart(options)`; and `getEnvironment()` with the three checks, forwarded from the instance.
 - **Work for somebody else**: `ctx.forUser(uid)` answers a context whose lines and mails name that account, with its own `email`, `analytics`, `ai` and `metadata`.
   - The request, the caller, the usage counter and the answer are shared. So `ctx.user` is still who called.
@@ -168,7 +169,7 @@ A route answers through `ctx.respond()`. An event's `user` is the trigger's Auth
 
 | Service | Owner | Reached as |
 |---|---|---|
-| `utilities.js` | `omega` | `omega.utilities`: collection and user iteration, the cached document read, `randomId()`, `slugify()` (@omega.js/client's one slugifier, [client/modules.md](../client/modules.md#slugify-slugifyjs)), `sanitize()`, `trim()` |
+| `utilities.js` | `omega` | `omega.utilities`: collection and user iteration, the cached document read, [a list's page and one record](routes.md#a-list-in-your-own-route), `randomId()`, `slugify()` (@omega.js/client's one slugifier, [client/modules.md](../client/modules.md#slugify-slugifyjs)), `sanitize()`, `trim()` |
 | `storage.js` | `omega` | `omega.storage({ name })`: a named local JSON store |
 | `user.js` | `omega` | Installs the id generators on `@omega.js/account`'s `User`, so every `new User(doc)` mints real ids |
 | `usage.js` | `ctx` | `ctx.usage`: the counted-feature gate ([usage-rate-limiting.md](usage-rate-limiting.md)) |
@@ -177,6 +178,8 @@ A route answers through `ctx.respond()`. An event's `user` is the trigger's Auth
 | `settings.js` | `ctx` | The pipeline's validation step into `ctx.data` |
 
 Email and AI live in `src/omega/libraries/email/` and `libraries/ai/`: `omega.email` and `omega.ai` log through the instance's logger, `ctx.email` and `ctx.ai` through the request.
+
+- `omega.push` lives in `src/omega/libraries/push.js`: notifications to the brand's own phone apps, straight at Apple ([architecture.md](architecture.md#notifications-to-a-phone-app)).
 
 ### What a print shows
 
@@ -314,6 +317,7 @@ The key inventory (owner, targets, generated-or-third-party, required, descripti
 - **The backend's process loads name no target.** A load from `dist/` (the emulator, `omega test`, the runtime) reads the composed `dist/.env` as its target level, so the brand and company files above it add only keys the artifact leaves out, such as the developer-tooling `CLAUDE_CODE_OAUTH_TOKEN`, and never change a value the artifact holds.
 - **The dev server restages** on a change to the target, brand-root, or company `.env`: the watcher resolves all three through the chain (`envWatchInputs`), never a hard-coded path.
   - An edit in the `config/` folder of the target, the brand or its company restages too, and the log names which: `Re-staged dist/ (company config changed)`.
+  - A file saved while the first stage runs is staged once that one has ended ([the one watcher](../devkit/index.md#the-one-file-watcher)).
 - **Each lane stages for ONE environment** (#586): `omega build` and `omega deploy` compose base + `.env.production`, the emulator base + `.env.development`, `omega test` base + `.env.testing` — `stageFunctions({ environment })`, and the stage WATCH keeps the boot's own environment, so a hot reload can never swap the artifact's overlay mid-run. No other environment's file ever rides the upload.
 - Delivered key NAMES and the layer each came from are logged; a value never is.
 - **A value Firebase would decode differently is refused at staging**, naming the key: Firebase's own `.env` reader decodes backslash codes dotenv leaves alone. The rule: [docs/shared/config.md](../shared/config.md).
@@ -419,6 +423,7 @@ At a brand root, `npx omega <command> --target=<name>` (bins `omega`, `omg`, `mg
 - The job sets no `NODE_ENV`, since `NODE_ENV=production` makes npm skip every devDependency the brand declares. Its install names only this target's workspace ([deploys.md](../shared/deploys.md)).
 - `.firebaserc` is gitignored and never travels. `ensureTarget` writes it on the runner from the resolved `cloud.config.projectId`.
 - `--direct` is the deploy itself, from your computer or from that runner: the checks above, the artifact cleanup policy, the pack step, `firebase deploy`. The brand-root fan-out and `omega pipeline` pass it on. The lane, the secrets and the pack step: [deploys.md](../shared/deploys.md).
+- A backend that sends to a phone app gets its [push key](../manager/certificates.md#who-gets-the-key) at each build and each deploy. A deploy, `--direct` too, stops when nobody holds the key or a typed value is none.
 
 - **On a laptop the Firebase CLI and Java are machine tools**, listed once in devkit's `machine-tools.js`. The setup checks read the list, and `emulator`, the emulator test lane and `deploy --direct` refuse with its one line (the tool, the target, the install command) when theirs is missing.
   - A `firebase` older than 15.34.1 counts as missing, and the line names both versions: an older one sends no event for a new account on the emulator, so that account would get no record and no error.
@@ -567,24 +572,24 @@ Deep references live in `docs/backend/`, beside this guide. **Whenever you make 
 
 ### Building Routes & Components
 
-- [docs/backend/routes.md](routes.md): recipes for routes (the `{ ctx, omega, user, data, usage, analytics }` handler, CRUD method files, ownership checks, firebase.json rewrites and ordering, the `src/index.js` entry, `omega.routes.run()` and the pipeline options), event handlers and `omega.events.run()`, cron jobs
+- [docs/backend/routes.md](routes.md): recipes for routes (the `{ ctx, omega, user, data, usage, analytics }` handler, CRUD method files, lists with pages, ownership checks, the table of omega's records, firebase.json rewrites and ordering, the `src/index.js` entry, `omega.routes.run()` and the pipeline options), event handlers and `omega.events.run()`, cron jobs
 - [docs/backend/schemas.md](schemas.md): the one schema system: a function of the request returning a plain declaration, the full example, the three split kinds, the field vocabulary, ID generation and `path` ids, the required-vs-default footgun
-- [docs/backend/firestore.md](firestore.md) — path style, NO subcollections, batch reads (~500 cursor pagination), `metadata.{created,updated}` timestamps, response format + redaction
+- [docs/backend/firestore.md](firestore.md): path style, NO subcollections, batch reads (~500 cursor pagination), `metadata.{created,updated}` timestamps, response format + redaction, the raw database routes
 - [docs/backend/migration.md](migration.md): legacy-project migration: runtime config → top-level env vars, config reads → `process.env.*`, constructor routes and tiered schemas → the current format
 - [docs/backend/sanitization.md](sanitization.md): the pipeline's trim-only default; opt-in HTML strip (`{ sanitize: true }`) with per-field opt-out (`sanitize: false`); manual `utilities.sanitize()` for HTML-insertion sites
 - [docs/backend/auth-hooks.md](auth-hooks.md): the steps of a sign-up, and the consumer hooks `before-create`/`before-signin`/`on-create`/`on-signup`/`on-delete`
-- [docs/backend/common-operations.md](common-operations.md): inside-the-handler patterns: authenticate, an account's record, making an account from code, read/write Firestore, error handling, send response
+- [docs/backend/common-operations.md](common-operations.md): inside-the-handler patterns: authenticate, an account's record, making an account from code, reading one or listing them, read/write Firestore, error handling, send response
 
 ### Built-in Routes
 
 - [docs/backend/verts.md](verts.md) — house verts module (adblock-safe ad system): `verts` collection, public `GET /omega/verts/serve` (self-contained HTML unit, 204 no-fill) + fail-closed `GET /omega/verts/redirect`, admin CRUD, in-memory inventory cache (~5 min TTL), contextual targeting × weight selection
 - [docs/backend/connections.md](connections.md): user connections (`/user/connections`): the stored record and its `type` ([#788](https://github.com/omegajs-dev/omega/issues/788)), the refusal of a provider that is not enabled, the two things a provider adds (a `src/connections/<name>.js` module the lane loads before its own, the two `CONNECTIONS_<PROVIDER>_*` env keys), `pkce: 'S256'` as a declaration, the ONE context every step takes and the `authorize`/`exchange`/`identity`/`refresh`/`revoke`/`status` table, the route-owned identity uniqueness and the config-defaults card rule ([#793](https://github.com/omegajs-dev/omega/issues/793)), whose card keys `packages/config/test/load/defaults.test.js` pins to the packaged provider files, one card per `providers/<name>.js` ([#1012](https://github.com/omegajs-dev/omega/issues/1012)), and how another target reads or refreshes the token ([#771](https://github.com/omegajs-dev/omega/issues/771)): plus the cross-instance refresh lease and the `{ success, token }` answer ([#783](https://github.com/omegajs-dev/omega/issues/783)) and the public client that sends no `client_secret` ([#785](https://github.com/omegajs-dev/omega/issues/785))
-- [docs/backend/admin-post-route.md](admin-post-route.md): `POST/PUT /admin/post` blog creation via GitHub (image extraction + resize at ingest + `@post/` rewriting). Also the publish target for the Ghostii article engine (`libraries/content/ghostii.js`). Every CMS route that touches repo content (`/admin/post`, `/admin/repo/content`, `/content/post`) takes a `target` naming the web target ([#887](https://github.com/omegajs-dev/omega/issues/887)): optional for a brand with one web target, REQUIRED when it runs several (a missing or unknown name answers 400 with the declared list), and the commit path is `targetPath(config, target)` plus the site-relative path (`targets/<name>/src/_posts/...`), never composed by hand.
+- [docs/backend/admin-post-route.md](admin-post-route.md): `GET/POST/PUT/DELETE /admin/post`, blog posts listed, created, edited and deleted via GitHub, and `/admin/repo/content` for one file of a website (image extraction + resize at ingest + `@post/` rewriting). Also the publish target for the Ghostii article engine (`libraries/content/ghostii.js`). Every CMS route that touches repo content (`/admin/post`, `/admin/repo/content`, `/content/post`) takes a `target` naming the web target ([#887](https://github.com/omegajs-dev/omega/issues/887)): optional for a brand with one web target, REQUIRED when it runs several (a missing or unknown name answers 400 with the declared list), and the commit path is `targetPath(config, target)` plus the site-relative path (`targets/<name>/src/_posts/...`), never composed by hand.
 - [docs/backend/payment-system.md](payment-system.md): full payment pipeline: Intent → Webhook → On-Write → Transition; subscription model, statuses, the `User` getters (`plan`, `active`, `trialing`), transition handlers, the provider capability registry (one descriptor per provider, the one home of what each can do), provider interface (Stripe, PayPal, Chargebee, Coinbase Commerce for crypto one-time purchases, test), webhook verification (the shared `?key=` param, the one check), product config, test provider
 - [docs/backend/paypal-sandbox-qa.md](paypal-sandbox-qa.md) — the live PayPal sandbox QA drive: standing fixtures (creds, webhook, the trial-free `proof-press` product — listed on /pricing on purpose, the hand-made sandbox buyer — PayPal has no account-creation API), the subscription sale → refund sequence, and the gotchas
 - [docs/backend/marketing-campaigns.md](marketing-campaigns.md): campaign CRUD routes, recurring campaigns, generator pipeline (newsletter), newsletter-driven blog article (`content.article.enabled`), template-owned schemas, asset hosting
 - [docs/backend/consent.md](consent.md): marketing consent capture: canonical `consent.{legal,marketing}` user-doc shape, signup-form capture, account-page toggle, HMAC unsub link (cross-provider unsub + re-add on resubscribe), admin contact-DELETE revoke mirror, SendGrid+Beehiiv webhook receivers, parent forwarder (`/marketing/webhook/forward`), library-level consent gate in `email.add()`/`email.sync()` (revoked-only skip), the users migration
-- [docs/backend/mcp.md](mcp.md) — Model Context Protocol server: 28 tools with role-based scoping (24 admin / 2 user / 2 public), tool annotations (title, read/write hints), OAuth 2.1 with PKCE + dynamic client registration + consumer website sign-in, consumer MCP tools (`src/mcp.js`), HTTPS local dev (mkcert), Claude Desktop/Chat/Code configuration
+- [docs/backend/mcp.md](mcp.md): Model Context Protocol server: 33 tools with role-based scoping (29 admin / 2 user / 2 public), tool annotations (title, read/write hints), OAuth 2.1 with PKCE + dynamic client registration + consumer website sign-in, consumer MCP tools (`src/mcp.js`), HTTPS local dev (mkcert), Claude Desktop/Chat/Code configuration
 
 ### Subsystems & Libraries
 

@@ -4,7 +4,7 @@ Auth hooks let a consumer project add its own logic to an account's life. omega 
 
 | Hook | File | When it runs | When it throws |
 |------|------|----------|---|
-| `before-create` | `hooks/auth/before-create.js` | Before the account exists, after omega's checks: a throwaway address, and the daily cap per IP (`targets.backend.auth.signup.maxPerIpPerDay`, default 2) | An `HttpsError` blocks the sign-up |
+| `before-create` | `hooks/auth/before-create.js` | Before the account exists, after omega's checks: a throwaway address, and the daily cap for each network (`targets.backend.auth.signup.maxPerIpPerDay`, default 2; [how an address is counted](usage-rate-limiting.md#anonymous-counting-is-explicit)) | An `HttpsError` blocks the sign-up |
 | `before-signin` | `hooks/auth/before-signin.js` | On every sign-in Google calls it for. omega does nothing else there | An `HttpsError` blocks the sign-in |
 | `on-create` | `hooks/auth/on-create.js` | Once the account exists and has its record. The person has not agreed to anything yet | Logged, and nothing fails |
 | `on-signup` | `hooks/auth/on-signup.js` | Once per account, last of all: the person has agreed, the record is finished, and every other part of [the sign-up's slow work](#the-steps-of-a-sign-up) is done | It is run again, up to five tries |

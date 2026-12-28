@@ -10,14 +10,15 @@
 ## Auth (`auth.js`)
 
 - **Class**: `Auth`, an `AccountHolder` ([below](#the-account-a-target-holds-accountholder))
-- **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied, stale, termsRequired }`, or null before the first), `settled` (resolves when the first state lands)
-- **Key Methods**: `listen(callback)`, `getUser()`, `signIn()`, `signOut()`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `sessionUser()`, `getIdToken()`, `probeSession()`, `resume()`, `sendActivity()`, `settleTerms()`, `setSignInWaiting()`
+- **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied, stale, saved, termsRequired }`, or null before the first), `settled` (resolves when the first state lands)
+- **Key Methods**: `listen(options, callback)`, whose options may be left out, `getUser()`, `signIn()`, `signOut()`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `sessionUser()`, `getIdToken()`, `probeSession()`, `resume()`, `sendActivity()`, `settleTerms()`, `setSignInWaiting()`
 - **Bindings**: Updates the `auth` and `usage` context at each change of the account
 - **`signIn()` and `signOut()`** mean the whole app on every target ([below](#sign-in-and-sign-out-by-one-name))
 - **`sessionUser()`**: the Firebase user, once Firebase has restored the saved session, or `null` with nobody signed in. Its account may not have been read yet, so code that asks about the person takes [`getUser()`](#getuser-the-person-once). Right after a page load it takes a moment, so `getIdToken()`, `probeSession()`, `reload()` and `omega.request()` all ask it
 - **`getIdToken(forceRefresh)`**: the token of the person signed in, or `null` when nobody is. It rejects only when Firebase could make none
 - **`probeSession()`** ([#798](https://github.com/omegajs-dev/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
-- **Listener state**: `callback({ user, denied, stale, termsRequired }, last)`, `last` the state this listener heard before
+- **Listener state**: `callback({ user, denied, stale, saved, termsRequired }, last)`, `last` the state this listener heard before
+  - `saved` is true for the copy this browser keeps, before the server has answered ([below](#the-saved-account-first))
   - `user` builds from the empty schema shape when the doc is not written yet, a NORMAL pending state
   - `denied` is true only when Firestore rules refused the read; web signs out on it
   - `stale` is true when the account could not be read: `user` is then the last one known ([below](#an-account-that-cannot-be-read))
@@ -66,7 +67,7 @@ const { user } = omega.auth;
 | desktop's main process | its own read over the backend, at each start and sign-in, then what its windows tell it ([desktop/auth.md](../desktop/auth.md#the-account-in-main)) |
 | the extension's background | its own read over the backend, at each start of the worker and each sign-in, then what an open page tells it ([extension/auth.md](../extension/auth.md#the-account-in-the-background)) |
 
-- `state` is `null` and no listener is called until it is known who is signed in and what their account holds. With nobody signed in, the signed-out `User` lands then
+- `state` is `null` until it is known who is signed in and what their account holds. With nobody signed in, the signed-out `User` lands then. Before that a listener hears [the saved account](#the-saved-account-first) at most, and never "signed out"
   - On a page of a brand with no Firebase it lands inside `omega.initialize()`. So `settled` resolves there too, and the `auth` and `usage` bindings fill
   - A listener set before `omega.initialize()` hears the same as one set after it, on every target
 - **Who hears which change.** Each record is compared with the last one as it was read:
@@ -87,15 +88,34 @@ const { user } = omega.auth;
   - A listener that a newer state overtakes before its catch-up hears only the newer one, with `last` as `null`
 - There is no `once`: `listen({ once: true }, callback)` throws and names `getUser()`
 - **A listener never writes to the record it is told about**, or it calls itself
-- Every consumer of one change holds the SAME `User` instance, which is also `auth.user`. An answer for an older sign-in never lands ([#196](https://github.com/omegajs-dev/omega/issues/196))
+- Every consumer of one landed change holds the SAME `User` instance, which is also `omega.auth.user`. An answer for an older sign-in never lands ([#196](https://github.com/omegajs-dev/omega/issues/196))
 - **`reload()`** reads the account anew and tells every listener, changed or not, for a page with a "Try again" button. It waits for the restored session and resolves with the landed state. Nothing needs it after a save or a purchase, since the record is followed
+
+#### The saved account first
+
+- **At a start a listener hears the account twice: the saved one, then the server's.** The saved one is [the copy](#the-saved-copy) this browser or app keeps. It comes as soon as Firebase has named the person, so what is drawn of them waits for no answer of the server
+
+| | The saved account | The server's |
+|---|---|---|
+| `listen(callback)` | at once, `saved: true` | always, `saved: false`, also when it equals the saved one |
+| `listen({ saved: false }, callback)` | never | always |
+| the `auth` and `usage` bindings | at once, `auth.saved` is true | always, `auth.saved` is false |
+| `omega.auth.user`, `state`, `settled`, `getUser()` | never | always |
+
+- **A listener that draws takes both. One that acts is set with `{ saved: false }`**: it sends, pays, deletes, leads away, or tells another service who is here. The rule for a page: [page-contract.md](../web/page-contract.md#what-a-page-draws-in-code)
+- **Draw from the `user` the listener is handed.** `omega.auth.user` is the last account the server told of. While another person's record is on its way it is still the one before on a page, and the signed-out one in desktop's main process and the extension's background
+- The saved person is a `User`. A paid plan in it counts until its renewal date, as in [a stale account](#an-account-that-cannot-be-read), and it may do no more than a kept plan may
+- `last` works as for any state: the saved person first, then the same person again. A listener with `{ saved: false }` never has a saved state as its `last`
+- It is told once for each sign-in, and to a listener that is set later too, as long as the server's account is not there
+- Somebody who comes back before the other person's record has landed is told again at once
+- With no answer from the server the last known account lands after it, `stale: true` and `saved: false`
 
 #### `getUser()`: the person, once
 
 - `await omega.auth.getUser()` answers the `User`, the signed-out one with nobody signed in. It is for one question, such as before a request. Whatever is drawn listens
 - It waits while a sign-in is on its way to land, one that begins meanwhile included. So right after a sign-in it answers the new person, and between two people never "nobody"
 - It never rejects. On a page whose start failed it never answers; `omega.ready` rejects and says why
-- `omega.auth.settled` waits for the first state alone, and `omega.auth.user` is the person at this moment
+- `omega.auth.settled` waits for the first landed state alone, and `omega.auth.user` waits for nothing. So after an `await` ask `(await omega.auth.getUser()).uid` whether the person is still the same, never `omega.auth.user`
 
 #### Sign-in and sign-out by one name
 
@@ -139,8 +159,11 @@ const { user } = omega.auth;
 
 ### The saved copy
 
-- Each place that holds an account keeps a small copy of it, made by `savedAccount(user)` in `packages/account/src/saved-account.js`, or `null` with nobody signed in: `{ user: { authenticated, uid, email, profile: { displayName, photoURL }, subscription, roles, usage } }`
-- No token, no API key, no address and no agreement is in it. Code that wants the record reads `omega.auth.user`
+- Each place that holds an account keeps a copy of it, made by `savedAccount(user)` in `packages/account/src/saved-account.js`: `{ user: { authenticated, uid, email, profile: { displayName, photoURL }, ...the whole record } }`, or `null` with nobody signed in
+- **The secrets are left out.** `$secret` in the account's schema alone names them: `api.privateKey`, and every key called `token` under `connections`. Each reads `null`, and its key is there
+  - So a secret that reads `null` in a saved or a stale account says nothing of whether the person has one: only an account that was read does
+  - omega cannot know a secret in a field of the brand's own, so that one is saved with the rest. Keep such a value in a record only your backend reads
+- `plan`, `active` and the other getters are not in it. They are worked out as it is read, so a plan whose date has passed reads `basic`
 
 | Where | It is kept in |
 |---|---|
@@ -152,11 +175,14 @@ const { user } = omega.auth;
 |---|---|
 | Firebase names somebody who is not the saved person | the first four parts at once, before the record is read: a page left right then has saved the right person already |
 | a good read, or a change the listeners hear | all of it |
-| a read the rules refused | the first four, so the plan is gone |
+| a read the rules refused | the first four, so the record is gone |
 | a read with no answer | nothing |
 | a sign-out | `null` |
 
-- Its readers are a start that cannot read the account, the early script of every web page ([bindings.md](bindings.md#the-early-script)), and the error reports, which name the person before the account has landed
+- Its readers are the listeners and the bindings at each start ([above](#the-saved-account-first)), a start that cannot read the account, the early script of every web page ([bindings.md](bindings.md#the-early-script)), and the error reports, which name the person before the account has landed
+- A copy that holds no record is told to no listener, since Basic would be a guess. Nor is the smaller copy of an older omega, but its plan still counts when the account cannot be read
+- A copy that cannot be written holds nobody up and shows no message: the last one that was written stays. A new account's is about 2,570 characters, and a browser gives a site about 5 MB
+- A value of Firestore's own kind in a brand's field, a reference or a timestamp, comes back from it as plain data
 
 ### The activity request (`activity.js`)
 
@@ -167,7 +193,7 @@ const { user } = omega.auth;
 - **Nothing waits for it.** When it fails nobody is signed out or sent away, and the next page load sends it again
 - It is silent when the account read was denied, on a page whose policy is `unauthenticated` (the next page sends it), and on one whose policy is `disabled`
 - **`omega.auth.sendActivity({ consent })`** sends it now, with ticks of the caller's own: `{ source, legal: { granted, text }, marketing: { granted, text } }`. The `/agree` page calls it. It rejects with the request's error
-- **`omega.auth.settleTerms()`** answers whether the person has agreed: at once when the record says so, else once the backend has answered this page's request. `/token` and `/agree` wait on it
+- **`omega.auth.settleTerms()`** answers whether the person has agreed: at once when the record says so, else once the backend has answered this page's request. It waits for a sign-in that is on its way, and answers for that person. `/token` and `/agree` wait on it
 - **A brand with no backend sends none.** Each build says whether the brand declares a backend target, as `omega.config.backend`
   - The ticks of a sign-up stay in the browser, under the person's uid. They go out on a later visit, once the brand has a backend
   - Nobody is led to `/agree`, since only a backend can say no, and `settleTerms()` answers `true` at once
@@ -221,9 +247,25 @@ const { user } = omega.auth;
 - The word for how a Firebase user signs in: `email` for a password, else the id of the first provider the account lists, such as `google.com`. It is `undefined` for an account that names none
 - An app signs in with a token, so only the account itself can say it. The `login` event of an extension and of a desktop app takes the word from here, and so does the backend's `sign_up` ([analytics.md](../shared/analytics.md#identity-is-not-an-event))
 
-## Forms (`form-manager.js`, `field-error.js`, `form-focus.js`, `file-accept.js`)
+## Forms (`form-manager.js`, `field-error.js`, `form-focus.js`, `file-accept.js`, `form-secrets.js`, `form-fields.js`)
 
 - **Class**: `FormManager`, one per form: `new FormManager(omega, '#my-form', options)`. How a page holds its submit button back: [page-contract.md](../web/page-contract.md#5-forms-gate-their-submit-control)
+- **Every form uses it, on every target.** A website's page, a desktop window and an extension's page import it alike: `import { FormManager } from '@omega.js/client/modules/form-manager.js'`
+  - A brand installs nothing for that and never lists `@omega.js/client`: each build takes the client from omega's own folder, whether omega comes from npm or from a folder on your computer
+  - The `.js` stands in the path of every module of the client
+- **`warnOnUnsavedChanges`**, on by default, asks before a person leaves a form they typed in. A form nobody touched, or that was sent, asks nothing
+  - On a website, and on an extension's page in a tab, the browser asks in its own words
+  - In a desktop app the window asks: "Leave without saving?" ([windows.md](../desktop/windows.md#a-form-somebody-typed-in))
+  - A form that leads away with what was typed calls `setDirty(false)` first, or turns the option off
+  - A `submit` handler that throws saved nothing, and one that answers `false` saved nothing either, such as a "send a test" button. The words stay, the form can be sent, and the page still asks
+- **A form fills itself from the page's address**, each parameter in the field of that name: `/contact?email=...` fills `email`. The parameters of ads and campaigns are left alone
+  - A group of checkboxes is filled from an address that names it once for each ticked box
+  - A parameter that names no field, or names a file field, changes nothing, so a broken link never holds a form
+- **A handler gets the fields nested**: `user.email` is `{ user: { email } }`, and a group of checkboxes is one object of booleans. `fieldsByName(data)` of `form-fields.js` answers them by field name again
+- **On a dev build it logs each change and each submit**, for whoever builds the form. In every line it prints, `setData()` included, `[hidden]` stands for the value of a secret field, and an empty one stays empty
+  - A field is secret by the last part of its name (`password`, `token`, `secret` and the like), or because it began as a password field. The eye button changes nothing of that
+  - What a handler of your own prints is yours: it gets the real values
+  - A production build has none of these lines
 - **A form is emptied when somebody signs in who is not the last person this page has seen**, before the bindings and the listeners fill it. The values go, and the field errors, the "unsaved" mark and the end of a form that was sent with them
   - A visitor's words stay for whoever signs in. A person's own stay through a new plan, a sign-out and their own return
   - Words typed after somebody signed out go too when another person signs in: the page cannot tell whose they are
@@ -519,7 +561,10 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 ## Features (`features.js`) — the features contract in the browser
 
 - **Shape**: a plain re-export, not a class — `import { resolveFeatures } from '@omega.js/client/modules/features.js'`
-- **Exposes**: `isCountedFeature`, `isPacedFeature`, `featureMirrors`, `featureOverride`, `featureCounters`, `productFeatureValue`, `daysInMonth`, `dayShare`, `nextReset`, `resolveFeature`, `resolveFeatures`
+- **Exposes**: `isCountedFeature`, `isPacedFeature`, `featureMirrors`, `featureOverride`, `featureCounters`, `currentUsage`, `leftovers`, `isOfPeriod`, `productFeatureValue`, `daysInMonth`, `dayShare`, `nextReset`, `periodStart`, `resolveFeature`, `resolveFeatures`
+- **A count is of the day and the month of its last use** ([the rule](../backend/usage-rate-limiting.md#two-counters-and-the-days-share)), and each of these reads it that way, now or at the moment handed in:
+  - `featureCounters(account, id, now)` answers one feature's `{ monthly, daily, total }`, and `currentUsage(account, now)` the account's whole `usage`, its overrides as they stand. A page that shows the numbers itself takes them from one of the two.
+  - `leftovers(counters, now)` names which of `'monthly'` and `'daily'` are old. `isOfPeriod(counters, period, now)` says whether the last use was in this `'day'` or `'month'`, and `periodStart(period, now)` when that one began.
 - **Why it exists**: the derivations live ONCE, in `@omega.js/account` — the same module @omega.js/backend's `consume` gate reads — so the number that refuses a request and the number a usage card draws can never be two different numbers. `@omega.js/account` is a private package a consumer's install never resolves by name, and this package's dist carries it vendored, so this module is the DOOR a frontend goes through. Same idiom as `analytics.js` fronting `@omega.js/analytics` ([#647](https://github.com/omegajs-dev/omega/issues/647))
 - **The catalog is config**, not a module export: `omega.config.features`, which the embedding framework's build bridges in beside `omega.config.payment`
 - **`resolveFeature(id, { catalog, product, account, now })`** returns everything a surface needs to speak about one feature: `{ id, name, icon, definition, counted, paced, mirror, value, limit, planLimit, override, used, left, total, day: { limit, used, left } }`. `-1` is the unlimited sentinel wherever a limit or a remainder can appear

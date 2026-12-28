@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "batch": { "maxBatches": 20 },
   "hooks": {
     "beforeInstall": [
       { "command": "echo \"FUNCTIONS_DISCOVERY_TIMEOUT=120\" >> \"$GITHUB_ENV\"" },

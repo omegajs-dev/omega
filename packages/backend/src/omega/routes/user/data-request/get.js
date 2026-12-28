@@ -1,4 +1,10 @@
+import account from '../../../helpers/account.js';
 import { mailName } from '../../../libraries/email/constants.js';
+
+const { withoutSecrets } = account;
+
+// The person's own record, which goes out without its secrets, a brand's own query for it included
+const OWN_RECORD = 'users/{uid}';
 
 /**
  * GET /user/data-request - Check data request status or download data
@@ -40,9 +46,10 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Status check — return the doc as-is
   if (data.action !== 'download') {
+    // Never printed: it holds the person's own words
     return ctx.respond({
-      request: { id: requestId, ...request },
-    });
+      request: { ...request, id: requestId },
+    }, { log: false });
   }
 
   // Download action — only allowed when status is 'completed'
@@ -52,7 +59,7 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Build query list: @omega.js/backend defaults + project-specific queries from config
   const defaultQueries = [
-    { path: 'users/{uid}', redact: ['api.privateKey'] },
+    { path: OWN_RECORD },
     { collection: 'data-requests', where: [['owner', '==', '{uid}']] },
     { collection: 'payments-intents', where: [['owner', '==', '{uid}']] },
     { collection: 'payments-orders', where: [['owner', '==', '{uid}']] },
@@ -102,9 +109,9 @@ export default async ({ ctx, omega, user, data }) => {
         return;
       }
 
-      const docData = result.data();
+      const docData = q.path === OWN_RECORD ? withoutSecrets(result.data()) : result.data();
 
-      // Redact sensitive fields
+      // Redact the fields a brand's own query names
       if (q.redact) {
         for (const fieldPath of q.redact) {
           const parts = fieldPath.split('.');
@@ -128,7 +135,7 @@ export default async ({ ctx, omega, user, data }) => {
     const docs = [];
 
     result.forEach(doc => {
-      docs.push({ id: doc.id, ...doc.data() });
+      docs.push({ ...doc.data(), id: doc.id });
     });
 
     exported[q.collection] = docs;
@@ -180,7 +187,7 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Never printed: it is the person's whole account
   return ctx.respond({
-    request: { id: requestId, ...request, downloads: downloads },
+    request: { ...request, id: requestId, downloads: downloads },
     data: exported,
   }, { log: false });
 };

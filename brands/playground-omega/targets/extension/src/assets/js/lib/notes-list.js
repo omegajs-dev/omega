@@ -18,14 +18,24 @@ export function mountNotes({ omega }) {
   const $empty = document.getElementById('notes-empty');
 
   const load = async () => {
-    const { uid } = omega.auth.user;
+    // Once the server has said who is there: the listener below hears the saved account first
+    const { authenticated, uid } = await omega.auth.getUser();
+
+    if (!authenticated) {
+      return;
+    }
+
     const { notes } = await askBackground(omega, 'notes:list');
 
-    // Somebody else can have signed in meanwhile
-    if (omega.auth.user.uid === uid) {
+    // Somebody else can have signed in meanwhile. Whoever is still signing in is waited for: the
+    // page can show their saved account already
+    if ((await omega.auth.getUser()).uid === uid) {
       renderNotes({ omega, $list, $empty, notes });
     }
   };
+
+  // What could not be done, told in the corner of the page
+  const tell = (error) => omega.utilities.showNotification(error.message, { type: 'danger' });
 
   // One delegated listener serves every delete button the list ever draws
   $list.addEventListener('click', async (event) => {
@@ -39,19 +49,20 @@ export function mountNotes({ omega }) {
 
     try {
       await askBackground(omega, 'notes:delete', { id: $button.dataset.noteDelete });
-      await load();
+      await load().catch(tell);
     } catch (error) {
       $button.disabled = false;
-      omega.utilities.showNotification(error.message, { type: 'danger' });
+      tell(error);
     }
   });
 
   // FormManager owns the submit lifecycle; a throw here is the error it shows
-  const form = new FormManager(omega, $form, { resetOnSuccess: true, warnOnUnsavedChanges: false });
+  const form = new FormManager(omega, $form, { resetOnSuccess: true });
 
   form.on('submit', async ({ data }) => {
     await askBackground(omega, 'notes:create', { text: data.text });
-    await load();
+    // The note is stored: a list that cannot be read now is no failed save
+    await load().catch(tell);
   });
 
   // A signed-in user gets their list, a signed-out one an empty list (the view's
@@ -69,7 +80,7 @@ export function mountNotes({ omega }) {
       return;
     }
 
-    load().catch((error) => omega.utilities.showNotification(error.message, { type: 'danger' }));
+    load().catch(tell);
   });
 
   return load;

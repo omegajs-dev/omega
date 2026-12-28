@@ -12,12 +12,11 @@
  */
 const { createServer } = require('node:http');
 const { emitKeypressEvents } = require('node:readline');
-const { dirname } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { googleScopes, heldFile, noteMissing, permissionById, refusedCall } = require('@omega.js/config');
-const { replaceJson } = require('@omega.js/devkit/write-json');
+const { replacePrivateJson } = require('@omega.js/devkit/write-json');
 const { isInteractive, getPromptStreams, openOrPrint } = require('@omega.js/devkit/prompt');
 
 const { callText } = require('./key-permissions.js');
@@ -166,12 +165,9 @@ class GoogleOAuth2Client {
       return;
     }
 
-    // Owner-only dir + file, since the store holds a refresh token with every permission of the manager
-    fs.mkdirSync(dirname(this.tokenStorePath), { recursive: true, mode: 0o700 });
+    // The owner's alone, since the store holds a refresh token with every permission of the manager
     const existing = this.loadStoredTokens() || {};
-    replaceJson(this.tokenStorePath, { ...existing, ...tokens }, { mode: 0o600 });
-    // mkdir's mode only applies at creation, so tighten a pre-existing folder too
-    fs.chmodSync(dirname(this.tokenStorePath), 0o700);
+    replacePrivateJson(this.tokenStorePath, { ...existing, ...tokens });
   }
 
   /**

@@ -103,7 +103,7 @@ window.__omega = {
     // Sent as the new account's state is heard, which makes it the one request of that state:
     // the client sends its own, with no ticks, only after every listener has heard
     await new Promise((resolve, reject) => {
-      const stop = omega.auth.listen({}, ({ user }) => {
+      const stop = omega.auth.listen({ saved: false }, ({ user }) => {
         if (user.uid === uid) {
           stop();
           omega.auth.sendActivity({ consent: SIGNUP_TICKS }).then(resolve, reject);

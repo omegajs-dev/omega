@@ -6,7 +6,7 @@
 // construction: file: specs, and a registry stub on an ephemeral 127.0.0.1 port.
 // Every npm runs on npmEnv's PATH, which holds no npu and no Socket Firewall.
 
-const { describe, test, mkTmp, writeLinkedTree, start, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, start, ownEnv, silentWatch, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -18,6 +18,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { startRegistry, npmEnv } = require('@omega.js/devkit/test/loopback-registry');
 const { recordTools, NO_RECORDED_TOOLS, OWN_NPM } = require('@omega.js/devkit/test/recorded-tools');
 const local = require('../../../src/local');
+const { savesTold } = require('../../../src/test/saves-told.js');
 const { assertBrandLockfile } = require('../../../src/brand-version');
 const { regenerateLockfile } = require('../../../src/lockfile');
 const { day, agedPackage, youngReleases, WAITS_BUT_OWN, noExcludeList } = require('../../lib/_aged-package.js');
@@ -72,10 +73,8 @@ const PASS_TIMEOUT = 5000;
 function vendorScratch({ withSrc = true } = {}) {
   const scratch = mkTmp('omega-vendor-prop-');
   const packagesDir = path.join(scratch, 'packages');
-  // withSrc: false → no real fs watcher installs, so poke()-driven tests
-  // exercise the pass machinery alone (macOS FSEvents can replay the recent
-  // mkdir as a spurious event under load — a real watcher on the scratch dir
-  // makes poke-based assertions racy)
+  // withSrc: false → nothing is watched, so poke()-driven tests exercise the
+  // pass machinery alone
   fs.mkdirSync(withSrc ? path.join(packagesDir, 'devkit', 'src') : packagesDir, { recursive: true });
   return { packagesDir };
 }
@@ -465,10 +464,8 @@ describe('local', () => {
     local.releaseWatchLock(scratch);
   });
 
-  // The pass/debounce/coalesce logic is tested through poke() — the documented
-  // seam the real fs watchers feed (macOS FSEvents streams activate
-  // asynchronously, so a write landing right after fs.watch() can be lost;
-  // the one integration test below covers the fs layer flake-free).
+  // The passes are tested through poke(), the documented seam: which change comes
+  // when is the case's own. The last case of them saves a real file.
   test('startVendorPropagation watches only packages with an existing src/', () => {
     const { packagesDir } = vendorScratch();
     const propagation = local.startVendorPropagation({
@@ -491,7 +488,7 @@ describe('local', () => {
       packages: ['devkit'],
       dependents: [{ name: 'backend', dir: '/x' }, { name: 'client', dir: '/y' }],
       runPrepare: async (dependent) => { calls.push(dependent.name); },
-      debounceMs: 25,
+      quietMs:25,
     });
     try {
       propagation.poke('devkit');
@@ -503,7 +500,7 @@ describe('local', () => {
     }
   });
 
-  test('rapid changes inside the debounce window coalesce into one pass', async (t) => {
+  test('rapid changes inside the quiet time coalesce into one pass', async (t) => {
     const { packagesDir } = vendorScratch({ withSrc: false });
     const calls = [];
     const propagation = local.startVendorPropagation({
@@ -511,7 +508,7 @@ describe('local', () => {
       packages: ['devkit'],
       dependents: [{ name: 'backend', dir: '/x' }],
       runPrepare: async (dependent) => { calls.push(dependent.name); },
-      debounceMs: 50,
+      quietMs:50,
     });
     try {
       propagation.poke('devkit');
@@ -537,7 +534,7 @@ describe('local', () => {
         calls.push(dependent.name);
         resolvers.push(resolve);
       }),
-      debounceMs: 25,
+      quietMs:25,
     });
     try {
       propagation.poke('devkit');
@@ -547,7 +544,7 @@ describe('local', () => {
       // they must fold into ONE follow-up, not one pass per change
       propagation.poke('devkit');
       propagation.poke('devkit');
-      await delay(100); // let their debounce fire and mark the run pending
+      await delay(100); // let their quiet time end, the first pass still running
       resolvers.shift()();
 
       await t.waitFor(() => assert.ok(calls.length === 2, 'the follow-up pass'), { timeout: PASS_TIMEOUT });
@@ -574,7 +571,7 @@ describe('local', () => {
         }
       },
       log: (line) => logs.push(line),
-      debounceMs: 25,
+      quietMs:25,
     });
     try {
       propagation.poke('devkit');
@@ -594,7 +591,7 @@ describe('local', () => {
       packages: ['devkit'],
       dependents: [{ name: 'backend', dir: '/x' }],
       runPrepare: async (dependent) => { calls.push(dependent.name); },
-      debounceMs: 25,
+      quietMs:25,
     });
     propagation.close();
     propagation.poke('devkit');
@@ -602,44 +599,30 @@ describe('local', () => {
     assert.deepStrictEqual(calls, []);
   });
 
-  test('the real fs watch feeds the same pipeline (recursive, by package name)', async (t) => {
+  test('one save deep in a package, told by nothing, prepares the packages that hold a copy of it, once', async (t) => {
+    silentWatch(t);
     const { packagesDir } = vendorScratch();
+    const file = path.join(packagesDir, 'devkit', 'src', 'nested', 'deep.js');
+    jetpack.write(file, '// v1\n');
+    // What each dependent carries in its dist is what makes a change its own
+    const dependents = Object.entries({ backend: 'devkit', client: 'config' }).map(([name, vendored]) => {
+      const dir = path.join(packagesDir, name);
+      jetpack.dir(path.join(dir, 'dist', 'vendor', vendored));
+      return { name, dir };
+    });
     const calls = [];
     const propagation = local.startVendorPropagation({
       packagesDir,
       packages: ['devkit'],
-      dependents: [{ name: 'backend', dir: '/x' }, { name: 'client', dir: '/y' }],
+      dependents,
       runPrepare: async (dependent) => { calls.push(dependent.name); },
-      debounceMs: 25,
     });
-    try {
-      // A nested dir proves recursive: true carries. FSEvents activates
-      // asynchronously, so keep editing until the pipeline reacts instead of
-      // trusting the first write to be seen.
-      const deepDir = path.join(packagesDir, 'devkit', 'src', 'nested');
-      fs.mkdirSync(deepDir, { recursive: true });
-      const target = path.join(deepDir, 'deep.js');
-      const start = Date.now();
-      let version = 0;
-      while (calls.length === 0) {
-        if (Date.now() - start > 10000) {
-          throw new Error('fs.watch never delivered an event');
-        }
-        fs.writeFileSync(target, `// v${version += 1}\n`);
-        await delay(200);
-      }
+    t.after(() => propagation.close());
 
-      // Late events may run extra passes, so assert structure, not pass count:
-      // every completed pass covers both dependents in order.
-      await t.waitFor(() => assert.ok(calls.length >= 2, 'the first pass to complete'), { timeout: PASS_TIMEOUT });
-      await delay(300);
-      assert.ok(calls.length >= 2, 'at least one full pass ran');
-      for (let i = 0; i + 1 < calls.length; i += 2) {
-        assert.deepStrictEqual(calls.slice(i, i + 2), ['backend', 'client'], `pass ${i / 2} covers both dependents in order`);
-      }
-    } finally {
-      propagation.close();
-    }
+    fs.writeFileSync(file, '// v2\n');
+    await t.waitFor(() => assert.ok(calls.length >= 1, 'the pass of the one save'), { timeout: SPAWN_TIMEOUT });
+    await savesTold();
+    assert.deepStrictEqual(calls, ['backend']);
   });
 
   // ---- restoreRegistrySpecs (the publish-day inverse)

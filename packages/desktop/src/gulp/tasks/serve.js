@@ -9,6 +9,7 @@ const logger = build.logger('serve');
 const { exitOnStop } = require('@omega.js/devkit/stop-signals');
 const { startProgram } = require('@omega.js/devkit/start-program');
 const { watchEnvChain } = require('@omega.js/devkit/env-watch');
+const { shownArgv } = require('../../utils/shown-argv.js');
 
 const projectRoot = build.getRootPath('project');
 
@@ -58,22 +59,23 @@ function resolveElectron(projectRoot) {
 
 /**
  * devkit's `.env` watcher, bound to this target. It has NO consumer on desktop:
- * the dev build is ONE-SHOT and done before this arms, and electron gets a
- * SNAPSHOT of process.env, so a reload never reaches the running app. It becomes
- * real the day desktop grows a watch+rebuild lane; until then, do not claim
- * desktop in the reload-lane docs.
+ * the dev build is ONE-SHOT and done before this arms, and electron gets a SNAPSHOT
+ * of process.env, so a reload never reaches the running app. Until desktop grows a
+ * watch+rebuild lane, do not claim it in the reload-lane docs.
  * @param {string} root - the target root
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts
  * @param {object} [options.env] - the environment reloaded (default: process.env)
+ * @param {number} [options.since] - when that environment was loaded, in ms (default: the call)
  * @returns {{ inputs: Array<{ level: string, file: string }>, close: function }}
  */
-function watchEnvSources(root, { environment, env } = {}) {
+function watchEnvSources(root, { environment, env, since } = {}) {
   return watchEnvChain({
     projectDir: root,
     target: 'desktop',
     environment,
     env,
+    since,
     log: (line) => logger.log(line),
   });
 }
@@ -84,7 +86,7 @@ function start(ports, done) {
 
   // PRE-WIRING, no consumer yet: the build above already ran one-shot and the
   // electron child below snapshots env at spawn. See watchEnvSources.
-  watchEnvSources(projectRoot);
+  watchEnvSources(projectRoot, { since: performance.timeOrigin });
 
   // Resolve the electron binary from the consumer project (see resolveElectron).
   let electronBin;
@@ -105,7 +107,7 @@ function start(ports, done) {
   }
   const electronArgs = ['.', ...extraArgs];
 
-  logger.log(`Spawning electron: ${electronBin} ${electronArgs.join(' ')} (cwd=${projectRoot})`);
+  logger.log(`Spawning electron: ${electronBin} ${shownArgv(electronArgs, build.getConfig())} (cwd=${projectRoot})`);
 
   const childEnv = Object.assign({}, process.env, {
     OMEGA_LIVERELOAD_PORT: String(port),

@@ -15,7 +15,6 @@ require('../lib/_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const { bundle, formatBytes } = require('../../src/bundle.js');
 const { START_MARKER, END_MARKER } = require('../../src/strip-dev-blocks.js');
@@ -48,15 +47,6 @@ function makeSources(files) {
 
 function outdirFor(name) {
   return path.join(TEMP, `out-${name}-${counter += 1}`);
-}
-
-// Watch builds land asynchronously — `context.watch()` runs the startup build
-// itself and resolves before it finishes — so every watch assertion polls for
-// the output rather than reading it straight after the call.
-const WATCH_TIMEOUT = 10000;
-
-function reads(file, text) {
-  return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(text);
 }
 
 // esbuild's node API snapshots the working directory at MODULE LOAD, so at the
@@ -264,51 +254,6 @@ describe('bundle', () => {
       }), { message: /Could not resolve "totally-not-a-framework-dep"/ });
   });
 
-  test('watch mode rebuilds on a file change, and dispose stops it', async (t) => {
-    const frameworkRoot = makeFramework();
-    const sources = makeSources({ 'entry.js': 'export default "FIRST_SENTINEL";\n' });
-    const entry = path.join(sources, 'entry.js');
-    const outdir = outdirFor('watch');
-    const outfile = path.join(outdir, 'entry.js');
-
-    const result = await bundle({ frameworkRoot, entries: [entry], outdir, format: 'esm', mode: 'watch' });
-    try {
-      await t.waitFor(() => assert.ok(reads(outfile, 'FIRST_SENTINEL'), 'the startup build'), { timeout: WATCH_TIMEOUT });
-
-      fs.writeFileSync(entry, 'export default "SECOND_SENTINEL";\n');
-      await t.waitFor(() => assert.ok(reads(outfile, 'SECOND_SENTINEL'), 'the rebuild after the change'), { timeout: WATCH_TIMEOUT });
-    } finally {
-      await result.dispose();
-    }
-
-    // Disposed: a further change writes nothing.
-    fs.writeFileSync(entry, 'export default "THIRD_SENTINEL";\n');
-    await delay(300);
-    assert.doesNotMatch(fs.readFileSync(outfile, 'utf8'), /THIRD_SENTINEL/, 'the watcher stopped');
-  });
-
-  test('a watch build is a dev build: readable, sourcemapped, dev blocks intact', async (t) => {
-    const frameworkRoot = makeFramework();
-    const sources = makeSources({
-      'entry.js': `${START_MARKER}\nconsole.log("DEV_ONLY_SENTINEL");\n${END_MARKER}\nexport default "KEPT";\n`,
-    });
-    const outdir = outdirFor('watch-dev');
-
-    const result = await bundle({
-      frameworkRoot,
-      entries: [path.join(sources, 'entry.js')],
-      outdir,
-      format: 'esm',
-      mode: 'watch',
-    });
-    try {
-      await t.waitFor(() => assert.ok(reads(path.join(outdir, 'entry.js'), 'DEV_ONLY_SENTINEL'), 'the startup build'), { timeout: WATCH_TIMEOUT });
-      assert.ok(fs.existsSync(path.join(outdir, 'entry.js.map')));
-    } finally {
-      await result.dispose();
-    }
-  });
-
   test('a build with no frameworkRoot fails loudly rather than guessing where esbuild lives', async () => {
     await assert.rejects(bundle({ entries: [], outdir: outdirFor('no-root') }), { message: /frameworkRoot/ });
   });
@@ -328,74 +273,6 @@ describe('bundle', () => {
         format: 'esm',
         [key]: false,
       }), { message: new RegExp(`\\b${key}\\b`) }, `passing ${key} must throw, naming it`);
-    }
-  });
-
-  test('an unknown mode throws rather than silently returning a one-shot build with no dispose', async () => {
-    const frameworkRoot = makeFramework();
-    const sources = makeSources({ 'entry.js': 'export default 1;\n' });
-
-    await assert.rejects(bundle({
-        frameworkRoot,
-        entries: [path.join(sources, 'entry.js')],
-        outdir: outdirFor('bad-mode'),
-        format: 'esm',
-        mode: 'wathc',
-      }), { message: /wathc/ });
-  });
-
-  test('a watch start over a BROKEN file still returns a live watcher, so fixing the file rebuilds', async (t) => {
-    const frameworkRoot = makeFramework();
-    const sources = makeSources({ 'entry.js': 'export default "UNCLOSED;\n' });
-    const entry = path.join(sources, 'entry.js');
-    const outdir = outdirFor('watch-broken');
-    const outfile = path.join(outdir, 'entry.js');
-
-    // The first build FAILS. esbuild reports it through its own channel; bundle()
-    // must not throw it back out, because that would leak the context and leave
-    // the dev lane with no watcher at all.
-    const result = await bundle({
-      frameworkRoot,
-      entries: [entry],
-      outdir,
-      format: 'esm',
-      mode: 'watch',
-    });
-    try {
-      assert.strictEqual(typeof result.dispose, 'function', 'a dispose came back');
-
-      fs.writeFileSync(entry, 'export default "FIXED_SENTINEL";\n');
-      await t.waitFor(() => assert.ok(reads(outfile, 'FIXED_SENTINEL'), 'the rebuild after the syntax error was fixed'), { timeout: WATCH_TIMEOUT });
-    } finally {
-      await result.dispose();
-    }
-  });
-
-  test('starting a watch builds ONCE: one timing line, not two', async (t) => {
-    const frameworkRoot = makeFramework();
-    const sources = makeSources({ 'entry.js': 'export default "ONCE";\n' });
-    const outdir = outdirFor('watch-once');
-
-    const lines = captureConsole(t);
-    const timingLines = () => lines.filter((line) => line.includes(':bundle]'));
-
-    const result = await bundle({
-      frameworkRoot,
-      entries: [path.join(sources, 'entry.js')],
-      outdir,
-      format: 'esm',
-      mode: 'watch',
-    });
-
-    try {
-      // The startup build is asynchronous, so wait for its line and then let the
-      // machine settle: a second startup build would land in that window.
-      await t.waitFor(() => assert.ok(timingLines().length >= 1, 'the startup timing line'), { timeout: WATCH_TIMEOUT });
-      await delay(500);
-      const timing = timingLines();
-      assert.strictEqual(timing.length, 1, `exactly one timing line, got ${timing.length}: ${JSON.stringify(timing)}`);
-    } finally {
-      await result.dispose();
     }
   });
 

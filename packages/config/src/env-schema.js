@@ -11,10 +11,11 @@
  * of one kind sit in env-schema-*.js. Every field: docs/shared/config.md § The env schema.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
-const { SERVICE_SWITCHES, holds, onUnlessOff, chosen, hasTarget, ships, realProject, all, asks } = require('./env-when.js');
+const { SERVICE_SWITCHES, holds, onUnlessOff, chosen, hasTarget, ships, namesAppleApps, realProject, all, any, asks } = require('./env-when.js');
 const { ENV_GROUPS, envFileGroups } = require('./env-groups.js');
 const { BACKEND, DOMAIN_ON, ACCOUNT_KEYS, SERVICE_ACCOUNT_KEYS, SIGN_INS } = require('./env-schema-accounts.js');
-const { APPLE_SIGNING, APPLE_FILE_KEYS } = require('./env-schema-apple.js');
+const { APPLE_SIGNING, APPLE_FILE_KEYS, APPLE_PUSH_ROWS } = require('./env-schema-apple.js');
+const { MACHINE_KEYS } = require('./env-schema-machine.js');
 const { WINDOWS_SIGNING_KEYS } = require('./env-schema-windows.js');
 const { STORE_KEYS } = require('./env-schema-stores.js');
 
@@ -29,8 +30,7 @@ const GOOGLE_ASKS = asks({
   search: SERVICE_SWITCHES.search,
   advertising: holds('advertising.providers.adsense.client'),
 });
-const APPLE_ASK = asks({ certificates: all(SERVICE_SWITCHES.certificates, hasTarget('desktop', 'mobile')) });
-const GA4_STREAM = holds('analytics.providers.google.id');
+const APPLE_ASK = asks({ certificates: all(SERVICE_SWITCHES.certificates, any(hasTarget('desktop', 'mobile'), namesAppleApps())) });
 
 const ENV_SCHEMA = [
   // ── omega — the keys OMEGA mints for itself ──────────────────────────────
@@ -293,7 +293,7 @@ const ENV_SCHEMA = [
     hint:        'Membership details shows the 10-character Team ID',
     description: 'Apple Developer team id the desktop build signs under. Required once the brand declares Apple signing (certificates.providers.apple): an `omega deploy` that cannot push it ships an unsigned mac build.',
   },
-  ...APPLE_FILE_KEYS,
+  ...APPLE_FILE_KEYS, ...APPLE_PUSH_ROWS,
 
   // ── desktop-publishing — the Windows + Linux halves of a desktop release ──
   ...WINDOWS_SIGNING_KEYS,
@@ -396,96 +396,7 @@ const ENV_SCHEMA = [
   },
 
   // ── machine-owned: written by a service on its first real run ────────────
-  {
-    name:        'ACCOUNT_PASSWORD_SEED',
-    owner:       'account',
-    targets:     [],
-    group:       'machine',
-    secret:      true,
-    required:    false,
-    description: 'Seed the account service derives every brand-owned account password from — generated on the first run that needs one.',
-  },
-  {
-    name:        'CSC_KEY_PASSWORD',
-    owner:       'certificates',
-    answerLevel: 'company',
-    targets:     ['desktop'],
-    group:       'machine',
-    secret:      true,
-    required:    false,
-    requiredWhen: APPLE_SIGNING,
-    delivery:    { desktop: 'ci' },
-    description: "Password of the desktop signing certificate the certificates service created; electron-builder reads it at package time. Required once the brand declares Apple signing (certificates.providers.apple): an `omega deploy` that cannot push it ships an unsigned mac build.",
-  },
-  {
-    name:        'VAPID_PRIVATE_KEY',
-    owner:       'cloud',
-    targets:     [],
-    group:       'machine',
-    secret:      true,
-    required:    false,
-    description: 'Private half of the Web Push key pair — the Firebase console shows it once, so the cloud service persists it here (the public half lives in omega.json5).',
-  },
-  {
-    name:        'GOOGLE_ANALYTICS_SECRET_WEB',
-    owner:       'analytics',
-    targets:     ['web'],
-    group:       'machine',
-    secret:      true,
-    required:    false,
-    // No delivery and no requiredWhen: a page reports through its own Google tag, so no web code reads this key.
-    deliverAs:   'GOOGLE_ANALYTICS_SECRET',
-    description: "Measurement Protocol secret of the web target's GA4 stream: the analytics service keeps it in the brand .env, and it is sent nowhere, because a web page reports through its own Google tag.",
-  },
-  {
-    name:        'GOOGLE_ANALYTICS_SECRET_BACKEND',
-    owner:       'analytics',
-    targets:     ['backend'],
-    group:       'machine',
-    secret:      true,
-    required:    false,
-    requiredWhen: GA4_STREAM,
-    delivery:    { backend: 'env' },
-    deliverAs:   'GOOGLE_ANALYTICS_SECRET',
-    description: "Measurement Protocol secret of the backend target's GA4 stream — delivered as GOOGLE_ANALYTICS_SECRET on every verb (composed into dist/.env for backend, loaded into process.env for the others).",
-  },
-  {
-    name:        'GOOGLE_ANALYTICS_SECRET_DESKTOP',
-    owner:       'analytics',
-    targets:     ['desktop'],
-    group:       'machine',
-    secret:      true,
-    publicAtRest: true,
-    required:    false,
-    requiredWhen: GA4_STREAM,
-    delivery:    { desktop: 'bake' },
-    deliverAs:   'GOOGLE_ANALYTICS_SECRET',
-    description: "Measurement Protocol secret of the desktop target's GA4 stream — delivered as GOOGLE_ANALYTICS_SECRET on every verb (composed into dist/.env for backend, loaded into process.env for the others).",
-  },
-  {
-    name:        'GOOGLE_ANALYTICS_SECRET_EXTENSION',
-    owner:       'analytics',
-    targets:     ['extension'],
-    group:       'machine',
-    secret:      true,
-    publicAtRest: true,
-    required:    false,
-    requiredWhen: GA4_STREAM,
-    delivery:    { extension: 'bake' },
-    deliverAs:   'GOOGLE_ANALYTICS_SECRET',
-    description: "Measurement Protocol secret of the extension target's GA4 stream — delivered as GOOGLE_ANALYTICS_SECRET on every verb (composed into dist/.env for backend, loaded into process.env for the others).",
-  },
-  {
-    name:        'GOOGLE_ANALYTICS_SECRET_MOBILE',
-    owner:       'analytics',
-    targets:     ['mobile'],
-    group:       'machine',
-    secret:      true,
-    required:    false,
-    // No requiredWhen: MAM is parked (hard rule 4) — nothing mints, delivers or reads this key, so a rule here could only warn forever.
-    deliverAs:   'GOOGLE_ANALYTICS_SECRET',
-    description: "Measurement Protocol secret of the mobile target's GA4 stream — delivered as GOOGLE_ANALYTICS_SECRET on every verb (composed into dist/.env for backend, loaded into process.env for the others).",
-  },
+  ...MACHINE_KEYS,
 
   // ── runtime-resolved: never hand-written into a brand .env ───────────────
   {

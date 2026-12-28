@@ -35,7 +35,7 @@ function Marketing(ctx) {
 }
 
 // ============================================================
-// Contact management (add / sync / remove)
+// Contact management (add / sync / remove / find)
 // ============================================================
 
 /**
@@ -322,6 +322,52 @@ Marketing.prototype.remove = async function (email, { uid } = {}) {
   ctx.debug('Marketing.remove() result:', results);
 
   return results;
+};
+
+/**
+ * Whether an address is on this brand's lists. A plain test run asks no provider, as every
+ * other contact call here.
+ *
+ * @param {string} email - The address
+ * @param {object} [options] - { uid }: the account behind it, which the lines name
+ * @returns {Promise<{ campaigns: object|null, newsletter: object|null }>} Each role as
+ *   `{ listed, status }`, `status` the provider's own word for the contact where it has one, or
+ *   null for a role that was not asked
+ * @throws {Error} When a provider did not answer: never read as "not listed"
+ */
+Marketing.prototype.find = async function (email, { uid } = {}) {
+  const self = this;
+  const ctx = self.ctx.forUser(uid);
+
+  if (isCapturing(ctx)) {
+    ctx.log('Marketing.find(): Skipping providers (testing mode)');
+    return { campaigns: null, newsletter: null };
+  }
+
+  ctx.log(`Marketing.find(): ${enabledProviders(self).join(', ') || 'no providers enabled'}`);
+  ctx.debug('Marketing.find():', { email });
+
+  const [campaigns, newsletter] = await Promise.all(['campaigns', 'newsletter'].map(async (role) => {
+    if (!self.providers[role]) {
+      return null;
+    }
+
+    const contact = await roleProvider(role).findContact(email, { ctx });
+
+    return ROLE_LISTING[role](contact, ctx);
+  }));
+
+  ctx.debug('Marketing.find() result:', { campaigns, newsletter });
+
+  return { campaigns, newsletter };
+};
+
+// What the contact a role's provider holds, or null for none, says of this brand's own list
+const ROLE_LISTING = {
+  // SendGrid holds the contacts of every brand of a company together, so its list says
+  campaigns: (contact, ctx) => ({ listed: !!contact?.list_ids?.includes(roleProvider('campaigns').getListId({ ctx })), status: null }),
+  // A publication is one brand's
+  newsletter: (contact) => ({ listed: !!contact, status: contact?.status || null }),
 };
 
 /**

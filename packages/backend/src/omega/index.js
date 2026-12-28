@@ -13,7 +13,9 @@ const EventEmitter = require('events');
 const jetpack = require('fs-jetpack');
 const firebaseAdmin = require('firebase-admin');
 const { hasOmegaConfig, loadConfig, schemaDefaults, loadEnv, formatErrors, backendProjectType, envEnvironment, envSchemaEntry, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
+const { VISITOR_HEADER } = require('@omega.js/config/edge-key');
 const environment = require('@omega.js/config/environment');
+const { CREDENTIAL_HEADERS } = require('./helpers/log-redaction.js');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
 const printAs = require('./helpers/print-as.js');
 const { envReader, guardIsAdvisory, instanceEnv } = require('./libraries/env.js');
@@ -131,6 +133,7 @@ class Omega extends EventEmitter {
   #storage = null;
   #email = null;
   #ai = null;
+  #push = null;
 
   constructor() {
     super();
@@ -277,12 +280,13 @@ class Omega extends EventEmitter {
       console.warn(`[@omega.js/backend:index] ${e.message}`);
     }
 
-    // The process services, built once; email and ai on their first read (the getters below)
+    // The process services, built once; email, ai and push on their first read (the getters below)
     new UserService(this);
     this.#storage = new Storage(this);
     this.logger = new Context(this, {}, options.ctx);
     this.#email = null;
     this.#ai = null;
+    this.#push = null;
 
     this.project.functionsUrl = this.getFunctionsUrl();
     this.project.apiUrl = this.getApiUrl();
@@ -350,6 +354,9 @@ class Omega extends EventEmitter {
         release:      { id: brandId || this.project.projectId, version: this.package.version },
         isProduction: this.isProduction(),
         allowInDev:   options.reportErrorsInDev,
+        // The credentials, and the visitor's address, which the SDK leaves out by itself
+        // under every other name
+        privateHeaders: [...CREDENTIAL_HEADERS, VISITOR_HEADER],
         env,
         // Read at capture time: one process serves many invocations
         tags: () => ({
@@ -527,6 +534,13 @@ class Omega extends EventEmitter {
     this.#ai = this.#ai || new (require('./libraries/ai/index.js'))(this.logger);
 
     return this.#ai;
+  }
+
+  // Notifications to the brand's phone apps at Apple, built on its first read the same way
+  get push() {
+    this.#push = this.#push || require('./libraries/push.js').createPush(this);
+
+    return this.#push;
   }
 
   // A named local JSON store (services/storage.js), memoized per name

@@ -9,7 +9,7 @@ const GIVEN_UP_AFTER_MS = 6000;
 
 /**
  * beforeUserCreated: the gate. It refuses a throwaway address and too many sign-ups from
- * one IP in a day, runs the brand's hook, and writes no record: the Admin SDK does NOT fire
+ * one network in a day, runs the brand's hook, and writes no record: the Admin SDK does NOT fire
  * this trigger, while on-create.js fires for every creation. What `user` (AuthUserRecord)
  * and `context` (AuthEventContext) carry: docs/backend/auth-hooks.md.
  */
@@ -38,8 +38,8 @@ export default async ({ ctx, omega, user, context }) => {
 };
 
 /**
- * Count the sign-up against its IP, and refuse one past the day's limit. A call Google has
- * given up on makes no account, so it counts nothing; neither does one that names no IP.
+ * Count the sign-up against its network, and refuse one past the day's limit. A call Google has
+ * given up on makes no account, so it counts nothing; neither does one that names no address.
  */
 async function countSignup({ ctx, omega, context }) {
   const ipAddress = context.ipAddress || '';
@@ -57,7 +57,7 @@ async function countSignup({ ctx, omega, context }) {
     return;
   }
 
-  // IP rate limiting, on a counter keyed by IP: the caller has no account yet, so
+  // Counted by the network of the address: the caller has no account yet, so
   // the limit is this backend's `auth.signup.maxPerIpPerDay`, never a plan's.
   // consume() checks, counts and writes in one, and a refusal is a throw.
   const usage = ctx.usage.configure({ log: true }).forKey(ipAddress);

@@ -9,7 +9,10 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { deriveBundleIdPrefix, composeBundleId } = require('../../src/index.js');
+const { deriveBundleIdPrefix, composeBundleId, brandBundleId } = require('../../src/index.js');
+
+const PREFIX = { certificates: { providers: { apple: { bundleIdPrefix: 'com.acme' } } } };
+const brandOf = (targets, certificates = {}) => ({ brand: { id: 'my-app' }, targets, ...certificates });
 
 describe('bundle-id', () => {
   test('bundle-id: reverse-DNS derivation plus dash-to-dot composition', () => {
@@ -23,5 +26,30 @@ describe('bundle-id', () => {
     // The id the desktop build composes for a company brand: the prefix
     // plus the brand id, every dash its own segment.
     assert.strictEqual(composeBundleId('com.itwcreativeworks', 'my-app'), 'com.itwcreativeworks.my.app');
+  });
+
+  // The type finds the desktop target, so the one named `app` counts as `desktop` does
+  test('brandBundleId: a desktop app\'s declared id is the brand\'s, whatever its target is called, with a prefix and without one', () => {
+    for (const name of ['desktop', 'app']) {
+      const targets = { web: { type: 'web' }, [name]: { type: 'desktop', app: { appId: 'com.acme.oldapp' } } };
+
+      assert.strictEqual(brandBundleId(brandOf(targets, PREFIX)), 'com.acme.oldapp', name);
+      assert.strictEqual(brandBundleId(brandOf(targets)), 'com.acme.oldapp', name);
+    }
+  });
+
+  test('brandBundleId: with an empty id, a null one or no desktop target it is the prefix and the brand id', () => {
+    for (const targets of [
+      { desktop: { type: 'desktop', app: { appId: '' } } },
+      { desktop: { type: 'desktop', app: { appId: null } } },
+      { desktop: { type: 'desktop' } },
+      { web: { type: 'web' } },
+    ]) {
+      assert.strictEqual(brandBundleId(brandOf(targets, PREFIX)), 'com.acme.my.app', JSON.stringify(targets));
+    }
+  });
+
+  test('brandBundleId: a brand with neither a declared id nor a prefix has none', () => {
+    assert.strictEqual(brandBundleId(brandOf({ desktop: { type: 'desktop' } })), null);
   });
 });

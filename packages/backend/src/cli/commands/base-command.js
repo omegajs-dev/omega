@@ -171,6 +171,7 @@ class BaseCommand {
   async ensureStaged({ environment, licenseStatus } = {}) {
     await this.runEnsureTarget();
 
+    this.stagedAt = Date.now();
     stageFunctions({
       projectDir: this.main.firebaseProjectPath,
       environment,
@@ -183,8 +184,8 @@ class BaseCommand {
 
   /**
    * Watch src/ and re-stage on change — the Firebase emulator watches dist/
-   * natively, so a re-stage IS the hot reload. Returns the watcher handle
-   * ({ close }) for shutdown paths.
+   * natively, so a re-stage IS the hot reload. A file saved since ensureStaged
+   * began is staged too. Returns the watcher handle ({ close }) for shutdown paths.
    *
    * @param {object} [options]
    * @param {string} [options.environment] - The environment every re-stage
@@ -195,6 +196,7 @@ class BaseCommand {
     return watchAndStage({
       projectDir: this.main.firebaseProjectPath,
       environment,
+      since: this.stagedAt,
       log: (message) => this.log(chalk.gray(`  ${message}`)),
       env: this.env,
     });

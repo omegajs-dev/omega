@@ -1,7 +1,8 @@
 /**
  * The ONE machine home OMEGA keeps its per-machine state in: the brand list
- * (`@omega.js/config`), the MCP router's overlay (`@omega.js/mcp-router`). Every
- * reader resolves it here, on each call, so `OMEGA_HOME` moves all of it at once.
+ * (`@omega.js/config`), this computer's copy of the push keys (push-keys.js), the
+ * MCP router's overlay (`@omega.js/mcp-router`). Every reader resolves it here, on
+ * each call, so `OMEGA_HOME` moves all of it at once.
  */
 
 const os = require('node:os');

@@ -10,16 +10,11 @@ import { FieldPath } from 'firebase-admin/firestore';
 import { buildCampaignEdit } from './utils.js';
 import prepare from '../../../libraries/email/prepare.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { requireAdmin } from '../../../helpers/guards.js';
 import { sentFields } from '../../../helpers/schema.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
+  requireAdmin(user);
 
   // The raw-HTML fields are internal-caller only — an edit over this route (or the
   // MCP update_campaign tool) sends markdown through the escaped lane. Rejecting
@@ -34,7 +29,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond(internalOnlyFault.message, { code: internalOnlyFault.code });
   }
 
-  const admin = omega.firebase.admin;
   const campaignId = (data.id || '').trim();
 
   if (!campaignId) {
@@ -42,13 +36,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   }
 
   // Fetch existing
-  const docRef = admin.firestore().doc(`marketing-campaigns/${campaignId}`);
-  const doc = await docRef.get();
-
-  if (!doc.exists) {
-    return ctx.respond('Campaign not found', { code: 404 });
-  }
-
+  const doc = await omega.utilities.getExisting('marketing-campaigns', campaignId, 'Campaign');
   const existing = doc.data();
 
   // Can only edit pending campaigns
@@ -59,17 +47,18 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   const edits = sentFields(data, ctx.request.data);
   const writes = buildCampaignEdit(edits, user.auth.uid);
 
-  await docRef.update(...writes.flat(), new FieldPath('metadata', 'updated'), stamp());
+  await doc.ref.update(...writes.flat(), new FieldPath('metadata', 'updated'), stamp());
 
   ctx.log('marketing/campaign updated:', { campaignId, fields: Object.keys(edits) });
 
   analytics.event('marketing/campaign', { action: 'update' });
 
   // Fetch updated doc
-  const updated = await docRef.get();
+  const updated = await doc.ref.get();
 
+  // Never printed: it is the stored document, whole
   return ctx.respond({
     success: true,
-    campaign: { id: campaignId, ...updated.data() },
-  });
+    campaign: { ...updated.data(), id: campaignId },
+  }, { log: false });
 };

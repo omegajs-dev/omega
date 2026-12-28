@@ -15,7 +15,7 @@ src/
     cron.js                           # The cron runner (framework jobs, then the consumer's hooks/cron/)
     server.js                         # Custom-server mode (projectType 'custom')
     services/                         # One class per service
-      utilities.js                    # omega.utilities: batch operations, randomId, slugify, sanitize, trim
+      utilities.js                    # omega.utilities: batch operations, a list's page, one record or a 404, randomId, slugify, sanitize, trim
       storage.js                      # omega.storage({ name }): local JSON storage (lowdb)
       user.js                         # The User id generators
       usage.js                        # ctx.usage: the counted-feature gate
@@ -25,8 +25,11 @@ src/
     helpers/
       schema.js                       # The one schema adapter (declaration to zod)
       account.js                      # @omega.js/account (User) for the backend
+      address.js                      # IP addresses: whether a text is one, and the network it counts by
       log-redaction.js                # Hides credentials and people in a log line
       resolved-config.js              # config.resolved.*
+      guards.js                       # requireAdmin(): the 401 and the 403 of an admin's route
+      post-files.js                   # A website's posts as the repo on GitHub holds them: lists, texts, front matter
     libraries/
       env.js                          # The one env reader
       look-up.js                      # lookUp(): who calls, a 503 when it fails. accountByEmail(): the account behind an address, which rejects
@@ -44,6 +47,7 @@ src/
         signup.js                     # The server half of sign_up (a part of the sign-up's job)
       payment/                        # Shared payment utilities
         order-id.js                   # Order ID generation (XXXX-XXXX-XXXX)
+        order-summary.js              # What a buyer and an admin may see of an order
         providers/                   # Payment provider libraries
           stripe.js                   # Stripe SDK init, fetchResource, toUnified*, resolvePriceId
           paypal.js                   # PayPal fetchResource, toUnified* (custom_id parsing)
@@ -76,13 +80,23 @@ src/
         activity/post.js              # POST /user/activity - the browser's part of a sign-up
         confirm-address/post.js       # POST /user/confirm-address - mail the confirm link
       admin/
+        users/get.js                  # GET /admin/users - list the accounts, or read one
         users/post.js                 # POST /admin/users - make an account for somebody
-        post/                         # POST /admin/post - Create blog posts via GitHub
+        firestore/                    # The raw database routes: get, post, delete, query/post
+        repo/content/                 # /admin/repo/content - read, write or delete one file of a website
+        post/                         # /admin/post - Blog posts via GitHub
+          get.js                      # GET /admin/post - List the posts, or read one by its path
           post.js                     # Extracts images, uploads to GitHub, rewrites body to @post/ format
           put.js                      # PUT /admin/post - Edit existing posts
+          delete.js                   # DELETE /admin/post - Delete a post and its pictures
+          remove-post.js              # removePost(): what the delete takes away on each branch
+          render-post.js              # renderPost(): the one place that fills templates/post.html
           templates/
             post.html                 # Post frontmatter template
+      marketing/
+        contact/                      # /marketing/contact - look an address up, add, sync or remove it
       payments/
+        orders/get.js                 # GET /payments/orders - list every order, or read one, for an admin
         intent/                       # POST /payments/intent
           post.js                     # Intent creation orchestrator
           providers/                 # Per-provider intent creators

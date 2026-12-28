@@ -10,6 +10,8 @@
  * identifiers only.
  */
 
+const CoinbaseLib = require('../../../../libraries/payment/providers/coinbase.js');
+
 // Events we process. `charge:created` stays OUT: it is our OWN intent call answering, so
 // it would write an order for a checkout nobody paid for. `charge:delayed` and
 // `charge:resolved` stay OUT until it is decided what an under- or overpaid customer
@@ -75,7 +77,7 @@ module.exports = {
       // coinbase delivery is ever about money going back
       refundId: null,
       raw: body,
-      uid: charge.metadata?.uid || null,
+      uid: CoinbaseLib.getUid(charge),
     };
   },
 };

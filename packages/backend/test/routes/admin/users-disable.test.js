@@ -1,7 +1,7 @@
 /**
  * Test: routes/admin/users/disable
  * POST /admin/users/disable — auth-level disable/enable with refresh-token
- * revocation on disable. Read back through GET /admin/users/list (the auth
+ * revocation on disable. Read back through GET /admin/users (the auth
  * join carries the disabled flag). The round-trip re-enables the persona so
  * the fixture is left exactly how it was found.
  */
@@ -19,7 +19,7 @@ describe('routes/admin/users/disable', () => {
     assert.strictEqual(disable.data.disabled, true, 'response reflects disabled');
 
     // Read back through the list route's auth join
-    const listDisabled = await http.as('admin').get('omega/admin/users/list', { search: uid });
+    const listDisabled = await http.as('admin').get('omega/admin/users', { search: uid });
     assertSuccess(listDisabled, 'list responds');
     assert.strictEqual(listDisabled.data.users.length, 1, 'uid search finds the user');
     assert.strictEqual(listDisabled.data.users[0].auth.disabled, true, 'auth join shows disabled');
@@ -29,7 +29,7 @@ describe('routes/admin/users/disable', () => {
     assertSuccess(enable, 'enable responds');
     assert.strictEqual(enable.data.disabled, false, 'response reflects enabled');
 
-    const listEnabled = await http.as('admin').get('omega/admin/users/list', { search: uid });
+    const listEnabled = await http.as('admin').get('omega/admin/users', { search: uid });
     assert.strictEqual(listEnabled.data.users[0].auth.disabled, false, 'auth join shows enabled again');
   });
 

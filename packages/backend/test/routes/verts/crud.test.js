@@ -3,6 +3,50 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { ADMIN, ownBackend } = require('../../lib/_request-lines.js');
+
+describe('GET /verts: a long list is read to its end', () => {
+  test('three verts two at a time are two pages, each vert under its own id as it is alone, and a cursor of a vert that is gone is a 400', async (t) => {
+    // Somebody wrote the id of another vert on this one
+    const { ask } = await ownBackend(t, { docs: { ...ADMIN.docs, 'verts/a': { title: 'A' }, 'verts/b': { id: 'c', title: 'B' }, 'verts/c': { title: 'C' } } });
+    const list = (query) => ask({ path: `/omega/verts?limit=2${query}`, key: ADMIN.key });
+
+    const first = await list('');
+    assert.strictEqual(first.status, 200, first.text);
+    assert.deepStrictEqual(JSON.parse(first.text), { success: true, verts: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], count: 2, nextCursor: 'b' });
+
+    const second = await list('&startAfter=b');
+    assert.strictEqual(second.status, 200, second.text);
+    assert.deepStrictEqual(JSON.parse(second.text), { success: true, verts: [{ id: 'c', title: 'C' }], count: 1, nextCursor: null });
+
+    const one = await ask({ path: '/omega/verts?id=b', key: ADMIN.key });
+    assert.strictEqual(one.status, 200, one.text);
+    assert.deepStrictEqual(JSON.parse(one.text), { success: true, vert: { id: 'b', title: 'B' } });
+
+    const gone = await list('&startAfter=gone');
+    assert.strictEqual(gone.status, 400, gone.text);
+    assert.match(gone.text, /^startAfter names no record: gone/);
+  });
+});
+
+describe('/verts: an id with a slash in it', () => {
+  test('names no vert: to read, change and delete it are a 404 each, and the document below a vert stays as it is', async (t) => {
+    const { ask, changed } = await ownBackend(t, { docs: { ...ADMIN.docs, 'verts/a': { title: 'A' }, 'verts/a/b/c': { title: 'Below A' } } });
+
+    for (const request of [
+      { method: 'GET', path: '/omega/verts?id=a/b/c' },
+      { method: 'PUT', path: '/omega/verts', body: { id: 'a/b/c', title: 'Changed' } },
+      { method: 'DELETE', path: '/omega/verts', body: { id: 'a/b/c' } },
+    ]) {
+      const { status, text } = await ask({ ...request, key: ADMIN.key });
+
+      assert.strictEqual(status, 404, `${request.method}: ${text}`);
+      assert.match(text, /^Vert not found/);
+    }
+
+    assert.deepStrictEqual(await changed(), []);
+  });
+});
 
 describe('Verts admin CRUD', () => {
   const state = {};

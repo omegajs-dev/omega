@@ -134,14 +134,13 @@ function isAccount(entry) {
 /**
  * Build the context the GET, POST and DELETE handlers share
  *
- * @param {object} options
- * @param {object} options.ctx - The route context
- * @param {object} options.user - The authenticated caller
+ * @param {object} options - `{ ctx, user }`, the route context and the authenticated caller, and the rest
  * @param {object} options.data - The resolved route input
  * @param {boolean} [options.requireProvider] - Load the provider named in `data`
  * @param {boolean} [options.honorUid] - Whether an admin's `uid` acts on that user; false answers droppedUidError()
  * @returns {Promise<object>} The route context, or `{ ctx, error }`. `ctx` is the one the route goes on
  *   with: its lines name the account the call acts on, once the caller may act on it
+ * @throws {Error} A `code: 404` error when the named user has no record
  */
 async function buildContext({ ctx, user, data, requireProvider = true, honorUid = false }) {
   const omega = ctx.omega;
@@ -173,11 +172,7 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
   let targetUser = user;
 
   if (targetUid !== user.auth.uid) {
-    const doc = await admin.firestore().doc(`users/${targetUid}`).get();
-
-    if (!doc.exists) {
-      return { ctx, error: { message: 'User not found', code: 404 } };
-    }
+    const doc = await omega.utilities.getExisting('users', targetUid, 'User');
 
     targetUser = doc.data();
   }

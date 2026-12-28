@@ -11,20 +11,19 @@ export function loadData(account) {
   if (!account.authenticated) return;
 
   // Update members list
-  updateMembersList(account.team?.members || []);
+  updateMembersList(account, account.team?.members || []);
 }
 
 // Update team members list
-function updateMembersList(members) {
+function updateMembersList(account, members) {
   const $membersList = document.getElementById('team-list');
   if (!$membersList) return;
 
   // Always include current user as owner
-  const currentUser = omega.auth.user;
   const allMembers = [
     {
-      id: currentUser.uid,
-      email: currentUser.email,
+      id: account.uid,
+      email: account.email,
       name: 'You',
       role: 'owner',
       status: 'active',

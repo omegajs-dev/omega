@@ -2,12 +2,12 @@
 const build = require('../../build.js');
 const logger = build.logger('distribute');
 const fontAwesomeLogger = build.logger('distribute:fontawesome');
-const watcherLogger = build.logger('distribute:watcher');
-const { src, dest, watch, series } = require('gulp');
+const { src, dest, series } = require('gulp');
 const { Transform } = require('node:stream');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const createTemplateTransform = require('./utils/template-transform');
+const { watchTask } = require('../../utils/watch-task.js');
 
 // Load package
 const package = build.getPackage('main');
@@ -38,7 +38,6 @@ const input = [
   // Exclude any temp files
 ];
 const output = 'dist';
-const delay = 250;
 
 // Index
 let index = -1;
@@ -140,31 +139,10 @@ function customTransform() {
   });
 }
 
-// Watcher task
-function distributeWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Log
-  watcherLogger.log('Watching for changes...');
-
-  // Watch for changes
-  watch(input, { delay: delay, dot: true }, distribute)
-  .on('change', function(path) {
-    watcherLogger.log(`File ${path} was changed`);
-  });
-
-  // Complete
-  return complete();
-}
-
 // Default Task
 module.exports = series(
   // build.wrapTask('distribute', distribute),
   distribute,
-  distributeWatcher
+  watchTask('distribute', input, distribute)
 );
 module.exports.distribute = distribute;

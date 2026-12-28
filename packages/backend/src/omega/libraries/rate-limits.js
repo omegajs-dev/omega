@@ -2,12 +2,12 @@
  * Framework anti-abuse gate limits (SSOT)
  *
  * Limits on the framework's own public routes, never plan features a brand prices
- * in its `features` catalog. The per-IP signup cap is not here: a brand tunes it
+ * in its `features` catalog. The signup cap of a network is not here: a brand tunes it
  * with its own config key (`targets.backend.auth.signup.maxPerIpPerDay`).
  *
  * Used by:
- * - routes/marketing/contact/post.js (per-IP subscribe gate)
- * - routes/marketing/email-preferences/post.js (per-user and per-IP toggle gate)
+ * - routes/marketing/contact/post.js (per-network subscribe gate)
+ * - routes/marketing/email-preferences/post.js (per-user and per-network toggle gate)
  * - routes/user/confirm-address/post.js (per-user gate of the mailed confirm link)
  */
 module.exports = {

@@ -1,9 +1,8 @@
 // Libraries
 const build = require('../../build.js');
 const logger = build.logger('defaults');
-const watcherLogger = build.logger('defaults:watcher');
 const workflowLogger = build.logger('defaults:workflows');
-const { watch, series } = require('gulp');
+const { series } = require('gulp');
 const jetpack = require('fs-jetpack');
 const path = require('path');
 const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
@@ -11,6 +10,7 @@ const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
+const { watchTask } = require('../../utils/watch-task.js');
 
 // The framework's own root
 const rootPathPackage = build.getRootPath('main');
@@ -92,7 +92,6 @@ const input = [
   // Files to include
   `${rootPathPackage}/dist/defaults/**/*`,
 ];
-const delay = 250;
 
 // The Chrome Web Store caps a listing description at 200 characters.
 const STORE_DESCRIPTION_CAP = 200;
@@ -197,13 +196,13 @@ function scaffoldDefaults(options) {
 
 // Main task. A full pass runs ensureTarget, which calls the scaffold above, so
 // `npm start` and every gulp build heal the consumer tree on the way past. A
-// watcher pass re-scaffolds its ONE file and nothing else.
-async function defaults(complete, changedFile) {
+// watcher pass re-scaffolds the files that changed and nothing else.
+async function defaults(complete, changes) {
   // Log
   logger.log('Starting...');
 
-  if (changedFile) {
-    scaffoldDefaults({ files: [changedFile] });
+  if (changes) {
+    scaffoldDefaults({ files: changes.map(({ file }) => file) });
   } else {
     // Required lazily: ensure-target requires this module back for
     // scaffoldDefaults, and only one of the two can win at load time.
@@ -222,28 +221,6 @@ async function defaults(complete, changedFile) {
   return complete();
 }
 
-function defaultsWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Log
-  watcherLogger.log('Watching for changes...');
-
-  // Watch for changes
-  watch(input, { delay: delay, dot: true })
-  .on('change', (changedPath) => {
-    watcherLogger.log(`File changed (${changedPath})`);
-    // Call defaults with just the changed file
-    defaults(() => {}, changedPath);
-  });
-
-  // Complete
-  return complete();
-}
-
 // Default Task
-module.exports = series(defaults, defaultsWatcher);
+module.exports = series(defaults, watchTask('defaults', input, defaults));
 module.exports.scaffoldDefaults = scaffoldDefaults;

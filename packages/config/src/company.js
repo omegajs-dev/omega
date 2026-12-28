@@ -478,6 +478,18 @@ function resolveCompanyRoot(brandRoot, { env } = {}) {
 }
 
 /**
+ * The `brand.id` of the company a brand belongs to: its own where the brand is the company, or
+ * names none. What this computer keeps once for a whole company is named by it.
+ * @param {object} config - A config's `brand` and `company`, as written or resolved.
+ * @returns {string|undefined}
+ */
+function companyBrandId({ brand, company }) {
+  const id = company?.id;
+
+  return id && id !== SELF ? id : brand?.id;
+}
+
+/**
  * The RESOLVED `company` section a config carries, picked from a
  * resolveCompany() answer: the typed `id` and `webhooks` around every
  * RESOLVED_COMPANY_KEYS entry, so a new PARENT_SECTIONS entry reaches every
@@ -494,6 +506,7 @@ function companySection(company) {
 module.exports = {
   resolveCompany,
   resolveCompanyRoot,
+  companyBrandId,
   companySection,
   companyDir,
   recordBrand,

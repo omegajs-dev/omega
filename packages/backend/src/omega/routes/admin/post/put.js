@@ -14,8 +14,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // is scoped to it, so an edit lands in the same folder the create wrote to
   const { octokit } = cmsWriteContext(omega.config, { user, data });
 
-  ctx.log('main(): settings', data);
-
   // Check for required values
   if (!data.url) {
     return ctx.respond('Missing required parameter: url', { code: 400 });
@@ -27,7 +25,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Fix body
   data.body = cleanBody(data.body, data.title);
 
-  ctx.log('main(): Editing post...', data);
+  ctx.log('main(): Editing post...', data.url);
 
   // Fetch existing post using NEW API format
   const fetchedPost = await fetchPost(ctx, data.url, data.target).catch(e => e);
@@ -49,7 +47,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Track analytics
   analytics.event('admin/post', { action: 'edit' });
 
-  return ctx.respond(data);
+  // Never printed: it holds the whole post
+  return ctx.respond(data, { log: false });
 };
 
 // Helper: Fetch existing post
@@ -68,8 +67,6 @@ async function fetchPost(ctx, url, target) {
       target: target,
     },
   });
-
-  ctx.log('fetchPost(): Result', result);
 
   return result;
 }

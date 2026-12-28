@@ -269,35 +269,41 @@ async function upsertContacts({ contacts, listIds, ctx = console }) {
 }
 
 /**
- * Look up a SendGrid contact by email. Returns the contact object (id, email,
- * list_ids, custom_fields, ...) or null if not found.
- *
- * Useful for tests that need to verify whether a contact landed in the list
- * after a marketing sync.
+ * Look up a SendGrid contact by email: its id, email, list_ids, custom_fields and more. A
+ * contact of any brand of the company is found, so its `list_ids` say whose it is.
  *
  * @param {string} email
- * @param {object} [options] - { ctx }: the Context to log through (default the console)
- * @returns {Promise<object|null>}
+ * @returns {Promise<object|null>} The contact, or null when SendGrid has none with the address
+ * @throws {Error} When SendGrid did not answer whether it has one
  */
-async function findContact(email, { ctx = console } = {}) {
+async function findContact(email) {
+  let searchData;
+
   try {
-    const searchData = await fetch(`${BASE_URL}/marketing/contacts/search/emails`, {
+    searchData = await fetch(`${BASE_URL}/marketing/contacts/search/emails`, {
       method: 'post',
       response: 'json',
       headers: headers(),
       timeout: SENDGRID_TIMEOUT_MS,
       body: { emails: [email] },
     });
-
-    return searchData.result?.[email]?.contact || null;
   } catch (e) {
-    // 404 is the normal "not in contacts" response — return null silently.
+    // SendGrid's way to say that it has nobody with the address
     if (e.status === 404) {
       return null;
     }
-    ctx.error('SendGrid findContact error:', redactTextForLog(e));
-    return null;
+
+    throw e;
   }
+
+  // One address was asked for, so the one entry is its own, however SendGrid spells it
+  const [found] = Object.values(searchData?.result || {});
+
+  if (!found) {
+    throw new Error('SendGrid did not say whether it has the contact');
+  }
+
+  return found.contact || null;
 }
 
 /**
@@ -310,7 +316,7 @@ async function findContact(email, { ctx = console } = {}) {
 async function removeContact(email, { ctx = console } = {}) {
   try {
     // Step 1: Get contact ID by email
-    const contact = await findContact(email, { ctx });
+    const contact = await findContact(email);
 
     if (!contact?.id) {
       return { success: true, skipped: true, reason: 'Contact not found' };

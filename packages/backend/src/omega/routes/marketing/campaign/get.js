@@ -3,67 +3,52 @@
  * Admin-only. Used by calendar frontend.
  *
  * Query params:
- *   id       — Get a single campaign by ID
- *   start    — Filter campaigns with sendAt >= start (unix timestamp)
- *   end      — Filter campaigns with sendAt <= end (unix timestamp)
- *   status   — Filter by status (pending, sent, failed)
- *   type     — Filter by type (email, push)
- *   limit    — Max results (default 100)
+ *   id: get a single campaign by ID
+ *   start, end: campaigns with a sendAt from start through end, each read as a send time is
+ *   status: filter by status (pending, processing, sent, failed)
+ *   type: filter by type (email, push)
+ *   limit: page size, 1 to 100 (default 100)
+ *   startAfter: the `nextCursor` of the page before
  */
+import { requireAdmin } from '../../../helpers/guards.js';
+import prepare from '../../../libraries/email/prepare.js';
+
 export default async ({ ctx, omega, user, data }) => {
-
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
-
-  const admin = omega.firebase.admin;
+  requireAdmin(user);
 
   // Single campaign by ID
   if (data.id) {
-    const doc = await admin.firestore().doc(`marketing-campaigns/${data.id}`).get();
+    const doc = await omega.utilities.getExisting('marketing-campaigns', data.id, 'Campaign');
 
-    if (!doc.exists) {
-      return ctx.respond('Campaign not found', { code: 404 });
-    }
-
+    // Never printed, as in the list: they are the stored documents, whole
     return ctx.respond({
       success: true,
-      campaign: { id: doc.id, ...doc.data() },
-    });
+      campaign: { ...doc.data(), id: doc.id },
+    }, { log: false });
   }
+
+  // A date of the filter as a unix second: a send time's reader answers null for `now` and for 0
+  const secondOf = (time) => (time === 'now' ? ctx.meta.startTime.timestampUNIX : prepare.normalizeSendAt(time) ?? 0);
+
+  // The clauses the caller sent
+  const filters = [
+    data.status && ['status', '==', data.status],
+    data.type && ['type', '==', data.type],
+    data.start && ['sendAt', '>=', secondOf(data.start)],
+    data.end && ['sendAt', '<=', secondOf(data.end)],
+  ].filter(Boolean);
 
   // List campaigns with filters
-  let query = admin.firestore().collection('marketing-campaigns');
-
-  if (data.status) {
-    query = query.where('status', '==', data.status);
-  }
-  if (data.type) {
-    query = query.where('type', '==', data.type);
-  }
-  if (data.start) {
-    query = query.where('sendAt', '>=', parseInt(data.start, 10));
-  }
-  if (data.end) {
-    query = query.where('sendAt', '<=', parseInt(data.end, 10));
-  }
-
-  query = query.orderBy('sendAt', 'asc');
-  query = query.limit(parseInt(data.limit, 10) || 100);
-
-  const snapshot = await query.get();
-
-  const campaigns = snapshot.docs.map(doc => ({
-    id: doc.id,
-    ...doc.data(),
-  }));
+  const { docs: campaigns, nextCursor } = await omega.utilities.listDocs('marketing-campaigns', {
+    query: (records) => filters.reduce((filtered, filter) => filtered.where(...filter), records).orderBy('sendAt', 'asc'),
+    limit: data.limit,
+    startAfter: data.startAfter,
+  });
 
   return ctx.respond({
     success: true,
     campaigns,
     count: campaigns.length,
-  });
+    nextCursor,
+  }, { log: false });
 };

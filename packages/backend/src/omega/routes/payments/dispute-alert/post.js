@@ -62,13 +62,18 @@ export default async ({ ctx, omega }) => {
   const docRef = admin.firestore().doc(`payments-disputes/${alertId}`);
   const claimed = await admin.firestore().runTransaction(async (transaction) => {
     const existingDoc = await transaction.get(docRef);
+    const existing = existingDoc.data();
 
     if (existingDoc.exists) {
-      const existingStatus = existingDoc.data()?.status;
+      const namesMore = ['chargeId', 'paymentIntentId'].some((key) => alert[key] && !existing.alert?.[key]);
 
-      // A failed alert is the one state that may be reclaimed — that IS the retry path
-      if (existingStatus !== 'failed') {
-        return { claimed: false, status: existingStatus };
+      // The retry path: an alert that failed, unless its money went back before it did, and one
+      // that found no charge once a delivery names what the saved one did not. A plain repeat
+      // would only mail the brand again
+      const failedUnrefunded = existing.status === 'failed' && existing.actions?.refund !== 'success';
+
+      if (!failedUnrefunded && !(existing.status === 'no-match' && namesMore)) {
+        return { claimed: false, status: existing.status };
       }
     }
 
@@ -96,7 +101,7 @@ export default async ({ ctx, omega }) => {
       raw: body,
     });
 
-    return { claimed: true, retried: existingDoc.exists };
+    return { claimed: true, endedAs: existing?.status };
   });
 
   if (!claimed.claimed) {
@@ -104,8 +109,8 @@ export default async ({ ctx, omega }) => {
     return ctx.respond({ received: true, duplicate: true });
   }
 
-  if (claimed.retried) {
-    ctx.log(`Retrying previously failed dispute alert ${alertId}`);
+  if (claimed.endedAs) {
+    ctx.log(`Retrying dispute alert ${alertId}, which ended as ${claimed.endedAs}`);
   }
 
   ctx.log(`Saved payments-disputes/${alertId}: alertProvider=${provider}, paymentProvider=${alert.provider}`);

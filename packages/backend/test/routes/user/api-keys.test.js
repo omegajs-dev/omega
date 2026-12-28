@@ -6,6 +6,21 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { ADMIN, ownBackend } = require('../../lib/_request-lines.js');
+
+test('an admin who names an account nobody has gets a 404, and no record is made for it', async (t) => {
+  const { ask, changed } = await ownBackend(t, { docs: ADMIN.docs });
+
+  for (const uid of ['nobody', 'nobody/below/another']) {
+    const { status, text } = await ask({ method: 'POST', path: '/omega/user/api-keys', key: ADMIN.key, body: { uid } });
+
+    assert.strictEqual(status, 404, `${uid}: ${text}`);
+    assert.match(text, /^User not found/);
+  }
+
+  assert.deepStrictEqual(await changed(), []);
+});
+
 describe('User regenerate API keys', () => {
   const state = {};
   const step = steps();

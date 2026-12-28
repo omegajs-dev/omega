@@ -14,7 +14,8 @@ const { describe, test } = require('@omega.js/devkit/test');
 const { PACKAGES_DIR, productionFiles, parse, visit } = require('../lib/_production-source.js');
 
 const GUARDED = /^manager\/src\/(services|lib)\//;
-const CLIENT = /^manager\/src\/(services\/[^/]+\/lib\/[^/]+-api|services\/account\/lib\/backend-client|services\/repo\/lib\/github|lib\/(auth-admin|automation-client|firestore-rest|google-auth|google-token))\.js$/;
+// `push-key-check` carries one question to Apple: its notification goes to a device that cannot exist
+const CLIENT = /^manager\/src\/(services\/[^/]+\/lib\/[^/]+-api|services\/certificates\/lib\/push-key-check|services\/account\/lib\/backend-client|services\/repo\/lib\/github|lib\/(auth-admin|automation-client|firestore-rest|google-auth|google-token))\.js$/;
 
 // ─── What writes ─────────────────────────────────────────────────────────────
 

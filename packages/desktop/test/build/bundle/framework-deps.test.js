@@ -13,8 +13,11 @@ const path = require('path');
 const FRAMEWORK_ROOT = path.resolve(__dirname, '..', '..', '..');
 const { bundle } = require('../../../dist/vendor/devkit/bundle.js');
 const { packageName } = require('../../../dist/vendor/devkit/load-forms.js');
+const { createInProject } = require('../../../dist/vendor/devkit/test/in-project.js');
+const { brandIn, clientsIn, BRAND_LAYOUTS, FORM_ENTRY } = require('../../../dist/vendor/devkit/test/brand-layouts.js');
+const { endOf } = require('../../lib/_in-project.js');
 const assert = require('node:assert/strict');
-const { describe, test, steps, writeLinkedTree } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv, writeLinkedTree } = require('@omega.js/desktop/test');
 
 // Framework-declared deps sampled by the first test: two bare CJS packages plus a
 // subpath import, all of them real `dependencies` of @omega.js/desktop.
@@ -109,6 +112,45 @@ function stageConflictInstall() {
 
   return { root, frameworkRoot };
 }
+
+// An app outside this repo whose window has a form.
+const APP = {
+  'package.json': JSON.stringify({ name: 'brand-app', version: '1.0.0' }),
+  'config/omega.json5': JSON.stringify({ brand: { id: 'brand', name: 'Brand' }, targets: { desktop: { type: 'desktop' } } }),
+  'src/assets/js/components/main/index.js': FORM_ENTRY,
+};
+const NODE_ENTRY = "import { slugify } from '@omega.js/client/modules/slugify.js';\nconsole.log(slugify('A brand'));\n";
+
+const appIn = (layout, files = {}) => brandIn(layout, { framework: FRAMEWORK_ROOT, files: { ...APP, ...files }, prefix: 'omega-desktop-brand-' });
+
+// Run the framework's own bundle task over the app, as a development build has it run.
+async function bundleApp({ root, framework }) {
+  const env = ownEnv({ OMEGA_ENVIRONMENT: 'development', OMEGA_BUILD_MODE: undefined, OMEGA_BUILD_OUTPUT: undefined, OMEGA_IS_PUBLISH: undefined });
+  const failure = await createInProject(path.join(framework, 'dist'))(root, endOf, 'gulp/tasks/bundle.js', { env });
+  if (failure) throw failure;
+}
+
+describe('framework-deps: a window of a brand imports the form manager, and the build takes the framework\'s own client', () => {
+  for (const [layout, named] of Object.entries(BRAND_LAYOUTS)) {
+    test(`a brand ${named}`, async () => {
+      const app = appIn(layout);
+
+      await bundleApp(app);
+
+      assert.deepStrictEqual(clientsIn([path.join(app.root, 'dist', 'assets', 'js', 'components', 'main.bundle.js')]), [app.client]);
+    });
+  }
+
+  test('a linked brand\'s main and preload import a module of the client as well', async () => {
+    const app = appIn('linked', { 'src/main.js': NODE_ENTRY, 'src/preload.js': NODE_ENTRY });
+
+    await bundleApp(app);
+
+    for (const name of ['main', 'preload']) {
+      assert.deepStrictEqual(clientsIn([path.join(app.root, 'dist', `${name}.bundle.js`)]), [app.client], name);
+    }
+  });
+});
 
 describe('framework-deps: a consumer bundle resolves framework-declared deps from the framework', () => {
   const step = steps();

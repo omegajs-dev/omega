@@ -112,17 +112,20 @@ omega.auth.user;
 // The same `User` for one question, once no sign-in is on its way to land. It never rejects.
 await omega.auth.getUser();
 
-// The newest landed `{ user, denied, stale }`, or null while the account is still on its way
+// The newest landed `{ user, denied, stale, saved }`, or null while the account is still on its way
 omega.auth.state;
 
-// Subscribe to state changes (e.g. to refresh tray/menu items). Called with that state at
-// each change, first when the account has landed, and with the state it heard before (`last`).
-// Main never says "signed out" before it knows.
-const off = omega.auth.listen(({ user, stale }, last) => {
+// Subscribe to state changes (e.g. to refresh tray/menu items). Called with the account main
+// saved (`saved: true`), then with the backend's and at each change, beside the state it heard
+// before (`last`). Main never says "signed out" before it knows.
+const off = omega.auth.listen(({ user, stale, saved }, last) => {
   omega.tray.refresh();
   omega.menu.refresh();
 });
 off();   // unsubscribe
+
+// Hear the backend's account alone, in a listener that acts: it sends, pays or opens something
+omega.auth.listen({ saved: false }, ({ user }) => { /* ... */ });
 
 // Start a sign-in: the website opens in the person's browser. Answers the address it
 // opened, and rejects when it could open none.
@@ -165,8 +168,10 @@ await omega.auth.signOut();
   - A push that comes while main still reads is newer, and main drops its own answer. Two windows push the same change, and main's listeners hear it once.
   - A change of the usage counters alone is not pushed. They come along with the next change.
 - An app with no window at all, not even a hidden one, hears of a change at its next start, at a sign-in and at the renewal date.
-- **With no answer, main keeps the last known account**, `stale: true`, from a small copy in the app's store ([storage.md](storage.md#the-keys-main-keeps-for-itself)). So a start with no connection has the last known plan, until its renewal date. At that date main asks the backend once more. The rule is every target's: [client/modules.md](../client/modules.md#an-account-that-cannot-be-read).
-- A window that could not read its own account pushes nothing, since main keeps its own last one.
+- **A listener hears the account main saved first**, as soon as the session is restored, and the backend's after it ([client/modules.md](../client/modules.md#the-saved-account-first)). Whatever waits in the table above waits for the backend's.
+  - When somebody else signs in, the listeners hear "signed out" in between, also when the last person's own account had not landed yet. Whoever waits, `getUser()`, `settled` and the links of the start, waits on for the new person.
+- **With no answer, main keeps the last known account**, `stale: true`, from its copy in the app's store ([storage.md](storage.md#the-keys-main-keeps-for-itself)). So a start with no connection has the last known plan, until its renewal date. At that date main asks the backend once more. The rule is every target's: [client/modules.md](../client/modules.md#an-account-that-cannot-be-read).
+- A window pushes only an account it has read, never a saved one or one it could not read, since main keeps its own last one.
 
 ### Renderer process (the renderer's `omega`)
 
@@ -174,7 +179,7 @@ await omega.auth.signOut();
 // The renderer's own account, from @omega.js/client
 omega.auth.user;                        // a User, the same class main holds
 await omega.auth.getUser();             // the same, once it is known who that is
-omega.auth.listen(({ user, denied, stale }, last) => { });
+omega.auth.listen(({ user, denied, stale, saved }, last) => { });
 
 // Start a sign-in through main: the website opens in the person's browser, and main and
 // every renderer sign in once its answer is back. Answers the address it opened, and
@@ -276,21 +281,21 @@ In a development run and a test run (`omega.isDevelopment()`, `omega.isTesting()
 
 ```js
 // In src/integrations/tray/index.js, or anywhere main code reaches omega:
-omega.auth.listen(() => {
+let user = omega.auth.user;
+
+omega.auth.listen((state) => {
+  user = state.user;      // the saved account first, then the server's
   omega.tray.refresh();   // re-evaluates dynamic labels
 });
 ```
 
 ```js
-// In src/integrations/tray/index.js:
+// In the same file, where `user` is:
 tray.item({
-  label: () => {
-    const { user } = omega.auth;
-    return user.authenticated ? `Signed in as ${user.email}` : 'Sign in';
-  },
+  label: () => (user.authenticated ? `Signed in as ${user.email}` : 'Sign in'),
   click: async () => {
     try {
-      if (omega.auth.user.authenticated) {
+      if (user.authenticated) {
         await omega.auth.signOut();
       } else {
         await omega.auth.signIn();
@@ -333,7 +338,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 |---|---|---|---|
 | `desktop:auth:sync-request` | renderer → main | `{ contextUid }` | "I'm at this UID, are we in sync?" The answer also says whether a sign-in waits (`signInWaiting`). |
 | `desktop:auth:sign-out` | renderer → main | (none) | "Sign me (and everyone) out." The window's `omega.auth.signOut()`, and the `.omega-signout` trigger with it; main runs its own. Refused to a page that is neither the app's own nor the website's. |
-| `desktop:auth:account-resolved` | renderer → main | `{ uid, document, identity, denied }` | The account this renderer's client follows, at each change; main builds `omega.auth.user` from it (uid-guarded). Never a stale one. |
+| `desktop:auth:account-resolved` | renderer → main | `{ uid, document, identity, denied }` | The account this renderer's client follows, at each change; main builds `omega.auth.user` from it (uid-guarded). Never a saved or a stale one. |
 | `desktop:auth:sign-in` | renderer → main | (none) | The window's `omega.auth.signIn()`, and the `.omega-signin` trigger with it: main runs its own and answers the address it opened, which holds the one-time value. Refused to the same pages as the sign-out. |
 | `desktop:auth:open-account` | renderer → main | (none) | The `.omega-account` trigger: main opens `<getWebsiteUrl()>/account` in the user's browser. |
 | `desktop:auth:plan-changed` | main → the windows on the app's own files or the website | `{ document }` | Main landed a new account, from a window's push or its own read. Never sent for a stale one. |
@@ -378,7 +383,7 @@ It asks for NO credential of its own. The SIGN-IN proof belongs to [#904](https:
 ## Implementation notes
 
 - Firebase app name in main is `omega-auth` (avoids clashes if a consumer's main code also wants its own Firebase instance).
-- The session is kept in the vault (above), and each renderer's in its own IndexedDB. The app's store holds the small copy of the account and the one-time value of a sign-in that waits, with no token and no key ([storage.md](storage.md#the-keys-main-keeps-for-itself)).
+- The session is kept in the vault (above), and each renderer's in its own IndexedDB. The app's store holds the copy of the account and the one-time value of a sign-in that waits, with no token and no key ([storage.md](storage.md#the-keys-main-keeps-for-itself)).
 - Custom tokens are NEVER stored. Renderers receive them once via broadcast, sign in, discard. Fresh tokens are minted on demand from `POST /omega/user/token` through main's `omega.request()` (@omega.js/client's `createRequest`, built once on the instance), the same code path as the extension background's token sync.
 - `omega.getApiUrl()` returns the dev or prod URL, so the bridge automatically hits the right backend. Available on all three process instances (main / renderer / preload) via the shared `src/utils/url-helpers.js` module, the same code path everywhere. See the Cross-context helpers section of the framework guide ([docs/desktop/index.md](index.md)).
 - All sensitive Firebase user fields (`stsTokenManager`, `providerData`, etc.) are stripped before sending over IPC. Only the identity `{uid, email, displayName, photoURL, emailVerified}` and the stored account document cross the bridge.

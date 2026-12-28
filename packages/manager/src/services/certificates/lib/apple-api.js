@@ -10,8 +10,7 @@
  */
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
-
-const { signJwt } = require('../../../lib/jwt.js');
+const { signJwt } = require('@omega.js/devkit/jwt');
 
 const API_BASE = 'https://api.appstoreconnect.apple.com/v1';
 

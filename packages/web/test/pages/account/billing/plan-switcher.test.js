@@ -12,10 +12,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const sass = require('sass');
 const { CORE_DIR, THEMES_DIR } = require('../../../lib/web-target.js');
-const { billingPage, paidAccount, MONTH_FROM_NOW } = require('../../../lib/billing-page.js');
+const { billingPage, paidAccount, refusal, MONTH_FROM_NOW } = require('../../../lib/billing-page.js');
+
+const wait = { timeout: SPAWN_TIMEOUT };
+const PLAN = 'POST /omega/payments/plan';
 
 const ACCOUNT_STYLES = path.join(CORE_DIR, 'css', 'pages', 'dashboard', 'account', 'index.scss');
 const SWITCHER_PAGE = path.join(__dirname, '..', '..', '..', 'lib', 'page', 'plan-switcher.js');
@@ -71,7 +74,7 @@ const FROM_PRICING = '?product=pro&frequency=annually';
 
 /** The billing tab on `account`, with the handles that read the modal, flip its toggle and click a card. */
 async function switcherPage(account, payment = PAYMENT_CONFIG, options = {}) {
-  const { call } = await billingPage(account, {
+  const { call, page, requests } = await billingPage(account, {
     payment,
     config: { features: FEATURE_CATALOG },
     modules: { switcher: SWITCHER_PAGE },
@@ -79,7 +82,11 @@ async function switcherPage(account, payment = PAYMENT_CONFIG, options = {}) {
   });
 
   return {
+    page,
+    requests,
     read: () => call(({ switcher }) => switcher.read()),
+    send: () => call(({ switcher }) => { switcher.send(); }),
+    form: () => call(({ switcher }) => switcher.form()),
     /** Flip the cadence; `stale` is how many of the tooltips it replaced are still alive. */
     flip: (cadence) => call(({ switcher }, frequency) => {
       const stale = switcher.flip(frequency);
@@ -102,9 +109,9 @@ async function switcherPage(account, payment = PAYMENT_CONFIG, options = {}) {
   };
 }
 
-/** The modal, opened off the card's own button. */
-async function openSwitcher(account, payment) {
-  const page = await switcherPage(account, payment);
+/** The modal, opened off the card's own button; `routes` are the backend's answers, a change of plan taken unless they say otherwise. */
+async function openSwitcher(account, payment, routes = { [PLAN]: { json: {} } }) {
+  const page = await switcherPage(account, payment, { routes });
 
   return { ...page, view: await page.open() };
 }
@@ -284,7 +291,6 @@ describe('billing-plan-switcher', () => {
     assert.strictEqual(find(annual, 'premium').price, '$100.00 / year', 'Premium re-prices to its annual price');
     assert.strictEqual(find(annual, 'pro').price, '$250.00 / year', 'Pro re-prices to its annual price');
     assert.strictEqual(find(annual, 'premium').frequency, 'annually', 'The card submits the toggled cadence');
-    assert.strictEqual(annual.confirmDisabled, true, 'Re-pricing clears the pick, so there is nothing to confirm');
   });
 
   test('plan switcher: the toggle opens on the account\'s own cadence and tags the real annual saving', async () => {
@@ -376,7 +382,6 @@ describe('billing-plan-switcher', () => {
     // someone reading, not choosing.
     const read = await clickCard('pro', 'tooltip');
     assert.strictEqual(read.selection, null, 'Clicking a feature explanation must not pick the card');
-    assert.strictEqual(read.confirmDisabled, true, 'and must not arm Confirm');
 
     // The label is the browser's own job; picking it up again would fire a
     // second change event for one click.
@@ -390,7 +395,6 @@ describe('billing-plan-switcher', () => {
     const picked = await clickCard('pro', 'features');
     assert.deepStrictEqual(picked.selection, { productId: 'pro', frequency: 'annually' }, 'Clicking the feature list picks the card');
     assert.strictEqual(picked.changes, 2, 'announced once, exactly as the radio would');
-    assert.strictEqual(picked.confirmDisabled, false, 'and arms Confirm');
 
     const padded = await clickCard('premium', 'padding');
     assert.deepStrictEqual(padded.selection, { productId: 'premium', frequency: 'annually' }, 'and so does the padding around it');
@@ -474,7 +478,57 @@ describe('billing-plan-switcher', () => {
     assert.strictEqual(view.cadence.thumbs, 1, 'the toggle glides like the pricing page\'s');
   });
 
-  test('plan switcher: a pricing-page link opens the modal on the plan it named, armed to confirm', async () => {
+  test('plan switcher: with no plan picked, "Pick a plan" stands under the choices and nothing is asked of the backend', async (t) => {
+    const { send, form, requests } = await openSwitcher(paidAccount());
+
+    await send();
+
+    await t.waitFor(async () => assert.strictEqual((await form()).error, 'Pick a plan'), wait);
+    assert.deepStrictEqual(requests(PLAN), []);
+  });
+
+  test('plan switcher: the picked plan is asked for once, at the cadence the toggle is on, and the dialog closes', async (t) => {
+    const { flip, clickCard, send, read, requests } = await openSwitcher(paidAccount());
+    await flip('annually');
+    await clickCard('pro', 'head');
+
+    await send();
+
+    await t.waitFor(async () => assert.strictEqual((await read()).open, false), wait);
+    assert.deepStrictEqual(requests(PLAN).map(({ body: { productId, frequency } }) => ({ productId, frequency })), [{ productId: 'pro', frequency: 'annually' }]);
+  });
+
+  // A change is charged at once, and Enter on a radio sends the form it is in
+  test('plan switcher: Enter on a picked plan sends nothing, and the button sends once', async (t) => {
+    const { page, clickCard, send, read, requests } = await openSwitcher(paidAccount());
+    await clickCard('pro', 'head');
+
+    await page.focus('#change-plan-options input[value="pro"]');
+    await page.keyboard.press('Enter');
+    assert.strictEqual(await happensWithin(t, () => assert.strictEqual(requests(PLAN).length, 1), { timeout: 750, interval: 50 }), false);
+
+    await send();
+    await t.waitFor(async () => assert.strictEqual((await read()).open, false), wait);
+    assert.strictEqual(requests(PLAN).length, 1);
+  });
+
+  test('plan switcher: a change the backend refuses leaves the dialog open on the same pick, the plan the person is on still not to be picked', async (t) => {
+    const { clickCard, send, form, read, requests } = await openSwitcher(paidAccount(), PAYMENT_CONFIG, { [PLAN]: refusal('card-declined', 'Your card was declined') });
+    await clickCard('pro', 'head');
+
+    await send();
+
+    await t.waitFor(async () => {
+      assert.strictEqual(requests(PLAN).length, 1);
+      assert.strictEqual((await form()).state, 'ready');
+    }, wait);
+    const view = await read();
+    assert.strictEqual(view.open, true);
+    assert.deepStrictEqual(view.selection, { productId: 'pro', frequency: 'monthly' });
+    assert.deepStrictEqual(view.cards.map(({ productId, disabled }) => ({ productId, disabled })), [{ productId: 'premium', disabled: true }, { productId: 'pro', disabled: false }]);
+  });
+
+  test('plan switcher: a pricing-page link opens the modal on the plan it named, ready to send', async () => {
     // The pricing page's "Switch to this plan" button lands a subscriber here,
     // never in CHECKOUT (a second purchase for a move that is a proration): this
     // modal, on that plan, at that cadence, one Confirm away.
@@ -485,7 +539,6 @@ describe('billing-plan-switcher', () => {
     assert.deepStrictEqual(view.cadence.segments.filter(({ checked }) => checked).map(({ frequency }) => frequency), ['annually'], 'the toggle is set to the cadence the link asked for, not the account\'s own');
     assert.strictEqual(find(view, 'pro').price, '$250.00 / year', 'so every card is priced at that cadence');
     assert.deepStrictEqual(view.selection, { productId: 'pro', frequency: 'annually' }, 'and the plan the link named is picked, by the same mechanism a card click uses');
-    assert.strictEqual(view.confirmDisabled, false, 'so Confirm is armed the moment the modal appears');
   });
 
   test('plan switcher: the plan-switch params are consumed once, and a plain visit opens no modal', async () => {

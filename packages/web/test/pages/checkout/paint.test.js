@@ -10,10 +10,12 @@
  * asserted below happens while the server has not answered.
  */
 const assert = require('node:assert/strict');
-const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
+const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { bootCheckout, ELIGIBILITY } = require('../../lib/checkout-boot.js');
-const { AUTH } = require('../../lib/google-auth.js');
+const { googleAuth, AUTH } = require('../../lib/google-auth.js');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 
 const RECAPTCHA = 'GET https://www.google.com/recaptcha/api.js';
@@ -124,6 +126,45 @@ describe('checkout-paint', () => {
 
     deliver({ body: 'window.grecaptcha = { ready: (fn) => fn(), execute: async () => "token" };' });
     await guarded.until((seen) => assert.deepStrictEqual([seen.form, seen.armed], ['ready', true], 'both answers arm the pay buttons'));
+  });
+
+  test('the account the browser saved opens no pay button and asks the server nothing: both wait until the buyer\'s record has been read', async (t) => {
+    const buyer = { uid: 'u1', email: 'buyer@brand.test' };
+    const { promise: isKnown, resolve: name } = Promise.withResolvers();
+    const lookup = googleAuth(buyer)[AUTH.lookup];
+    const checkout = await bootCheckout(t, { holdAuth: true, routes: { [AUTH.lookup]: async (request) => { await isKnown; return lookup(request); } } });
+    await checkout.call(({ omega }, saved, document) => {
+      omega.storage.set('auth', saved);
+      omega.auth._followAccount = (uid, land) => {
+        window.landRecord = () => land({ document });
+        return () => {};
+      };
+    }, savedAccount(new User(settledDoc(), buyer)), settledDoc());
+
+    // From here on the page's time moves a step with each look alone, so its own deadline, which opens the
+    // buttons with no answer too, does not come however long the machine takes
+    await checkout.clock.pause();
+    const step = (check) => async () => {
+      await checkout.clock.advance(1);
+      await check();
+    };
+    const wait = { timeout: SPAWN_TIMEOUT };
+    const isAsked = () => assert.notStrictEqual(checkout.requests(ELIGIBILITY).length, 0);
+    const stands = async (...expected) => {
+      const { form, armed } = await checkout.look();
+      assert.deepStrictEqual([form, armed], expected);
+    };
+
+    name();
+    // The premise: the record is asked for, and whoever draws has the saved account
+    const isTold = () => checkout.call(({ omega }) => Boolean(window.landRecord) && omega.bindings.getContext().auth?.saved === true);
+    await t.waitFor(step(async () => assert.strictEqual(await isTold(), true)), wait);
+    assert.strictEqual(await happensWithin(t, step(isAsked), { timeout: 750, interval: 10 }), false);
+    await stands('initializing', false);
+
+    await checkout.call(() => { window.landRecord(); });
+    await t.waitFor(step(isAsked), wait);
+    await Promise.all([checkout.answerEligibility(false), t.waitFor(step(() => stands('ready', true)), wait)]);
   });
 
   test('the warmup ping goes out as a wakeup, before auth settles', async (t) => {

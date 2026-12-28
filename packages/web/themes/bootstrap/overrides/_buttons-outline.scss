@@ -1,0 +1,24 @@
+// =============================================================================
+// Outline Buttons
+// =============================================================================
+// Words and edge in the mode's own token with a quarter of the page's ink mixed in: darker in
+// light mode, lighter in dark mode, so the words can be read in both. Not in the index: a theme
+// that paints these words in its own ink (newsflash, neobrutalism) leaves this file out.
+
+$_outline-tokens: (
+  "secondary": "--omega-ink-muted",
+  "success": "--omega-ok",
+  "danger": "--omega-danger",
+  "warning": "--omega-warn",
+  "info": "--omega-chart-2"
+);
+
+@each $name, $token in $_outline-tokens {
+  // Doubled: the sheet of a page repeats Bootstrap's own rule after the main one
+  .btn.btn-outline-#{$name} {
+    --bs-btn-color: color-mix(in srgb, var(#{$token}) 75%, var(--omega-ink));
+    --bs-btn-border-color: var(--bs-btn-color);
+    --bs-btn-disabled-color: var(--bs-btn-color);
+    --bs-btn-disabled-border-color: var(--bs-btn-color);
+  }
+}

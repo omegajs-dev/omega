@@ -7,7 +7,8 @@
 // It WARNS, never fails: a half-configured brand is a normal step on the way.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole, PASTED_SECRETS, shownPieces } = require('@omega.js/devkit/test');
+const { serializeEnv } = require('@omega.js/config');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
@@ -80,6 +81,13 @@ const APPLE_BRAND = {
   brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
   certificates: { providers: { apple: { bundleIdPrefix: 'com.fixture' } } },
   targets: { desktop: { type: 'desktop' } },
+};
+
+// A backend that sends to one phone app, so it owes a push key
+const SENDING_BRAND = {
+  brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
+  certificates: { providers: { apple: { apps: [{ bundleId: 'com.fixture.phone', push: ['sandbox'] }] } } },
+  targets: { backend: { type: 'backend' } },
 };
 
 // The signing tree the certificates walk writes, in the brand tier.
@@ -232,6 +240,29 @@ describe('env-rules', () => {
       assert.ok(lines.some((line) => line.includes('CSC_LINK') && line.includes(named)), lines.join('\n'));
       assert.ok(keys.includes('SNAPCRAFT_STORE_CREDENTIALS'), `a key that is missing is not among ${keys.join(', ')}`);
       assert.ok(!keys.includes('APPLE_API_KEY'), 'a key the signing tree answers is called missing');
+    }
+  });
+
+  test('env-rules op: a backend that sends to an app is warned of its missing push key, and of nothing once the key\'s file is there', async (t) => {
+    const ids = { APPLE_TEAM_ID: 'TEAM123', APPLE_PUSH_KEY_ID_SANDBOX: SIGNING_KEY_ID };
+    const owedPushKeys = async (env, stage) => (await runOp(t, SENDING_BRAND, { env: { ...GA_KEYS, APPLE_PUSH_KEY_SANDBOX: null, ...env }, stage })).keys.filter((key) => key.startsWith('APPLE_PUSH_'));
+
+    assert.deepStrictEqual(await owedPushKeys({ APPLE_PUSH_KEY_ID_SANDBOX: null }), ['APPLE_PUSH_KEY_SANDBOX']);
+    assert.deepStrictEqual(await owedPushKeys(ids, (brandRoot) => {
+      stageSigningTree(brandRoot);
+      fs.writeFileSync(path.join(brandRoot, '.env'), Object.entries(ids).map(([name, value]) => `${name}="${value}"\n`).join(''));
+    }), []);
+  });
+
+  test('env-rules op: text typed where a push key goes that is none is warned of by the key\'s name, and no line shows any part of it', async (t) => {
+    for (const pasted of PASTED_SECRETS) {
+      const { lines } = await runOp(t, SENDING_BRAND, {
+        env: { ...GA_KEYS, APPLE_PUSH_KEY_ID_SANDBOX: null, APPLE_PUSH_KEY_SANDBOX: pasted },
+        stage: (brandRoot) => fs.writeFileSync(path.join(brandRoot, '.env'), serializeEnv({ APPLE_PUSH_KEY_SANDBOX: pasted })),
+      });
+
+      assert.strictEqual(lines.filter((line) => line.includes('⚠') && line.includes('APPLE_PUSH_KEY_SANDBOX')).length, 1);
+      assert.deepStrictEqual(shownPieces(lines.join('\n'), pasted), []);
     }
   });
 

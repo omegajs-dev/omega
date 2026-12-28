@@ -14,7 +14,7 @@ Watching 7 packages (src→dist): backend, client, desktop, extension, manager, 
 - **Discovery, not hardcoding**: any `packages/*` with a `prepare:watch` script is watched. Packages without one (`account`, `analytics`, `config`, `devkit`, `monitoring`, `template-kit`) serve `src/` directly — file:-linked consumers see those edits live with no watch at all. Discovery runs once, at start: a package that gains `prepare:watch` joins the watch, and the vendor propagation below, at the next `npm start`, and until then its dist goes stale on every vendorable edit.
 - **Vendor propagation**: a per-package `prepare:watch` only sees its OWN src, but the vendorable shared packages (`devkit`, `config`, `account`, `template-kit`, `analytics`, `monitoring` — `VENDORABLE_PACKAGES` in `packages/devkit/tools/vendor.js` is the list) also live as copies inside every framework's `dist/vendor/*`. The orchestrator watches those srcs too (`startVendorPropagation`) and re-runs `npm run prepare` in every watchable package on change — debounced, coalescing, one failure never stops the pass. Without it, a devkit edit strands dist-running frameworks on stale vendored code until a manual rebuild (the cp184 `http://localhost:5002` no-redirect bug). Running processes still need a restart to load the fresh dist, same as any src edit.
 - **Single-instance**: the orchestrator takes `.omega/dev-watch.lock` (pid inside). A second `npm start`, or an `omega dev --local` session, sees the live lock and exits cleanly instead of double-watching. A stale lock (a dead pid, or a lock from before the last start of the computer) is swept automatically.
-- **Shutdown**: SIGINT/SIGTERM kills every watch child and releases the lock. A watch child dying on its own is announced loudly; the others stay up.
+- **Shutdown**: SIGINT/SIGTERM kills every watch child and releases the lock. A watch child dying on its own is announced loudly and started again, three times at most; the others stay up. Once all of them have ended for good, `npm start` ends too.
 - **Its log**: the whole watcher — its own lines and every child watch's prefixed output — tees to `.temp/logs/watch-all.log`, truncated per launch (attached AFTER the lock, so a losing second instance never wipes the live one's log). "Is it alive, did it respawn, what did it rebuild" is a `grep`, never a restart ([logging.md](logging.md)).
 
 ## Brand-root one command: `omega dev` (web + backend together)
@@ -62,6 +62,7 @@ omega dev --target=web --port=3001 --no-https  # any other flag rides each leg's
 
 - Most brand-level sources are **redistributed** by the manage cycle, not read by the targets directly.
 - The brandmark is read directly: the web, extension and desktop builds each read `assets/logo/brandmark.svg` themselves, the brand's or its company's, for the brand images their target lacks.
+- **A save is seen within about a second, on a busy machine too, and told once** ([the one watcher](../devkit/index.md#the-one-file-watcher)). On a brand of 10,000 files the first save of a file can take three seconds. Nothing is built and no page reloads for a file that did not change.
 - Target watchers only watch their own dir. So:
 
 | You edited | What moves it | When it lands |
@@ -161,7 +162,7 @@ The vendor tool derives the split from the host's package.json: anything in `dep
 | `awaitRunningWatchReady({ monorepoRoot, pid, logger })` | the same verdict for a watch this process did not start: its tee'd log + the propagation marker, 120s bound |
 | `vendorPropagationActive(monorepoRoot)` | is a propagation pass purging framework dists right now (stale marker = no) |
 | `createWatchReadyTracker()` | the pure line parser behind `ready`: `push(line)`, `isReady()`, `pending()` |
-| `startVendorPropagation({ packagesDir, packages, dependents, runPrepare?, log?, debounceMs? })` | watch vendorable srcs → re-prepare dependents (debounced, coalescing); `{ watched, poke, close }` — `poke` is the fs-free test seam; a running pass holds `.omega/vendor-propagation.lock` |
+| `startVendorPropagation({ packagesDir, packages, dependents, runPrepare?, log?, quietMs? })` | watch vendorable srcs → re-prepare dependents, one pass at a time, once the files have stood still for `quietMs` (400); `{ watched, poke, close }`: `poke` is the fs-free test seam; a running pass holds `.omega/vendor-propagation.lock` |
 | `acquireWatchLock` / `releaseWatchLock` / `readLiveWatchPid` | the `.omega/dev-watch.lock` single-instance protocol (owned by watch-all) |
 | `withHealLock(dir, fn, { mustHold, stop, log })` | run `fn` under the folder's `.omega/heal.lock` ([below](#freshness-guard-cp247-hardened-in-195)); `mustHold` waits as long as it is held |
 | `isDistFresh(packageDir)` | is a package's dist up to its source, asked by the pack step before it rebuilds one |

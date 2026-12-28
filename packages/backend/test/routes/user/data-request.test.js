@@ -101,6 +101,26 @@ describe('GET /user/data-request', () => {
     assert.strictEqual(sent.body.data['payments-orders'][0].note, 'words-of-an-order');
     assert.deepStrictEqual(calls.filter(({ line }) => line.includes('words-of-an-order')).map(({ line }) => line), []);
   });
+
+  test('a download holds the person\'s record, with neither their API key nor a token of a connected service, one in the old one-level shape included', async () => {
+    const SECRETS = ['key-of-the-case', 'access-of-the-case', 'refresh-of-the-case'];
+    const [privateKey, access_token, refresh_token] = SECRETS;
+    const linked = (id, name) => ({ type: 'oauth2', token: { access_token, refresh_token }, identity: { id, name } });
+    const record = {
+      ...person('Zoë'), api: { clientId: 'client-1', privateKey }, connections: { twitch: { 77: linked('77', 'Zoë on Twitch') }, google: linked('g-1', 'Zoë on Google') },
+    };
+
+    const { sent } = await ask(REQUESTS['a download'], record);
+
+    assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
+    const { personal, api, connections } = sent.body.data.users;
+    assert.deepStrictEqual(
+      [personal.name.first, api.clientId, connections.twitch[77].identity.name, connections.google.identity.name],
+      ['Zoë', 'client-1', 'Zoë on Twitch', 'Zoë on Google'],
+    );
+    const file = JSON.stringify(sent.body.data);
+    assert.deepStrictEqual(SECRETS.filter((secret) => file.includes(secret)), []);
+  });
 });
 
 describe('the mail of a data request', () => {

@@ -3,11 +3,13 @@ import omega from '@omega.js/web/runtime';
 
 /**
  * Whether the person who asked is the one signed in now, for an answer that is drawn, opened or kept.
+ * One who is still signing in is waited for: the page can show their saved account already, while
+ * `omega.auth.user` is the person before.
  * @param {string|null} uid - who asked, null for nobody signed in
- * @returns {boolean}
+ * @returns {Promise<boolean>}
  */
-export function isStillHere(uid) {
-  return omega.auth.user.uid === uid;
+export async function isStillHere(uid) {
+  return (await omega.auth.getUser()).uid === uid;
 }
 
 /**

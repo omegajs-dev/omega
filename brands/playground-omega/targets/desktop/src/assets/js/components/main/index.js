@@ -32,28 +32,41 @@ omega.initialize()
     showCount(await desktop.storage.get('notes.count', 0));
     desktop.storage.onChange('notes.count', ({ value }) => showCount(value));
 
+    // What could not be done, told in the corner of the window
+    const tell = (error) => utilities.showNotification(error.message, { type: 'danger' });
+
     const load = async () => {
-      const { uid } = omega.auth.user;
+      // Once the server has said who is there: the listener below hears the saved account first
+      const { authenticated, uid } = await omega.auth.getUser();
+
+      if (!authenticated) {
+        return;
+      }
+
       const { notes } = await omega.request(`${NOTES_ROUTE}?limit=${LIST_LIMIT}`);
 
-      // Somebody else can have signed in meanwhile
-      if (omega.auth.user.uid === uid) {
+      // Somebody else can have signed in meanwhile. Whoever is still signing in is waited for: the
+      // window can show their saved account already
+      if ((await omega.auth.getUser()).uid === uid) {
         renderNotes({ omega, $list, $empty, notes });
         desktop.ipc.send('notes:report', { count: notes.length });
       }
     };
 
     const create = async (text) => {
-      if (!omega.auth.user.authenticated) {
+      const { authenticated } = await omega.auth.getUser();
+
+      if (!authenticated) {
         throw new Error('Sign in to save notes.');
       }
 
       await omega.request(NOTES_ROUTE, { method: 'POST', body: { text } });
-      await load();
+      // The note is stored: a list that cannot be read now is no failed save
+      await load().catch(tell);
     };
 
     // FormManager owns the submit lifecycle; a throw here is the error it shows
-    const form = new FormManager(omega, $form, { resetOnSuccess: true, warnOnUnsavedChanges: false });
+    const form = new FormManager(omega, $form, { resetOnSuccess: true });
     form.on('submit', ({ data }) => create(data.text));
 
     // One delegated listener serves every delete button the list ever draws.
@@ -73,20 +86,17 @@ omega.initialize()
 
       try {
         await omega.request(NOTES_ROUTE, { method: 'DELETE', body: { id: $button.dataset.noteDelete } });
-        await load();
+        await load().catch(tell);
       } catch (error) {
         $button.disabled = false;
-        utilities.showNotification(error.message, { type: 'danger' });
+        tell(error);
       }
     });
 
     // Main's messages: the menu's "New note", and the context menu's
     // "Save selection as note"
     desktop.ipc.on('notes:focus', () => $text.focus());
-    desktop.ipc.on('notes:create', (payload) => {
-      create(payload?.text)
-        .catch((error) => utilities.showNotification(error.message, { type: 'danger' }));
-    });
+    desktop.ipc.on('notes:create', (payload) => { create(payload?.text).catch(tell); });
 
     // A signed-in user gets their list; a signed-out one an empty list (the view's
     // bindings show the sign-in prompt). A change of the same account loads nothing.
@@ -103,7 +113,7 @@ omega.initialize()
         return;
       }
 
-      load().catch((error) => utilities.showNotification(error.message, { type: 'danger' }));
+      load().catch(tell);
     });
 
     logger.log('Main window initialized!');

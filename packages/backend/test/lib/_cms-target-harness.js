@@ -15,9 +15,10 @@ const { mkTmp, writeTree, applyEnv, emulator } = require('@omega.js/backend/test
 
 const { loadConfig } = require('./_shared-config.js');
 const { stagedOmegaWith } = require('./_staged-omega.js');
+const { ownContext } = require('./_own-omega.js');
 const { recordingResponse } = require('./_route-harness.js');
-const Context = require('../../dist/omega/context.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+const { validate } = require('../../dist/omega/helpers/schema.js');
 const createPost = loadHandler(require.resolve('../../dist/omega/routes/admin/post/post.js'));
 const editPost = loadHandler(require.resolve('../../dist/omega/routes/admin/post/put.js'));
 const readPost = loadHandler(require.resolve('../../dist/omega/routes/content/post/get.js'));
@@ -56,16 +57,19 @@ function brandConfig(targets) {
  *
  * @param {object} targets - The `targets` map, as brandConfig() takes it.
  * @param {object} [brand] - `{ id, owner }`, whose repo is `<owner>/<id>-omega`, and a `name`, its id unless given (default ACME).
+ * @param {Object<string, string|undefined>} [env] - Vars set on its own env, as stagedOmegaWith() takes them.
  * @returns {Promise<object>} The instance.
  */
-async function cmsOmega(targets, { id, owner, name = id } = ACME) {
+async function cmsOmega(targets, { id, owner, name = id } = ACME, env) {
   const { config } = await emulator();
 
   return stagedOmegaWith(config, (staged) => {
     staged.brand = { ...staged.brand, id, name };
     staged.repo = { provider: 'github', owner };
     staged.targets = targets;
-  });
+    // A production instance reports its boot to the brand's own Google Analytics
+    staged.analytics = {};
+  }, env);
 }
 
 /**
@@ -74,16 +78,27 @@ async function cmsOmega(targets, { id, owner, name = id } = ACME) {
  *
  * @param {object} omega - The instance.
  * @param {object} [options] - `{ now }` the request's start timestamp.
- * @returns {{ ctx: object, sent: object }} The ctx, and `{ code, body }` as the route sent it.
+ * @returns {{ ctx: object, sent: object, logs: string[] }} The ctx, `{ code, body }` as the route sent it, and each line it logged.
  */
 function routeContext(omega, { now } = {}) {
   const res = recordingResponse();
-  const ctx = new Context(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, { functionName: 'cms-target' });
+  const { ctx, logs } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, { functionName: 'cms-target' });
 
   ctx.tmpdir = mkTmp('cms-target-tmp-');
   if (now) ctx.meta.startTime.timestamp = now;
 
-  return { ctx, sent: res.sent };
+  return { ctx, sent: res.sent, logs };
+}
+
+/**
+ * What the caller is told: a body as the wire carries it, a refusal without the tag of its
+ * own request.
+ *
+ * @param {object} run - What a run of a route answered.
+ * @returns {{ code: number, body: object|string }} The answer.
+ */
+function answerOf({ sent: { code, body } }) {
+  return { code, body: typeof body === 'string' ? body.replace(/ \(cms-target\/[^)]*\)$/, '') : JSON.parse(JSON.stringify(body)) };
 }
 
 /**
@@ -100,20 +115,17 @@ function jsonResponse(status, body) {
 }
 
 /**
- * GitHub's list of one folder on the default branch (`GET /git/trees/HEAD:<folder>`): each
- * file and each folder in it, named from it and in the order of their names, what a
- * subfolder holds only with `recursive`, and a 404 for a folder no file is in.
+ * GitHub's list of one folder: each file and each folder in it, named from it and in the
+ * order of their names, what a subfolder holds only when asked for, and a 404 for a folder
+ * no file is in.
  *
- * @param {string} target - The URL asked.
- * @param {object} settings - githubDouble()'s options.
+ * @param {Object<string, { sha: string, size: number }>} blobs - Every file of the repo, by its path.
+ * @param {string} folder - The folder.
+ * @param {object} options - `{ recursive }` whether a subfolder's files are asked for, `{ truncated }` whether GitHub says it cut the list short.
  * @returns {Response} The reply.
  */
-function folderList(target, { contents = {}, truncated = false, listRefusal }) {
-  if (listRefusal) return jsonResponse(403, { message: listRefusal });
-
-  const { pathname, searchParams } = new URL(target);
-  const [, folder] = decodeURIComponent(pathname).split('/git/trees/HEAD:');
-  const files = Object.keys(contents)
+function folderReply(blobs, folder, { recursive, truncated = false }) {
+  const files = Object.keys(blobs)
     .filter((filePath) => filePath.startsWith(`${folder}/`))
     .map((filePath) => filePath.slice(folder.length + 1));
 
@@ -123,12 +135,29 @@ function folderList(target, { contents = {}, truncated = false, listRefusal }) {
   const folders = files.flatMap((file) => file.split('/').slice(0, -1).map((name, depth, names) => names.slice(0, depth + 1).join('/')));
   const tree = [
     ...[...new Set(folders)].map((name) => ({ path: name, type: 'tree' })),
-    ...files.map((name) => ({ path: name, type: 'blob' })),
+    ...files.map((name) => ({ path: name, type: 'blob', ...blobs[`${folder}/${name}`] })),
   ]
-    .filter((entry) => searchParams.has('recursive') || !entry.path.includes('/'))
+    .filter((entry) => recursive || !entry.path.includes('/'))
     .sort((a, b) => (a.path < b.path ? -1 : 1));
 
   return jsonResponse(200, { sha: 'folder-tree-sha', tree, truncated });
+}
+
+/**
+ * GitHub's list of one folder on the default branch (`GET /git/trees/HEAD:<folder>`).
+ *
+ * @param {string} target - The URL asked.
+ * @param {object} settings - githubDouble()'s options.
+ * @returns {Response} The reply.
+ */
+function folderList(target, { contents = {}, truncated, listRefusal }) {
+  if (listRefusal) return jsonResponse(403, { message: listRefusal });
+
+  const { pathname, searchParams } = new URL(target);
+  const [, folder] = decodeURIComponent(pathname).split('/git/trees/HEAD:');
+  const blobs = Object.fromEntries(Object.entries(contents).map(([filePath, file]) => [filePath, { sha: 'file-sha', size: Buffer.byteLength(file) }]));
+
+  return folderReply(blobs, folder, { recursive: searchParams.has('recursive'), truncated });
 }
 
 /**
@@ -262,20 +291,27 @@ const POST_SETTINGS = {
   id: 1234,
 };
 
-/** What a post's file holds. */
-const POST_FILE = [
-  '---',
-  'post:',
-  '  title: A Post',
-  '  description: A post about posting',
-  '  author: guest',
-  '  id: 1234',
-  '  tags: []',
-  '  categories: []',
-  '---',
-  '',
-  'The body of the post.',
-].join('\n');
+/**
+ * What a post's file holds.
+ *
+ * @param {object} [post] - Its `title` and its `id`, each as YAML spells it, quotes included.
+ * @returns {string} The text.
+ */
+function postFile({ title = 'A Post', id = 1234 } = {}) {
+  return [
+    '---',
+    'post:',
+    `  title: ${title}`,
+    '  description: A post about posting',
+    '  author: guest',
+    `  id: ${id}`,
+    '  tags: []',
+    '  categories: []',
+    '---',
+    '',
+    'The body of the post.',
+  ].join('\n');
+}
 
 /** The path of a post already in the brand's one website. */
 const EXISTING_POST = 'targets/web/src/_posts/2025/guest/2025-12-30-a-post.md';
@@ -287,7 +323,7 @@ const EXISTING_POST = 'targets/web/src/_posts/2025/guest/2025-12-30-a-post.md';
  * @returns {object} The path -> file-body map githubDouble() serves.
  */
 function postsAt(...filePaths) {
-  return Object.fromEntries(filePaths.map((filePath) => [filePath, POST_FILE]));
+  return Object.fromEntries(filePaths.map((filePath) => [filePath, postFile()]));
 }
 
 /**
@@ -373,6 +409,44 @@ async function writeAgainst(omega, settings, { user = ADMIN_USER, github = githu
   return { sent, calls: github.calls, settings: settings };
 }
 
+/** The env of a deployed backend. With a GCLOUD_PROJECT it would point the process's own console elsewhere. */
+const DEPLOYED = { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined };
+
+/**
+ * Run one CMS route for a brand with these targets, as the request pipeline does: its schema
+ * reads the request first, and what the schema or the route refuses is answered with its own
+ * code. A field no schema declares still reaches the route, so a case can hand it one.
+ *
+ * @param {string} file - The route's file, as `admin/post/get.js`, which is its schema's too.
+ * @param {object} targets - The `targets` map, as brandConfig() takes it.
+ * @param {object} data - The request data.
+ * @param {object} options - `{ github }` the repo behind it (_github-repo.js), `{ user }` the caller, `{ brand, env }` as cmsOmega() takes them.
+ * @returns {Promise<{ sent: object, calls: Array<object>, events: Array<Array>, logs: string[] }>} What it sent, what GitHub saw of this run alone, each analytics event, and each line it logged.
+ */
+async function runAgainst(file, targets, data, { github, user = ADMIN_USER, brand, env }) {
+  // Loaded here, so a suite loads no route it does not run
+  const [route, schema] = ['routes', 'schemas'].map((folder) => loadHandler(require.resolve(`../../dist/omega/${folder}/${file}`)));
+  const omega = await cmsOmega(targets, brand, env);
+  const { ctx, sent, logs } = routeContext(omega);
+  const earlier = github.calls.length;
+  const events = [];
+  const { data: declared, error } = validate(schema(), data);
+
+  if (error) {
+    ctx.respond(error, { code: 400 });
+  } else {
+    await withGithub(github, () => route({ ctx, omega, user, data: { ...data, ...declared }, analytics: { event: (...event) => events.push(event) } }))
+      .catch((e) => ctx.respond(e, { code: e.code }));
+  }
+
+  return { sent, calls: github.calls.slice(earlier), events, logs };
+}
+
+/** `runAgainst()` for the delete of a post, on a deployed backend unless a case names another env: it deletes on no other. */
+function deleteAgainst(targets, data, options) {
+  return runAgainst('admin/post/delete.js', targets, data, { env: DEPLOYED, ...options });
+}
+
 module.exports = {
   STAND_IN_TOKEN,
   ADMIN_USER,
@@ -382,11 +456,18 @@ module.exports = {
   EXISTING_POST,
   brandConfig,
   cmsOmega,
+  answerOf,
+  jsonResponse,
+  folderReply,
   callOf,
   githubDouble,
+  postFile,
   postsAt,
   readAgainst,
   createAgainst,
   editAgainst,
   writeAgainst,
+  DEPLOYED,
+  runAgainst,
+  deleteAgainst,
 };

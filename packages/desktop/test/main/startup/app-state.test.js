@@ -6,6 +6,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
+const { heldQuit, calledOffQuit } = require('../../lib/_held-quit.js');
 
 const STORAGE_KEY = 'appState';
 const LAST_QUIT = 1_700_007_200_000;
@@ -205,5 +206,22 @@ describe('app-state (main)', () => {
       assert.strictEqual(before, true);
       assert.strictEqual(afterReset, false);
     });
+  });
+
+  // An app of its own, on the mark its own launch set, which only a quit clears.
+  inApp('main', ({ test, waitFor, omega }) => {
+    const mark = () => {
+      const { sentinel, lastQuitAt } = omega.storage.get(STORAGE_KEY);
+      return { sentinel, hasQuitTime: lastQuitAt !== null };
+    };
+
+    test('a quit that a window calls off leaves the crash mark set, so a later crash is still seen', () => (
+      calledOffQuit(omega, () => omega.quit(), waitFor, async (ends) => ({ ends, ...mark() }))
+    ), (value) => assert.deepStrictEqual(value, { ends: [], sentinel: true, hasQuitTime: false }));
+
+    test('a quit that goes on has cleared the mark before the app is gone', () => heldQuit(omega, () => omega.quit(), async (ends) => {
+      await waitFor(() => ends.length > 0);
+      return ends;
+    }, mark), (ends) => assert.deepStrictEqual(ends, [{ isHeld: false, sentinel: false, hasQuitTime: true }]));
   });
 });

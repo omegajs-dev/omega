@@ -257,7 +257,7 @@ describe('The schema adapter and the Settings service', () => {
   });
 
   test('the-user-list-page-size-clamps-into-1-to-100', async () => {
-    const declaration = Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'admin/users/list', request: { method: 'GET' } });
+    const declaration = Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'admin/users', request: { method: 'GET' } });
 
     assert.strictEqual(validate(declaration, { limit: 500 }).data.limit, 100);
     assert.strictEqual(validate(declaration, { limit: 0 }).data.limit, 1);

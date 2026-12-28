@@ -337,24 +337,24 @@ export default [
     const user = tools.filter((t) => t.role === 'user');
     const pub = tools.filter((t) => t.role === 'public');
 
-    assert.strictEqual(admin.length, 24, `Should have 24 admin tools, got ${admin.length}`);
+    assert.strictEqual(admin.length, 29, `Should have 29 admin tools, got ${admin.length}`);
     assert.strictEqual(user.length, 2, `Should have 2 user tools, got ${user.length}`);
     assert.strictEqual(pub.length, 2, `Should have 2 public tools, got ${pub.length}`);
     assert.strictEqual(admin.length + user.length + pub.length, tools.length, 'Every tool is in a known role bucket');
   });
 
-  test('the assembled list holds the 28 built-in tools, each named once', async () => {
+  test('the assembled list holds the 33 built-in tools, each named once', async () => {
     const tools = require('../../dist/mcp/tools/index.js');
     const names = tools.map((t) => t.name);
 
     assert.deepStrictEqual([...new Set(names)].sort(), [
       'cancel_subscription', 'create_backup', 'create_campaign', 'create_contact', 'create_post',
-      'delete_campaign', 'delete_contact', 'firestore_query', 'firestore_read', 'firestore_write',
-      'generate_uuid', 'get_payment_portal', 'get_post', 'get_stats', 'get_subscription', 'get_user',
-      'health_check', 'list_campaigns', 'list_users', 'refund_payment', 'run_cron', 'run_hook',
+      'delete_campaign', 'delete_contact', 'delete_post', 'firestore_delete', 'firestore_query', 'firestore_read', 'firestore_write',
+      'generate_uuid', 'get_contact', 'get_payment_portal', 'get_post', 'get_stats', 'get_subscription', 'get_user',
+      'health_check', 'list_campaigns', 'list_orders', 'list_posts', 'list_users', 'refund_payment', 'run_cron', 'run_hook',
       'send_email', 'send_notification', 'set_user_disabled', 'sync_users', 'update_campaign', 'update_post',
     ]);
-    assert.strictEqual(names.length, 28, `no name is served twice: ${names.join(', ')}`);
+    assert.strictEqual(names.length, 33, `no name is served twice: ${names.join(', ')}`);
   });
 
   test('create_campaign offers the campaign types the cron helper sends', async () => {
@@ -431,6 +431,31 @@ export default [
     assert.deepStrictEqual([...required].sort(), ['body', 'description', 'headerImageURL', 'title', 'url']);
     assert.strictEqual('status' in properties, false, 'the route never reads a status');
   });
+
+  test('delete_post is an admin\'s, asks for a path alone and says that it destroys', async () => {
+    const { role, method, path: address, annotations, inputSchema } = builtTool('delete_post');
+
+    assert.deepStrictEqual([role, method, address], ['admin', 'DELETE', '/omega/admin/post']);
+    assert.deepStrictEqual(inputSchema.required, ['path']);
+    assert.deepStrictEqual(Object.keys(inputSchema.properties).sort(), ['deploy', 'path', 'target']);
+    assert.deepStrictEqual([annotations.readOnlyHint, annotations.destructiveHint], [false, true]);
+  });
+
+  // An assistant asks before a call that destroys, and never before one that only reads
+  for (const [name, address, required, hint] of [
+    ['firestore_delete', 'DELETE /omega/admin/firestore', ['path'], 'destructiveHint'],
+    ['list_posts', 'GET /omega/admin/post', undefined, 'readOnlyHint'],
+    ['list_users', 'GET /omega/admin/users', undefined, 'readOnlyHint'],
+    ['list_orders', 'GET /omega/payments/orders', undefined, 'readOnlyHint'],
+    ['get_contact', 'GET /omega/marketing/contact', ['email'], 'readOnlyHint'],
+  ]) {
+    test(`${name} is an admin's, calls ${address} and says whether it destroys`, async () => {
+      const { role, method, path: served, annotations, inputSchema } = builtTool(name);
+
+      assert.deepStrictEqual([role, `${method} ${served}`, inputSchema.required], ['admin', address, required]);
+      assert.deepStrictEqual(['readOnlyHint', 'destructiveHint'].filter((key) => annotations[key] === true), [hint]);
+    });
+  }
 
   test('each tool requires what its route refuses without, and nothing more', async () => {
     assert.deepStrictEqual(builtTool('send_email').inputSchema.required, ['to']);

@@ -110,7 +110,7 @@ oddmono-omega/                       # where a company's tree goes, company: { i
   company/
     config/omega.json5               # the layer every brand of the company inherits
     .env                             # the secrets its brands share
-    .omega/certificates/apple/       # the Apple signing files its brands share
+    .omega/certificates/apple/       # the Apple signing files and push keys its brands share
     assets/templates/
     assets/logo/brandmark.svg        # the mark of a brand that has none of its own
     themes/<id>/                     # a website theme every brand can name
@@ -172,6 +172,7 @@ Today's readers:
 | Apple files a `.env` line names | the path in `company/`, such as `company/.omega/certificates/apple/other.p12` | `typedFile` in the desktop env load and in the send of the secrets ([signing.md](../desktop/signing.md#a-file-with-another-name)) |
 | Support facts | `company/config/chatsy.md`, `company/config/replyify.md` | `levelFile` in the chat and email services: the brand's own file, else the company's, never the two mixed ([chat.md](chat.md), [email.md](email.md)) |
 | Apple signing files | `company/.omega/certificates/apple/` | `heldFile`, by each file's row ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
+| Apple push keys | `company/.omega/certificates/apple/`, beside the signing files | `heldFile`, for the certificates walk, and for each build and deploy of a backend that sends to a phone app. One key serves every app of the Apple team, so the company makes it once ([certificates.md](certificates.md#push-keys)) |
 | The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
 | The preflight fix line | `company/.env` | `envHome` in the manage preflight: the line for a missing key names the file a paste of it is saved in, the company `.env` for a key every brand shares ([below](#where-an-answer-is-saved)) |
 | The deploy snapshot | `config/company-resolved.json5`, `config/company-resolved/` | the snapshot writes the resolved company layer, and the shared files a build reads, beside the brand config for a runner with no company tree |
@@ -195,7 +196,7 @@ Today's readers:
 |---|---|
 | Config values | `cloud.billingAccount`, `cloud.organizationId`, `analytics.providers.google.accountId`, `analytics.providers.tiktok.appId`, `certificates.providers.apple.bundleIdPrefix`, `domain.providers`, `brand.address`, an extension's `listings.chrome.publisher` |
 | Keys of an account | `CLOUDFLARE_TOKEN`, `NAMECHEAP_USERNAME`, `NAMECHEAP_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SENTRY_AUTH_TOKEN` |
-| Keys that sign and publish | the three `APPLE_*` ids, `CSC_KEY_PASSWORD`, the eleven Windows signing keys, `SNAPCRAFT_STORE_CREDENTIALS`, the seven browser store keys |
+| Keys that sign and publish | the three `APPLE_*` ids of the App Store Connect account, the two push key ids (`APPLE_PUSH_KEY_ID_SANDBOX`, `APPLE_PUSH_KEY_ID_PRODUCTION`), `CSC_KEY_PASSWORD`, the eleven Windows signing keys, `SNAPCRAFT_STORE_CREDENTIALS`, the seven browser store keys |
 | Paths of the operator keys | `SLAPFORM_SERVICE_ACCOUNT`, `CHATSY_SERVICE_ACCOUNT`, `REPLYIFY_SERVICE_ACCOUNT`, `SERVER_SERVICE_ACCOUNT` |
 
 - **What would turn something on for every brand stays in the brand**: the Meta and TikTok ad accounts and their tokens, the AdSense account, the mail provider and the forwarding list, the SendGrid and Beehiiv keys, the OpenAI and Anthropic keys, and the Sentry organization.
@@ -208,6 +209,7 @@ Today's readers:
 - The brand's own file already holds that path, even as `null`, or its `.env` a value for that key. That line would win, so the answer belongs there.
 - No company file can hold it: the brand has no company, its company is not on this machine, or `company/` has no `config/omega.json5`. For a key only the folder is needed, and a missing `company/.env` is made.
 - The company's config turned that section off (`tiktok: false`) and the brand turned it back on. Nothing can be written under a `false`, and the answer is this brand's alone.
+- It is the id of a push key whose file is in the brand's own folder. Another brand would look for that file in vain.
 
 ### What the owner sees
 

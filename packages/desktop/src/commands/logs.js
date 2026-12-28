@@ -8,6 +8,7 @@ const fs      = require('fs');
 const jetpack = require('fs-jetpack');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
 const { openOrPrint } = require('@omega.js/devkit/prompt');
+const { watchFiles } = require('@omega.js/devkit/watch');
 
 // The tee'd surfaces a project writes into logs/ — one file each, same names on
 // every framework (docs/shared/logging.md).
@@ -91,59 +92,42 @@ function tailFollow(logPath) {
   return new Promise((resolve) => {
     let lastSize = 0;
 
-    // Initial dump of everything currently in the file.
-    if (jetpack.exists(logPath) === 'file') {
-      const data = fs.readFileSync(logPath, 'utf8');
-      process.stdout.write(data);
-      lastSize = Buffer.byteLength(data, 'utf8');
-    }
-
-    // fs.watch fires on rename / change events. We poll on change rather than
-    // streaming because Node's stream interface against a growing file is fiddly
-    // (you have to manage your own offset anyway).
-    let watcher;
-    try {
-      jetpack.dir(path.dirname(logPath));
-      watcher = fs.watch(path.dirname(logPath), { persistent: true }, (eventType, filename) => {
-        if (filename !== path.basename(logPath)) return;
-        try {
-          if (jetpack.exists(logPath) !== 'file') return;
-          const stat = fs.statSync(logPath);
-          if (stat.size < lastSize) {
-            // File was truncated (rotation). Reset and re-read from start.
-            lastSize = 0;
-            process.stdout.write('\n--- log rotated ---\n');
-          }
-          if (stat.size > lastSize) {
-            const fd = fs.openSync(logPath, 'r');
-            try {
-              const buf = Buffer.alloc(stat.size - lastSize);
-              fs.readSync(fd, buf, 0, buf.length, lastSize);
-              process.stdout.write(buf.toString('utf8'));
-              lastSize = stat.size;
-            } finally {
-              fs.closeSync(fd);
-            }
-          }
-        } catch (e) {
-          // File may have been momentarily missing during rotation — just wait
-          // for the next event.
+    // Read from our own offset rather than stream: a stream over a growing file
+    // needs that offset anyway.
+    const printNew = () => {
+      try {
+        if (jetpack.exists(logPath) !== 'file') return;
+        const stat = fs.statSync(logPath);
+        if (stat.size < lastSize) {
+          // File was truncated (rotation). Reset and re-read from start.
+          lastSize = 0;
+          process.stdout.write('\n--- log rotated ---\n');
         }
-      });
-      watcher.on('error', (e) => {
-        console.error(`watcher error: ${e.message}`);
-        resolve();
-      });
-    } catch (e) {
-      console.error(`Could not watch ${logPath}: ${e.message}`);
-      resolve();
-      return;
-    }
+        if (stat.size > lastSize) {
+          const fd = fs.openSync(logPath, 'r');
+          try {
+            const buf = Buffer.alloc(stat.size - lastSize);
+            fs.readSync(fd, buf, 0, buf.length, lastSize);
+            process.stdout.write(buf.toString('utf8'));
+            lastSize = stat.size;
+          } finally {
+            fs.closeSync(fd);
+          }
+        }
+      } catch (e) {
+        // File may have been momentarily missing during rotation: just wait
+        // for the next change.
+      }
+    };
+
+    // Watched ahead of the first print, so a line added between the two is told
+    const watcher = watchFiles({ paths: logPath, quietMs: 0, holds: true, onChange: printNew });
+    printNew();
 
     // Clean up on every way this follow is asked to stop, off the ONE devkit
     // list: a closed terminal (SIGHUP) must not leave the watcher open.
     STOP_SIGNALS.forEach((signal) => process.on(signal, () => {
-      if (watcher) watcher.close();
+      watcher.close();
       console.log('\n(stopped following)');
       resolve();
     }));

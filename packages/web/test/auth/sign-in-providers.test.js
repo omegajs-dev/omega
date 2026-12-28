@@ -268,3 +268,19 @@ describe('sign-in pages, the lines beside the sign-up form', () => {
     assert.deepStrictEqual([lines.at(0), lines.at(-1)], ['Everything you need to ship, from day one.', 'Free plan included · no credit card required']);
   });
 });
+
+describe('sign-in pages, what a browser fills in', () => {
+  // A browser offers a saved account at the field called `username`, and a contact's address at one called `email`.
+  for (const [at, fields] of [
+    ['/signin', { email: 'username', password: 'current-password' }],
+    ['/signup', { email: 'username', password: 'new-password' }],
+    ['/reset', { email: 'username' }],
+  ]) {
+    test(`the email field of ${at} asks for a saved account`, async () => {
+      const $ = cheerio.load((await brandSite(SITE)).get(at));
+      const typed = $('#auth-form').find('input[type="email"], input[type="password"]').toArray();
+
+      assert.deepStrictEqual(Object.fromEntries(typed.map((field) => [field.attribs.name, field.attribs.autocomplete])), fields);
+    });
+  }
+});

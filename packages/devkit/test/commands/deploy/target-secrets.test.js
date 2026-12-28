@@ -18,6 +18,8 @@ const assert = require('node:assert/strict');
 
 const { CI_FLAGS } = require('../../../src/ci.js');
 const { collectTargetSecrets, publishTargetSecrets } = require('../../../src/target-secrets.js');
+const { unpackPushKey } = require('../../../src/push-keys.js');
+const { mintPushKey } = require('../../../src/test/apns-server.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
 const noExec = () => { throw new Error('the boundary must not run'); };
@@ -128,6 +130,46 @@ function tmpStreamBrand(brandEnv, files = {}) {
   withOrigin(brand, 'git@github.com:acme/my-brand-omega.git');
 
   return brand;
+}
+
+const PUSH_KEY_ID = 'ABC123DEFG';
+const PUSH_KEY_FILE = path.join('.omega', 'certificates', 'apple', `AuthKey_${PUSH_KEY_ID}.p8`);
+
+/** The push key's names among `names`, in order. */
+const pushNames = (names) => names.filter((name) => name.startsWith('APPLE_PUSH_')).sort();
+
+/**
+ * A brand of a company with a target of each type and these phone apps, its checkout its declared
+ * repo. `brandEnv` and `companyEnv` are the two `.env` files, as objects; `brandFiles` and
+ * `companyFiles` land in the two folders, by path. `env` is a run on the machine that holds both.
+ */
+function tmpPushBrand(apps, { brandEnv = {}, companyEnv = {}, brandFiles = {}, companyFiles = {} } = {}) {
+  const types = ['backend', 'desktop', 'extension', 'web'];
+  const under = (folder, files) => Object.fromEntries(Object.entries(files).map(([file, text]) => [path.join(folder, file), text]));
+  const root = writeTree({
+    ...under('brand', {
+      'config/omega.json5': JSON.stringify({
+        brand: { id: 'my-brand', name: 'My Brand' },
+        company: { id: 'acme-co' },
+        repo: { owner: 'acme' },
+        certificates: { providers: { apple: { apps } } },
+        targets: Object.fromEntries(types.map((type) => [type, { type }])),
+      }),
+      '.env': serializeEnv({ ...OWED, ...brandEnv }),
+      'package.json': JSON.stringify({ name: 'my-brand', private: true, workspaces: ['targets/*'] }),
+      ...Object.fromEntries(types.map((type) => [`targets/${type}/package.json`, JSON.stringify({ name: `my-brand-${type}`, private: true })])),
+      ...brandFiles,
+    }),
+    ...under('parent', { 'config/omega.json5': "{ brand: { id: 'acme-co' }, company: { id: 'self' } }" }),
+    ...under('parent/company', { '.env': serializeEnv({ APPLE_TEAM_ID: 'TEAMTEST12', ...companyEnv }), ...companyFiles }),
+  }, 'devkit-target-secrets-push-');
+  const brand = path.join(root, 'brand');
+  withOrigin(brand, 'git@github.com:acme/my-brand-omega.git');
+
+  const env = { ...ownEnv(CI_FLAGS), OMEGA_HOME: mkTmp('devkit-target-secrets-home-') };
+  recordBrand({ id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' }, { env });
+
+  return { brand, companyDir: path.join(root, 'parent', 'company'), env, targetDirOf: (type) => path.join(brand, 'targets', type) };
 }
 
 describe('target-secrets', () => {
@@ -688,6 +730,95 @@ describe('target-secrets', () => {
       const sent = new Map(gh.slice(2).map((call) => [call.args[2], call.input]));
       assert.strictEqual(sent.get(target === 'web' ? 'OMEGA_LICENSE_KEY' : 'CHROME_CLIENT_ID'), target === 'web' ? 'omg_live_fixture' : 'client-id');
     }
+  });
+
+  test('backend: the push key its app needs goes out as one value made from the company\'s file, and every line shows the file and never the key', () => {
+    const { key } = mintPushKey();
+    const { companyDir, targetDirOf, env } = tmpPushBrand([{ bundleId: 'com.acme.phone', push: ['sandbox'] }], {
+      companyEnv: { APPLE_PUSH_KEY_ID_SANDBOX: PUSH_KEY_ID },
+      companyFiles: { [PUSH_KEY_FILE]: key },
+    });
+    const sent = {};
+    const lines = [];
+    const say = (line) => lines.push(String(line));
+    const publish = (options) => publishTargetSecrets({
+      targetDir: targetDirOf('backend'),
+      target: 'backend',
+      logger: { log: say, warn: say, error: say },
+      env,
+      execFn: (file, args, { input } = {}) => {
+        if (args[0] === 'secret') sent[args[2]] = input;
+        return '';
+      },
+      ...options,
+    });
+
+    assert.deepStrictEqual(pushNames(publish({ dryRun: true }).planned), ['APPLE_PUSH_KEY_SANDBOX']);
+    assert.deepStrictEqual(sent, {});
+
+    publish();
+    assert.deepStrictEqual(pushNames(Object.keys(sent)), ['APPLE_PUSH_KEY_SANDBOX']);
+    assert.deepStrictEqual(unpackPushKey(sent.APPLE_PUSH_KEY_SANDBOX), { key, keyId: PUSH_KEY_ID, teamId: 'TEAMTEST12' });
+
+    const said = lines.join('\n');
+    assert.ok(said.includes(path.join(companyDir, PUSH_KEY_FILE)), said);
+    assert.deepStrictEqual([key, sent.APPLE_PUSH_KEY_SANDBOX].flatMap((secret) => shownPieces(said, secret)), []);
+  });
+
+  test('backend: an app it sends to with no push key stops the send and the dry run, naming each place looked in and the step that makes one', () => {
+    for (const brandEnv of [{}, { APPLE_PUSH_KEY_ID_SANDBOX: PUSH_KEY_ID }]) {
+      const { brand, companyDir, targetDirOf, env } = tmpPushBrand([{ bundleId: 'com.acme.phone', push: ['sandbox'] }], { brandEnv });
+      const places = [brand, companyDir].map((root) => path.join(root, path.dirname(PUSH_KEY_FILE)));
+
+      for (const dryRun of [false, true]) {
+        assert.throws(() => publishTargetSecrets({ targetDir: targetDirOf('backend'), target: 'backend', logger: quiet, env, dryRun, execFn: noExec }), (error) => {
+          const line = error.message.split('\n').find((text) => text.includes('APPLE_PUSH_KEY_SANDBOX')) || error.message;
+          for (const word of ['certificates.providers.apple.apps', ...places, 'omega manage --service certificates']) {
+            assert.ok(line.includes(word), `${word}: ${error.message}`);
+          }
+          return true;
+        });
+      }
+    }
+  });
+
+  test('backend: text typed where a push key goes that is none stops the send by the key\'s name, and no line or error shows any part of it', () => {
+    const said = [];
+    const say = (line) => said.push(String(line));
+
+    for (const pasted of PASTED_SECRETS) {
+      const { targetDirOf, env } = tmpPushBrand([{ bundleId: 'com.acme.phone', push: ['sandbox'] }], { brandEnv: { APPLE_PUSH_KEY_SANDBOX: pasted } });
+
+      assert.throws(() => publishTargetSecrets({ targetDir: targetDirOf('backend'), target: 'backend', logger: { log: say, warn: say, error: say }, env, execFn: noExec }), (error) => {
+        say(error.message);
+        assert.ok(error.message.includes('APPLE_PUSH_KEY_SANDBOX'), 'the refusal names the key');
+        return true;
+      });
+    }
+
+    assert.deepStrictEqual(PASTED_SECRETS.flatMap((pasted) => shownPieces(said.join('\n'), pasted)), []);
+  });
+
+  test('a brand that holds both push keys sends them with its backend, and neither they nor their ids with its website, its desktop app or its extension', () => {
+    const { targetDirOf, env } = tmpPushBrand([{ bundleId: 'com.acme.phone', push: ['sandbox', 'production'], pushFrom: ['backend', 'desktop'] }], {
+      brandEnv: { APPLE_PUSH_KEY_ID_SANDBOX: PUSH_KEY_ID, APPLE_PUSH_KEY_ID_PRODUCTION: 'PRODKEY123' },
+      brandFiles: { [PUSH_KEY_FILE]: mintPushKey().key, [PUSH_KEY_FILE.replace(PUSH_KEY_ID, 'PRODKEY123')]: mintPushKey().key },
+    });
+    const collected = (target) => pushNames(Object.keys(collectTargetSecrets({ targetDir: targetDirOf(target), target, env })));
+
+    assert.deepStrictEqual(collected('backend'), ['APPLE_PUSH_KEY_PRODUCTION', 'APPLE_PUSH_KEY_SANDBOX']);
+    assert.deepStrictEqual(['web', 'desktop', 'extension'].map(collected), [[], [], []]);
+  });
+
+  // A key typed in the company's `.env` would else reach every backend of the company
+  test('backend: a push key typed in the company\'s .env is not sent for a brand whose backend sends to no app', () => {
+    const { targetDirOf, env } = tmpPushBrand([{ bundleId: 'com.acme.phone', push: ['sandbox'], pushFrom: ['desktop'] }], {
+      companyEnv: { APPLE_PUSH_KEY_SANDBOX: 'typed-by-hand', OPENAI_API_KEY: 'shared' },
+    });
+    const secrets = collectTargetSecrets({ targetDir: targetDirOf('backend'), target: 'backend', env });
+
+    assert.strictEqual(secrets.OPENAI_API_KEY, 'shared', 'the company\'s other keys reach it');
+    assert.deepStrictEqual(pushNames(Object.keys(secrets)), []);
   });
 
   // ─── --dry-run ───────────────────────────────────────────────────────

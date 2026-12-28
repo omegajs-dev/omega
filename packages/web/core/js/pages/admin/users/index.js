@@ -2,7 +2,7 @@
  * Admin Users Index Page JavaScript
  *
  * A real user directory: loads immediately (newest first) from
- * GET /admin/users/list — the backend route that joins Firebase Auth
+ * GET /admin/users, the backend route that joins Firebase Auth
  * records (providers, verification, disabled, last sign-in) the client
  * SDK can never read. Search = email prefix or exact UID; pagination
  * rides the route's uid cursor.
@@ -120,7 +120,7 @@ async function fetchPage(options) {
   const isNewest = beginPage();
 
   try {
-    const url = new URL(`${omega.getApiUrl()}/omega/admin/users/list`);
+    const url = new URL(`${omega.getApiUrl()}/omega/admin/users`);
     url.searchParams.set('limit', PAGE_SIZE);
     if (currentSearch) {
       url.searchParams.set('search', currentSearch);
@@ -343,7 +343,7 @@ function renderRow(row) {
 export async function fetchFullUser(uid) {
   const doc = await omega.firestore.doc(`users/${uid}`).get();
 
-  return doc.exists() ? { id: uid, ...doc.data() } : null;
+  return doc.exists() ? { ...doc.data(), id: uid } : null;
 }
 
 async function viewUser(uid, email) {
@@ -432,10 +432,19 @@ async function deleteUser(uid, email) {
       body: { uid: uid },
     });
 
+    const hasMore = !!nextCursor;
+
     // Remove from results and re-render
     rows = rows.filter((u) => u.uid !== uid);
 
-    if (rows.length === 0) {
+    // The next page starts after a row that is there: the backend refuses a deleted one
+    if (nextCursor === uid) {
+      nextCursor = rows[rows.length - 1]?.uid || null;
+    }
+
+    if (rows.length === 0 && hasMore) {
+      await fetchPage();
+    } else if (rows.length === 0) {
       showEmpty(currentSearch ? 'No users match your search' : 'No users yet');
     } else {
       renderUsers();

@@ -31,7 +31,7 @@ const TARGET_ROOT_ENV = 'OMEGA_TEST_TARGET_ROOT';
 const SUITE_DIR = 'test';
 
 // The runner's lines that name a suite: a file's heading, a skipped or a failed case, and the slowest files.
-const NAMES_SUITE = /^(▶ | {2}⊘ | {2}- (?:run )?)(.+?\.test\.[cm]?js)(?=$| › |: )/gm;
+const NAMES_SUITE = /^(▶ | {2}⊘ | {2}- (?:run )?)(.+?\.test\.[cm]?js)(?= \(| › |: )/gm;
 const SLOWEST_LINE = /^slowest: .*$/gm;
 const SLOWEST_SUITE = /(: |, )(.+?\.test\.[cm]?js)(?= \d)/g;
 

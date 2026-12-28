@@ -19,6 +19,9 @@ let editorFormManager = null;
 let editingId = null;
 let rows = [];
 
+// The most the backend answers at once
+const PAGE_SIZE = 100;
+
 // Each load of the inventory: a refresh, or a save, ends the one before it
 const beginLoad = newestOnly();
 
@@ -51,28 +54,38 @@ function initControls() {
   }
 }
 
-// Fetch the full inventory from the admin CRUD route
+// Fetch the full inventory from the admin CRUD route, page by page to its end
 async function fetchVerts() {
   const isNewest = beginLoad();
+  const verts = [];
+  let nextCursor = null;
 
   showLoading();
 
   try {
-    const url = new URL(`${omega.getApiUrl()}/omega/verts`);
-    url.searchParams.set('limit', 100);
+    do {
+      const url = new URL(`${omega.getApiUrl()}/omega/verts`);
+      url.searchParams.set('limit', PAGE_SIZE);
+      if (nextCursor) {
+        url.searchParams.set('startAfter', nextCursor);
+      }
 
-    const response = await omega.request(url.toString(), {
-      method: 'GET',
-      timeout: 30000,
-      tries: 1,
-      log: true,
-    });
+      const response = await omega.request(url.toString(), {
+        method: 'GET',
+        timeout: 30000,
+        tries: 1,
+        log: true,
+      });
 
-    if (!isNewest()) {
-      return;
-    }
+      if (!isNewest()) {
+        return;
+      }
 
-    rows = Array.isArray(response?.verts) ? response.verts : [];
+      verts.push(...(Array.isArray(response?.verts) ? response.verts : []));
+      nextCursor = response?.nextCursor || null;
+    } while (nextCursor);
+
+    rows = verts;
 
     updateStats();
 
@@ -318,24 +331,21 @@ function initEditorForm() {
       payload.id = id;
     }
 
-    try {
-      await omega.request(`/omega/verts`, {
-        method: id ? 'PUT' : 'POST',
-        timeout: 30000,
-        tries: 1,
-        log: true,
-        body: payload,
-      });
+    // A refusal goes to FormManager: it says so, and the vert stays in the form, not yet saved
+    await omega.request(`/omega/verts`, {
+      method: id ? 'PUT' : 'POST',
+      timeout: 30000,
+      tries: 1,
+      log: true,
+      body: payload,
+    });
 
-      // Close modal and reload the inventory
-      closeDialog();
-      editorFormManager.showSuccess(id ? 'Vert updated' : 'Vert created');
+    // Close modal and reload the inventory. The vert is saved by now, and fetchVerts() itself
+    // says in the table's place that the list cannot be read
+    closeDialog();
+    editorFormManager.showSuccess(id ? 'Vert updated' : 'Vert created');
 
-      await fetchVerts();
-    } catch (error) {
-      console.error('Failed to save vert:', error);
-      alert(`Failed to save vert: ${error.message || 'Unknown error'}`);
-    }
+    await fetchVerts();
   });
 }
 

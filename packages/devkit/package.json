@@ -31,6 +31,7 @@
     "./load-forms": "./src/load-forms.js",
     "./run-consumer-hook": "./src/run-consumer-hook.js",
     "./translation-include": "./src/translation-include.js",
+    "./watch": "./src/watch.js",
     "./env-watch": "./src/env-watch.js",
     "./cli-router": "./src/cli-router.js",
     "./cli-boot": "./src/cli-boot.js",
@@ -55,6 +56,9 @@
     "./ci-workflows": "./src/ci-workflows.js",
     "./certs": "./src/certs.js",
     "./signing-env": "./src/signing-env.js",
+    "./jwt": "./src/jwt.js",
+    "./apns": "./src/apns.js",
+    "./push-keys": "./src/push-keys.js",
     "./ship-plan": "./src/ship-plan.js",
     "./defaults-engine": "./src/defaults-engine.js",
     "./scaffold-guard": "./src/scaffold-guard.js",
@@ -142,6 +146,7 @@
     "./test/replace-env": "./src/test/replace-env.js",
     "./test/with-env": "./src/test/with-env.js",
     "./test/mint-cert": "./src/test/mint-cert.js",
+    "./test/apns-server": "./src/test/apns-server.js",
     "./test/scratch-home": "./src/test/scratch-home.js",
     "./test/suite-portability": "./src/test/suite-portability.js",
     "./test/run-verb-under-tee": "./src/test/run-verb-under-tee.js",
@@ -153,6 +158,7 @@
     "./test/push-question": "./src/test/push-question.js",
     "./test/linked-brand": "./src/test/linked-brand.js",
     "./test/packed-brand": "./src/test/packed-brand.js",
+    "./test/brand-layouts": "./src/test/brand-layouts.js",
     "./vendor": "./tools/vendor.js",
     "./prepare-guard": "./tools/prepare-guard.js",
     "./omega-bin": "./src/omega-bin.js",
@@ -185,6 +191,6 @@
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.138",
-    "workkit-core": "^0.119.0"
+    "workkit-core": "^0.128.0"
   }
 }

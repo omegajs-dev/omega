@@ -8,13 +8,13 @@ const path = require('node:path');
 const { createCasePage } = require('@omega.js/devkit/test/case-page');
 const { pageBundle } = require('@omega.js/devkit/test/page-bundle');
 const { consumerAliasPlugin } = require('../consumer-aliases.js');
-const { PATHS, resolveClientEntry } = require('../paths.js');
+const { PATHS } = require('../paths.js');
 const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
 const casePage = createCasePage({
   bundle: pageBundle({
     frameworkRoot: PACKAGE_ROOT,
-    plugins: [consumerAliasPlugin({ coreDir: PATHS.core, themesDir: PATHS.themes, clientEntry: resolveClientEntry() })],
+    plugins: [consumerAliasPlugin({ coreDir: PATHS.core, themesDir: PATHS.themes })],
     first: [path.join(PATHS.core, 'js', 'first-paint.js')],
     always: { omega: '@omega.js/web/runtime' },
   }),

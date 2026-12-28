@@ -10,7 +10,7 @@ const { stripDevBlocks, START_MARKER, END_MARKER } = require('../../dist/vendor/
 const { stripDevBlocksPlugin } = require('../../dist/vendor/devkit/strip-dev-blocks-plugin.js');
 const { buildAssets } = require('../../dist/assets.js');
 
-const { CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 // An entry bundle plus every chunk it transitively imports — what the browser
 // actually evaluates for that page (same read as asset-layers.test.js).
@@ -39,7 +39,6 @@ async function buildPageGraph(dev, name, page) {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir,
-    clientEntry: CLIENT_ENTRY,
     dev,
     only: 'js',
   });
@@ -77,7 +76,6 @@ describe('strip-dev-blocks', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir,
-        clientEntry: CLIENT_ENTRY,
         dev,
         only: 'js',
       });

@@ -160,3 +160,8 @@ export function notifications() {
     danger: $alert.classList.contains('alert-danger'),
   }));
 }
+
+/** Whether the page asks before it is left: it hears what the browser tells it then, and stays. */
+export function asksToLeave() {
+  return !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+}

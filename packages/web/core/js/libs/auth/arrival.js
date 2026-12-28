@@ -43,7 +43,7 @@ export async function askAfterSignIn(user) {
     return false;
   });
 
-  if (!hasAgreed || !isStillHere(user.uid)) {
+  if (!hasAgreed || !await isStillHere(user.uid)) {
     return;
   }
 

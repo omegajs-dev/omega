@@ -5,8 +5,6 @@ import { stamp } from '@omega.js/client/modules/stamp.js';
  * Returns subscription, expiry, trial, and payment status
  */
 export default async ({ ctx, omega, user, data }) => {
-  const admin = omega.firebase.admin;
-
   // Require authentication
   if (!user.authenticated) {
     return ctx.respond('Authentication required', { code: 401 });
@@ -27,11 +25,7 @@ export default async ({ ctx, omega, user, data }) => {
   let userData = user;
 
   if (uid !== user.auth.uid) {
-    const doc = await admin.firestore().doc(`users/${uid}`).get();
-
-    if (!doc.exists) {
-      return ctx.respond('User not found', { code: 404 });
-    }
+    const doc = await omega.utilities.getExisting('users', uid, 'User');
 
     userData = doc.data();
   }

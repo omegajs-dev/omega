@@ -31,20 +31,29 @@ module.exports = {
       this._allowQuit = true;
     }
 
-    const electron = require('electron');
+    const { app } = require('electron');
 
     this.protocol.afterForwardedExit(() => {
       // If updater downloaded a fresh build, install + relaunch via electron-updater
       // (which calls `app.quit()` internally with the right post-quit script). Falls
-      // back to plain relaunch if updater hasn't downloaded anything.
+      // back to plain relaunch if updater hasn't downloaded anything, or only simulated it.
       const updaterStatus = this.autoUpdater.getStatus();
-      if (updaterStatus.code === 'downloaded') {
+      if (updaterStatus.code === 'downloaded' && !this.autoUpdater._isSimulating()) {
         this.autoUpdater.installNow();
         return;
       }
 
-      electron.app.relaunch(this.deepLink._relaunchOptions());
-      electron.app.quit();
+      // `app.relaunch()` cannot be taken back, so it waits for `will-quit`, when every window
+      // has said yes. Whatever quit is asked for after this one starts nothing: `before-quit`
+      // is that one's, unless it is this one going on once its windows were asked.
+      const startAgain = () => app.relaunch(this.deepLink._relaunchOptions());
+      const onQuit = () => { if (!this._isQuitResumed) this._callOffRelaunch(); };
+
+      this._callOffRelaunch?.();
+      this._callOffRelaunch = () => app.removeListener('will-quit', startAgain).removeListener('before-quit', onQuit);
+      app.once('will-quit', startAgain);
+      app.quit();
+      app.on('before-quit', onQuit);
     });
   },
 };

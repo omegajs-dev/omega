@@ -45,6 +45,9 @@ const READ = {
   },
 };
 
+// What a desktop app's main process reads of them and no page does: whose push key it sends with
+const READ_BY_MAIN = { company: { id: 'itw-creative-works' } };
+
 // Every leaf beside those: the manager, the backend or a build alone reads it
 const KEPT_OUT = [
   'analytics.enabled', 'analytics.providers.google.accountId', 'analytics.providers.google.propertyId', 'analytics.providers.google.timeZone',
@@ -52,15 +55,16 @@ const KEPT_OUT = [
   'analytics.providers.tiktok.accountId', 'analytics.providers.tiktok.appId',
   'app.appId', 'app.category', 'app.copyright', 'app.languages', 'app.darkModeSupport',
   'captcha.providers.recaptcha.enabled', 'captcha.providers.recaptcha.project', 'captcha.providers.recaptcha.domainsConfirmed',
-  'company.id', 'company.images', 'company.webhooks', 'company.cloud.config.apiKey',
+  'company.images', 'company.webhooks', 'company.cloud.config.apiKey',
   'monitoring.enabled', 'monitoring.providers.sentry.org',
   'payment.enabled', 'payment.cartReminders', 'payment.providers.stripe.radar', 'payment.providers.stripe.radarConfirmed',
   'payment.providers.stripe.disputesConfirmed', 'payment.providers.stripe.updateAccountInfo',
 ];
 
-/** A resolved config with both: each leaf of READ, and a mark that says its own path in each of KEPT_OUT. */
+/** A resolved config with all three: each leaf of READ and of READ_BY_MAIN, and a mark that says its own path in each of KEPT_OUT. */
 function markedConfig() {
   const resolved = { ...RESOLVED(), ...structuredClone(READ) };
+  Object.assign(resolved.company, READ_BY_MAIN.company);
   KEPT_OUT.forEach((leaf) => setAtPath(resolved, leaf, `kept out: ${leaf}`));
 
   return resolved;
@@ -186,8 +190,28 @@ describe('client-config', () => {
       const { capabilities, ...baked } = client[section];
 
       assert.deepStrictEqual(baked, read, `${section}, in a page`);
-      assert.deepStrictEqual(main[section], read, `${section}, in a desktop app's main process`);
+      assert.deepStrictEqual(main[section], { ...read, ...READ_BY_MAIN[section] }, `${section}, in a desktop app's main process`);
     }
+  });
+
+  test('a desktop app\'s main process gets the apps it sends to and its company\'s id, and a page, a window and an extension get neither', () => {
+    const phone = { bundleId: 'com.acme.phone', name: 'Acme Phone', capabilities: ['APPLE_ID_AUTH'], push: ['sandbox'], pushFrom: ['backend', 'desktop'] };
+    const watch = { bundleId: 'com.acme.watch', push: ['production'], pushFrom: ['backend'] };
+    const resolved = (...apps) => ({
+      ...RESOLVED(),
+      certificates: { enabled: true, providers: { apple: { bundleIdPrefix: 'com.acme', capabilities: ['APPLE_ID_AUTH'], apps } } },
+    });
+    const main = mainConfig(resolved(phone, watch));
+
+    // The app the backend alone sends to would show anyone who unpacks this one what else there is
+    assert.deepStrictEqual(main.certificates, { providers: { apple: { apps: [{ bundleId: 'com.acme.phone', push: ['sandbox'], pushFrom: ['desktop'] }] } } });
+    assert.strictEqual(main.company.id, 'itw-creative-works');
+    // The app checks what it was packed with as it starts
+    assert.deepStrictEqual(validateConfig(main, { target: 'desktop', decorated: true }).errors.filter((line) => /certificates|company/.test(line)), []);
+
+    const client = clientConfig(resolved(phone, watch));
+    assert.deepStrictEqual({ certificates: client.certificates, id: client.company.id }, { certificates: undefined, id: undefined });
+    assert.strictEqual(mainConfig(resolved(watch)).certificates, undefined);
   });
 
   test('cloud rides its PUBLIC half only: the web config, not the GCP account', () => {

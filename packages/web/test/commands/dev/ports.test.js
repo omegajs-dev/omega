@@ -313,18 +313,12 @@ describe('dev-ports', () => {
     assert.strictEqual(buildJson.config.dev, null);
   });
 
-  test('devServerOptions: auth-emulator proxy + clean-url + image fallback middleware + live-reload watch on the built asset trees', () => {
+  test('devServerOptions: auth-emulator proxy + clean-url + image fallback middleware', () => {
     const { devServerOptions } = require('../../../dist/commands/dev.js');
     const options = devServerOptions('/tmp/site-out');
 
     assert.strictEqual(options.middleware.length, 3);
     assert.ok(options.middleware.every((fn) => typeof fn === 'function'));
-    // The dev server chokidars the OUT-dir asset trees our watcher rebuilds
-    // into: css changes hot-swap, js changes reload; no hand refresh
-    assert.deepStrictEqual(options.watch, [
-      path.join('/tmp/site-out', 'assets', 'css'),
-      path.join('/tmp/site-out', 'assets', 'js'),
-    ]);
   });
 
   test('devAuthEmulator middleware: the proxy target follows the LIVE map, per request', async (t) => {

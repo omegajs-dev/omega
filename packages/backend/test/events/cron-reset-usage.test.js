@@ -1,10 +1,10 @@
 /**
  * The daily usage reset cron (`events/cron/daily/reset-usage.js`).
  *
- *  - EVERY counter block under `usage` is reset, whatever its key: the framework's own
- *    anti-abuse gates count on the user doc and carry no catalog entry.
+ *  - the catalog's counted features FIND an account. EVERY counter block it has is then reset.
  *  - `usage.overrides` is NEVER touched: an admin granted those credits.
- *  - the day counter resets every day, the month counter only on the UTC 1st.
+ *  - the day counter resets every day, the month counter only on the UTC 1st, but for a
+ *    counter used since that midnight.
  *  - one write per user, however many counters moved.
  *  - what others write meanwhile stays, and a mirror record is reset like the account.
  *
@@ -16,10 +16,12 @@ const Context = require('../../dist/omega/context.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const assert = require('node:assert/strict');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 
 const CATALOG = {
   saves: { name: 'Saves', usage: { mirror: ['teams'] } },
+  posts: { name: 'Posts', usage: { mirror: ['teams'] } },
   exports: { name: 'Exports', usage: {} },
   support: { name: 'Priority support' },
 };
@@ -33,6 +35,10 @@ const IDLE = 'users/_test-reset-idle';
 // Midnight UTC, when the schedule runs the reset: a day within a month, and the 1st
 const WITHIN_MONTH = Date.parse('2026-03-10T00:00:00.000Z');
 const ON_THE_FIRST = Date.parse('2026-03-01T00:00:00.000Z');
+const MINUTE = 60 * 1000;
+
+// A limit of five, reached last month, under a name the catalog does not have
+const FIVE_LAST_MONTH = { monthly: 5, daily: 5, total: 5, last: stamp('2026-02-20T12:00:00.000Z') };
 
 // One user carrying three kinds of key under `usage`: a catalog feature, a
 // framework gate the catalog never defines, and the overrides map.
@@ -126,9 +132,24 @@ describe('Daily usage reset cron', () => {
     assert.deepStrictEqual([...left.keys()].sort(), [COUNTED, IDLE]);
   });
 
+  test('the total of all visitors of the day that ended goes with them, and the one of the day that began stays', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: WITHIN_MONTH });
+    const { all, reset } = await cronOver({
+      'usage/signed-out-2026-03-09': { daily: 1, told: true },
+      'usage/signed-out-2026-03-10': { daily: 2 },
+      'usage/203.0.113.7': { exports: { monthly: 1, daily: 1, total: 1 } },
+    });
+
+    await reset();
+
+    assert.deepStrictEqual(await all(), new Map([['usage/signed-out-2026-03-10', { daily: 2 }]]));
+  });
+
   test('a use and a credit that land while it runs stay: the day is 0, the month and the total hold the use', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: WITHIN_MONTH });
-    const { admin, omega, read, reset } = await cronOver({ [COUNTED]: { usage: USAGE } });
+    // Used yesterday: omega writes the date with each use
+    const saves = { ...USAGE.saves, last: stamp('2026-03-09T12:00:00.000Z') };
+    const { admin, omega, read, reset } = await cronOver({ [COUNTED]: { usage: { ...USAGE, saves } } });
     landAfterRead(t, admin, COUNTED, async () => {
       await new Context(omega).usage.forUser(COUNTED_UID).consume('saves');
       await admin.firestore().doc(COUNTED).set({ usage: { overrides: { exports: 50 } } }, { merge: true });
@@ -150,6 +171,42 @@ describe('Daily usage reset cron', () => {
     await reset();
 
     assert.deepStrictEqual(await all(), afterOne);
+  });
+
+  test('a person whose only counter is of a limit typed in a brand\'s code is left alone', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: ON_THE_FIRST });
+    const { changed, reset } = await cronOver({ [COUNTED]: { usage: { invites: FIVE_LAST_MONTH } } });
+
+    await reset();
+
+    assert.deepStrictEqual(await changed(), []);
+  });
+
+  test('a person who asked for five confirm links last month, and used nothing else, gets the next one after it ran', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: ON_THE_FIRST });
+    const { omega, reset } = await cronOver({ [COUNTED]: { usage: { 'confirm-address': FIVE_LAST_MONTH } } });
+
+    await reset();
+    const { used } = await new Context(omega).usage.forUser(COUNTED_UID).consume('confirm-address', 1, { limit: 5 });
+
+    assert.strictEqual(used, 1);
+  });
+
+  test('a team used on the 1st before it runs, by a member who never used the feature, keeps that one use', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: ON_THE_FIRST + MINUTE });
+    const saves = { monthly: 40, daily: 4, total: 900, last: stamp('2026-02-20T12:00:00.000Z') };
+    const { omega, read, reset } = await cronOver({
+      [COUNTED]: { owns: { teams: ['team-a'] } },
+      'teams/team-a': { usage: { saves } },
+      'teams/team-b': { usage: { saves } },
+    });
+
+    await new Context(omega).usage.forUser(COUNTED_UID).consume('saves');
+    await reset();
+
+    const { monthly, daily, total } = (await read('teams/team-a')).usage.saves;
+    assert.deepStrictEqual({ monthly, daily, total }, { monthly: 1, daily: 1, total: 901 });
+    assert.deepStrictEqual((await read('teams/team-b')).usage.saves, { ...saves, monthly: 0, daily: 0 }, 'a team nobody used since is reset');
   });
 });
 
@@ -184,13 +241,18 @@ for (const { day, now, isFirst } of [
       assert.deepStrictEqual(await read('teams/team-b'), { ...quiet, usage: { saves: { monthly: isFirst ? 0 : 9, daily: 0, total: 20 } } });
     });
 
-    test('the counter of the confirm link is reset on a person who has no other', async (t) => {
-      t.mock.timers.enable({ apis: ['Date'], now });
-      const { read, reset } = await cronOver({ [COUNTED]: { usage: { 'confirm-address': { monthly: 5, daily: 5, total: 5 } } } });
+    for (const [record, docPath] of [['an account', COUNTED], ['a mirror record', 'teams/team-a']]) {
+      test(`${record} keeps a counter used since midnight, and the one used before it is reset`, async (t) => {
+        // The job runs two minutes into the day: one use came before it, the other just before midnight
+        t.mock.timers.enable({ apis: ['Date'], now: now + 2 * MINUTE });
+        const today = { monthly: isFirst ? 1 : 41, daily: 1, total: 901, last: stamp(new Date(now + MINUTE)) };
+        const yesterday = { monthly: 7, daily: 3, total: 70, last: stamp(new Date(now - MINUTE)) };
+        const { read, reset } = await cronOver({ [docPath]: { usage: { saves: today, posts: yesterday } } });
 
-      await reset();
+        await reset();
 
-      assert.deepStrictEqual((await read(COUNTED)).usage['confirm-address'], { monthly: isFirst ? 0 : 5, daily: 0, total: 5 });
-    });
+        assert.deepStrictEqual((await read(docPath)).usage, { saves: today, posts: { ...yesterday, monthly: isFirst ? 0 : 7, daily: 0 } });
+      });
+    }
   });
 }

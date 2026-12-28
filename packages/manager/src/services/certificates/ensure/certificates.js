@@ -10,6 +10,7 @@
  * Every outcome per type: docs/manager/certificates.md.
  */
 const chalk = require('chalk').default;
+const { applePlatforms } = require('@omega.js/config');
 const { certificateExpiry, EXPIRY_WARN_DAYS } = require('@omega.js/devkit/certs');
 const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
 const { change } = require('../../../lib/change.js');
@@ -120,6 +121,11 @@ function reportValidity(type, certPath, { env }) {
 module.exports = catchAgreements(async (context) => {
   const { appleClient, appleSecrets, signingFile, brandConfig, keychainImport } = context;
   const { dryRun = false, env } = context.options || {};
+
+  if (applePlatforms(brandConfig).length === 0) {
+    console.log(`      ${chalk.dim('⊘ No desktop or mobile target: no certificate is needed')}`);
+    return;
+  }
 
   const appleConfig = brandConfig.certificates.providers?.apple || {};
   const certConfigs = appleConfig.certificates || [];

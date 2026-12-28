@@ -1,9 +1,4 @@
 {
-  search: {
-    action: '/search',
-    name: 'q',
-    placeholder: 'Search…',
-  },
   actions: [
     {
       type: 'account',

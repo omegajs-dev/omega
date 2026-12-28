@@ -30,7 +30,7 @@ const ENTRY = entryModule(MODULES_DIR, [
 
 // The REAL User, the class the client builds, so "does the account reflect the
 // purchase" is answered by the same getters here as in a browser.
-const { User, AccountHolder } = require('../../../../dist/vendor/account/index.js');
+const { User, AccountHolder, savedAccount } = require('../../../../dist/vendor/account/index.js');
 
 // The shopper the page reads for: every doc read is built into a User for them.
 const IDENTITY = { uid: 'test-uid' };
@@ -111,16 +111,18 @@ const LIMIT = 30000;
  * @param {object} t - the case
  * @param {object} state - what the redirect said of the purchase
  * @param {object} [record] - the shopper's as the page opens
- * @param {boolean} [isUnread] - whether the page opens on that record as it was kept, its own read having failed
+ * @param {'read'|'unread'|'saved'} [as] - how the page has that record as it opens: read, kept since its own read
+ *   failed, or saved by the page before, its own read still on the way
  * @returns {Promise<{outcome: Function, land: Function, pass: Function}>} `outcome()` is the module's answer so
  *   far, null while it waits; `land(record)` changes the record, and `pass(ms)` moves the clock
  */
-async function verifying(t, state, record = BASIC, isUnread = false) {
+async function verifying(t, state, record = BASIC, as = 'read') {
   const turn = () => new Promise((resolve) => { setImmediate(resolve); });
   const auth = new AccountHolder();
+  if (as === 'saved') auth._readSaved = () => savedAccount(asUser(record));
   const land = auth.begin(IDENTITY);
-  await land({ document: record });
-  if (isUnread) await land({ failed: true });
+  if (as !== 'saved') await land({ document: record });
+  if (as === 'unread') await land({ failed: true });
 
   const { verifyPurchase } = await loadModule(ENTRY, { omega: { auth } });
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
@@ -158,8 +160,18 @@ describe('confirmation-verify', () => {
   });
 
   test('a kept account that cannot be read is no proof of the plan just bought: the page waits for a read that says so', async (t) => {
-    const purchase = await verifying(t, SUBSCRIPTION, PREMIUM, true);
+    const purchase = await verifying(t, SUBSCRIPTION, PREMIUM, 'unread');
     assert.strictEqual(purchase.outcome(), null, 'the plan it shows is an old one');
+
+    await purchase.land(PREMIUM);
+
+    assert.strictEqual(purchase.outcome(), 'confirmed');
+  });
+
+  test('a saved account that names the plan just bought confirms nothing: the page waits for the record', async (t) => {
+    const purchase = await verifying(t, SUBSCRIPTION, PREMIUM, 'saved');
+    await purchase.pass(LIMIT - 1);
+    assert.strictEqual(purchase.outcome(), null);
 
     await purchase.land(PREMIUM);
 

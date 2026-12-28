@@ -24,6 +24,9 @@ function fakeStrategy() {
   };
 }
 
+// An API key and the token of a connected service, as a record holds them.
+const SECRETS = ['key-of-the-case', 'access-of-the-case'];
+
 // The plain account fields a case reads back off main's `auth.user`.
 const userFacts = (user) => ({
   authenticated: user.authenticated,
@@ -170,17 +173,30 @@ describe('auth-persistence (main)', () => {
       }
     });
 
-    test('auth account-resolved intake: uid-guarded, lands a User, broadcasts { document } once per change, kept in the app\'s store, dropped on sign-out', step(async () => {
+    test('auth account-resolved intake: uid-guarded, lands a User, broadcasts { document } once per change, kept whole in the app\'s store but for its secrets, dropped on sign-out', step(async () => {
       const auth = omega.auth;
       const origAuth = auth._firebaseAuth;
       const origBroadcast = omega.ipc.broadcast;
+      const { set: origSet } = omega.storage;
       const broadcasts = [];
       omega.ipc.broadcast = (ch, payload) => { if (ch === 'desktop:auth:plan-changed') broadcasts.push(payload); };
+      // Each thing main puts in the app's store, the moment it does
+      const written = [];
+      omega.storage.set = (...args) => {
+        written.push(JSON.stringify(args));
+        return origSet.apply(omega.storage, args);
+      };
 
       // What a signed-in renderer pushes: its User's stored document (resolved,
       // metadata stamped) and its identity
       const IDENTITY = { uid: 'u1', email: 'x@y.z', displayName: 'X', photoURL: null, emailVerified: true };
-      const DOCUMENT = new User({ subscription: { product: { id: 'premium' }, status: 'active' }, roles: { betaTester: true } }, IDENTITY).toJSON();
+      const DOCUMENT = new User({
+        subscription: { product: { id: 'premium' }, status: 'active' },
+        roles: { betaTester: true },
+        personal: { location: { city: 'London' } },
+        api: { clientId: 'client-1', privateKey: SECRETS[0] },
+        connections: { twitch: { 77: { token: { access_token: SECRETS[1] }, identity: { id: '77', name: 'X on Twitch' } } } },
+      }, IDENTITY).toJSON();
 
       try {
         // Main signed out → any push is rejected, `user` stays signed out.
@@ -217,15 +233,16 @@ describe('auth-persistence (main)', () => {
         // Sign-out drops the account.
         auth._handleAuthStateChange(null);
         return {
-          signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut: { ...userFacts(auth.user), kept: omega.storage.get('auth', null) },
+          signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut: { ...userFacts(auth.user), kept: omega.storage.get('auth', null) }, written,
         };
       } finally {
         // A case that failed midway still leaves main signed out for the suites after it
         if (auth.user.authenticated) auth._handleAuthStateChange(null);
         auth._firebaseAuth = origAuth;
         omega.ipc.broadcast = origBroadcast;
+        omega.storage.set = origSet;
       }
-    }), ({ signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut }) => {
+    }), ({ signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut, written }) => {
       assert.strictEqual(signedOut.accepted, false);
       assert.strictEqual(signedOut.user.authenticated, false);
       assert.strictEqual(signedOut.user.plan, 'basic');
@@ -237,9 +254,11 @@ describe('auth-persistence (main)', () => {
       assert.strictEqual(matched.user.displayName, 'X');
       assert.strictEqual(matched.broadcasts, 1);
       assert.deepStrictEqual(matched.firstBroadcast, matched.stored);
-      // What main starts on where it cannot read: no API key and no token is in the app's store
-      assert.deepStrictEqual(Object.keys(matched.kept.user).sort(), ['authenticated', 'email', 'profile', 'roles', 'subscription', 'uid', 'usage']);
-      assert.deepStrictEqual([matched.kept.user.uid, matched.kept.user.subscription.product.id], ['u1', 'premium']);
+      // What main starts on until it has read, and where it cannot: the whole account, and neither secret at any moment
+      const { uid, subscription, personal, api, connections } = matched.kept.user;
+      assert.deepStrictEqual([uid, subscription.product.id, personal?.location.city], ['u1', 'premium', 'London']);
+      assert.deepStrictEqual([api, connections.twitch[77]], [{ clientId: 'client-1', privateKey: null }, { token: null, identity: { id: '77', name: 'X on Twitch' } }]);
+      assert.deepStrictEqual(written.filter((text) => SECRETS.some((secret) => text.includes(secret))), []);
 
       assert.strictEqual(repeatBroadcasts, 1);
       assert.strictEqual(brandKeyBroadcasts, 2, 'a new brand key is a change');

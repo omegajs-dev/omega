@@ -6,7 +6,10 @@
  * This is a suite because we need to track state and verify the counting
  */
 const assert = require('node:assert/strict');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+
+const YESTERDAY = stamp(new Date(Date.now() - 24 * 60 * 60 * 1000));
 
 describe('Usage tracking API', () => {
   const state = {};
@@ -165,6 +168,9 @@ describe('Usage tracking API', () => {
     // Store monthly and total before cron (should NOT be reset by daily cron)
     state.monthlyBeforeCron = beforeDoc.usage.requests.monthly;
     state.totalBeforeCron = beforeDoc.usage.requests.total;
+
+    // The job leaves what a person used today alone, so the uses above become yesterday's
+    await firestore.set(`users/${accounts.basic.uid}`, { usage: { requests: { last: YESTERDAY } } }, { merge: true });
 
     // Every daily job in turn, reset-usage among them; it ends when they have
     await cron.run('omega_cronDaily');

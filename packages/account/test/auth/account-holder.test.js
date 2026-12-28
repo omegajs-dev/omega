@@ -1,14 +1,15 @@
 /**
  * AccountHolder: the account a page, an app or a worker holds. What each read of the record
- * lands, whose landing counts, which change calls the listeners, what is kept of the account and
- * when, the date of a plan that could not be read again, and a sign-in beside a sign-out. Where
- * the reads come from, and where a copy is kept, is each target's own, and in its suites.
+ * lands, whose landing counts, which change calls the listeners, who hears the saved account
+ * before the first read, what is kept of the account and when, the date of a plan that could not
+ * be read again, and a sign-in beside a sign-out. Where the reads come from, and where a copy is
+ * kept, is each target's own, and in its suites.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const { stagedSession } = require('@omega.js/devkit/test/staged-session');
 
-const { AccountHolder } = require('../../src/index.js');
+const { AccountHolder, User } = require('../../src/index.js');
 const { stamp } = require('../../src/stamp.js');
 
 const DAY = 24 * 60 * 60;
@@ -83,10 +84,10 @@ async function signedIn(identity, document) {
   return { ...held, land, kept };
 }
 
-const facts = ({ user, denied, stale }) => ({ uid: user.uid, plan: user.plan, denied, stale });
+const facts = ({ user, denied, stale, saved }) => ({ uid: user.uid, plan: user.plan, denied, stale, isSaved: saved === true });
 
 /** What a listener hears of a state, unless it says more. */
-const stateOf = ({ uid }, id, more = {}) => ({ uid, plan: id, denied: false, stale: false, ...more });
+const stateOf = ({ uid }, id, more = {}) => ({ uid, plan: id, denied: false, stale: false, isSaved: false, ...more });
 
 /** What is kept of a person whose record says nothing to this omega: what a page shows of them. */
 const FOUR = ['authenticated', 'email', 'profile', 'uid'];
@@ -198,10 +199,10 @@ describe('account-holder', () => {
   });
 
   // ─── The state before ───
-  /** Each call of a listener set now, `[state, last]`. */
-  function calls(holder) {
+  /** Each call of a listener set now, `[state, last]`, with listen()'s <options> where a case names some. */
+  function calls(holder, ...options) {
     const made = [];
-    holder.listen((state, last) => made.push([state, last]));
+    holder.listen(...options, (state, last) => made.push([state, last]));
     return made;
   }
 
@@ -236,6 +237,207 @@ describe('account-holder', () => {
     await reads(land, { document: plan('pro') }, { document: { ...plan('pro'), usage: { credits: { monthly: 7 } } } }, { document: plan('max') });
 
     assert.deepStrictEqual(lastOf(made), [null, 0]);
+  });
+
+  // ─── The saved account ───
+  // Code that sends, pays, deletes or leads away: it hears the server's account alone.
+  const ACTS = { saved: false };
+  const toldOf = (made) => made.map(([state]) => facts(state));
+  const PRO = stateOf(ADA, 'pro');
+  const SAVED_PRO = { ...PRO, isSaved: true };
+
+  /** The next page of a person whose <document> was read on the last one, with two listeners on it: one `draws`, one `acts`. */
+  async function nextPage(identity, document) {
+    const { kept } = await signedIn(identity, document);
+    const page = listenedTo(kept);
+
+    return { ...page, kept, draws: calls(page.holder), acts: calls(page.holder, ACTS) };
+  }
+
+  test('as a sign-in begins a listener is told the account that was kept of this person, and one that acts is told nothing', async () => {
+    const { holder, heard, draws, acts } = await nextPage(ADA, { ...plan('pro'), roles: { editor: true } });
+
+    holder.begin(ADA);
+    await turn();
+
+    assert.deepStrictEqual([toldOf(draws), heard.map(facts), acts], [[SAVED_PRO], [SAVED_PRO], []]);
+    const [[{ user, ...state }, last]] = draws;
+    assert.deepStrictEqual([state, last], [{ denied: false, stale: false, saved: true }, null]);
+    assert.deepStrictEqual([user instanceof User, user.authenticated, user.email, user.roles.editor], [true, true, ADA.email, true]);
+  });
+
+  test('meanwhile the holder has nobody and no state, and neither `settled` nor getUser() has answered', async () => {
+    const { holder } = await nextPage(ADA, plan('pro'));
+    const answer = asks(holder);
+    let isSettled = false;
+    holder.settled.then(() => { isSettled = true; });
+
+    holder.begin(ADA);
+    await turn();
+
+    assert.deepStrictEqual([holder.user.authenticated, holder.state, isSettled, answer.user], [false, null, false, null]);
+  });
+
+  test('somebody else who signs in before the kept person\'s record has landed: `settled` and getUser() wait on for them', async () => {
+    const { holder, reads } = await nextPage(ADA, plan('pro'));
+    const answer = asks(holder);
+    let isSettled = false;
+    holder.settled.then(() => { isSettled = true; });
+    holder.begin(ADA);
+
+    holder._keepOnly(BOB);
+    await turn();
+    assert.deepStrictEqual([isSettled, answer.user, holder.user.authenticated], [false, null, false]);
+    await reads(holder.begin(BOB), { document: plan('basic') });
+
+    assert.deepStrictEqual([isSettled, answer.user.uid], [true, 'bob']);
+  });
+
+  for (const [named, id] of [['the same as the kept one', 'pro'], ['Basic now', 'basic']]) {
+    test(`the first record that lands for them is told to both, ${named}, and the one that acts never knows of the kept one`, async () => {
+      const { holder, reads, draws, acts } = await nextPage(ADA, plan('pro'));
+      const land = holder.begin(ADA);
+      await turn();
+
+      await reads(land, { document: plan(id) });
+
+      assert.deepStrictEqual(toldOf(draws), [SAVED_PRO, stateOf(ADA, id)]);
+      assert.deepStrictEqual(toldOf(acts), [stateOf(ADA, id)]);
+      assert.deepStrictEqual([draws, acts].map((made) => made.at(-1)[0].saved), [false, false]);
+      assert.deepStrictEqual([lastOf(draws), lastOf(acts)], [[null, 0], [null]]);
+    });
+  }
+
+  const WHO = { authenticated: true, ...ADA, profile: { displayName: 'ada', photoURL: null } };
+  for (const [named, user] of [
+    ['of somebody else', { ...WHO, ...BOB, auth: BOB, ...plan('pro') }],
+    ['of a sign-in whose record was never read', WHO],
+    ['of an older omega, with the plan and the roles alone', { ...WHO, ...plan('pro'), roles: { editor: true }, usage: {} }],
+  ]) {
+    test(`a copy ${named} is told to nobody: the record is the first thing that is heard`, async () => {
+      const { holder, heard, reads } = listenedTo({ text: JSON.stringify({ user }) });
+
+      const land = holder.begin(ADA);
+      await turn();
+      assert.deepStrictEqual(heard, []);
+
+      await reads(land, { document: plan('basic') });
+      assert.deepStrictEqual(heard.map(facts), [stateOf(ADA, 'basic')]);
+    });
+  }
+
+  test('a kept paid plan whose renewal date has passed is told as Basic', async () => {
+    const { holder, draws } = await nextPage(ADA, plan('pro', { expires: stamp(NOW) }));
+
+    holder.begin(ADA);
+    await turn();
+
+    assert.deepStrictEqual(toldOf(draws), [stateOf(ADA, 'basic', { isSaved: true })]);
+    assert.strictEqual(draws[0][0].user.subscription.product.id, 'pro', 'what is stored of it stays');
+  });
+
+  test('a listener that is set while the record is on its way hears the kept account once, after listen() has returned, and one that acts hears nothing', async () => {
+    const { holder } = await nextPage(ADA, plan('pro'));
+    holder.begin(ADA);
+    await turn();
+
+    const [draws, acts] = [calls(holder), calls(holder, ACTS)];
+    assert.deepStrictEqual(draws, [], 'never inside listen() itself');
+    await turn();
+
+    assert.deepStrictEqual([toldOf(draws), acts], [[SAVED_PRO], []]);
+  });
+
+  test('a listener that is set right before the record lands hears the record alone, and never the kept account after it', async () => {
+    const { holder, reads } = await nextPage(ADA, plan('pro'));
+    const land = holder.begin(ADA);
+    await turn();
+
+    const draws = calls(holder);
+    await reads(land, { document: plan('basic') });
+
+    assert.deepStrictEqual([toldOf(draws), lastOf(draws)], [[stateOf(ADA, 'basic')], [null]]);
+  });
+
+  test('somebody who signs in over another, and whose copy is there, is told as kept beside the state of the one before', async () => {
+    const { holder, reads, kept } = await signedIn(ADA, plan('pro'));
+    const [draws, acts] = [calls(holder), calls(holder, ACTS)];
+    await turn();
+    // Another tab of this browser had him signed in
+    kept.text = (await signedIn(BOB, plan('max'))).kept.text;
+
+    const land = holder.begin(BOB);
+    await turn();
+    assert.deepStrictEqual([toldOf(draws), lastOf(draws)], [[PRO, stateOf(BOB, 'max', { isSaved: true })], [null, 0]]);
+    assert.deepStrictEqual(toldOf(acts), [PRO]);
+
+    await reads(land, { document: plan('max') });
+    assert.deepStrictEqual([toldOf(acts), lastOf(acts)], [[PRO, stateOf(BOB, 'max')], [null, 0]]);
+  });
+
+  test('a person who comes back before the one after them has landed is told again at once, to the one that acts too: getUser() waits for their record, which is no news then, and their copy holds it again', async () => {
+    const document = { ...plan('pro'), notes: { created: 3 } };
+    const { holder, reads, kept } = await signedIn(ADA, document);
+    const [draws, acts] = [calls(holder), calls(holder, ACTS)];
+    await turn();
+    // Another tab of this browser had him signed in
+    kept.text = (await signedIn(BOB, plan('max'))).kept.text;
+    holder.begin(BOB);
+    await turn();
+
+    const land = holder.begin(ADA);
+    const answer = asks(holder);
+    await turn();
+    assert.deepStrictEqual([toldOf(draws), lastOf(draws)], [[PRO, stateOf(BOB, 'max', { isSaved: true }), PRO], [null, 0, 1]]);
+    assert.deepStrictEqual([toldOf(acts), lastOf(acts)], [[PRO, PRO], [null, 0]]);
+    assert.strictEqual(answer.user, null);
+
+    await reads(land, { document });
+    assert.deepStrictEqual([draws.length, acts.length, answer.user?.uid], [3, 2, 'ada']);
+    const { uid, subscription, notes } = JSON.parse(kept.text).user;
+    assert.deepStrictEqual([uid, subscription?.product.id, notes], ['ada', 'pro', { created: 3 }]);
+  });
+
+  test('a sign-in that begins twice before its record lands is told as kept once', async () => {
+    const { holder, reads, draws } = await nextPage(ADA, plan('pro'));
+
+    holder.begin(ADA);
+    const land = holder.begin(ADA);
+    await turn();
+    assert.deepStrictEqual(toldOf(draws), [SAVED_PRO]);
+
+    await reads(land, { document: plan('pro') });
+    assert.deepStrictEqual(toldOf(draws), [SAVED_PRO, PRO]);
+  });
+
+  test('no kept account is told at a sign-out, nor to a listener that has been ended', async () => {
+    const { kept, holder } = await nextPage(ADA, plan('pro'));
+    const out = listenedTo({ text: kept.text });
+    let ended = 0;
+    const end = () => holder.listen(() => { ended += 1; })();
+
+    out.holder.begin(null);
+    end();
+    holder.begin(ADA);
+    end();
+    await turn();
+    holder.begin(null);
+    const late = calls(holder);
+    await turn();
+
+    assert.deepStrictEqual({ out: out.heard, ended, late }, { out: [], ended: 0, late: [] });
+  });
+
+  test('a record that cannot be read lands the whole kept account after it was told, stale, to the one that acts too', async () => {
+    const { holder, reads, draws, acts } = await nextPage(ADA, { ...plan('pro'), notes: { created: 3 } });
+    const land = holder.begin(ADA);
+    await turn();
+
+    await reads(land, { failed: true });
+
+    const last = { ...PRO, stale: true };
+    assert.deepStrictEqual([toldOf(draws), toldOf(acts)], [[SAVED_PRO, last], [last]]);
+    assert.deepStrictEqual([acts[0][0].saved, acts[0][0].user.notes], [false, { created: 3 }]);
   });
 
   // ─── What the log says ───
@@ -330,12 +532,13 @@ describe('account-holder', () => {
   });
 
   test('what was kept of one person never lands for another, and is replaced the moment that one is named', async () => {
-    const { kept } = await signedIn(ADA, plan('pro'));
+    const { kept } = await signedIn(ADA, { ...plan('pro'), personal: { location: { street: '12 St James Square' } }, notes: { created: 3 } });
 
     const { holder, reads } = listenedTo(kept);
     const land = holder.begin(BOB);
     await turn();
     assert.deepStrictEqual([partsOf(kept), JSON.parse(kept.text).user.uid], [FOUR, 'bob']);
+    assert.doesNotMatch(kept.text, /ada|St James/i);
 
     await reads(land, { failed: true });
     assert.deepStrictEqual(facts(holder.state), stateOf(BOB, 'basic', { stale: true }));

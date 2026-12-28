@@ -37,10 +37,11 @@ export default async ({ ctx, omega, user }) => {
   // Before the answer: a function that has answered may send nothing more
   await sendCancellationEmail(ctx, user, requestDoc.id);
 
+  // Never printed: it holds the person's own words
   return ctx.respond({
     message: 'Your data request has been cancelled.',
-    request: { id: requestDoc.id, ...request },
-  });
+    request: { ...request, id: requestDoc.id },
+  }, { log: false });
 };
 
 /**

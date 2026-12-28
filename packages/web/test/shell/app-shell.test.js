@@ -11,10 +11,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
+const cheerio = require('cheerio');
 const sass = require('sass');
 
 const { layeredFileImporter, sectionsImporter } = require('../../dist/assets.js');
 const { buildSite, buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
+const { searchableSite } = require('../lib/searchable-site.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 // This file's builds, by its own name
@@ -291,5 +293,40 @@ describe('shell', () => {
 
     assert.ok(!app.includes('omega-shell__drawer-toggle'), 'the topbar already carries one, so no floating duplicate');
     assert.strictEqual((app.match(/data-shell-toggle="drawer"/g) || []).length, 1, 'exactly one drawer toggle');
+  });
+
+  // ─── The top bar's search box ────────────────────────────────────────────────
+
+  /** What the top bar of a built page holds: its account menu, and its search form's address and field, null without one. */
+  function topbarOf(pages, url) {
+    const $ = cheerio.load(pages.get(url))('.omega-shell__topbar');
+    const $search = $.find('form[role="search"]');
+    const $field = $search.find('input');
+
+    return {
+      hasAccount: $.find('.omega-signout').length === 1,
+      search: $search.length === 0 ? null : { action: $search.attr('action'), name: $field.attr('name'), placeholder: $field.attr('placeholder') },
+    };
+  }
+
+  test('omega\'s own top bar has the account menu and no search box, on the account page and on an admin page', async () => {
+    const pages = await buildWith(miniData);
+
+    for (const url of ['/dashboard/account', '/admin']) {
+      assert.deepStrictEqual(topbarOf(pages, url), { hasAccount: true, search: null }, url);
+    }
+  });
+
+  test('a brand\'s own search box goes to the address it names, its field named and worded as the brand has it', async () => {
+    const pages = await searchableSite({ action: '/find', name: 'term', placeholder: 'Find a song' });
+
+    assert.deepStrictEqual(topbarOf(pages, '/dashboard/account').search, { action: '/find', name: 'term', placeholder: 'Find a song' });
+  });
+
+  test('a search box that names no address goes to the blog, the site\'s one search', async () => {
+    const pages = await searchableSite({});
+
+    const { action, name } = topbarOf(pages, '/dashboard/account').search;
+    assert.deepStrictEqual({ action, name }, { action: '/blog', name: 'q' });
   });
 });

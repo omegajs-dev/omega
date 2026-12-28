@@ -7,7 +7,7 @@
  * value here. Every derivation stays in @omega.js/config; this module only names
  * the group and the values in it.
  */
-const { sourceRepo } = require('@omega.js/config');
+const { getAtPath, sourceRepo } = require('@omega.js/config');
 
 /**
  * Build the `resolved` group for a composed config.
@@ -24,4 +24,23 @@ function resolvedConfigValues(config) {
   };
 }
 
-module.exports = { resolvedConfigValues };
+/**
+ * A limit of the backend's own, read off the resolved config. Its default stands in the
+ * schema, so a loaded config always has the number, and one without it was never loaded.
+ *
+ * @param {object} config - The resolved config (`omega.config`).
+ * @param {string} path - Where it stands, e.g. `usage.signedOut.maxPerDay`.
+ * @returns {number} A whole number over 0.
+ * @throws {Error} On any other value: a limit is never guessed.
+ */
+function resolvedLimit(config, path) {
+  const limit = getAtPath(config, path);
+
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error(`[@omega.js/backend:config] ${path} must resolve to a positive integer, got ${JSON.stringify(limit)}; the config was not loaded through @omega.js/config`);
+  }
+
+  return limit;
+}
+
+module.exports = { resolvedConfigValues, resolvedLimit };

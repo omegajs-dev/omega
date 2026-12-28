@@ -52,13 +52,13 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   // `targets.backend.<same key>` block still overrides any of them.
   company:        { id: '<parent brand.id>' | 'self', webhooks: true },   // #677: the ONE key joining a brand to its company, OUTSIDE `brand`. `id` and `webhooks` are the only typed keys; the loader FILLS the same key with { id, name, url, images: { wordmark }, credit, cloud: { config }, webhooks } from the parent's own load, and a brand with no company resolves to its own name/url/cloud.config under a null id with credit false, so no reader carries a fallback. `webhooks: false` says the provider ACCOUNT (SendGrid Event Webhook, Beehiiv webhook) is somebody else's and the walk never repoints its one webhook. See "The company" below
   domain:         { enabled, providers: { namecheap: {} }, email: { providers: { cloudflare: {} }, forwarding: [] } },   // TWO roles (#425): the REGISTRAR is the one key under `providers` (namecheap is the one the service drives by API; every other registrar gets manual instructions), the mailbox provider the one key under `email.providers`. Presence picks; no entry = nothing chosen, and the service skips; `false` at a provider's key turns that one off, and at either email key means none
-  certificates:   { enabled, providers: { apple: { bundleIdPrefix, capabilities: [], profiles: [], certificates: [] } } },   // Apple signing for desktop/mobile targets. bundleIdPrefix ('com.mycompany' + brand.id composes the bundle id) is the brand's own, else its company's; the credentials live in .env (APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_TEAM_ID)
+  certificates:   { enabled, providers: { apple: { bundleIdPrefix, capabilities: [], profiles: [], certificates: [], apps: [{ bundleId, name, capabilities, push, pushFrom }], push: [], pushFrom: [] } } },   // Apple signing, and the brand's apps at Apple: docs/manager/certificates.md. bundleIdPrefix ('com.mycompany' + brand.id makes the bundle id) is the brand's own, else its company's
   reviews:        { enabled, sites: [] },
   marketing:      { utm: { enabled, utm_source, utm_medium, utm_campaign, utm_content, utm_term }, transactional: { utm }, campaigns: { enabled, recurring: { enabled }, utm, providers: { sendgrid: { listId, groups: { orders, hello, account, marketing, security, newsletter, internal } } } }, newsletter: { enabled, recurring: { enabled }, utm, providers: { beehiiv: { publicationId } }, content: […] }, prune: { enabled } },   // #425: each role names its vendor as a KEY under `providers`; `enabled`, `recurring` and the newsletter `content` PIPELINE blob stay role-level. Both roles' `enabled` are on until a brand writes `false`; `recurring.enabled`, what omega sends by itself, and `prune.enabled` are off until one writes `true` (docs/backend/marketing-campaigns.md). `utm` is the `utm_` values on the links of every mail, or of one kind of mail (docs/backend/email-system.md § UTM Auto-Tagging). `groups` holds the SendGrid unsubscribe (ASM) group ids, one set per ACCOUNT, so the campaigns service provisions them by name and writes the ids here (#649)
   blog:           { /* AI blog-content settings (Ghostii pipeline) */ },
   devlog:         { enabled, providers: { ghostii: { orgs, lookbackDays, … } } },   // commit-digest devlog (#553): `enabled: true` PUBLISHES AI-written posts to the live site, so it is case 3: the literal true is the only ON, and absence is off
   seo:            { github: { content: [] } },   // the manager's parasite-SEO content repos; big blocks may live in the `config/seo.json5` sidecar, which the loader reads as this section (same merge, same checks). The site-wide SEARCH POSTURE is NOT here: it is `targets.web.meta.index`, the same name a page writes (#564)
-  dataRequest:    { /* GDPR/CCPA data-request query definitions */ },
+  dataRequest:    { /* GDPR/CCPA data-request query definitions */ },   // the person's own record goes out without its secrets, a query of your own for `users/{uid}` included
   directory:      { enabled },                   // opt in to the manager's directory PUSH: this brand's entry into the COMPANY's brands collection (#246/#677); default off, public facts only. docs/manager/directory.md
   sponsorships:   { acceptable: [], unacceptable: [], prices: { 'guest-post': 70, 'link-insertion': 50 } },   // sponsorship terms — the first directory BLOCK; `prices` is an open placement→USD map, not an enum
   node:           { toolchain: 24 },   // the Node major every machine and every target runs on (see "The Node versions" below)
@@ -71,11 +71,11 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   // target is a sibling key with `type: 'web'` (see Targets below).
   targets: {
     web:       { type: 'web', hosting: { provider: 'github' }, meta: { index }, imagemin, collections, client: { consent, … }, dev: { limitCollections } },   // `hosting` says who SERVES this target's built site (#883): web targets only, `github` by default, which publishes it to the target's own `<brand.id>-<name>` repo and serves it from Pages at the target's url. `meta` holds SITE-WIDE defaults for page-meta values, spelled exactly as a page spells them (#564; `index` is the only key today). No `redirects` key: #466 retired it; a TEMPLATED redirect is a Cloudflare redirect rule (edge.providers.cloudflare.rules.redirect), an enumerable one is a redirect PAGE (docs/web/index.md). client: the @omega.js/client runtime blob (auth, sentry, exitPopup, …): a settings bag the client normalizes, an OPEN object; only the keys a BRAND authors are typed: `consent` (see "Consent" below), plus `auth.config.policy` ('authenticated' | 'unauthenticated' | 'disabled'; absent = no policy; the auth/admin layouts set theirs), `exitPopup.enabled`, `pushNotifications.enabled` and `serviceWorker.enabled` (all default true) ([#650](https://github.com/omegajs-dev/omega/issues/650)). collections: the brand's OWN content collections: name → { field, size, title, description, permalink }; documents live in `_<name>/` and the engine generates the listing + one page per category of `field` (#207). dev.limitCollections: dev-only collection sampling: collection name → max documents ({ posts: 50 }) plus `randomize: true`; development builds only, production always ships the whole site (#190)
-    backend:   { type: 'backend', projectType, node: { runtime: 24 }, auth: { signup: { maxPerIpPerDay } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client IP per day, positive integer, default 2 (the schema's own `default:`; the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices)
+    backend:   { type: 'backend', projectType, node: { runtime: 24 }, auth: { signup: { maxPerIpPerDay } }, usage: { signedOut: { maxPerDay } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client network per day, positive integer, default 2 (the schema's own `default:`; the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices). usage.signedOut.maxPerDay: the uses all visitors who are not signed in have together in one day (docs/backend/usage-rate-limiting.md)
     desktop:   { type: 'desktop', omega: { authPersistence }, app: { appId, productName, copyright, category, languages, darkModeSupport },
                  platforms: { mac, windows, linux },
                  autoUpdate: { enabled, autoDownload, startupDelayMs, feedCheckIntervalMs, idleEvalIntervalMs, maxAgeMs },
-                 startup: { mode, openAtLogin: { enabled, mode } },
+                 startup: { mode, openAtLogin: { enabled, mode }, privateFlags: [] },   // privateFlags: the start flags whose value no log line shows, as they are typed (docs/desktop/logging.md)
                  protocol: { singleInstance },   // singleInstance: unset reads as true; false skips the single-instance lock for a CLI-shaped app
                  releases, remoteConfig: { enabled, url }, remoteScripts, restartManager },   // platforms: what this app SHIPS plus each platform's install knobs (#867): `platforms.<mac|windows|linux>.formats.<dmg|nsis|deb|appimage|snap>`, presence = enabled, `false` drops a default, per-format settings inside the format (see "The shipping declaration" below)
     extension: { type: 'extension', platforms: { chrome, firefox, edge }, categories, listings },   // platforms: the SAME shipping declaration the desktop target carries (#867): `platforms.<chrome|firefox|edge>.formats.<zip|store>`, where the zip rides the release and the store is published to. categories: the AMO slugs a FIRST Firefox publish lists the add-on under (#884), default ['alerts-updates'] and validated against AMO's own set; the Firefox lane sends them with the summary (brand.description, cut to 250) and the target package.json `license` (UNLICENSED lists as all-rights-reserved). listings: per store, the `id` the store knows this extension by (#893: chrome/firefox/edge; the firefox one IS the manifest's gecko id), chrome's `publisher` (the account that owns the item), plus the `url` and `state` the site's /extension page reads (see "The site global" below)
@@ -836,10 +836,11 @@ own list derives from it, so a new key is **one entry**, never four edits.
   - `label` is what the setup gate opens with, and `hint` is the one line saying what to do on the `url` page.
   - `url` is the page a human pastes the value from: the manage walk's Enter-to-open ask walks to it, and a publish prints it when the key is missing.
   - A `url: null` entry's `hint` names the real source, such as a token a portal authorization returns or a path on the developer's own machine.
-- **`answerLevel: 'company'` says where a paste is saved**: 32 keys carry it, and `CSC_KEY_PASSWORD`, which omega makes. The rule: [Whose answer it is](#whose-answer-it-is-answerlevel).
-- **The rows sit in five files**, one list, spread together in `src/env-schema.js`:
+- **`answerLevel: 'company'` says where a key is saved**: the pasted ones that carry it, the two push key ids, which omega reads off a downloaded file, and `CSC_KEY_PASSWORD`, which omega makes. The rule: [Whose answer it is](#whose-answer-it-is-answerlevel).
+- **The rows sit in six files**, one list, spread together in `src/env-schema.js`:
   - `src/env-schema-accounts.js`: the keys with permissions, the sign-ins and the service accounts;
-  - `src/env-schema-apple.js`: the Apple signing files;
+  - `src/env-schema-machine.js`: the keys a service of `omega manage` writes by itself;
+  - `src/env-schema-apple.js`: the Apple signing files and the push keys;
   - `src/env-schema-windows.js`: Windows signing, and the settings of the signing box;
   - `src/env-schema-stores.js`: the browser stores.
 
@@ -958,6 +959,8 @@ own list derives from it, so a new key is **one entry**, never four edits.
   | `hasTarget(...types)` | the brand declares a target of one of those types |
   | `ships(platform, format)` | a desktop target ships the format: on by default, so it holds until `platforms.<platform>` or `platforms.<platform>.formats.<format>` is `false`, judged per target view |
   | `signsWith(strategy, provider)` | a desktop target ships `windows.nsis` and signs it with that strategy, the default (`self-hosted`) included when none is written. With a provider, that same target also names it at `platforms.windows.signing.cloud.provider`, and the rule prints as `platforms.windows.signing.cloud.provider=<provider>` (`signsWith('cloud', 'azure')`) |
+  | `namesAppleApps()` | the brand names an app at Apple beside its signing: a listed one, or its own that is sent to |
+  | `sendsPush(sender, environment)` | an app of the brand is sent to from that sender (`backend`, `desktop`), in that push environment (`sandbox`, `production`) |
   | `realProject()` | `cloud.config.projectId` is not a `demo-` id: a demo project is local only, so the cloud service asks for nothing there. No id yet is "not chosen", not demo: the cloud service asks for the Google client so it can pick one |
   | `all(...rules)`, `any(...rules)` | every rule, or one of them |
   | `asks({ service: rule })` | the shape of an `askedWhen`: any service asks; `.services` keeps each service's own rule |
@@ -1029,7 +1032,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
 
 | Field | What it says |
 |---|---|
-| `heldAt` | Where its file is kept, one path for each level that may hold it: `target`, `brand`, `company`. A level that is not named is never asked. `typed: true` says that the line in `.env` holds the path of the file |
+| `heldAt` | Where its file is kept, one path for each level that may hold it: `target`, `brand`, `company`. A level that is not named is never asked. `typed: true` says that the line in `.env` holds the path of the file. `machine` stands in place of the levels: the file is in OMEGA's own folder on this computer, `~/.omega`, or where `OMEGA_HOME` says |
 | `signIn` | How a person signs in: `run`, the command, `add`, the one that adds a permission, and `store`, the variable naming the folder where the program itself keeps the sign-in |
 | `permissions` | What it must be allowed to do, one entry for each permission (below) |
 | `service` | What a line calls the service: `Cloudflare` |
@@ -1050,6 +1053,8 @@ own list derives from it, so a new key is **one entry**, never four edits.
 | `APPLE_CERTIFICATE_REQUEST` | brand and company: `.omega/certificates/apple/csr/{type}/request.csr` |
 | `APPLE_PRIVATE_KEY` | brand and company: `.omega/certificates/apple/csr/{type}/private.key` |
 | `APPLE_PROFILE` | brand and company: `.omega/certificates/apple/profiles/{brandId}/{type}/{platform}.mobileprovision` |
+| `APPLE_PUSH_KEY_SANDBOX`, `APPLE_PUSH_KEY_PRODUCTION` | brand and company: `.omega/certificates/apple/AuthKey_{keyId}.p8`, `keyId` the key's own id |
+| `APPLE_PUSH_KEY_COPY` | this computer: `push-keys/{companyId}.json` |
 | `CSC_INSTALLER_LINK`, and the `*_SERVICE_ACCOUNT` keys of the other products | typed |
 
 - A caller fills a blank such as `{type}` through `parts`. One with no value throws, and so does a row with no path.
@@ -1440,6 +1445,7 @@ bare `.0` step is a key named `0`, never a position. A list with nothing declare
   - `auth` takes neither `false` nor `null`, since the backend keeps its cap on sign-ups there. `auth.providers: false` turns every provider off.
 - **A list of text refuses an item that is not text** ([#1416](https://github.com/omegajs-dev/omega/issues/1416)), one line per item at its position: `config.translation.include[0] has wrong type: got number, expected string`.
   - The rule's `itemType` names the type. It runs only when the value is a list, so a key that also takes one word or a switch (`platforms.mac.arch`, `translation.include`) still does.
+  - A rule's `itemMatch` is a pattern each text of the list must fit, one line per item in the same way: `config.startup.privateFlags[0] "pair" does not match expected pattern ...`.
 - **`loadConfig` answers what the check found and throws none of it**, so the caller stops:
   - One function, `assertValidConfig(errors)`, throws `config/omega.json5 is invalid:` and the numbered list. A website's build and translation, every deploy ([first of all](deploys.md#the-verb--omega-deploy-on-every-target)) and each read of the config by an extension or a desktop command hand it theirs.
   - A desktop app that starts with a bad config stops in words of its own. A running backend only logs the list.
@@ -1840,7 +1846,7 @@ user's email instead of asking.
 ### Whose answer it is (`answerLevel`)
 
 - A row that carries `answerLevel: 'company'` holds an answer every brand of a company shares, and the manager saves it in the company's folder. A row without the field is the brand's. `company` is the one value the field has.
-- It sits where omega already has one row for each thing: a value's rule in the config schema, and a key's row in the env schema. Exactly 8 values and 33 keys carry it, and a config test names them.
+- It sits where omega already has one row for each thing: a value's rule in the config schema, and a key's row in the env schema. Exactly 8 values and 35 keys carry it, and a config test names them.
 - It says where an answer is written, never how one is read: the brand's own wins, else its company's, else omega's default.
 - The manager's two writers alone save by it, and a line that asks for a missing key or value reads it to name the file. `schemaRule(path)` answers a value's rule by the path a file spells. What each saves where, and when a shared answer goes to the brand all the same: [manager/company.md](../manager/company.md#where-an-answer-is-saved).
 
@@ -1993,7 +1999,8 @@ decision, declared once and made once, and it is DELIVERED one way:
   stack running right now.
 
 - **Desktop's main and preload bundles carry a cut of their own**, as a define plus a banner, since they are Node. Anyone can unpack an app and read it, so it is a page's cut and what the main process alone reads:
-  - `MAIN_SECTIONS`, beside `CLIENT_SECTIONS`, says what that is: `autoUpdate`, `omega.authPersistence`, `protocol`, `protocols`, `remoteConfig`, `remoteScripts`, `restartManager`, `startup` and `windows`. `mainConfig(resolved)` makes the cut.
+  - `MAIN_SECTIONS`, beside `CLIENT_SECTIONS`, says what that is: `autoUpdate`, `certificates.providers.apple.apps`, `company.id`, `omega.authPersistence`, `protocol`, `protocols`, `remoteConfig`, `remoteScripts`, `restartManager`, `startup` and `windows`. `mainConfig(resolved)` makes the cut.
+  - The list of apps is worked out: the `bundleId`, `push` and `pushFrom` of each app [this one sends to](../desktop/push.md). An app that sends to none has no `certificates` section.
   - At an app's start the rules on `platforms`, `targets`, `repo` and `marketing` are silent, since the build has asked them.
 - **`GET /omega/brand` and `POST /omega/special/electron-client` answer from the same cut** as a page: `brand`, `connections`, `payment` and `cloud`, and nothing else.
 
@@ -2612,6 +2619,7 @@ const {
   levelDir,            // (relPath | relPath[], { ...the same, isDir? }) → { path, level } | null: the strongest level holding a FOLDER, won whole; `isDir` is the check asked of each level (the web passes its recorded read)
   heldFile,            // (name, { targetRoot?, brandRoot?, companyRoot?, env, parts? }) → { path, level, home, places }: the file an env schema row names (`heldAt`). `path` and `level` are levelFile's answer, or null; `home` is where the file is written; `places` every full path asked, strongest first; `parts` fills the blanks
   heldFolder,          // (name) → that row's folder in a brand or a company, up to its first blank (`.omega/auth`)
+  heldParts,           // (name, file) → the blanks of that row read back from a file's name, `{ keyId }` of an `AuthKey_<id>.p8` | null for a name of another shape
   typedFileKeys,       // (target) → the keys of that target whose `.env` line holds the path of a file (`heldAt.typed`), in schema order
   permissionNames,     // (name) → the names of a row's permissions, in its order
   permissionIds,       // (permission) → the service's own words for it: its `ids`, else its name
@@ -2629,6 +2637,7 @@ const {
   resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); file() is the company level's own file at a path, or null; a parent on this machine is read through loadConfig
   resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile, levelDir and heldFile
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
+  companyBrandId,      // ({ brand, company }) → the `brand.id` of the brand's company, its own where it has none or is the company itself: the name of what this computer keeps once for a whole company
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
   recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line a loadConfig keeps right for its own brand, never from a copy of it, but for one it takes back from a copy in the temp folder; none for a folder of a framework package, and none when the load is passed `record: false` (`omega status`, a parent company's read)
   readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
@@ -2651,6 +2660,7 @@ const {
   // `@omega.js/config/brand-host` alone: resolvedBrandPath(config) → the path the brand's site stands under, `/acme-web` for `https://acme.github.io/acme-web`, '' at the root of the host
   resolvedBrandHost,   // (config) → the BRAND's own host (`brand.url`, top-level `url` only as fallback), lowercased | '' — authDomain validation AND every persona address (#708). Home: `src/brand-host.js`, browser-safe and stdlib-only, also the `@omega.js/config/brand-host` subpath; a browser surface reaches it through `@omega.js/client/modules/brand-host.js` (client's build vendors it), which web's dev palette imports
   findSecretKeys,      // (object) → paths of secret-shaped keys, a list position `[0]`
+  // `@omega.js/config/secrets` alone: isSecretKey(name) → whether one key's name looks like a secret's, the rule of both: a config key here, a form's field in the client
   keyPath, itemPath,   // (parent, key) / (parent, index) → the one spelling of a config path (`seo.github.content[0].org`)
   pathSteps, spellSteps, // path ↔ steps, a list position a number step: the one parser and its inverse
   chosenProvider,      // (role.providers, fallback?) → the picked provider name | null: the last one named that is not `false` or `null`, else `fallback`, the job's own default, unless the map turns it off (One provider per role, above)
@@ -2671,6 +2681,8 @@ const {
   // also there: mergeValue(base, over) → the same rule on two values, sharing untouched branches; withoutNulls(value) → a copy with every null-valued key left out, for a writer whose format has no null
   // `@omega.js/config/map-strings`: mapStrings(value, change) → a copy of a nested value with every text in it changed, at any depth; a list or a plain object is copied, a key is never changed, and anything else comes back as it is
   // `@omega.js/config/apex-domain`: getApexDomain(domain) → the registrable domain by the public suffix list (`www.example.co.uk` → `example.co.uk`), the name as given when it has none (`localhost`): the ONE apex reader, for the web purge and the manager. Its own subpath, so only a package that loads it lists `psl`
+  // `@omega.js/config/edge-key`: the key a brand's Cloudflare zone and its backend share (docs/manager/edge.md): canHaveEdgeKey(config) and wantsEdgeKey(config) → which brand gets one; edgeKeys(line) → the values of its `.env` line. Its own subpath, so only a package that calls `wantsEdgeKey` lists `psl`
+  // `@omega.js/config/ipv6`: shortIPv6(address) → the one short spelling of an IPv6 address, so two of them compare as texts
   // `@omega.js/config/runtime-logger`: runtimeLogger(package) → that package's `createLogger(module)`, the ONE browser-side logger (docs/shared/logging.md § The two surfaces)
   // The targets map (targets.js: every key is a NAME, #886)
   targetEntries,       // (config) → [{ name, type, …entry }] in config order; throws on a missing/unknown type
@@ -2686,11 +2698,20 @@ const {
   isDefaultPagesHost,  // (host) → whether it is a GitHub default Pages host (`*.github.io`): an address, never a domain (home: `src/api-address.js`)
   defaultAddressReason, // (url) → the ONE skip reason of every domain-managing reader (edge, domain, search, cloud, account, campaigns, captcha, advertising, verify live gate, web purge) for a default Pages host | null
   apiAddress,          // (url, projectId, region = FUNCTIONS_REGION) → https://api.<hostname> | the functions address of omega_api on a *.github.io host (the backend passes its project.resourceZone) | '' (no url, or Pages with no project id). Home: `src/api-address.js`, browser-safe, also the `@omega.js/config/api-address` subpath and `@omega.js/client/modules/api-address.js`
+  // `@omega.js/config/api-address` alone: functionApiAddress(projectId, region = FUNCTIONS_REGION) → the address of the brand's `omega_api` function | '' with no project id
   runServiceName,      // (functionName) → the name Google's logs use for a deployed function, its Cloud Run service (`omega_api` → `omega-api`)
   FUNCTIONS_REGION,    // 'us-central1': the region apiAddress, the client's and desktop's getFunctionsUrl and the client's local functions url name (the backend reads its own `project.resourceZone`)
   TARGET_NAME_PATTERN, TARGET_TYPES, // the name slug rule and [web, backend, desktop, extension, mobile, custom]
   TARGET_TYPE_ROWS,    // one frozen row per target type, every per-type rule (target-types.js; see Targets)
   targetType,          // (id) → that type's row | null (`custom`, an unknown id)
+  // What the brand has at Apple (docs/manager/certificates.md)
+  brandBundleId,       // (config) → the brand's own identifier: its first desktop target's `app.appId`, else prefix + brand.id | null
+  applePlatforms,      // (config) → the platforms that identifier is signed for, ['IOS', 'MACOS'] off the mobile and desktop targets
+  appleApps,           // (config) → [{ bundleId, name, capabilities, push, pushFrom }]: every app the brand names, each field filled in
+  appsSentFrom,        // (config, 'backend' | 'desktop') → the same entries, those that sender sends to
+  pushEnvironments,    // (config, { from }?) → [{ environment, topic }]: the push environments the apps name, each once
+  APPLE_PUSH_ENVIRONMENTS, // ['sandbox', 'production']
+  applePushSenders,    // () → ['backend', 'desktop']: the target types a push key goes to, off the env schema
   // The browser subset (#894): what a browser surface may see, and the one wrapper it is baked in
   clientConfig,        // (resolved + this build's facts) → the blob every browser surface bakes as OMEGA_BUILD_JSON.config
   mainConfig,          // (resolved + this build's facts) → the same for a desktop app's main process and preload: a page's cut and MAIN_SECTIONS

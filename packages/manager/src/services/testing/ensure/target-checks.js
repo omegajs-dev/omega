@@ -19,6 +19,7 @@ const {
   checkHomepage,
   checkBrandAssets,
   checkApiHealth,
+  checkVisitorAddresses,
   checkGitHubActions,
 } = require('../lib/checks.js');
 
@@ -55,7 +56,10 @@ module.exports = async (context) => {
     }
 
     if (entry.target === 'backend') {
-      await checkApiHealth(recorder, entry, ctx);
+      const live = await checkApiHealth(recorder, entry, ctx);
+      if (live || ctx.dryRun) {
+        await checkVisitorAddresses(recorder, entry, ctx);
+      }
     }
 
     console.log(`      ${chalk.cyan('└')}`);

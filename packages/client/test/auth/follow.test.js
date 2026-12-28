@@ -8,6 +8,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after, needs, happensWithin, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { stamp } = require('@omega.js/account/stamp');
 const { settledDoc } = require('@omega.js/devkit/test/settled-doc');
 const { startFirebase, ACTIVITY, AUTH_MODULES: modules } = require('../lib/emulator.js');
 
@@ -112,6 +113,14 @@ describe('auth-follow', { skip: needs('firebase', 'java') }, () => {
 
     await until(t, opened, ({ user, shown }) => assert.deepStrictEqual([user.credits, shown.credits], [2, '2']));
     assert.deepStrictEqual((await opened.seen()).heard, both());
+  });
+
+  test('a count of a month that is over shows as 0 on the page', async () => {
+    const credits = { monthly: 5, daily: 5, total: 9, last: stamp('2026-01-31T12:00:00.000Z') };
+
+    const { user, shown } = await (await signedIn({ ...planDoc('pro'), usage: { credits } })).seen();
+
+    assert.deepStrictEqual([user.plan, shown.credits], ['pro', '0']);
   });
 
   test('a change of the plan and the counters in one write calls each listener once', async (t) => {

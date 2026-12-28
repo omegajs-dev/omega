@@ -17,20 +17,21 @@ function redactWebhookUrl(text) {
 }
 
 /**
- * A pattern that finds a key by its value, each character as it is, percent-encoded once or
- * more, escaped for JSON, or as an HTML entity, in any case.
+ * Hide a key in any text by its value, each character as it is, percent-encoded once or
+ * more, escaped for JSON, or as an HTML entity, in any case. The edge key goes through it too.
  *
- * @param {string} key - The key as the address holds it
- * @returns {RegExp}
+ * @param {string} text - A service's words
+ * @param {string} key - The key as it was sent
+ * @returns {string} The text with *** in its place
  */
-function keyPattern(key) {
+function hideKey(text, key) {
   const forms = [...key].map((char) => {
     const code = char.codePointAt(0);
     const hex = code.toString(16).padStart(2, '0');
     return `\\\\*(?:${escapeRegex(char)}|%(?:25)*${hex}|u00${hex}|&#x0*${hex};|&#0*${code};)`;
   });
 
-  return new RegExp(forms.join(''), 'gi');
+  return text.replace(new RegExp(forms.join(''), 'gi'), '***');
 }
 
 /**
@@ -47,10 +48,10 @@ async function hidingKey(url, call) {
     return await call();
   } catch (error) {
     const [, key] = url.match(/[?&]key=([^&]+)/) || [];
-    const message = key ? error.message.replace(keyPattern(key), '***') : error.message;
+    const message = key ? hideKey(error.message, key) : error.message;
     error.message = redactWebhookUrl(message);
     throw error;
   }
 }
 
-module.exports = { redactWebhookUrl, hidingKey };
+module.exports = { redactWebhookUrl, hideKey, hidingKey };

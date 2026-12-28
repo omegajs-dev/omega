@@ -171,7 +171,7 @@ async function initializeCheckout() {
 
     // The trial, the price and the pay buttons are each answered once on this page (page-contract.md,
     // rules 3 and 5), so it loads again for somebody else. A sign-out is the page guard's
-    omega.auth.listen({}, ({ user }, last) => {
+    omega.auth.listen({ saved: false }, ({ user }, last) => {
       if (last && user.authenticated && last.user.uid !== user.uid) {
         // What the last one typed is no reason to ask whether to leave
         formManager.setDirty(false);
@@ -358,7 +358,7 @@ function setupForm() {
     });
 
     // An answer for somebody who has left sends nobody to pay: the page loads again for the next one
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       // Clear dirty state so FormManager doesn't trigger "leave site" prompt
       formManager.setDirty(false);
 

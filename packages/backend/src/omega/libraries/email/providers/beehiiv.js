@@ -100,37 +100,36 @@ async function addSubscriber({ email, firstName, lastName, source, publicationId
 }
 
 /**
- * Look up a Beehiiv subscriber by email. Returns the subscription object
- * (id, email, status, custom_fields, ...) or null if not found.
- *
- * Useful for tests that need to verify whether a subscriber landed in the
- * publication after a marketing sync.
+ * Look up a Beehiiv subscriber by email: the id, email, status, custom_fields and more.
  *
  * @param {string} email
  * @param {string} publicationId
- * @param {object} [options] - { ctx }: the Context to log through (default the console)
- * @returns {Promise<object|null>}
+ * @returns {Promise<object|null>} The subscription, or null when the publication has none with the address
+ * @throws {Error} When Beehiiv did not answer whether it has one
  */
-async function findSubscriber(email, publicationId, { ctx = console } = {}) {
-  try {
-    const encodedEmail = encodeURIComponent(email);
-    const searchData = await fetch(
-      `${BASE_URL}/publications/${publicationId}/subscriptions/by_email/${encodedEmail}`,
-      {
-        response: 'json',
-        headers: headers(),
-        timeout: BEEHIIV_TIMEOUT_MS,
-      }
-    );
+async function findSubscriber(email, publicationId) {
+  let searchData;
 
-    return searchData.data || null;
+  try {
+    searchData = await fetch(`${BASE_URL}/publications/${publicationId}/subscriptions/by_email/${encodeURIComponent(email)}`, {
+      response: 'json',
+      headers: headers(),
+      timeout: BEEHIIV_TIMEOUT_MS,
+    });
   } catch (e) {
+    // Beehiiv's way to say that it has nobody with the address
     if (e.status === 404) {
       return null;
     }
-    ctx.error('Beehiiv findSubscriber error:', redactTextForLog(e));
-    return null;
+
+    throw e;
   }
+
+  if (!searchData?.data) {
+    throw new Error('Beehiiv did not say whether it has the subscriber');
+  }
+
+  return searchData.data;
 }
 
 /**
@@ -144,7 +143,7 @@ async function findSubscriber(email, publicationId, { ctx = console } = {}) {
 async function removeSubscriber(email, publicationId, { ctx = console } = {}) {
   try {
     // Step 1: Look up the subscription
-    const subscription = await findSubscriber(email, publicationId, { ctx });
+    const subscription = await findSubscriber(email, publicationId);
 
     if (!subscription?.id) {
       return { success: true, skipped: true, reason: 'Subscriber not found' };
@@ -247,14 +246,14 @@ async function removeContact(email, { ctx = console } = {}) {
 }
 
 /**
- * Look up a contact in this brand's Beehiiv publication. Resolves the
- * publicationId from config and calls findSubscriber. Mirrors SendGrid's
- * findContact() surface so tests can use the same pattern across both
- * providers.
+ * Look up a contact in this brand's Beehiiv publication, which config names. Its name
+ * and its answer are those of SendGrid's findContact().
  *
  * @param {string} email
  * @param {object} [options] - { ctx }: the Context to log through (default the console)
- * @returns {Promise<object|null>}
+ * @returns {Promise<object|null>} The subscription, or null when the publication has none with
+ *   the address, or the brand has no publication yet
+ * @throws {Error} When Beehiiv did not answer whether it has one
  */
 async function findContact(email, { ctx = console } = {}) {
   const publicationId = getPublicationId({ ctx });
@@ -263,7 +262,7 @@ async function findContact(email, { ctx = console } = {}) {
     return null;
   }
 
-  return findSubscriber(email, publicationId, { ctx });
+  return findSubscriber(email, publicationId);
 }
 
 /**

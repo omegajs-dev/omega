@@ -14,17 +14,17 @@ meta:
   <div class="card shadow">
     <div class="card-body p-4">
       <h2 class="text-center mb-4">Welcome back</h2>
-      <form>
+      <form id="cover-form" data-form-state="initializing" onsubmit="return false">
         <div class="mb-3">
           <label for="emailInput" class="form-label">Email address</label>
-          <input type="email" class="form-control" id="emailInput" placeholder="Enter email">
+          <input type="email" class="form-control" id="emailInput" name="email" placeholder="Enter email">
         </div>
         <div class="mb-3">
           <label for="passwordInput" class="form-label">Password</label>
-          <input type="password" class="form-control" id="passwordInput" placeholder="Password">
+          <input type="password" class="form-control" id="passwordInput" name="password" placeholder="Password">
         </div>
         <div class="mb-3 form-check">
-          <input type="checkbox" class="form-check-input" id="rememberCheck">
+          <input type="checkbox" class="form-check-input" id="rememberCheck" name="remember">
           <label class="form-check-label" for="rememberCheck">
             Remember me
           </label>

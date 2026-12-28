@@ -5,6 +5,7 @@
 const { v5: uuidv5 } = require('uuid');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
+const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
 const { stagedSession } = require('../../../dist/vendor/devkit/test/staged-session.js');
 const { ownEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
@@ -294,34 +295,57 @@ describe('analytics (main)', () => {
       assert.strictEqual(signedOut, null);
     });
 
+    /**
+     * Do something with main's account while <person> is in its session and analytics is on, then put it all back.
+     * @param {object} person - The Firebase user.
+     * @param {(logins: object[]) => *} act - Handed what each `login` carried that went out, as it goes.
+     * @returns {Promise<*>} What <act> answers.
+     */
+    async function counted(person, act) {
+      const { analytics, auth } = omega;
+      const { _firebaseAuth } = auth;
+      const { _send } = analytics;
+      const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, configured());
+      const logins = [];
+      analytics._send = ({ provider, name, payload }) => {
+        if (provider === 'google' && name === 'login') logins.push('method' in payload ? { method: payload.method } : {});
+      };
+      auth._firebaseAuth = stagedSession(person);
+      try {
+        return await act(logins);
+      } finally {
+        auth._firebaseAuth = _firebaseAuth;
+        auth.begin(null)({ document: {} });
+        analytics._send = _send;
+        restore();
+      }
+    }
+
     // Main signs in with a token whatever button was pressed, so the account itself says how, in the website's words.
     for (const { how, providerData, sent } of [
       { how: 'with Google is counted as a Google one', providerData: [{ providerId: 'google.com' }], sent: { method: 'google.com' } },
       { how: 'with a password is counted as an email one', providerData: [{ providerId: 'password' }], sent: { method: 'email' } },
       { how: 'of an account that names no way names none', providerData: [], sent: {} },
     ]) {
-      test(`a sign-in ${how}`, step(() => {
-        const { analytics, auth } = omega;
-        const { _firebaseAuth } = auth;
-        const { _send } = analytics;
-        const person = { uid: 'u-method', email: 'method@brand.test', providerData };
-        const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, configured());
-        const logins = [];
-        analytics._send = ({ provider, name, payload }) => {
-          if (provider === 'google' && name === 'login') logins.push('method' in payload ? { method: payload.method } : {});
-        };
-        auth._firebaseAuth = stagedSession(person);
-        try {
-          auth.begin(person)({ document: {} });
-          return logins;
-        } finally {
-          auth._firebaseAuth = _firebaseAuth;
-          auth.begin(null)({ document: {} });
-          analytics._send = _send;
-          restore();
-        }
-      }), (logins) => assert.deepStrictEqual(logins, [sent]));
+      const person = { uid: 'u-method', email: 'method@brand.test', providerData };
+      test(`a sign-in ${how}`, step(() => counted(person, (logins) => {
+        omega.auth.begin(person)({ document: {} });
+        return logins;
+      })), (logins) => assert.deepStrictEqual(logins, [sent]));
     }
+
+    const back = { uid: 'u-back', email: 'back@brand.test', providerData: [{ providerId: 'password' }] };
+    test('the saved account of a person who is back counts for nobody: no login and no user_id before the backend\'s account is there', step(() => counted(back, async (logins) => {
+      const { analytics, auth, storage } = omega;
+      const now = () => ({ logins: logins.length, hasUserId: analytics._userId !== null });
+      storage.set('auth', savedAccount(new User({ subscription: { product: { id: 'pro' }, status: 'active' } }, back)));
+
+      const land = auth.begin(back);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      const meanwhile = now();
+      land({ document: {} });
+      return { meanwhile, landed: now() };
+    })), (value) => assert.deepStrictEqual(value, { meanwhile: { logins: 0, hasUserId: false }, landed: { logins: 1, hasUserId: true } }));
 
     test('setUserProperties merges into _userProperties as { value: ... }', step(() => {
       const restore = reinit(omega, { GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, configured());

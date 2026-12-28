@@ -5,10 +5,10 @@
  * brands share it, else the brand's. A level the row does not name is never asked.
  */
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, writeTree, captureConsole } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
-const { heldFile } = require('../../src/index.js');
+const { heldFile, heldParts } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 const SIGN_IN = path.join('.omega', 'auth', 'google-tokens.json');
@@ -74,5 +74,32 @@ describe('held-file', () => {
 
     assert.throws(() => heldFile('APPLE_PROFILE', { ...roots, parts: { brandId: 'acme', type: 'MAC_APP_DISTRIBUTION' } }), { message: 'APPLE_PROFILE: no value for {platform}' });
     assert.throws(() => heldFile('CSC_INSTALLER_LINK', roots), { message: /CSC_INSTALLER_LINK/ });
+  });
+
+  test('a file kept on this computer is the one in OMEGA\'s folder there, whatever a brand and its company hold, and follows OMEGA_HOME', () => {
+    const kept = path.join('push-keys', 'acme-co.json');
+    const roots = stage({ brand: [kept], company: [kept] });
+    const home = writeTree({ [kept]: '{}' }, 'omega-config-held-machine-');
+    const find = (omegaHome, options) => heldFile('APPLE_PUSH_KEY_COPY', { env: ownEnv({ OMEGA_HOME: omegaHome }), parts: { companyId: 'acme-co' }, ...options });
+
+    const file = path.join(home, kept);
+    const { path: found, level, home: written } = find(home, roots);
+    assert.deepStrictEqual({ found, level, written }, { found: file, level: 'machine', written: file });
+
+    // An installed app has no brand folder, and another home holds none yet
+    const empty = mkTmp('omega-config-held-machine-empty-');
+    const fresh = find(empty);
+    assert.deepStrictEqual({ found: fresh.path, written: fresh.home }, { found: null, written: path.join(empty, kept) });
+
+    assert.throws(() => find(home, { parts: {} }), { message: /APPLE_PUSH_KEY_COPY.*\{companyId\}/ });
+  });
+
+  test('heldParts reads the id back off the name of a downloaded key, and off no other name', () => {
+    assert.deepStrictEqual(heldParts('APPLE_PUSH_KEY_SANDBOX', 'AuthKey_ABC123DEFG.p8'), { keyId: 'ABC123DEFG' });
+
+    // The last two are a second download of one file, and one the browser has not finished
+    for (const name of ['AuthKey_.p8', 'key.p8', 'AuthKey_ABC123DEFG (1).p8', 'AuthKey_ABC123DEFG.p8.crdownload']) {
+      assert.strictEqual(heldParts('APPLE_PUSH_KEY_SANDBOX', name), null, name);
+    }
   });
 });

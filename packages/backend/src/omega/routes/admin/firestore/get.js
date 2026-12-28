@@ -2,18 +2,12 @@
  * GET /admin/firestore - Read Firestore document
  * Admin-only endpoint to read any document
  */
+import { requireAdmin } from '../../../helpers/guards.js';
+
 export default async ({ ctx, omega, user, data }) => {
+  requireAdmin(user);
+
   const admin = omega.firebase.admin;
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
 
   // Require path
   if (!data.path) {
@@ -30,6 +24,7 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(doc.message, { code: 500 });
   }
 
-  // Return empty object if document doesn't exist (doc.data() returns undefined)
-  return ctx.respond(doc.data() || {});
+  // Return empty object if document doesn't exist (doc.data() returns undefined).
+  // Never printed: a document can be a person's whole record
+  return ctx.respond(doc.data() || {}, { log: false });
 };

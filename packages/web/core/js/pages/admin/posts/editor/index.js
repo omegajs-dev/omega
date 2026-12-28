@@ -208,22 +208,18 @@ function initForm() {
 
     const { uid } = omega.auth.user;
 
-    try {
-      const response = await omega.request(`/omega/admin/post`, {
-        method: editUrl ? 'PUT' : 'POST',
-        timeout: 190000,
-        tries: 1,
-        log: true,
-        body: payload,
-      });
+    // A refusal goes to FormManager: it says so, and the post stays in the form, not yet saved
+    const response = await omega.request(`/omega/admin/post`, {
+      method: editUrl ? 'PUT' : 'POST',
+      timeout: 190000,
+      tries: 1,
+      log: true,
+      body: payload,
+    });
 
-      // Somebody else can have signed in meanwhile: the post in the form is theirs to edit
-      if (isStillHere(uid)) {
-        showSuccess(response, payload);
-      }
-    } catch (error) {
-      console.error('Failed to save post:', error);
-      formManager.showError(error.message || 'Failed to save the post');
+    // Somebody else can have signed in meanwhile: the post in the form is theirs to edit
+    if (await isStillHere(uid)) {
+      showSuccess(response, payload);
     }
   });
 }

@@ -14,7 +14,7 @@ Every tool has a `role` that controls who can see and call it:
 
 | Role | Who sees it | Tool count | Examples |
 |------|-------------|------------|---------|
-| `admin` | Admin key connections only | 24 | `firestore_read`, `send_email`, `cancel_subscription` |
+| `admin` | Admin key connections only | 29 | `firestore_read`, `send_email`, `cancel_subscription` |
 | `user` | Authenticated users + admins | 2 | `get_user`, `get_subscription` |
 | `public` | Everyone (after OAuth) | 2 | `health_check`, `get_post` |
 
@@ -27,33 +27,38 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 - The token exchange below answers `server_error` with a 503 when the account cannot be read. A sign-in that is not good gets `invalid_grant` with a 401.
 - Each such server fault reaches the error reports once.
 
-## Available Tools (28)
+## Available Tools (33)
 
 | Tool | Role | Route | Description |
 |------|------|-------|-------------|
 | `firestore_read` | admin | `GET /omega/admin/firestore` | Read a Firestore document by path |
 | `firestore_write` | admin | `POST /omega/admin/firestore` | Write/merge a Firestore document |
+| `firestore_delete` | admin | `DELETE /omega/admin/firestore` | Delete a Firestore document, never an account's |
 | `firestore_query` | admin | `POST /omega/admin/firestore/query` | Query a collection with where/orderBy/limit |
 | `send_email` | admin | `POST /omega/admin/email` | Send transactional email via SendGrid |
 | `send_notification` | admin | `POST /omega/admin/notification` | Send push notification via FCM |
 | `get_user` | user | `GET /omega/user` | Get authenticated user info |
 | `get_subscription` | user | `GET /omega/user/subscription` | Get subscription info for a user |
 | `sync_users` | admin | `POST /omega/admin/users/sync` | Sync user data across systems |
-| `list_users` | admin | `GET /omega/admin/users/list` | List users newest-first with the Auth join (providers, verified, disabled, last sign-in), email/uid prefix search, cursor pagination |
+| `list_users` | admin | `GET /omega/admin/users` | List users newest-first with the Auth join (providers, verified, disabled, last sign-in), page by page, or read one by `uid` or `email`, its record without its secrets |
 | `set_user_disabled` | admin | `POST /omega/admin/users/disable` | Disable or re-enable a user at the Auth level (disable also revokes refresh tokens) |
 | `list_campaigns` | admin | `GET /omega/marketing/campaign` | List marketing campaigns |
 | `create_campaign` | admin | `POST /omega/marketing/campaign` | Create a marketing campaign |
 | `get_stats` | admin | `GET /omega/admin/stats` | Get system statistics |
+| `list_orders` | admin | `GET /omega/payments/orders` | List every order newest-first, page by page, or read one by `id` |
 | `cancel_subscription` | admin | `POST /omega/payments/cancel` | Cancel subscription at period end |
 | `refund_payment` | admin | `POST /omega/payments/refund` | Process a refund |
 | `get_payment_portal` | admin | `POST /omega/payments/portal` | Generate Stripe billing portal link |
 | `update_campaign` | admin | `PUT /omega/marketing/campaign` | Update a pending campaign |
 | `delete_campaign` | admin | `DELETE /omega/marketing/campaign` | Delete a pending campaign |
+| `get_contact` | admin | `GET /omega/marketing/contact` | Whether an address is on the mailing lists |
 | `create_contact` | admin | `POST /omega/marketing/contact` | Add a marketing contact |
 | `delete_contact` | admin | `DELETE /omega/marketing/contact` | Remove a marketing contact |
 | `run_cron` | admin | `POST /omega/admin/cron` | Trigger one of the framework's cron jobs by ID, such as `daily/reset-usage` |
+| `list_posts` | admin | `GET /omega/admin/post` | List the blog posts newest-first, page by page, or read one by `path` |
 | `create_post` | admin | `POST /omega/admin/post` | Create a blog post |
 | `update_post` | admin | `PUT /omega/admin/post` | Update an existing blog post |
+| `delete_post` | admin | `DELETE /omega/admin/post` | Delete a blog post and its pictures, by its file's path |
 | `get_post` | public | `GET /omega/content/post` | Fetch a post's markdown + frontmatter by URL (pairs with `update_post`) |
 | `create_backup` | admin | `POST /omega/admin/backup` | Create a Firestore backup, in production alone |
 | `run_hook` | admin | `POST /omega/admin/hook` | Run one hook or cron job by path, the brand's own over the framework's |
@@ -103,7 +108,7 @@ The consumer auth URL is resolved from `omega.getWebsiteUrl()` (auto-resolves lo
 ### Admin (Stdio)
 
 ```bash
-npx omega mcp    # Reads OMEGA_ADMIN_KEY from the .env cascade (the target's, then the brand's), staged into dist/.env: sees all 28 tools
+npx omega mcp    # Reads OMEGA_ADMIN_KEY from the .env cascade (the target's, then the brand's), staged into dist/.env: sees all 33 tools
 ```
 
 ### User (Stdio)

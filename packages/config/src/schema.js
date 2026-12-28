@@ -1,9 +1,9 @@
 /**
  * Canonical schema for config/omega.json5: pure data, no logic. An entry:
- *   { path, type, itemType, nullable, required, answerLevel, min, max, match, enum, itemEnum, default, open, description }
- * `itemType` is the type of every item of an ARRAY, `itemEnum` its allowed members, `type` may be
- * a union ('string|boolean'), `nullable: false` refuses a `null`, which any other rule takes as
- * no value, and `answerLevel: 'company'` has the manager save the answer for a whole company.
+ *   { path, type, itemType, nullable, required, answerLevel, min, max, match, itemMatch, enum, itemEnum, default, open, description }
+ * `itemType` is the type of every item of an ARRAY, `itemMatch` a pattern each fits, `itemEnum` its
+ * allowed members, `type` may be a union ('string|boolean'), `nullable: false` refuses a `null`, any
+ * other rule's "no value", and `answerLevel: 'company'` saves the answer for a whole company.
  *
  * Rules run against the RESOLVED config, so targets.desktop.platforms validates as
  * `platforms`. Never give a `default:` to a section whose PRESENCE switches a service on
@@ -13,6 +13,7 @@
 
 // Rule sets kept in their own files, one concern each.
 const { MANAGER_RULES } = require('./schema-manager.js');
+const { APPLE_RULES } = require('./schema-apple.js');
 const { AUTH_RULES } = require('./schema-auth.js');
 const { CLIENT_SECTIONS, MAIN_SECTIONS, CLIENT_RULES } = require('./schema-client.js');
 const { CLOUD_RULES } = require('./schema-cloud.js');
@@ -22,7 +23,9 @@ const { LISTING_RULES } = require('./schema-listings.js');
 const { MARKETING_RULES } = require('./schema-marketing.js');
 const { NODE_RULES } = require('./schema-node.js');
 const { OVERRIDE_RULES } = require('./schema-overrides.js');
+const { STARTUP_RULES } = require('./schema-startup.js');
 const { TRANSLATION_RULES, TRANSLATION_INCLUDE_DEFAULT } = require('./schema-translation.js');
+const { USAGE_RULES } = require('./schema-usage.js');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('./windows-signing.js');
 const { TARGET_TYPE_ROWS, assertTargetType } = require('./target-types.js');
 
@@ -780,33 +783,7 @@ const SHARED_SCHEMA = [
   },
 
   // ── certificates (role: code signing; provider-discriminated) ────────────
-  {
-    path:        'certificates.providers.apple.bundleIdPrefix',
-    type:        'string',
-    required:    false,
-    answerLevel: 'company',
-    description: "Reverse-DNS prefix the brand's bundle id is composed from ('com.mycompany' + brand.id → com.mycompany.my.brand). The brand's own answer, else its company's: where neither names one the onboard wizard makes it from the address and setup asks for it; unset, the Apple operations have no id to reconcile.",
-  },
-  {
-    path:        'certificates.providers.apple.capabilities',
-    type:        'array',
-    itemType:    'string',
-    required:    false,
-    description: "App Store Connect capabilities enabled on the bundle id (['APPLE_ID_AUTH']). Unset uses the framework set.",
-  },
-  {
-    path:        'certificates.providers.apple.profiles',
-    type:        'array',
-    itemType:    'string',
-    required:    false,
-    description: 'Certificate types that get a provisioning profile per applicable platform (IOS_DISTRIBUTION, MAC_APP_DISTRIBUTION, DEVELOPER_ID_APPLICATION_G2). Unset uses the framework set.',
-  },
-  {
-    path:        'certificates.providers.apple.certificates',
-    type:        'array',
-    required:    false,
-    description: "Certificate types managed for the Apple Developer account ([{ type, manual }]); `manual: true` marks the ones Apple's API cannot create, which the Account Holder downloads from the portal. Unset uses the framework set.",
-  },
+  ...APPLE_RULES,
 
   // ── publishing (role: ship credentials; no provider) ─────────────────
   {
@@ -1085,8 +1062,7 @@ const TARGET_SCHEMAS = {
 
   // Seeded from the sandbox brand's real @omega.js/backend config.
   backend: [
-    ...OVERRIDE_RULES.backend,
-    ...NODE_RULES.backend,
+    ...OVERRIDE_RULES.backend, ...NODE_RULES.backend,
     // reviews, marketing, blog and dataRequest live in SHARED_SCHEMA; a
     // targets.backend block still overrides them through the merge chain.
     {
@@ -1096,7 +1072,7 @@ const TARGET_SCHEMAS = {
       enum:        BACKEND_PROJECT_TYPES,
       description: "How this backend RUNS and deploys. 'firebase' (default) exports Cloud Functions; 'custom' runs the same app as an Express server on `PORT` for a container host (Render & co), with no Functions deploy, no emulator lane, and the target's own `deploy` script as the publish lane. Everything else (the auth middleware, the routes, the schemas, every helper) is identical in both modes.",
     },
-    ...AUTH_RULES.backend,
+    ...AUTH_RULES.backend, ...USAGE_RULES,
   ],
 
   // The per-OS key is `platforms` (avoids targets.desktop.targets).
@@ -1272,27 +1248,7 @@ const TARGET_SCHEMAS = {
       required:    false,
       description: 'Whether the snap registers the app to start on login. Unset reads as true.',
     },
-    {
-      path:        'startup.mode',
-      type:        'string',
-      required:    false,
-      enum:        ['normal', 'hidden'],
-      description: 'normal = main window appears at launch; hidden = bakes LSUIElement=true on macOS (no dock, no Cmd+Tab).',
-    },
-    // ── the OTHER startup knob: what an OS LOGIN launch does ─────────────
-    {
-      path:        'startup.openAtLogin.enabled',
-      type:        'boolean',
-      required:    false,
-      description: 'Whether the app registers with the OS to auto-launch at login. Unset reads as true.',
-    },
-    {
-      path:        'startup.openAtLogin.mode',
-      type:        'string',
-      required:    false,
-      enum:        ['normal', 'hidden'],
-      description: 'How an AT-LOGIN launch behaves, independently of `startup.mode` (which owns user-direct launches). Unset reads as hidden, so a normal app still starts quietly at login and surfaces when the user opens it.',
-    },
+    ...STARTUP_RULES,
     {
       path:        'protocol.singleInstance',
       type:        'boolean',

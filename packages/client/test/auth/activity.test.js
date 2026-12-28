@@ -211,6 +211,23 @@ describe('the page\'s own request for a signed-in person', { skip: needs('fireba
       await reached(t, sent, 1);
     });
 
+    test('is not sent for the account the browser saved: the next page sends it once the record is there', async (t) => {
+      const opened = await signedIn();
+      await reached(t, opened.sent, 1);
+      await opened.page.reload();
+      await opened.load(modules);
+      await opened.call(async ({ omega, auth }, config) => {
+        window.reads = auth.holdReads(omega);
+        await omega.initialize(config);
+        await auth.until(() => window.reads.count() === 1);
+      }, firebase.config);
+
+      assert.strictEqual(await happensWithin(t, () => assert.ok(opened.sent().length > 1), briefly), false);
+
+      await opened.call(() => window.reads.release());
+      await reached(t, opened.sent, 2);
+    });
+
     test('is not sent by a page the person is about to leave', async (t) => {
       const { sent } = await signedIn({ stored: { 'consent.{uid}': TICKS }, config: { ...firebase.config, auth: { config: { policy: 'unauthenticated' } } } });
 
@@ -290,6 +307,26 @@ describe('the page\'s own request for a signed-in person', { skip: needs('fireba
 
       assert.deepStrictEqual(await settled(opened), { agreed: false });
       assert.strictEqual(await opened.call(({ omega }) => omega.auth.state.termsRequired), true);
+    });
+
+    test('asked while somebody else signs in over the person answers for the one who comes, by the one request that goes out as them', async (t) => {
+      const opened = await signedIn({ doc: {}, answer: { json: { agreed: false } } });
+      const second = await firebase.account({ doc: UNFINISHED });
+      const answer = () => opened.call(() => window.answer ?? null);
+      await opened.call(async ({ omega, auth }, { email, password }) => {
+        window.reads = auth.holdReads(omega);
+        await omega.auth.signInWithEmailAndPassword(email, password);
+        await auth.until(() => window.reads.count() === 1);
+        omega.auth.settleTerms().then((agreed) => { window.answer = { agreed }; });
+        await auth.turn();
+      }, second);
+      const early = [await answer(), opened.sent().length];
+
+      await opened.call(() => window.reads.release());
+
+      await t.waitFor(async () => assert.deepStrictEqual(await answer(), { agreed: false }), wait);
+      assert.deepStrictEqual(early, [null, 0], 'and nothing before the record is there');
+      assert.deepStrictEqual(opened.sent().map(({ headers }) => uidOf(headers.authorization)), [second.uid]);
     });
 
     test('rejects with the request\'s own error, and no state asks for the terms', async () => {

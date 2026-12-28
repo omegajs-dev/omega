@@ -52,10 +52,15 @@ const CLIENT_SECTIONS = {
 };
 
 // What a desktop app's MAIN PROCESS reads and a page does not, in the shape above: the one
-// declaration behind mainConfig(), which gives main and preload a page's sections and these.
+// declaration behind mainConfig(), which gives main and preload a page's sections and these: the
+// sub-paths of a section that stands on both lists add up.
 // Anyone can unpack an app and read it, so a section with no row on either list stays out.
 const MAIN_SECTIONS = {
   autoUpdate:     true,
+  // The apps at Apple this one sends to, worked out by mainConfig(): never the list as written
+  certificates:   ['providers.apple.apps'],
+  // Which company's push keys on this computer are its own
+  company:        ['id'],
   omega:          ['authPersistence'],
   protocol:       true,
   protocols:      true,

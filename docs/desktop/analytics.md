@@ -13,7 +13,7 @@ Every event ships with two GA4 fields:
 
 - `namespace = uuidv5(cloud.config.projectId, uuidv5.URL)` — same projectId in @omega.js/backend/UJM/@omega.js/client → same namespace everywhere.
 - `client_id = uuidv5(deviceId, namespace)` — the `deviceId` comes from the ONE shared derivation, `@omega.js/analytics`' `deriveDeviceId` ([#396](https://github.com/omegajs-dev/omega/issues/396)), with desktop injecting its storage and its MAC seed ([context.md](context.md)).
-- `user_id = uuidv5(firebaseUid, namespace)`: set automatically off `omega.auth.listen()` once somebody is signed in, and cleared on logout.
+- `user_id = uuidv5(firebaseUid, namespace)`: set automatically once the account of somebody signed in has landed, never by the [saved one](../client/modules.md#the-saved-account-first) a start hears first, and cleared on logout.
 
 Why this matters: the same Firebase user signing into the desktop app, the web app, and triggering backend events produces **identical `user_id` values** in every Measurement Protocol call. GA4 stitches the events into one user journey across all surfaces.
 
@@ -105,8 +105,8 @@ An uncatalogued event name never leaves the renderer: the catalog check runs bef
 | Event | When | Notes |
 |---|---|---|
 | `app_launch` | At end of `analytics.initialize()` (main process) | Fires once per launch |
-| `login` | When `omega.auth.listen()` first tells of somebody signed in, a restored session included | `params.method` is how the account signs in: `email` for a password, else the provider's id, such as `google.com`. With several it is the first one the account lists, and it is left out when the account names none |
-| `logout` | When it tells that nobody is signed in any more | |
+| `login` | When the account of somebody signed in first lands, a restored session included, and never for a saved account | `params.method` is how the account signs in: `email` for a password, else the provider's id, such as `google.com`. With several it is the first one the account lists, and it is left out when the account names none |
+| `logout` | When `omega.auth` tells that nobody is signed in any more | |
 
 ## Queueing
 

@@ -46,8 +46,12 @@ function certAppliesToPlatform(certType, platform) {
   return false;
 }
 
+/**
+ * List every profile of the account, each with the bundle ID it was made for: Apple names that
+ * one only to a caller that asks for it.
+ */
 async function listProfiles(client) {
-  return client.paginate(`${API_BASE}/profiles?limit=200`);
+  return client.paginate(`${API_BASE}/profiles?include=bundleId&limit=200`);
 }
 
 async function listDevices(client) {
@@ -98,16 +102,68 @@ async function createProfile(client, name, profileType, bundleIdId, certificateI
   return data.data;
 }
 
+/** Whether a profile was made for a bundle ID, by Apple's own id of it. */
+const isMadeFor = (profile, bundleIdId) => profile.relationships.bundleId.data?.id === bundleIdId;
+
+const isExpired = ({ attributes }) => new Date(attributes.expirationDate) <= new Date();
+
+/** Whether Apple turned a profile invalid: a capability of its app id changed since, for one. */
+const isInvalid = ({ attributes }) => attributes.profileState === 'INVALID';
+
 /**
- * Find a non-expired profile matching the exact name + type.
+ * Find a profile matching the exact name + type that Apple still takes, made for this bundle ID:
+ * a brand that changes its identifier keeps its name, and a build is refused with the old one's.
  */
-function findValidProfile(existingProfiles, profileType, profileName) {
-  const now = new Date();
+function findValidProfile(existingProfiles, profileType, profileName, bundleIdId) {
   return existingProfiles.find((profile) => {
     return profile.attributes.profileType === profileType
       && profile.attributes.name === profileName
-      && new Date(profile.attributes.expirationDate) > now;
+      && isMadeFor(profile, bundleIdId)
+      && !isExpired(profile)
+      && !isInvalid(profile);
   }) || null;
+}
+
+/**
+ * What stands in the way of a new profile's name at Apple, in words: each profile that has it
+ * and is no good, with why. Omega deletes none, so the person needs to know which one to.
+ *
+ * @param {object} client - The App Store Connect client
+ * @param {object[]} existingProfiles - listProfiles' answer
+ * @param {string} profileName
+ * @param {string} bundleIdId - Apple's own id of the bundle ID the new one is for
+ * @returns {Promise<string[]>} e.g. `Acme - MAC_APP_DISTRIBUTION (MACOS) (ABC123, made for com.acme.old)`
+ */
+async function describeOldProfiles(client, existingProfiles, profileName, bundleIdId) {
+  const olds = existingProfiles.filter((profile) => profile.attributes.name === profileName);
+
+  return Promise.all(olds.map(async (profile) => {
+    const why = isMadeFor(profile, bundleIdId) ? whyOver(profile) : await madeFor(client, profile);
+
+    return `${profile.attributes.name} (${profile.id}, ${why})`;
+  }));
+}
+
+/** Why a profile of the right bundle ID is no good. */
+function whyOver(profile) {
+  const { profileType, expirationDate } = profile.attributes;
+  if (isExpired(profile)) return `expired ${expirationDate.split('T')[0]}`;
+
+  return isInvalid(profile) ? 'invalid since its app id or its certificate changed' : `of the type ${profileType}`;
+}
+
+/** The bundle ID a profile was made for, which can be gone from the account itself. */
+async function madeFor(client, { id }) {
+  const bundleId = await client.request(`${API_BASE}/profiles/${id}/bundleId`, { allow404: true });
+
+  return `made for ${bundleId?.data?.attributes?.identifier || 'an app id that is gone'}`;
+}
+
+/**
+ * Whether a file on disk is this very profile: the signed file holds its UUID in plain text.
+ */
+function isProfileFile(file, profile) {
+  return jetpack.read(file, 'buffer').includes(profile.attributes.uuid);
 }
 
 module.exports = {
@@ -118,4 +174,6 @@ module.exports = {
   downloadProfile,
   createProfile,
   findValidProfile,
+  describeOldProfiles,
+  isProfileFile,
 };

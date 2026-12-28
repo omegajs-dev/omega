@@ -1,10 +1,10 @@
 /**
- * USER_SCHEMA: the canonical OMEGA user/account schema (pure data, no logic).
- * Each leaf field is { type, default, nullable }. The root is $passthrough, so a
- * brand's own top-level key (users/{uid}.notes) rides through into User untouched.
- * Special keys and values:
+ * USER_SCHEMA: the canonical OMEGA user/account schema (pure data, no logic). Each leaf field
+ * is { type, default, nullable }. The root is $passthrough, so a brand's own top-level key
+ * (users/{uid}.notes) rides through into User untouched. Special keys and values:
  *   $passthrough: preserve all existing keys from input, don't strip unknowns
  *   $template: shape applied to every dynamic key in a $passthrough object
+ *   $secret: the keys in this part, at any depth, whose value opens a door by itself
  *   '$template': (string value) reference to parent's $template
  *   '$timestamp': { timestamp, timestampUNIX } at epoch; '$timestamp:now' at now
  *   '$uuid', '$randomId', '$apiKey', '$oldDate': resolved at runtime (the host injects
@@ -124,6 +124,7 @@ const USER_SCHEMA = {
     },
   },
   api: {
+    $secret: ['privateKey'],
     clientId: { type: 'string', default: '$uuid' },
     privateKey: { type: 'string', default: '$apiKey' },
   },
@@ -182,6 +183,7 @@ const USER_SCHEMA = {
   // backend route's, stored as it wrote it.
   connections: {
     $passthrough: true,
+    $secret: ['token'],
     $template: {
       $passthrough: true,
     },

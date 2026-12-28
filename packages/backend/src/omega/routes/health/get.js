@@ -10,13 +10,16 @@ import { readTestMode, applyEnvFromFile } from '../../../test/utils/test-mode-fi
  * the test runner reads it to confirm the emulator's project + mode. A liveness
  * probe is not a test route, so it lives outside the dev-only `test/` folder,
  * whose gate has zero exceptions.
+ *
+ * An admin alone also reads `edgeKey`: whether this backend holds the brand's edge key and
+ * the request brought it, which the manager's edge and testing services ask.
  */
-export default async ({ ctx, omega }) => {
+export default async ({ ctx, omega, user }) => {
   const env = instanceEnv(omega);
 
-  // Re-read the test-mode file before reporting `testExtendedMode`: the fs.watch
-  // omega.initialize() installs can miss an event, and the runner must see the
-  // value as it is now.
+  // Re-read the test-mode file before reporting `testExtendedMode`: the watch
+  // omega.initialize() installs may need half a second, and the runner must see
+  // the value as it is now.
   try {
     const projectDir = path.dirname(omega.cwd);
     const data = readTestMode(projectDir);
@@ -34,6 +37,7 @@ export default async ({ ctx, omega }) => {
     version: omega.package?.version || 'unknown',
     backendVersion: omega.version || 'unknown',
     testExtendedMode: !!env.TEST_EXTENDED_MODE,
+    ...(user.roles.admin && { edgeKey: ctx.request.edgeKey }),
   };
 
   ctx.log('Health check', response);

@@ -1,8 +1,8 @@
 /**
- * Content-publish implies deploy. After a post commit lands on the
- * website repo, dispatch its build workflow — `settings.deploy: false` opts
- * out; plain code/config commits deploy nothing (scaffolded workflows carry
- * no push triggers). Non-fatal: the post exists either way; the outcome
+ * Content-publish implies deploy. After a post's commit (create, edit or delete)
+ * lands in the brand's repo, dispatch the website's build workflow. `deploy: false`
+ * opts out; plain code/config commits deploy nothing (scaffolded workflows carry
+ * no push triggers). Non-fatal: the commit stands either way; the outcome
  * surfaces in the response payload as `deployDispatched`.
  */
 const { buildDispatch, dispatchWorkflow, SNAPSHOT_REF } = require('@omega.js/devkit/deploy');
@@ -43,7 +43,7 @@ module.exports = async function dispatchDeploy(ctx, octokit, data) {
     ctx.log(`dispatchDeploy(): dispatched ${workflow} on ${owner}/${repo}@${SNAPSHOT_REF}`);
   } catch (e) {
     data.deployDispatched = false;
-    ctx.warn(`dispatchDeploy(): deploy dispatch failed (post still committed): ${redactTextForLog(e.message)}`);
+    ctx.warn(`dispatchDeploy(): deploy dispatch failed (the commit stands): ${redactTextForLog(e.message)}`);
   }
 
   return data;

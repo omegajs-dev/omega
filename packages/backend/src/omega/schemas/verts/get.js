@@ -1,7 +1,10 @@
 /**
  * Schema for GET /verts
  */
+// The one Omega instance: a schema loads per request, long after boot
+import omega from '../../index.js';
+
 export default() => ({
   id: { type: 'string', default: '' },
-  limit: { type: ['string', 'number'], default: 100 },
+  ...omega.utilities.listFields({ limit: 100 }),
 });

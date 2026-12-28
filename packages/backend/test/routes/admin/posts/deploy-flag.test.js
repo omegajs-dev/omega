@@ -63,6 +63,14 @@ describe('admin/post schemas: the deploy flag survives validation', () => {
     assert.strictEqual(settings.deploy, false, `deploy: false should survive validation, got ${settings.deploy}`);
   });
 
+  test('delete: deploy is true when absent, and false survives to the route', async () => {
+    const deleteSchema = loadHandler(require.resolve('../../../../dist/omega/schemas/admin/post/delete.js'));
+    const path = 'targets/web/src/_posts/2026/guest/2026-01-14-a-post.md';
+
+    assert.strictEqual(resolve(deleteSchema(), { path }).deploy, true);
+    assert.strictEqual(resolve(deleteSchema(), { path, deploy: false }).deploy, false);
+  });
+
   // The backend holds a target NAME, so the dispatch asks devkit's name-taking
   // form of the workflow rule, never the path-taking one with a fake root.
   test('dispatch: the composed workflow is <target>-build.yml, named by devkit', async () => {

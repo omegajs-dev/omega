@@ -49,7 +49,7 @@ const stackMethods = {
     const functionsDir = path.join(projectDir, STAGED_DIR);
 
     // The allowlisted env subset (test-mode-file.js) goes to `<projectDir>/.temp/test-mode.json`:
-    // the running emulator watches it and matches its own `process.env` within ~50ms,
+    // the running emulator watches it and matches its own `process.env`, within half a second at the latest,
     // so this command is the one writer of the live mode.
     {
       const envSubset = captureSyncedEnv({ env: this.env });

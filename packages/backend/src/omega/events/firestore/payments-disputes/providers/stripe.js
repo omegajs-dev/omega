@@ -2,6 +2,8 @@ const moment = require('moment');
 
 const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
+const fetchFailure = require('../../../../libraries/payment/fetch-failure.js');
+const isAlreadyGone = require('../../../../libraries/payment/provider-errors.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
 
 /**
@@ -13,33 +15,31 @@ const { instanceEnv } = require('../../../../libraries/env.js');
  */
 
 /**
- * Find the Stripe charge matching this dispute alert.
+ * Find the Stripe charge matching this dispute alert: the one it names, or the only one
+ * that fits. Its money goes back, so a guess would refund somebody else.
  *
- * If alert.chargeId is present (Chargeblast alert.updated), verify it directly.
- * Otherwise search charges by amount + ±2 day window and match card last4.
+ * If alert.chargeId is present (Chargeblast alert.updated), it is that charge or none. Else
+ * search by amount + card last4 + ±2 day window, and the payment intent if the alert has one.
  *
  * @param {object} alert - Normalized alert data
  * @param {object} ctx - Assistant instance
  * @returns {object|null} Match details or null
+ * @throws {Error} When more than one charge fits, or Stripe could not answer
  */
 async function searchAndMatch(alert, ctx) {
   const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
-  // If Chargeblast already gave us the charge ID, verify it directly
-  if (alert.chargeId && alert.chargeId.startsWith('ch_')) {
+  // If Chargeblast already gave us the charge ID, it is never searched for: whatever a
+  // search finds then is another charge. Stripe names some `py_`, such as a Link payment's
+  if (/^(ch|py)_/.test(alert.chargeId)) {
     ctx.log(`Direct charge lookup: ${alert.chargeId}`);
 
-    try {
-      const charge = await stripe.charges.retrieve(alert.chargeId, {
-        expand: ['customer'],
-      });
-      return resolveMatchFromCharge({ charge, stripe, ctx });
-    } catch (e) {
-      ctx.log(`Direct charge lookup failed for ${alert.chargeId}: ${redactTextForLog(e.message)}`);
-    }
+    const charge = await readCharge(alert.chargeId, { stripe, ctx });
+
+    return resolveMatchFromCharge({ charge, method: 'charge-id', stripe, ctx });
   }
 
-  // Search charges by amount + date range, match card last4
+  // Search charges by amount + date range + card last4
   const amountCents = Math.round(alert.amount * 100);
   const alertDate = moment.utc(alert.transactionDate);
 
@@ -54,40 +54,29 @@ async function searchAndMatch(alert, ctx) {
 
   const charges = await stripe.charges.search({
     limit: 100,
-    query: `amount:${amountCents} AND created>${start} AND created<${end}`,
+    query: `amount:${amountCents} AND created>${start} AND created<${end} AND payment_method_details.card.last4:"${alert.card.last4}"`,
   });
 
-  if (!charges.data.length) {
-    ctx.log(`No charges found for amount=${amountCents} in date range`);
+  // The status is read off the answer, since the search filters by a cached one. The field
+  // of the alert's payment intent is Chargeblast's free `metadata`, so it may hold any value
+  const paymentIntentId = /^pi_/.test(alert.paymentIntentId) ? alert.paymentIntentId : null;
+  const fitting = charges.data.filter((charge) => charge.status === 'succeeded'
+    && charge.payment_method_details?.card?.last4 === alert.card.last4
+    && (!paymentIntentId || StripeLib.idOf(charge.payment_intent) === paymentIntentId));
+
+  ctx.log(`Found ${charges.data.length} charge(s), ${fitting.length} fit: last4=${alert.card.last4}, paymentIntentId=${paymentIntentId || 'none'}`);
+
+  if (fitting.length > 1 || charges.has_more) {
+    throw new Error(severalFit(fitting, { hasMore: charges.has_more }));
+  }
+
+  if (!fitting.length) {
     return null;
   }
 
-  if (charges.data.length >= 100) {
-    ctx.log(`Warning: 100+ charges found, results may be truncated`);
-  }
+  const charge = await readCharge(fitting[0].id, { stripe, ctx });
 
-  ctx.log(`Found ${charges.data.length} charge(s), matching last4=${alert.card.last4}`);
-
-  for (const charge of charges.data) {
-    const chargeLast4 = charge.payment_method_details?.card?.last4;
-
-    if (!chargeLast4 || chargeLast4 !== alert.card.last4) {
-      continue;
-    }
-
-    // Fetch the full charge with its customer expanded
-    try {
-      const fullCharge = await stripe.charges.retrieve(charge.id, {
-        expand: ['customer'],
-      });
-      return resolveMatchFromCharge({ charge: fullCharge, stripe, ctx });
-    } catch (e) {
-      ctx.log(`Failed to expand charge ${charge.id}: ${redactTextForLog(e.message)}`);
-    }
-  }
-
-  ctx.log(`No charge matched last4=${alert.card.last4}`);
-  return null;
+  return resolveMatchFromCharge({ charge, method: 'amount-and-card', stripe, ctx });
 }
 
 /**
@@ -160,33 +149,71 @@ module.exports = { searchAndMatch, processDispute };
 // ---
 
 /**
+ * What the brand is told when the disputed charge is not certain: how many fit, and which
+ * @returns {string}
+ */
+function severalFit(charges, { hasMore }) {
+  const ids = charges.length ? ` (${charges.map((charge) => charge.id).join(', ')})` : '';
+  const rest = hasMore ? ', and Stripe has more than one search shows' : '';
+
+  return `No charge was refunded, since the disputed one is not certain: ${charges.length} fit${ids}${rest}`;
+}
+
+/**
+ * Read a charge with the records that can name whose payment it is. A charge Stripe says
+ * does not exist is no match; any other failure throws, so the dispute fails and the brand
+ * is told to look.
+ *
+ * @param {string} chargeId - Stripe charge ID
+ * @param {object} options.stripe - Stripe SDK instance
+ * @param {object} options.ctx - Assistant instance
+ * @returns {Promise<object|null>} The charge, or null when Stripe has none
+ * @throws {Error} When Stripe could not answer
+ */
+async function readCharge(chargeId, { stripe, ctx }) {
+  try {
+    return await stripe.charges.retrieve(chargeId, {
+      expand: ['customer', 'payment_intent'],
+    });
+  } catch (e) {
+    if (!isAlreadyGone(e)) {
+      throw fetchFailure(e, { provider: 'stripe', fn: 'readCharge', resourceType: 'charge', resourceId: chargeId });
+    }
+
+    ctx.log(`Stripe has no charge ${chargeId}: ${redactTextForLog(e.message)}`);
+    return null;
+  }
+}
+
+/**
  * Build a match object from a Stripe charge: its customer expanded, its invoice and
  * that invoice's subscription asked of Stripe by the charge's payment intent.
  *
- * @param {object} options.charge - Stripe charge with its customer expanded
+ * @param {object|null} options.charge - Stripe charge as readCharge() answered it
+ * @param {string} options.method - How the charge was found: 'charge-id' | 'amount-and-card'
  * @param {object} options.stripe - Stripe SDK instance
  * @param {object} options.ctx - Assistant instance
  * @returns {object|null}
  */
-async function resolveMatchFromCharge({ charge, stripe, ctx }) {
-  if (!charge || charge.status !== 'succeeded') {
-    ctx.log(`Charge ${charge?.id} status=${charge?.status}, skipping`);
+async function resolveMatchFromCharge({ charge, method, stripe, ctx }) {
+  // readCharge() has said so already
+  if (!charge) {
     return null;
   }
 
-  // Resolve UID + email from customer
-  let uid = null;
-  let email = null;
+  if (charge.status !== 'succeeded') {
+    ctx.log(`Charge ${charge.id} status=${charge.status}, skipping`);
+    return null;
+  }
+
+  let customer = null;
   const customerId = StripeLib.idOf(charge.customer);
 
   if (charge.customer && typeof charge.customer === 'object') {
-    uid = charge.customer.metadata?.uid || null;
-    email = charge.customer.email || null;
+    customer = charge.customer;
   } else if (customerId) {
     try {
-      const customer = await stripe.customers.retrieve(customerId);
-      uid = customer.metadata?.uid || null;
-      email = customer.email || null;
+      customer = await stripe.customers.retrieve(customerId);
     } catch (e) {
       ctx.error(`Failed to retrieve customer ${customerId}: ${redactTextForLog(e.message)}`);
     }
@@ -198,14 +225,17 @@ async function resolveMatchFromCharge({ charge, stripe, ctx }) {
   const invoiceId = invoice?.id || null;
   const subscriptionId = StripeLib.subscriptionOfInvoice(invoice);
 
+  const uid = await StripeLib.ownerOfCharge(charge, { customer, invoice, ctx });
+
   ctx.log(`Matched charge=${charge.id}, customer=${customerId}, uid=${uid}, invoice=${invoiceId}, subscription=${subscriptionId}`);
 
   return {
+    method: method,
     chargeId: charge.id,
     invoiceId: invoiceId,
     subscriptionId: subscriptionId,
     customerId: customerId,
     uid: uid,
-    email: email,
+    email: customer?.email || null,
   };
 }

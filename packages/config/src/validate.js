@@ -1,15 +1,16 @@
 /**
  * Schema-driven validation for resolved omega.json5 configs. runSchema walks
- * the rules (required/type/itemType/match/enum/itemEnum, the value checks only
- * on a PRESENT value; schema.js has the rule format). validateConfig() adds the
+ * the rules (required/type/itemType/match/itemMatch/enum/itemEnum, the value checks
+ * only on a PRESENT value; schema.js has the rule format). validateConfig() adds the
  * target's refinements, the sections that must hold an object, the `targets`
  * sanity (each key a dir-safe NAME, each entry a known `type`), `repo` and
  * web-only `hosting`, the brand's own authDomain, the price and feature shapes,
- * each connection provider's `max`, each desktop `protocols` entry, a line that takes
- * the unsubscribe groups away, and secret-shaped keys. The schema is STRICT: a path no
- * rule declares is an error, naming `omega migrate`, the one code that knows an old name.
+ * each connection provider's `max`, each desktop `protocols` entry, each app at Apple, a line
+ * that takes the unsubscribe groups away, and secret-shaped keys. The schema is STRICT: a path
+ * no rule declares is an error, naming `omega migrate`, the one code that knows an old name.
  */
 
+const { appleAppErrors } = require('./apple-apps.js');
 const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
 const { findSecretKeys } = require('./secrets.js');
 const { keyPath, itemPath, getAtPath, offAt } = require('./paths.js');
@@ -146,6 +147,15 @@ function runSchema(config, schema) {
     if (rule.match && typeof value === 'string' && !rule.match.test(value)) {
       const why = rule.description ? ` — ${rule.description}` : '';
       errors.push(`config.${rule.path} "${value}" does not match expected pattern ${rule.match}${why}`);
+    }
+
+    // ─── Item match check (arrays): one line per item, at its position ──────
+    if (rule.itemMatch && Array.isArray(value)) {
+      value.forEach((item, index) => {
+        if (typeof item !== 'string' || rule.itemMatch.test(item)) return;
+        const why = rule.description ? `: ${rule.description}` : '';
+        errors.push(`config.${itemPath(rule.path, index)} "${item}" does not match expected pattern ${rule.itemMatch}${why}`);
+      });
     }
 
     // ─── Enum check ─────────────────────────────────────────────────────────
@@ -721,6 +731,9 @@ function validateConfig(config, options) {
 
   // ─── nothing takes the unsubscribe groups of every email away ──────────
   validateEmailGroups(config).forEach((error) => errors.push(error));
+
+  // ─── each listed app at Apple, and who sends to it ─────────────────────
+  appleAppErrors(config).forEach((error) => errors.push(error));
 
   // ─── the schema is strict ──────────────────────────────────────────────
   // A key nothing declares is a key nothing reads: a typo or a legacy shape.

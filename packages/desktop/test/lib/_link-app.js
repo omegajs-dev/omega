@@ -26,8 +26,8 @@ const LINE = '__OMEGA_LINKS__';
 /**
  * Launch the app.
  * @param {object} t - The case: its end ends every launch of the app.
- * @param {{routes?: object[], late?: object[][], sends?: object, holds?: number, protocols?: object[], signIn?: {press?: boolean},
- *   session?: {file: string, cloud: object, token?: string, signsOut?: boolean}}} steps - What _link-steps.js reads, each left out as none.
+ * @param {{file?: string, routes?: object[], late?: object[][], sends?: object, holds?: number, protocols?: object[], signIn?: {press?: boolean},
+ *   session?: {file: string, cloud: object, token?: string, signsOut?: boolean}}} steps - What _link-steps.js, or the suite's own `file`, reads, each left out as none.
  * @param {{argv?: string[], windowless?: boolean, closed?: object}} [options] - What its start line holds after the app;
  *   whether it opens no window (the default) or makes its main window, hidden; the app of an earlier call that was closed.
  * @returns {{reached: Function, again: Function, close: Function, heard: Function, logged: Function, shown: Function, profile: string}}

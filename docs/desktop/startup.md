@@ -10,7 +10,8 @@ Controls how the app launches: full normal launch vs completely hidden backgroun
   "openAtLogin": {
     "enabled": true,               // OS auto-launches the app at login
     "mode":    "hidden"            // login-launch behavior (defaults to 'hidden')
-  }
+  },
+  "privateFlags": ["--pair"]       // start flags whose value no log line shows (none by default)
 }
 ```
 
@@ -19,6 +20,8 @@ Controls how the app launches: full normal launch vs completely hidden backgroun
 `openAtLogin.mode` is what happens when **the OS auto-launches the app at login**. It applies *only* when the launch is detected as a login-launch (macOS: `wasOpenedAtLogin` flag; Windows/Linux: presence of the `--omega-launched-at-login` arg @omega.js/desktop passes when registering the login item).
 
 The default behavior — `mode: 'normal'` + `openAtLogin: { enabled: true, mode: 'hidden' }` — means: the app auto-starts at login but stays out of the way until the user opens it themselves. User-direct launches show the main window like any normal app.
+
+- `privateFlags` is for an app that is started with a secret in its arguments: the log shows `***` in its place ([logging.md](logging.md#private-start-flags)). `startup: false` names no flag.
 
 ## Modes
 
@@ -78,7 +81,7 @@ Don't conditionally skip `create()` for hidden launches — without `main` in th
 
 `startup.applyEarly()` is the **first** call in `omega.initialize()`: before `whenReady`, before any other lib. The goal: spend as little time as possible in the dock-bounce window.
 
-Sequence: applyEarly → before-quit hook → ipc → storage → theme → fontawesome → sentry → protocol → deep-link → app-state → context → usage → whenReady → updater → tray/menu/contextMenu → startup.initialize → auth → remote-config → remote-scripts → analytics → restart-manager → windows.initialize (full list: [boot-sequence.md](boot-sequence.md)). **@omega.js/desktop does not auto-create the main window**: your `main.js` does that inside the `.then()` callback after `initialize()` resolves.
+Sequence: applyEarly → before-quit hook → ipc → storage → theme → fontawesome → sentry → protocol → deep-link → app-state → context → usage → whenReady → updater → tray/menu/contextMenu → startup.initialize → auth → remote-config → remote-scripts → analytics → push → restart-manager → windows.initialize (full list: [boot-sequence.md](boot-sequence.md)). **@omega.js/desktop does not auto-create the main window**: your `main.js` does that inside the `.then()` callback after `initialize()` resolves.
 
 ## How zero-bounce works on macOS
 

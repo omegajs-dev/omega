@@ -107,9 +107,9 @@ const analytics = {
       environment: omega.isDevelopment?.() ? 'development' : 'production',
     });
 
-    // Listen to auth so user_id flips automatically on login/logout. The listen
-    // catch-up delivers the state auth already holds, so nothing is pulled here.
-    analytics._authUnsub = omega.auth.listen(({ user }) => {
+    // Listen to auth so user_id flips automatically on login/logout, by the account that was
+    // read. The listen catch-up delivers the state auth already holds, so nothing is pulled here.
+    analytics._authUnsub = omega.auth.listen({ saved: false }, ({ user }) => {
       analytics._handleAuthChange(user);
     });
 

@@ -107,7 +107,8 @@ async function quitAndDrain(names, { limit = DRAIN_LIMIT_MS, env = process.env }
     running = stillRunning();
   }
   if (running.length > 0) {
-    console.warn(`warning: still running, wait for them to end before running tests:\n${running.map(({ pid, command }) => `  ${pid} ${command}`).join('\n')}`);
+    // Each up to its first flag: behind one can stand a value the app keeps out of its logs
+    console.warn(`warning: still running, wait for them to end before running tests:\n${running.map(({ pid, command }) => `  ${pid} ${command.split(/\s-/, 1)[0]}`).join('\n')}`);
   }
   return true;
 }

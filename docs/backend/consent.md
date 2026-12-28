@@ -114,7 +114,7 @@ Body: { email, asmId, sig, action: 'subscribe' | 'unsubscribe' }
 ```
 
 - `sig = HMAC-SHA256(email, UNSUBSCRIBE_HMAC_KEY)` — proves we generated the link.
-- IP-rate-limited (5/day per IP).
+- Limited to 5 a day for each network ([how an address is counted](usage-rate-limiting.md#anonymous-counting-is-explicit)).
 - **Also writes the user doc** if the email maps to a user — `consent.marketing.{status, revokedAt}` with `source: 'sendgrid'` (since HMAC links only appear in SendGrid email footers).
 - **Unsubscribe is cross-provider**: besides the SendGrid ASM suppression, the route calls `mailer.remove(email, { uid })` (best-effort) so the contact is removed from Beehiiv too. ASM suppression alone only stops SendGrid sends.
 - **Subscribe actually re-adds the contact** — the user-doc mirror writes `granted` BEFORE the provider calls, then the route calls `mailer.sync(uid)` when the email maps to a user (the fresh grant passes the library consent gate — no bypass flags) or `mailer.add({ email, source: 'resubscribe' })` when it doesn't. Best-effort, same testing guard as the ASM call.

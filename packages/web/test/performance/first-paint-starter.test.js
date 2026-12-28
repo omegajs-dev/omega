@@ -13,7 +13,7 @@ const { describe, test, after } = require('@omega.js/web/test');
 const sass = require('sass');
 
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 const { buildAssets } = require('../../dist/assets.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'first-paint-test');
@@ -146,7 +146,6 @@ describe('first-paint', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir: ASSET_OUT,
-      clientEntry: CLIENT_ENTRY,
     });
 
     assert.ok(manifest.js.firstPaint, 'the pipeline emits a first-paint bundle into the manifest');

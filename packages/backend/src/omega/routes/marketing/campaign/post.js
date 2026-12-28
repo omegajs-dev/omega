@@ -15,17 +15,12 @@ import { buildCampaignDoc } from './utils.js';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import prepare from '../../../libraries/email/prepare.js';
 import { sendPushCampaign } from '../../../events/cron/helpers/marketing-campaigns.js';
+import { requireAdmin } from '../../../helpers/guards.js';
 import { redactResponseForLog } from '../../../helpers/log-redaction.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
+  requireAdmin(user);
 
   // The raw-HTML fields are internal-caller only — a campaign authored over this
   // route (or the MCP create_campaign tool) sends markdown through the escaped lane.

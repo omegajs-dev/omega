@@ -50,6 +50,7 @@ export declare function captureConsole<M extends ConsoleMethod>(
 ): Record<M, any[][]>;
 export declare function captureConsole(t: TestContext, methods?: ConsoleMethod[], options?: { raw?: false }): string[];
 export declare function captureWrites(t: TestContext): CapturedWrites;
+export declare function silentWatch(t: TestContext): { tell(file: string, event?: string): void; breakOff(): void };
 
 export declare function freePort(): Promise<number>;
 export declare function parentPid(pid: number): number;

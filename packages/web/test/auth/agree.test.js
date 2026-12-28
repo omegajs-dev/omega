@@ -15,6 +15,8 @@ const wait = { timeout: SPAWN_TIMEOUT };
 const briefly = { timeout: 750, interval: 1 };
 
 const PERSON = 'p@brand.test';
+// Where a page of the site reads the record of whoever is signed in (lib/auth-site.js).
+const RECORD = 'GET /case/account';
 const DELETE = '#agree-delete-form button';
 
 // The pages a person may read before they have agreed.
@@ -199,6 +201,25 @@ describe('auth-agree', () => {
 
     await tab.open('/agree?returnUrl=/pricing');
 
+    await tab.lands('/pricing');
+  });
+
+  test('agree: nobody is led on by the account the browser saved, one that has agreed too, until the record has been read', async (t) => {
+    let answer = Promise.resolve();
+    const { tab } = await authSite(t, { routes: { [RECORD]: async () => { await answer; return { json: {} }; } } });
+    await signInTo(tab, '/blog');
+    await tab.lands('/blog');
+    assert.strictEqual(await tab.who(), PERSON);
+    const { promise, resolve: arrive } = Promise.withResolvers();
+    t.after(arrive);
+    answer = promise;
+
+    await tab.open('/agree?returnUrl=/pricing');
+    // The premise: whoever draws has the saved account
+    await tab.page.waitForFunction(() => window.__omega?.bindings.getContext().auth?.saved === true, wait);
+    assert.strictEqual(await happensWithin(t, () => assert.notStrictEqual(new URL(tab.page.url()).pathname, '/agree'), briefly), false);
+
+    arrive();
     await tab.lands('/pricing');
   });
 

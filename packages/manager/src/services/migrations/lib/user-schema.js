@@ -91,12 +91,16 @@ for (const [key, node] of fields(USER_SCHEMA)) {
   }
 }
 
-// The value a stored null resets to: non-nullable numbers, booleans and timestamps
-// only. A null string or array (a status, a plan id) is reported, never guessed at.
-const RESET_DEFAULTS = Object.fromEntries(leafFields(USER_SCHEMA)
-  .filter(({ node, timestamp }) => node.nullable !== true
-    && (timestamp || node.type === 'number' || node.type === 'boolean'))
-  .map(({ path }) => [path, getAtPath(DEFAULT_USER, path)]));
+// The value a stored null resets to: non-nullable numbers, booleans and timestamps, and
+// the open maps at the top, where null can only mean an empty one. A null string or
+// array (a status, a plan id) is reported, never guessed at.
+const RESET_DEFAULTS = Object.fromEntries([
+  ...leafFields(USER_SCHEMA)
+    .filter(({ node, timestamp }) => node.nullable !== true
+      && (timestamp || node.type === 'number' || node.type === 'boolean'))
+    .map(({ path }) => path),
+  ...fields(USER_SCHEMA).filter(([, node]) => isBranch(node) && isOpenMap(node)).map(([key]) => key),
+].map((path) => [path, getAtPath(DEFAULT_USER, path)]));
 
 const USER_VALIDATION = Object.fromEntries(fields(USER_SCHEMA).map(([key, node]) => [key, validationNode(node, true)]));
 

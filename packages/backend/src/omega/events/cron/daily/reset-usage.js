@@ -1,11 +1,11 @@
 /**
  * Reset usage cron job
  *
- * Runs daily at midnight UTC and handles different reset schedules:
+ * Runs daily at midnight UTC. An account's limit never waits for it, since @omega.js/account's
+ * features module reads an old count as 0. A visitor's typed limit does: the wipe makes it daily.
  * - Local storage: cleared every day
- * - Unauthenticated usage collection: deleted every day
- * - Authenticated user daily counters: reset every day
- * - Authenticated user monthly counters: reset on the 1st of each month
+ * - Unauthenticated usage collection: deleted every day, all but everybody's count of the new day
+ * - Authenticated user daily counters: reset every day, monthly ones on the 1st
  * - Mirror records (`usage.mirror` in the catalog): their feature's counters, with the accounts
  * - Per-user overrides (`usage.overrides`): never touched, since an admin granted
  *   those credits and a reset is not a revoke
@@ -15,22 +15,12 @@ import { FieldPath } from 'firebase-admin/firestore';
 import { isPlainObject } from '@omega.js/config/merge';
 // The features contract, shared with the gate, through the backend's one account door
 import account from '../../../helpers/account.js';
+import Usage from '../../../services/usage.js';
 
-const { isCountedFeature, featureMirrors } = account;
+const { OVERRIDES_KEY, isCountedFeature, featureMirrors, isOfPeriod } = account;
 
 // Where the accounts live
 const ACCOUNTS = 'users';
-
-// The key under `usage` that is NOT a counter: a map of admin-granted limits.
-// Named rather than shape-tested, because a brand feature could legitimately be
-// called anything and the shape test below is what protects the rest.
-const OVERRIDES_KEY = 'overrides';
-
-// The framework's own anti-abuse counters, which sit on a USER doc with no catalog
-// entry. Only ids that reach a user document belong here: an anonymous-keyed one
-// (signups, the public subscribe lane) lives in the `usage` collection this cron
-// deletes wholesale.
-const FRAMEWORK_COUNTERS = ['email-preferences', 'confirm-address'];
 
 /**
  * Is this value a usage COUNTER block rather than something else stored beside
@@ -58,12 +48,7 @@ export default async ({ ctx, omega, context }) => {
   const counted = Object.keys(catalog).filter((id) => isCountedFeature(catalog[id]));
 
   // Reset authenticated user counters (daily + monthly on 1st)
-  await resetAuthenticated({
-    ctx,
-    omega,
-    collection: ACCOUNTS,
-    features: [...counted, ...FRAMEWORK_COUNTERS.filter((id) => !catalog[id])],
-  });
+  await resetAuthenticated({ ctx, omega, collection: ACCOUNTS, features: counted });
 
   // Reset each kind of record a feature mirrors to: consume() only ever adds to one
   const kinds = new Set(counted.flatMap((id) => featureMirrors(catalog[id])));
@@ -85,11 +70,17 @@ function clearLocal(ctx, storage) {
 }
 
 async function clearUnauthenticatedUsage(ctx, omega) {
-  const admin = omega.firebase.admin;
+  const firestore = omega.firebase.admin.firestore();
+  const writer = firestore.bulkWriter();
+
+  // It began at midnight, and this runs some moments later
+  const today = Usage.signedOutKey(new Date());
 
   ctx.log('unauthenticated: Deleting usage collection...');
 
-  await admin.firestore().recursiveDelete(admin.firestore().collection('usage'))
+  await firestore.collection('usage').listDocuments()
+  .then((refs) => refs.filter(({ id }) => id !== today).map((ref) => writer.delete(ref)))
+  .then((deleted) => Promise.all([writer.close(), ...deleted]))
   .then(() => {
     ctx.log('unauthenticated: Completed!');
   })
@@ -101,17 +92,22 @@ async function clearUnauthenticatedUsage(ctx, omega) {
 /**
  * Clear the counters of one collection's records: the day's, and on the 1st the month's.
  * An account loses every counter it carries. A mirror record loses `features` alone, since
- * a brand may keep numbers of its own beside them.
+ * a brand may keep numbers of its own beside them. A counter used since midnight stays.
  * @param {object} options - { ctx, omega }
  * @param {string} options.collection - The accounts, or a kind of record the catalog mirrors to
  * @param {string[]} options.features - The counters a record is FOUND by: a query names its field
  */
 async function resetAuthenticated({ ctx, omega, collection, features }) {
-  const periods = new Date().getUTCDate() === 1 ? ['daily', 'monthly'] : ['daily'];
+  const now = new Date();
+  const periods = now.getUTCDate() === 1 ? ['daily', 'monthly'] : ['daily'];
 
-  // On an account, never test for catalog membership: the framework's own gates are not in it,
-  // and one never reset refuses a user for good. The overrides are LIMITS, not counts.
+  // On an account, never test for catalog membership: a counter with a limit typed in code is
+  // not in it. The overrides are LIMITS, not counts.
   const isCleared = (key) => collection === ACCOUNTS ? key !== OVERRIDES_KEY : features.includes(key);
+
+  // Its numbers are the new day's, and on the 1st the new month's, which began with it.
+  // One with no date is cleared too, since nothing tells of when it is
+  const isOfNewDay = (counter) => isOfPeriod(counter, 'day', now);
 
   ctx.log(`authenticated: Resetting ${periods.join(' + ')} of ${collection} for features`, features);
 
@@ -123,9 +119,15 @@ async function resetAuthenticated({ ctx, omega, collection, features }) {
       await omega.utilities.iterateCollection(async ({ docs }) => {
         docs.forEach((doc) => {
           const { usage } = doc.data();
-          const counters = Object.keys(usage).filter((key) => isCleared(key) && isCounterBlock(usage[key]));
+          const counters = Object.keys(usage)
+            .filter((key) => isCleared(key) && isCounterBlock(usage[key]) && !isOfNewDay(usage[key]));
 
-          found.set(doc.id, { ref: doc.ref, counters });
+          // The newest read of a record decides: with every count of the new day, nothing is cleared
+          if (counters.length) {
+            found.set(doc.id, { ref: doc.ref, counters });
+          } else {
+            found.delete(doc.id);
+          }
         });
       }, {
         collection,

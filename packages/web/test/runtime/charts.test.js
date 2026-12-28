@@ -17,7 +17,7 @@ const sass = require('sass');
 
 const { buildAssets } = require('../../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 // This file's builds, by its own name
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'dataviz-test');
@@ -166,7 +166,6 @@ describe('dataviz', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir,
-      clientEntry: CLIENT_ENTRY,
     });
 
     // The library's own default palette: present in its bundle, nowhere else.

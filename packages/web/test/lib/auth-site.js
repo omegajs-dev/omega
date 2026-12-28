@@ -21,7 +21,7 @@ const {
   googleAuth, googleTrip, session, claimsOf, AUTH, EMULATED_AUTH, DEV_PORTS, CLOUD,
 } = require('./google-auth.js');
 const { shippedBundle } = require('./shipped-page.js');
-const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR } = require('./web-target.js');
 
 const ORIGIN = 'https://brand.test';
 const BRAND = { id: 'myapp', name: 'MyApp', url: ORIGIN };
@@ -61,7 +61,7 @@ const bundled = pageBundle({
   frameworkRoot: WEB,
   // What every web page runs ahead of its client.
   first: [path.join(CORE_DIR, 'js', 'first-paint.js')],
-  plugins: [consumerAliasPlugin({ coreDir: CORE_DIR, themesDir: THEMES_DIR, clientEntry: CLIENT_ENTRY })],
+  plugins: [consumerAliasPlugin({ coreDir: CORE_DIR, themesDir: THEMES_DIR })],
 });
 
 const shipped = shippedBundle();

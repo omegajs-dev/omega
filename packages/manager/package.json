@@ -62,6 +62,7 @@
     "dotenv": "^17.4.2",
     "fs-jetpack": "^5.1.0",
     "json5": "^2.2.3",
+    "minimatch": "^10.2.6",
     "node-powertools": "^3.0.0",
     "opentype.js": "^2.0.0",
     "png2icons": "^2.0.1",
@@ -69,7 +70,7 @@
     "puppeteer": "^24.43.1",
     "sharp": "^0.35.3",
     "stripe": "^22.3.0",
-    "workkit-core": "^0.119.0",
+    "workkit-core": "^0.128.0",
     "ws": "^8.21.0"
   },
   "peerDependencies": {

@@ -57,7 +57,7 @@ function setupDataRequestForm() {
     formManager.showSuccess('Your data request has been submitted. Please check back in up to 14 business days.');
 
     // Somebody else can have come to the page since: the request is not theirs to see
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       showRequestStatus(response.request);
       // The form that had the focus is gone
       formManager.moveFocus(document.getElementById('data-request-status-title'));
@@ -91,7 +91,7 @@ function setupDownloadButton() {
     }
 
     // Somebody else can have come to the page since: the data is not theirs to keep
-    if (!isStillHere(uid)) {
+    if (!await isStillHere(uid)) {
       return;
     }
 
@@ -136,7 +136,7 @@ function setupCancelButton() {
 
     trackDataRequest('cancel');
 
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       showRequestForm();
       // The button that had the focus is gone
       cancelFormManager.moveFocus(document.getElementById('data-request-form-trigger'));
@@ -160,9 +160,9 @@ export async function onShow() {
   await checkRequestStatus();
 }
 
-// Check request status from backend
+// Check request status from backend, once it is known who is there: it is their request
 async function checkRequestStatus() {
-  const { uid } = omega.auth.user;
+  const { uid } = await omega.auth.getUser();
   let request = null;
 
   try {
@@ -175,7 +175,7 @@ async function checkRequestStatus() {
   }
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (!isStillHere(uid)) {
+  if (!await isStillHere(uid)) {
     return;
   }
 

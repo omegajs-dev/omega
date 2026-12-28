@@ -9,7 +9,9 @@
 const {
   ONE_WEBSITE,
   TWO_WEBSITES,
+  answerOf,
   githubDouble,
+  postFile,
   postsAt,
   readAgainst,
 } = require('../../lib/_cms-target-harness.js');
@@ -34,11 +36,6 @@ function fetchedFiles(calls) {
   return calls
     .filter((call) => call.url.includes('/contents/'))
     .map((call) => decodeURIComponent(call.url.split('/contents/')[1]));
-}
-
-/** What the caller is told, without the tag of its own request. */
-function answerOf({ sent }) {
-  return { code: sent.code, body: String(sent.body).replace(/ \(cms-target\/[^)]*\)$/, '') };
 }
 
 /** Assert that a read answered the post in this file. */
@@ -111,6 +108,48 @@ describe('GET /content/post: the post is the file whose name the address ends on
       assert.deepStrictEqual(answerOf(run), MISS);
       assert.deepStrictEqual(listedFolders(run.calls), [POSTS], 'the folder was read for it');
       assert.deepStrictEqual(run.calls.filter((call) => call.url.includes('other-org')), []);
+    });
+  }
+});
+
+describe('GET /content/post: what the answer says of the post', () => {
+  const filePath = `${POSTS}/2026/guest/2026-01-03-seo-tips.md`;
+  const read = (contents) => readAgainst(ONE_WEBSITE, { url: 'https://acme.com/blog/seo-tips' }, githubDouble({ contents }));
+
+  test('a title with three dashes in it is answered whole, and so are the id below it and the text', async () => {
+    const run = await read({ [filePath]: postFile({ title: '"Foo --- Bar"' }) });
+
+    assertAnswers(run, filePath);
+
+    const { title, id, body } = run.sent.body;
+    assert.deepStrictEqual({ title, id, body }, { title: 'Foo --- Bar', id: 1234, body: 'The body of the post.' });
+  });
+
+  test('a post with a text above its front matter is refused with a 500, as the website reads none of it', async () => {
+    const github = githubDouble({ contents: { [filePath]: `Intro\n${postFile()}` } });
+    // A throw of the route is answered by the request pipeline, a 500 when it names no code
+    const { code } = await readAgainst(ONE_WEBSITE, { url: 'https://acme.com/blog/seo-tips' }, github)
+      .then(answerOf, (error) => ({ code: error.code || 500 }));
+
+    assert.deepStrictEqual(fetchedFiles(github.calls), [filePath], 'the post was found and fetched');
+    assert.strictEqual(code, 500);
+  });
+
+  const PICTURES = 'targets/web/src/assets/images/blog/post-1234';
+
+  for (const [named, image, pictures, address] of [
+    ['the picture it names', '\n  image: /assets/images/team/ada.jpg', [], 'https://acme.com/assets/images/team/ada.jpg'],
+    ['the file of its name in its own folder', '', [`${PICTURES}/inline.jpg`, `${PICTURES}/seo-tips.png`], 'https://acme.com/assets/images/blog/post-1234/seo-tips.png'],
+    ['that name as a .jpg when the folder holds none', '', [`${PICTURES}/inline.jpg`], 'https://acme.com/assets/images/blog/post-1234/seo-tips.jpg'],
+    ['the same when it has no folder', '', [], 'https://acme.com/assets/images/blog/post-1234/seo-tips.jpg'],
+    ['none for image: false', '\n  image: false', [], null],
+  ]) {
+    test(`its main picture is ${named}`, async () => {
+      const text = postFile().replace('  id: 1234', `  id: 1234${image}`);
+      const run = await read({ [filePath]: text, ...Object.fromEntries(pictures.map((picture) => [picture, 'A picture'])) });
+
+      assertAnswers(run, filePath);
+      assert.strictEqual(run.sent.body.headerImageURL, address);
     });
   }
 });

@@ -6,19 +6,12 @@
  * when the email maps to a user — otherwise the next sync (payment event, admin re-sync)
  * would re-add the contact the admin just removed.
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
 import { accountByEmail } from '../../../libraries/look-up.js';
 
-export default async ({ ctx, omega, data, analytics }) => {
-
-  // The caller the middleware authenticated: the lazy usage counter is no
-  // place to read a role from
-  const isAdmin = ctx.user.roles?.admin;
-
-  // Admin only endpoint
-  if (!isAdmin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
+export default async ({ ctx, omega, user, data, analytics }) => {
+  requireAdmin(user);
 
   // Extract parameters
   const email = (data.email || '').trim().toLowerCase();

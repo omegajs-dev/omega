@@ -2,10 +2,12 @@
  * The ONE JSON writer: two-space indent and one trailing newline, so every
  * manifest, lock and record the family writes ends the way editors and git
  * expect. A writer that calls JSON.stringify itself is a defect. A file two runs
- * can write at once goes through `replaceJson`, so no reader meets half of it.
+ * can write at once goes through `replaceJson`, so no reader meets half of it, and one
+ * that holds a secret through `replacePrivateJson`.
  */
 
 const fs = require('node:fs');
+const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 /**
@@ -55,4 +57,21 @@ function replaceJson(file, value, options) {
   }
 }
 
-module.exports = { writeJson, replaceJson, formatJson };
+/**
+ * `replaceJson` for a file that holds a secret: only this user may read it, and look into its
+ * folder, whatever either was before.
+ *
+ * @param {string} file - Where to write.
+ * @param {*} value - What to write.
+ * @returns {void}
+ */
+function replacePrivateJson(file, value) {
+  const folder = path.dirname(file);
+
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // mkdir's mode is for a folder it makes, so one that was there is tightened too
+  fs.chmodSync(folder, 0o700);
+  replaceJson(file, value, { mode: 0o600 });
+}
+
+module.exports = { writeJson, replaceJson, replacePrivateJson, formatJson };

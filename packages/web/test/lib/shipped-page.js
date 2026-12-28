@@ -8,13 +8,13 @@ const { consumerAliasPlugin } = require('../../dist/consumer-aliases.js');
 const { stripDevBlocksPlugin } = require('../../dist/vendor/devkit/strip-dev-blocks-plugin.js');
 const { createBootedPage, createCasePage } = require('../../dist/vendor/devkit/test/case-page.js');
 const { pageBundle } = require('../../dist/vendor/devkit/test/page-bundle.js');
-const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR } = require('./web-target.js');
 
 /** Bundles a page's modules so. It takes and answers what `pageBundle` does, `always` its one option. */
 const shippedBundle = (always) => pageBundle({
   frameworkRoot: WEB,
   first: [path.join(CORE_DIR, 'js', 'first-paint.js')],
-  plugins: [stripDevBlocksPlugin, consumerAliasPlugin({ coreDir: CORE_DIR, themesDir: THEMES_DIR, clientEntry: CLIENT_ENTRY })],
+  plugins: [stripDevBlocksPlugin, consumerAliasPlugin({ coreDir: CORE_DIR, themesDir: THEMES_DIR })],
   always,
 });
 

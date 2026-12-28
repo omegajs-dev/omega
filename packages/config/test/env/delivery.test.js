@@ -289,6 +289,17 @@ describe('env-delivery', () => {
     assert.ok(JSON.parse(renderEnvFileKeys('backend')).includes('OMEGA_ADMIN_KEY'));
   });
 
+  test('the edge key goes to the backend\'s run and into the .env that run writes, and to no other target', () => {
+    const values = { OMEGA_EDGE_KEY: 'made-up' };
+    const targets = ['web', 'backend', 'desktop', 'extension'];
+    const holding = (keysOf) => targets.filter((target) => keysOf(target, { values }).includes('OMEGA_EDGE_KEY'));
+
+    assert.deepStrictEqual(holding(publishSecretKeys), ['backend'], 'the secrets a deploy sends to GitHub');
+    assert.deepStrictEqual(holding(workflowSecretKeys), ['backend'], 'what the run holds');
+    assert.deepStrictEqual(holding(envFileKeys), ['backend'], 'the .env the workflow writes');
+    assert.deepStrictEqual(artifactEnvValues('backend', values), values, 'the .env the upload carries');
+  });
+
   test('desktop: the signing + publishing set the build workflow injects', () => {
     const keys = workflowSecretKeys('desktop');
 
@@ -437,6 +448,26 @@ describe('env-delivery', () => {
       if (target !== 'backend') continue;
       assert.deepStrictEqual(seen(envFileKeys(target, { values })), ['ACME_WEBHOOK_KEY'], 'the .env the workflow writes');
       assert.deepStrictEqual(seen(Object.keys(artifactEnvValues(target, values))), ['ACME_WEBHOOK_KEY'], 'the .env the upload carries');
+    }
+  });
+
+  // A push key sends to every app of the team, and anyone can unpack an app or read a page
+  test('a push key typed in the brand\'s .env goes to the backend alone, and the id beside it to no target', () => {
+    const typed = Object.fromEntries(['SANDBOX', 'PRODUCTION'].flatMap((environment) => [
+      [`APPLE_PUSH_KEY_ID_${environment}`, 'ABC123DEFG'], [`APPLE_PUSH_KEY_${environment}`, 'packed-key'],
+    ]));
+    const brandRoot = writeTree({
+      'config/omega.json5': `{ brand: { id: 'acme' }, targets: { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' }, extension: { type: 'extension' } } }`,
+      '.env': Object.entries(typed).map(([key, value]) => `${key}="${value}"\n`).join(''),
+    }, 'omega-config-push-keys-');
+    const { env } = ownHome({ home: path.join(brandRoot, 'home') }, Object.fromEntries(Object.keys(typed).map((key) => [key, undefined])));
+    const given = (keys) => keys.filter((key) => key.startsWith('APPLE_PUSH_')).sort();
+
+    for (const [target, expected] of Object.entries({ web: [], desktop: [], extension: [], backend: ['APPLE_PUSH_KEY_PRODUCTION', 'APPLE_PUSH_KEY_SANDBOX'] })) {
+      const { values } = composeTargetEnv({ targetDir: path.join(brandRoot, 'targets', target), target, environment: 'production', env });
+
+      assert.deepStrictEqual(given(Object.keys(values)), expected, `what a build of ${target} is given`);
+      assert.deepStrictEqual(given(publishSecretKeys(target, { values })), expected, `what a deploy of ${target} sends`);
     }
   });
 

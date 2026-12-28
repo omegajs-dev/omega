@@ -5,6 +5,8 @@
  * PayPal webhook events: https://developer.paypal.com/api/rest/webhooks/event-names/
  */
 
+const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
+
 // Events we process, mapped to their category
 const SUPPORTED_EVENTS = new Set([
   // Subscription lifecycle
@@ -74,8 +76,7 @@ module.exports = {
       resourceType = 'subscription';
       resourceId = resource.id; // PayPal subscription ID (I-xxx)
 
-      // Parse uid from custom_id
-      uid = parseUidFromCustomId(resource.custom_id);
+      uid = PayPalLib.getUid(resource);
 
     } else if (eventType === 'PAYMENT.SALE.COMPLETED' || eventType === 'PAYMENT.SALE.DENIED') {
       // Payment sale — determine if it's for a subscription
@@ -88,7 +89,7 @@ module.exports = {
         resourceId = billingAgreementId; // This is the subscription ID
         chargeId = resource.id || null; // The sale — one per recurring charge
 
-        uid = parseUidFromCustomId(resource.custom_id);
+        uid = PayPalLib.getUid(resource);
       } else {
         // One-time payment — skip for now (not yet supported)
         category = null;
@@ -100,8 +101,7 @@ module.exports = {
       resourceType = 'order';
       resourceId = resource.id; // PayPal order ID
 
-      // Parse uid from purchase_units custom_id
-      uid = parseUidFromCustomId(resource.purchase_units?.[0]?.custom_id);
+      uid = PayPalLib.getUid(resource);
 
     } else if (eventType === 'PAYMENT.SALE.REFUNDED') {
       // Refund — linked to a subscription via billing_agreement_id
@@ -125,7 +125,7 @@ module.exports = {
       // The v1 refund resource IS the event's own resource — its id is the refund's
       refundId = resource.id || null;
 
-      uid = parseUidFromCustomId(resource.custom_id);
+      uid = PayPalLib.getUid(resource);
 
     } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED') {
       // The v2 twin of the branch above: a one-time purchase made through v2 Orders
@@ -138,7 +138,7 @@ module.exports = {
       // The v2 Refund resource IS the event's own resource — its id is the refund's
       refundId = resource.id || null;
 
-      uid = parseUidFromCustomId(resource.custom_id);
+      uid = PayPalLib.getUid(resource);
     }
 
     return {
@@ -170,27 +170,6 @@ function parseCaptureIdFromLinks(links) {
 
     if (match) {
       return match[1];
-    }
-  }
-
-  return null;
-}
-
-/**
- * Parse uid from PayPal custom_id format: uid:{uid},orderId:{orderId}
- * @param {string} customId
- * @returns {string|null}
- */
-function parseUidFromCustomId(customId) {
-  if (!customId) {
-    return null;
-  }
-
-  for (const part of customId.split(',')) {
-    const [key, ...valueParts] = part.split(':');
-
-    if (key === 'uid') {
-      return valueParts.join(':') || null;
     }
   }
 

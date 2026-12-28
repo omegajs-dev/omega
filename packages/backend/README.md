@@ -287,7 +287,7 @@ The main API endpoint serves the framework's built-in routes and the MCP endpoin
 
 | Function | Trigger | Description |
 |----------|---------|-------------|
-| `omega_authBeforeCreate` | `beforeUserCreated` | The gate: a throwaway address, too many sign-ups from one IP, then your `before-create` hook. Can block the sign-up |
+| `omega_authBeforeCreate` | `beforeUserCreated` | The gate: a throwaway address, too many sign-ups from one network, then your `before-create` hook. Can block the sign-up |
 | `omega_authBeforeSignIn` | `beforeUserSignedIn` | Runs your `before-signin` hook and nothing else. Can block the sign-in |
 | `omega_authOnCreate` | `onUserCreated` | Writes the account's whole base record, then runs your `on-create` hook |
 | `omega_authOnDelete` | `onUserDeleted` | Deletes the record, takes the address off the mailing lists, then your `on-delete` hook |

@@ -12,7 +12,7 @@ import { sendDisputeEmail } from './send-dispute-email.js';
  * 1. Loads the provider module for the alert's payment provider
  * 2. Searches for the matching charge via provider.searchAndMatch()
  * 3. Issues refund + cancels subscription via provider.processDispute()
- * 4. Sends email alert to brand contact
+ * 4. Sends email alert to brand contact, for a run that failed too
  * 5. Updates dispute document with results
  */
 export default async ({ ctx, context, change }) => {
@@ -34,6 +34,10 @@ export default async ({ ctx, context, change }) => {
     return;
   }
 
+  // Outside the try: the mail of a run that fails late says what was found and done before it
+  let match = null;
+  let result = null;
+
   try {
     const alert = dispute.alert;
     const provider = alert.provider || 'stripe';
@@ -49,7 +53,7 @@ export default async ({ ctx, context, change }) => {
     }
 
     // Search for the matching charge
-    const match = await providerModule.searchAndMatch(alert, ctx);
+    match = await providerModule.searchAndMatch(alert, ctx);
 
     // The alert names nobody, the charge it is about does
     ctx = ctx.forUser(match?.uid);
@@ -83,28 +87,12 @@ export default async ({ ctx, context, change }) => {
     }
 
     // Process refund and cancel
-    const result = await providerModule.processDispute(match, alert, ctx);
+    result = await providerModule.processDispute(match, alert, ctx);
 
     // Update dispute document with results
     await disputeRef.set({
       status: 'resolved',
-      match: {
-        invoiceId: match.invoiceId || null,
-        subscriptionId: match.subscriptionId || null,
-        customerId: match.customerId,
-        uid: match.uid || null,
-        email: match.email || null,
-        chargeId: match.chargeId,
-        refundId: result.refundId || null,
-        amountRefunded: result.amountRefunded || null,
-        currency: result.currency || null,
-      },
-      actions: {
-        refund: result.refundStatus,
-        cancel: result.cancelStatus,
-        email: 'pending',
-      },
-      errors: result.errors,
+      ...whatWasDone(match, result),
       metadata: {
         completed: now,
       },
@@ -120,9 +108,41 @@ export default async ({ ctx, context, change }) => {
   } catch (e) {
     ctx.error(`Dispute ${alertId} failed:`, redactTextForLog(e));
 
+    const reason = e.message || String(e);
+
+    // With what was done before it failed: the alert's next delivery is taken again unless the
+    // record says that the money went back
     await disputeRef.set({
       status: 'failed',
-      error: e.message || String(e),
+      error: reason,
+      ...(result && whatWasDone(match, result)),
     }, { merge: true });
+
+    // Once the failure is written, so a mail that fails too never hides it
+    const emailStatus = await sendDisputeEmail({ alert: dispute.alert, match, result, reason: redactTextForLog(reason), alertId, ctx });
+    await disputeRef.set({ actions: { email: emailStatus } }, { merge: true });
   }
 };
+
+/** The part of the dispute's record that says what processDispute() did, however the run ends. */
+function whatWasDone(match, result) {
+  return {
+    match: {
+      invoiceId: match.invoiceId || null,
+      subscriptionId: match.subscriptionId || null,
+      customerId: match.customerId,
+      uid: match.uid || null,
+      email: match.email || null,
+      chargeId: match.chargeId,
+      refundId: result.refundId || null,
+      amountRefunded: result.amountRefunded || null,
+      currency: result.currency || null,
+    },
+    actions: {
+      refund: result.refundStatus,
+      cancel: result.cancelStatus,
+      email: 'pending',
+    },
+    errors: result.errors,
+  };
+}

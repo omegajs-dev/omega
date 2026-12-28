@@ -61,7 +61,7 @@ Full schema: [config.md](config.md).
 |---|---|---|
 | `./core` | everything | Pure policy: config resolution, release tag, user scrub, the bundle filter. No `process`, no SDK, no DOM — it is safe inside a page bundle. |
 | `./env` | Node/Electron hosts | The `process.env` half of core's gate seam: the four switches below. |
-| `./node` | `@omega.js/backend` | Boots `@sentry/node` and hands the module back (or `null`). |
+| `./node` | `@omega.js/backend` | Boots `@sentry/node` and hands the module back (or `null`). `privateHeaders` names the request headers no report may hold ([What a backend's report leaves out](#what-a-backends-report-leaves-out)). |
 | `./browser` | `@omega.js/client`, `@omega.js/web`'s head | The page half of core's gate seam (`readGates`, [The switches](#the-switches)), the `@sentry/browser` init options (integrations plus the ONE `beforeSend` that decides what leaves a page), and the early-error buffer ([When Sentry starts](#when-sentry-starts)). |
 | `./main` `./renderer` `./preload` | `@omega.js/desktop` | The `@sentry/electron` per-context wrappers. |
 | `.` | `@omega.js/desktop` | The Electron context delegator: `process.type === 'renderer'` picks the renderer module, anything else the main one. |
@@ -69,6 +69,12 @@ Full schema: [config.md](config.md).
 Core is pure ON PURPOSE. The browser bundle imports it, so an env read there would be a
 ReferenceError on a live page — every environment signal is passed IN as a gate, and `env.js` is
 where the reads live for hosts that have a process. A package test pins this.
+
+### What a backend's report leaves out
+
+- **No error report and no trace of a backend holds a credential, a cookie or a visitor's address.**
+- The headers named in `privateHeaders` are left out whole. With `cookie` among them, so are the cookies the SDK reads apart. The backend names every header of its own that holds one of the three.
+- The node entry puts `***` for each IP address in an error's words, in the console lines a report carries and in a trace's data. A version number such as `Chrome/143.0.0.0` stays.
 
 ## The switches
 

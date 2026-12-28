@@ -380,10 +380,15 @@ describe('background follows the apiKey rule', { skip: chromeMissing(__dirname) 
   // What a page context asks as it opens, signed out.
   const askWhoIsSignedIn = (extension, t) => fromPopup(extension, t, { command: 'omega:syncAuth', payload: { uid: null } });
 
-  // What a brand's own background file may do: listen before it starts.
+  // What a brand's own background file may do: listen before it starts. `heard` is who each account was, the
+  // saved one marked, and `handed` what such a listener reads of it.
   const HEARING = `
 globalThis.heard = [];
-omega.auth.listen(({ user }) => { heard.push(user.uid); });
+globalThis.handed = [];
+omega.auth.listen(({ user, saved }) => {
+  heard.push(saved === true ? 'saved ' + user.uid : user.uid);
+  handed.push({ plan: user.plan, key: user.api.privateKey, isSaved: saved === true });
+});
 omega.initialize();
 `;
   // Who each account was that background's listener heard of, once this worker has landed one.
@@ -468,6 +473,8 @@ omega.initialize();
      */
     async function restoring(t) {
       await signIn(t, extension);
+      // The saved copy reaches the disk a moment after the account is there
+      await fromPopup(extension, t, { command: 'nobody-answers' });
       await extension.stopWorker(t);
       const answer = identity.hold(RESTORE_CALL);
       t.after(answer);
@@ -482,14 +489,41 @@ omega.initialize();
       };
     }
 
-    test('a background that still restores its session holds no account and tells nobody, and its listener hears the restored one once', async (t) => {
+    test('a background that still restores its session holds no account and tells nobody, and its listener hears the saved one and the restored one after it, once each', async (t) => {
       const restored = await restoring(t);
 
       const meanwhile = await extension.inWorker(() => ({ hasAccount: omega.auth.state !== null, heard }));
       await restored();
 
       assert.deepStrictEqual(meanwhile, { hasAccount: false, heard: [] });
-      assert.deepStrictEqual(await heardOnce(extension, t), [UID]);
+      assert.deepStrictEqual(await heardOnce(extension, t), [`saved ${UID}`, UID]);
+    });
+
+    test('a background that wakes tells its listener the saved plan before the backend has answered, with no API key, and the account of now after it', async (t) => {
+      const READ = '/omega/user';
+      const KEY = 'key-of-the-case';
+      const account = (id) => ({ user: { subscription: { product: { id }, status: 'active' }, api: { clientId: 'client-1', privateKey: KEY } } });
+      identity.answers(READ, account('premium'));
+      t.after(() => identity.answers(READ, { user: {} }));
+      await signIn(t, extension);
+      await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.plan), 'premium'), { timeout: SPAWN_TIMEOUT });
+      await fromPopup(extension, t, { command: 'nobody-answers' });
+      await extension.stopWorker(t);
+      const release = identity.hold();
+      t.after(release);
+      const before = identity.accountReads();
+
+      const woken = askWhoIsSignedIn(extension, t);
+      await extension.attachWorker();
+      await t.waitFor(() => assert.ok(identity.accountReads() > before, 'background asks for the account'), { timeout: SPAWN_TIMEOUT });
+      const meanwhile = await extension.inWorker(() => ({ hasAccount: omega.auth.state !== null, handed }));
+      identity.answers(READ, account('max'));
+      release();
+      await woken;
+
+      const saved = { plan: 'premium', key: null, isSaved: true };
+      assert.deepStrictEqual(meanwhile, { hasAccount: false, handed: [saved] });
+      assert.deepStrictEqual(await extension.inWorker(() => handed), [saved, { plan: 'max', key: KEY, isSaved: false }]);
     });
 
     test('a request background makes while it still restores its session goes out with that session\'s token', async (t) => {
@@ -750,6 +784,35 @@ describe('background and a popup that follows the account', { skip: chromeMissin
     await t.waitFor(async () => assert.strictEqual(await extension.inWorker(() => omega.auth.user.plan), 'pro'), wait);
   });
 
+  test('a popup that has the saved account of its person tells background nothing until it has read their record', async (t) => {
+    const { extension, uid } = await signedIn(t);
+    await extension.inWorker(() => {
+      globalThis.sent = [];
+      omega.messenger.onMessage(({ command, payload }) => {
+        if (command === 'omega:syncAuth') sent.push({ uid: payload.uid, hasAccount: Boolean(payload.document) });
+      });
+    });
+    const sent = () => extension.inWorker(() => globalThis.sent);
+
+    const later = await extension.openPage(t, 'popup');
+    await later.run(async (stack) => {
+      window.OMEGA_BUILD_JSON.config.dev = { ports: stack };
+      const follow = omega.auth._followAccount;
+      window.held = [];
+      omega.auth._followAccount = (person, land) => follow.call(omega.auth, person, (read) => { window.held.push(() => land(read)); });
+      await omega.initialize();
+    }, ports);
+    await t.waitFor(async () => assert.ok(await later.run(() => window.held.length) > 0, 'the answer about the record is held'), wait);
+    // Whatever the popup sent before it has arrived with it
+    await later.run(async () => { await omega.messenger.send({ destination: 'background', command: 'nobody-answers' }); });
+    assert.strictEqual(await later.run(() => omega.storage.get('auth').user.uid), uid, 'the premise: the copy is there');
+    assert.deepStrictEqual(await sent(), []);
+
+    await later.run(() => { window.held.forEach((land) => land()); });
+
+    await t.waitFor(async () => assert.deepStrictEqual(await sent(), [{ uid, hasAccount: true }]), wait);
+  });
+
   test('a popup whose read the rules refuse tells background so: background has the sign-in alone, and `denied`', async (t) => {
     const { extension, popup, uid } = await signedIn(t);
 
@@ -804,7 +867,7 @@ describe('background and a popup that follows the account', { skip: chromeMissin
       window.OMEGA_BUILD_JSON.config.dev = { ports: stack };
       await omega.initialize();
       window.seen = [];
-      omega.auth.listen(({ user }) => { window.seen.push(user.authenticated); });
+      omega.auth.listen({ saved: false }, ({ user }) => { window.seen.push(user.authenticated); });
     }, { ...ports, firestore: line.port });
 
     await t.waitFor(async () => assert.deepStrictEqual(await later.run(() => window.seen), [true, false]), wait);

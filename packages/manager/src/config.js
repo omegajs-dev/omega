@@ -215,16 +215,16 @@ const MANAGER_DEFAULTS = {
   // PNG ladders, app icons, social icons; no brandmark → MrLogo's when its credentials are in the
   // .env, else a starter one. Its switch (`assets.enabled`, on by default) is a schema default.
 
-  // Apple signing for brands with desktop/mobile targets. The credentials are
-  // the .env's APPLE_* keys plus the AuthKey_<APPLE_API_KEY_ID>.p8 in
-  // .omega/certificates/apple/. bundleIdPrefix MUST be set: the reverse-DNS of
-  // the brand domain, like 'com.mycompany' (docs/manager/certificates.md).
+  // Apple signing for brands with desktop/mobile targets, and the apps a brand
+  // lists. The credentials are the .env's APPLE_* keys plus the
+  // AuthKey_<APPLE_API_KEY_ID>.p8 in .omega/certificates/apple/. No `apps` and no
+  // `push` here: each is the brand's to name (docs/manager/certificates.md).
   certificates: {
     providers: {
       apple: {
-        // Full bundle ID = composeBundleId(prefix, brand.id) — the brand id's
-        // dashes become dots (Android-safe segments), e.g.
-        // com.itwcreativeworks + daily-build → com.itwcreativeworks.daily.build
+        // The reverse-DNS of the brand domain. A brand whose desktop target declares
+        // no `app.appId` needs one: its bundle ID is composeBundleId(prefix, brand.id),
+        // the id's dashes as dots, so com.mycompany + daily-build → com.mycompany.daily.build
         bundleIdPrefix: null,
         // Capabilities enabled on the brand's bundle ID
         capabilities: ['APPLE_ID_AUTH'],
@@ -294,7 +294,7 @@ const SERVICE_ORDER = [
   'server',          // brand registry entry on the company server's Firestore (company-server operators only)
   'directory',       // brand's own entry pushed into the PARENT project's brands collection (opt-in; no cross-service deps)
   'assets',          // derived logo variants, app icons, social icons (local, mtime-diffed)
-  'certificates',    // Apple certs, bundle IDs, provisioning profiles (desktop/mobile targets only)
+  'certificates',    // Apple certs, bundle IDs, push keys, provisioning profiles (desktop/mobile targets, or listed apps)
   'publishing',      // Every SHIP credential the brand's declared formats need: store keys + ids, Windows signing, the snap login
   'ai',              // AI provider keys, asked into the brand .env
   'disperse',        // registered with no operations today

@@ -7,6 +7,7 @@
 const { createDeepLink } = require('@omega.js/client/modules/deep-link.js');
 const { shownLink } = require('@omega.js/client/modules/shown-link.js');
 const { resolvedBrandHost, resolvedBrandPath } = require('@omega.js/config/brand-host');
+const { shownArgv } = require('../utils/shown-argv.js');
 const LoggerLite = require('./logger-lite.js');
 const protocol = require('./protocol.js');
 
@@ -80,7 +81,8 @@ const deepLink = {
     // started by a build from before that object existed.
     const realArgv = Array.isArray(additionalData?.argv) ? additionalData.argv : argv;
     const realCwd  = additionalData?.cwd || cwd;
-    logger.log(`second-instance argv=${shownArgv(realArgv)} eventArgv=${shownArgv(argv)} cwd=${realCwd}`);
+    const { config } = protocol._omega;
+    logger.log(`second-instance argv=${shownArgv(realArgv, config)} eventArgv=${shownArgv(argv, config, realArgv)} cwd=${realCwd}`);
 
     deepLink._surfaceMain('second-instance');
     links.take(() => deepLink._extractUrlFromArgv(realArgv), { argv: realArgv, cwd: realCwd });
@@ -143,10 +145,6 @@ const deepLink = {
 // What a link's ctx says of a launch, when it is this process's own
 function ownLaunch() {
   return { argv: process.argv, cwd: process.cwd() };
-}
-
-function shownArgv(argv) {
-  return JSON.stringify(argv.map((arg) => shownLink(arg)));
 }
 
 module.exports = deepLink;

@@ -20,6 +20,9 @@ export default async ({ omega }) => {
     $empty: document.getElementById('notes-empty'),
   };
 
+  // What could not be done, told in the corner of the page
+  const tell = (error) => omega.utilities.showNotification(error.message, { type: 'danger' });
+
   // One delegated listener serves every delete button the list ever renders
   elements.$list.addEventListener('click', async (event) => {
     const $button = event.target.closest('[data-note-delete]');
@@ -32,20 +35,21 @@ export default async ({ omega }) => {
 
     try {
       await omega.request(NOTES_ROUTE, { method: 'DELETE', body: { id: $button.dataset.noteDelete } });
-      await loadNotes({ omega, ...elements });
+      await loadNotes({ omega, ...elements }).catch(tell);
     } catch (error) {
       $button.disabled = false;
-      omega.utilities.showNotification(error.message, { type: 'danger' });
+      tell(error);
     }
   });
 
   // FormManager owns the submit lifecycle (disable, spinner, error toast); a
   // throw from this handler is what it shows as the error
-  const form = new FormManager(omega, elements.$form, { resetOnSuccess: true, warnOnUnsavedChanges: false });
+  const form = new FormManager(omega, elements.$form, { resetOnSuccess: true });
 
   form.on('submit', async ({ data }) => {
     await omega.request(NOTES_ROUTE, { method: 'POST', body: { text: data.text } });
-    await loadNotes({ omega, ...elements });
+    // The note is stored: a list that cannot be read now is no failed save
+    await loadNotes({ omega, ...elements }).catch(tell);
   });
 
   // Every sign-in, sign-out and change of the account. The counter is a brand key on
@@ -68,21 +72,27 @@ export default async ({ omega }) => {
       return;
     }
 
-    loadNotes({ omega, ...elements })
-      .catch((error) => omega.utilities.showNotification(error.message, { type: 'danger' }));
+    loadNotes({ omega, ...elements }).catch(tell);
   });
 };
 
 /**
  * Fetch the signed-in user's notes and draw them, unless somebody else has signed in meanwhile.
+ * It asks once the server has said who is there: the listener above hears the saved account first.
  * @param {object} options - { omega, $list, $empty }
- * @returns {Promise<object[]>} the notes fetched
+ * @returns {Promise<object[]>} the notes fetched, none with nobody signed in
  */
 export async function loadNotes({ omega, $list, $empty }) {
-  const { uid } = omega.auth.user;
+  const { authenticated, uid } = await omega.auth.getUser();
+
+  if (!authenticated) {
+    return [];
+  }
+
   const { notes } = await omega.request(`${NOTES_ROUTE}?limit=20`);
 
-  if (omega.auth.user.uid === uid) {
+  // Whoever is signing in is waited for: the page can show their saved account already
+  if ((await omega.auth.getUser()).uid === uid) {
     renderNotes({ omega, $list, $empty, notes });
   }
 

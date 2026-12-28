@@ -26,6 +26,7 @@ reload ([the session probe](../client/index.md#the-session-probe-omegaauthprobes
 [#798](https://github.com/omegajs-dev/omega/issues/798)).
 
 - It runs at each change of the account, in the middle of a visit too. An admin whose role is taken away leaves the admin page at once.
+- It never runs at a [saved account](../client/modules.md#the-saved-account-first), since it leads people away: nobody is sent off, and no pixel is told who is here, before the server has answered.
 - What runs once for each person runs at their first account on the page alone:
   - the check for an account left over from a sign-up that could not be undone;
   - on a page they stay on, notifications. A browser that allowed them is tied to the person. Somebody who just signed in is asked, and nobody else is at that moment ([when a person is asked](../client/modules.md#when-a-person-is-asked)).
@@ -35,29 +36,31 @@ reload ([the session probe](../client/index.md#the-session-probe-omegaauthprobes
 
 Anything that depends on the signed-in user renders through
 `data-omega-bind`, with a skeleton on the element until it fills. The client
-fills the `auth`, `usage`, `config` and `device` roots on every page when auth
-settles (`packages/client/src/modules/auth.js`). Page code does not repeat that
+fills the `auth`, `usage`, `config` and `device` roots on every page, the saved
+account first (`packages/client/src/modules/auth.js`). Page code does not repeat that
 work.
 
 - Page code asks who is signed in for two reasons alone. One is a request that needs the person: `await omega.auth.getUser()`. The other is something of theirs that no binding can draw ([below](#what-a-page-draws-in-code)). It never holds static content back for it.
-- The picture, the name and the email of the person this browser knows are there in the first frame, from the copy it keeps, and the bindings correct them in place ([the early script](../client/bindings.md#the-early-script)).
+- The picture, the name and the email of the person this browser knows are there in the first frame, from the copy it keeps, and the bindings correct them in place ([the early script](../client/bindings.md#the-early-script)). The plan, the roles and the usage follow from the same copy, once Firebase has named the person.
 - The page follows the account, so the bindings fill again at each change of it: a sign-in, a sign-out, a switch to another person, a new plan.
 - A change never writes over what a person has typed. A form fills from the account while nobody has touched it, and for a new person; else its text stays until it is saved. The account page is the worked example (`core/js/pages/dashboard/account/sections/profile.js`).
-- `FormManager` empties a form when somebody else signs in ([client/modules.md](../client/modules.md#forms-form-managerjs-field-errorjs-form-focusjs-file-acceptjs)). So a page never does that itself.
+- `FormManager` empties a form when somebody else signs in ([client/modules.md](../client/modules.md#forms-form-managerjs-field-errorjs-form-focusjs-file-acceptjs-form-secretsjs-form-fieldsjs)). So a page never does that itself.
 
 ### What a page draws in code
 
 - A page that draws something of a person in code does so in one `omega.auth.listen()` that stays:
-  1. What depends on the person is drawn from the state, in the listener, each time.
+  1. Draw from the `user` the listener is handed, each time: the [saved account](../client/modules.md#the-saved-account-first) first, then the server's.
   2. `last?.user.uid !== user.uid` is another person, or nobody. What was kept for the last one goes, and their own is asked for.
-  3. After an `await`, draw only while `omega.auth.user.uid` is still that person's.
+  3. After an `await`, never compare with `omega.auth.user`. While another person signs in it is still the one before, and the page can show the new one's saved account already. Ask `(await omega.auth.getUser()).uid`.
+- Before such a listener acts for the person, it asks `await omega.auth.getUser()` who that is. To act is to send, pay, delete or lead away.
+- A listener that only acts is set with `omega.auth.listen({ saved: false }, callback)`, as the page guard, the checkout and `/token` do.
 - One person can follow another with nobody signed in between: a sign-in link opened in another tab does that.
 - A field outside a form is emptied in the same listener, when the person is another one: only the fields of a `FormManager` form are emptied by themselves.
   - What a visitor typed may stay for whoever signs in, as in a `FormManager` form
 
 ```javascript
 omega.auth.listen(async ({ user }, last) => {
-  // The same person again, with a new plan say: their list stays
+  // The same person again, from the server now or with a new plan: their list stays
   if (last?.user.uid === user.uid) {
     return;
   }
@@ -72,12 +75,19 @@ omega.auth.listen(async ({ user }, last) => {
 
   const { notes } = await omega.request('/notes');
 
-  // Somebody else can have signed in meanwhile
-  if (omega.auth.user.uid === user.uid) {
+  // Whom the server says is here: somebody else can have signed in meanwhile
+  const { uid } = await omega.auth.getUser();
+
+  if (uid === user.uid) {
     drawNotes(notes);
   }
 });
 ```
+
+- **The account page opens with the saved account.** Each section carries `inert` until the server's is there: what it holds can be seen, and nothing in it pressed or typed in, since a save would write old values over newer ones. The menu beside the sections works.
+  - A section's `onShow()` runs once the server's account is there, and only while that section is on screen.
+  - A section that fails as it starts or draws is reported by its name, and stops neither the others nor the page.
+  - With no connection the sections open on the last known account, and the API key's field says "Loading..." until the record has been read.
 
 ## 3. An answer the visitor acts on resolves ONCE
 
@@ -97,7 +107,7 @@ Checkout is the worked example: its build-config half publishes `checkout`, and
 the money line and trial spot live under `order`, written once when eligibility
 answers.
 
-- Who is signed in is not one of these answers: it may be shown early and corrected. Where a person acts on it, the action waits for the landed state, as the pay buttons of the checkout and the "Allow" question of `/token` do.
+- Who is signed in is not one of these answers: it may be shown early and corrected. Nor is a plan that is only shown: it may come from the saved account and be corrected like the name. Where a person acts on either, the action waits for the server's account, as the pay buttons of the checkout and the "Allow" question of `/token` do.
 - Another person, or a new plan, is a new question: its spot is drawn again. The checkout alone loads again at another person, since its price may not change under the reader's eyes.
 
 ## 4. Every wait has a deadline and a named fallback
@@ -108,7 +118,7 @@ fallback is logged as a warning when it fires.
 
 Pick the fallback that keeps the page's promises.
 
-- The payment confirmation page waits 30 seconds from the moment it opens for the account to carry the purchase (`VERIFY_TIMEOUT_MS`). It follows the account and asks nothing again. Then it points the buyer at support. An account that could not be read confirms no purchase.
+- The payment confirmation page waits 30 seconds from the moment it opens for the account to carry the purchase (`VERIFY_TIMEOUT_MS`). It follows the account and asks nothing again. Then it points the buyer at support. A saved account, or one that could not be read, confirms no purchase.
 - `/agree` waits 15 seconds to hear who is signed in (`ACCOUNT_TIMEOUT_MS`), since both of its forms act for that person. Then it says that it could not check and offers to load again. The wait goes on behind it, so a slow answer still opens the forms.
 
 Checkout's trial check has THREE answers, not two: yes, no, and unknown. A
@@ -145,6 +155,10 @@ stays live, so the visitor can still read it and change their choices. Both
 calls fail loudly on a mistake: a gate added after the form armed throws, and so
 does resolving a name that opened no gate (a typo would otherwise leave the form
 gated forever).
+
+- **Each form says in its markup that it waits**: `<form data-form-state="initializing" onsubmit="return false">`. Its buttons are held before the script is there, and a test fails for a form of omega's own pages without the mark.
+  - A form the browser may send by itself until then, such as the search box of the top bar, leaves the `onsubmit` out.
+- A handler that fails throws. The form then shows the error and keeps what was typed.
 
 ## The page-loading flag
 

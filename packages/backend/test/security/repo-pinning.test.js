@@ -29,18 +29,37 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 
 // Pure functions with no I/O, so they are asserted directly: a declaration's keys are the fields it accepts
 const SCHEMAS = {
-  'admin/post (create)': loadHandler(require.resolve('../../dist/omega/schemas/admin/post/post.js')),
-  'admin/post (edit)': loadHandler(require.resolve('../../dist/omega/schemas/admin/post/put.js')),
-  'admin/repo/content': loadHandler(require.resolve('../../dist/omega/schemas/admin/repo/content/post.js')),
+  'admin/post (create)': 'admin/post/post.js',
+  'admin/post (edit)': 'admin/post/put.js',
+  'admin/post (delete)': 'admin/post/delete.js',
+  'admin/post (list and read)': 'admin/post/get.js',
+  'admin/repo/content': 'admin/repo/content/post.js',
+  'admin/repo/content (read)': 'admin/repo/content/get.js',
+  'admin/repo/content (delete)': 'admin/repo/content/delete.js',
 };
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
-const { BLOGGER_USER, ONE_WEBSITE, EXISTING_POST, cmsOmega, createAgainst, editAgainst, writeAgainst } = require('../lib/_cms-target-harness.js');
+const {
+  BLOGGER_USER,
+  DEPLOYED,
+  ONE_WEBSITE,
+  EXISTING_POST,
+  answerOf,
+  cmsOmega,
+  postFile,
+  createAgainst,
+  editAgainst,
+  writeAgainst,
+  runAgainst,
+  deleteAgainst,
+} = require('../lib/_cms-target-harness.js');
+const { githubRepo, isTexts, repoOf } = require('../lib/_github-repo.js');
+const { SNAPSHOT_REF } = require('../../dist/vendor/devkit/deploy.js');
 
 describe('Admin repo targets come from brand config, never the caller', () => {
   test('repo-keys-absent-from-schemas', async () => {
-    for (const [name, factory] of Object.entries(SCHEMAS)) {
-      const keys = Object.keys(factory());
+    for (const [name, file] of Object.entries(SCHEMAS)) {
+      const keys = Object.keys(loadHandler(require.resolve(`../../dist/omega/schemas/${file}`))());
 
       if (keys.includes('githubUser') || keys.includes('githubRepo')) {
         assert.fail(`${name} still accepts a caller-supplied repo target (keys: ${keys.join(',')})`);
@@ -80,19 +99,19 @@ describe('Admin repo targets come from brand config, never the caller', () => {
   });
 });
 
-describe('A write route handed another repo still writes to the brand\'s own', () => {
+describe('A route handed another repo still asks the brand\'s own', () => {
   const OTHER_REPO = { githubUser: 'attacker-org', githubRepo: 'attacker-repo' };
   const BLOGGER = { user: BLOGGER_USER };
 
   /** The repo each GitHub call was made on, each once. */
-  const reposOf = (calls) => [...new Set(calls.map((call) => new URL(call.url).pathname.split('/').slice(0, 4).join('/')))];
+  const reposOf = (calls) => [...new Set(calls.map(repoOf))];
 
   test('the create route, its workflow dispatch included', async () => {
     const { sent, calls } = await createAgainst(ONE_WEBSITE, OTHER_REPO, BLOGGER);
 
     assert.strictEqual(sent.code, 200, `the create should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
     assert.ok(calls.some((call) => call.url.includes('/actions/workflows/')), 'the publish was dispatched');
-    assert.deepStrictEqual(reposOf(calls), ['/repos/Acme-Org/acme-omega']);
+    assert.deepStrictEqual(reposOf(calls), ['Acme-Org/acme-omega']);
   });
 
   test('the edit route, its workflow dispatch included', async () => {
@@ -100,7 +119,7 @@ describe('A write route handed another repo still writes to the brand\'s own', (
 
     assert.strictEqual(sent.code, 200, `the edit should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
     assert.ok(calls.some((call) => call.url.includes('/actions/workflows/')), 'the publish was dispatched');
-    assert.deepStrictEqual(reposOf(calls), ['/repos/Acme-Org/acme-omega']);
+    assert.deepStrictEqual(reposOf(calls), ['Acme-Org/acme-omega']);
   });
 
   test('the repo content route', async () => {
@@ -108,8 +127,36 @@ describe('A write route handed another repo still writes to the brand\'s own', (
     const { sent, calls } = await writeAgainst(omega, { path: 'src/assets/data/authors.json', content: '{}', ...OTHER_REPO }, BLOGGER);
 
     assert.strictEqual(sent.code, 200, `the write should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
-    assert.deepStrictEqual(reposOf(calls), ['/repos/Acme-Org/acme-omega']);
+    assert.deepStrictEqual(reposOf(calls), ['Acme-Org/acme-omega']);
   });
+
+  test('the delete route, its read of the posts\' texts and its workflow dispatch included', async () => {
+    const files = { [EXISTING_POST]: postFile(), 'targets/web/src/assets/images/blog/post-1234/a-post.jpg': 'The picture of the post' };
+    const github = githubRepo({ main: files, [SNAPSHOT_REF]: files });
+    const run = await deleteAgainst(ONE_WEBSITE, { path: EXISTING_POST, ...OTHER_REPO }, { ...BLOGGER, github });
+
+    assert.deepStrictEqual(answerOf(run), { code: 200, body: { path: EXISTING_POST, target: 'web', deleted: true, deployDispatched: true } }, 'the answer names neither repo');
+    assert.ok(run.calls.some(isTexts), 'the texts were read');
+    assert.deepStrictEqual(reposOf(run.calls), ['Acme-Org/acme-omega']);
+  });
+
+  const DATA_FILE = 'src/assets/data/authors.json';
+
+  for (const [named, file, data] of [
+    ['the list of the posts, their texts included', 'admin/post/get.js', {}],
+    ['the read of one post', 'admin/post/get.js', { path: EXISTING_POST }],
+    ['the read of a file', 'admin/repo/content/get.js', { path: DATA_FILE }],
+    ['the delete of a file', 'admin/repo/content/delete.js', { path: DATA_FILE }],
+  ]) {
+    test(named, async () => {
+      const files = { [EXISTING_POST]: postFile(), [`targets/web/${DATA_FILE}`]: '{}', 'targets/web/package.json': '{}' };
+      const github = githubRepo({ main: files, [SNAPSHOT_REF]: files });
+      const { sent, calls } = await runAgainst(file, ONE_WEBSITE, { ...data, ...OTHER_REPO }, { ...BLOGGER, github, env: DEPLOYED });
+
+      assert.strictEqual(sent.code, 200, `it should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+      assert.deepStrictEqual(reposOf(calls), ['Acme-Org/acme-omega']);
+    });
+  }
 });
 
 test('no route file loads a GitHub client of its own: the pinned one comes from helpers/web-target.js', () => {

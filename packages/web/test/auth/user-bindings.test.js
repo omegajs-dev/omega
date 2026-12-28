@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cheerio = require('cheerio');
 const { paintIdentity } = require('@omega.js/client/modules/identity-paint.js');
+const { User, savedAccount } = require('../../dist/vendor/account/index.js');
 const { callPage } = require('../../dist/vendor/devkit/test/page-call.js');
 
 const { signedIn, ORIGIN } = require('../lib/auth-site.js');
@@ -32,9 +33,9 @@ const ADA = {
 };
 const PICTURE = { [`GET ${ADA.photoURL}`]: { body: '' } };
 
-// What the browser keeps of ADA from one page to the next.
+// What the browser keeps of ADA from one page to the next, her whole account.
 const SAVED = {
-  auth: { user: { authenticated: true, uid: ADA.uid, email: ADA.email, profile: { displayName: ADA.displayName, photoURL: ADA.photoURL } } },
+  auth: savedAccount(new User({ subscription: { product: { id: 'premium' }, status: 'active' }, personal: { name: { first: 'Augusta', last: 'King' } } }, ADA)),
 };
 
 const SIGNED_IN_ONLY = '[data-omega-bind="@show auth.user.authenticated"]';
@@ -137,8 +138,8 @@ const framesOf = (page) => callPage(page, () => new Promise((resolve) => {
 
 const savedOn = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('_manager')).auth);
 
-/** Wait until the main script has written the account on this page. */
-const landed = (page) => page.waitForSelector(`${EMAIL}.omega-bound`, wait);
+/** Wait until the main script has the server's account, which it shows after the saved one. */
+const landed = (page) => page.waitForFunction(() => Boolean(window.__omega?.auth.state), wait);
 
 /**
  * Google's answer to what each page load asks it: whose session the browser kept. `given` is
@@ -289,7 +290,8 @@ describe('user-bindings', () => {
     assert.deepStrictEqual(await framesOf(page), {
       ...person, name: [...person.name, ADA.displayName], picture: [...person.picture, ADA.photoURL],
     });
-    assert.deepStrictEqual((await savedOn(page)).user.profile, { displayName: ADA.displayName, photoURL: ADA.photoURL });
+    const { displayName, photoURL } = (await savedOn(page)).user.profile;
+    assert.deepStrictEqual({ displayName, photoURL }, { displayName: ADA.displayName, photoURL: ADA.photoURL });
   });
 
   test('a session that has ended turns the page signed out in place, and the next page is signed out from the start', async (t) => {

@@ -179,13 +179,14 @@ function findRoute(state) {
 // Only a route that loaded can say its body may be shown, and a wakeup loads none
 function logRequest(state) {
   const { ctx } = state;
-  const { data, body, query, headers, geolocation } = ctx.request;
+  const { data, body, query, headers, geolocation, addressFrom } = ctx.request;
+  const address = addressFrom ? `${geolocation.ip} by ${addressFrom}` : 'unknown';
   const method = ctx.request.method.toLowerCase();
   const strippedUrl = stripUrl(ctx.request.url);
   const isShown = !data.wakeup && findRoute(state).privateBody === false;
   const sent = isShown ? redactDataForLog(data) : { ...redactDataForLog(query), body: describeBodyForLog(body) };
 
-  ctx.log(`Middleware.process(): Request (${geolocation.ip || 'unknown'} @ ${geolocation.country || '?'}, ${geolocation.region || '?'}, ${geolocation.city || '?'}) [${method} > ${strippedUrl}]`, JSON.stringify(sent));
+  ctx.log(`Middleware.process(): Request (${address} @ ${geolocation.country || '?'}, ${geolocation.region || '?'}, ${geolocation.city || '?'}) [${method} > ${strippedUrl}]`, JSON.stringify(sent));
   ctx.log(`Middleware.process(): Headers`, JSON.stringify(redactHeadersForLog(headers)));
 }
 

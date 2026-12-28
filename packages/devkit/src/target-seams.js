@@ -12,8 +12,9 @@
  */
 const fs = require('node:fs');
 const jetpack = require('fs-jetpack');
-const { typedFileKeys } = require('@omega.js/config');
+const { loadConfig, typedFileKeys } = require('@omega.js/config');
 
+const { CERTIFICATES_WALK, derivePushKeys } = require('./push-keys.js');
 const { deriveSigningEnv, signingPathCandidates, signingValueKind } = require('./signing-env.js');
 const { resolveServiceAccountPath } = require('./service-account.js');
 
@@ -22,8 +23,23 @@ const { resolveServiceAccountPath } = require('./service-account.js');
 // workflow writes back to disk.
 const SERVICE_ACCOUNT_KEY = 'OMEGA_SERVICE_ACCOUNT_JSON';
 
-// The walk that PRODUCES the signing material a derivation could not find.
-const CERTIFICATES_WALK = 'omega manage --service certificates';
+/**
+ * The target's resolved PRODUCTION config, the one every read of a publish makes: the rules, the
+ * values and the repo come off ONE config, or a developer machine's
+ * `config/omega.development.json5` decides whether a release publish refuses.
+ * @param {object} options
+ * @param {string} options.targetDir - The target root.
+ * @param {string} options.target - Target type ('web', 'extension', …).
+ * @param {object} options.env - The environment the machine's brand registry is found by.
+ * @returns {object|null} Null when it does not load.
+ */
+function productionConfig({ targetDir, target, env }) {
+  try {
+    return loadConfig(targetDir, target, { environment: 'production', env }).config || null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Desktop's value seam: the base64 of the FILE a signing key names, every other value as it
@@ -37,6 +53,18 @@ function resolveSigningFile(value, key) {
   return typedFileKeys('desktop').includes(key) && signingValueKind(value) === 'path'
     ? fs.readFileSync(value).toString('base64')
     : value;
+}
+
+/**
+ * Stop a publish on the values somebody typed that cannot be used: sent as they are, the runner
+ * would hold a key that is none.
+ * @param {Array<{ key: string, reason: string }>} problems - By name, never the value.
+ * @throws {Error} When there is one.
+ */
+function refuseTyped(problems) {
+  if (problems.length === 0) return;
+
+  throw new Error(`${problems.map(({ key, reason }) => `${key}: ${reason}.`).join('\n')} Nothing was published.`);
 }
 
 /**
@@ -54,10 +82,7 @@ function signingValueDeriver({ targetDir, env = process.env }) {
     const { derived, problems } = deriveSigningEnv({ env, values, targetDir });
 
     // A key with a problem and still a value was TYPED: its path would be sent as the certificate
-    const lost = problems.filter(({ key }) => values[key]?.trim());
-    if (lost.length > 0) {
-      throw new Error(`${lost.map(({ key, reason }) => `${key}: ${reason}.`).join('\n')} Nothing was published.`);
-    }
+    refuseTyped(problems.filter(({ key }) => values[key]?.trim()));
 
     const problemFor = new Map(problems.map(({ key, reason }) => [key, reason]));
 
@@ -69,6 +94,24 @@ function signingValueDeriver({ targetDir, env = process.env }) {
         ? `${problemFor.get(key)}. Fix it, then re-run.`
         : `no signing file at ${paths.join(' or ')}. Run \`${CERTIFICATES_WALK}\` to produce it, then re-run.`;
     }
+
+    return { derived, fixes };
+  };
+}
+
+/**
+ * The backend's COMPOSED-map seam: the push keys it sends with, by the SAME derivation its build
+ * runs, plus the fix line of each one that is not there.
+ * @param {object} options
+ * @param {string} options.targetDir - The target root.
+ * @param {object} options.env - The environment the levels are resolved in.
+ * @returns {function} `(values) => { derived, fixes }`; it throws on a typed value that is no key.
+ */
+function pushKeyDeriver({ targetDir, env }) {
+  return (values) => {
+    const config = productionConfig({ targetDir, target: 'backend', env });
+    const { derived, fixes, problems } = derivePushKeys({ values, config, targetDir, environment: 'production', env });
+    refuseTyped(problems);
 
     return { derived, fixes };
   };
@@ -97,7 +140,8 @@ const SEAMS = {
     resolveValue: resolveSigningFile,
     deriveValues: signingValueDeriver({ targetDir, env }),
   }),
-  backend: ({ targetDir }) => ({
+  backend: ({ targetDir, env }) => ({
+    deriveValues: pushKeyDeriver({ targetDir, env }),
     extraSecrets: serviceAccountSecret(targetDir),
   }),
 };
@@ -116,4 +160,4 @@ function targetSeams({ target, targetDir, env = process.env }) {
   return build ? build({ targetDir, env }) : {};
 }
 
-module.exports = { targetSeams, signingValueDeriver, serviceAccountSecret, SERVICE_ACCOUNT_KEY };
+module.exports = { targetSeams, productionConfig, signingValueDeriver, serviceAccountSecret, SERVICE_ACCOUNT_KEY };

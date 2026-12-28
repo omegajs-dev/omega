@@ -8,12 +8,13 @@
  * config and every target view. OMEGA's own keys are the env-keys op's, so
  * only what the config adds is named. It WARNS and never fails, judges the
  * resolved cascade in the run's env, names the BRAND-LEVEL key, and asks the
- * signing derivation first for a desktop target, as the repo service does.
+ * signing tree first for a desktop target and a backend, as the repo service does.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
 
 const { ENV_SCHEMA, missingConfigKeys, loadConfig, targetEntries, targetPath, TARGETS } = require('@omega.js/config');
+const { derivePushKeys } = require('@omega.js/devkit/push-keys');
 const { deriveSigningEnv } = require('@omega.js/devkit/signing-env');
 const { DEFAULTS } = require('../../../config.js');
 
@@ -23,24 +24,26 @@ const TARGETLESS = new Set(ENV_SCHEMA.filter((entry) => entry.name && entry.targ
 
 /**
  * The env a target's rules are judged against. A desktop target's CSC_LINK and
- * APPLE_API_KEY come from the signing tree when nobody typed them, so they are
- * derived here too, or this op would call missing a key the repo service
- * publishes. Over a COPY: every later service reads the run's env.
+ * APPLE_API_KEY and a backend's push keys come from the signing tree when nobody
+ * typed them, so they are derived here too, or this op would call missing a key the
+ * repo service publishes. Over a COPY: every later service reads the run's env.
  *
  * @param {string} type - The target's framework type.
  * @param {string} targetDir - The target root, whose brand names the tree.
- * @param {object} options - `env`, the run's env.
+ * @param {object} options - `env`, the run's env, and `config`, the target's resolved one.
  * @returns {object} The env map to judge against.
  */
-function envFor(type, targetDir, { env }) {
-  if (type !== 'desktop') {
+function envFor(type, targetDir, { env, config }) {
+  if (!['desktop', 'backend'].includes(type)) {
     return env;
   }
 
   const values = { ...env };
 
   try {
-    const { problems } = deriveSigningEnv({ env, values, targetDir });
+    const { problems } = type === 'backend'
+      ? derivePushKeys({ values, config, targetDir, environment: 'production', env })
+      : deriveSigningEnv({ env, values, targetDir });
     for (const { key, reason } of problems) {
       console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(key)} cannot be used: ${reason}`);
     }
@@ -85,7 +88,7 @@ module.exports = async (context) => {
     // Only a read, so no line in the machine's brand list (ensure/config.js).
     const targetDir = path.join(brandRoot, targetPath(brandConfig, entry.name));
     const { config } = loadConfig(targetDir, entry.type, { defaults: DEFAULTS, record: false, env: runEnv });
-    const env = envFor(entry.type, targetDir, { env: runEnv });
+    const env = envFor(entry.type, targetDir, { env: runEnv, config });
     collect(configMade(config, env, entry.type));
     // ...and the service's own keys against that same view: the path that
     // requires one may be set on THIS surface only

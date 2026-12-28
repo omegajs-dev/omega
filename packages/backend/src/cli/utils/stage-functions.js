@@ -11,10 +11,13 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, heldFolder, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
+const { composeTargetConfig, composeTargetEnv, artifactEnvValues, missingEnvKeys, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, heldFolder, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { derivePushKeys } = require('@omega.js/devkit/push-keys');
+const { refusal } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
-const { shownPath } = require('@omega.js/devkit/typed-path');
+const { isInside, shownPath } = require('@omega.js/devkit/typed-path');
+const { watchFiles } = require('@omega.js/devkit/watch');
 const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
@@ -64,6 +67,28 @@ function stageDependencies(dependencies) {
     staged[dep] = /^file:(?!\/)/.test(spec) ? `file:../${spec.slice('file:'.length)}` : spec;
   }
   return staged;
+}
+
+/**
+ * Put the push keys this backend sends with into its composed env, by the derivation a deploy's
+ * secrets run too. MUTATES `composed`. A key that is not there, or a typed value that is none, is
+ * said, and stops a deploy: the live backend could not send.
+ * @param {{ values: object, sources: object }} composed - composeTargetEnv's answer.
+ * @param {object} context - `config`, `projectDir`, `env` and `log` of the stage, and its `options`.
+ * @throws {Error} On a deploy, when this backend sends with a key nobody holds, or one nobody can read.
+ */
+function stagePushKeys(composed, { config, projectDir, options, env, log }) {
+  const { derived, fixes, problems } = derivePushKeys({ values: composed.values, config, targetDir: projectDir, environment: options.environment, env });
+  for (const { key, value } of derived) composed.sources[key] = value;
+
+  const missing = missingEnvKeys(config, composed.values, { target: 'backend', verb: 'deploy' }).filter(({ key }) => fixes[key]);
+  const lines = [
+    ...problems.map(({ key, reason }) => `${key}: ${reason}.`),
+    ...missing.map(({ key, text }) => `${text}: ${fixes[key]}`),
+  ];
+  if (lines.length > 0 && options.licenseStatus) throw refusal(lines.join('\n'));
+
+  lines.forEach((line) => log(line));
 }
 
 /**
@@ -172,6 +197,9 @@ function stageFunctions(options) {
   //     publisher needs. They are dropped here, so the license key the deploy
   //     checks with never rides the upload.
   composed.values = artifactEnvValues('backend', composed.values);
+  //     The push keys this backend sends with, worked out from the kept files.
+  //     A runner has none of those: its .env holds the value, which stays.
+  stagePushKeys(composed, { config, projectDir, options, env, log });
   //     The one COMPUTED key in the file: the deploy's license verdict,
   //     which no cascade layer can supply and no human writes. Deploy-only, so
   //     a local stage composes without it.
@@ -222,84 +250,51 @@ function envWatchInputs(projectDir, { environment, env = process.env } = {}) {
 
 /**
  * Watch every STAGE INPUT and re-stage on change: the Firebase emulator watches
- * dist/ natively, so a re-stage IS the hot reload. The target-root watch filters to
- * named files, or dist/ churn (our own output) would loop the re-stage.
- * @param {object} options
+ * dist/ natively, so a re-stage IS the hot reload.
+ * @param {object} options - `log` (silent when omitted) beside:
  * @param {string} options.projectDir
  * @param {string} [options.environment] - The boot's own, so a reload never swaps the overlay under a running lane.
- * @param {function} [options.log]
- * @param {number} [options.debounceMs]
+ * @param {number} [options.since] - When the stage in dist/ began, in ms: a file saved from then on is staged (default: the call).
  * @param {object} [options.env] - As stageFunctions takes it.
  * @returns {{ close: function }}
  */
-function watchAndStage(options) {
-  const fs = require('fs');
-  const { projectDir, env = process.env } = options;
-  const log = options.log || (() => {});
-  const debounceMs = options.debounceMs || 250;
-  const watchers = [];
-  let timer = null;
-
-  const restage = (reason) => () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      try {
-        stageFunctions({ projectDir, environment: options.environment, env });
-        log(`Re-staged ${shownPath('dist', { env })}/ (${reason} changed)`);
-      } catch (error) {
-        log(`Re-stage failed: ${error.message}`);
-      }
-    }, debounceMs);
-  };
-
-  const watch = (dir, onChange, opts) => {
-    if (!jetpack.exists(dir)) return;
-    watchers.push(fs.watch(dir, opts || {}, onChange));
-  };
-
-  watch(path.join(projectDir, 'src'), restage('src'), { recursive: true });
-
-  // Target-root stage inputs by NAME (never react to dist/ or log churn). All three
-  // `.env.<environment>` overlays are in, since one watch serves every lane and a
-  // re-stage is idempotent.
-  const TARGET_ROOT_INPUTS = new Set([
-    'package.json', SERVICE_ACCOUNT_FILE, BRAND_RULES_FILE,
-    ...ENV_ENVIRONMENTS.flatMap((environment) => envLayerFiles(ENV_FILE, environment)),
-  ]);
-  watch(projectDir, (event, filename) => {
-    if (TARGET_ROOT_INPUTS.has(filename)) restage(filename)();
-  });
-
-  // The composed .env's upper levels: a brand-root edit restages like a target .env
-  // edit. Only the lane's OWN overlay is an input: another environment's file is not
-  // in this artifact and must not re-stage it. One watch per folder, by file name.
-  const upperInputs = envWatchInputs(projectDir, { environment: options.environment, env });
-  for (const dir of new Set(upperInputs.map((input) => path.dirname(input.file)))) {
-    watch(dir, (event, filename) => {
-      const input = upperInputs.find((entry) => entry.file === path.join(dir, filename || ''));
-      if (input) restage(`${input.level} ${filename}`)();
-    });
-  }
-
-  // Config layers: each level's own config/ folder, and the brand's secrets
+function watchAndStage({ projectDir, environment, since, log = () => {}, env = process.env }) {
   const brandRoot = findBrandRoot(projectDir);
   // A standalone project names its company in its own config, as the loader reads it
   const companyRoot = resolveCompanyRoot(brandRoot || projectDir, { env });
-  watch(path.join(projectDir, 'config'), restage('local config'));
-  if (brandRoot) {
-    watch(path.join(brandRoot, 'config'), restage('brand config'));
-    watch(path.join(brandRoot, heldFolder('OMEGA_SERVICE_ACCOUNT_JSON')), restage('brand secrets'));
-  }
-  if (companyRoot) {
-    watch(path.join(companyRoot, 'config'), restage('company config'));
-  }
 
-  return {
-    close: () => {
-      clearTimeout(timer);
-      for (const watcher of watchers) watcher.close();
+  // Each input, with the name a re-stage's line gives it
+  const inputs = [
+    [path.join(projectDir, 'src'), 'src'],
+    // Target-root inputs by NAME (never react to dist/ or log churn). All three `.env.<environment>`
+    // overlays are in, since one watch serves every lane and a re-stage is idempotent.
+    ...['package.json', SERVICE_ACCOUNT_FILE, BRAND_RULES_FILE, ...ENV_ENVIRONMENTS.flatMap((lane) => envLayerFiles(ENV_FILE, lane))]
+      .map((name) => [path.join(projectDir, name), name]),
+    // The composed .env's upper levels, with the lane's OWN overlay alone: another
+    // environment's file is not in this artifact and must not re-stage it.
+    ...envWatchInputs(projectDir, { environment, env }).map(({ level, file }) => [file, `${level} ${path.basename(file)}`]),
+    // Config layers: each level's own config/ folder, and the brand's secrets
+    [path.join(projectDir, 'config'), 'local config'],
+    ...(brandRoot ? [
+      [path.join(brandRoot, 'config'), 'brand config'],
+      [path.join(brandRoot, heldFolder('OMEGA_SERVICE_ACCOUNT_JSON')), 'brand secrets'],
+    ] : []),
+    ...(companyRoot ? [[path.join(companyRoot, 'config'), 'company config']] : []),
+  ];
+
+  return watchFiles({
+    paths: inputs.map(([input]) => input),
+    since,
+    onChange: (changes) => {
+      const reasons = new Set(changes.map(({ file }) => inputs.find(([input]) => isInside(input, file))[1]));
+      try {
+        stageFunctions({ projectDir, environment, env });
+        log(`Re-staged ${shownPath('dist', { env })}/ (${[...reasons].join(', ')} changed)`);
+      } catch (error) {
+        log(`Re-stage failed: ${error.message}`);
+      }
     },
-  };
+  });
 }
 
 module.exports = { stageFunctions, stageDependencies, watchAndStage, envWatchInputs, assertFirebaseEnvSafe, resolveServiceAccountPath, PRESERVE, STAGED_DIR };

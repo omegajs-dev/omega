@@ -366,7 +366,8 @@ function deliveringEntry(key, target) {
  * docs/shared/config.md § The env schema, `targets:`.
  * @param {object} options - `env` names only the machine home and the running environment.
  * @param {string} options.targetDir - The target root (its .env is the target level).
- * @param {string} options.target - Target name ('backend', 'web', …).
+ * @param {string} [options.target] - Target name ('backend', 'web', …); left out, every key of
+ *   every level, for a value worked out from a key that no target is given.
  * @param {string} [options.environment] - The overlay's environment (default: the running one).
  * @returns {{ values: Object<string, string>, sources: Object<string, string> }}
  *   `sources` maps each key to its level (`company`/`brand`/`target`), for logging by NAME.

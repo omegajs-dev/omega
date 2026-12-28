@@ -11,7 +11,7 @@ const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { after } = require('@omega.js/devkit/test');
 const { stubsPlugin } = require('@omega.js/devkit/test/page-bundle');
 const { consumerAliasPlugin } = require('../consumer-aliases.js');
-const { PATHS, resolveClientEntry } = require('../paths.js');
+const { PATHS } = require('../paths.js');
 const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
 // The global the runtime stub reads: the `omega` the test passes in.
@@ -47,7 +47,7 @@ function bundleOf(entry, stubs) {
       dev: true,
       plugins: [
         stubsPlugin({ ...RUNTIME_STUB, ...stubs }),
-        consumerAliasPlugin({ coreDir: PATHS.core, themesDir: PATHS.themes, clientEntry: resolveClientEntry() }),
+        consumerAliasPlugin({ coreDir: PATHS.core, themesDir: PATHS.themes }),
       ],
     }).then(({ outputFiles }) => outputFiles.map((file) => ({ name: path.basename(file.path), contents: file.contents }))));
   }

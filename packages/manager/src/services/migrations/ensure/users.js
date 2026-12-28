@@ -11,10 +11,11 @@ const { randomUUID, randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 
 const chalk = require('chalk').default;
+const { OVERRIDES_KEY } = require('@omega.js/account/features');
 const { stamp } = require('@omega.js/account/stamp');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 const { getAtPath } = require('@omega.js/config');
-const { mergeValue } = require('@omega.js/config/merge');
+const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 
 const { runMigration, isExecute, FieldValue } = require('../lib/migration-runner.js');
 const { createMetadataFix } = require('../lib/ensure-metadata.js');
@@ -27,6 +28,12 @@ const DAY_SECONDS = 24 * 60 * 60;
 
 // The branches whose legacy defaults wrote '' and the old sentinels
 const SENTINEL_FIELDS = [...nullableStringFields('activity'), ...nullableStringFields('personal')];
+
+/** The counters under a record's `usage`: `overrides` beside them holds an account's extra limits. */
+function usageCounters(usage) {
+  return Object.entries(isPlainObject(usage) ? usage : {})
+    .filter(([key, values]) => key !== OVERRIDES_KEY && isPlainObject(values));
+}
 
 /**
  * Generate a random alphanumeric ID (matches nanoid with URL-safe alphabet minus _ and -)
@@ -504,7 +511,8 @@ module.exports = async function ensureUsers(context) {
 
       // Fix 14: Backfill all missing fields with defaults
       (data) => {
-        const merged = mergeValue(DEFAULT_USER, data);
+        // A copy for each person: the next fix writes their own key and code into it
+        const merged = deepMerge(DEFAULT_USER, data);
 
         // Build flat update object for only the top-level keys that changed
         // Compared deeply, so a key-order difference is not drift
@@ -586,18 +594,10 @@ module.exports = async function ensureUsers(context) {
       // Fix 19: Migrate usage.*.period → usage.*.monthly + add usage.*.daily
       // Sets the whole usage.{metric} object to avoid dot-notation conflicts with Fix 20
       (data) => {
-        if (!data.usage || typeof data.usage !== 'object') {
-          return null;
-        }
-
         const updates = {};
         let hasUpdates = false;
 
-        for (const [metric, values] of Object.entries(data.usage)) {
-          if (!values || typeof values !== 'object') {
-            continue;
-          }
-
+        for (const [metric, values] of usageCounters(data.usage)) {
           const needsPeriodMigrate = values.period !== undefined;
           const needsDailyBackfill = values.daily === undefined;
 
@@ -627,18 +627,10 @@ module.exports = async function ensureUsers(context) {
       // Fix 20: Delete any usage key where total == 0 (unused placeholder)
       // @omega.js/backend creates usage keys on first use — no need for zero-total placeholders.
       (data) => {
-        if (!data.usage || typeof data.usage !== 'object') {
-          return null;
-        }
-
         const updates = {};
         let hasUpdates = false;
 
-        for (const [key, values] of Object.entries(data.usage)) {
-          if (!values || typeof values !== 'object') {
-            continue;
-          }
-
+        for (const [key, values] of usageCounters(data.usage)) {
           if ((values.total || 0) === 0) {
             updates[`usage.${key}`] = FieldValue.delete();
             hasUpdates = true;

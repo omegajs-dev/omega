@@ -139,7 +139,7 @@ describe('Whom the front of a request\'s lines names', () => {
   test('somebody signed in: them, from the sign-in to the answer, and every line one request', async (t) => {
     const { ask } = await ownBackend(t, { docs: DOCS });
 
-    const { status, text, lines } = await ask({ path: '/omega/user', key: PRIVATE_KEY });
+    const { status, text, lines } = await ask({ path: '/omega/user/subscription', key: PRIVATE_KEY });
     const fronts = frontsOf(lines);
     const signedIn = fronts.slice(at(lines, CALLER));
 
@@ -193,7 +193,7 @@ describe('Whom the front of a request\'s lines names', () => {
       new URL(address).origin === new URL(omega.getApiUrl()).origin ? Response.json({}) : realFetch(address, init)
     ));
 
-    return async (request) => {
+    return async (request, { isPrinted = true } = {}) => {
       const { status, text, lines: written } = await ask({ ...request, key: ADMIN.key });
       // The client of the Realtime Database writes lines of its own
       const lines = written.filter((line) => !line.includes('@firebase/database'));
@@ -201,7 +201,7 @@ describe('Whom the front of a request\'s lines names', () => {
       const routes = lines.map((line, index) => ({ line, uid: uids[index] })).slice(at(lines, LAST_BEFORE_THE_ROUTE) + 1);
 
       assert.strictEqual(status, 200, text);
-      assert.ok(routes.some(({ line }) => line.includes('Sending response (200)')), 'the answer has its line');
+      assert.strictEqual(routes.some(({ line }) => line.includes('Sending response (200)')), isPrinted, 'the answer has its line, but for one that is never printed');
       assert.deepStrictEqual(routes.filter(({ uid }) => uid !== READER), [], `every line of ${request.method} ${request.path} names the account it acts on`);
       assert.strictEqual(uids[at(lines, CALLER)], 'admin-1', 'and one line of the request names the admin');
     };
@@ -228,7 +228,7 @@ describe('Whom the front of a request\'s lines names', () => {
     await act({ path: '/omega/user/api-keys', method: 'POST', body: { uid: READER } });
     await act({ path: `/omega/user/subscription?uid=${READER}`, method: 'GET' });
     await act({ path: `/omega/user/orders?uid=${READER}`, method: 'GET' });
-    await act({ path: `/omega/user/sessions?uid=${READER}`, method: 'GET' });
+    await act({ path: `/omega/user/sessions?uid=${READER}`, method: 'GET' }, { isPrinted: false });
     await act({ path: '/omega/user/settings/validate', method: 'POST', body: { uid: READER, defaultsPath: 'app', existingSettings: {}, newSettings: { theme: 'light' } } });
     await act({ path: '/omega/admin/users/disable', method: 'POST', body: { uid: READER } });
   });

@@ -27,9 +27,10 @@ function omegaOn(omega, env) {
  * home, so the copy's config load records no brand.
  * @param {object} config - The run's config (`projectDir` read)
  * @param {Function} edit - Called with the parsed staged config, changes it in place
+ * @param {Object<string, string|undefined>} [env] - Vars set on its own env; `undefined` removes one
  * @returns {Omega} The instance
  */
-function stagedOmegaWith(config, edit) {
+function stagedOmegaWith(config, edit, env) {
   const dir = mkTmp('omega-staged-');
   fs.cpSync(path.join(config.projectDir, 'dist'), dir, { recursive: true });
 
@@ -38,7 +39,7 @@ function stagedOmegaWith(config, edit) {
   edit(staged);
   fs.writeFileSync(file, JSON.stringify(staged, null, 2));
 
-  return new Omega().initialize({ cwd: dir, runnerHost: true, env: ownEnv({ OMEGA_HOME: mkTmp('omega-staged-home-') }) });
+  return new Omega().initialize({ cwd: dir, runnerHost: true, env: ownEnv({ ...env, OMEGA_HOME: mkTmp('omega-staged-home-') }) });
 }
 
 module.exports = { omegaOn, stagedOmegaWith };

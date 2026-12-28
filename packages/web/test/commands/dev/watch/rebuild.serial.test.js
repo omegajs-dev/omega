@@ -13,7 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, suiteTimeout, writeLinkedTree } = require('@omega.js/web/test');
+const { describe, test, mkTmp, suiteTimeout, writeLinkedTree, silentWatch } = require('@omega.js/web/test');
 
 const { configureOmega } = require('../../../../dist/index.js');
 const { buildAssets } = require('../../../../dist/assets.js');
@@ -46,13 +46,10 @@ function app() {
   const packaged = mkTmp('omega-dev-pkg-');
   const root = writeLinkedTree({}, 'omega-dev-watch-', { '@omega.js/web': packaged });
   const src = path.join(root, 'src');
-  // Every file written, so startWatch can wait until the watcher arms them.
-  const files = new Set();
   const writer = (base) => (rel, contents) => {
     const abs = path.join(base, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, contents);
-    files.add(abs);
     return abs;
   };
   const write = writer(src);
@@ -113,7 +110,6 @@ function app() {
     themesDir: path.join(linked, 'themes'),
     coreDir: path.join(linked, 'core'),
     defaultsDir: path.join(linked, 'defaults'),
-    files,
     write,
     writePackaged,
     cleanup: () => process.chdir(cwd),
@@ -124,12 +120,13 @@ function app() {
  * Start the dev loop's Eleventy the way `omega dev` wires it (one long-lived
  * instance, real watcher, no server). The watcher drives each rebuild, exactly
  * the path a hand edit takes, and `edit` judges the one that held the edit.
+ * With `silent` the system tells the watch nothing.
  */
 function startWatch(t, fixture, options = {}) {
+  if (options.silent) silentWatch(t);
   return watchEleventy(t, {
     src: fixture.src,
     out: fixture.out,
-    files: [...fixture.files, ...(options.watchTargets || [])],
     cleanup: fixture.cleanup,
     config: (eleventyConfig) => {
       registerTemplateWatchTargets(eleventyConfig, {
@@ -141,7 +138,8 @@ function startWatch(t, fixture, options = {}) {
       });
       // What `omega dev` registers beside them (the asset manifest).
       (options.watchTargets || []).forEach((target) => eleventyConfig.addWatchTarget(target));
-      if (options.chokidarConfig) eleventyConfig.setChokidarConfig(options.chokidarConfig);
+      // The watcher Eleventy starts with then takes the system's word from Node's own watch, the silent one
+      if (options.silent) eleventyConfig.setChokidarConfig({ useFsEvents: false });
       return configureOmega(eleventyConfig, {
         consumerDir: fixture.src,
         siteData: SITE_DATA,
@@ -180,15 +178,11 @@ describe('dev-watch', () => {
     await watch.edit({ ...layout, message: 'every later edit lands too' });
   });
 
-  // The watcher Linux gets on every platform: chokidar's directory walk, not
-  // FSEvents. Its `ready` fires before the walk ends while any watch root is
-  // missing, so an edit made the moment watch() resolves can predate the
-  // file's own watcher.
-  test('an edit made the moment the watch starts lands on the walk-based watcher', { timeout: caseTimeoutMs() }, async (t) => {
+  test('a layout saved once is on the page, though the system tells the watch nothing', { timeout: caseTimeoutMs() }, async (t) => {
     const fixture = app();
-    const watch = await startWatch(t, fixture, { chokidarConfig: { useFsEvents: false } });
+    const watch = await startWatch(t, fixture, { silent: true });
 
-    await watch.edit({ ...layoutEdit(fixture), resave: false, message: 'the first edit after watch() resolves is seen' });
+    await watch.edit({ ...layoutEdit(fixture), message: 'the one save is served' });
   });
 
   test('a watched _includes json edit is served by the very next rebuild', { timeout: caseTimeoutMs() }, async (t) => {
@@ -346,22 +340,13 @@ describe('dev-watch', () => {
     const watch = await startWatch(t, fixture, { assetManifest: manifest, watchTargets: [manifestPath] });
     assert.match(watch.page('fonts-page.html'), /"\/assets\/fonts\/aaa\.woff2"/, 'the first build preloads the authored face');
 
-    // The manifest carries the edit: its own change is what Eleventy renders the face on. It is rewritten
-    // only when its list moves, so each save, one made again too, declares one more face of its own.
-    const written = new Set([manifestPath]);
-    let saves = 0;
+    // The manifest carries the edit: its own change is what Eleventy renders the face on
     const declareFace = (mark) => {
-      saves += 1;
-      const added = [mark, `SAVE-${saves}`];
-      const contents = {
-        ...Object.fromEntries(added.map((name) => [path.join(themeLayer, 'fonts', `${name}.woff2`), 'face'])),
-        [path.join(themeLayer, 'css', 'main.scss')]: ['aaa', ...added].map(face).join('\n'),
-      };
-      for (const [file, text] of Object.entries(contents)) {
-        fs.writeFileSync(file, text);
-        written.add(file);
-      }
-      return [...written];
+      const font = path.join(themeLayer, 'fonts', `${mark}.woff2`);
+      const sheet = path.join(themeLayer, 'css', 'main.scss');
+      fs.writeFileSync(font, 'face');
+      fs.writeFileSync(sheet, ['aaa', mark].map(face).join('\n'));
+      return [manifestPath, font, sheet];
     };
     const { mark: declared } = await watch.edit({
       save: declareFace,

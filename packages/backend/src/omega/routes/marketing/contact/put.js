@@ -2,18 +2,11 @@
  * PUT /marketing/contact - Sync marketing contact by UID
  * Admin-only endpoint to re-sync a user's data to marketing providers
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
 
-export default async ({ ctx, data, analytics }) => {
-
-  // The caller the middleware authenticated: the lazy usage counter is no
-  // place to read a role from
-  const isAdmin = ctx.user.roles?.admin;
-
-  // Admin only endpoint
-  if (!isAdmin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
+export default async ({ ctx, user, data, analytics }) => {
+  requireAdmin(user);
 
   const uid = (data.uid || '').trim();
 

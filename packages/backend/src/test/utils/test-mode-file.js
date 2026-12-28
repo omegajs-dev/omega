@@ -170,40 +170,25 @@ function watchTestMode(projectDir, logger, { quiet = false, env = process.env } 
   }
   watched.add(env);
 
-  const fs = require('fs');
-  const tempDir = path.join(projectDir, TEMP_DIR_NAME);
+  // A sync/flip is an EVENT and always says so; the resolved mode only announces
+  // itself when not quiet.
+  const apply = (word) => {
+    const data = readTestMode(projectDir);
+    for (const c of applyEnvFromFile(data, { env })) {
+      logger.log(`test-mode ${word} ${c.key}: ${c.was || '(unset)'} → ${c.now || '(unset)'}`);
+    }
+    return data;
+  };
 
-  // Initial sync: apply any state the test/emulator command wrote before this
-  // process booted. A sync/flip is an EVENT and always says so; the resolved
-  // mode only announces itself when not quiet.
-  const initial = readTestMode(projectDir);
-  const changed = applyEnvFromFile(initial, { env });
-  for (const c of changed) {
-    logger.log(`test-mode sync ${c.key}: ${c.was || '(unset)'} → ${c.now || '(unset)'}`);
-  }
+  // Loaded here: a live backend never watches. Armed ahead of the first read, so a
+  // write between the two is told.
+  const { watchFiles } = require('@omega.js/devkit/watch');
+  watchFiles({ paths: getTestModeFilePath(projectDir), quietMs: 0, onChange: () => { apply('flip'); } });
+
+  // Initial sync: any state the test/emulator command wrote before this process booted
+  const initial = apply('sync');
   if (!quiet) {
     logger.log(`test-mode resolved TEST_EXTENDED_MODE=${!!env.TEST_EXTENDED_MODE} (file ${initial ? 'present' : 'absent'})`);
-  }
-
-  // Ensure .temp/ exists so we can watch the directory (fs.watch on a missing
-  // path throws synchronously). Watching the directory rather than the file
-  // means deletes/recreations of test-mode.json don't break the watcher.
-  jetpack.dir(tempDir);
-
-  try {
-    fs.watch(tempDir, { persistent: false }, (eventType, filename) => {
-      // Only react to our file. fs.watch may emit for any change in the dir.
-      if (filename && filename !== TEST_MODE_FILENAME) {
-        return;
-      }
-      const next = readTestMode(projectDir);
-      const flipped = applyEnvFromFile(next, { env });
-      for (const c of flipped) {
-        logger.log(`test-mode flip ${c.key}: ${c.was || '(unset)'} → ${c.now || '(unset)'}`);
-      }
-    });
-  } catch (e) {
-    logger.log(`test-mode watcher failed to install (${e.message}), live sync disabled`);
   }
 }
 

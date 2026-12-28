@@ -27,12 +27,7 @@ export default async ({ ctx, omega, user, data }) => {
   ctx = ctx.forUser(uid);
 
   // Fetch user to check subscription status
-  const userDoc = await admin.firestore().doc(`users/${uid}`).get();
-
-  if (!userDoc.exists) {
-    return ctx.respond('User not found', { code: 404 });
-  }
-
+  const userDoc = await omega.utilities.getExisting('users', uid, 'User');
   const userData = userDoc.data();
 
   // Disallow deleting users with active or suspended paid subscriptions

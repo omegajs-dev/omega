@@ -18,12 +18,22 @@ const { findKeyPaths } = require('./paths.js');
 const SECRET_KEY_PATTERN = /(secret|password|passwd|token|credentials?|(secret|private)[_-]?key([_-]?id)?)$/i;
 
 /**
+ * Whether a name looks like a secret's: a config key here, and a form's field in
+ * @omega.js/client, whose form manager prints no such value.
+ * @param {string} name - One key, never a path.
+ * @returns {boolean}
+ */
+function isSecretKey(name) {
+  return SECRET_KEY_PATTERN.test(name);
+}
+
+/**
  * Recursively find config keys whose names look like secrets.
  * @param {object} object - Parsed config (or any sub-tree of one).
  * @returns {string[]} Paths of offending keys (array indices included, `list[0]`).
  */
 function findSecretKeys(object) {
-  return findKeyPaths(object, (key) => SECRET_KEY_PATTERN.test(key));
+  return findKeyPaths(object, isSecretKey);
 }
 
-module.exports = { findSecretKeys, SECRET_KEY_PATTERN };
+module.exports = { findSecretKeys, isSecretKey, SECRET_KEY_PATTERN };

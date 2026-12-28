@@ -674,8 +674,18 @@ function loadConfig(projectDir, target, options) {
 }
 
 /**
+ * What an upload keeps of one `targets` entry: its `type`, and the identifier its app declares,
+ * which a backend sends a push to (bundle-id.js).
+ * @param {object} entry - The merged entry.
+ * @returns {{ type: string, app?: { appId: string } }}
+ */
+function uploadedEntry({ type, app }) {
+  return { type, ...(app?.appId ? { app: { appId: app.appId } } : {}) };
+}
+
+/**
  * Compose the company+brand+local layers into ONE self-contained config file for a target's
- * deploy upload, where no brand walk-up is possible. `targets` keeps only each entry's `type`:
+ * deploy upload, where no brand walk-up is possible. `targets` keeps only uploadedEntry's part:
  * a raw merged map would re-apply a brand-target value above a local-shared one. Framework
  * defaults are NOT baked in, so they evolve with the shipped package.
  * @param {string} projectDir - Target root or one of its TARGET_SUBDIRS (functions/, dist/).
@@ -724,7 +734,7 @@ function composeTargetConfig(projectDir, target, options) {
   const hasTargets = layers.some(({ layer }) => !!(layer && layer.targets));
   if (hasTargets) {
     config.targets = Object.fromEntries(Object.entries(targets).map(([entryName, entry]) => (
-      [entryName, isPlainObject(entry) && entry.type ? { type: entry.type } : {}]
+      [entryName, isPlainObject(entry) && entry.type ? uploadedEntry(entry) : {}]
     )));
   }
 

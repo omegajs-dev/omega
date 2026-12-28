@@ -65,7 +65,7 @@ export async function loadData(account, last) {
   }
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (!isStillHere(uid)) {
+  if (!await isStillHere(uid)) {
     return;
   }
 

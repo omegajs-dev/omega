@@ -42,7 +42,6 @@ function build(themeIds) {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir: OUT,
-    clientEntry: CLIENT_ENTRY,
   });
 }
 
@@ -374,7 +373,6 @@ describe('assets', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir: OUT,
-      clientEntry: CLIENT_ENTRY,
       dev: true,
     });
 
@@ -411,7 +409,6 @@ describe('assets', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir,
-      clientEntry: CLIENT_ENTRY,
       dev: true,
     };
 
@@ -463,7 +460,6 @@ describe('assets', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir: OUT,
-        clientEntry: CLIENT_ENTRY,
       });
 
       // The premise: this sheet really did inline, so the face has no file on
@@ -506,7 +502,6 @@ describe('assets', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir,
-        clientEntry: CLIENT_ENTRY,
         dev: true,
         only: 'js',
       });
@@ -559,7 +554,6 @@ describe('assets', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir,
-        clientEntry: CLIENT_ENTRY,
         dev: true,
         only: 'js',
       });
@@ -600,7 +594,6 @@ describe('assets', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir,
-        clientEntry: CLIENT_ENTRY,
         warn: (message) => warnings.push(message),
         only: 'js',
       });
@@ -640,7 +633,6 @@ describe('assets', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir,
-        clientEntry: CLIENT_ENTRY,
         warn: (message) => warnings.push(message),
         only: 'js',
       });
@@ -681,7 +673,6 @@ describe('assets', () => {
         themesDir: THEMES_DIR,
         coreDir: CORE_DIR,
         outDir,
-        clientEntry: CLIENT_ENTRY,
         only: 'js',
       });
     } finally {

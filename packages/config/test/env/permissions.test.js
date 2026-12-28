@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { envSchemaEntry, permissionLine } = require('../../src/index.js');
+const { envSchemaEntry, permissionLine, refusedCall } = require('../../src/index.js');
 
 const PROFILE_PAGE = 'https://dash.cloudflare.com/profile/api-tokens';
 const ACCOUNT_PAGE = 'https://dash.cloudflare.com/?to=/:account/settings/api-tokens';
@@ -42,6 +42,15 @@ describe('env-permissions', () => {
       assert.ok(line.endsWith(`. Make a new token with it at ${page} (${service} said: no access)`), line);
     });
   }
+
+  // An update's address names a list of rules by its id, so the phase in the body tells which it is
+  test('a refused write of the request header rules is told as the permission it needs', () => {
+    const call = 'PUT /zones/zone-1/rulesets/rs-1 {"rules":[],"kind":"zone","phase":"http_request_late_transform"}';
+
+    const { message } = refusedCall(new Error('Cloudflare API Error'), { key: 'CLOUDFLARE_TOKEN', call, said: 'Authentication error', env: {} });
+
+    assert.ok(message.startsWith('CLOUDFLARE_TOKEN is missing the permission "Zone > Transform Rules > Edit": '), message);
+  });
 
   // A check asks nothing of the service that could be quoted, so its line ends on what to do
   test('GitHub\'s sign-in is given the command that adds the one permission', () => {

@@ -9,6 +9,7 @@ const path = require('path');
 const appRoot = require('../utils/app-root.js');
 const LoggerLite = require('./logger-lite.js');
 const externalLinks = require('./_external-links.js');
+const { holdsBack } = require('./_holds-back.js');
 const { mergeValue } = require('@omega.js/config/merge');
 const { TITLE_BAR_MODES, titleBarArg, windowsOverlay } = require('./_title-bar.js');
 
@@ -22,6 +23,7 @@ const windowManager = {
   _omega:       null,
   _windows:     {}, // name -> BrowserWindow
   _saveTimers:  {}, // name -> debounce timer
+  _isAsking:    false, // a quit waits for its question
   _electron:    null,
 
   initialize(omega) {
@@ -38,6 +40,8 @@ const windowManager = {
         windowManager._omega.quit();
       });
     }
+
+    windowManager._electron.app.on('before-quit', windowManager._askBeforeQuit);
 
     // macOS: a dock click or a double-click on the running app.
     if (process.platform === 'darwin') {
@@ -235,6 +239,14 @@ const windowManager = {
       }
     });
 
+    // A page holds itself back over a form somebody typed in. A browser asks the person then,
+    // and Electron leaves the asking to the app: with no answer the window just stays.
+    win.webContents.on('will-prevent-unload', (event) => {
+      if (win._emMayLeave || windowManager._mayLeave(win)) {
+        event.preventDefault();
+      }
+    });
+
     // LSUIElement apps (startup.mode='hidden'): hiding the last visible window —
     // hide-on-close X, windows.hide(), any consumer hide() — drops the dock icon
     // again so the app returns to its fully-invisible posture. Inverse of the
@@ -268,6 +280,105 @@ const windowManager = {
     }
 
     return win;
+  },
+
+  // A quit closes every window at once, so its question comes before the first one goes: "Stay",
+  // said once, leaves the whole app as it was. The quit is stopped meanwhile, and asked for
+  // again once nobody stays, which sends `before-quit` a second time.
+  async _askBeforeQuit(event) {
+    const omega = windowManager._omega;
+    const windows = windowManager.list().map((name) => windowManager._windows[name]);
+
+    if (omega._isQuitResumed || omega._allowQuit === true || windowManager._isStealth() || windows.length === 0) {
+      return;
+    }
+
+    event.preventDefault();
+
+    // Asked to quit once more while the pages are being asked
+    if (windowManager._isAsking) {
+      return;
+    }
+
+    windowManager._isAsking = true;
+    try {
+      if (!(await windowManager._mayAllLeave(windows))) return;
+    } finally {
+      windowManager._isAsking = false;
+    }
+
+    omega._isQuitResumed = true;
+    windowManager._electron.app.quit();
+    omega._isQuitResumed = false;
+  },
+
+  // The question for each window whose page holds itself back, until somebody stays
+  async _mayAllLeave(windows) {
+    const answers = await Promise.all(windows.map((win) => holdsBack(win.webContents)));
+    const holding = windows.filter((win, index) => answers[index] && !win.isDestroyed());
+    const putBacks = [];
+
+    for (const win of holding) {
+      const putBack = windowManager._bringUp(win);
+
+      if (!windowManager._mayLeave(win)) {
+        // The one they stay in stays up. Those brought up before it go back to where they were
+        putBacks.forEach((each) => each());
+        return false;
+      }
+
+      putBacks.push(putBack);
+    }
+
+    // Each says so once more as it really closes, and nobody is asked twice
+    holding.forEach((win) => { win._emMayLeave = true; });
+    return true;
+  },
+
+  // Bring a window up to be looked at, hidden or minimized. Answers what puts it back.
+  _bringUp(win) {
+    const wasMinimized = win.isMinimized();
+    const wasVisible = win.isVisible();
+
+    if (wasMinimized) win.restore();
+    if (!win.isVisible()) windowManager._surface(win, 'asked about');
+    win.focus();
+
+    return () => {
+      if (wasMinimized) win.minimize();
+      else if (!wasVisible) win.hide();
+    };
+  },
+
+  // Whether a window whose page holds itself back may go all the same: what the person says.
+  // Nobody is asked on a forced quit, nor in a test run nobody sees. "Stay" calls off the quit
+  // or the forced close it came from, so the next X of a hide-on-close window hides it again.
+  _mayLeave(win) {
+    const omega = windowManager._omega;
+
+    if (omega._allowQuit === true || windowManager._isStealth()) {
+      return true;
+    }
+
+    // Nobody can answer for text they do not see
+    windowManager._bringUp(win);
+
+    const answer = windowManager._electron.dialog.showMessageBoxSync(win, {
+      type:      'question',
+      buttons:   ['Stay', 'Leave'],
+      defaultId: 0,
+      cancelId:  0,
+      message:   'Leave without saving?',
+      detail:    'What you typed in this window is not saved.',
+    });
+
+    if (answer === 1) {
+      return true;
+    }
+
+    omega._isQuitting  = false;
+    win._emForceClose = false;
+    return false;
   },
 
   // The file of a view's page. Built outputs live under dist/, where the gulp pipeline

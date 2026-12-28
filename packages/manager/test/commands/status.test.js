@@ -23,7 +23,7 @@ const { install } = require('../lib/brand-install.js');
 const { toolProbe } = require('../lib/tool-probe.js');
 
 const BIN = path.join(__dirname, '..', '..', 'bin', 'omega');
-const FIELDS = ['brand', 'brandRoot', 'inTarget', 'missing', 'next', 'state', 'targets'];
+const FIELDS = ['brand', 'brandRoot', 'inTarget', 'missing', 'next', 'pushKeys', 'state', 'targets'];
 const OPERATOR_ONLY_KEYS = ['SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT'];
 
 /** Run `omega status` with `args` in `cwd`, the freshness heal held off, no schema key in its env, `overrides` on top. */
@@ -139,6 +139,29 @@ describe('status-command', () => {
 
     assert.strictEqual(report.state, 'legacy');
     assert.strictEqual(report.next, 'npx omega migrate');
+  });
+
+  // A script of the brand's own asks here for the key it sends with
+  test('--json names each push key the brand\'s apps ask for: its id, its team and its file, null while the file is not there', async (t) => {
+    const root = await websiteBrand(t);
+    const file = path.join(root, 'config', 'omega.json5');
+    const config = JSON5.parse(fs.readFileSync(file, 'utf8'));
+    const pushKeys = (apps) => {
+      config.certificates = { providers: { apple: { apps } } };
+      fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+      return JSON.parse(status(root, ['--json']).stdout).pushKeys;
+    };
+    fs.writeFileSync(path.join(root, '.env'), 'APPLE_TEAM_ID="TEAMTEST12"\nAPPLE_PUSH_KEY_ID_SANDBOX="ABC123DEFG"\n');
+
+    assert.deepStrictEqual(pushKeys([{ bundleId: 'com.acme.phone' }]), []);
+
+    const phone = { bundleId: 'com.acme.phone', push: ['sandbox'] };
+    assert.deepStrictEqual(pushKeys([phone]).map(({ environment, path: found }) => ({ environment, path: found })), [{ environment: 'sandbox', path: null }]);
+
+    const key = path.join(root, '.omega', 'certificates', 'apple', 'AuthKey_ABC123DEFG.p8');
+    fs.mkdirSync(path.dirname(key), { recursive: true });
+    fs.writeFileSync(key, 'a key status only finds');
+    assert.deepStrictEqual(pushKeys([phone]), [{ environment: 'sandbox', keyId: 'ABC123DEFG', teamId: 'TEAMTEST12', path: key }]);
   });
 
   test('on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async (t) => {

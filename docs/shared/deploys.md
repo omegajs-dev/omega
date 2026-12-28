@@ -92,6 +92,9 @@ engines treat workflow files as framework-owned overwrites).
 **The secrets those workflows read come from `.env`** ([#189](https://github.com/omegajs-dev/omega/issues/189)): web's `omega deploy` precheck publishes the target's COMPOSED env: `composeTargetEnv({ targetDir, target: 'web' })`, the company's `.env` under the brand's, schema-filtered to the target's keys, under an optional target `.env`, files only ([#678](https://github.com/omegajs-dev/omega/issues/678)), to the brand repo's Actions secrets through `@omega.js/devkit/actions-secrets` (the `gh` CLI, values on stdin, never logged) and regenerates the workflow's env block, since [#627](https://github.com/omegajs-dev/omega/issues/627) both the block and the published set derive from ONE primitive in `@omega.js/config/env-delivery` (`deliveredKeys(target, modes, { values })`), read off the env schema's `delivery` declarations AND the target's composed PRODUCTION values, one `KEY: ${{ secrets.KEY }}` line per delivered key. Three kinds of key ride it: a schema-NAMED delivery; a `match` FAMILY member the schema knows only as a shape, expanded from the composed env, which is how the OAuth `CONNECTIONS_*` credentials finally reach a dispatched backend deploy ([#876](https://github.com/omegajs-dev/omega/issues/876)); and a CUSTOM key the schema never declared, a consumer's own line in the brand `.env` or its `.env.production`, whose workflow step used to fail silently for want of it ([#835](https://github.com/omegajs-dev/omega/issues/835)). The one SKIP is a key that stays local: a `machineLocal` path, and a declared key whose delivery for this target is the laptop's own `.env` (plus the two names a composed set may never claim: a workflow-owned one, and a `GITHUB_`-prefixed one GitHub refuses as a secret). A custom key takes its target's FILE mode, written into the `.env` the backend runner builds and reaching the runner env alone on web, desktop and the extension. Still never a raw `.env` scan: the composed set is schema-filtered for every key the schema knows. And both halves (what the push publishes, what the backend workflow's `.env` writer names) read that ONE set inside a run, so they cannot drift apart. Extension gained the same precheck step ([#680](https://github.com/omegajs-dev/omega/issues/680)), desktop's joined them ([#682](https://github.com/omegajs-dev/omega/issues/682)), and backend's arrived with its workflow ([#872](https://github.com/omegajs-dev/omega/issues/872): its set adds `OMEGA_SERVICE_ACCOUNT_JSON`, the key file's own bytes, and the workflow writes the target `.env` back out of the block). There is no per-framework BIND any more and no standalone `omega push-secrets` verb ([#891](https://github.com/omegajs-dev/omega/issues/891)): ONE function, `publishTargetSecrets({ targetDir, target, logger, dryRun })`, is called by each framework's deploy precheck and by the manage walk's `repo` service (`secrets` op), and the per-target shape differences live in one seam table inside it (desktop sends the base64 of the file for `CSC_LINK`, `CSC_INSTALLER_LINK` and `APPLE_API_KEY` alone, finds each file where [signing.md](../desktop/signing.md#a-file-with-another-name) says, and refuses the send when a typed path names none; backend brings the service-account key as an extra secret; web and the extension bring none). `--dry-run` prints the key NAMES that would publish, the derived lines, and any refusal, and sends nothing ([#895](https://github.com/omegajs-dev/omega/issues/895)); a refusal still throws, because a plan that cannot be made is loud. No target mints a PAT for this; `gh`'s auth session is the credential. So a CI build has exactly the keys the brand delivers to it, with no hand-created secrets and no hand-edited workflow. The step is `fatal` on all four frameworks: a refused or half publish stops the deploy before the dispatch. `--no-secrets` opts out; a repo-less/remote-less brand or a CI run skips loudly, and a checkout whose `origin` is not the derived source repo REFUSES on the one drift line of the [origin gate](#the-origin-gate-934), because arming another repo's Actions with this brand's secrets is the harm itself (a nested brand, whose remote is the enclosing repo's by construction, publishes to the derived repo without the check). **A step that runs only when a secret EXISTS gates on `env`, never on the secret** ([#715](https://github.com/omegajs-dev/omega/issues/715)): the `secrets` context is available in no `if` expression, and one `if: ${{ secrets.X != '' }}` makes GitHub refuse to parse the whole file: a zero-job "workflow file issue" run on every push, however the workflow's own triggers are set. The key goes in the workflow-level `env:` block and the step reads `if: env.X != ''`; consumers heal on the next verb's ensureTarget. Web's Cloudflare purge no longer needs even that: the gate moved INTO the deploy verb with the purge itself ([#883](https://github.com/omegajs-dev/omega/issues/883)), which reads the env value and skips with a line when it is empty. Details: [docs/web/index.md](../web/index.md).
 
 - **A key keeps its `.env` name on GitHub**, in the repo's secrets and in the run's env, so no target writes over another's: `GOOGLE_ANALYTICS_SECRET_BACKEND`, `GOOGLE_ANALYTICS_SECRET_DESKTOP` and `GOOGLE_ANALYTICS_SECRET_EXTENSION`. omega's own loader gives it the short name the code reads, on the runner as on a laptop. Each workflow names its own target's keys alone.
+- **A backend's push keys** (`APPLE_PUSH_KEY_SANDBOX`, `APPLE_PUSH_KEY_PRODUCTION`) are worked out from the kept `.p8` before the send, for a brand whose backend sends to a phone app ([certificates.md](../manager/certificates.md#who-gets-the-key)). A key nobody holds, or a typed value that is none, stops the deploy and publishes nothing.
+- **The brand's edge key** (`OMEGA_EDGE_KEY`) goes to the live backend with each deploy ([edge.md](../manager/edge.md#the-edge-key)). A backend deploy of a brand that has none yet says so and goes on: run `npx omega manage`, then deploy again.
+  - A brand whose DNS is not at Cloudflare turns the edge service off, `edge.providers.cloudflare.enabled: false`, and the line is gone.
 
 ## The mac signing ladder fails loudly at every rung ([#891](https://github.com/omegajs-dev/omega/issues/891))
 
@@ -418,20 +421,20 @@ Standing rule: a workflow with a job on a self-hosted runner carries the one dis
 
 - Google receives the backend's `dist/` alone, so a deployed backend cannot look up the tree to the config of the brand and its company.
 - So every stage writes the resolved config into `dist/config/omega.json5`: `stageFunctions()` in `src/cli/utils/stage-functions.js`, for a build, an emulator boot, a test and a deploy alike.
-  - `@omega.js/config`'s `composeTargetConfig(projectDir, 'backend')` folds every authored layer (company, brand shared, brand target, local shared, local target) into the shared namespace, with a `targets` map that keeps each entry's `type` alone. The running backend's own merge then comes to the same values.
+  - `@omega.js/config`'s `composeTargetConfig(projectDir, 'backend')` folds every authored layer (company, brand shared, brand target, local shared, local target) into the shared namespace, with a `targets` map that keeps each entry's `type`, and the `app.appId` a desktop target declares, and nothing else of it. The running backend's own merge then comes to the same values.
   - The schema's defaults are not in it. The shipped package holds the schema, and lays no config file of its own under a brand's.
   - The file is generated. The authored ones are only read, never written.
 - The config overlay is the one of the `.env` ([#856](https://github.com/omegajs-dev/omega/issues/856)): a stage names the environment it is FOR, so `omega.<environment>.json5` and `.env.<environment>` go by the same word (a deploy `production`, the emulator `development`, a test `testing`). No development override can ride a production upload.
 
 ## Content-publish implies deploy
 
-`POST/PUT /admin/post` commit the article to the brand's SOURCE repo
+`POST`, `PUT` and `DELETE /admin/post` commit to the brand's SOURCE repo
 (`<brand.id>-omega`, where the site is authored, never the website repo a
 built site is pushed to, [#883](https://github.com/omegajs-dev/omega/issues/883)),
-then dispatch its `build.yml` (shared helper
-`routes/admin/post/dispatch-deploy.js`). `settings.deploy: false` opts out;
+then dispatch the website's own build workflow (shared helper
+`routes/admin/post/dispatch-deploy.js`). `deploy: false` opts out;
 the outcome lands in the response as `deployDispatched` (dispatch failure is
-non-fatal: the post is committed either way, with a warning logged).
+non-fatal: the commit stands either way, with a warning logged).
 
 **Every publish writes BOTH branches and dispatches the DEPLOY one**
 ([#919](https://github.com/omegajs-dev/omega/issues/919)). All three writers
@@ -441,8 +444,8 @@ the admin routes have go to the default branch as the record and then to
 EDIT (`uploadPost`) and the content route (`uploadContent`), the last two plain
 contents-API file writes. One module owns the branch for all of them,
 `routes/admin/lib/deploy-branch.js`: it reads `SNAPSHOT_REF` from devkit rather
-than typing the name, holds the ONE branch-exists read (`git.getRef`) that the
-dispatch asks as well, and prints the one warning. A file write reads the file's
+than typing the name, holds the ONE read of a branch's head (`git.getRef`), the
+default branch's and the deploy branch's, which the dispatch asks as well, and prints the one warning. A file write reads the file's
 own sha from the DEPLOY branch, and the tree write builds on that branch's head
 tree with the blobs the default-branch commit already uploaded (a blob is a
 repo-level object, so nothing uploads twice), because the two branches hold
@@ -457,6 +460,8 @@ the dispatch REFUSES with `no deploy branch yet: run omega deploy once from the
 brand`, and `deployDispatched` is false. There is no fallback to building the
 default branch, because that build would install `file:` specs naming folders
 the runner does not have.
+
+- **The delete reaches both branches through `removeFilesBothBranches()`**, in the same module. It writes nothing to a branch that does not hold the post, and only a deployed backend runs it ([deleting a post](../backend/admin-post-route.md#deleting-a-post)).
 
 ## HTTP surface
 

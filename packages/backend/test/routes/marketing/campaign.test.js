@@ -15,7 +15,7 @@ const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { recordLines, assertNoneHolds } = require('../../lib/_request-lines.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
 
-const ROUTES = Object.fromEntries(['post', 'put'].map((method) => [method.toUpperCase(), {
+const ROUTES = Object.fromEntries(['get', 'post', 'put'].map((method) => [method.toUpperCase(), {
   route: loadHandler(require.resolve(`../../../dist/omega/routes/marketing/campaign/${method}.js`)),
   schema: loadHandler(require.resolve(`../../../dist/omega/schemas/marketing/campaign/${method}.js`)),
 }]));
@@ -30,8 +30,8 @@ const ADMIN = { auth: { uid: '_test-campaign-route-admin', email: 'admin@acme.te
  * real handler answers it, a refusal answered 400 and a throw with its own code, as the
  * pipeline answers them.
  * @param {object} omega - The instance
- * @param {object} input - The request body
- * @param {string} [method] - POST creates, PUT edits
+ * @param {object} input - The request body, or the query of a GET
+ * @param {string} [method] - POST creates, PUT edits, GET lists
  * @returns {Promise<{code: number, body: *}>} What the route answered
  */
 async function requestCampaign(omega, input, method = 'POST') {
@@ -348,6 +348,87 @@ describe('Marketing campaign (the send time is stored in UTC)', () => {
     assert.strictEqual(answered.code, 400, `the route answers 400; it answered ${JSON.stringify(answered)}`);
     assert.match(JSON.stringify(answered.body), /next tuesday/, 'naming the value it could not read');
     assert.deepStrictEqual(await campaignsOf(own), [], 'and no campaign was stored');
+  });
+});
+
+describe('Marketing campaign (GET lists them, the first due first)', () => {
+  /** A campaign as the list reads it. */
+  const campaign = (sendAt, { status = 'pending', type = 'email' } = {}) => ({ status, type, sendAt, settings: { name: '[TEST] Listed', subject: 'S' } });
+
+  /**
+   * One list of a backend that holds these campaigns, for each query a case asks.
+   * @param {Object<string, object>} campaigns - Each campaign by its id
+   * @returns {Promise<function(object): Promise<object>>} The list, answering `{ code }`, with the `ids` it holds, the one a query
+   *   names by `id` alone, its `count` and its `nextCursor`, or `error`, what a refusal says
+   */
+  async function listOf(campaigns) {
+    const own = await ownFirestore({ docs: Object.fromEntries(Object.entries(campaigns).map(([id, stored]) => [`marketing-campaigns/${id}`, stored])) });
+    const omega = ownOmega({ admin: own.admin });
+
+    return async (query) => {
+      const { code, body } = await requestCampaign(omega, query, 'GET');
+
+      return code === 200
+        ? { code, ids: [body.campaigns || body.campaign].flat().map(({ id }) => id), count: body.count, nextCursor: body.nextCursor }
+        : { code, error: `${body}` };
+    };
+  }
+
+  test('a filter by status and one by type are each read to their end, two at a time, each campaign under its own id as it is alone', async () => {
+    const list = await listOf({
+      a: campaign(300),
+      // Two due at one second, where the first page ends. Somebody wrote the id of another campaign on this one
+      b: { id: 'a', ...campaign(200, { type: 'push' }) },
+      c: campaign(200, { type: 'push' }),
+      d: campaign(100, { status: 'sent', type: 'push' }),
+      e: campaign(50, { status: 'sent' }),
+      f: campaign(100),
+    });
+
+    assert.deepStrictEqual(await list({ status: 'pending', limit: '2' }), { code: 200, ids: ['f', 'b'], count: 2, nextCursor: 'b' });
+    assert.deepStrictEqual(await list({ status: 'pending', limit: '3', startAfter: 'b' }), { code: 200, ids: ['c', 'a'], count: 2, nextCursor: null });
+
+    assert.deepStrictEqual(await list({ type: 'push', limit: '2' }), { code: 200, ids: ['d', 'b'], count: 2, nextCursor: 'b' });
+    assert.deepStrictEqual(await list({ type: 'push', limit: '2', startAfter: 'b' }), { code: 200, ids: ['c'], count: 1, nextCursor: null });
+
+    assert.deepStrictEqual((await list({ id: 'b' })).ids, ['b']);
+  });
+
+  test('a cursor that names no campaign is a 400 that names it', async () => {
+    const list = await listOf({ a: campaign(100) });
+    const { code, error } = await list({ startAfter: 'gone' });
+
+    assert.strictEqual(code, 400, error);
+    assert.match(error, /^startAfter names no record: gone/);
+  });
+
+  test('a day, a time and a unix second name the same moment, as the start and as the end', async () => {
+    const list = await listOf({ december: campaign(1798761599), 'new-year': campaign(1798761600), january: campaign(1799000000) });
+
+    for (const moment of ['2027-01-01', '2027-01-01T00:00:00Z', '1798761600', 1798761600]) {
+      assert.deepStrictEqual((await list({ start: moment })).ids, ['new-year', 'january'], `from ${moment}`);
+      assert.deepStrictEqual((await list({ end: moment })).ids, ['december', 'new-year'], `to ${moment}`);
+    }
+  });
+
+  test('now is this moment: from now on a campaign of tomorrow, and until now one of yesterday', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const DAY = 24 * 60 * 60;
+    const list = await listOf({ yesterday: campaign(now - DAY), tomorrow: campaign(now + DAY) });
+
+    assert.deepStrictEqual((await list({ start: 'now' })).ids, ['tomorrow']);
+    assert.deepStrictEqual((await list({ end: 'now' })).ids, ['yesterday']);
+  });
+
+  test('a start or an end nobody can read is a 400 that names it, never a list of something else', async () => {
+    const list = await listOf({ december: campaign(1798761599) });
+
+    for (const field of ['start', 'end']) {
+      const { code, error } = await list({ [field]: 'next tuesday' });
+
+      assert.strictEqual(code, 400, `${field}: ${error}`);
+      assert.match(error, /next tuesday/, field);
+    }
   });
 });
 

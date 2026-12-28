@@ -155,9 +155,8 @@ class Activity {
       return true;
     }
 
-    await this.omega.auth.settled;
-
-    const { user } = this.omega.auth;
+    // Whoever is still signing in is the one asked about: send() goes out on their session
+    const user = await this.omega.auth.getUser();
 
     if (user.agreed || !user.authenticated) {
       return user.agreed;

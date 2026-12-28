@@ -12,16 +12,15 @@ const { escapeRegex } = require('./escape-regex.js');
 
 /**
  * The set of libraries a consumer may import by BARE specifier: every package the
- * framework declares as a dependency — no hand-curated list, the declared set IS
- * the list. `@omega.js/*` deps are excluded: the client is wired explicitly by each
- * framework and the private packages are vendored, so neither resolves through
- * node_modules here.
+ * framework declares as a dependency, `@omega.js/client` among them. No hand-curated
+ * list, the declared set IS the list. The private `@omega.js/*` packages are vendored
+ * and stand under `devDependencies`, so they are not in it.
  * @param {string} frameworkRoot - the framework package's root (the dir holding its package.json)
  * @returns {string[]} dependency names
  */
 function frameworkDependencyNames(frameworkRoot) {
   const pkg = JSON.parse(fs.readFileSync(path.join(frameworkRoot, 'package.json'), 'utf8'));
-  return Object.keys(pkg.dependencies || {}).filter((name) => !name.startsWith('@omega.js/'));
+  return Object.keys(pkg.dependencies || {});
 }
 
 /**

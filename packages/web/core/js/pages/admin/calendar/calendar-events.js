@@ -131,10 +131,9 @@ export default class CalendarEvents {
       const closeDialog = beginSave();
 
       if (action === 'delete') {
-        if (!this.editingCampaignId) { return; }
-        if (!confirm('Delete this campaign? This cannot be undone.')) {
-          this.formManager.ready();
-          return;
+        // `false`: what is typed is not saved
+        if (!this.editingCampaignId || !confirm('Delete this campaign? This cannot be undone.')) {
+          return false;
         }
         await campaignRequest('DELETE', { id: this.editingCampaignId });
         closeDialog();
@@ -153,7 +152,7 @@ export default class CalendarEvents {
 
         await campaignRequest('POST', payload);
         this.formManager.showSuccess('Test sent');
-        return;
+        return false;
       }
 
       // Default: save

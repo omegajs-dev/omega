@@ -780,7 +780,7 @@ function startMonorepoWatch(options) {
  * Re-run `npm run prepare` in the dependents that vendor a changed shared package:
  * their own prepare:watch sees only their OWN src, so a shared edit would strand
  * them on stale vendored code. A failed prepare is logged and stops nothing.
- * @param {object} options - `log` (silent when omitted) and `debounceMs`, the quiet window before a pass (default 400).
+ * @param {object} options - `log` (silent when omitted) and `quietMs`, how long the files must stand still before a pass (default 400).
  * @param {string} options.packagesDir - The monorepo's packages/ directory.
  * @param {string[]} options.packages - Vendorable package dir names to watch (missing src/ dirs are skipped).
  * @param {Array<{name: string, dir: string}>} options.dependents - Packages eligible for re-prepare.
@@ -788,7 +788,7 @@ function startMonorepoWatch(options) {
  * @returns {{watched: string[], poke: function, close: function}} poke(name) injects a change without the fs (test seam).
  */
 function startVendorPropagation(options) {
-  const { packagesDir, packages, dependents, log = () => {}, debounceMs = 400 } = options;
+  const { packagesDir, packages, dependents, log = () => {}, quietMs = 400 } = options;
 
   // This prepare takes the dependent's heal lock for the child's whole life:
   // it writes the same dist a booting CLI's heal rebuilds, so the two must
@@ -821,101 +821,44 @@ function startVendorPropagation(options) {
   };
   const releaseMarker = () => fs.rmSync(markerPath, { force: true });
 
-  let timer = null;
-  let running = false;
-  let pending = false;
-  let closed = false;
-  const dirty = new Set();
-
-  const pass = async () => {
+  // Un-caught on purpose: a prepare that fails is handled per dependent, so a
+  // rejection here means the marker itself broke. A watch that cannot say "a purge
+  // is in flight" crashes, rather than purge dists behind a gate no boot can see.
+  const pass = async (changes) => {
+    const changed = [...new Set(changes.map(({ file }) => path.relative(packagesDir, file).split(path.sep)[0]))];
     try {
-      running = true;
       // A pass DELETES each dependent's dist before recopying it: the marker tells
       // a booting brand to wait, and its pid means a watch killed mid-pass leaves
-      // nothing a later boot honors. Held INSIDE the try, so no throw can leave the
-      // flag or the marker up.
+      // nothing a later boot honors. Held INSIDE the try, so no throw can leave it up.
       holdMarker();
-      do {
-        pending = false;
-        const changed = [...dirty];
-        dirty.clear();
 
-        // A spurious trigger with nothing dirty (fs watchers can replay stale
-        // events under load) is a no-op, never a full re-prepare
-        if (changed.length === 0) {
-          continue;
-        }
+      // Scope: skip dependents whose dist/vendor embeds none of the changed
+      // packages (a missing vendor tree means not-yet-prepared: always run)
+      const affected = dependents.filter((dependent) => {
+        const vendorRoot = path.join(dependent.dir, 'dist', 'vendor');
+        return !fs.existsSync(vendorRoot)
+          || changed.some((name) => fs.existsSync(path.join(vendorRoot, name)));
+      });
+      const skipped = dependents.length - affected.length;
+      log(`${changed.join(', ')} changed: re-preparing ${affected.map((d) => d.name).join(', ') || '(none)'}${skipped > 0 ? ` (${skipped} unaffected)` : ''}`);
 
-        // Scope: skip dependents whose dist/vendor embeds none of the changed
-        // packages (a missing vendor tree means not-yet-prepared — always run)
-        const affected = dependents.filter((dependent) => {
-          const vendorRoot = path.join(dependent.dir, 'dist', 'vendor');
-          return !fs.existsSync(vendorRoot)
-            || changed.some((name) => fs.existsSync(path.join(vendorRoot, name)));
-        });
-        const skipped = dependents.length - affected.length;
-        log(`${changed.join(', ')} changed — re-preparing ${affected.map((d) => d.name).join(', ') || '(none)'}${skipped > 0 ? ` (${skipped} unaffected)` : ''}`);
-
-        if (closed) {
-          break;
-        }
-        await Promise.all(affected.map((dependent) =>
-          Promise.resolve()
-            .then(() => runPrepare(dependent))
-            .catch((error) => log(`prepare failed in ${dependent.name}: ${error.message}`))
-        ));
-      } while (pending && !closed);
+      await Promise.all(affected.map((dependent) =>
+        Promise.resolve()
+          .then(() => runPrepare(dependent))
+          .catch((error) => log(`prepare failed in ${dependent.name}: ${error.message}`))
+      ));
     } finally {
       releaseMarker();
-      running = false;
     }
   };
 
-  const trigger = () => {
-    if (closed) {
-      return;
-    }
-    if (running) {
-      pending = true;
-      return;
-    }
-    // Floated on purpose, and un-caught on purpose: prepare failures are
-    // already handled per-dependent, so a rejection here means the marker
-    // machinery itself broke — a watch that cannot say "a purge is in flight"
-    // crashes loudly rather than purge dists behind a gate no boot can see.
-    pass();
-  };
+  // Loaded here: every CLI boot loads this file, and only the monorepo's own watch gets this far
+  const { watchFiles } = require('./watch.js');
+  const srcOf = (name) => path.join(packagesDir, name, 'src');
+  const watched = packages.filter((name) => fs.existsSync(srcOf(name)));
+  const { poke, close } = watchFiles({ paths: watched.map(srcOf), quietMs, onChange: pass });
 
-  const onSourceEvent = (name) => {
-    if (closed) {
-      return;
-    }
-    dirty.add(name);
-    clearTimeout(timer);
-    timer = setTimeout(trigger, debounceMs);
-  };
-
-  const watchers = [];
-  const watched = [];
-  for (const name of packages) {
-    const srcDir = path.join(packagesDir, name, 'src');
-    if (!fs.existsSync(srcDir)) {
-      continue;
-    }
-
-    watchers.push(fs.watch(srcDir, { recursive: true }, () => onSourceEvent(name)));
-    watched.push(name);
-  }
-
-  return {
-    watched,
-    poke: onSourceEvent,
-    close: () => {
-      closed = true;
-      clearTimeout(timer);
-      watchers.forEach((watcher) => watcher.close());
-    },
-  };
+  return { watched, poke: (name) => poke(srcOf(name), 'change'), close };
 }
 
 // The heal mutex of a package, and of a brand's root while its files are staged

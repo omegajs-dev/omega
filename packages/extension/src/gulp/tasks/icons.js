@@ -1,13 +1,13 @@
 // Libraries
 const build = require('../../build.js');
 const logger = build.logger('icons');
-const watcherLogger = build.logger('icons:watcher');
 const path = require('path');
 const { Transform } = require('stream');
-const { src, dest, watch, series } = require('gulp');
+const { src, dest, series } = require('gulp');
 const responsive = require('gulp-responsive-modern');
 const { findBrandRoot, resolveCompanyRoot, BRANDMARK_SOURCE } = require('@omega.js/config');
 const { resolveBrandImage, squareSvg } = require('@omega.js/devkit/brand-image');
+const { watchTask } = require('../../utils/watch-task.js');
 
 // Load package
 const package = build.getPackage('main');
@@ -25,7 +25,6 @@ const ownIcons = [
 const brandRoot = findBrandRoot(rootPathProject);
 const companyRoot = resolveCompanyRoot(brandRoot, { env: process.env });
 const output = 'dist/assets/images/icons';
-const delay = 250;
 
 // Square each SVG in the stream, so a brandmark that is not square still makes square icons.
 function squareEach(side) {
@@ -100,30 +99,8 @@ function icons(complete) {
     });
 }
 
-// Watcher task
-function iconsWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Every level's file whichever wins now, so one dropped in later takes over
-  const brandmarks = [brandRoot, companyRoot].filter(Boolean).map((root) => path.join(root, BRANDMARK_SOURCE));
-  const watched = [...ownIcons, ...brandmarks];
-
-  // Log
-  watcherLogger.log('Watching for changes...', watched);
-
-  // Watch for changes
-  watch(watched, { delay: delay, dot: true }, icons)
-  .on('change', function(path) {
-    watcherLogger.log(`File ${path} was changed`);
-  });
-
-  // Complete
-  return complete();
-}
+// Every level's file whichever wins now, so one dropped in later takes over
+const brandmarks = [brandRoot, companyRoot].filter(Boolean).map((root) => path.join(root, BRANDMARK_SOURCE));
 
 // Default Task
-module.exports = series(icons, iconsWatcher);
+module.exports = series(icons, watchTask('icons', [...ownIcons, ...brandmarks], icons));

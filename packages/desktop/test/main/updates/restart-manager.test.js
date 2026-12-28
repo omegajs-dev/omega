@@ -4,13 +4,14 @@
 // payload with the protocol SSOT validators: it is the protocol, not a mock).
 //
 // Test-mode guarantees exercised here: nothing fires on its own (bail 'testing',
-// no timers, no before-quit hook), the root is isolated under the ` (Testing)`
+// no timers, no quit hook), the root is isolated under the ` (Testing)`
 // userData, and install/spawn paths never touch network or real OS state.
 
 const fs = require('fs');
 const http = require('http');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
+const { heldQuit, calledOffQuit } = require('../../lib/_held-quit.js');
 const protocol = require('../../../dist/lib/restart-manager/protocol.js');
 
 // ─── Fixture: a real protocol-v1 server ───────────────────────────────────────
@@ -81,10 +82,10 @@ function writeRuntime(root, port, overrides) {
   return runtime;
 }
 
-// Start the lib as a packaged app does on one `restartManager` value (undefined leaves the
-// section out), and answer what it set going. Stood in for: the environment's word, since under
-// testing it always bails. The root is a scratch folder and the first register never comes due.
-async function startPackaged(omega, root, restartManager) {
+// Run `fn` with the lib started as a packaged app starts it on one `restartManager` value (undefined
+// leaves the section out). Stood in for: the environment's word, since under testing it always
+// bails. The root is a scratch folder and the first register never comes due.
+async function asPackaged(omega, root, restartManager, fn) {
   const { config, isTesting, isProduction, restartManager: rm } = omega;
   const kept = config.restartManager;
   rm.shutdown();
@@ -97,8 +98,7 @@ async function startPackaged(omega, root, restartManager) {
     rm.initialize(omega);
     // The register is scheduled once the app is ready, a turn after initialize returns.
     await require('electron').app.whenReady();
-    const { bailed, bailReason } = rm.getStatus();
-    return { scheduled: rm._registerTimer !== null, quitWired: rm._quitWired, bailed, bailReason };
+    return await fn(rm);
   } finally {
     rm.shutdown();
     delete process.env.OMEGA_RM_ROOT;
@@ -108,6 +108,12 @@ async function startPackaged(omega, root, restartManager) {
     rm.initialize(omega);
   }
 }
+
+// What a packaged app set going on one `restartManager` value.
+const startPackaged = (omega, root, restartManager) => asPackaged(omega, root, restartManager, (rm) => {
+  const { bailed, bailReason } = rm.getStatus();
+  return { scheduled: rm._registerTimer !== null, quitWired: rm._quitWired, bailed, bailReason };
+});
 
 describe('restart-manager (main)', () => {
   inApp('main', ({ test, after, steps, waitFor, omega, scratchDir }) => {
@@ -132,7 +138,7 @@ describe('restart-manager (main)', () => {
       }
     });
 
-    test('testing bail: bailed with reason, no timer, no before-quit hook', step(() => {
+    test('testing bail: bailed with reason, no timer, no quit hook', step(() => {
       const rm = omega.restartManager;
       const status = rm.getStatus();
       return { status, registerTimer: rm._registerTimer, quitWired: rm._quitWired };
@@ -314,18 +320,6 @@ describe('restart-manager (main)', () => {
       return registered;
     }), (registered) => assert.strictEqual(registered, true));
 
-    test('_handleBeforeQuit: not-registered path returns without touching the event', step(() => {
-      // Only the safe branch is drivable in the harness (the flush branch ends
-      // in omega.quit which would kill the test Electron). _quitFlush itself
-      // is proven above.
-      const rm = omega.restartManager;
-      rm._registered = false;
-      rm._quitFlushed = false;
-      let prevented = false;
-      rm._handleBeforeQuit({ preventDefault: () => { prevented = true; } });
-      return prevented;
-    }), (value) => assert.strictEqual(value, false));
-
     test('deregister round-trip: fixture saw { id, pid }', step(async () => {
       const rm = omega.restartManager;
       await rm.register();
@@ -392,5 +386,74 @@ describe('restart-manager (main)', () => {
       assert.strictEqual(version, 'string');
       assert.ok(artifactLength > 0);
     });
+  });
+
+  // An app of its own: each case quits it for real, up to its last step (test/lib/_held-quit.js).
+  inApp('main', ({ test, waitFor, omega, scratchDir }) => {
+    /** Run `fn` with the lib on, as a packaged app has it, beside a restart-manager of the case's own. */
+    const besideServer = (fn) => asPackaged(omega, scratchDir(), undefined, async (rm) => {
+      const contract = await startContractServer();
+      writeRuntime(rm._root, contract.port);
+      try {
+        return await fn(rm, contract);
+      } finally {
+        contract.server.close();
+        contract.server.closeAllConnections();
+      }
+    });
+
+    test('a quit asks each window first, and one that is called off leaves the app registered, so a later crash is still seen', () => besideServer(async (rm, contract) => {
+      await rm.register();
+      return calledOffQuit(omega, () => omega.quit(), waitFor, async (ends) => {
+        // A forced quit asks no window about what was typed in it
+        const isForced = omega._allowQuit;
+        // One more round trip, by which a sign-off already on its way has arrived
+        await rm._probeRunning();
+        return { isForced, ends, registered: rm.getStatus().registered, apps: contract.apps.size };
+      });
+    }), (value) => assert.deepStrictEqual(value, { isForced: false, ends: [], registered: true, apps: 1 }));
+
+    test('a quit that goes on has signed the app off, once, before it is gone', () => besideServer(async (rm, contract) => {
+      await rm.register();
+      return heldQuit(omega, () => omega.quit(), async (ends) => {
+        await waitFor(() => ends.some(({ isHeld }) => !isHeld));
+        return ends.at(-1);
+      }, () => ({ apps: contract.apps.size, signOffs: contract.counts.deregister }));
+    }), (last) => assert.deepStrictEqual(last, { isHeld: false, apps: 0, signOffs: 1 }));
+
+    // The quit it makes comes to its last step twice: the first is held for the sign-off
+    for (const [road, relaunch] of Object.entries({
+      'omega.relaunch()': () => omega.relaunch(),
+      'the menu\'s Relaunch': () => omega.menu.find('main/relaunch').click(),
+    })) {
+      test(`${road} of a registered app starts it again once`, () => besideServer(async (rm, contract) => {
+        await rm.register();
+        return heldQuit(omega, relaunch, async (ends, starts) => {
+          await waitFor(() => ends.some(({ isHeld }) => !isHeld));
+          return { ends, starts: starts.length, apps: contract.apps.size };
+        });
+      }), (value) => assert.deepStrictEqual(value, { ends: [{ isHeld: true }, { isHeld: false }], starts: 1, apps: 0 }));
+    }
+
+    test('a quit of an app that never registered is not held', () => besideServer(() => heldQuit(omega, () => omega.quit(), async (ends) => {
+      await waitFor(() => ends.length > 0);
+      return ends;
+    })), (ends) => assert.deepStrictEqual(ends, [{ isHeld: false }]));
+
+    test('the quit of an update\'s install is never held', () => besideServer(async (rm) => {
+      await rm.register();
+      const { app } = require('electron');
+      const { _state, _library } = omega.autoUpdater;
+      // The install itself would replace this app: only the quit it makes is left of it
+      Object.assign(omega.autoUpdater, { _state: { code: 'downloaded', version: '9.9.9' }, _library: { quitAndInstall: () => app.quit() } });
+      try {
+        return await heldQuit(omega, () => omega.autoUpdater.installNow(), async (ends) => {
+          await waitFor(() => ends.length > 0);
+          return ends;
+        });
+      } finally {
+        Object.assign(omega.autoUpdater, { _state, _library });
+      }
+    }), (ends) => assert.deepStrictEqual(ends, [{ isHeld: false }]));
   });
 });

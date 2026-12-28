@@ -4,7 +4,7 @@
 const { app } = require('electron');
 
 // A brand that ends on a forwarded launch: its own listener, registered before the
-// framework loads, quits through omega.quit(). Only boot/second-instance-quit.test.js
+// framework loads, quits through omega.quit(). Only boot/launch/second-instance-quit.test.js
 // asks for it: every other user of this fixture keeps running after a second launch.
 if (process.env.OMEGA_TEST_FIXTURE_QUIT_ON_FORWARD === '1') app.on('second-instance', () => omega.quit());
 

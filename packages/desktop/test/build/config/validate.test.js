@@ -51,6 +51,18 @@ describe('config validation: @omega.js/config integration', () => {
     assert.strictEqual(errors.some((e) => e.includes('platforms.windows.signing.strategy')), true);
   }));
 
+  // Taken as it is, each refused one would hide nothing and say nothing.
+  test('startup.privateFlags takes a flag as it is typed, and names itself for any other entry or a value that is no list', step(() => {
+    const errorsOf = (privateFlags) => validateConfig({ ...VALID, startup: { privateFlags } }, { target: 'desktop' }).errors;
+
+    for (const taken of ['--pair', '-p', '--pair-code']) {
+      assert.deepStrictEqual(errorsOf([taken]), [], taken);
+    }
+    for (const refused of [['pair'], ['--pair='], ['--pair code'], ['--'], '--pair']) {
+      assert.match(errorsOf(refused).join('\n'), /startup\.privateFlags/, JSON.stringify(refused));
+    }
+  }));
+
   test('secret-shaped keys are validation errors', step(() => {
     const { errors } = validateConfig({ ...VALID, updaterSecret: 'x' }, { target: 'desktop' });
     assert.strictEqual(errors.some((e) => e.includes('looks like a secret')), true);

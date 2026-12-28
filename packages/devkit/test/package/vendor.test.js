@@ -749,6 +749,7 @@ describe('vendor', () => {
           json5: '*',
           dotenv: '*',
           'fs-jetpack': '*',
+          minimatch: '*',
         },
       },
       files: {

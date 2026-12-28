@@ -109,6 +109,16 @@ async function checkDomain(surface, transports) {
 }
 
 /**
+ * Whether an answer came through Cloudflare, which puts its own headers on each.
+ *
+ * @param {Response} response - The answer.
+ * @returns {boolean}
+ */
+function isThroughCloudflare(response) {
+  return Boolean(response.headers.get('cf-ray')) || /cloudflare/i.test(response.headers.get('server'));
+}
+
+/**
  * The response arrives through Cloudflare (proxied, not origin-direct).
  *
  * @param {object} surface - From resolveVerifySurface().
@@ -123,10 +133,8 @@ async function checkCloudflare(surface, transports) {
     return { status: 'error', error: `${surface.url} unreachable: ${error.message}` };
   }
 
-  const ray = response.headers.get('cf-ray');
-  const server = response.headers.get('server') || '(none)';
-  if (!ray && !/cloudflare/i.test(server)) {
-    return { status: 'error', error: `${surface.url} did not arrive through Cloudflare (no cf-ray, server: ${server})` };
+  if (!isThroughCloudflare(response)) {
+    return { status: 'error', error: `${surface.url} did not arrive through Cloudflare (no cf-ray, server: ${response.headers.get('server') || '(none)'})` };
   }
 
   return { status: 'success', error: null };
@@ -175,4 +183,4 @@ async function runVerifyLegs(targets, brandConfig, transports = {}, options = {}
   return rows;
 }
 
-module.exports = { resolveVerifySurface, checkSite, checkDomain, checkCloudflare, runVerifyLegs };
+module.exports = { resolveVerifySurface, checkSite, checkDomain, isThroughCloudflare, checkCloudflare, runVerifyLegs };

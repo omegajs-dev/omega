@@ -12,9 +12,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { missingEnvKeys, loadEnv, resolveConfigPath } = require('@omega.js/config');
+const { missingEnvKeys, loadEnv, pushEnvironments, resolveConfigPath } = require('@omega.js/config');
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { missingMachineTools } = require('@omega.js/devkit/machine-tools');
+const { findPushKey } = require('@omega.js/devkit/push-keys');
 const { isInside } = require('@omega.js/devkit/typed-path');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('./brand.js');
@@ -150,6 +151,21 @@ function missingEnv(brandRoot, config, { env }) {
 }
 
 /**
+ * The push key of each environment the brand's apps name, for a script that sends with it.
+ *
+ * @param {string} brandRoot - The brand root.
+ * @param {object} config - The loaded brand config.
+ * @param {object} options - `env`, the environment missingEnv loaded the cascade into.
+ * @returns {Array<{ environment: string, keyId: string|null, teamId: string|null, path: string|null }>} Each null when it is not there.
+ */
+function pushKeysOf(brandRoot, config, { env }) {
+  return pushEnvironments(config).map(({ environment }) => {
+    const { keyId, teamId, path: file } = findPushKey({ environment, brandRoot, env });
+    return { environment, keyId, teamId, path: file };
+  });
+}
+
+/**
  * The next command for a brand: the config first, since nothing else can be
  * judged past it, then the files onboarding fills, then the install. A whole
  * brand runs locally with no env key, so its next command is always `npm start`.
@@ -170,7 +186,7 @@ function brandNext(missing) {
  * @param {object} [options]
  * @param {function} [options.execFn] - The machine-tool probe (test seam)
  * @param {object} [options.env] - The environment judged, and each tool is found on (default: process.env)
- * @returns {{ state: string, brandRoot: string|null, inTarget: string|null, brand: { id: string, name: string }|null, targets: Array<{ name: string, type: string }>, missing: { files: string[], targets: string[], config: string[], install: string[], env: Array<{ key: string, service: string, optional: boolean }>, tools: Array<object> }, next: string }} `tools` holds missingMachineTools's rows
+ * @returns {{ state: string, brandRoot: string|null, inTarget: string|null, brand: { id: string, name: string }|null, targets: Array<{ name: string, type: string }>, missing: { files: string[], targets: string[], config: string[], install: string[], env: Array<{ key: string, service: string, optional: boolean }>, tools: Array<object> }, pushKeys: Array<object>, next: string }} `tools` holds missingMachineTools's rows, `pushKeys` pushKeysOf's
  */
 function brandState(cwd, { execFn, env = process.env } = {}) {
   const dir = path.resolve(cwd);
@@ -182,6 +198,7 @@ function brandState(cwd, { execFn, env = process.env } = {}) {
     brand: null,
     targets: [],
     missing: { files: [], targets: [], config: [], install: [], env: [], tools: [] },
+    pushKeys: [],
     next: NEXT[state],
     ...fields,
   });
@@ -209,6 +226,8 @@ function brandState(cwd, { execFn, env = process.env } = {}) {
     brand: answers ? { id: answers.id, name: answers.name } : null,
     targets: answers ? answers.targets.map((entry) => ({ name: entry.name, type: entry.type })) : [],
     missing: { ...missing, env: keys, tools },
+    // After missingEnv, which loads the cascade the ids are read from
+    pushKeys: answers ? pushKeysOf(brandRoot, brand.config, { env }) : [],
     next: brandNext(missing),
   });
 }

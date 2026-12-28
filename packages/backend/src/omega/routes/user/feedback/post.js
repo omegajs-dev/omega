@@ -4,6 +4,9 @@ import { onUnlessOff } from '@omega.js/config/env-when';
 
 const reviewsOn = onUnlessOff('reviews.enabled');
 
+// What a person wrote to the brand
+export const privateBody = true;
+
 /**
  * POST /user/feedback - Submit user feedback
  * Saves feedback to Firestore and optionally prompts for review
@@ -84,5 +87,6 @@ export default async ({ ctx, omega, user, data }) => {
       negative: data.negative,
       comments: data.comments,
     },
-  });
+    // Never printed: it holds the person's own words
+  }, { log: false });
 };

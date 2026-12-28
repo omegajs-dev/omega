@@ -1,7 +1,7 @@
 /**
- * The admin post editor (`core/js/pages/admin/posts/editor/`) as another admin signs in over the
- * one who has it open: the form is emptied for them, so a live post is loaded again, and the slug
- * of a new one follows its title again.
+ * The admin post editor (`core/js/pages/admin/posts/editor/`): what a save that fails leaves on it,
+ * and what another admin finds who signs in over the one who has it open. The form is emptied for
+ * them, so a live post is loaded again, and the slug of a new one follows its title again.
  *
  * The real page module over its layout's markup, its admins signed in through the real client and
  * the real SDK. The backend's answers are the case's, by who asks.
@@ -114,6 +114,26 @@ describe('admin-post-editor', () => {
     await page.waitForSelector('#post-editor-form[data-form-state="ready"]', wait);
 
     await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(BOB)), wait);
+  });
+
+  test('a save that fails says so once and leaves the words in the form, and the page asks before it is left', async (t) => {
+    const { call, page, shows } = await editorPage(LIVE, {
+      [LOAD]: postFor,
+      [SAVE]: () => ({ status: 500, body: 'The repo is down' }),
+    });
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(ADA)), wait);
+    await page.type('#editor-title', '!');
+    // The page's own line for a post that cannot be loaded is an alert as well, a hidden one
+    const notices = () => page.$$eval('body > .alert:not(.d-none)', ($all) => $all.map(($one) => $one.classList.contains('alert-danger')));
+    assert.deepStrictEqual(await notices(), []);
+
+    await call(() => { document.getElementById('post-editor-form').requestSubmit(); });
+    await t.waitFor(async () => assert.deepStrictEqual(await notices(), [true]), wait);
+    await page.waitForSelector('#post-editor-form[data-form-state="ready"]', wait);
+
+    assert.deepStrictEqual(await shows(), { ...loadedFor(ADA), title: `The post for ${ADA}!` });
+    assert.strictEqual(await call(({ visit }) => visit.asksToLeave()), true);
+    assert.deepStrictEqual(await notices(), [true]);
   });
 
   test('the slug of a new post follows its title again for another admin who signs in', async () => {

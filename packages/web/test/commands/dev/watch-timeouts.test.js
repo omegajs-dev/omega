@@ -39,8 +39,8 @@ describe('watch-timeouts', () => {
   });
 
   test('the rebuild-polling suites run alone: each is named *.serial.test.js, the kit\'s serial tail', () => {
-    // A watcher suite run beside other files is the flake back: sibling
-    // processes churning temp trees is what starves its FSEvents stream.
+    // Each case waits for several builds in a row, and beside other files every
+    // one of them is slow.
     assert.ok(WATCHERS.length > 0, 'the watcher folder holds suites');
     const parallel = WATCHERS.filter((file) => !file.endsWith('.serial.test.js'));
     assert.deepStrictEqual(parallel, [], 'every suite in test/commands/dev/watch/ waits for the serial tail');

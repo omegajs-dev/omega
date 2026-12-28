@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/backend/test');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { serveOnce } = require('../lib/_handler-cases.js');
-const { recordLines, assertNoneHolds } = require('../lib/_request-lines.js');
+const { recordLines, assertNoneHolds, assertRequestLineHolds } = require('../lib/_request-lines.js');
 
 const { redactHeadersForLog, redactDataForLog, describeBodyForLog } = redaction;
 
@@ -23,6 +23,7 @@ const { redactHeadersForLog, redactDataForLog, describeBodyForLog } = redaction;
 const PRIVATE_KEY = 'sk_live_275_private_key_value';
 const ADMIN_KEY = 'omega_admin_275_key_value';
 const SESSION_JWT = 'eyJhbGciOiJSUzI1NiJ9.session-275-payload.signature-275';
+const EDGE_KEY = 'omega_edge_275_key_value';
 
 // Everything a redacted channel could possibly emit, as one string — the leak
 // test is "does the credential appear anywhere in what gets logged".
@@ -46,13 +47,16 @@ describe('Pipeline request log redaction — no credential reaches a log line', 
   test('every-credential-header-the-authenticator-reads-is-redacted', async () => {
     // The admin key and the __session cookie are the other two header
     // lanes context/authenticate.js reads: the same class of live credential.
+    // The key of the brand's zone is one too, on a line written before the Context takes it off.
     const logged = serialize(redactHeadersForLog({
       'omega-admin-key': ADMIN_KEY,
       cookie: `__session=${SESSION_JWT}; theme=dark`,
+      'omega-edge-key': EDGE_KEY,
     }));
 
     assert.strictEqual(logged.includes(ADMIN_KEY), false, `the admin key leaked into the headers line: ${logged}`);
     assert.strictEqual(logged.includes(SESSION_JWT), false, `the session token leaked into the headers line: ${logged}`);
+    assert.strictEqual(logged.includes(EDGE_KEY), false, `the edge key leaked into the headers line: ${logged}`);
   });
 
   test('the-payload-credential-channels-are-redacted', async () => {
@@ -126,8 +130,8 @@ describe('The request lines name nobody', () => {
   // A proxy adds the whole address of the request to its headers, where an @ is
   // `%40`, and `%2540` inside an address that is itself a parameter
   const ADDRESSES = {
-    'as it was typed': '/omega/admin/users/list?search=ann.lee@site.test',
-    'percent-encoded': '/omega/admin/users/list?search=ann.lee%40site.test',
+    'as it was typed': '/omega/admin/users?search=ann.lee@site.test',
+    'percent-encoded': '/omega/admin/users?search=ann.lee%40site.test',
     'in an address inside another': '/omega/portal?next=https%3A%2F%2Fsite.test%2F%3Femail%3Dann.lee%2540site.test',
     'by the name and the phone number': '/omega/portal?first_name=ann.lee&phone=site.test&page=2',
   };
@@ -159,7 +163,7 @@ describe('A route whose body is somebody else\'s words', () => {
   const HANDLER = 'export default async ({ ctx }) => ctx.respond({ received: true });\n';
 
   /** One EVENT sent to a brand's own route `shop/post.js`: the answer's status, every line, and the two that show what was sent. */
-  async function sendEvent(t, { route, path = '/shop' }) {
+  async function sendEvent(t, { route, path = '/shop', headers }) {
     const routesDir = writeTree({ 'shop/post.js': route }, 'omega-request-log-');
     const schemasDir = writeTree({ 'shop/post.js': 'export default () => ({ note: { type: \'string\' } });\n' }, 'omega-request-log-');
     const omega = bootOmega();
@@ -167,7 +171,7 @@ describe('A route whose body is somebody else\'s words', () => {
 
     const { status } = await serveOnce(
       (req, res) => pipeline.run(omega, path.slice(1), req, res, { routesDir, schemasDir, authenticate: false }),
-      { path: `${path}?source=till`, method: 'POST', body: EVENT },
+      { path: `${path}?source=till`, method: 'POST', body: EVENT, headers },
     );
     const { lines } = written();
     const shown = (part) => JSON.parse(lines.find((line) => line.includes(part))?.match(/\{.*\}$/)?.[0] || 'null');
@@ -190,6 +194,12 @@ describe('A route whose body is somebody else\'s words', () => {
     assert.strictEqual(status, 200);
     assert.deepStrictEqual(request, { ...EVENT, source: 'till' });
     assert.deepStrictEqual(settings, { note: 'for Quentin' });
+  });
+
+  test('the request\'s line says the address and who named it', async (t) => {
+    const { lines } = await sendEvent(t, { route: HANDLER, headers: { 'x-forwarded-for': '203.0.113.7', 'x-country-code': 'DE' } });
+
+    assertRequestLineHolds(lines, ['Request (203.0.113.7 by google @ DE, ']);
   });
 
   // A service pointed at a path nobody serves sends its payers there too

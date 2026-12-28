@@ -49,8 +49,11 @@ There is deliberately no quit endpoint — RM updates itself (below); nothing ex
 
 1. **Boot** (step 12e): after `whenReady` + 15s (3s dev), `register()` runs the full flow — probe (`runtime.json` → pid alive via `process.kill(pid, 0)` (EPERM = alive) → `GET /v1/health` with protocolVersion match) → if RM isn't serving: `ensureInstalled()` + `ensureRunning()` (spawn detached, poll up to 15s) → `POST /v1/register` with **this process's pid**. Attempt budget: 3 per invocation. Never throws; failures land in `getStatus().lastError`.
 2. **Heartbeat**: re-POST register every 60s (idempotent upsert on RM's side). Doubles as the keep-alive — a failed tick runs the full `register()` flow, which respawns (or reinstalls, cooldown-gated) RM.
-3. **Graceful quit**: the first `before-quit` is prevented once, deregister flushes with a hard 1s cap, then `omega.quit({ force: true })` re-quits (all framework before-quit listeners are double-fire safe: main.js `_isQuitting`, appState sentinel, usage stamp). Exception: when the auto-updater has a staged install (`_allowQuit` + status `downloaded`) we never intercept `quitAndInstall`, deregister goes fire-and-forget and RM's grace window covers the race. RM-side safety net: a crash only counts after 2 consecutive dead ticks (~20s), so a slightly-late deregister always wins.
-4. **Crash**: the pid dies with the registration still present → RM relaunches the app from its registered exe path (mac: `open` on the derived bundle). Never in dev — RM refuses to relaunch `environment !== 'production'` registrations (a dev exe path is the bare electron binary). Crash loops back off (3 relaunches / 10 min → RM gives up, visible in its dashboard).
+3. **Graceful quit**: the first `will-quit` is prevented once, deregister flushes with a hard 1s cap, then `omega.quit({ force: true })` quits again and the second one passes. `will-quit` comes only when every window has said yes, so a quit somebody [calls off](windows.md#a-form-somebody-typed-in) leaves the app registered. Exception: when the auto-updater has a staged install (`_allowQuit` + status `downloaded`) we never intercept `quitAndInstall`, deregister goes fire-and-forget and RM's grace window covers the race. RM-side safety net: a crash only counts after 2 consecutive dead ticks (~20s), so a slightly-late deregister always wins.
+   - **`before-quit` can come several times for one quit**, and also for one that is then called off. What ends something for good goes in `will-quit`.
+   - `will-quit` comes twice while the app is registered, since the first is stopped. Write a handler of your own so that a second run does no harm.
+4. **Crash**: the pid dies with the registration still present → RM relaunches the app from its registered exe path (mac: `open` on the derived bundle). Never in dev: RM refuses to relaunch `environment !== 'production'` registrations (a dev exe path is the bare electron binary). Crash loops back off (3 relaunches / 10 min → RM gives up, visible in its dashboard).
+   - A page that hangs while the app quits, and then a force quit by the person, reads as a crash too: RM starts the app again.
 
 ## Silent install (smart existence first)
 
@@ -76,7 +79,7 @@ The update relaunch is safe by construction: RM's registrations are **storage-pe
 
 ## Bail conditions
 
-- **`omega.isTesting()`**: nothing fires on its own: no timers, no before-quit hook (a preventDefault would wedge the harness quit), and the root is isolated under the testing userData. Tests drive `register()`/`ensureInstalled()` explicitly against fixture servers; the network and spawn paths stay dead (`ensureInstalled` refuses network without `TEST_EXTENDED_MODE`, `ensureRunning` never spawns in testing).
+- **`omega.isTesting()`**: nothing fires on its own: no timers, no `will-quit` hook (a preventDefault would wedge the harness quit), and the root is isolated under the testing userData. Tests drive `register()`/`ensureInstalled()` explicitly against fixture servers; the network and spawn paths stay dead (`ensureInstalled` refuses network without `TEST_EXTENDED_MODE`, `ensureRunning` never spawns in testing).
 - `omega.config.brand.id === 'restart-manager'`: RM doesn't manage itself.
 - `restartManager: false`, or `enabled: false` in it: explicit opt-out.
 - Non-production without `OMEGA_RESTART_MANAGER_DEV=1` — dev noise guard.

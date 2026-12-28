@@ -21,7 +21,7 @@ const { consumerPaths } = require('../../dist/consumer.js');
 const { buildAssets, firstPaintFontFaces, layeredFileImporter, sectionsImporter } = require('../../dist/assets.js');
 const { checkThemeVocabulary } = require('../../dist/theme-vocabulary.js');
 const { buildWith: sharedBuildWith, miniData, MINI } = require('../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 // This file's builds, by its own name
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'themes-test');
@@ -64,7 +64,6 @@ function buildThemeCss(themeRoots, name, overrides = {}) {
     // One dir per build, like a real lane: every build starts from an empty
     // out dir, and the preload list names the faces THIS build wrote.
     outDir: path.join(FONTS_OUT, name),
-    clientEntry: CLIENT_ENTRY,
     only: 'css',
     ...overrides,
   });
@@ -394,11 +393,9 @@ describe('themes', () => {
     };
     const bundled = walk(jsDir).join('\n');
 
-    // `#hero-demo-form` is a string LITERAL in themes/classy/js/hero-demo-form.js,
-    // a file ONLY classy's _theme.js imports. A literal survives minification,
-    // which an identifier does not, so this names the packaged skin's theme
-    // module rather than base's empty floor.
-    assert.ok(bundled.includes('#hero-demo-form'), "the shadowed skin's _theme.js never reached the bundle: the walk fell through to base's floor");
+    // Only a skin's _theme.js puts Bootstrap on the window: base's floor is empty. A
+    // property of `window` survives minification, which an identifier does not.
+    assert.ok(bundled.includes('window.bootstrap='), "the shadowed skin's _theme.js never reached the bundle: the walk fell through to base's floor");
     assert.ok(manifest.js && manifest.js.main, 'the js bundle never got written');
   });
 

@@ -16,6 +16,7 @@ let lastDoc = null;
 let isQueryActive = false;
 let collectionFormManager = null;
 let queryFormManager = null;
+let documentFormManager = null;
 
 const PAGE_SIZE = 20;
 
@@ -103,8 +104,26 @@ function initQueryBuilder() {
 function initDocumentDetail() {
   const $backBtn = document.getElementById('btn-back-to-list');
   const $editBtn = document.getElementById('btn-edit-doc');
-  const $saveBtn = document.getElementById('btn-save-doc');
   const $cancelBtn = document.getElementById('btn-cancel-edit');
+
+  documentFormManager = new FormManager(omega, '#doc-edit-form', {
+    submittingText: 'Saving...',
+  });
+
+  documentFormManager.on('validation', ({ data, setError }) => {
+    try {
+      JSON.parse(data.document);
+    } catch (e) {
+      setError('document', `Invalid JSON: ${e.message}`);
+    }
+  });
+
+  documentFormManager.on('submit', async ({ data }) => {
+    // The form holds all its buttons while it sends, and a save on its way can be left all the same
+    $cancelBtn.disabled = false;
+
+    await saveDocument(JSON.parse(data.document));
+  });
 
   if ($backBtn) {
     $backBtn.addEventListener('click', backToList);
@@ -114,18 +133,14 @@ function initDocumentDetail() {
     $editBtn.addEventListener('click', startEditing);
   }
 
-  if ($saveBtn) {
-    $saveBtn.addEventListener('click', saveDocument);
-  }
-
   if ($cancelBtn) {
-    $cancelBtn.addEventListener('click', cancelEditing);
+    $cancelBtn.addEventListener('click', showViewer);
   }
 
   // What one admin left half typed is not the next one's to save
   omega.auth.listen({}, ({ user }, last) => {
     if (last?.user.uid !== user.uid) {
-      cancelEditing();
+      showViewer();
     }
   });
 }
@@ -419,52 +434,14 @@ function startEditing() {
   showEditor();
 }
 
-function cancelEditing() {
-  const $editor = document.getElementById('doc-json-editor');
-  if ($editor) $editor.value = '';
-
-  showViewer();
-}
-
-// The editor has closed. The next opening starts with a "Save" to press
+// The editor has closed, with nothing left in it to save. The next opening starts with a "Save" to press
 function endSave() {
   beginSave();
-  setSaveBusy(false);
+  documentFormManager.reset();
 }
 
-function setSaveBusy(busy) {
-  const $btn = document.getElementById('btn-save-doc');
-
-  if ($btn && $btn.disabled !== busy) {
-    $btn.disabled = busy;
-    $btn.innerHTML = busy ? 'Saving...' : '<i class="fa-solid fa-floppy-disk fa-sm me-1"></i> Save';
-  }
-}
-
-async function saveDocument() {
-  const $editor = document.getElementById('doc-json-editor');
-  const $error = document.getElementById('doc-editor-error');
-
-  if (!$editor || !currentDocPath) {
-    return;
-  }
-
-  // Parse JSON
-  let parsedData;
-  try {
-    parsedData = JSON.parse($editor.value);
-  } catch (e) {
-    if ($error) {
-      $error.textContent = `Invalid JSON: ${e.message}`;
-      $error.classList.remove('d-none');
-    }
-    return;
-  }
-
-  if ($error) $error.classList.add('d-none');
-
+async function saveDocument(parsedData) {
   const isStillOpen = beginSave();
-  setSaveBusy(true);
 
   // Another document, or another collection, can be open once this one is saved
   const docPath = currentDocPath;
@@ -472,25 +449,22 @@ async function saveDocument() {
 
   try {
     await omega.firestore.doc(docPath).set(parsedData, { merge: true });
-
-    // Update the local document cache
-    if (doc) doc.data = parsedData;
-
-    // Update JSON viewer and switch back
-    if (currentDocPath === docPath) {
-      const $jsonContent = document.getElementById('doc-json-content');
-      if ($jsonContent) $jsonContent.textContent = JSON.stringify(parsedData, null, 2);
-    }
-    if (isStillOpen()) showViewer();
   } catch (error) {
     console.error('Failed to save document:', error);
-    if ($error && isStillOpen()) {
-      $error.textContent = `Save failed: ${error.message}`;
-      $error.classList.remove('d-none');
-      setSaveBusy(false);
-    } else {
-      omega.utilities.showNotification(`Failed to save ${docPath}: ${error.message}`, { type: 'danger' });
-    }
+    throw new Error(`${isStillOpen() ? 'Save failed' : `Failed to save ${docPath}`}: ${error.message}`);
+  }
+
+  // Update the local document cache
+  if (doc) doc.data = parsedData;
+
+  // Update JSON viewer and switch back
+  if (currentDocPath === docPath) {
+    const $jsonContent = document.getElementById('doc-json-content');
+    if ($jsonContent) $jsonContent.textContent = JSON.stringify(parsedData, null, 2);
+  }
+  if (isStillOpen()) {
+    showViewer();
+    documentFormManager.moveFocus(document.getElementById('btn-edit-doc'));
   }
 }
 
@@ -662,12 +636,10 @@ function showViewer() {
   const $viewer = document.getElementById('doc-json-viewer');
   const $editorWrapper = document.getElementById('doc-editor-wrapper');
   const $editBtn = document.getElementById('btn-edit-doc');
-  const $error = document.getElementById('doc-editor-error');
 
   if ($viewer) $viewer.classList.remove('d-none');
   if ($editorWrapper) $editorWrapper.classList.add('d-none');
   if ($editBtn) $editBtn.classList.remove('d-none');
-  if ($error) $error.classList.add('d-none');
 
   endSave();
 }

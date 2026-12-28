@@ -18,6 +18,9 @@ const wait = { timeout: SPAWN_TIMEOUT };
 const A = 'a@brand.test';
 const B = 'b@brand.test';
 
+// Where a page of the site reads the record of whoever is signed in (lib/auth-site.js).
+const RECORD = 'GET /case/account';
+
 const APP = 'myapp://auth/token';
 const CALLBACK = 'https://assistant.test/callback';
 const ASKED_BACK = `GET ${CALLBACK}`;
@@ -76,6 +79,22 @@ describe('auth-token-page', () => {
     }
 
     assert.deepStrictEqual(requests(TOKEN), []);
+  });
+
+  test('token: no question stands for the account the browser saved, until the record has been read', async (t) => {
+    let answer = Promise.resolve();
+    const { tab } = await signedIn(t, { routes: { [RECORD]: async () => { await answer; return { json: {} }; } } });
+    const { promise, resolve: arrive } = Promise.withResolvers();
+    t.after(arrive);
+    answer = promise;
+
+    await tab.open(PROGRAMS.app);
+    // The premise: whoever draws has the saved account
+    await tab.page.waitForFunction(() => window.__omega?.bindings.getContext().auth?.saved === true, wait);
+    assert.strictEqual(await happensWithin(t, async () => assert.ok(await tab.shows(ALLOW)), { timeout: 750, interval: 50 }), false);
+
+    arrive();
+    assert.ok((await tab.question()).account.includes(A));
   });
 
   test('token: in development the app asks from an address on this computer, and is named the same', async (t) => {

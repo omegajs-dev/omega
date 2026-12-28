@@ -1,14 +1,13 @@
 /**
  * Edge service: reconciles the brand's zone to `edge.providers.cloudflare`
  * in omega.json5: zone, DNS records, email routing, zone settings, rulesets
- * (cache/redirect/configuration/response-headers/security/managed-transforms),
- * speed tests, Web Analytics, and workers. Every handler follows read → diff →
- * write (Cloudflare requires current state before patching) and caches its
+ * (cache/redirect/configuration/response-headers/security/managed-transforms), the rule
+ * of the brand's edge key, speed tests, Web Analytics, and workers. Every handler follows
+ * read → diff → write (Cloudflare requires current state before patching) and caches its
  * read step to .omega/cache/cloudflare/{op}.json.
- *
  * Auth: CLOUDFLARE_TOKEN in the `.env` cascade. No token → the service skips.
- * Subdomain projects (brand.url not an apex) use the parent zone and run only
- * zone + dns-records; zone-level settings belong to the parent brand.
+ * Subdomain projects (brand.url not an apex) use the parent zone and run only zone,
+ * dns-records and rules-request-headers; zone-level settings belong to the parent brand.
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
@@ -20,8 +19,9 @@ const { CloudflareAPI } = require('./lib/cloudflare-api.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { askEmailProvider } = require('./lib/email-asks.js');
 
-// Operations allowed for subdomain projects (zone-level settings are skipped)
-const SUBDOMAIN_OPERATIONS = new Set(['zone', 'dns-records']);
+// Operations allowed for subdomain projects (zone-level settings are skipped): each touches
+// the project's own records and rule alone
+const SUBDOMAIN_OPERATIONS = new Set(['zone', 'dns-records', 'rules-request-headers']);
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,

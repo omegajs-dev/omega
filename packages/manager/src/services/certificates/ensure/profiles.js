@@ -1,16 +1,17 @@
 /**
  * Ensure provisioning profiles exist for the brand's bundle ID × every
  * applicable cert type/platform combo, downloading each to the place the
- * APPLE_PROFILE row names (delete the local file to force a re-download). The
- * brand's own folder in it matters: a new profile lands in the company's shared
- * tree, but it binds ONE bundle ID, so without it sibling brands overwrite each
- * other's.
+ * APPLE_PROFILE row names. A profile of another bundle ID counts as missing, and
+ * so does an expired one, or one Apple turned invalid: a changed capability does that,
+ * so this runs after bundle-ids. The brand's own folder keeps the profiles of
+ * sibling brands apart in the company's shared tree.
  *
  * Reads the bundle ID + certificateMap the previous handlers stashed in
  * state. Device lists are fetched lazily, only when a development
  * profile actually needs creating.
  */
 const chalk = require('chalk').default;
+const { applePlatforms } = require('@omega.js/config');
 const { catchAgreements, needsAgreements } = require('../lib/apple-api.js');
 const { change } = require('../../../lib/change.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
@@ -21,13 +22,23 @@ const {
   downloadProfile,
   createProfile,
   findValidProfile,
+  describeOldProfiles,
+  isProfileFile,
   getProfileTypeForCertType,
   certAppliesToPlatform,
 } = require('../lib/profile-manager.js');
 
+const APPLE_PORTAL_PROFILES_URL = 'https://developer.apple.com/account/resources/profiles/list';
+
 module.exports = catchAgreements(async (context) => {
   const { appleClient, signingFile, brandConfig, brandId, serviceData } = context;
   const dryRun = context.options?.dryRun || false;
+
+  // Xcode makes the profile of a listed app for the build it signs
+  if (applePlatforms(brandConfig).length === 0) {
+    console.log(`      ${chalk.dim('⊘ No desktop or mobile target: no profile is needed')}`);
+    return;
+  }
 
   // The step that makes a bundle ID or a certificate says itself why there is none
   const bundleId = serviceData?.bundleId;
@@ -74,12 +85,13 @@ module.exports = catchAgreements(async (context) => {
 
       console.log(`      ${chalk.dim('•')} ${chalk.cyan(profileName)}`);
 
-      const validProfile = findValidProfile(existingProfiles, profileType, profileName);
+      const validProfile = findValidProfile(existingProfiles, profileType, profileName, bundleId.id);
 
       if (validProfile) {
         profileMap[profileKey] = { id: validProfile.id, expirationDate: validProfile.attributes.expirationDate };
 
-        if (!local.path) {
+        // A file here can be of an earlier profile, made anew on another computer since
+        if (!local.path || !isProfileFile(local.path, validProfile)) {
           if (dryRun) {
             dryRunPlan(`download the profile ${profileName}`);
           } else {
@@ -106,10 +118,14 @@ module.exports = catchAgreements(async (context) => {
         console.log(`      ${chalk.green('✓')} Found ${devices.length} registered devices`);
       }
 
+      // Apple can refuse a name that is taken, and nothing here is ever deleted at Apple
+      const olds = (await describeOldProfiles(appleClient, existingProfiles, profileName, bundleId.id)).join(' and ');
+      if (olds) console.log(`        ${chalk.dim(`→ No good for ${bundleId.identifier}: ${olds}`)}`);
       const made = await change(context, {
         what: `create the profile ${profileName}`,
         write: () => createProfile(appleClient, profileName, profileType, bundleId.id, [cert.id], requiresDevices ? deviceIds : []),
         known: needsAgreements,
+        ...(olds ? { help: `If Apple says the name is taken, delete ${olds} at ${APPLE_PORTAL_PROFILES_URL}, then run again` } : {}),
       });
       if (!made) continue;
 

@@ -17,6 +17,107 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-27: every form runs on the form manager, and a desktop window asks before it goes ([#1598](https://github.com/omegajs-dev/omega/issues/1598))
+
+- **A desktop app and an extension build with omega's own copy of the client**, as a website does ([how to import it](../client/modules.md#forms-form-managerjs-field-errorjs-form-focusjs-file-acceptjs-form-secretsjs-form-fieldsjs)). By hand, for a brand that lists `@omega.js/client` to make such an import build: take it out.
+- An import of the client past its `exports`, such as `@omega.js/client/modules/dom` with no `.js`, no longer builds on a website. By hand: write `modules/<name>.js`.
+- **A desktop window with a form half filled in asks "Leave without saving?"** ([when, and what "Stay" does](../desktop/windows.md#a-form-somebody-typed-in)). By hand, for a form that turned `warnOnUnsavedChanges` off only so that its window closes: drop that line.
+- **A `submit` handler of your own that answers `false` has saved nothing**: the words stay and the page still asks before it is left. By hand, for one that answers `false` after a save: answer nothing.
+- The menu's Relaunch is a real quit now: `before-quit` and `will-quit` handlers run, and a window can call it off. By hand: nothing.
+- **A desktop app's `before-quit` handler runs again when the quit goes on after its question**, and also for a quit that somebody calls off. By hand, for one that ends something for good: listen to `will-quit`, which comes only when every window has said yes ([how often each comes](../desktop/restart-manager.md#lifecycle-what-this-lib-does)).
+- **omega's own top bar has no search box**, and one that names no address goes to `/blog`, where it was `/search`. By hand, for a brand with a page at `/search` that relied on the box:
+  - ask for it in [a `topbar.json` of your own](theming.md#classy-v2-the-flagship-skin), with `search: { action: '/search' }`;
+  - copy the `actions` of omega's own file into it: `core/_includes/backend/sections/topbar.json` in `@omega.js/web`.
+- By hand, for a page of your own copied from omega's:
+  - the account page needs the forms `#signin-link-form` and `#change-plan-form`, or those two dialogs do nothing;
+  - `/admin/firebase` needs `#doc-edit-form`, or the page stops as it starts.
+- By hand, for markup of your own with the id `hero-demo-form` outside the `marketing/hero` section: start that form yourself. The section starts its own, in every theme.
+- By hand, for a copy of classy's `_theme.js`: take out its two lines on `hero-demo-form.js`, which is gone.
+
+## 2026-12-27: the words of the outline buttons can be read in both modes ([#1597](https://github.com/omegajs-dev/omega/issues/1597))
+
+- Some outline buttons have darker words in light mode and lighter ones in dark mode ([where the color comes from](theming.md#brandcolor--the-accent-ramps)). By hand, for a brand on one of omega's three themes: nothing.
+  - In neobrutalism the words of the primary, dark, adaptive and adaptive-inverse ones change color under the mouse.
+  - In newsflash and neobrutalism a toggle that is not selected changes its look under the mouse.
+- By hand, for a theme of your own copied from `_template`: add `@import '../bootstrap/overrides/buttons-outline';` beside the `buttons-primary` import of its `_theme.scss`. Until then it keeps the old words.
+- `$secondary`, `$success`, `$danger`, `$warning` and `$info` in a `with (...)` block color only the fill of an outline button under the mouse. By hand, to recolor its words and edge: re-value the token, `--omega-ink-muted`, `--omega-ok`, `--omega-danger`, `--omega-warn` or `--omega-chart-2`.
+- By hand, for a stylesheet of your own that uses a Sass color function on classy's `$card-bg`: name a color there. `$card-bg` is a token now, and the build stops with an error.
+
+## 2026-12-27: callers who are not signed in have a daily number together ([#1462](https://github.com/omegajs-dev/omega/issues/1462))
+
+- By hand, for a brand that is live, at the brand root and in this order:
+  1. `npx omega deploy --target=backend`;
+  2. `npx omega manage`;
+  3. `npx omega deploy --target=backend`.
+- `.github/workflows/backend-deploy.yml` names the new key after the next omega command. By hand: commit it.
+- By hand, for a busy site: write the uses all its visitors have together in one day in `targets.backend.usage.signedOut.maxPerDay` ([what counts](../backend/usage-rate-limiting.md#the-days-number-for-all-visitors-together)).
+- The people of one home network count as one caller. By hand: nothing.
+- By hand, for code that reads the caller's address from a header itself: take `ctx.request.geolocation.ip`.
+- By hand, for a test of your own that plays several visitors: write each one's address in the `x-forwarded-for` header.
+- By hand, for a route or a page that writes words of its own for a 429: show the error's message.
+
+## 2026-12-27: omega makes the Apple push key and sends to a phone app ([#1596](https://github.com/omegajs-dev/omega/issues/1596))
+
+- By hand, for a brand with a phone app that gets notifications:
+  - list the app in `config/omega.json5`, under `certificates.providers.apple.apps`, with its `push` ([the fields](../manager/certificates.md#the-apps-a-brand-lists));
+  - run `npx omega manage --service certificates` in a terminal. It asks for a push key only when the company holds none;
+  - deploy the backend, or build the desktop app again, whichever sends.
+- By hand, for a push key you made before: put its `.p8` in the Downloads folder before that run. It is taken when Apple says it works.
+- By hand, for code of your own that signs and sends to Apple: call [`omega.push.send()`](../desktop/push.md#sending) instead, and take the key out of its old place.
+- By hand, for a script of your own that sends with the key: read its file from `pushKeys` of `npx omega status --json`.
+- **A brand whose desktop target declares `app.appId` has that identifier registered**, where one made from the prefix and `brand.id` was. By hand, for such a brand:
+  - run `npx omega manage --service certificates`. It makes the profiles for the declared identifier and replaces the files here;
+  - if Apple says a name is taken, the step names the old profile to delete at Apple: delete it, then run again;
+  - the old identifier stays at Apple. Delete it there when no app uses it.
+- `.github/workflows/backend-deploy.yml` names the two push keys after the next omega command. By hand: commit it.
+
+## 2026-12-27: every record can be read, listed and deleted over the API ([#1652](https://github.com/omegajs-dev/omega/issues/1652))
+
+- Which record has which routes is [one table](../backend/routes.md#the-records-omega-keeps-and-their-routes). By hand, for a caller that went around omega for one: nothing, or take the route.
+- **`GET /omega/admin/users/list` is `GET /omega/admin/users`**, and asks for an admin in development too. By hand:
+  - deploy the website with the backend, or its page of accounts stays empty;
+  - for a caller of your own: take the new address.
+- `GET /omega/verts` and `GET /omega/marketing/campaign` answer 100 records at most. By hand, for a caller that read more at once: ask again with `startAfter` until `nextCursor` is `null` ([the shape](../backend/routes.md#the-shape-of-a-records-routes)).
+- On both, `limit=0` is 1 record, where it was 100, and a `limit` that is no number is a 400. By hand: leave `limit` out to get 100.
+- A `startAfter` that names no account is a 400 on the list of accounts, where the first page came again. By hand, for a caller that reads on to the end: stop at `nextCursor: null`.
+- `PUT` and `DELETE /omega/marketing/contact` answer 401 with nobody signed in, where they said 403. By hand, for code that tests for 403 there: test for both.
+- The 403 of most admin routes reads `Admin access required`. By hand, for code that compares the text: compare the status.
+- `POST /omega/admin/repo/content` refuses a `path` that starts with `/` or holds `..` or `//`. By hand: send it from the website's folder, such as `src/_data/authors.json`.
+- `POST /omega/admin/post` keeps a backslash in a title or a description, where it read `\"` as a quote ([what to send](../backend/admin-post-route.md#key-details)). By hand, for a caller that escapes quotes for itself: send the plain text.
+- A post with text above its front matter is a 500 on read and edit: its file must open with the `---` line. By hand, for such a post: move that text under the front matter.
+
+## 2026-12-27: every listener hears the saved account first ([#1623](https://github.com/omegajs-dev/omega/issues/1623))
+
+- **`omega.auth.listen()` calls you with the account the browser or the app saved, then with the server's** ([who hears what](../client/modules.md#the-saved-account-first)). By hand, for a listener that acts, such as one that sends, pays, deletes or leads away: `omega.auth.listen({ saved: false }, callback)`.
+- By hand, for a listener that reads `omega.auth.user`: read the `user` it is handed.
+- By hand, for a request inside a listener: before you draw its answer, ask `(await omega.auth.getUser()).uid` who is there, where you compared with `omega.auth.user.uid` ([the example](../web/page-contract.md#what-a-page-draws-in-code)).
+- By hand, for a page that calls `isStillHere(uid)`: write `await isStillHere(uid)`. It answers a promise now, which is always true in an `if`.
+- The bindings show the saved plan, roles and usage before the server has answered. By hand, for a part that must not: draw it in a listener set with `{ saved: false }`.
+- A state has a new key, `saved`, and the bindings have `auth.saved`. By hand: nothing.
+- **The browser keeps the whole account until the person signs out**, the API key and the tokens of connected services left out ([what is in it](../client/modules.md#the-saved-copy)). By hand, for a secret in a field of your own on the person's record: move it to a record that only your backend reads.
+- The file a person gets for a data request no longer holds the tokens of their connected services. That covers a query of your own for `users/{uid}`. By hand: nothing.
+- A click in the account page's menu counts one `user_section_view`, where it counted two. By hand, for a report on it: expect about half.
+
+## 2026-12-27: a limit starts anew by the date of its last use ([#1647](https://github.com/omegajs-dev/omega/issues/1647))
+
+- A count is worth 0 once the day or the month of its last use is over ([how a count ages](../backend/usage-rate-limiting.md#two-counters-and-the-days-share)). A person who was refused for a month that is over can go on at the next try. By hand: nothing.
+- The nightly job no longer looks for people by omega's own two limits, `email-preferences` and `confirm-address`, so their stored numbers can be old too.
+- By hand, for backend code that reads a number under `users/{uid}.usage` itself: ask `ctx.usage.read(feature)`, or `ctx.usage.forUser(uid).read(feature)` for another account.
+- By hand, for a page that reads one off the account: take it from the `usage` bindings, or from [`currentUsage(account)`](../client/modules.md#features-featuresjs--the-features-contract-in-the-browser).
+
+## 2026-12-27: a dispute moves money only when the charge is certain ([#1646](https://github.com/omegajs-dev/omega/issues/1646))
+
+- A Stripe dispute is about the charge its alert names, or about the only one that fits ([the rule](../backend/payment-system.md#disputes)). It took the first charge of the same amount and card, which could be another person's.
+- When several fit, or Stripe cannot be read, nothing is refunded. By hand, for each mail with the subject `Dispute Alert: Failed`: look at that dispute in Stripe. The mail says why.
+- A dispute saved before with `match.uid: null` stays as it is. By hand, for one you want to place: look its charge or its customer up in Stripe.
+
+## 2026-12-27: a desktop app keeps a secret on its start line out of the log ([#1599](https://github.com/omegajs-dev/omega/issues/1599))
+
+- The log holds the arguments of every launch. By hand, for an app that is started with a secret: name its flag in `startup.privateFlags` and ship a new version ([how](../desktop/logging.md#private-start-flags)).
+- What an earlier version wrote stays in the log of an app with `protocol.singleInstance: false`, which no launch empties. By hand, on a computer where it matters: delete `runtime.log` and `runtime.old.log` ([where they are](../desktop/logging.md#where-the-file-lives)).
+- `omega launch` with arguments for the app reads the config, so an invalid one stops it. By hand: correct the key it names.
+- `getArguments()` is gone from `@omega.js/desktop/build`. By hand, for a build hook that called it: read `process.argv`.
+
 ## 2026-12-26: a website asks about notifications at a calm moment, by itself once in 7 days ([#1641](https://github.com/omegajs-dev/omega/issues/1641))
 
 - A signed-in person was asked as each page opened, until they answered. Now omega asks nobody by itself twice in 7 days, and its question comes 60 seconds after the first click on a page ([when a person is asked](../client/modules.md#when-a-person-is-asked)). By hand, for another rest: write `client.pushNotifications.config.timeout`.
@@ -243,7 +344,7 @@ input, not its implementation. The legacy repos stay read-only reference
 - `omega.auth.reload()` after a save, a purchase or a call to the backend is not needed. By hand: take it out, and a Firestore listener of your own on `users/{uid}` too. It stays for a "Try again" button.
 - **A page forgets a Firestore record once nobody listens to it.** With no connection, `omega.firestore.doc(path).get()` fails for a record the page has read before, where it answered from memory. By hand, for a page that must have the record then: keep an `onSnapshot()` listener on it, or handle the error.
 - `omega.auth.getIdToken()` answers `null` on a page where nobody is signed in, where it threw. By hand, for code that catches that error: test for `null`.
-- In a desktop app's main process and an extension's background, `omega.auth.state` is `null`, and no listener is called, until the account is known. They said "signed out" first. By hand:
+- In a desktop app's main process and an extension's background, `omega.auth.state` is `null` until the account is known, and no listener hears "signed out" before that. They said it first. By hand:
   - code that read `state.user` right after the start reads `omega.auth.user`, or listens;
   - a workaround for that first "signed out" goes.
 - A desktop window and an extension page no longer wait for the app's own session before `omega.initialize()` resolves. By hand, for code that reads `omega.auth.user` right after it: use `omega.auth.listen()`.
@@ -353,9 +454,8 @@ input, not its implementation. The legacy repos stay read-only reference
 - By hand, for code that tests `error.name === 'TimeoutError'`: test `error.code === 'timeout'`.
 - An answer cut off halfway throws the same way. It gave `null`, as if the call had worked. By hand, for a page that shows an empty list on `null`: handle the error.
 
-## 2026-12-25: the browser keeps a small copy of the signed-in person ([#1539](https://github.com/omegajs-dev/omega/issues/1539))
+## 2026-12-25: a signed-in person's name and picture stand in the first frame ([#1539](https://github.com/omegajs-dev/omega/issues/1539))
 
-- `omega.storage.get('auth')` holds a small copy of the person ([what is in it](../client/modules.md#the-saved-copy)), and no longer the whole account. By hand, for code that reads more of it there: read `omega.auth.user`.
 - By hand, for a brand with its own copy of `core/head.html`: take omega's new line with `identityPaint` over. One with its own `core/foot.html` drops the old script that read `_manager`.
 - The first page after the update looks signed out until the main script has run, once per browser.
 - `user.profile` of a signed-in person is never empty on the backend or in the extension's background. By hand, for code that tests for an empty name or picture there: test something else.
@@ -770,7 +870,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - The per-stat form (`update[users]=true`, or an object) is refused with a 400 naming `update`.
 - By hand: send `update=true`. It recalculates every stat.
-- `GET /admin/users/list` with `limit=0` now answers 1 user, where it answered 20. By hand: leave `limit` out to get 20.
+- The list of accounts with `limit=0` now answers 1 user, where it answered 20. By hand: leave `limit` out to get 20.
 
 ## 2026-12-19: omega stops reading the old shapes left outside migrate ([#1395](https://github.com/omegajs-dev/omega/issues/1395))
 

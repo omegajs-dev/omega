@@ -6,9 +6,9 @@
  * .env reaches the deployed artifact with no `manage` run in between.
  *
  * Also pinned here: the watcher's env inputs (the brand-root and company .env
- * paths) and the company's config folder. The watch itself is fs.watch on real
- * directories: this asserts the PATH RESOLUTION it wires up, which is the part
- * that can silently be wrong.
+ * paths) and the company's config folder. Each edit is saved once, on a system
+ * that tells its watches nothing (`silentWatch`), so an input the watch leaves
+ * out is never staged.
  */
 const fs = require('fs');
 const path = require('path');
@@ -18,9 +18,13 @@ const JSON5 = require('json5');
 const { stageFunctions, envWatchInputs, watchAndStage } = require('../../../dist/cli/utils/stage-functions.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 const { collectTargetSecrets } = require('../../../dist/vendor/devkit/target-secrets.js');
+const { commandOnPath } = require('../../../dist/vendor/devkit/command-path.js');
+const { packPushKey, unpackPushKey } = require('../../../dist/vendor/devkit/push-keys.js');
+const { mintPushKey } = require('../../../dist/vendor/devkit/test/apns-server.js');
 const TestCommand = require('../../../dist/cli/commands/test.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, waitTimedOut, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { serializeEnv } = require('@omega.js/backend/config');
+const { describe, test, mkTmp, silentWatch, PASTED_SECRETS, shownPieces, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 /**
  * A backend target inside a brand monorepo whose brand names a COMPANY:
@@ -80,50 +84,44 @@ function stagedConfig(targetDir) {
   return JSON5.parse(jetpack.read(path.join(targetDir, 'dist', 'config', 'omega.json5')));
 }
 
-// How often an unarmed watch's input is touched again.
-const RETOUCH_MS = 250;
+const PUSH_KEY_ID = 'ABC123DEFG';
+const PHONE = { bundleId: 'com.fixture.phone', push: ['sandbox'] };
+const sendingTo = (app) => ({ certificates: { providers: { apple: { apps: [app] } } } });
 
-/**
- * Write one file, and the same again every RETOUCH_MS, until `check` stops throwing.
- * macOS loses a write that lands before a watch's stream arms, and on a busy machine one
- * after it too: lost, not delayed. No other file is written, so no other can bring what
- * `check` waits for.
- *
- * @param {object} t - The case's context.
- * @param {string} file - The one file written.
- * @param {string} contents - Its contents.
- * @param {function(): void} check - Throws until what the write causes is there.
- * @param {number} [timeout] - The window.
- */
-async function rewriteUntil(t, file, contents, check, timeout = SPAWN_TIMEOUT) {
-  let writtenAt = 0;
+/** A backend that has this phone app at Apple, its company holding a push key, which `held` is. */
+function seedPushBrand(app, { companyEnv = '' } = {}) {
+  const held = { key: mintPushKey().key, keyId: PUSH_KEY_ID, teamId: 'TEAMTEST12' };
+  const brand = seedBrand({ companyEnv: `APPLE_TEAM_ID="${held.teamId}"\nAPPLE_PUSH_KEY_ID_SANDBOX="${held.keyId}"\n${companyEnv}`, brandConfig: sendingTo(app) });
+  jetpack.write(path.join(brand.companyRoot, '.omega', 'certificates', 'apple', `AuthKey_${PUSH_KEY_ID}.p8`), held.key);
 
-  await t.waitFor(() => {
-    if (Date.now() - writtenAt >= RETOUCH_MS) {
-      jetpack.write(file, contents);
-      writtenAt = Date.now();
-    }
-    check();
-  }, { timeout });
+  return { ...brand, held };
 }
 
-/**
- * Wait until the watcher's log reports the re-stage a touch of `touchFile`
- * causes: proof that the FSEvents stream behind that directory is delivering.
- *
- * @param {object} t - The case's context.
- * @param {string[]} lines - The array the watcher's `log` sink pushes into.
- * @param {string} touchFile - A stage input the watcher filters in.
- * @param {string} contents - Its current contents, so nothing staged changes.
- * @param {{ reason: string, timeout?: number }} options - The reason the re-stage line names, and the window.
- */
-async function waitUntilArmed(t, lines, touchFile, contents, { reason, timeout = SPAWN_TIMEOUT }) {
-  const expected = `Re-staged dist/ (${reason} changed)`;
-  const start = lines.length;
+/** The name of each line of dist/.env that has to do with a push key. */
+const pushLines = (targetDir) => (jetpack.read(path.join(targetDir, 'dist', '.env')) || '').split('\n').filter((line) => line.startsWith('APPLE_PUSH_')).map((line) => line.split('=')[0]);
 
-  await rewriteUntil(t, touchFile, contents, () => {
-    assert.ok(lines.slice(start).includes(expected), `The watcher never logged "${expected}" for ${touchFile}; it logged: ${JSON.stringify(lines.slice(start))}`);
-  }, timeout);
+/** The module Firebase's CLI reads a `.env` with, off the CLI on this machine: null with none, or with one built as a single file. */
+function firebaseReader() {
+  const cli = commandOnPath('firebase');
+  const file = cli && path.join(path.dirname(fs.realpathSync(cli)), '..', 'functions', 'env.js');
+  return file && fs.existsSync(file) ? file : null;
+}
+
+const FIREBASE_READER = firebaseReader();
+
+/**
+ * Watch a development stage's inputs on a silent system, for the rest of the case.
+ * @param {object} t - The case's context.
+ * @param {string} targetDir - The target.
+ * @param {object} [options] - More of watchAndStage's own.
+ * @returns {string[]} What the watch says, filled as it does.
+ */
+function watchStage(t, targetDir, options = {}) {
+  silentWatch(t);
+  const lines = [];
+  const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', log: (line) => lines.push(line), ...options });
+  t.after(() => watcher.close());
+  return lines;
 }
 
 describe('Stage composes dist/.env from the cascade (brand root ← target override)', () => {
@@ -234,6 +232,78 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
     assert.strictEqual(stagedEnv(targetDir, { environment: 'production' }).ACME_CLOUDFLARE_TOKEN, 'cf-own');
     assert.strictEqual(collectTargetSecrets({ targetDir, target: 'backend' }).ACME_CLOUDFLARE_TOKEN, 'cf-own', 'the runner that stages it is handed it');
     assert.deepStrictEqual(collectTargetSecrets({ targetDir: website, target: 'web' }), {});
+  });
+
+  test('each-build-of-a-backend-that-sends-to-an-app-puts-one-line-with-the-companys-push-key-into-dist-env', async () => {
+    const { targetDir, held } = seedPushBrand(PHONE);
+
+    for (const environment of ['development', 'production']) {
+      const env = stagedEnv(targetDir, { environment });
+
+      assert.deepStrictEqual(pushLines(targetDir), ['APPLE_PUSH_KEY_SANDBOX'], environment);
+      assert.deepStrictEqual(unpackPushKey(env.APPLE_PUSH_KEY_SANDBOX), held, environment);
+    }
+  });
+
+  // The deploy runtime and the emulator read dist/.env with it, and it decodes more than dotenv does
+  test('the-staged-push-key-reads-back-the-same-through-firebases-own-env-reader', { skip: !FIREBASE_READER && 'no Firebase CLI here that ships its .env reader as a file' }, async () => {
+    const { targetDir, held } = seedPushBrand(PHONE);
+    stageFunctions({ projectDir: targetDir });
+
+    const { envs, errors } = require(FIREBASE_READER).parse(jetpack.read(path.join(targetDir, 'dist', '.env')));
+
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(unpackPushKey(envs.APPLE_PUSH_KEY_SANDBOX), held);
+  });
+
+  // Its company's `.env` serves every backend of the company, and most of them send nothing
+  test('a-backend-that-sends-to-no-app-gets-no-push-key-though-its-company-holds-one-and-types-another', async () => {
+    const { targetDir } = seedPushBrand({ ...PHONE, pushFrom: ['desktop'] }, { companyEnv: 'APPLE_PUSH_KEY_SANDBOX="typed-by-hand"\nANTHROPIC_API_KEY="company-anthropic"\n' });
+
+    const env = stagedEnv(targetDir, { environment: 'production' });
+
+    assert.strictEqual(env.ANTHROPIC_API_KEY, 'company-anthropic', "the company's other keys reach it");
+    assert.deepStrictEqual(pushLines(targetDir), []);
+  });
+
+  // The live backend refuses to start without it, so the deploy stops while nothing is out yet
+  test('a-deploy-of-a-backend-that-sends-with-no-push-key-stops-before-dist-env-is-written-naming-the-folders-and-the-command-and-a-local-stage-goes-on', async () => {
+    const { brandRoot, companyRoot, targetDir } = seedBrand({ brandConfig: sendingTo(PHONE) });
+
+    assert.throws(() => stageFunctions({ projectDir: targetDir, environment: 'production', licenseStatus: 'keyless' }), (error) => {
+      const folders = [brandRoot, companyRoot].map((root) => path.join(root, '.omega', 'certificates', 'apple'));
+      for (const word of ['APPLE_PUSH_KEY_SANDBOX', ...folders, 'omega manage --service certificates']) assert.ok(error.message.includes(word), `${word}: ${error.message}`);
+      return true;
+    });
+    assert.strictEqual(jetpack.exists(path.join(targetDir, 'dist', '.env')), false);
+
+    stageFunctions({ projectDir: targetDir, environment: 'development' });
+    assert.deepStrictEqual(pushLines(targetDir), []);
+  });
+
+  test('text-typed-where-a-push-key-goes-that-is-none-stops-a-deploy-by-the-keys-name-and-no-line-shows-any-part-of-it', async () => {
+    const said = [];
+
+    for (const pasted of PASTED_SECRETS) {
+      const { targetDir } = seedBrand({ brandEnv: serializeEnv({ APPLE_PUSH_KEY_SANDBOX: pasted }), brandConfig: sendingTo(PHONE) });
+
+      assert.throws(() => stageFunctions({ projectDir: targetDir, environment: 'production', licenseStatus: 'keyless', log: (line) => said.push(line) }), (error) => {
+        said.push(error.message);
+        assert.ok(error.message.includes('APPLE_PUSH_KEY_SANDBOX'), 'the refusal names the key');
+        return true;
+      });
+      assert.strictEqual(jetpack.exists(path.join(targetDir, 'dist', '.env')), false);
+    }
+
+    assert.deepStrictEqual(PASTED_SECRETS.flatMap((pasted) => shownPieces(said.join('\n'), pasted)), []);
+  });
+
+  // On a runner the target's .env is the one its workflow wrote, and there is no signing folder
+  test('a-push-key-in-the-targets-own-env-with-no-signing-folder-is-staged-as-it-is', async () => {
+    const written = packPushKey({ key: mintPushKey().key, keyId: PUSH_KEY_ID, teamId: 'TEAMTEST12' });
+    const { targetDir } = seedBrand({ targetEnv: `APPLE_PUSH_KEY_SANDBOX="${written}"\n`, brandConfig: { company: undefined, ...sendingTo(PHONE) } });
+
+    assert.strictEqual(stagedEnv(targetDir, { environment: 'production' }).APPLE_PUSH_KEY_SANDBOX, written);
   });
 
   test('the-target-env-wins-per-key', async () => {
@@ -400,7 +470,6 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
   // input: a `.env.development` edit at the brand root (or in the target's
   // own root) has to reach a running dev server exactly like a `.env` edit.
   test('an-overlay-edit-re-stages-like-a-plain-env-edit', async (t) => {
-    // A brand per level, so a late event of one overlay never brings the other's re-stage
     for (const level of ['brandRoot', 'targetDir']) {
       const brand = seedBrand({
         brandEnv: 'GH_TOKEN="brand-gh"\n',
@@ -411,65 +480,50 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
 
       stageFunctions({ projectDir: targetDir, environment: 'development' });
       assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'dev-first', 'the first stage reads the overlay');
+      watchStage(t, targetDir);
 
-      const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20 });
-      t.after(() => watcher.close());
-
-      // macOS can replay the fixture's own writes to a fresh watch, and that re-stage would carry
-      // the first edit along. By the second, only the overlay's own events are left.
-      for (const value of ['dev-second', 'dev-third']) {
-        await rewriteUntil(t, path.join(brand[level], '.env.development'), `GH_TOKEN="${value}"\n`, () => {
-          assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), value, `the edit of the overlay in ${brand[level]} reached dist/.env`);
-        });
-      }
+      jetpack.write(path.join(brand[level], '.env.development'), 'GH_TOKEN="dev-second"\n');
+      await t.waitFor(() => assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'dev-second', `the edit of the overlay in ${brand[level]} reached dist/.env`), { timeout: SPAWN_TIMEOUT });
     }
   });
 
+  test('a-file-saved-while-the-first-stage-ran-is-staged-as-well', async (t) => {
+    const { brandRoot, targetDir } = seedBrand({ brandEnv: '', brandEnvOverlays: { development: 'GH_TOKEN="dev-first"\n' } });
+    const overlay = path.join(brandRoot, '.env.development');
+
+    stageFunctions({ projectDir: targetDir, environment: 'development' });
+    // Behind the stage's own read of it, and ahead of the watch. The stage began a second after
+    // every other file was written, so this one alone is newer
+    const since = Date.now() + 1000;
+    jetpack.write(overlay, 'GH_TOKEN="dev-second"\n');
+    fs.utimesSync(overlay, new Date(since + 1000), new Date(since + 1000));
+    const lines = watchStage(t, targetDir, { since });
+
+    await t.waitFor(() => assert.deepStrictEqual(lines, ['Re-staged dist/ (brand .env.development changed)']), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(stagedValue(targetDir, 'GH_TOKEN'), 'dev-second');
+  });
+
   test('a-company-config-edit-re-stages-and-says-so', async (t) => {
-    const companyConfig = '{ payment: { currency: "EUR" } }\n';
-    const { companyRoot, targetDir } = seedBrand({ companyConfig });
-    const companyFile = path.join(companyRoot, 'config', 'omega.json5');
+    const { companyRoot, targetDir } = seedBrand({ companyConfig: '{ payment: { currency: "EUR" } }\n' });
 
     stageFunctions({ projectDir: targetDir, environment: 'development' });
     assert.strictEqual(stagedConfig(targetDir).payment.currency, 'EUR', 'the first stage reads the company');
+    const lines = watchStage(t, targetDir);
 
-    const lines = [];
-    const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20, log: (line) => lines.push(line) });
-    t.after(() => watcher.close());
-
-    await waitUntilArmed(t, lines, companyFile, companyConfig, { reason: 'company config' });
-    await rewriteUntil(t, companyFile, '{ payment: { currency: "GBP" } }\n', () => assert.strictEqual(stagedConfig(targetDir).payment.currency, 'GBP'));
+    jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), '{ payment: { currency: "GBP" } }\n');
+    await t.waitFor(() => assert.deepStrictEqual(lines, ['Re-staged dist/ (company config changed)']), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(stagedConfig(targetDir).payment.currency, 'GBP');
   });
 
   test('a-brand-with-no-company-watches-none', async (t) => {
-    const brandEnv = 'GH_TOKEN="brand-gh"\n';
     // The company is on this machine; the brand names none
-    const { companyRoot, brandRoot, targetDir } = seedBrand({ companyConfig: '{ payment: { currency: "EUR" } }\n', brandEnv, brandConfig: { company: undefined } });
+    const { companyRoot, brandRoot, targetDir } = seedBrand({ companyConfig: '{ payment: { currency: "EUR" } }\n', brandEnv: 'GH_TOKEN="brand-gh"\n', brandConfig: { company: undefined } });
+    const lines = watchStage(t, targetDir);
 
-    const lines = [];
-    const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', debounceMs: 20, log: (line) => lines.push(line) });
-    t.after(() => watcher.close());
-
-    await waitUntilArmed(t, lines, path.join(brandRoot, '.env'), brandEnv, { reason: 'brand .env' });
+    // Saved first, so were it watched, the one re-stage would name it
     jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), '{ payment: { currency: "GBP" } }\n');
-    // The re-stage of a later brand edit is in, so one the company's edit caused would be too
-    await waitUntilArmed(t, lines, path.join(brandRoot, '.env'), brandEnv, { reason: 'brand .env' });
-    assert.deepStrictEqual(lines.filter((line) => line.startsWith('Re-staged dist/ (company')), []);
-  });
-
-  // An empty target fails every re-stage, so the watcher logs only
-  // `Re-stage failed: ...`: the handshake has to throw, never return.
-  test('the-armed-handshake-throws-when-nothing-ever-re-stages', async (t) => {
-    const dir = fs.realpathSync(mkTmp('omega-stage-env-dead-'));
-    const lines = [];
-    const watcher = watchAndStage({ projectDir: dir, environment: 'development', debounceMs: 20, log: (line) => lines.push(line) });
-    t.after(() => watcher.close());
-
-    await assert.rejects(
-      waitUntilArmed(t, lines, path.join(dir, 'package.json'), '{}\n', { reason: 'package.json', timeout: RETOUCH_MS * 4 }),
-      (error) => waitTimedOut(error) && error.cause.message.includes(path.join(dir, 'package.json')),
-      'a watcher that never re-stages fails the handshake by name',
-    );
+    jetpack.write(path.join(brandRoot, '.env'), 'GH_TOKEN="brand-later"\n');
+    await t.waitFor(() => assert.deepStrictEqual(lines, ['Re-staged dist/ (brand .env changed)']), { timeout: SPAWN_TIMEOUT });
   });
 
   test('a-standalone-target-has-no-brand-or-company-env-to-watch', async () => {

@@ -17,7 +17,7 @@ const { describe, test, after } = require('@omega.js/web/test');
 
 const { buildAssets } = require('../../dist/assets.js');
 const { buildWith, miniData } = require('../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 const SITE_ASSETS = path.join(__dirname, '..', 'fixtures', 'site-assets');
 const OUT = path.join(WEB, '.omega', `modulepreload-out-${process.pid}`);
@@ -39,7 +39,6 @@ function fixture() {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir: OUT,
-      clientEntry: CLIENT_ENTRY,
     });
     const pages = await buildWith(miniData, { assetManifest: manifest, environment: 'production' }, 'modulepreload-test');
 

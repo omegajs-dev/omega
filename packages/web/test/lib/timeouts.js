@@ -1,19 +1,17 @@
 /**
  * What the rebuild-watching suites in commands/dev/watch/ share: their timeout, their
- * waits, and the one Eleventy watch most of them run. The timeout that makes a
- * solo run fail FAST is the one that flakes under load, so it is DERIVED from this
- * machine's CONTENTION right now, the 1-minute load average per CPU: a run beside
- * other work waits proportionally longer for the watcher. Contention, not a timed
- * build: these fixtures rebuild in the same time idle or loaded, so a timed build
- * says nothing of what makes the WATCHER late. The floor is the solo timeout and
- * the load factor is capped, so a real hang still fails in bounded time.
+ * wait for a rebuild, and the one Eleventy watch most of them run. Each edit is saved
+ * once: the watch sees every save. The timeout that makes a solo run fail FAST is the
+ * one that flakes under load, so it is DERIVED from this machine's CONTENTION right
+ * now, the 1-minute load average per CPU: a run beside other work waits proportionally
+ * longer for its build. The floor is the solo timeout and the load factor is capped,
+ * so a real hang still fails in bounded time.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout } = require('node:timers/promises');
-const { mkTmp } = require('@omega.js/web/test');
 const { watchInBatches } = require('../../dist/commands/lib/watch-batches.js');
 
 // The solo floor. No derived timeout is ever shorter than this.
@@ -25,13 +23,6 @@ const MAX_LOAD_FACTOR = 6;
 
 // The gap between polls of the built artifact.
 const POLL_MS = 50;
-
-// The gap between two saves of an edit the watch has not heard.
-const RESAVE_MS = 2000;
-
-// Consecutive quiet polls (no build running, none started) that mean the
-// watch loop is done.
-const QUIET_POLLS = 20;
 
 /**
  * How oversubscribed this machine is: runnable work per CPU, floored at 1 (an
@@ -174,226 +165,84 @@ async function waitForRebuild(options) {
 }
 
 /**
- * Save files, and again while the watch has not heard them: macOS never replays a save that
- * predates a fresh folder's stream, and drops some for good on a busy machine. A save that
- * was heard is never made again, so one that is then served stale still fails.
- * @param {object} options - each named at its line below
- * @returns {Promise<void>}
- */
-async function saveUntilHeard(options) {
-  const {
-    save, // writes the files, every time the same
-    heard, // whether the watch has reported them
-    message, // what this save is proving
-    resave = true, // false saves once: that the first save is heard is the point
-    pollMs = POLL_MS, // gap between looks
-    now = Date.now, // the clock and the waiter, so this loop's OWN suite drives a virtual one
-    sleep = setTimeout,
-  } = options;
-
-  const timeoutMs = rebuildTimeoutMs();
-  // A busy machine reports late more often than never, so its saves are further apart too
-  const resaveMs = RESAVE_MS * loadFactor();
-  const startedAt = now();
-  await save();
-  let savedAt = now();
-
-  while (!heard() && now() - startedAt < timeoutMs) {
-    await sleep(pollMs);
-    if (!resave || heard() || now() - savedAt < resaveMs) continue;
-    await save();
-    savedAt = now();
-  }
-
-  assert.ok(heard(), `${message}: the watch heard no save in ${now() - startedAt}ms (timeout ${timeoutMs}ms)`);
-}
-
-/**
- * Wait until a watch has been quiet for a stretch: nothing new from it, and no build running.
- * @param {object} options - each named at its line below
- * @returns {Promise<void>}
- */
-async function waitForQuiet(options) {
-  const {
-    events, // a number that moves with each thing the watch does
-    describe, // the line a timeout adds, such as a buildRecorder()'s
-    idle = () => true, // whether no build is running, where the caller can tell
-    polls = QUIET_POLLS, // how many quiet polls in a row make the stretch
-  } = options;
-
-  const timeoutMs = rebuildTimeoutMs();
-  const startedAt = Date.now();
-  let still = 0;
-  for (let seen = events(); still < polls && Date.now() - startedAt < timeoutMs; seen = events()) {
-    await setTimeout(POLL_MS);
-    still = idle() && events() === seen ? still + 1 : 0;
-  }
-
-  assert.ok(still >= polls, `the watch never went quiet in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms); ${describe()}`);
-}
-
-/**
- * The files a chokidar watcher does not list yet. A file is listed the moment
- * its own fs watcher is armed, so a listed file's next edit is seen.
- * @param {object} watcher - a chokidar FSWatcher
- * @param {string[]} files - absolute paths
- * @returns {string[]} the unlisted ones
- */
-function unwatchedFiles(watcher, files) {
-  const listed = new Set();
-  for (const [dir, children] of Object.entries(watcher.getWatched())) {
-    children.forEach((child) => listed.add(path.resolve(watcher.options.cwd || '', dir, child)));
-  }
-
-  return files.filter((file) => !listed.has(file));
-}
-
-/**
- * Poll a chokidar watcher until it lists every file, to the derived timeout.
- *
- * chokidar emits `ready` before its directory walk ends whenever a watch root
- * is missing (Eleventy always registers some), so an edit made the moment
- * `watch()` resolves can predate its file's watcher and is never reported.
- * @param {object} options
- * @param {object} options.watcher - a chokidar FSWatcher (Eleventy's `elev.watcher`)
- * @param {string[]} options.files - absolute paths the suite will edit
- * @returns {Promise<void>}
- */
-async function waitForWatched(options) {
-  const { watcher, files } = options;
-  const timeoutMs = rebuildTimeoutMs();
-  const startedAt = Date.now();
-  let pending = unwatchedFiles(watcher, files);
-
-  while (pending.length && Date.now() - startedAt < timeoutMs) {
-    await setTimeout(POLL_MS);
-    pending = unwatchedFiles(watcher, files);
-  }
-
-  assert.deepEqual(pending, [], `the watcher never armed these files in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms)`);
-}
-
-/**
- * Wait until the platform reports a marker written after a suite's setup. macOS
- * hands out file events late on a busy machine, so a watcher armed right after
- * the setup hears the setup as edits. This makes that rarer and no more: a file
- * written before the marker can still be reported after it, seconds late, so a
- * case judges what it heard. The marker is rewritten, as a fresh stream can miss one.
- * @returns {Promise<void>}
- */
-async function waitForFileEvents() {
-  const dir = mkTmp('omega-file-events-');
-  const timeoutMs = rebuildTimeoutMs();
-  const startedAt = Date.now();
-  let reported = false;
-  const watcher = fs.watch(dir, { recursive: true }, (event, file) => { reported ||= file === 'marker'; });
-
-  while (!reported && Date.now() - startedAt < timeoutMs) {
-    fs.writeFileSync(path.join(dir, 'marker'), String(Date.now()));
-    await setTimeout(POLL_MS);
-  }
-  watcher.close();
-
-  assert.ok(reported, `no file event was reported in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms)`);
-}
-
-/**
  * Run one case's Eleventy watch, started the way `omega dev` starts it, and hand back its
- * edits, judged by what the watcher heard. It stops when the case ends, between builds.
+ * edits, each judged by the build that held it. It stops when the case ends, between builds.
  * @param {object} t - the case's context
  * @param {object} options
  * @param {string} options.src - the input folder
  * @param {string} options.out - the output folder
  * @param {function} options.config - the suite's own `config:` callback
- * @param {string[]} options.files - the files the watcher must list before the first edit
  * @param {function} options.cleanup - the suite's own teardown, once the watch is still
- * @returns {Promise<{ elev: object, page: function, edit: function, quiet: function }>}
+ * @returns {Promise<{ elev: object, page: function, edit: function }>}
  */
 async function watchEleventy(t, options) {
-  const { src, out, config, files, cleanup } = options;
+  const { src, out, config, cleanup } = options;
   const Eleventy = require('@11ty/eleventy').default;
-  // Each batch of changed files the watcher took since the last edit began, with the config runs it caused
+  // Each batch of changed files Eleventy took since the last edit began: the config runs it
+  // caused, and whether Eleventy is through with it, the reload of its server included
   const batches = [];
-  let taken = 0;
+  let running = null;
   let edits = 0;
 
   const elev = new Eleventy(src, out, {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
-      // A config reset runs this before another batch can start, so the run is the newest batch's
-      if (batches.length) batches.at(-1).configRuns += 1;
+      if (running) running.configRuns += 1;
       eleventyConfig.on('eleventy.beforeWatch', (queue) => {
-        taken += 1;
-        batches.push({ files: queue.map((file) => path.resolve(file)), configRuns: 0 });
+        running = { files: queue.map((file) => path.resolve(file)), configRuns: 0, ended: false };
+        batches.push(running);
+      });
+      eleventyConfig.on('eleventy.afterwatch', () => {
+        running.ended = true;
+        running = null;
       });
       return config(eleventyConfig);
     },
   });
 
   const builds = recordBuilds(elev);
-
-  // The first build and one per batch have ended. The manager alone is no answer: a
-  // config reset replaces it in the middle of the build it serves.
-  const idle = () => builds.state.finished === 1 + taken && !elev.watchManager.isBuildRunning();
-
-  const idleFor = (polls) => waitForQuiet({ events: () => taken, describe: builds.describe, idle, polls });
-  const quiet = () => idleFor(QUIET_POLLS);
   const page = (file = 'index.html') => fs.readFileSync(path.join(out, file), 'utf8');
 
   /**
-   * Save an edit: once the watcher heard it, the page must carry it. The batches handed back
-   * held it ALONE: a file reported late can share the rebuild and reset the config by its own
-   * right, so an edit that was served is then made once more, under a new mark.
+   * Save an edit once: the build that held it has put it on the page, and no build held a
+   * file the edit did not write.
    * @param {object} edited
    * @param {function} edited.save - (mark) => the files it wrote, the one that carries the edit first
    * @param {function} edited.shows - (mark) => what the page must then match
    * @param {string} edited.message - what this edit is proving
    * @param {string} [edited.file] - the built page
-   * @param {boolean} [edited.resave] - false for a case about the first save being heard
-   * @returns {Promise<{ mark: string, batches: object[] }>} the mark that landed, and the batches that held it
+   * @returns {Promise<{ mark: string, batches: object[] }>} the edit's mark, and the batches that held it
    */
-  async function edit({ save, shows, message, file, resave }) {
-    const timeoutMs = rebuildTimeoutMs();
-    const startedAt = Date.now();
+  async function edit({ save, shows, message, file }) {
+    batches.length = 0;
+    edits += 1;
+    const mark = `EDIT-${edits}`;
+    const own = save(mark);
 
-    for (;;) {
-      // From a quiet loop, every batch that follows started after the save and read what it wrote
-      if (batches.length) await quiet();
-      batches.length = 0;
-      edits += 1;
-      const mark = `EDIT-${edits}`;
-      let own;
-      await saveUntilHeard({
-        save: () => { own = save(mark); },
-        heard: () => batches.some((batch) => batch.files.includes(own[0])),
-        message,
-        resave,
-      });
-      await idleFor(1);
-      assert.match(page(file), shows(mark), `${message}; ${builds.describe()}`);
+    await t.waitFor(() => assert.ok(
+      batches.some((batch) => batch.ended && batch.files.includes(own[0])),
+      `${message}: no build has held the save; ${builds.describe()}`,
+    ), { timeout: rebuildTimeoutMs() });
+    assert.match(page(file), shows(mark), `${message}; ${builds.describe()}`);
+    assert.deepStrictEqual(batches.flatMap((batch) => batch.files).filter((name) => !own.includes(name)), [], `${message}: only what was saved is built`);
 
-      if (batches.every((batch) => batch.files.length && batch.files.every((name) => own.includes(name)))) return { mark, batches: batches.slice() };
-      assert.ok(Date.now() - startedAt < timeoutMs, `${message}: no rebuild held the edit alone in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms): ${JSON.stringify(batches)}`);
-    }
+    return { mark, batches: batches.slice() };
   }
 
-  await waitForFileEvents();
   await elev.init();
   await watchInBatches(elev);
   t.after(async () => {
     try {
-      await quiet();
-    } finally {
       await elev.stopWatch();
+      // The watch stops at once, and a build that runs still reads and writes
+      await t.waitFor(() => assert.strictEqual(running, null, builds.describe()), { timeout: rebuildTimeoutMs() });
+    } finally {
+      cleanup();
     }
-    // An event already in hand when the watcher closed still starts its build
-    await quiet();
-    cleanup();
   });
-  await waitForWatched({ watcher: elev.watcher, files });
 
-  return { elev, page, edit, quiet };
+  return { elev, page, edit };
 }
 
 module.exports = {
@@ -405,8 +254,5 @@ module.exports = {
   buildRecorder,
   recordBuilds,
   waitForRebuild,
-  saveUntilHeard,
-  waitForQuiet,
-  waitForFileEvents,
   watchEleventy,
 };

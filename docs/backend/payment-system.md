@@ -48,6 +48,9 @@ The webhook body is still read for **identifiers** — which event, which resour
 | `sub.current_period_start`, `_end`, `sub.plan` | the same period names, and the price, on `sub.items.data[0]` |
 | `charge.refunds` | the same field, asked for with `expand: ['refunds']` |
 
+- **Whose payment a charge is**: `ownerOfCharge(charge, { customer, invoice, ctx })` on the same library, the first `uid` on the customer, the charge, its payment intent, its invoice or its subscription.
+  - The subscription is read only when no other holds one. One that cannot be read is an error line and names nobody.
+
 ### A webhook is placed by the provider's record, not its payload
 
 - Stripe builds each event in the version its endpoint was created with, so one brand's payloads may carry the old shape and the next one's the new.
@@ -66,6 +69,8 @@ The webhook body is still read for **identifiers** — which event, which resour
 ### A lookup that DOES answer says whose event it is
 
 The same rule, one step further in: on a successful lookup the uid comes from `library.getUid(resource)` — the record the provider answered with — and the payload's uid is only what that is **cross-checked** against. Reading the payload's uid first meant an event naming a REAL subscription id with a different `metadata.uid` moved that subscription onto whatever uid the caller typed ([#509](https://github.com/omegajs-dev/omega/issues/509)). Every provider's resource carries the uid this framework put on it: Stripe `metadata.uid`, PayPal `custom_id`, Chargebee `meta_data`/`cf_uid`, Coinbase Commerce `metadata.uid`.
+
+- Two records hold it in two places. A Stripe invoice's is `parent.subscription_details.metadata.uid`, Stripe's copy of the subscription's, then its own `metadata.uid`. A PayPal order's `custom_id` is the one on its purchase unit, then its own.
 
 | The provider's record | The payload | What the pipeline does |
 |---|---|---|
@@ -301,7 +306,7 @@ The `transitions/index.js` module compares the **before** state (current `users/
 
 **A detected transition is CLAIMED before anything acts on it** ([#665](https://github.com/omegajs-dev/omega/issues/665)): a transaction writes `payments-orders/{orderId}.transitions.<name>` = `{ eventId, status, timestamp, timestampUNIX }`, and an event that finds the field already there acts on nothing. Detection is a diff, so two webhooks for one checkout in flight together (Stripe's `customer.subscription.created` and `invoice.payment_succeeded`, one second apart) both read `basic` and both detect `new-subscription` — the claim is what makes only one of them act on it. One claim per order per transition NAME, so the order's later transitions still fire.
 
-**A claim carries its outcome, and a `failed` one is retakeable.** `status` is `claimed` while the run holds it, `done` once that run got through all three effects below, and `failed` beside the webhook doc's own failure stamp. A winner can throw AFTER claiming — the batch that writes the subscription, the order and the intent comes after the dispatch — and the frequent cron then re-runs that same event id ([below](#payments-webhooks-retry-state)). Against a claim with no outcome on it, the retry was refused by its own claim forever: no order email, no analytics, no marketing sync, and no subscription, for a customer who paid. `failed` is the one reclaimable state here for the same reason it is the one reclaimable state on the webhook doc and on a dispute alert; a `claimed` or `done` record refuses whoever asks, including the event holding it.
+**A claim carries its outcome, and a `failed` one is retakeable.** `status` is `claimed` while the run holds it, `done` once that run got through all three effects below, and `failed` beside the webhook doc's own failure stamp. A winner can throw AFTER claiming (the batch that writes the subscription, the order and the intent comes after the dispatch), and the frequent cron then re-runs that same event id ([below](#payments-webhooks-retry-state)). Against a claim with no outcome on it, the retry was refused by its own claim forever: no order email, no analytics, no marketing sync, and no subscription, for a customer who paid. `failed` is the one reclaimable state here for the same reason it is the one reclaimable state on the webhook doc ([a dispute alert's rule](#disputes) is its own); a `claimed` or `done` record refuses whoever asks, including the event holding it.
 
 **And a claim only speaks for ten minutes** (`CLAIM_WINDOW_MS`, exported by `transitions/index.js`). The race it settles is SECONDS wide and the retry that re-runs a failed event is minutes wide, while the order id is stable for the subscription's whole life — so every transition that can happen twice re-detects a name the order already carries: a second dunning cycle's `payment-failed`, a `cancellation-requested` after an uncancel, a second `plan-changed`. Unbounded, the first claim swallowed all of them for as long as the subscription lasted. A claim older than the window is retaken whatever its status; a fresher one from another event still refuses, which is what makes the concurrent pair above resolve to one.
 
@@ -527,6 +532,30 @@ The refund window is 6 months on both subjects, measured from the subscription's
 
 What the pipeline then does with the refund webhook is in [A refund merges into the purchase](#a-refund-merges-into-the-purchase).
 
+## Disputes
+
+- `POST /payments/dispute-alert` takes the early word of a dispute from Chargeblast and saves it as `payments-disputes/{alertId}`. A trigger finds the charge, gives the money back, ends the subscription and mails the brand.
+- **A dispute moves money only on the charge the alert names, or on the only charge that fits.** A charge fits when all of this is true:
+  - it succeeded;
+  - it has the alert's amount and the last 4 digits of its card;
+  - it was made within two days of the alert's date;
+  - it belongs to the alert's PaymentIntent, when the alert names one.
+
+| What is found | The dispute's `status` | The mail's subject |
+|---|---|---|
+| The one charge | `resolved` | `Dispute Alert: Matched` |
+| None that fits, or a named charge that Stripe does not have or that did not succeed | `no-match` | `Dispute Alert: Unmatched` |
+| Several that fit, or a read that fails | `failed` | `Dispute Alert: Failed` |
+
+- Nothing is refunded in the last two rows. A named charge Stripe does not have is never searched for: what a search finds then is another charge.
+- The failed mail gives the reason, under the line `Could not be handled: look at this dispute by hand in Stripe.` Where a run fails after the refund, the mail and the dispute's record say what was done too.
+- The mail's `Method:` says how the charge was found: `charge-id`, the one the alert names, or `amount-and-card`, the only one that fits.
+- **The person** is the one [the charge's records name](#stripe-is-spoken-to-in-one-stated-api-version). A payment nobody is named on is refunded and ended all the same: `match.uid` is `null`, and the mail says `unknown`.
+- **An alert is worked off once, and a plain repeat is a duplicate.** Two kinds are taken again:
+  - a `failed` one with its next delivery, unless its money went back already (`actions.refund` is `success`): **a refund that was made is never made again**;
+  - a `no-match` one when a later delivery names the charge or the payment.
+- Only Stripe and the [test provider](#the-dispute-test-provider) have a dispute part. An alert of any other service ends as `failed`, with `Unsupported dispute provider: <name>`.
+
 ## Provider capabilities
 
 What each provider CAN do has one home: one capability descriptor per provider, exported by `libraries/payment/providers/index.js` (`PAYMENT_PROVIDERS`, and `paymentProvider(id)`, which answers `null` for an id no row has, the same two names @omega.js/config exports) ([#849](https://github.com/omegajs-dev/omega/issues/849)). Every backend decision about a provider reads its row, never its name, and the checkout page reads the SAME rows, so a button the page offers is a checkout the backend accepts. The rows are authored in `@omega.js/config`, because that is the one package both surfaces reach: the backend registry re-exports them under the same names, and `clientConfig()` bakes them into the browser config as `payment.capabilities` ([docs/web/index.md](../web/index.md)).
@@ -696,9 +725,9 @@ Products are resolved differently per provider, but always end up matching a pro
 
 ## Provider-Specific Details
 
-**Stripe:** Uses `metadata.uid` and `metadata.orderId` on subscriptions for UID/order resolution.
+**Stripe:** Uses `metadata.uid` and `metadata.orderId` of the record at hand, a subscription, a session, a charge or an invoice, for UID/order resolution ([an invoice's](#a-lookup-that-does-answer-says-whose-event-it-is)).
 
-**PayPal:** Uses `custom_id` field on subscriptions with format `uid:{uid},orderId:{orderId}`. Product resolution fetches the plan from the subscription, then gets `product_id` from the plan. Plans are scoped by `product_id` query param to avoid cross-brand matches on shared PayPal accounts.
+**PayPal:** Uses the `custom_id` of a subscription or an order, with format `uid:{uid},orderId:{orderId}` ([where an order holds it](#a-lookup-that-does-answer-says-whose-event-it-is)). Product resolution fetches the plan from the subscription, then gets `product_id` from the plan. Plans are scoped by `product_id` query param to avoid cross-brand matches on shared PayPal accounts.
 
 ### Coinbase Commerce (crypto) is one-time only
 
@@ -812,6 +841,14 @@ Key rules:
 | `payments-webhooks/{eventId}` | Provider event ID | Webhook processing state + transition result + `refusal`, the stamp on an event the pipeline REFUSED to act on ([above](#a-refund-with-no-purchase-behind-it-is-refused-not-minted)). One of five reasons: `resource-not-found`, `uid-mismatch`, `refund-not-linked`, `refund-without-order`, `user-without-auth` |
 | `payments-orders/{orderId}` | Order ID | Unified order data (single source of truth for orders) |
 | `users/{uid}.subscription` | User UID | Current subscription state (subscriptions only) |
+
+### The orders, for an admin
+
+- `GET /payments/orders` lists the orders of every account, the newest first, or reads one by its `id`. It answers in [the shape every list has](routes.md#the-shape-of-a-records-routes), 20 at a time unless `limit` says another number.
+- Each order is the summary its buyer sees on `GET /user/orders`, with `owner` and `resourceId`, the payment service's own id, beside it. So it holds no address, no IP and nothing that service sent.
+  - One helper makes both, `libraries/payment/order-summary.js`. Who needs the rest reads the document through [the raw database routes](firestore.md#the-raw-database-routes).
+- It has no filter. One person's orders are `GET /user/orders` with their `uid`.
+- An order with no created date is missing from the list, and reads by its `id`.
 
 ### payments-webhooks retry state
 
@@ -996,7 +1033,7 @@ Every scenario in [#212](https://github.com/omegajs-dev/omega/issues/212)'s spec
 | 6 | trial: claim, convert, cancel mid-trial, lapse | `events/payments/trials/journey-trial.test.js`, `events/payments/trials/journey-cancel.test.js`, `events/payments/trials/lapse-sweep.test.js`, `events/payments/trials/lapse-sweep-staleness.test.js`, `routes/payments/trial-eligibility.test.js` |
 | 7 | dunning: decline → retry → recovery → cancel | `events/payments/checkout/journey-decline.test.js`, `events/payments/journey-suspend.test.js`, `events/payments/journey-failure.test.js`, `events/payments/cancel/journey-winback-decline.test.js`; rules 3, 3b, 4, 5 |
 | 8 | payment-method update mid-subscription | `events/payments/webhooks/ordering.test.js` (`a-payment-method-update-refreshes-state-and-emails-nobody`), `routes/payments/portal.test.js`, `portal-return-url.test.js` |
-| 9 | chargebacks / disputes → forced cancel | `events/payments/journey-dispute.test.js` (end to end), `routes/payments/dispute-alert.test.js`, `dispute-email-status.test.js`, `dedup-race.test.js` |
+| 9 | chargebacks / disputes → forced cancel | `events/payments/journey-dispute.test.js` (end to end), `events/payments/stripe-dispute-match.test.js` (which charge, and whose), `routes/payments/dispute-alert.test.js`, `dispute-email-status.test.js`, `dedup-race.test.js` |
 | 10 | webhook robustness: duplicates, ordering, unknown types | `events/payments/webhooks/ordering.test.js`, `dedup-race.test.js`, `events/payments/webhooks/retry-sweep.test.js`, `events/payments/webhooks/atomic-writes.test.js`, `routes/payments/webhooks/endpoint.test.js`, `test-processor-doc-shape.test.js`; real deliveries in `test/stripe-live/subscription-lifecycle.test.js` (opt-in lane) |
 | 11 | abandoned checkout — no residue | `events/payments/checkout/journey-abandoned.test.js`; the reminder sweep's activity rule in `events/payments/checkout/abandoned-cart-activity.test.js` |
 | 12 | account deletion with an active subscription | `test/routes/user/delete.test.js` (deletion is REFUSED while a paid subscription stands) |

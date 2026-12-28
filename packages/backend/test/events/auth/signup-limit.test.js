@@ -49,11 +49,11 @@ const HOOK = `export default async ({ omega, user }) => {
 
 const UID = 'user-647';
 
-/** What the trigger is handed of a sign-up of `email` from IP, `sentAgo` milliseconds after Google sent the call. */
-const signUpOf = ({ email = 'someone@example.com', sentAgo = 0 } = {}) => ({
+/** What the trigger is handed of a sign-up of `email` from `ip`, `sentAgo` milliseconds after Google sent the call. */
+const signUpOf = ({ email = 'someone@example.com', ip = IP, sentAgo = 0 } = {}) => ({
   user: { uid: UID, email },
   // Google names the time in this form
-  context: { ipAddress: IP, timestamp: new Date(Date.now() - sentAgo).toUTCString() },
+  context: { ipAddress: ip, timestamp: new Date(Date.now() - sentAgo).toUTCString() },
 });
 
 /**
@@ -120,6 +120,16 @@ describe('resolveSignupLimit(): per-IP daily signup cap from config', () => {
 
     assert.strictEqual(thrown instanceof HttpsError, true, 'a rate limit is the one thing this catch is for');
     assert.strictEqual(thrown.code, 'resource-exhausted');
+  });
+
+  test('one network is one caller: its addresses share the cap', async () => {
+    const { signUp } = await ownBackend();
+
+    assert.strictEqual(await signUp({ ip: '2001:db8:1:2::1' }), undefined);
+    assert.strictEqual(await signUp({ ip: '2001:db8:1:2::2' }), undefined);
+
+    assert.strictEqual((await signUp({ ip: '2001:db8:1:2::3' }))?.code, 'resource-exhausted');
+    assert.strictEqual(await signUp({ ip: '2001:db8:1:3::1' }), undefined, 'another network has its own');
   });
 });
 

@@ -182,7 +182,7 @@ describe('watch-ready', () => {
       packagesDir,
       packages: [], // no fs watchers — poke() is the seam the real ones call
       dependents: [{ name: 'web', dir: path.join(packagesDir, 'web') }],
-      debounceMs: 10,
+      quietMs: 10,
       runPrepare: async () => { heldDuringPrepare = local.vendorPropagationActive(root); },
     });
 

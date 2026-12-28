@@ -34,7 +34,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 ## A relaunch opens no link again
 
 - `omega.relaunch()` and the menu's Relaunch start the app with the same arguments, but without the app's own links. So a link that started the app opens once.
-- `electron.app.relaunch()` in code of your own keeps the whole start line, the link included. Call `omega.relaunch()`.
+- `electron.app.relaunch()` in code of your own keeps the whole start line, the link included, and starts the app again even after a quit that was called off. Call `omega.relaunch()`.
 
 ## The link types
 
@@ -151,7 +151,7 @@ app.on('second-instance', (event, argv, cwd, additionalData) => {
 app.on('second-instance', (event, argv, cwd, additionalData) => additionalData.argv);
 ```
 
-- Never parse the event's own `argv` for flags: Chromium re-serializes it (switches first, its own spliced in, the values detached at the end), so a `--message two` launch arrives with the value detached from the flag.
+- Never parse the event's own `argv` for flags: Chromium re-serializes it (switches first, its own spliced in, the values detached at the end), so a `--message two` launch arrives with the value detached from the flag. On Windows it also writes the flag names in small letters.
 
 ### Turning the lock off
 
@@ -168,7 +168,7 @@ omega.deepLink.dispatch('myapp://user/profile/42');
 // Once the app is ready, its routes run at once, with ctx.source 'manual'
 ```
 
-- `test/boot/link-launch.test.js` plays omega's own list of trips into the built app: over `open-url`, and over real launches with the link on their start line ([test-boot-layer.md](test-boot-layer.md)).
+- `test/boot/launch/link-launch.test.js` plays omega's own list of trips into the built app: over `open-url`, and over real launches with the link on their start line ([test-boot-layer.md](test-boot-layer.md)).
 - `test/main/links/deep-link.test.js` holds omega's own routes, the window, and what a second launch brings. The patterns, the order and the wait are the client's suite, `packages/client/test/runtime/deep-link.test.js`.
 
 ## Implementation notes

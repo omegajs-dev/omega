@@ -2,13 +2,14 @@
  * Test: how a CMS request reaches the brand's repo (helpers/web-target.js).
  *
  * `resolveWebTarget()` is the one-or-many rule: the website's name is optional when
- * the brand has one, REQUIRED when it has several, and never guessed. `cmsContext()`
- * and `cmsWriteContext()` are the two doors every CMS route opens the repo through.
+ * the brand has one, REQUIRED when it has several, and never guessed. `sitePath()` keeps
+ * a file inside that website. `cmsContext()` and `cmsWriteContext()` are the two doors
+ * every CMS route opens the repo through.
  *
  * The configs are written to disk and read back through the backend loader, so the
  * target map is the one a deployed backend reads.
  */
-const { resolveWebTarget, cmsContext, cmsWriteContext } = require('../../dist/omega/helpers/web-target.js');
+const { resolveWebTarget, sitePath, cmsContext, cmsWriteContext } = require('../../dist/omega/helpers/web-target.js');
 const { ADMIN_USER, BLOGGER_USER, ONE_WEBSITE, TWO_WEBSITES, brandConfig } = require('../lib/_cms-target-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test, withEnv } = require('@omega.js/backend/test');
@@ -87,6 +88,20 @@ describe('resolveWebTarget: which website a CMS request writes into', () => {
     assert.ok(error, 'content cannot land in a brand that runs no website');
     assert.strictEqual(error.code, 400);
     assert.match(error.message, /declares no web target/);
+  });
+});
+
+describe('sitePath: a file of a website, from the root of the repo', () => {
+  test('a-path-inside-the-website-lands-in-its-folder-dots-in-a-name-included', () => {
+    for (const path of ['package.json', 'src/assets/data/authors.json', '.github/workflows/build.yml']) {
+      assert.strictEqual(sitePath(TARGET, path), `targets/web/${path}`);
+    }
+  });
+
+  test('a-path-that-leaves-the-website-or-has-an-empty-part-is-a-400-however-it-is-spelled', () => {
+    for (const path of ['', '..', '../backend/package.json', 'src/../../backend/package.json', 'src/..', '/', '/src/x.json', 'src//x.json']) {
+      assert.throws(() => sitePath(TARGET, path), { code: 400, message: 'Invalid path: it must stay inside targets/web' }, `${path}`);
+    }
   });
 });
 

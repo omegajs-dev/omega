@@ -1,10 +1,10 @@
 /**
- * Certificates service tests — the four Apple operations against a
- * URL-level recording fake of the App Store Connect client, with the LOCAL
- * pipeline kept real: openssl generates the fixture key/CSR/DER cert, CSR
- * generation and .p12 export run for real, and JWT signing is verified
- * with node:crypto. The keychain import is always a recorder — tests never
- * touch the real macOS keychain. Proves skip semantics, the converged
+ * Certificates service tests: the Apple operations against a
+ * URL-level recording fake of the App Store Connect client (lib/apple-fixtures.js; the
+ * push keys and the listed apps have suites of their own), with the LOCAL
+ * pipeline kept real: openssl generates the fixture key/CSR/DER cert, and CSR
+ * generation and .p12 export run for real. The keychain import is always a
+ * recorder: tests never touch the real macOS keychain. Proves skip semantics, the converged
  * zero-mutation run, CSR reuse (the private key pairs with the issued
  * cert), manual-cert warning flow, bundle-ID/capability/profile
  * reconciliation, and the dry-run zero-write guarantee.
@@ -12,13 +12,11 @@
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { execSync } = require('node:child_process');
-const { generateKeyPairSync, verify } = require('node:crypto');
+const fs = require('node:fs');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
-const { signJwt } = require('../../../src/lib/jwt.js');
-const { API_BASE } = require('../../../src/services/certificates/lib/apple-api.js');
 const { PORTAL_CREATE_URL } = require('../../../src/services/certificates/lib/manual-walkthrough.js');
 const opener = require('@omega.js/devkit/open');
 const { mintCert } = require('@omega.js/devkit/test/mint-cert');
@@ -27,21 +25,16 @@ const { openTtyPrompt } = require('../../lib/interactive.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { APPLE_CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
 const { snapshot } = require('../../lib/tree-snapshot.js');
-const service = require('../../../src/services/certificates/index.js');
+const {
+  APPLE_KEYS, BRAND_ID, BRAND_NAME, BUNDLE_IDENTIFIER, FUTURE,
+  stageBrand, appleDirOf, stageP8, stageHome, brandConfig, fakeApple, bundleRecord, runService, ONLY, changesOf,
+} = require('../../lib/apple-fixtures.js');
 
 // Tests must never see real credentials from the shell environment
 applyEnv(APPLE_CREDENTIAL_NAMES);
 
-const APPLE_KEYS = { APPLE_API_ISSUER: 'issuer-test', APPLE_API_KEY_ID: 'TESTKEY', APPLE_TEAM_ID: 'TEAMTEST12' };
-
-const BRAND_ID = 'fixture-brand';
-const BRAND_NAME = 'Fixture Brand';
-const PREFIX = 'com.fixture';
-// composeBundleId: brand-id dashes become dots (Android-safe segments)
-const BUNDLE_IDENTIFIER = 'com.fixture.fixture.brand';
 const ALL_TYPES = DEFAULTS.certificates.providers.apple.certificates.map((c) => c.type);
 const AUTOMATED_TYPES = DEFAULTS.certificates.providers.apple.certificates.filter((c) => !c.manual).map((c) => c.type);
-const FUTURE = new Date(Date.now() + 300 * 24 * 3600 * 1000).toISOString();
 
 // ─── Real openssl fixture material (one key, self-signed DER cert, CSR) ─────
 // The cert derives from FIXTURE_KEY, so `openssl pkcs12 -export` accepts the
@@ -89,72 +82,6 @@ function cleanCSR(csr) {
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-function stageBrand() {
-  return mkTmp('omega-certs-brand-');
-}
-
-function appleDirOf(root) {
-  return join(root, '.omega', 'certificates', 'apple');
-}
-
-function brandConfig({ certificates = {}, apple = {}, targets = { desktop: { type: 'desktop' } } } = {}) {
-  return {
-    brand: { id: BRAND_ID, name: BRAND_NAME, url: 'https://fixture-brand.test' },
-    targets,
-    certificates: certificates === false ? false : {
-      ...structuredClone(DEFAULTS.certificates),
-      ...certificates,
-      providers: { apple: { ...structuredClone(DEFAULTS.certificates.providers.apple), bundleIdPrefix: PREFIX, ...apple } },
-    },
-  };
-}
-
-function fakeSecrets(overrides = {}) {
-  return {
-    issuerId: 'ISSUER-TEST',
-    keyId: 'KEY-TEST',
-    teamId: 'TEAMTEST12',
-    privateKeyPath: null,
-    certificatePassword: 'fixture-pass',
-    keychainPassword: null,
-    ...overrides,
-  };
-}
-
-/**
- * URL-level recording fake of the App Store Connect client. paginate
- * responses key by path ('certificates'), request responses by
- * '<METHOD> <path>'. Unconfigured calls throw LOUDLY.
- */
-function fakeApple(responses = {}) {
-  const client = { calls: [] };
-
-  function resolve(key, ...args) {
-    if (!(key in responses)) {
-      throw new Error(`fakeApple: unexpected call ${key}`);
-    }
-    const responder = responses[key];
-    return structuredClone(typeof responder === 'function' ? responder(...args) : responder);
-  }
-
-  client.paginate = async (url) => {
-    const path = url.replace(`${API_BASE}/`, '').split('?')[0];
-    client.calls.push({ method: 'GET', path });
-    return resolve(path, url);
-  };
-
-  client.request = async (url, options = {}) => {
-    const method = (options.method || 'GET').toUpperCase();
-    const path = url.replace(`${API_BASE}/`, '').split('?')[0];
-    const body = options.body ? JSON.parse(options.body) : undefined;
-    client.calls.push({ method, path, body });
-    return resolve(`${method} ${path}`, url, options);
-  };
-
-  client.mutations = () => client.calls.filter((c) => c.method !== 'GET');
-  return client;
-}
-
 function fakeKeychain() {
   const recorder = { calls: [] };
   recorder.fn = (opts) => {
@@ -168,13 +95,24 @@ function certRecord(type, id = `cert-${type}`) {
   return { id, type: 'certificates', attributes: { certificateType: type, expirationDate: FUTURE } };
 }
 
-function bundleRecord(id = 'bundle-1') {
-  return { id, type: 'bundleIds', attributes: { identifier: BUNDLE_IDENTIFIER, name: BRAND_NAME, platform: 'IOS' } };
+/** Apple's record of a profile: made for the brand's own identifier and good, unless the case says otherwise. */
+function profileRecord(profileType, name, id = `profile-${profileType}`, { bundleId = 'bundle-1', expirationDate = FUTURE, profileState = 'ACTIVE' } = {}) {
+  return {
+    id,
+    type: 'profiles',
+    attributes: { name, profileType, expirationDate, profileState, uuid: `uuid-of-${id}` },
+    relationships: { bundleId: { data: { type: 'bundleIds', id: bundleId } } },
+  };
 }
 
-function profileRecord(profileType, name, id = `profile-${profileType}`) {
-  return { id, type: 'profiles', attributes: { name, profileType, expirationDate: FUTURE } };
-}
+/** Apple's list of profiles, which names the identifier of each one only to a caller that asks for it. */
+const profileList = (...records) => (url) => records.map((record) => (new URL(url).searchParams.get('include') === 'bundleId' ? record : { ...record, relationships: { bundleId: {} } }));
+
+/** The file of a profile, the readable part of it. */
+const profileFile = ({ attributes }) => `signed<key>UUID</key><string>${attributes.uuid}</string>`;
+
+/** Apple's answer that carries a profile's file. */
+const profileDownload = (record) => ({ data: { attributes: { profileContent: Buffer.from(profileFile(record)).toString('base64') } } });
 
 /** Stage a local .cer (+ paired key, + fresh .p12) as a converged brand has. */
 function stageLocalCert(root, type, { key = true, p12 = true, cert = FIXTURE_CERT_DER } = {}) {
@@ -187,48 +125,6 @@ function stageLocalCert(root, type, { key = true, p12 = true, cert = FIXTURE_CER
     // Written after the .cer → newer mtime → exportToP12 no-ops (fresh)
     jetpack.write(join(dir, 'certificates', `${type}.p12`), Buffer.from('fixture-p12'));
   }
-}
-
-function runService(config, { root, client, options = {}, keychain, secrets, operations = OPERATIONS.certificates, serviceData = {}, home, companyRoot = null } = {}) {
-  return service.run({
-    brandId: BRAND_ID,
-    brandRoot: root,
-    companyRoot,
-    brandConfig: config,
-    brand: { id: BRAND_ID, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
-    targets: [],
-    operations,
-    // The downloads are read from the home the env names
-    options: { env: ownEnv(home ? { HOME: home } : {}), ...options },
-    serviceData,
-    appleClient: client,
-    appleSecrets: client ? (secrets ?? fakeSecrets()) : undefined,
-    // Default to a silent fake so no test can ever touch the real keychain
-    keychainImport: keychain || (() => ({ imported: 0, skipped: 0, failed: 0 })),
-  });
-}
-
-/** A home of the case's own, and the Downloads folder the walkthroughs read in it. */
-function stageHome() {
-  const home = mkTmp('omega-certs-home-');
-  const downloads = join(home, 'Downloads');
-  jetpack.dir(downloads);
-  return { home, downloads };
-}
-
-const ONLY = (name) => OPERATIONS.certificates.filter((o) => o.name === name);
-
-/** Each change of a run at Apple: its step, and how it ended. */
-const changesOf = (result) => result.changes.map(({ operation, status }) => [operation, status]);
-
-// ─── CSC_KEY_PASSWORD generation ─────────────────────────────────────────────
-
-function stageP8(root) {
-  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  jetpack.write(
-    join(appleDirOf(root), 'AuthKey_TESTKEY.p8'),
-    privateKey.export({ type: 'pkcs8', format: 'pem' }),
-  );
 }
 
 // ─── Manual-cert interactive walkthrough ─────────────────────────────────────
@@ -249,6 +145,9 @@ function issueCert({ keyPath, cn, outPath }) {
 // packages/config/test/brand/bundle-id.test.js: one derivation for the id this
 // service registers and the id the desktop build signs under.
 
+const DECLARED_ID = 'com.fixture.oldapp';
+const DECLARING = { desktop: { type: 'desktop', app: { appId: DECLARED_ID } } };
+
 // ─── Profiles ────────────────────────────────────────────────────────────────
 
 const CERT_STATE = {
@@ -256,12 +155,17 @@ const CERT_STATE = {
   DEVELOPER_ID_APPLICATION_G2: { id: 'cert-devid', certificateType: 'DEVELOPER_ID_APPLICATION_G2', expirationDate: FUTURE },
 };
 const BUNDLE_STATE = { identifier: BUNDLE_IDENTIFIER, id: 'bundle-1', platforms: ['MACOS'] };
+const STORE_NAME = `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`;
+const STORE_PROFILE = profileRecord('MAC_APP_STORE', STORE_NAME);
+
+/** Where the App Store profile is kept under a brand or a company's folder. */
+const storeFile = (root) => join(appleDirOf(root), 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision');
 
 describe('certificates', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
-  test('certificates: registered after assets with the four apple operations', () => {
+  test('certificates: registered after assets with the five apple operations', () => {
     assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('assets') + 1], 'certificates');
-    assert.deepStrictEqual(OPERATIONS.certificates.map((o) => o.name), ['api-key', 'certificates', 'bundle-ids', 'profiles']);
+    assert.deepStrictEqual(OPERATIONS.certificates.map((o) => o.name), ['api-key', 'certificates', 'bundle-ids', 'push-keys', 'profiles']);
   });
 
   test('certificates: defaults pin — no company bundle prefix, G2-only manual types', () => {
@@ -328,6 +232,18 @@ describe('certificates', () => {
     assert.ok(env.CSC_KEY_PASSWORD === written, 'the run\'s env holds the password the .env does');
   });
 
+  // It exports no certificate, so there is nothing for a password to open
+  test('certificates: a brand that only lists apps gets no CSC_KEY_PASSWORD', async () => {
+    const root = stageBrand();
+    stageP8(root);
+    const env = ownEnv(APPLE_KEYS);
+    const config = brandConfig({ targets: { phone: { type: 'custom' } }, apple: { apps: [{ bundleId: 'com.fixture.phone' }] } });
+    const result = await runService(config, { root, operations: ONLY('api-key'), options: { env } });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual([jetpack.exists(join(root, '.env')), 'CSC_KEY_PASSWORD' in env], [false, false]);
+  });
+
   test('certificates: dry run never writes CSC_KEY_PASSWORD to .env', async () => {
     const root = stageBrand();
     stageP8(root);
@@ -340,7 +256,7 @@ describe('certificates', () => {
   });
 
   // ─── Converged full run ──────────────────────────────────────────────────────
-  test('certificates: a fully converged brand is a zero-mutation no-op across all four operations', async () => {
+  test('certificates: a fully converged brand is a zero-mutation no-op across all the operations', async () => {
     const root = stageBrand();
     for (const type of ALL_TYPES) {
       stageLocalCert(root, type);
@@ -348,15 +264,13 @@ describe('certificates', () => {
     const dir = appleDirOf(root);
     // Developer ID needs NO profile, so the converged set is the App
     // Store one alone.
-    jetpack.write(join(dir, 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision'), 'staged');
+    jetpack.write(storeFile(root), profileFile(STORE_PROFILE));
 
     const client = fakeApple({
       certificates: ALL_TYPES.map((type) => certRecord(type)),
       bundleIds: [bundleRecord()],
       'bundleIds/bundle-1/bundleIdCapabilities': [{ id: 'cap-1', attributes: { capabilityType: 'APPLE_ID_AUTH' } }],
-      profiles: [
-        profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`),
-      ],
+      profiles: profileList(STORE_PROFILE),
     });
     const keychain = fakeKeychain();
 
@@ -492,9 +406,9 @@ describe('certificates', () => {
 
   test('certificates: a profile the company holds is synced, not downloaded again', async () => {
     const companyRoot = mkTmp('omega-certs-company-');
-    jetpack.write(join(appleDirOf(companyRoot), 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision'), 'held');
+    jetpack.write(storeFile(companyRoot), profileFile(STORE_PROFILE));
 
-    const client = fakeApple({ profiles: [profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`)] });
+    const client = fakeApple({ profiles: profileList(STORE_PROFILE) });
 
     const result = await runService(brandConfig(), {
       root: stageBrand(), companyRoot, operations: ONLY('profiles'), client,
@@ -509,8 +423,8 @@ describe('certificates', () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
     const client = fakeApple({
-      profiles: [profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`, 'profile-1')],
-      'GET profiles/profile-1': { data: { attributes: { profileContent: Buffer.from('fixture-profile').toString('base64') } } },
+      profiles: profileList(STORE_PROFILE),
+      'GET profiles/profile-MAC_APP_STORE': profileDownload(STORE_PROFILE),
     });
 
     const result = await runService(brandConfig(), {
@@ -518,7 +432,7 @@ describe('certificates', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision')), 'fixture-profile');
+    assert.strictEqual(jetpack.read(storeFile(companyRoot)), profileFile(STORE_PROFILE));
     assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
   });
 
@@ -592,7 +506,10 @@ describe('certificates', () => {
 
       assert.strictEqual(result.status, 'success');
       // The .p8 MOVED out of Downloads into the COMPANY signing tree
-      assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'AuthKey_TEST123AB.p8')), 'fixture-p8-key');
+      const filed = join(appleDirOf(companyRoot), 'AuthKey_TEST123AB.p8');
+      assert.strictEqual(jetpack.read(filed), 'fixture-p8-key');
+      // A browser leaves a download every user of the computer can read. Windows keeps no such mode
+      if (process.platform !== 'win32') assert.strictEqual(fs.statSync(filed).mode & 0o777, 0o600);
       assert.strictEqual(jetpack.exists(join(downloads, 'AuthKey_TEST123AB.p8')), false);
       // The shared .p12 password landed in the COMPANY .env (the env chain
       // loads it under every sibling brand's own .env)
@@ -904,6 +821,55 @@ describe('certificates', () => {
     assert.doesNotMatch(readConfigSource(root), /bundleIdPrefix/);
   });
 
+  // The app is signed under the id it declares, so that is the one Apple has to know
+  test('certificates: the id a desktop app declares is the one registered, with its capabilities, and the one the profiles get', async () => {
+    const client = fakeApple({
+      bundleIds: [],
+      'POST bundleIds': { data: bundleRecord('bundle-new', DECLARED_ID) },
+      'POST bundleIdCapabilities': { data: { id: 'cap-new' } },
+    });
+
+    const result = await runService(brandConfig({ targets: DECLARING, apple: { capabilities: ['APPLE_ID_AUTH', 'ICLOUD'] } }), { root: stageBrand(), client, operations: ONLY('bundle-ids') });
+
+    assert.strictEqual(result.status, 'success');
+    const [created, ...capabilities] = client.mutations();
+    assert.deepStrictEqual([created.path, created.body.data.attributes.identifier], ['bundleIds', DECLARED_ID]);
+    assert.deepStrictEqual(capabilities.map(({ path, body }) => [path, body.data.attributes.capabilityType, body.data.relationships.bundleId.data.id]), [
+      ['bundleIdCapabilities', 'APPLE_ID_AUTH', 'bundle-new'],
+      ['bundleIdCapabilities', 'ICLOUD', 'bundle-new'],
+    ]);
+    assert.deepStrictEqual(result.state.bundleId, { identifier: DECLARED_ID, id: 'bundle-new', platforms: ['MACOS'] });
+  });
+
+  test('certificates: a declared id Apple holds with its capabilities is left as it is', async () => {
+    const client = fakeApple({
+      bundleIds: [bundleRecord('bundle-old', DECLARED_ID)],
+      'bundleIds/bundle-old/bundleIdCapabilities': [{ id: 'cap-1', attributes: { capabilityType: 'APPLE_ID_AUTH' } }],
+    });
+
+    const result = await runService(brandConfig({ targets: DECLARING }), { root: stageBrand(), client, operations: ONLY('bundle-ids') });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(client.mutations(), []);
+    assert.strictEqual(result.state.bundleId.id, 'bundle-old');
+  });
+
+  test('certificates: a brand with a declared id is never asked for a prefix: a headless run registers it, warns of nothing and writes nothing to the config', async () => {
+    const source = '{\n  brand: { id: "fixture-brand" },\n}\n';
+    const root = makeBrandRoot(source);
+    const client = fakeApple({
+      bundleIds: [],
+      'POST bundleIds': { data: bundleRecord('bundle-new', DECLARED_ID) },
+      'POST bundleIdCapabilities': { data: { id: 'cap-new' } },
+    });
+
+    const result = await runService(brandConfig({ targets: DECLARING, apple: { bundleIdPrefix: null } }), { root, client, operations: ONLY('bundle-ids') });
+
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(client.mutations()[0].body.data.attributes.identifier, DECLARED_ID);
+    assert.strictEqual(readConfigSource(root), source);
+  });
+
   test('certificates: a missing capability on an existing bundle ID is added', async () => {
     const client = fakeApple({
       bundleIds: [bundleRecord()],
@@ -990,6 +956,97 @@ describe('certificates', () => {
     assert.strictEqual(written, 'fixture-profile');
   });
 
+  // A brand that changes its identifier keeps its name, so its old profile has the new one's name
+  test('certificates: a profile of another app id is none: a new one is made for the brand\'s own and takes the place of the file here, and nothing is deleted', async () => {
+    const root = stageBrand();
+    const old = profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-old', { bundleId: 'bundle-old' });
+    const fresh = profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-new');
+    jetpack.write(storeFile(root), profileFile(old));
+    const client = fakeApple({
+      profiles: profileList(old),
+      'GET profiles/profile-old/bundleId': { data: bundleRecord('bundle-old', DECLARED_ID) },
+      'POST profiles': { data: fresh },
+      'GET profiles/profile-new': profileDownload(fresh),
+    });
+
+    const result = await runService(brandConfig(), { root, client, operations: ONLY('profiles'), serviceData: { bundleId: BUNDLE_STATE, certificateMap: CERT_STATE } });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(client.mutations().map(({ method, body }) => [method, body.data.relationships.bundleId.data.id]), [['POST', 'bundle-1']]);
+    assert.strictEqual(result.state.profiles['mac_app_distribution-macos'].id, 'profile-new');
+    assert.strictEqual(jetpack.read(storeFile(root)), profileFile(fresh));
+  });
+
+  // Apple turns every profile of an identifier invalid as one of its capabilities changes
+  test('certificates: the run that turns Push Notifications on makes the profile that change turned invalid anew, and says why', async (t) => {
+    const lines = captureConsole(t);
+    const root = stageBrand();
+    const old = profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-old');
+    const fresh = profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-new');
+    jetpack.write(storeFile(root), profileFile(old));
+    const client = fakeApple({
+      bundleIds: [bundleRecord()],
+      'bundleIds/bundle-1/bundleIdCapabilities': [{ id: 'cap-1', attributes: { capabilityType: 'APPLE_ID_AUTH' } }],
+      'POST bundleIdCapabilities': () => {
+        old.attributes.profileState = 'INVALID';
+        return { data: { id: 'cap-new' } };
+      },
+      profiles: profileList(old),
+      'POST profiles': { data: fresh },
+      'GET profiles/profile-new': profileDownload(fresh),
+    });
+
+    const config = brandConfig({ apple: { push: ['sandbox'], pushFrom: ['desktop'] } });
+    const result = await runService(config, { root, client, operations: ONLY('bundle-ids', 'profiles'), serviceData: { certificateMap: CERT_STATE } });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(client.mutations().map(({ method, path }) => [method, path]), [['POST', 'bundleIdCapabilities'], ['POST', 'profiles']]);
+    assert.strictEqual(result.state.profiles['mac_app_distribution-macos'].id, 'profile-new');
+    assert.strictEqual(jetpack.read(storeFile(root)), profileFile(fresh));
+    assert.strictEqual(lines.filter((line) => line.includes('profile-old') && /invalid/.test(line)).length, 1);
+  });
+
+  test('certificates: when Apple refuses the name an old profile has, of another app id or expired, the step fails and names the one to delete, which stays', async (t) => {
+    const lines = captureConsole(t);
+    const olds = [
+      { record: profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-old', { bundleId: 'bundle-old' }), says: DECLARED_ID },
+      { record: profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-late', { expirationDate: '2020-01-02T00:00:00.000+00:00' }), says: '2020-01-02' },
+    ];
+
+    for (const { record, says } of olds) {
+      const root = stageBrand();
+      jetpack.write(storeFile(root), profileFile(record));
+      const client = fakeApple({
+        profiles: profileList(record),
+        'GET profiles/profile-old/bundleId': { data: bundleRecord('bundle-old', DECLARED_ID) },
+        'POST profiles': () => { throw new Error(`Apple API request failed: [ENTITY_ERROR] Multiple profiles found with the name '${STORE_NAME}'`); },
+      });
+      lines.length = 0;
+
+      const result = await runService(brandConfig(), { root, client, operations: ONLY('profiles'), serviceData: { bundleId: BUNDLE_STATE, certificateMap: CERT_STATE } });
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(changesOf(result), [['profiles', 'failed']]);
+      const advice = lines.filter((line) => /delete/i.test(line));
+      assert.strictEqual(advice.length, 1);
+      for (const word of [STORE_NAME, record.id, says, 'https://developer.apple.com/account/resources/profiles/list']) assert.ok(advice[0].includes(word), `${word} in ${advice[0]}`);
+      assert.deepStrictEqual(client.mutations().map(({ method }) => method), ['POST']);
+      assert.strictEqual(jetpack.read(storeFile(root)), profileFile(record));
+    }
+  });
+
+  test('certificates: the file of an earlier profile is replaced by the one Apple holds', async () => {
+    const root = stageBrand();
+    jetpack.write(storeFile(root), profileFile(profileRecord('MAC_APP_STORE', STORE_NAME, 'profile-old')));
+    const client = fakeApple({ profiles: profileList(STORE_PROFILE), 'GET profiles/profile-MAC_APP_STORE': profileDownload(STORE_PROFILE) });
+
+    const result = await runService(brandConfig(), { root, client, operations: ONLY('profiles'), serviceData: { bundleId: BUNDLE_STATE, certificateMap: CERT_STATE } });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(client.mutations(), []);
+    assert.strictEqual(jetpack.read(storeFile(root)), profileFile(STORE_PROFILE));
+  });
+
   test('certificates: a cert known only from its local file cannot back a new profile', async () => {
     const client = fakeApple({ profiles: [] });
     const result = await runService(brandConfig(), {
@@ -1032,36 +1089,6 @@ describe('certificates', () => {
 
     // ZERO files written — not even directories
     assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
-  });
-
-  // ─── JWT (shared lib backing both Apple ES256 and Firestore RS256) ──────────
-  test('jwt: ES256 tokens carry the kid header and a raw r||s signature that verifies', () => {
-    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const token = signJwt(
-      { alg: 'ES256', kid: 'KEY-TEST', typ: 'JWT' },
-      { iss: 'issuer-test', aud: 'appstoreconnect-v1' },
-      privateKey.export({ type: 'pkcs8', format: 'pem' }),
-    );
-
-    const [header, payload, signature] = token.split('.');
-    assert.deepStrictEqual(JSON.parse(Buffer.from(header, 'base64url').toString()), { alg: 'ES256', kid: 'KEY-TEST', typ: 'JWT' });
-    assert.deepStrictEqual(JSON.parse(Buffer.from(payload, 'base64url').toString()), { iss: 'issuer-test', aud: 'appstoreconnect-v1' });
-
-    const sig = Buffer.from(signature, 'base64url');
-    assert.strictEqual(sig.length, 64); // JOSE raw r||s, not ASN.1/DER
-    assert.strictEqual(verify('sha256', Buffer.from(`${header}.${payload}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, sig), true);
-  });
-
-  test('jwt: RS256 tokens verify (the firestore-rest service-account grant path)', () => {
-    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const token = signJwt(
-      { alg: 'RS256', typ: 'JWT' },
-      { iss: 'sa@project.iam.gserviceaccount.com', scope: 'https://www.googleapis.com/auth/datastore' },
-      privateKey.export({ type: 'pkcs8', format: 'pem' }),
-    );
-
-    const [header, payload, signature] = token.split('.');
-    assert.strictEqual(verify('sha256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url')), true);
   });
 
   // ─── Apple agreements ladder ────────────────────────────────────────────────

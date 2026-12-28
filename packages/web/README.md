@@ -120,7 +120,7 @@ in ~20 s total.
 | [sections.js](src/sections.js) | The section/component library: `{% section %}`/`{% component %}` tags (layered resolution, json5 schemas/defaults, data bridge, call-site liquification), `buildSectionLibrary()` (the showcase/docs collector), `collectSectionAssets()` (§7 lanes), and the `{% composition %}` page-body guard (docs/web/sections.md in the Omega repo) |
 | [customize.js](src/customize.js) | `omega customize <url>` mechanics (spec §8): default-URL → materialization plan (composition lane prefills the theme's wrapped one-liners, shell lane copies the thin default verbatim), idempotent writes, `listCustomizable()` |
 | [overrides.js](src/overrides.js) | The layered override map (#94): `buildOverrideMap()` — every shadowable section/include/css/page with its owning layer and the consumer's shadows, read out of the SAME layer chains the build resolves through (`collectProviders`), and `materializeOverride()` — one file copied to its shadow path with a provenance header. The css lane lists ONLY what sass layers by — `main.scss` and the page sheets (`isPageEntry`, base bucket) — never the partials a bare relative `@use` resolves against the importing file, which a consumer copy could never win |
-| [assets.js](src/assets.js) | esbuild page modules + main bundle over LAYER ROOTS (boot stubs, `@omega.js/client` → @omega.js/client dir alias, `__main_assets__`/`__theme__` resolution), layered sass (`omega:theme`), page css namespaces, layered `fonts/` → `/assets/fonts` copy, PurgeCSS post-pass (content scan = `dist/**/*.html` + `dist/**/*.js`, so classes that live only in JS-built markup survive — #66), critical-css extraction (the first-paint subset the head inlines so the main sheet stops render-blocking, #750) |
+| [assets.js](src/assets.js) | esbuild page modules + main bundle over LAYER ROOTS (boot stubs, `__main_assets__`/`__theme__` resolution; `@omega.js/client` is looked up by devkit's `bundle()`, as every library omega declares), layered sass (`omega:theme`), page css namespaces, layered `fonts/` → `/assets/fonts` copy, PurgeCSS post-pass (content scan = `dist/**/*.html` + `dist/**/*.js`, so classes that live only in JS-built markup survive, #66), critical-css extraction (the first-paint subset the head inlines so the main sheet stops render-blocking, #750) |
 | [entry-outputs.js](src/entry-outputs.js) | `readEntryOutputs()`: esbuild's metafile into the manifest's js block, each entry's URL and `js.imports` (every chunk an entry's STATIC import chain reaches; a dynamic `import()` ends the walk) |
 | [page-assets.js](src/page-assets.js) | What one page loads, registered by the engine as computed data: `pageAssets` (by URL), `layoutAssets` (by layout chain), `modulePreloads` (entry URL → the chunks to preload beside it, each shared chunk once) |
 | [live-manifest.js](src/live-manifest.js) | `refreshLiveManifest()`: `omega dev` folds a rebuild's content lists (the font preloads, `js.imports`) into the live manifest the engine renders from |
@@ -347,7 +347,8 @@ Every page this framework ships, and every page a brand builds on it, obeys one
 contract about its first frame ([#637](https://github.com/omegajs-dev/omega/issues/637)):
 static content paints immediately and no page hides its DOM waiting for auth
 (the global auth policy owns redirects); user data arrives through
-`data-omega-bind` with skeletons, filled by @omega.js/client at auth settle; an
+`data-omega-bind` with skeletons, filled by @omega.js/client from the saved
+account first and then from the server's; an
 answer the visitor acts on — trial eligibility, the current plan, the price
 being charged — keeps a skeleton on that spot alone and resolves ONCE, never
 flipping between two answers; every network wait behind visible copy has a
@@ -683,7 +684,7 @@ Lighthouse pass; the legacy html-validate + spellcheck sweep is still out) · UJ
 bundles, full icon set (B-phase pipeline) · engine consumption of
 `targets.web.collections`/`defaults`/`generators` (migrate carries the config;
 custom collections land with the sweet-saucy wave) · dev-loop re-render
-narrowing + browser live-reload on asset rebuilds.
+narrowing.
 
 ## License
 

@@ -107,15 +107,20 @@
   box-shadow: none;
   background: transparent;
   border-color: var(--omega-line-strong);
-  color: var(--bs-body-color);
+  color: var(--omega-ink);
+  --bs-btn-border-color: var(--omega-line-strong);
   --bs-btn-hover-bg: var(--omega-ink);
   --bs-btn-hover-color: var(--omega-ground);
   --bs-btn-hover-border-color: var(--omega-line-strong);
   --bs-btn-active-bg: var(--omega-ink);
   --bs-btn-active-color: var(--omega-ground);
   --bs-btn-active-border-color: var(--omega-line-strong);
+  --bs-btn-disabled-color: var(--omega-ink);
+  --bs-btn-disabled-border-color: var(--omega-line-strong);
 
+  // The second is a toggle's label: Bootstrap's own rule for one is as strong as the first, and comes later on a page
   &:hover,
+  .btn-check + &:hover,
   &.active,
   .btn-check:checked + & {
     color: var(--omega-ground);

@@ -10,6 +10,7 @@
  * The contract: docs/shared/config.md § The browser subset.
  */
 
+const { appsSentFrom } = require('./apple-apps.js');
 const { CLIENT_SECTIONS, MAIN_SECTIONS } = require('./schema.js');
 const { setAtPath } = require('./defaults.js');
 const { getAtPath } = require('./paths.js');
@@ -117,6 +118,34 @@ function clientConfig(resolved) {
 }
 
 /**
+ * Two section lists as one: a section on both keeps every sub-path either names.
+ * @param {object} one - A list, as CLIENT_SECTIONS is written.
+ * @param {object} other - The other one.
+ * @returns {object} The list of both.
+ */
+function bothSections(one, other) {
+  const both = { ...one, ...other };
+
+  for (const section of Object.keys(other).filter((name) => name in one)) {
+    both[section] = one[section] === true || other[section] === true ? true : [...one[section], ...other[section]];
+  }
+
+  return both;
+}
+
+/**
+ * The `certificates` section a desktop app is packed with: the apps this one sends to, with
+ * nothing of how each is registered and no app that only a backend sends to.
+ * @param {object} config - The resolved config.
+ * @returns {object|undefined} undefined when it sends to none.
+ */
+function sentFromDesktop(config) {
+  const apps = appsSentFrom(config, 'desktop').map(({ bundleId, push }) => ({ bundleId, push, pushFrom: ['desktop'] }));
+
+  return apps.length > 0 ? { providers: { apple: { apps } } } : undefined;
+}
+
+/**
  * The subset of a resolved config a desktop app's main process and preload are baked with: a
  * page's sections and the main process's own. No provider table and no resolved offer beside
  * them: only a page reads those, and the app's start refuses a key the schema does not declare.
@@ -125,7 +154,9 @@ function clientConfig(resolved) {
  * @throws {Error} when a section that is about to ship carries a secret-shaped key.
  */
 function mainConfig(resolved) {
-  return plainCopy(cutConfig(resolved, { ...CLIENT_SECTIONS, ...MAIN_SECTIONS }));
+  const source = { ...resolved, certificates: sentFromDesktop(resolved) };
+
+  return plainCopy(cutConfig(source, bothSections(CLIENT_SECTIONS, MAIN_SECTIONS)));
 }
 
 module.exports = { clientConfig, mainConfig, CLIENT_FACT_KEYS };

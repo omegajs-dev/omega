@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { describe, test, marked, fileBlock, marksOf, failureOf, totals } = require('@omega.js/devkit/test');
 
 const OUTPUT = [
-  '▶ test/a.test.js',
+  '▶ test/a.test.js (0.1s)',
   '',
   '[a]',
   '  ✓ keeps alpha',
@@ -17,9 +17,9 @@ const OUTPUT = [
 ].join('\n');
 
 const TWO_FILES = [
-  '▶ test/a.test.js',
+  '▶ test/a.test.js (0.1s)',
   '  ✓ keeps alpha',
-  '▶ test/b.test.js',
+  '▶ test/b.test.js (0.1s)',
   '  ✗ drops beta',
   '    the reason',
   '1 passed, 1 failed (0.2s, 2 suites)',
@@ -34,17 +34,17 @@ describe('kit output', () => {
   });
 
   test('fileBlock answers one file\'s block, up to the next file or the totals, and empty for a file that never printed', () => {
-    assert.strictEqual(fileBlock(TWO_FILES, 'test/a.test.js'), '▶ test/a.test.js\n  ✓ keeps alpha');
-    assert.strictEqual(fileBlock(TWO_FILES, 'test/b.test.js'), '▶ test/b.test.js\n  ✗ drops beta\n    the reason');
+    assert.strictEqual(fileBlock(TWO_FILES, 'test/a.test.js'), '▶ test/a.test.js (0.1s)\n  ✓ keeps alpha');
+    assert.strictEqual(fileBlock(TWO_FILES, 'test/b.test.js'), '▶ test/b.test.js (0.1s)\n  ✗ drops beta\n    the reason');
     assert.strictEqual(marked(fileBlock(TWO_FILES, 'test/b.test.js'), '✓', 'keeps alpha'), false, 'another file\'s case is outside the block');
     assert.strictEqual(fileBlock(TWO_FILES, 'test/c.test.js'), '');
   });
 
   test('marksOf answers one file\'s case lines in order, with no heading, detail or other file\'s case, and none for a file that never printed', () => {
     const text = [
-      '▶ test/a.test.js',
+      '▶ test/a.test.js (0.1s)',
       '  ✓ keeps alpha',
-      '▶ test/b.test.js',
+      '▶ test/b.test.js (0.1s)',
       '[b]',
       '  ✗ drops beta',
       '    the reason',
@@ -59,7 +59,7 @@ describe('kit output', () => {
 
   test('failureOf answers the lines under a failed case, up to the next case or heading, and empty for a case that did not fail', () => {
     const block = [
-      '▶ test/c.test.js',
+      '▶ test/c.test.js (0.1s)',
       '  ✓ opens the cart',
       '  ✗ pays',
       '    Expected values to be strictly equal:',

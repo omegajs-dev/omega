@@ -1,5 +1,5 @@
 /**
- * The built-in MCP tools for marketing: campaigns (list, create, update, delete) and contacts (add, remove).
+ * The built-in MCP tools for marketing: campaigns (list, create, update, delete) and contacts (look up, add, remove).
  */
 module.exports = [
   // --- Campaigns ---
@@ -37,6 +37,14 @@ module.exports = [
   },
 
   // --- Contacts ---
+  {
+    name: 'get_contact',
+    description: 'Look up an email address on the mailing lists (SendGrid/Beehiiv): whether each lists it, the account behind it (uid), and whether that account agreed to marketing mail.',
+    role: 'admin',
+    method: 'GET',
+    path: '/omega/marketing/contact',
+    annotations: { title: 'Look up a marketing contact', readOnlyHint: true, openWorldHint: true },
+  },
   {
     name: 'create_contact',
     description: 'Add a marketing contact to email providers (SendGrid/Beehiiv). Admin mode skips reCAPTCHA and allows tags.',

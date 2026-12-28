@@ -26,7 +26,7 @@ const GITHUB_PERMISSIONS = [
 ];
 
 // A rule step's list is told by its phase, in the address it is read at and in the body it is written with
-const phase = (name) => new RegExp(`/phases/${name}/|"phase":"${name}"`);
+const phase = (...names) => new RegExp(names.map((name) => `/phases/${name}/|"phase":"${name}"`).join('|'));
 
 // Edit everywhere, since it reads too: one token then serves every brand of a company
 const CLOUDFLARE_PERMISSIONS = [
@@ -38,7 +38,7 @@ const CLOUDFLARE_PERMISSIONS = [
   { name: 'Zone > Cache Rules > Edit', for: 'write the cache rules', on: phase('http_request_cache_settings') },
   { name: 'Zone > Config Rules > Edit', for: 'write the configuration rules', on: phase('http_config_settings') },
   { name: 'Zone > Single Redirect > Edit', for: 'write the redirects', on: phase('http_request_dynamic_redirect') },
-  { name: 'Zone > Transform Rules > Edit', for: 'write the response header rules', on: phase('http_response_headers_transform') },
+  { name: 'Zone > Transform Rules > Edit', for: 'write the rules on request and response headers', on: phase('http_response_headers_transform', 'http_request_late_transform') },
   { name: 'Zone > Managed Headers > Edit', for: 'write the managed headers', on: /^\S+ \S*\/managed_headers/ },
   { name: 'Zone > Zone WAF > Edit', for: 'write the security rules', on: phase('http_request_firewall_custom') },
   { name: 'Zone > Workers Routes > Edit', for: 'write the worker routes', on: /^\S+ \S*\/workers\/routes/ },

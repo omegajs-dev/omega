@@ -16,7 +16,7 @@ export default async ({ ctx, omega, user, data }) => {
     .limit(data.limit)
     .get();
 
-  const notes = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const notes = snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
 
   return ctx.respond({ notes });
 };

@@ -59,7 +59,6 @@ describe('esm-only-dependency', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir: OUT,
-      clientEntry: CLIENT_ENTRY,
       only: 'js',
       dev: true,
     });

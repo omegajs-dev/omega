@@ -148,16 +148,13 @@ const menu = {
       },
     };
 
-    // Relaunch — restart the app. Useful escape hatch.
+    // Relaunch: restart the app, a real quit that asks first where typed text would go. With an
+    // update downloaded it is that update's install, a forced quit that asks nobody.
     const relaunchItem = {
       id: 'main/relaunch',
       label: 'Relaunch',
       accelerator: isMac ? 'Command+Option+R' : 'Ctrl+Shift+W',
-      click: () => {
-        const { app } = require('electron');
-        app.relaunch(omega.deepLink._relaunchOptions());
-        app.exit(0);
-      },
+      click: () => omega.relaunch(),
     };
 
     const template = [];

@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../../src/env-when.js');
+const { holds, onUnlessOff, marketingOn, emailRoleOn, chosen, hasTarget, realProject, sendsPush, ships, signsWith, all, any } = require('../../src/env-when.js');
 const { onlyWhenOn } = require('../../src/switches.js');
 const { missingEnvKeys, setAtPath } = require('../../src/index.js');
 
@@ -204,6 +204,25 @@ describe('env-when', () => {
     assert.strictEqual(signing({ targets: { desktop: { type: 'desktop' } } }), true);
     assert.strictEqual(signing({ targets: { mobile: { type: 'mobile' } } }), true);
     assert.strictEqual(signing({ targets: { web: { type: 'web' }, extension: { type: 'extension' } } }), false);
+  });
+
+  test('sendsPush(sender, environment): holds when that sender sends to an app there, the default sender counted', () => {
+    const config = (app, targets = { backend: { type: 'backend' }, ...DESKTOP.targets }) => ({
+      targets,
+      certificates: { providers: { apple: { apps: [{ bundleId: 'com.acme.phone', push: ['sandbox'], ...app }] } } },
+    });
+    const rule = sendsPush('backend', 'sandbox');
+
+    assert.strictEqual(rule(config({ pushFrom: ['backend'] })), true);
+    assert.strictEqual(rule(config({})), true, 'nobody named, and the brand has a backend');
+    assert.strictEqual(rule(config({}, DESKTOP.targets)), false, 'nobody named, and it has none');
+    assert.strictEqual(rule(config({ pushFrom: ['desktop'] })), false, 'another sender');
+    assert.strictEqual(rule(config({ push: ['production'] })), false, 'another environment');
+    assert.strictEqual(rule({}), false);
+
+    assert.strictEqual(sendsPush('desktop', 'sandbox')(config({ pushFrom: ['desktop'] })), true);
+    // What a refused deploy names as the line that asks for the key
+    assert.strictEqual(rule.path, 'certificates.providers.apple.apps');
   });
 
   test('realProject(): only a demo-* id fails it, and an id not yet chosen still holds', () => {

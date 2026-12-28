@@ -14,7 +14,11 @@ const { isPlainObject } = require('@omega.js/config/merge');
 
 // Where a user's counters and overrides live on the account document.
 const USAGE_KEY = 'usage';
+// Beside the counters: the extra limits one account was given, no count of anything
 const OVERRIDES_KEY = 'overrides';
+
+// The numbers of a counter that start anew, and the period each one counts. `total` never does.
+const COUNTED_PERIODS = { monthly: 'month', daily: 'day' };
 
 /**
  * Is this catalog entry COUNTED? A `usage` block is what meters a feature;
@@ -70,6 +74,18 @@ function nextReset(period, now = new Date()) {
 }
 
 /**
+ * When the period a moment lies in began: a count from before it is worth nothing.
+ * @param {'day'|'month'} period - which counter
+ * @param {Date} [now] - the moment asked about, defaults to now
+ * @returns {Date} the last 00:00 UTC (day) or the 1st of this month 00:00 UTC (month)
+ */
+function periodStart(period, now = new Date()) {
+  if (period === 'day') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (period === 'month') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  throw new Error(`periodStart: unknown period "${period}"; expected 'day' or 'month'`);
+}
+
+/**
  * A month limit's share of ONE day: ceil(limit / days in this month), so a
  * quota of 100 in a 31-day month allows 4 a day and never 100 on the 1st.
  * Unlimited stays unlimited; nothing stays nothing.
@@ -113,18 +129,70 @@ function productFeatureValue(product, id) {
 }
 
 /**
+ * Was a counter's last use in the day or the month a moment lies in?
+ * @param {object} counters - `usage.<id>` as stored, or undefined
+ * @param {'day'|'month'} period - which one
+ * @param {Date} [now] - the moment asked about, defaults to now
+ * @returns {boolean} false for a counter with no date
+ */
+function isOfPeriod(counters, period, now) {
+  return counters?.last?.timestampUNIX * 1000 >= periodStart(period, now).getTime();
+}
+
+/**
+ * Which numbers of a stored counter are left over from a period that is over, by the
+ * date of its last use. A counter with no date has none: nobody can tell of when it is.
+ * @param {object} counters - `usage.<id>` as stored, or undefined
+ * @param {Date} [now] - the moment asked about, defaults to now
+ * @returns {string[]} of 'monthly' and 'daily', those that are not 0 and count for nothing now
+ */
+function leftovers(counters, now = new Date()) {
+  // The schema's empty date is 0
+  if (!counters?.last?.timestampUNIX) return [];
+
+  // Below 0 too: a use given back after midnight leaves -1
+  return Object.keys(COUNTED_PERIODS).filter((key) => counters[key] && !isOfPeriod(counters, COUNTED_PERIODS[key], now));
+}
+
+/**
+ * A stored counter as it counts at a moment: itself, or a copy with each leftover at 0.
+ * @param {object} counters - `usage.<id>` as stored, or undefined
+ * @param {Date} [now] - the moment asked about, defaults to now
+ * @returns {object} the counter
+ */
+function currentCounters(counters, now) {
+  const old = leftovers(counters, now);
+
+  return old.length ? { ...counters, ...Object.fromEntries(old.map((key) => [key, 0])) } : counters;
+}
+
+/**
  * The counters a user carries for one feature. The stored shape is
- * `usage.<id>.{ monthly, daily, total, last }` — monthly and daily are the two
- * the gate reads, total never resets, last records when it moved.
+ * `usage.<id>.{ monthly, daily, total, last }`: monthly and daily are the two the gate
+ * reads, each 0 once the period of the last use is over, and total never resets.
  * @param {object} account - the user document
  * @param {string} id - feature id
+ * @param {Date} [now] - the moment asked about, defaults to now
  * @returns {{ monthly: number, daily: number, total: number }}
  */
-function featureCounters(account, id) {
-  const stored = (account && account[USAGE_KEY] && account[USAGE_KEY][id]) || {};
-  const read = (key) => (typeof stored[key] === 'number' && Number.isFinite(stored[key]) ? stored[key] : 0);
+function featureCounters(account, id, now) {
+  const counters = currentCounters(account && account[USAGE_KEY] && account[USAGE_KEY][id], now) || {};
+  const read = (key) => (typeof counters[key] === 'number' && Number.isFinite(counters[key]) ? counters[key] : 0);
 
   return { monthly: read('monthly'), daily: read('daily'), total: read('total') };
+}
+
+/**
+ * An account's whole `usage` as it counts at a moment, for whoever shows the numbers. The
+ * overrides are limits with no date of a last use, so they stand as they are.
+ * @param {object} account - the user document
+ * @param {Date} [now] - the moment asked about, defaults to now
+ * @returns {object} feature id → counters, and the overrides; {} for an account with none
+ */
+function currentUsage(account, now) {
+  const usage = (account && account[USAGE_KEY]) || {};
+
+  return Object.fromEntries(Object.entries(usage).map(([id, counters]) => [id, currentCounters(counters, now)]));
 }
 
 /**
@@ -146,7 +214,7 @@ function remaining(limit, used) {
  * @param {object} [options.catalog] - the top-level `features` catalog
  * @param {object} [options.product] - the account's resolved product
  * @param {object} [options.account] - the user document (counters + overrides)
- * @param {Date} [options.now] - the day being paced, defaults to now
+ * @param {Date} [options.now] - the moment counted and paced at, defaults to now
  * @returns {object} the catalog facts, the effective limit and what is used and left
  */
 function resolveFeature(id, options) {
@@ -155,7 +223,7 @@ function resolveFeature(id, options) {
   const entry = (options.catalog || {})[id] || null;
   const counted = isCountedFeature(entry);
   const value = productFeatureValue(options.product, id);
-  const counters = featureCounters(options.account, id);
+  const counters = featureCounters(options.account, id, options.now);
   const override = featureOverride(options.account, id);
 
   const planLimit = counted && typeof value === 'number' ? value : 0;
@@ -199,15 +267,20 @@ function resolveFeatures(options) {
 }
 
 module.exports = {
+  OVERRIDES_KEY,
   isCountedFeature,
   isPacedFeature,
   featureMirrors,
   featureOverride,
   featureCounters,
+  currentUsage,
+  leftovers,
+  isOfPeriod,
   productFeatureValue,
   daysInMonth,
   dayShare,
   nextReset,
+  periodStart,
   resolveFeature,
   resolveFeatures,
 };

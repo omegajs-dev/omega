@@ -138,8 +138,8 @@ export default function () {
     $switch?.addEventListener('click', switchAccount);
 
     // Every state, not the first alone: the account can change in another tab while
-    // the question stands, and the one shown is the one "Allow" acts for
-    omega.auth.listen({}, async ({ user }) => {
+    // the question stands, and the one shown is the one "Allow" acts for. Never a saved one
+    omega.auth.listen({ saved: false }, async ({ user }) => {
       if (answered) {
         return;
       }
@@ -160,8 +160,9 @@ export default function () {
   // here, so the person agrees to the terms first. One who has not is on the way to /agree
   // (core/js/core/auth.js), which leads back to this whole address.
   async function isClearedFor(user) {
-    // Another account can come, or the person can answer, while the backend is asked
-    const isStillAsked = () => !answered && isStillHere(user.uid);
+    // Another account can come, or the person can answer, while the backend is asked. The answer
+    // is looked at last: it can also come while another sign-in is waited for
+    const isStillAsked = async () => await isStillHere(user.uid) && !answered;
 
     // The question of an account before this one would press "Allow" for this one
     if (!user.agreed) {
@@ -170,11 +171,11 @@ export default function () {
     }
 
     try {
-      return await omega.auth.settleTerms() && isStillAsked();
+      return await omega.auth.settleTerms() && await isStillAsked();
     } catch (error) {
       logger.error('No answer about the terms:', error);
 
-      if (isStillAsked()) {
+      if (await isStillAsked()) {
         showError(error.message);
       }
 

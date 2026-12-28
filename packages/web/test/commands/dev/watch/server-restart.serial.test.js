@@ -45,13 +45,10 @@ function app() {
   const root = mkTmp('omega-dev-restart-');
   const src = path.join(root, 'src');
   const packaged = mkTmp('omega-dev-restart-pkg-');
-  // Every file written, so startDevServer can wait until the watcher arms them.
-  const files = new Set();
   const write = (rel, contents) => {
     const abs = path.join(src, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, contents);
-    files.add(abs);
     return abs;
   };
 
@@ -78,7 +75,6 @@ function app() {
     themesDir: path.join(packaged, 'themes'),
     coreDir: path.join(packaged, 'core'),
     defaultsDir: path.join(packaged, 'defaults'),
-    files,
     write,
     cleanup: () => process.chdir(cwd),
   };
@@ -95,7 +91,6 @@ async function startDevServer(t, fixture) {
   const watch = await watchEleventy(t, {
     src: fixture.src,
     out: fixture.out,
-    files: [...fixture.files],
     cleanup: fixture.cleanup,
     config: (eleventyConfig) => {
       eleventyConfig.setServerOptions(devServerOptions(fixture.out));
@@ -154,24 +149,17 @@ describe('dev-server-restart', () => {
     assert.strictEqual((await fetch(`http://localhost:${dev.port}/`)).status, 200, 'the server answers before the reset');
 
     // The consumer layout is a config-time capture, so an edit here rides the
-    // reset lane (rebuild.serial.test.js proves the reset itself).
+    // reset lane (rebuild.serial.test.js proves the reset itself). The edit is over
+    // once Eleventy has told its server to reload, which is where a restart would come.
     const { batches } = await dev.edit({
       save: (mark) => [fixture.write('_layouts/toy.html', `<main data-layout="${mark}">{{ content }}</main>`)],
       shows: (mark) => new RegExp(`data-layout="${mark}"`),
       message: 'the edit landed in the rendered page',
     });
-    // A restart rides the END of a rebuild: Eleventy reloads the server after write
-    await dev.quiet();
-
-    // EVENT-keyed, not count-keyed: the edit rode the RESET lane, never how MANY
-    // resets it took. One save reaches chokidar once per registered path form
-    // (src/commands/dev.js registers two for a cwd-contained dir), and whether
-    // they land in one throttle window or two is the machine's load.
     assert.ok(batches.some((batch) => batch.configRuns), `the edit rode the config-reset lane: the config callback re-ran (${JSON.stringify(batches)})`);
 
-    // The promise holds PER reset, so with two resets `closes === 0` is a stronger
-    // statement, not a weaker one. assert.ok again: the instances differ by their
-    // whole socket state, and the diff of two dev servers buries the one fact.
+    // assert.ok again: the instances differ by their whole socket state, and the
+    // diff of two dev servers buries the one fact.
     assert.ok(dev.serve._server === devServer, 'the SAME dev server survived the reset: a restart builds a new instance');
     assert.strictEqual(closes, 0, 'the listening socket was never closed: a restart closes it before relistening');
     assert.strictEqual(dev.serve.hasOptionsChanged(), false, 'the server options read as unchanged across the reset');

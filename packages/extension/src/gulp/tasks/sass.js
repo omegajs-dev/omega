@@ -1,8 +1,7 @@
 // Libraries
 const build = require('../../build.js');
 const logger = build.logger('sass');
-const watcherLogger = build.logger('sass:watcher');
-const { src, dest, watch, series } = require('gulp');
+const { src, dest, series } = require('gulp');
 const glob = require('glob').globSync;
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -12,6 +11,7 @@ const filter = require('gulp-filter').default;
 const { composeBrandTokens, renderBrandScss } = require('@omega.js/devkit/brand-tokens');
 const { isInside } = require('@omega.js/devkit/typed-path');
 const { resolveThemeId } = require('../../lib/theme.js');
+const { watchTask } = require('../../utils/watch-task.js');
 
 // Load package
 const package = build.getPackage('main');
@@ -61,7 +61,6 @@ const watchInput = [
 ];
 
 const output = 'dist/assets/css';
-const delay = 250;
 const compiled = {};
 
 // Configuration
@@ -183,27 +182,6 @@ function sass(complete) {
     });
 }
 
-// Watcher Task
-function sassWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Log
-  watcherLogger.log('Watching for changes...');
-
-  // Watch for changes
-  watch(watchInput, { delay: delay, dot: true }, sass)
-  .on('change', (path) => {
-    watcherLogger.log(`File changed (${path})`);
-  });
-
-  // Complete
-  return complete();
-}
-
 function generateComponentScss() {
   // Only generate _component-specific.scss if we're skipping component partials
   if (!MAIN_BUNDLE_COMPONENT_PARTIALS) {
@@ -253,7 +231,7 @@ function shouldSkip(file) {
 // Export
 module.exports = series(
   sass,
-  sassWatcher
+  watchTask('sass', watchInput, sass)
 );
 
 // The compile step alone, for tests that drive it over a fixture project.

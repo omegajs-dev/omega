@@ -8,12 +8,13 @@
  * variant renders on its own /test/sections/…/frames/ page.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
 const { registerSectionTags } = require('../../../dist/sections.js');
 const { registerLiquid } = require('../../../dist/vendor/template-kit/register-liquid.js');
 const { buildWith: sharedBuildWith, miniData } = require('../../lib/build.js');
+const { runningPage, sitePage } = require('../../lib/running-page.js');
 const { BASE_THEME } = require('../../lib/web-target.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'sections-hero-test');
@@ -67,7 +68,88 @@ function breadcrumbNav(html) {
   return match ? match[0] : null;
 }
 
+// ─── The example form, sent ──────────────────────────────────────────────────
+
+/**
+ * Send the example form of a hero on a page of this theme, as a visitor does, and answer where the page went.
+ * A form that asks before its own leave ("Leave site?") goes nowhere here: `casePage` answers "Stay".
+ * @param {object} t - The case's context.
+ * @param {string} theme
+ * @param {string} redirect - The form's own address.
+ * @returns {Promise<{path: string, query: object}>}
+ */
+async function sentTo(t, theme, redirect) {
+  const { engine } = makeEngine();
+  const body = await engine.parseAndRender(`{% section "marketing/hero" %}
+demo:
+  enabled: true
+  type: form
+  options:
+    redirect: "${redirect}"
+    fields:
+      - name: email
+        type: email
+      - name: company
+        type: text
+    button:
+      text: Get a quote
+{% endsection %}`, SITE);
+  const { page, requests } = await runningPage({ body, theme, routes: { '/contact': { body: '' }, '/dashboard/account': { body: '' } } });
+  await page.waitForSelector('#hero-demo-form[data-form-state="ready"]', { timeout: SPAWN_TIMEOUT });
+
+  await page.type('#hero-demo-form [name="email"]', 'ada@brand.test');
+  await page.keyboard.press('Enter');
+
+  const landings = () => [...requests('/contact'), ...requests('/dashboard/account')];
+  await t.waitFor(() => assert.strictEqual(landings().length, 1), { timeout: SPAWN_TIMEOUT });
+  const [{ path: address, query }] = landings();
+  return { path: address, query };
+}
+
 describe('sections-hero', () => {
+  for (const theme of ['classy', 'newsflash', 'neobrutalism']) {
+    test(`the example form goes to its address with the fields that were filled in, in ${theme}`, async (t) => {
+      assert.deepStrictEqual(await sentTo(t, theme, '/contact'), { path: '/contact', query: { email: 'ada@brand.test' } });
+    });
+  }
+
+  test('a brand\'s own example form takes its checkboxes along: only the ticked ones, which are ticked again on the next page', async (t) => {
+    const { engine } = makeEngine();
+    const body = await engine.parseAndRender(`{% section "marketing/hero" %}
+demo:
+  enabled: true
+  type: custom
+  options:
+    content: >-
+      <form id="hero-demo-form" data-redirect="/start" data-form-state="initializing">
+      <input type="checkbox" name="terms">
+      <input type="checkbox" name="news">
+      <input type="checkbox" name="topic" value="design">
+      <input type="checkbox" name="topic" value="print">
+      <input type="checkbox" name="topic" value="web">
+      <button type="submit">Go on</button>
+      </form>
+{% endsection %}`, SITE);
+    // The next page has the same form, which fills from its address
+    const { page, requests } = await runningPage({ body, routes: { '/start': { body: (await sitePage({ address: '/start', body })).html } } });
+    const wait = { timeout: SPAWN_TIMEOUT };
+    const READY = '#hero-demo-form[data-form-state="ready"]';
+    await page.waitForSelector(READY, wait);
+
+    for (const box of ['[name="news"]', '[value="design"]', '[value="web"]']) await page.$eval(`#hero-demo-form ${box}`, ($box) => $box.click());
+    await page.$eval('#hero-demo-form button', ($button) => $button.click());
+
+    await t.waitFor(() => assert.strictEqual(requests('/start').length, 1), wait);
+    assert.strictEqual('terms' in requests('/start')[0].query, false);
+    await t.waitFor(() => assert.strictEqual(new URL(page.url()).pathname, '/start'), wait);
+    await page.waitForSelector(READY, wait);
+    assert.deepStrictEqual(await page.$$eval('#hero-demo-form input', ($boxes) => $boxes.filter(({ checked }) => checked).map(({ name, value }) => `${name}=${value}`)), ['news=on', 'topic=design', 'topic=web']);
+  });
+
+  test('an example form whose address is a script goes to the account page', async (t) => {
+    assert.deepStrictEqual(await sentTo(t, 'classy', 'javascript:alert(1)'), { path: '/dashboard/account', query: { email: 'ada@brand.test' } });
+  });
+
   // ─── One enabled contract for both CTA buttons ───────────────────────────────
   test('primary_button.enabled false hides it; absent enabled keeps it visible', async () => {
     const { engine, warnings } = makeEngine();

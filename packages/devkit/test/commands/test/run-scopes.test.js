@@ -225,7 +225,7 @@ describe('runScopes', () => {
 
     assert.deepStrictEqual(names(ran, 'brand'), ['brand alpha', 'brand area', 'brand beta'], output);
     const lines = output.split('\n');
-    for (const line of ['▶ brand.test.js', '▶ area/brand-area.test.js']) assert.ok(lines.includes(line), `${line}\n${output}`);
+    for (const line of ['▶ brand.test.js (', '▶ area/brand-area.test.js (']) assert.ok(lines.some((each) => each.startsWith(line)), `${line}\n${output}`);
     assert.ok(lines.some((line) => line.startsWith('  - brand.test.js › brand alpha: ')), output);
     assert.deepStrictEqual(lines.filter((line) => line.startsWith('slowest: ')).join().match(/[\w/-]+\.test\.js/g).sort(), ['area/brand-area.test.js', 'brand.test.js'], output);
   });
@@ -293,7 +293,7 @@ describe('runScopes, on an env of the verb\'s own', () => {
     assert.ok(missed.stderr.split('\n').includes('No test file matches "nope.test.js".'), missed.stderr);
 
     const { output } = callRunScopes(at, { scope: 'brand', paths: ['test/brand.test.js'], handedEnv });
-    assert.ok(output.split('\n').includes('▶ brand.test.js'), output);
+    assert.ok(output.split('\n').some((line) => line.startsWith('▶ brand.test.js (')), output);
   });
 });
 

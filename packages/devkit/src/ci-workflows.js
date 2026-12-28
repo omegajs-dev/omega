@@ -523,8 +523,7 @@ function sweepTargetCopy(context) {
 
 /**
  * Remove the now-empty ancestor dirs of a removed file, stopping at (never
- * removing) rootDir. It lives here, not in defaults-engine.js, because the manager
- * vendors this module and declares no `minimatch`.
+ * removing) rootDir.
  * @param {string} dir - The removed file's folder.
  * @param {string} rootDir - The folder that stays.
  */

@@ -80,8 +80,8 @@ const restartManager = {
       ? path.join(app.getPath('userData'), protocol.SHARED_DIR_NAME)
       : protocol.resolveSharedRoot(app.getPath('appData'));
 
-    // Bail #1: test mode. Nothing fires on its own — no timers, no quit hook
-    // (a preventDefault in before-quit would wedge the harness's quit). Tests
+    // Bail #1: test mode. Nothing fires on its own: no timers, no quit hook
+    // (a preventDefault in will-quit would wedge the harness's quit). Tests
     // drive register()/unregister()/ensureInstalled() explicitly.
     if (omega.isTesting()) {
       restartManager._bail('testing', 'skipping (test mode).');
@@ -164,8 +164,8 @@ const restartManager = {
     return false;
   },
 
-  // Best-effort deregister — RM's grace window covers a lost packet, and the
-  // before-quit flush caps the wait so quitting never hangs on us.
+  // Best-effort deregister: RM's grace window covers a lost packet, and the
+  // quit flush caps the wait so quitting never hangs on us.
   async unregister() {
     restartManager._stopHeartbeat();
     if (restartManager._hardBailed()) return false;
@@ -288,7 +288,7 @@ const restartManager = {
     }
     restartManager._stopHeartbeat();
     if (restartManager._quitWired) {
-      try { require('electron').app.removeListener('before-quit', restartManager._handleBeforeQuit); } catch (_) { /* ignore */ }
+      try { require('electron').app.removeListener('will-quit', restartManager._handleWillQuit); } catch (_) { /* ignore */ }
       restartManager._quitWired = false;
     }
     restartManager._initialized  = false;
@@ -476,21 +476,21 @@ const restartManager = {
   },
 
   // ─── Quit flush ─────────────────────────────────────────────────────────────
-  // A fire-and-forget deregister can lose the race against process exit, and RM would then
-  // relaunch an app the user closed. So the first quit is prevented, the deregister is
-  // flushed with a 1s cap, then we re-quit: every before-quit listener fires TWICE.
+  // `will-quit` comes once every window has said yes: a quit somebody calls off stays registered.
+  // The first one is prevented, since RM relaunches an app whose deregister lost the race against
+  // process exit. It is flushed with a 1s cap, then we quit again: both quit events come once more.
 
   _wireQuit() {
     if (restartManager._quitWired) return;
-    require('electron').app.on('before-quit', restartManager._handleBeforeQuit);
+    require('electron').app.on('will-quit', restartManager._handleWillQuit);
     restartManager._quitWired = true;
   },
 
-  _handleBeforeQuit(event) {
+  _handleWillQuit(event) {
     const omega = restartManager._omega;
     if (restartManager._quitFlushed || !restartManager._registered) return;
 
-    // Never intercept the auto-updater's quitAndInstall — its quit sequence
+    // Never intercept the auto-updater's quitAndInstall: its quit sequence
     // (especially Squirrel.Mac) must own the exit. The app relaunches via the
     // updater anyway; RM's deregister-wins grace window + @omega.js/desktop's single-instance
     // lock neutralize the tiny race.

@@ -131,12 +131,12 @@ async function signOutPage(omega) {
 /**
  * Set up listener that hands background each change of the account this page follows, since
  * background itself follows none. Never a sign-out: background would answer it with a new
- * sign-in, and hears of one through setupSignOutListener. Nor an account this page could not
- * read, since background keeps its own last one.
+ * sign-in, and hears of one through setupSignOutListener. Nor a saved account, nor one this
+ * page could not read, since background keeps its own last one.
  * @param {Object} omega - the page context's Omega instance
  */
 export function setupAccountListener(omega) {
-  omega.auth.listen((state) => {
+  omega.auth.listen({ saved: false }, (state) => {
     if (state.user.authenticated && !state.stale) {
       tellBackground(omega, state);
     }
@@ -205,7 +205,7 @@ export function setupSignOutListener(omega) {
   // Track previous user to detect sign-out
   let previousUid = null;
 
-  omega.auth.listen((state) => {
+  omega.auth.listen({ saved: false }, (state) => {
     const currentUid = state.user.uid;
 
     // Detect sign-out (had user, now don't)

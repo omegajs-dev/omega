@@ -6,6 +6,7 @@ const LoggerLite = require('./lib/logger-lite.js');
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
 const { createRequest } = require('@omega.js/client/modules/request.js');
 const { shownLink } = require('@omega.js/client/modules/shown-link.js');
+const { shownArgv } = require('./utils/shown-argv.js');
 const environment = require('./lib/_environment-mixin.js');
 const lifecycle = require('./lib/_lifecycle-mixin.js');
 
@@ -31,6 +32,7 @@ const usage        = require('./lib/usage.js');
 const remoteConfig   = require('./lib/remote-config.js');
 const remoteScripts  = require('./lib/remote-scripts.js');
 const analytics      = require('./lib/analytics.js');
+const push           = require('./lib/push.js');
 const restartManager = require('./lib/restart-manager/index.js');
 const { createBootGuard } = require('./lib/_boot-guard.js');
 
@@ -75,6 +77,7 @@ class Omega {
     this.remoteConfig   = remoteConfig;
     this.remoteScripts  = remoteScripts;
     this.analytics      = analytics;
+    this.push           = push;
     this.restartManager = restartManager;
 
     /* @dev-only:start */
@@ -178,7 +181,7 @@ class Omega {
       LoggerLite.setSingleInstanceOff(this.protocol.singleInstanceOff(this.config));
     }
 
-    this.logger.log(`Initializing @omega.js/desktop (main)... pid=${process.pid} platform=${process.platform} arch=${process.arch} packaged=${require('electron').app.isPackaged} argv=${JSON.stringify(process.argv.slice(1).map((arg) => shownLink(arg)))}`);
+    this.logger.log(`Initializing @omega.js/desktop (main)... pid=${process.pid} platform=${process.platform} arch=${process.arch} packaged=${require('electron').app.isPackaged} argv=${shownArgv(process.argv.slice(1), this.config)}`);
 
     require('./utils/signing-status.js')(this.logger);
 
@@ -401,6 +404,9 @@ class Omega {
     // 12d. Analytics: GA4 via Measurement Protocol. Wired AFTER auth so it can
     // listen to it and flip user_id automatically.
     this.analytics.initialize(this);
+
+    // 12d-ii. Push: `omega.push.send()` to the brand's phone apps. It reads nothing until a send
+    this.push.initialize(this);
 
     // 12e. Restart Manager: the external guardian app that relaunches us if we crash. It
     // is installed silently when missing. When it skips itself, and why:

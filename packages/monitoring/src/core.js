@@ -149,6 +149,32 @@ function createBundleFilter(patterns) {
   };
 }
 
+/**
+ * An event without some of its request's headers. The SDK copies a request as it arrives, so
+ * the host names the headers no report may hold.
+ *
+ * @param {object} event - the SDK's event, an error's or a trace's
+ * @param {string[]} names - the headers, in any case
+ * @returns {object} the event itself when it tells of no request, else a copy without them
+ */
+function withoutHeaders(event, names) {
+  if (!event.request) return event;
+
+  const hidden = new Set(names.map((name) => name.toLowerCase()));
+  const request = { ...event.request };
+
+  if (request.headers) {
+    request.headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !hidden.has(name.toLowerCase())));
+  }
+
+  // The SDK reads the cookies apart too, and keeps them beside the headers
+  if (hidden.has('cookie')) {
+    delete request.cookies;
+  }
+
+  return { ...event, request };
+}
+
 module.exports = {
   DEFAULTS,
   providerOptions,
@@ -157,4 +183,5 @@ module.exports = {
   releaseTag,
   eventFrameFilenames,
   createBundleFilter,
+  withoutHeaders,
 };

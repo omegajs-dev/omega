@@ -13,30 +13,27 @@ const path = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 
-const { sourceRepo, targetUrl, levelFile, BRANDMARK_SOURCE, BRANDMARK_PNG_DEST, apiAddress, defaultAddressReason, targetType } = require('@omega.js/config');
+const { sourceRepo, targetUrl, levelFile, BRANDMARK_SOURCE, BRANDMARK_PNG_DEST, apiAddress, defaultAddressReason, resolvedBrandHost, targetType } = require('@omega.js/config');
+const { wantsEdgeKey } = require('@omega.js/config/edge-key');
 const { recordDeploy, readDeployRecord } = require('@omega.js/devkit/deploy-record');
 const { resolvePackageRealDir } = require('@omega.js/devkit/local');
 
 const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { API_HEALTH_PATH, FETCH_HEADERS, readLiveKey } = require('../../edge/lib/live-key.js');
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 1000;
 const MAX_FILES_SHOWN = 10;
-
-// Mirrors @omega.js/backend: the API sits at apiAddress (api.<host> on an owned
-// host, the project's omega_api functions url on a default Pages host) and
-// mounts its routes under /omega (packages/backend route prefix)
-const API_HEALTH_PATH = '/omega/health';
 
 // The identity files a deployed site serves, the target's own or derived by
 // its build from the brand's brandmark: the root favicon browsers probe with no
 // link tag, and the raster brandmark.
 const BRAND_ASSET_PATHS = ['/favicon.ico', `/${BRANDMARK_PNG_DEST}`];
 
-const FETCH_HEADERS = {
-  'Cache-Control': 'no-cache, no-store, must-revalidate',
-  'Pragma': 'no-cache',
-  'User-Agent': 'OmegaManager/1.0 HealthCheck',
+// What each answer of the live backend about the edge key asks for
+const EDGE_KEY_WARNINGS = {
+  none: 'the live backend has no key: run npx omega manage, then npx omega deploy',
+  missing: 'the key at Cloudflare and the one of the live backend differ: run npx omega manage, then npx omega deploy',
 };
 
 /**
@@ -370,31 +367,32 @@ async function checkBrandAssets(recorder, entry, ctx) {
  * {apiAddress}{API_HEALTH_PATH}, plus a deployed-version comparison
  * from the health payload. Skipped for shared Firebase projects (the owning
  * brand deploys the backend).
+ * @returns {Promise<boolean>} Whether the API answered live.
  */
 async function checkApiHealth(recorder, entry, ctx) {
   const name = `${entry.name}: API health`;
 
   if (ctx.brandConfig.cloud?.shared === true) {
     recorder.note(name, 'shared Firebase project (owning brand deploys the backend)');
-    return;
+    return false;
   }
 
   const baseUrl = ctx.brandConfig.brand?.url;
   if (!baseUrl) {
     recorder.warn(name, 'no brand.url configured: cannot check');
-    return;
+    return false;
   }
 
   const api = apiAddress(baseUrl, ctx.brandConfig.cloud?.config?.projectId);
   if (!api) {
     recorder.note(name, defaultAddressReason(baseUrl));
-    return;
+    return false;
   }
   const apiUrl = `${api}${API_HEALTH_PATH}`;
 
   if (ctx.dryRun) {
     recorder.would(`fetch ${apiUrl}`);
-    return;
+    return false;
   }
 
   // Same never-deployed vs deployed-but-down split as checkHomepage
@@ -408,7 +406,7 @@ async function checkApiHealth(recorder, entry, ctx) {
     } else {
       recorder.fail(name, `${apiUrl} → ${error || response.status}`);
     }
-    return;
+    return false;
   }
 
   recorder.pass(name, `${apiUrl} → ${response.status} (${duration}ms)`);
@@ -421,12 +419,12 @@ async function checkApiHealth(recorder, entry, ctx) {
   try {
     data = await response.json();
   } catch {
-    return;
+    return true;
   }
 
   const framework = targetType(entry.target)?.framework;
   const deployed = data?.backendVersion;
-  if (!deployed) return;
+  if (!deployed) return true;
 
   const deployedName = `${entry.name}: deployed backend`;
   const latest = getLatestVersion(ctx, framework);
@@ -437,6 +435,37 @@ async function checkApiHealth(recorder, entry, ctx) {
     recorder.pass(deployedName, `${deployed} (up to date)`);
   } else {
     recorder.warn(deployedName, `outdated (${deployed} → ${latest})`);
+  }
+
+  return true;
+}
+
+/**
+ * Visitor address check: the live backend holds the brand's edge key, and the zone sends it the
+ * same one, so it takes the visitor's address from the zone. Silent for a brand that gets no
+ * key, and a note alone while the API's DNS record is not behind Cloudflare: the key waits
+ * for it, and nothing is wrong. Runs once the API is live; a dry run lists the question.
+ */
+async function checkVisitorAddresses(recorder, entry, ctx) {
+  if (!wantsEdgeKey(ctx.brandConfig)) return;
+
+  const name = `${entry.name}: visitor addresses`;
+
+  if (ctx.dryRun) {
+    recorder.would('ask the live backend for its edge key');
+    return;
+  }
+
+  const { answered, edgeKey, throughCloudflare, problem } = await readLiveKey({ brandConfig: ctx.brandConfig, options: { env: ctx.env, fetch: ctx.fetchImpl } });
+
+  if (edgeKey === 'valid') {
+    recorder.pass(name, 'Cloudflare and the live backend hold the same key');
+  } else if (edgeKey === 'missing' && !throughCloudflare) {
+    recorder.note(name, `the DNS record of api.${resolvedBrandHost(ctx.brandConfig)} is not behind Cloudflare, so the key waits: npx omega manage --service=cloud puts it there`);
+  } else if (EDGE_KEY_WARNINGS[edgeKey]) {
+    recorder.warn(name, EDGE_KEY_WARNINGS[edgeKey]);
+  } else {
+    recorder.note(name, answered ? 'the live backend does not say: run npx omega deploy' : `could not ask the live backend (${problem || 'nothing is live there'})`);
   }
 }
 
@@ -494,5 +523,6 @@ module.exports = {
   checkHomepage,
   checkBrandAssets,
   checkApiHealth,
+  checkVisitorAddresses,
   checkGitHubActions,
 };

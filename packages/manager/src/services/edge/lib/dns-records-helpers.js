@@ -9,6 +9,7 @@
  */
 const { isIPv6 } = require('node:net');
 const chalk = require('chalk').default;
+const { shortIPv6 } = require('@omega.js/config/ipv6');
 const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/providers.js');
 
 // =============================================================================
@@ -17,7 +18,7 @@ const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/pro
 
 // Cloudflare keeps a name without its last dot, and an IPv6 address in its short form
 const bare = (text = '') => text.toLowerCase().replace(/\.$/, '');
-const shortForm = (content) => (isIPv6(content || '') ? new URL(`http://[${content}]`).hostname.slice(1, -1) : bare(content));
+const shortForm = (content) => (isIPv6(content || '') ? shortIPv6(content) : bare(content));
 
 // The place a record stands at: a name can hold several A, AAAA or MX, each with its own value
 const placeOf = ({ type, name }) => `${type}:${bare(name)}`;

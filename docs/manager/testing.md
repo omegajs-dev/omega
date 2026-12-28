@@ -13,6 +13,11 @@ touches the network — every live check prints a "would" line instead.
 | every target | `package.json`, and the framework version when declared. |
 | repo-level (once) | A clean working tree, and the latest GitHub Actions run (only with a `repo` block naming `repo.owner`). |
 
+- **`<target>: visitor addresses`** runs once the API of a backend answers, for a brand on a domain of its own that gets [an edge key](edge.md#the-edge-key).
+  - It passes when Cloudflare and the live backend hold the same key, and warns with the commands to run when they do not.
+  - It is a note while the API's DNS record is not behind Cloudflare: the key waits for that.
+  - It asks as an admin, with the `OMEGA_ADMIN_KEY` of the brand's `.env`. A backend that does not tell is a note too.
+
 Results roll up honestly: any failed check makes the service an error, any warning makes it
 warned. The output shape matches omega-manager's testing service, so the run summary's
 drill-down works unchanged.

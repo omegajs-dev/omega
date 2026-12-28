@@ -1,12 +1,13 @@
 // Main-process tests for lib/deep-link.js: omega's own routes, what a second launch hands a
-// route, the main window a link brings up, and a quit held for a forwarded launch. The
+// route and shows in the log, the main window a link brings up, and a quit held for a forwarded launch. The
 // patterns, the order and the wait are the client's (test/runtime/deep-link.test.js there);
-// a link into the real built app is test/boot/link-launch.test.js.
+// a link into the real built app is test/boot/launch/link-launch.test.js.
 
 const { spawn } = require('child_process');
 const { app } = require('electron');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
+const { heldQuit } = require('../../lib/_held-quit.js');
 
 // A real process standing in for a forwarded launch: alive until `end()`, which
 // closes its stdin and resolves once it has exited.
@@ -31,22 +32,23 @@ function forward(pid) {
 }
 
 // Swap app methods for counters for the length of `fn`: the real ones would end the harness.
-// `fn` is handed the counts, and what each method was given last.
 async function withAppCounts(names, fn) {
   const real = Object.fromEntries(names.map((name) => [name, app[name]]));
   const counts = Object.fromEntries(names.map((name) => [name, 0]));
-  const given = {};
-  names.forEach((name) => {
-    app[name] = (value) => {
-      counts[name] += 1;
-      given[name] = value;
-    };
-  });
+  names.forEach((name) => { app[name] = () => { counts[name] += 1; }; });
   try {
-    return await fn(counts, given);
+    return await fn(counts);
   } finally {
     names.forEach((name) => { app[name] = real[name]; });
   }
+}
+
+// Every line console[method] is given from here on, until `end()`: the app door hands no captureConsole.
+function caughtLines(method) {
+  const real = console[method];
+  const lines = [];
+  console[method] = (...args) => { lines.push(args.join(' ')); };
+  return { lines, end: () => { console[method] = real; } };
 }
 
 // The next turn of the event loop, after the second-instance event's own turn
@@ -194,6 +196,31 @@ describe('deep-link (main)', () => {
       assert.strictEqual(received.cwd, '/z');
     });
 
+    // Chromium's list has the value away from its flag, so what it holds is known by the real start line alone.
+    test('the line of a second launch hides a private flag\'s value in both its lists, and the route still gets the arguments whole', () => {
+      const url = `${omega.config.brand.id}://dup/private`;
+      const real = ['/bin/app', '--pair', 'CODE', url];
+      let received = null;
+      const off = omega.deepLink.on('dup/private', (c) => { received = c.argv; });
+      // The harness has one config: the case names its flag on a copy, and the real section goes back
+      const { startup } = omega.config;
+      omega.config.startup = { ...startup, privateFlags: ['--pair'] };
+      const logged = caughtLines('log');
+      try {
+        app.emit('second-instance', {}, ['/bin/app', '--pair', '--allow-file-access-from-files', 'CODE', url], '/x', { argv: real, cwd: '/x' });
+      } finally {
+        logged.end();
+        omega.config.startup = startup;
+        off();
+      }
+      const [, argv, eventArgv] = logged.lines.join('\n').match(/second-instance argv=(\[.*\]) eventArgv=(\[.*\]) cwd=/);
+      return { argv: JSON.parse(argv), eventArgv: JSON.parse(eventArgv), received, url };
+    }, ({ argv, eventArgv, received, url }) => {
+      assert.deepStrictEqual(argv, ['/bin/app', '--pair', '***', url]);
+      assert.deepStrictEqual(eventArgv, ['/bin/app', '--pair', '--allow-file-access-from-files', '***', url]);
+      assert.deepStrictEqual(received, ['/bin/app', '--pair', 'CODE', url]);
+    });
+
     // The harness registers its brand listener before the framework module loads.
     test('the framework hears second-instance before a brand listener registered ahead of it', () => {
       const order = global.__omegaTestSecondInstanceOrder;
@@ -212,10 +239,7 @@ describe('deep-link (main)', () => {
     // The fake schedule runs each look at once and adds up the time it was asked to wait.
     test('a held quit whose forwarded launch never exits quits anyway at the 5 s limit, logging one line', async () => {
       const launch = await forwardedLaunch();
-      // The app door hands no captureConsole, so the warning is caught by hand and handed back.
-      const realWarn = console.warn;
-      const warnings = [];
-      console.warn = (...args) => { warnings.push(args.join(' ')); };
+      const warned = caughtLines('warn');
       try {
         forward(launch.pid);
         let waited = 0;
@@ -233,10 +257,10 @@ describe('deep-link (main)', () => {
         return {
           quitAt,
           alive: launch.alive(),
-          protocolWarnings: warnings.filter((line) => line.includes('[@omega.js/desktop:protocol]')).length,
+          protocolWarnings: warned.lines.filter((line) => line.includes('[@omega.js/desktop:protocol]')).length,
         };
       } finally {
-        console.warn = realWarn;
+        warned.end();
         await launch.end();
       }
     }, ({ quitAt, alive, protocolWarnings }) => {
@@ -263,20 +287,19 @@ describe('deep-link (main)', () => {
 
     test('omega.relaunch() asked while the forwarded launch is alive is held the same way', async () => {
       const launch = await forwardedLaunch();
-      return withAppCounts(['quit', 'relaunch'], async (counts) => {
-        forward(launch.pid);
+      forward(launch.pid);
+      await nextTurn();
+      return heldQuit(omega, () => omega.relaunch(), async (ends, starts) => {
         await nextTurn();
-        omega.relaunch();
-        await nextTurn();
-        const held = { ...counts };
+        const held = { isQuitting: omega._isQuitting, starts: starts.length };
 
         await launch.end();
-        await waitFor(() => counts.quit === 1, { timeout: 2000 });
-        return { held, relaunches: counts.relaunch };
+        await waitFor(() => ends.length > 0, { timeout: 2000 });
+        return { held, starts: starts.length };
       });
-    }, ({ held, relaunches }) => {
-      assert.deepStrictEqual(held, { quit: 0, relaunch: 0 });
-      assert.strictEqual(relaunches, 1);
+    }, ({ held, starts }) => {
+      assert.deepStrictEqual(held, { isQuitting: false, starts: 0 });
+      assert.strictEqual(starts, 1);
     });
 
     // Windows and Linux put the link that starts the app on its start line, which the next start would open again.
@@ -284,19 +307,19 @@ describe('deep-link (main)', () => {
       'omega.relaunch()': () => omega.relaunch(),
       'the menu\'s Relaunch': () => omega.menu.find('main/relaunch').click(),
     })) {
-      test(`${road} starts the app again with its start line, but for the app's own links`, () => (
-        withAppCounts(['quit', 'exit', 'relaunch'], async (counts, given) => {
-          // A process has one start line: the case has its own there while it asks, and the real one goes back
-          const { argv } = process;
-          process.argv = ['/bin/app', '.', '--flag', `${omega.config.brand.id}://user/9`, 'https://other.test/user/9'];
-          try {
-            relaunch();
-          } finally {
-            process.argv = argv;
-          }
-          return { relaunches: counts.relaunch, args: given.relaunch?.args ?? null };
-        })
-      ), (value) => assert.deepStrictEqual(value, { relaunches: 1, args: ['.', '--flag', 'https://other.test/user/9'] }));
+      test(`${road} starts the app again with its start line, but for the app's own links`, async () => {
+        // A process has one start line: the case has its own there until the app is gone, and the real one goes back
+        const { argv } = process;
+        process.argv = ['/bin/app', '.', '--flag', `${omega.config.brand.id}://user/9`, 'https://other.test/user/9'];
+        try {
+          return await heldQuit(omega, relaunch, async (ends, starts) => {
+            await waitFor(() => ends.length > 0);
+            return starts;
+          });
+        } finally {
+          process.argv = argv;
+        }
+      }, (starts) => assert.deepStrictEqual(starts, [{ args: ['.', '--flag', 'https://other.test/user/9'] }]));
     }
   });
 });

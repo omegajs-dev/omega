@@ -25,10 +25,12 @@ describe('migrations-account-schema', () => {
     assert.deepStrictEqual(leafPaths(DEFAULT_USER).sort(), leafPaths(resolveAccount({})).sort());
   });
 
-  test('users: the null-reset defaults are the schema\'s non-nullable numbers, booleans and timestamps', () => {
+  test('users: the null-reset defaults are the schema\'s non-nullable numbers, booleans and timestamps, and the open maps at the top', () => {
     const schemaPaths = new Set(leafPaths(resolveAccount({})));
+    const isMap = (path) => typeof RESET_DEFAULTS[path] === 'object';
 
-    assert.deepStrictEqual(Object.keys(RESET_DEFAULTS).filter((path) => !schemaPaths.has(path)), []);
+    assert.deepStrictEqual(Object.keys(RESET_DEFAULTS).filter((path) => !isMap(path) && !schemaPaths.has(path)), []);
+    assert.deepStrictEqual(Object.entries(RESET_DEFAULTS).filter(([path]) => isMap(path)), [['owns', {}], ['connections', {}], ['trackingConsent', {}]]);
     assert.strictEqual(RESET_DEFAULTS['subscription.discount.percent'], 0);
     assert.strictEqual(RESET_DEFAULTS['subscription.discount.valid'], false);
     assert.strictEqual(RESET_DEFAULTS['personal.birthday.timestamp'], '1970-01-01T00:00:00.000Z');

@@ -1,13 +1,12 @@
 /**
- * The watch lane's rebuild timeout, and the save it makes again. The rebuild-watching
- * suites poll a built artifact until the watcher rewrites it; a fixed ceiling passes
- * alone and times out under load, so the timeout is the solo floor times this
- * machine's measured contention.
+ * The watch lane's rebuild timeout. The rebuild-watching suites poll a built artifact
+ * until the watcher rewrites it; a fixed ceiling passes alone and times out under load,
+ * so the timeout is the solo floor times this machine's measured contention.
  *
- * Every wait runs on a virtual clock, through the `now`/`sleep` seam of waitForRebuild
- * and saveUntilHeard: a case about 45 seconds must not take 45 seconds. A case about
- * one load hands it in (`load`/`cpus`), so a busy machine never fails it; the rest read
- * this machine's own load and hold at any. The poll loops and the derivation are real.
+ * Every wait runs on a virtual clock, through the `now`/`sleep` seam of waitForRebuild:
+ * a case about 45 seconds must not take 45 seconds. A case about one load hands it in
+ * (`load`/`cpus`), so a busy machine never fails it; the rest read this machine's own
+ * load and hold at any. The poll loop and the derivation are real.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -19,7 +18,6 @@ const {
   caseTimeoutMs,
   loadFactor,
   rebuildTimeoutMs,
-  saveUntilHeard,
   waitForRebuild,
 } = require('../../../lib/timeouts.js');
 
@@ -134,39 +132,5 @@ describe('rebuild-timeout', () => {
     // whatever it says.
     assert.ok(loadFactor() >= 1 && loadFactor() <= MAX_LOAD_FACTOR, 'the live factor is inside its own bounds');
     assert.ok(rebuildTimeoutMs() >= BASE_REBUILD_TIMEOUT_MS, 'and never buys less than the solo floor');
-  });
-
-  // ─── The save made again ─────────────────────────────────────────────────────
-  // The platform loses some saves for good, so one nothing was heard of is made again. One that was
-  // heard never is: a rebuild that then serves stale content must fail as the staleness it is.
-  test('a save the watch never heard is made again until it is heard', { timeout: caseTimeoutMs() }, async () => {
-    const clock = virtualClock();
-    let saves = 0;
-
-    await saveUntilHeard({
-      save: () => { saves += 1; },
-      heard: () => saves === 3,
-      message: 'the save lands',
-      now: clock.now,
-      sleep: clock.sleep,
-    });
-
-    assert.strictEqual(saves, 3, 'it was made again until it was heard, and no more');
-  });
-
-  test('a save heard late is never made again', { timeout: caseTimeoutMs() }, async () => {
-    const clock = virtualClock();
-    let saves = 0;
-
-    // Heard a second in, short of the gap between two saves
-    await saveUntilHeard({
-      save: () => { saves += 1; },
-      heard: () => clock.now() >= 1000,
-      message: 'the save lands',
-      now: clock.now,
-      sleep: clock.sleep,
-    });
-
-    assert.strictEqual(saves, 1);
   });
 });

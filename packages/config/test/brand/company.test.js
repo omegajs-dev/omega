@@ -16,7 +16,7 @@ const { isInTemp } = require('@omega.js/devkit/temp-dir');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { resolveCompany, recordBrand, readRegistry, registryFile, loadConfig, loadEnv, composeTargetConfig, validateConfig, levelFile, COMPANY_RESOLVED_FILE, COMPANY_RESOLVED_DIR } = require('../../src/index.js');
+const { resolveCompany, companyBrandId, recordBrand, readRegistry, registryFile, loadConfig, loadEnv, composeTargetConfig, validateConfig, levelFile, COMPANY_RESOLVED_FILE, COMPANY_RESOLVED_DIR } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A fixture tree and the machine home inside it, the `where` ownHome takes.
@@ -884,5 +884,14 @@ describe('company', () => {
     const resolved = loadConfig(childRoot, undefined, { env }).config.company;
     assert.strictEqual(resolved.webhooks, false, 'the brand opted its shared provider account out');
     assert.strictEqual(resolved.id, 'itw-creative-works', 'and the rest of the section still resolves');
+  });
+
+  // What a company keeps on a computer is named by this id, so its brands and it share one file
+  test('companyBrandId: a sub-brand and its company\'s own brand answer the company\'s id, a brand of no company its own', () => {
+    const { childRoot, parentRoot, env } = ownHome(makeCompanyFixture('company-brand-id'));
+    const standalone = writeTree({ 'config/omega.json5': `{ brand: { id: 'acme' } }` }, 'omega-config-company-brand-id-alone-');
+    const idOf = (root) => companyBrandId(loadConfig(root, undefined, { env }).config);
+
+    assert.deepStrictEqual([childRoot, parentRoot, standalone].map(idOf), ['itw-creative-works', 'itw-creative-works', 'acme']);
   });
 });

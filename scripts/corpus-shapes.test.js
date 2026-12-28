@@ -328,9 +328,9 @@ async function proveThemeOverride(brandRoot, cell) {
 
   // The theme ENTRY lane, the js twin of the scss hatch: the fixture ships no
   // `_theme.js`, so the packaged classy module it shadows is what must ride the
-  // bundle. `#hero-demo-form` is a literal only classy's `_theme.js` imports
-  // (a literal survives minification; an identifier does not).
-  need(js.includes('#hero-demo-form'), 'the shadowed packaged theme js reached the built bundle');
+  // bundle. Only a skin's `_theme.js` puts Bootstrap on the window, and base's
+  // is empty (a property of `window` survives minification; an identifier does not).
+  need(/window\.bootstrap\s*=(?!=)/.test(js), 'the shadowed packaged theme js reached the built bundle');
 
   return failures;
 }

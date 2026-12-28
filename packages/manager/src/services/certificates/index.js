@@ -1,6 +1,7 @@
 /**
- * Certificates service: Apple signing certificates, bundle IDs and provisioning
- * profiles for brands with a desktop or mobile target.
+ * Certificates service: Apple signing certificates, bundle IDs, push keys and provisioning
+ * profiles for brands with a desktop or mobile target, and the identifiers and push keys of
+ * the apps a brand lists (`certificates.providers.apple.apps`), whatever its targets.
  *
  * Each signing file is the brand's own, else its company's, and a new one goes to
  * the company tree when there is one: each kind has its env schema row, and
@@ -13,7 +14,7 @@ const { randomBytes } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
-const { hasTargetOfType, heldFile, resolveCompanyRoot } = require('@omega.js/config');
+const { appleApps, applePlatforms, heldFile, resolveCompanyRoot } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
@@ -24,7 +25,7 @@ const { savedFor } = require('../../lib/answer-home.js');
 const { writeEnvValue, envHome } = require('../../lib/env-secret.js');
 const { createAppleClient } = require('./lib/apple-api.js');
 const { importP12Files } = require('./lib/keychain.js');
-const { downloadsDir } = require('./lib/manual-walkthrough.js');
+const { downloadsDir, takeKeyFile } = require('./lib/manual-walkthrough.js');
 
 const APPSTORE_KEYS_URL = 'https://appstoreconnect.apple.com/access/api';
 const CERT_PASSWORD_ENV = 'CSC_KEY_PASSWORD';
@@ -80,7 +81,7 @@ async function rescueAuthKey(keyPath, { env }) {
       if (!modified || modified.getTime() < startedAt) {
         return { done: false };
       }
-      jetpack.move(download, keyPath);
+      takeKeyFile(download, keyPath);
       return { done: true, result: keyPath };
     },
   });
@@ -126,8 +127,9 @@ async function resolveAppleSecrets(context, signingFile) {
     };
   }
 
+  // A brand that only lists apps exports no certificate, so it needs no password for one
   let certificatePassword = env[CERT_PASSWORD_ENV] || '';
-  if (!certificatePassword) {
+  if (!certificatePassword && applePlatforms(context.brandConfig).length > 0) {
     if (dryRun) {
       dryRunPlan(`generate ${CERT_PASSWORD_ENV} and save it to ${envHome(context, CERT_PASSWORD_ENV).place}`);
     } else {
@@ -152,12 +154,12 @@ module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   enabled: SERVICE_SWITCHES.certificates,
   setup: async (context) => {
-    if (!hasTargetOfType(context.brandConfig, 'desktop') && !hasTargetOfType(context.brandConfig, 'mobile')) {
+    if (applePlatforms(context.brandConfig).length === 0 && appleApps(context.brandConfig).length === 0) {
       return { skip: true, reason: 'no desktop or mobile target' };
     }
 
-    // The company found once, for every file of the walk
-    const { brandRoot, companyRoot = resolveCompanyRoot(brandRoot) } = context;
+    // The company found once, for every file and every saved answer of the walk
+    const { brandRoot, companyRoot = resolveCompanyRoot(brandRoot, { env: context.options?.env }) } = context;
     const signingFile = (name, parts) => heldFile(name, { brandRoot, companyRoot, parts });
 
     // Tests inject a fake client + secrets via context
@@ -175,6 +177,7 @@ module.exports.run = createServiceRunner({
     return {
       appleClient,
       appleSecrets,
+      companyRoot,
       signingFile,
       // Tests inject a recorder so the real macOS keychain is never touched
       keychainImport: context.keychainImport || importP12Files,

@@ -130,6 +130,9 @@ describe('GET /user/orders: a caller reads their own purchase history', () => {
     assert.strictEqual(entry.currency, 'USD', 'In what currency');
     assert.strictEqual(entry.status, 'completed', 'And what state it is in');
     assert.ok(entry.date.timestampUNIX > 0, 'And when: the list is ordered by it');
+    assert.deepStrictEqual(Object.keys(entry).sort(), [
+      'amount', 'currency', 'date', 'frequency', 'id', 'productId', 'productName', 'provider', 'refundable', 'refunded', 'status', 'type',
+    ], 'And no more: the owner and the provider\'s own id are for an admin, at GET /payments/orders');
 
     // The order doc carries the provider's whole raw resource, the request's
     // IP and user agent, and the attribution that sold it. None of it is the

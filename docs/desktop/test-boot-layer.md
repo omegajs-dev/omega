@@ -82,7 +82,7 @@ describe('consumer boot smoke', () => {
 - It answers `exits`: one `{ role, code, signal }` per process that exited on its own, in exit order, `role` being `'primary'` or `'duplicate'`.
   - A process still running when the idle budget ends is ended and left out, so a launch that stalls shows up as a missing entry.
   - A primary that never prints `afterLine` inside the budget throws, naming the line and the last `runtime.log` line, and the `before` fails every case.
-- The framework's own two-launch suite is [test/boot/second-instance-quit.test.js](../../packages/desktop/test/boot/second-instance-quit.test.js). Its primary is the bundled fixture with no window open (`OMEGA_TEST_FIXTURE_WINDOWLESS=1`), whose `second-instance` listener (`OMEGA_TEST_FIXTURE_QUIT_ON_FORWARD=1`) calls `omega.quit()`.
+- The framework's own two-launch suite is [test/boot/launch/second-instance-quit.test.js](../../packages/desktop/test/boot/launch/second-instance-quit.test.js). Its primary is the bundled fixture with no window open (`OMEGA_TEST_FIXTURE_WINDOWLESS=1`), whose `second-instance` listener (`OMEGA_TEST_FIXTURE_QUIT_ON_FORWARD=1`) calls `omega.quit()`.
 
 ## Running
 
@@ -150,9 +150,10 @@ npx omega test test/boot
 | `session` | `{ file, cloud, token }`: main keeps its real Firebase session in `file`, on the Firebase that `cloud` names, and signs in with `token` when one is given. A test run keeps none by itself |
 
 - `linkApp(t, steps, { argv, windowless, closed })` in `test/lib/_link-app.js` launches the built fixture that way, on a data folder of the case's own.
-  - It answers `reached(moment)`, `again(args)` (a second launch), `close()` (quits the app), `heard()` (each route that ran) and `logged()`, the lines of its `runtime.log`.
+  - It answers `reached(moment)`, `again(args)` (a second launch), `close()` (quits the app), `heard()` (each route that ran), `logged()`, the lines of its `runtime.log`, and `shown()`, those of the terminal.
+  - `file` among the steps names a file of the suite's own, which the app loads in place of `_link-steps.js`.
   - `windowless: false` has the app make its main window, hidden. `closed`, the app of an earlier call, starts that one again on its own data.
-- `openUrlRoad` and `launchRoad` in the same file are the desktop's two roads for omega's own list of link trips, `@omega.js/devkit/test/link-trips`. [test/boot/link-launch.test.js](../../packages/desktop/test/boot/link-launch.test.js) plays every trip on both.
+- `openUrlRoad` and `launchRoad` in the same file are the desktop's two roads for omega's own list of link trips, `@omega.js/devkit/test/link-trips`. [test/boot/launch/link-launch.test.js](../../packages/desktop/test/boot/launch/link-launch.test.js) plays every trip on both.
 - [test/boot/auth/restore.test.js](../../packages/desktop/test/boot/auth/restore.test.js) uses `session` to launch the app twice, the second time by a link, whose route has to find the person signed in. It runs on the Auth emulator, so it needs `firebase` and `java`.
 
 ### `OMEGA_TEST_BOOT_PROJECT`

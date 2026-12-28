@@ -76,9 +76,9 @@ const HEADLINE_FEATURE_LIMIT = 4;
 // account's own cadence every time the modal opens, then by the toggle.
 let switcherFrequency = null;
 
-// The plan the PRICING page sent us here to switch to (`?product=&frequency=`),
-// held from the moment the URL is read until the billing tab is on screen —
-// a modal cannot open inside a section that is still `d-none`.
+// The plan the PRICING page sent us here to switch to (`?product=&frequency=`), held from the
+// moment the URL is read until the page calls onShow(): a modal cannot open inside a section
+// that is still `d-none`, nor be pressed before the server's account is there.
 let pendingSwitch = null;
 
 // Initialize billing section
@@ -395,7 +395,7 @@ async function openBillingPortal() {
     }
 
     // Somebody else has signed in meanwhile: the page is the last one's own, their card in it
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       window.open(response.url, '_blank');
     }
   } catch (error) {
@@ -445,7 +445,7 @@ async function uncancelSubscription($confirmBtn) {
 
     // The webhook pipeline writes the real state, so patch locally: the card
     // stops saying "cancellation scheduled" the moment the route succeeds
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       currentAccount.subscription.cancellation = { pending: false };
       updateUI(currentAccount);
       closeFold('uncancel-subscription-confirm');
@@ -460,7 +460,7 @@ async function uncancelSubscription($confirmBtn) {
     // for the session — the message already points at the billing portal, which
     // is the "Manage billing" button right beside it.
     if (error.properties?.additional?.code === 'not-supported-by-provider') {
-      if (isStillHere(uid)) {
+      if (await isStillHere(uid)) {
         uncancelSupported = false;
         updateUI(currentAccount);
         closeFold('uncancel-subscription-confirm');
@@ -480,34 +480,43 @@ async function uncancelSubscription($confirmBtn) {
 
 function setupPlanSwitcher() {
   const $modal = document.getElementById('change-plan-modal');
-  if (!$modal) {
+  const $form = document.getElementById('change-plan-form');
+  if (!$form) {
     return;
   }
 
   const $cadence = document.getElementById('change-plan-cadence');
   const $options = document.getElementById('change-plan-options');
-  const $confirmBtn = document.getElementById('change-plan-confirm-btn');
+  const formManager = new FormManager(omega, $form, { warnOnUnsavedChanges: false, submittingText: 'Changing...' });
 
-  // Rebuild the picker every time it opens — the plan it must exclude, and the
+  formManager.on('validation', ({ setError }) => {
+    if (!getSelectedPlan()) setError('change_plan_option', 'Pick a plan');
+  });
+
+  formManager.on('submit', () => changePlan($modal));
+
+  // Enter in a field sends its form, and this one changes a paid plan: its button alone sends it
+  $form.addEventListener('keydown', (event) => { if (event.key === 'Enter' && event.target.matches('input')) event.preventDefault(); });
+
+  // The form opens all its radios again after a change, the plan in force too: no card was drawn
+  // yet as the form began, so it cannot know that one is closed for good
+  formManager.on('statechange', ({ previousState }) => {
+    if (previousState === 'submitting') queueMicrotask(() => redrawPlanOptions($modal, $options));
+  });
+
+  // Rebuild the picker every time it opens: the plan it must exclude, and the
   // cadence it opens on, are whatever the account is on right now
   $modal.addEventListener('show.bs.modal', () => {
     switcherFrequency = defaultCadence();
     renderCadenceToggle($cadence);
     populatePlanOptions($options);
-    $confirmBtn.disabled = true;
   });
 
   // Flipping the cadence re-prices every card, which rebuilds the radios: the
-  // pick does not survive it, so neither does the enabled Confirm button
+  // pick does not survive it
   $cadence.addEventListener('change', (event) => {
     switcherFrequency = event.target.value;
     populatePlanOptions($options);
-    $confirmBtn.disabled = true;
-  });
-
-  // Nothing to confirm until a plan is picked
-  $options.addEventListener('change', () => {
-    $confirmBtn.disabled = !getSelectedPlan();
   });
 
   // The WHOLE card is the target, not just the head, which is a thin strip on
@@ -529,8 +538,21 @@ function setupPlanSwitcher() {
     $radio.checked = true;
     $radio.dispatchEvent(new Event('change', { bubbles: true }));
   });
+}
 
-  $confirmBtn.addEventListener('click', () => changePlan($confirmBtn, $modal));
+// Draw the cards of the open dialog anew, with what was picked still picked and still in focus
+function redrawPlanOptions($modal, $options) {
+  const picked = getSelectedPlan();
+  if (!picked || !$modal.classList.contains('show')) {
+    return;
+  }
+
+  const hadFocus = $options.contains(document.activeElement);
+
+  populatePlanOptions($options);
+  pickRadio($options, (radio) => radio.value === picked.productId && !radio.disabled);
+
+  if (hadFocus) $options.querySelector(':checked')?.focus();
 }
 
 // ─── Arriving from the pricing page ─────────────────────────
@@ -579,8 +601,7 @@ function openRequestedPlanSwitch() {
     pickRadio(document.getElementById('change-plan-cadence'), (radio) => radio.value === request.frequency);
   }
 
-  // Exactly the mechanism a card click uses — check the radio, announce it —
-  // so Confirm arms the way it would have by hand.
+  // Exactly the mechanism a card click uses: check the radio, announce it.
   pickRadio(document.getElementById('change-plan-options'), (radio) => radio.value === request.productId && !radio.disabled);
 }
 
@@ -823,32 +844,19 @@ function featureCatalog() {
 
 function getSelectedPlan() {
   const $selected = document.querySelector('input[name="change_plan_option"]:checked');
-  if (!$selected) {
-    return null;
-  }
 
-  return { productId: $selected.value, frequency: $selected.dataset.frequency };
+  return $selected && { productId: $selected.value, frequency: $selected.dataset.frequency };
 }
 
 // Move the live subscription onto another plan. The provider prorates the
 // difference — no cancel-and-resubscribe, no second checkout.
-async function changePlan($confirmBtn, $modal) {
+async function changePlan($modal) {
   const selection = getSelectedPlan();
-  if (!selection) {
-    return;
-  }
-
-  const $btnText = $confirmBtn.querySelector('.button-text');
-  const originalText = $btnText?.textContent;
   const { uid } = omega.auth.user;
 
   trackBilling('change_plan_submit');
 
   try {
-    // Show loading state
-    $confirmBtn.disabled = true;
-    if ($btnText) $btnText.textContent = 'Changing...';
-
     await omega.request(`/omega/payments/plan`, {
       method: 'POST',
       timeout: 30000,
@@ -864,7 +872,7 @@ async function changePlan($confirmBtn, $modal) {
     // The webhook pipeline writes the real state, so patch locally: the card
     // shows the plan they just picked
     const product = paymentConfig?.products?.find(candidate => candidate.id === selection.productId);
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       if (product) {
         const currentSub = currentAccount.subscription;
         currentSub.product = { id: product.id, name: product.name };
@@ -888,19 +896,17 @@ async function changePlan($confirmBtn, $modal) {
     // subscription at all, so retire the button for the session and let the
     // message send them to the billing portal
     if (error.properties?.additional?.code === 'not-supported-by-provider') {
-      if (isStillHere(uid)) {
+      if (await isStillHere(uid)) {
         planSwitchSupported = false;
         updateUI(currentAccount);
         hidePlanSwitcher($modal);
       }
 
       omega.utilities.showNotification(error.message, { type: 'warning', timeout: 8000 });
-    } else {
-      omega.utilities.showNotification(error.message || 'Failed to change your plan. Please try again later.', 'danger');
+      return;
     }
-  } finally {
-    $confirmBtn.disabled = false;
-    if ($btnText) $btnText.textContent = originalText;
+
+    throw new Error(error.message || 'Failed to change your plan. Please try again later.');
   }
 }
 
@@ -1080,7 +1086,7 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
 
     logger.log('Winback offer accepted');
 
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       claimWinbackOffer(response?.discount);
       bootstrap.Modal.getInstance($modal)?.hide();
     }
@@ -1107,7 +1113,7 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
       'unknown-provider',
     ];
     if (deadEndCodes.includes(error.properties?.additional?.code)) {
-      if (isStillHere(uid)) {
+      if (await isStillHere(uid)) {
         winbackSupported = false;
         updateUI(currentAccount);
 
@@ -1300,7 +1306,7 @@ function setupCancellationForm() {
     }
 
     // The card is somebody else's by now
-    if (!isStillHere(uid)) {
+    if (!await isStillHere(uid)) {
       return;
     }
 

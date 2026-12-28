@@ -3,16 +3,11 @@
  * Admin-only. Saves to the verts collection (the serve route's inventory).
  */
 import { isHttpUrl, resetInventoryCache } from './utils.js';
+import { requireAdmin } from '../../helpers/guards.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
+  requireAdmin(user);
 
   if (!isHttpUrl(data.link)) {
     return ctx.respond('link must be a valid http(s) URL', { code: 400 });
@@ -50,8 +45,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   analytics.event('verts', { action: 'create' });
 
+  // Never printed: it is the stored document, whole
   return ctx.respond({
     success: true,
     vert: { ...doc },
-  });
+  }, { log: false });
 };

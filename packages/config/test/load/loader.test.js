@@ -8,7 +8,7 @@ const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/devkit/t
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath, COMPANY_RESOLVED_FILE } = require('../../src/index.js');
+const { loadConfig, composeTargetConfig, brandBundleId, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath, COMPANY_RESOLVED_FILE } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 const { TARGETS } = require('../../src/schema.js');
 const { SERVICE_SWITCHES } = require('../../src/env-when.js');
@@ -768,6 +768,26 @@ describe('load', () => {
     assert.deepStrictEqual(Object.keys(uploadTargets).sort(), Object.keys(localTargets).sort());
     assert.strictEqual(viaUpload.enabled, local.enabled);
     assert.deepStrictEqual(viaUpload.errors, local.errors);
+  });
+
+  // The backend sends a push under the identifier the desktop app is signed with
+  test('composeTargetConfig: the identifier a target\'s app declares rides the upload beside its type, and nothing else the entry says', () => {
+    const brandRoot = writeTree({
+      'config/omega.json5': `{
+        brand: { id: 'acme-app' },
+        certificates: { providers: { apple: { bundleIdPrefix: 'com.acme' } } },
+        targets: {
+          backend: { type: 'backend' },
+          app: { type: 'desktop', app: { appId: 'com.acme.oldapp', productName: 'Acme Desk' }, startup: { mode: 'hidden' } },
+        },
+      }`,
+      'targets/backend/package.json': '{}',
+    }, 'omega-config-compose-app-id-');
+
+    const { config } = composeTargetConfig(path.join(brandRoot, 'targets', 'backend'), 'backend');
+
+    assert.deepStrictEqual(config.targets, { backend: { type: 'backend' }, app: { type: 'desktop', app: { appId: 'com.acme.oldapp' } } });
+    assert.strictEqual(brandBundleId(config), 'com.acme.oldapp');
   });
 
   test('composeTargetConfig: target dir and its functions/ dir compose identically; no brand layer → self-contained', () => {

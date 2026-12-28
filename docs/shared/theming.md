@@ -106,6 +106,15 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
     - A theme that passes `$component-active-bg` also passes `$form-check-input-checked-bg-color` and `$form-check-input-indeterminate-bg-color`, or its checked boxes keep the other shade.
 - **What `$primary` still colors**: the shades Sass mixes from it (`.bg-primary-subtle`, `.border-primary-subtle`, `.text-primary-emphasis`, `.table-primary`, `.link-primary` on hover) and, in newsflash and neobrutalism, `.btn-primary` and `.btn-outline-primary`. The other themes import `overrides/_buttons-primary.scss`, which fills those two from the tokens.
   - Neobrutalism and the starter theme (`_template`) also take their accent tokens from it, and newsflash its dark ones, until `brand.color` fills them.
+- **The secondary, success, danger, warning and info outline buttons take their words and edge from the tokens too, so they follow the mode.** Their words reach 4.5 to 1 on the page and on a card, at rest, under the mouse and pressed.
+  - `overrides/_buttons-outline.scss` mixes a token with a quarter of the page's ink: `--omega-ink-muted` for secondary, `--omega-ok` for success, `--omega-danger` for danger, `--omega-warn` for warning and `--omega-chart-2` for info.
+  - `$secondary`, `$success`, `$danger`, `$warning` and `$info` color only the fill of these buttons under the mouse.
+  - `btn-outline-light` and `btn-outline-dark` have one color in both modes. They are for a place that is always dark or always light.
+  - The two adaptive ones take the page's own word color, `--bs-body-color`, from the shared `overrides/_buttons-adaptive.scss`.
+  - An outline button that is off keeps the color of its words, only paler: the accent on the primary one.
+- **A theme that paints outline words in its own ink leaves `_buttons-outline.scss` out**, as newsflash and neobrutalism do. Their word is `--omega-ink`, so it follows an ink panel.
+  - Such a theme also covers a toggle's label under the mouse, which Bootstrap paints from `--bs-btn-color`: neobrutalism sets that variable, and newsflash names the label in its hover rule.
+- **`$card-bg` in classy is a token**, `var(--omega-surface)`. So a page's own sheet, which can repeat Bootstrap's rules, keeps a card dark in dark mode.
 - **A theme or a sheet that re-values `--omega-accent` re-values `--omega-accent-rgb` with it**, in each mode. The twin holds the same color as plain channels (`37, 99, 235`), which is what Bootstrap paints an accent with an opacity from. The three status hues have [the same rule](#one-status-hue-site-wide).
   - Where a `brand.color` is set the fill is a color of its own, so filled shapes follow `--omega-accent-fill` and its own `-rgb` twin.
   - A sheet that sets `--omega-accent` on an element, not on `:root`, sets `--omega-accent-fill` and its `-rgb` twin there too, or the filled shapes inside it keep the page's color.
@@ -644,7 +653,7 @@ consumer-overridable per file). The sidebar supports an optional project
 selector module (`selector:`), nested collapsible groups, badges, an ad slot
 (`bottom.ad.enabled`), and the auth-bound user row; the topbar carries the
 drawer/rail toggles, the breadcrumb trail (from `theme.header.breadcrumbs`),
-the ⌘K search pill (`search:`), custom actions, and the account dropdown. Each
+custom actions, the account dropdown and, where its data asks for one, a search box. Each
 region rides its own page switch: `theme.sidebar.enabled: false` drops the rail
 AND the two topbar toggles that drive it (dead buttons otherwise, naming an id
 the page no longer carries,
@@ -659,6 +668,10 @@ header (its title's `theme.header.title.icon` included), the account dropdown,
 the account section header and the footer, and any family the set carries is
 reachable. The mechanism behind the markup: [icons.md](icons.md).
 
+- **omega's own top bars have no search box.** A brand with something to search asks for one in its own top bar data, `src/_includes/backend/sections/topbar.json`: `search: { action: '/find', name: 'term', placeholder: 'Find a song' }`.
+  - Each of the three is optional. With no `action` the box goes to the site's one search, `/blog`, and with no `name` the text goes as `q`.
+  - The file replaces omega's own whole, so it keeps the `actions` you want, the account menu among them.
+  - The script finds the box by `id="topbar-search-form"`. A brand's own copy of `app-topbar.html` without that id is sent by the browser itself.
 - The account dropdown and the auth-bound rows show the signed-in person from a page's first frame. A menu of a brand's own does too, when it keeps to four things: [client/bindings.md § An account menu of your own](../client/bindings.md#an-account-menu-of-your-own).
 
 ## The app shell markup

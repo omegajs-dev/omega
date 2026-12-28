@@ -1,22 +1,14 @@
 import _ from 'lodash';
+import { requireAdmin } from '../../../helpers/guards.js';
 
 /**
  * GET /admin/stats - Get application stats
  * Admin-only endpoint to retrieve app statistics, recalculating every one first on `update`
  */
 export default async ({ ctx, omega, user, data }) => {
+  requireAdmin(user);
+
   const admin = omega.firebase.admin;
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
-
   const stats = admin.firestore().doc('meta/stats');
 
   // Get current stats

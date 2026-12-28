@@ -7,7 +7,7 @@ Validation runs in two places:
 1. **`omega.initialize()` (boot, main)**: hard-fails the app at boot if a field it carries is invalid or a required one is missing. So a misconfigured app never reaches the "white window of confusion" phase: it tells you exactly which field is broken.
    - A packaged app does not carry every section. The rules on one that stays in the build, such as `platforms`, are silent here: the build has asked them ([config.md](../shared/config.md#the-browser-subset-one-client-flag-one-omega_build_json-one-buildjs-894-743)).
 2. **`build.getConfig()` (every command that reads the config)**: a bad one stops the command there, before anything is bundled, signed or sent, with [the text every target prints](../shared/config.md#validation).
-   - That is `dev`, `build`, `package`, `publish`, `deploy`, `release`, `finalize-release`, `sign-windows`, `validate-certs`, and the `omega cdp` commands that look up the app's name.
+   - That is `dev`, `build`, `package`, `publish`, `deploy`, `release`, `finalize-release`, `sign-windows`, `validate-certs`, `launch` when it is given arguments for the app, and the `omega cdp` commands that look up the app's name.
 
 ## Schema entry shape
 
@@ -19,9 +19,12 @@ Validation runs in two places:
   match:       /^[a-z][a-z0-9+\-.]*$/,         // string-value regex
   enum:        ['normal', 'hidden'],           // value-must-be-in-this-list
   itemType:    'string',                       // the type of every item of an array
+  itemMatch:   /^--?[a-z0-9][^=\s]*$/i,        // a pattern every text item of an array fits
   description: 'Used for the deep-link scheme + default appId.',
 }
 ```
+
+- `itemMatch` skips an item that is not text: `itemType` names that one.
 
 ## The `required` flag
 

@@ -20,6 +20,6 @@
     "@omega.js/devkit": "*",
     "acorn": "^8.18.0",
     "typescript": "^7.0.2",
-    "workkit-core": "^0.119.0"
+    "workkit-core": "^0.128.0"
   }
 }

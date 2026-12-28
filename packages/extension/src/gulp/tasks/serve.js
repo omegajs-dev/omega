@@ -21,14 +21,16 @@ const rootPathProject = build.getRootPath('project');
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts
  * @param {object} [options.env] - the environment reloaded (default: process.env)
+ * @param {number} [options.since] - when that environment was loaded, in ms (default: the call)
  * @returns {{ inputs: Array<{ level: string, file: string }>, close: function }}
  */
-function watchEnvSources(root, { environment, env } = {}) {
+function watchEnvSources(root, { environment, env, since } = {}) {
   return watchEnvChain({
     projectDir: root,
     target: 'extension',
     environment,
     env,
+    since,
     log: (line) => logger.log(line),
   });
 }
@@ -38,8 +40,8 @@ module.exports = function serve(complete) {
   // Log
   logger.log('Starting...');
 
-  // The .env chain is a dev INPUT too
-  watchEnvSources(rootPathProject);
+  // The .env chain is a dev INPUT too, and this process read it after it began
+  watchEnvSources(rootPathProject, { since: performance.timeOrigin });
 
   // A taken livereload port moves up by one, so two targets of one brand never
   // clash; a config `ports.livereload` pins it, and a busy pin is an error.

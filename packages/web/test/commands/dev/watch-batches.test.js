@@ -2,14 +2,13 @@
  * `watchInBatches` over the real Eleventy: every save is on the page, whatever order the
  * saves came in, and no build starts over another.
  *
- * The watcher is the real one, told to ignore every file, and each case emits the events
- * itself: the order they come in is the case's own, never the platform's.
+ * The watcher is the real one, told to ignore every file, and each case puts the changes in
+ * itself (`poke`): the order they come in is the case's own, never the platform's.
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { setImmediate } = require('node:timers/promises');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, silenceConsole, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, writeTree, silenceConsole, captureConsole, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
 const { watchInBatches } = require('../../../dist/commands/lib/watch-batches.js');
 const { recordBuilds } = require('../../lib/timeouts.js');
@@ -21,6 +20,9 @@ const PAGE = 'src/page.html';
 
 const layout = (mark) => `<main data-layout="${mark}">{{ content }}</main>`;
 const page = (mark) => `---\nlayout: layout.html\npermalink: page.html\n---\n<p data-page="${mark}"></p>`;
+
+// A layout the setup throws on, and what it says then
+const BROKEN = 'the setup of this site is broken';
 
 /**
  * One page under one layout, watched. The setup captures the layout as omega's own does, so a
@@ -36,12 +38,14 @@ async function watchedSite(t) {
   let setups = 0;
   let reached = 0;
   let held = null;
+  const taken = Promise.withResolvers();
 
   const elev = new Eleventy(at('src'), at('out'), {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
       setups += 1;
+      if (read(LAYOUT) === BROKEN) throw new Error(BROKEN);
       eleventyConfig.addTemplate('_includes/layout.html', `${read(LAYOUT)}${read(NOTICE)}`);
       eleventyConfig.addWatchTarget(at('setup'), { resetConfig: true });
       eleventyConfig.watchIgnores.add('**');
@@ -58,20 +62,31 @@ async function watchedSite(t) {
 
   await elev.init();
   await watchInBatches(elev);
-  t.after(() => elev.stopWatch());
+  t.after(() => elev.stopWatch(), { timeout: SPAWN_TIMEOUT });
+
+  // Eleventy queues each file it is handed, then starts its build on a timer
+  const { watchManager } = elev;
+  const queue = watchManager.addToPendingQueue.bind(watchManager);
+  watchManager.addToPendingQueue = (file) => {
+    queue(file);
+    taken.resolve();
+  };
 
   return {
     setups: () => setups,
     /** Write one file and report it to the watch. */
     save(file, contents) {
       fs.writeFileSync(at(file), contents);
-      elev.watcher.emit('change', at(file));
+      elev.watcher.poke(at(file), 'change');
     },
     /** Delete one file and report it to the watch. */
     remove(file) {
       fs.rmSync(at(file));
-      elev.watcher.emit('unlink', at(file));
+      elev.watcher.poke(at(file), 'unlink');
     },
+    /** Once Eleventy has taken the first batch, and before it builds it. */
+    taken: () => taken.promise,
+    stop: () => elev.stopWatch(),
     /** Hold the next build at its data, until the answer's `resolve()` or, for a build that fails, its `reject()`. */
     holdNextBuild() {
       held = Promise.withResolvers();
@@ -142,9 +157,8 @@ describe('watch-batches', () => {
 
     site.save(LAYOUT, layout('AFTER'));
     site.remove(NOTICE);
-    // A batch reaches Eleventy one turn of the event loop after it was reported, and Eleventy starts
-    // its build on a timer: this is the moment between the two
-    await setImmediate();
+    // Eleventy has the batch, and its build is still to start: the page is no part of either
+    await site.taken();
     site.save(PAGE, page('AFTER'));
     assert.doesNotMatch(await site.carries({ layout: 'AFTER', page: 'AFTER' }), /data-notice/, 'the deleted file is gone from the page');
     // The page has a build of its own, behind theirs
@@ -162,5 +176,20 @@ describe('watch-batches', () => {
     build.reject(new Error('the data of this build is broken'));
     await site.carries({ layout: 'AFTER', page: 'AFTER' });
     assert.strictEqual(await site.failed(), 1, 'the broken build ended in its error, and it alone');
+  });
+
+  // Eleventy ends its watch by itself on such an error, from inside the build the watch waits for
+  test('a setup that throws after a save is said, and stopWatch() answers', async (t) => {
+    // Eleventy marks this whole process as failed then, and only the process has that mark
+    const { exitCode } = process;
+    t.after(() => { process.exitCode = exitCode; });
+    const said = captureConsole(t, ['error']);
+    const site = await watchedSite(t);
+
+    site.save(LAYOUT, BROKEN);
+    await t.waitFor(() => assert.ok(said.some((line) => line.includes(BROKEN)), `Eleventy said: ${said.join('\n')}`), { timeout: SPAWN_TIMEOUT });
+    let answered = false;
+    site.stop().then(() => { answered = true; });
+    await t.waitFor(() => assert.strictEqual(answered, true, 'the watch has stopped'), { timeout: SPAWN_TIMEOUT });
   });
 });

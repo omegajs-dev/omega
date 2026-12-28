@@ -62,6 +62,17 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
 - Over HTTP it is `POST /omega/admin/users`, for the admin key or an admin alone. It answers `{ uid }`, and 409 for an address that has an account.
 - An account made around it, with `admin.auth().createUser()`, counts as a person who has not agreed.
 
+## Read an account, or list them
+
+- `GET /omega/admin/users` answers an admin alone, in development too.
+- **The list** is the newest first, 20 at a time unless `limit` says another number, in [the shape every list has](routes.md#the-shape-of-a-records-routes).
+  - Each row joins the record with what Firebase Auth alone knows: the providers, whether the sign-in is disabled, whether the address is confirmed, and the last sign-in.
+  - `search` finds the addresses that start with it, or the account whose whole uid it is.
+- **`uid` or `email` reads one account**: `user` is its row of the list, with `record`, the whole stored record.
+  - A secret in the record reads `null` and its key stays: `api.privateKey`, and each `token` under `connections`.
+  - A sign-in with no record, an anonymous visitor's, has `record: null`. With neither it is a 404, `User not found`.
+- When Firebase cannot be read, one account is a [503](#when-the-caller-cannot-be-looked-up). When Firebase Auth alone does not answer, the list stands without it: `auth` is `null` in each row, and one warning is in the log.
+
 ## Read/Write Firestore
 
 ```javascript

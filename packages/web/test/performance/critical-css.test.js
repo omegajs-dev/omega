@@ -16,7 +16,7 @@ const { describe, test, after, writeTree } = require('@omega.js/web/test');
 
 const { buildAssets } = require('../../dist/assets.js');
 const { buildWith, miniData } = require('../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 // Own the out dir per process, so a second run never wipes it.
 const OUT = path.join(WEB, '.omega', `critical-test-out-${process.pid}`);
@@ -36,7 +36,6 @@ function buildCss(themeIds, overrides = {}) {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir: OUT,
-    clientEntry: CLIENT_ENTRY,
     only: 'css',
     ...overrides,
   });

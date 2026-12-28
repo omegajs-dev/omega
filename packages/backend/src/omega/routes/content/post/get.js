@@ -3,24 +3,9 @@
  * Public endpoint to retrieve blog post content
  */
 import path from 'node:path/posix';
-import { parse } from 'yaml';
 import { cmsContext } from '../../../helpers/web-target.js';
+import { postsFolder, postNameOf, folderFiles, readPostFile } from '../../../helpers/post-files.js';
 import { postPicture } from '@omega.js/devkit/post-picture';
-
-// A post's file and its name: the date is optional, as it is to the website's build
-const POST_FILE = /(?:^|\/)(?:\d{4}-\d{2}-\d{2}-)?([^/]+)\.(?:md|html)$/;
-
-// The files GitHub lists in one folder of the brand's repo. A folder it does not list
-// answers none
-async function filesIn(folder, { octokit, source }) {
-  const list = await octokit.rest.git.getTree({
-    owner: source.owner,
-    repo: source.name,
-    tree_sha: `HEAD:${folder}`,
-  }).catch(e => e);
-
-  return list instanceof Error ? [] : list.data.tree.map((item) => item.path);
-}
 
 // The full address of a post's main picture, null for a post with `image: false`. Only a
 // post that names none costs the request for the files in its folder
@@ -29,8 +14,14 @@ async function headerImage({ image, id }, { slug, origin, target, octokit, sourc
   const guess = postPicture(post, () => false);
   if (image || image === false) return guess ? new URL(guess, origin).href : null;
 
-  const files = await filesIn(`${target.path}/src${path.dirname(guess)}`, { octokit, source });
-  const picture = postPicture(post, (address) => files.includes(path.basename(address)));
+  // A folder GitHub does not list answers no files, so the post still answers with the guess
+  const { files } = await folderFiles({
+    octokit,
+    owner: source.owner,
+    repo: source.name,
+    folder: `${target.path}/src${path.dirname(guess)}`,
+  }).catch(() => ({ files: [] }));
+  const picture = postPicture(post, (address) => files.some((file) => file.path === `${target.path}/src${address}`));
 
   return `${origin}${picture.split('/').map(encodeURIComponent).join('/')}`;
 }
@@ -53,7 +44,7 @@ export default async ({ ctx, omega, data, analytics }) => {
   }
 
   // Every miss answers the same, whatever it missed on
-  const postsPath = `${target.path}/src/_posts`;
+  const postsPath = postsFolder(target);
   const notFound = () => ctx.respond(`Post not found in ${postsPath}`, { code: 404 });
 
   // The last part of the address, as a person reads it, is the post's name
@@ -66,25 +57,23 @@ export default async ({ ctx, omega, data, analytics }) => {
   }
 
   // Every file under the target's posts folder, on the branch the edit writes first
-  const list = await octokit.rest.git.getTree({
+  const list = await folderFiles({
+    octokit,
     owner: source.owner,
     repo: source.name,
-    tree_sha: `HEAD:${postsPath}`,
-    recursive: '1',
+    folder: postsPath,
   }).catch(e => e);
 
-  // Check for errors. A site with no post has no posts folder, so that is a miss
+  // Check for errors. A site with no post has no posts folder, so its list is empty
   if (list instanceof Error) {
-    return list.status === 404
-      ? notFound()
-      : ctx.respond(`Error listing posts: ${list}`, { code: 500 });
+    return ctx.respond(`Error listing posts: ${list}`, { code: 500 });
   }
 
-  const { tree, truncated } = list.data;
+  const { files, truncated } = list;
 
-  ctx.log(`Listed ${tree.length} entries in ${postsPath}`, { slug, truncated });
+  ctx.log(`Listed ${files.length} files in ${postsPath}`, { slug, truncated });
 
-  const file = tree.find((item) => item.type === 'blob' && POST_FILE.exec(item.path)?.[1] === slug);
+  const file = files.find((item) => postNameOf(item.path)?.slug === slug);
   if (!file) {
     return truncated
       ? ctx.respond(`Error listing posts: GitHub cut the list of ${postsPath} short, and the post is not in the part it sent`, { code: 500 })
@@ -95,10 +84,10 @@ export default async ({ ctx, omega, data, analytics }) => {
   const post = await octokit.rest.repos.getContent({
     owner: source.owner,
     repo: source.name,
-    path: `${postsPath}/${file.path}`,
+    path: file.path,
   }).catch(e => e);
 
-  ctx.log('Post', post);
+  ctx.log('Read', file.path);
 
   // Check for errors
   if (post instanceof Error) {
@@ -106,16 +95,13 @@ export default async ({ ctx, omega, data, analytics }) => {
   }
 
   // Decode the content
-  const fullContent = Buffer.from(post.data.content, 'base64').toString();
-  const splitContent = fullContent.split('---');
-  const frontmatter = splitContent[1].trim();
-  const body = splitContent.slice(2).join('---').trim();
-  const parsed = parse(frontmatter);
+  const { frontmatter, body, parsed } = readPostFile(Buffer.from(post.data.content, 'base64').toString());
   const headerImageURL = await headerImage(parsed.post, { slug, origin: url.origin, target, octokit, source });
 
   // Track analytics
   analytics.event('content/post', { action: 'get' });
 
+  // Never printed: it is a whole file
   return ctx.respond({
     // Meta
     target: target.name,
@@ -139,5 +125,5 @@ export default async ({ ctx, omega, data, analytics }) => {
 
     // Derived
     headerImageURL: headerImageURL,
-  });
+  }, { log: false });
 };

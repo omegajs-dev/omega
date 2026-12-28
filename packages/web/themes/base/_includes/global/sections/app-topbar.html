@@ -1,6 +1,6 @@
 {% comment %} Base app topbar, omega-* markup shared by backend + admin surfaces
   (the cap of the big content card); the CALLER assigns `data`. Data: search
-  (optional, form GET) { enabled, action, name, placeholder }; status (optional
+  (optional, form GET) { action, name, placeholder }; status (optional
   env pill) { label, tone: ok|warn|danger }; actions [{ type: 'account' }
   | { type: 'notifications', icon, badge, dropdown } | { label, href, icon,
   class, size: 'sm'|'lg', dropdown }]. An `icon` carries its OWN Font Awesome
@@ -54,7 +54,8 @@
   <!-- Search (center) -->
   {% if data.search %}
     <div class="omega-topbar__center">
-      <form class="omega-search" action="{{ data.search.action | default: '/search' }}" method="get" role="search">
+      {% comment %}The browser sends it by itself until core/js/core/topbar-search.js has it, so it carries no onsubmit guard.{% endcomment %}
+      <form id="topbar-search-form" class="omega-search" action="{{ data.search.action | default: '/blog' }}" method="get" role="search" data-form-state="initializing">
         <i class="fa-solid fa-magnifying-glass fa-sm"></i>
         <input
           type="search"
@@ -63,6 +64,7 @@
           aria-label="Search"
         />
         <kbd>⌘K</kbd>
+        <button type="submit" hidden>Search</button>
       </form>
     </div>
   {% endif %}

@@ -57,7 +57,7 @@ In main, `omega.storage.onChange(key, fn)` registers a callback fired with `(val
 ## The keys main keeps for itself
 
 - Two keys are main's own:
-  - `auth`: the small copy of the person signed in, for a start that cannot read their account ([client/modules.md](../client/modules.md#the-saved-copy)). No token and no key is in it.
+  - `auth`: the copy of the account of the person signed in, which main's listeners hear first at a start, and which counts when the account cannot be read ([client/modules.md](../client/modules.md#the-saved-copy)). No token and no key is in it.
   - `signIn`: the one-time value of a sign-in that waits. It opens nothing by itself, but whoever could write it would make the app take an answer it never asked for ([client/modules.md](../client/modules.md#sign-in-of-an-app-sign-injs)).
 - No window can read, change or hear of either, not even one that shows the app's own pages:
 

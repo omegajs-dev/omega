@@ -15,7 +15,7 @@ function marked(text, mark, name) {
 }
 
 /**
- * The kit's block for one suite file: its `▶ <file>` line and every line up to
+ * The kit's block for one suite file: its `▶ <file> (0.2s)` line and every line up to
  * the next file's or the totals line, as printed.
  * @param {string} text - The run's output, colors stripped
  * @param {string} file - The file as the kit names it, from the run's root
@@ -23,7 +23,7 @@ function marked(text, mark, name) {
  */
 function fileBlock(text, file) {
   const lines = text.split('\n');
-  const at = lines.findIndex((line) => line.trim() === `▶ ${file}`);
+  const at = lines.findIndex((line) => line.trim().startsWith(`▶ ${file} (`));
   if (at === -1) return '';
   const end = lines.findIndex((line, index) => index > at && (line.trim().startsWith('▶ ') || /^\d+ passed/.test(line.trim())));
   return lines.slice(at, end === -1 ? lines.length : end).join('\n');

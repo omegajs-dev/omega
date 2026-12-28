@@ -138,6 +138,8 @@ The boot summary has two parallel blocks: **RAW inputs** (what the OS / shell ga
 - "Why is @omega.js/desktop behaving like X?" → check resolved values
 - "Why did @omega.js/desktop decide X?" → check raw inputs
 
+- Two of these lines hold the arguments of the launch, `argv=` and `process.argv:`. A value the app calls private reads `***` in both ([private start flags](#private-start-flags)).
+
 The `via:` annotation on `wasLaunchedAtLogin()` distinguishes a real login launch (`via:macos-wasOpenedAtLogin`) from a flag-based simulation (`via:argv-flag` — i.e. the user passed `--omega-launched-at-login`).
 
 - **Who is signed in** gets one line at each change of person, by user id alone:
@@ -219,6 +221,43 @@ boot did not finish within 60 s; last step: when-ready
 The first is a launch that was sent to forward but took the lock instead; the second is a quit asked while a forwarding duplicate is still alive, waiting for it; the third is that wait reaching its 5 s limit, after which the app quits anyway; the fourth is the boot guard ending a boot that stalled, naming the step it stopped at, before the app exits with code 1.
 
 These cover everything you'd want when debugging "why did the app go invisible / crash / fail to surface" without needing to attach a debugger.
+
+### Private start flags
+
+- The arguments of every launch stand in the log. An app that takes a secret there, such as a pairing code, names the flag once in its config:
+
+```js
+targets: {
+  desktop: {
+    type: 'desktop',
+    startup: { privateFlags: ['--pair'] },
+  },
+},
+```
+
+- `runtime.log` and the terminal then hold everything but that value:
+
+```
+argv=["--pair","***","--title","Hi"]
+```
+
+- **An entry is the flag as it is typed**, its dashes included, with no value and no `=` behind it. Any other entry, such as `pair`, stops the app and names the key.
+- omega guesses no flag. An app that names none has every argument in its log.
+- Both forms are hidden: `--pair CODE` and `--pair=CODE`. A word behind the flag that starts with `--` is the next flag, so it is shown.
+- **A private value is hidden wherever it stands as a whole argument**, so another argument with the same text shows `***` too. In a second launch Chromium moves the values away from their flags, and they are hidden there as well.
+- A private flag is hidden whatever its case, since on Windows Chromium writes the flags of a second launch in small letters. So `-p` covers `-P` too.
+- Only the lines change. `process.argv`, and the `argv` a link's route is given, stay whole.
+- One helper writes every such line, `shownArgv()` in `src/utils/shown-argv.js`.
+
+- **The commands that start an app** hide a private value in the lines they print too:
+  - `npx omega launch <app> --args="--pair CODE"` starts a packaged app with it.
+  - `npm start` passes on only words that start with `--`, so there it is `npm start -- --pair=CODE`.
+  - A flag Node itself knows, such as `--title`, never reaches the app through `npm start`: gulp keeps it and prints it. Give a private flag a name of its own.
+- **What still shows the value:**
+  - npm prints the command it starts, and omega prints it again as `Command failed: npm run gulp -- ...` when a start fails. Both go to the terminal, and never to a log file of the target.
+  - At a brand root, `omega dev` keeps what the terminal shows, so those lines are in the brand's `logs/dev.log`.
+  - A native crash report of Windows holds the whole start line, and Sentry sends it when the app has a DSN.
+  - While the app runs, other programs of the same person can read its arguments, as with every program.
 
 ## Log levels
 

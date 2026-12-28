@@ -7,6 +7,9 @@
  * require cache, not a stub.
  */
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const http = require('node:http');
+const { Worker } = require('node:worker_threads');
 const { describe, test, applyEnv, ownEnv, captureConsole, silenceConsole, stubModule } = require('@omega.js/devkit/test');
 
 const node = require('../src/node.js');
@@ -52,6 +55,125 @@ function packagedInit(t, entry) {
     entry.shutdown();
     undos.forEach((undo) => undo());
   }
+}
+
+// ─── A real report, over HTTP ─────────────────────────────────────────────────
+
+// What a host names as private, each with a value of its own
+const PRIVATE = {
+  authorization: 'Bearer made-up-bearer',
+  'omega-admin-key': 'made-up-admin-key',
+  cookie: '__session=made-up-session',
+  'omega-edge-key': 'made-up-edge-key',
+};
+
+// A visitor by each kind of address, and what the host says of both, joined to a colon too, beside
+// what only looks like one
+const VISITORS = ['203.0.113.7', '2001:db8:1:2::3'];
+const SAID = `No answer for ${VISITORS[0]} on 1.2.3, nor for ${VISITORS[1]}. ip:${VISITORS[0]}:5123 ip:${VISITORS[1]}, Chrome/143.0.0.0 in google::firestore at 12:34:56`;
+const SENT = 'No answer for *** on 1.2.3, nor for ***. ip:***:5123 ip:***, Chrome/143.0.0.0 in google::firestore at 12:34:56';
+
+// The world outside the host, on a thread of its own: the SDK traces every server and every call of
+// the thread it runs on, its own posts included. It says the port it takes reports on, then answers
+// each message with all that was posted so far, once it has made the visit the message asks for.
+const OUTSIDE = `
+const http = require('node:http');
+const { parentPort } = require('node:worker_threads');
+const { gunzipSync } = require('node:zlib');
+
+const posted = [];
+const server = http.createServer((request, response) => {
+  const chunks = [];
+  request.on('data', (chunk) => chunks.push(chunk));
+  request.on('end', () => {
+    const bytes = Buffer.concat(chunks);
+    posted.push((request.headers['content-encoding'] === 'gzip' ? gunzipSync(bytes) : bytes).toString());
+    response.end('{}');
+  });
+});
+server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));
+
+parentPort.on('message', async ({ visit, headers }) => {
+  if (visit) await (await fetch(visit, { headers })).text();
+  parentPort.postMessage(posted);
+});
+`;
+
+/** Send <message> to the outside, and answer what was posted there by then. */
+async function ask(outside, message) {
+  const answered = once(outside, 'message');
+  outside.postMessage(message);
+  const [posted] = await answered;
+
+  return posted;
+}
+
+/**
+ * One request to a host that reports through the real SDK with every trace sampled, whose route
+ * fails: what the SDK posted of it.
+ * @returns {Promise<Array<{ type: string, body: object, text: string }>>} Each post: its kind
+ *   (`event`, `transaction`), what it holds, and its whole text as it was sent
+ */
+async function postedOfOneRequest() {
+  const outside = new Worker(OUTSIDE, { eval: true });
+  const [port] = await once(outside, 'message');
+  const Sentry = node.initialize({
+    config: { providers: { sentry: { dsn: `http://key@127.0.0.1:${port}/1`, tracesSampleRate: 1 } } },
+    release: { id: 'paperloom', version: '1.4.2' },
+    isProduction: true,
+    env: ownEnv({ OMEGA_SENTRY_ENABLED: undefined, OMEGA_SENTRY_FORCE: undefined, OMEGA_ENVIRONMENT: 'production' }),
+    privateHeaders: Object.keys(PRIVATE),
+  });
+  const ended = Promise.withResolvers();
+  const host = http.createServer((request, response) => {
+    // The trace ends as the answer closes, and the SDK hears that first
+    response.once('close', ended.resolve);
+    console.warn(SAID);
+    Sentry.getActiveSpan().setAttribute('fixture.said', SAID);
+    Sentry.captureException(new Error(SAID));
+    response.end();
+  });
+
+  try {
+    host.listen(0, '127.0.0.1');
+    await once(host, 'listening');
+    await ask(outside, { visit: `http://127.0.0.1:${host.address().port}/`, headers: { ...PRIVATE, 'x-fixture': 'kept', 'x-forwarded-for': VISITORS[0] } });
+    await ended.promise;
+    assert.strictEqual(await Sentry.flush(), true, 'all of it went out');
+
+    // An envelope is a line of JSON for its header, then one for an item's header and one for the item
+    return (await ask(outside, {})).map((text) => {
+      const [, { type }, body] = text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+
+      return { type, body, text };
+    });
+  } finally {
+    host.close();
+    host.closeAllConnections();
+    await Sentry.close();
+    await outside.terminate();
+  }
+}
+
+// One run for every case that reads it: a process keeps the tracer of the first SDK it starts
+let posts;
+const posted = () => (posts = posts || postedOfOneRequest());
+
+/** The one post of a kind among all. */
+function onlyPost(all, kind) {
+  const found = all.filter(({ type }) => type === kind);
+  assert.strictEqual(found.length, 1, `one ${kind} among: ${all.map(({ type }) => type).join(', ')}`);
+
+  return found[0];
+}
+
+/** That the one post of a kind among all holds no private value in its whole text, and no private header or cookie in its request, which kept the other header. */
+function assertHoldsNonePrivate(all, kind) {
+  const { body, text } = onlyPost(all, kind);
+  assert.deepStrictEqual(Object.values(PRIVATE).filter((value) => text.includes(value)), []);
+  assert.deepStrictEqual(Object.keys(PRIVATE).filter((name) => name in body.request.headers), []);
+  assert.deepStrictEqual(body.request.cookies ?? {}, {});
+  assert.strictEqual(body.request.headers['x-fixture'], 'kept', text);
 }
 
 describe('entries', () => {
@@ -117,5 +239,38 @@ describe('entries', () => {
   test('the electron entries tag the release brand.id@version, the one format every target uses', (t) => {
     assert.strictEqual(packagedInit(t, main).release, 'paperloom@1.4.2', 'main tags the app version under the brand id');
     assert.strictEqual(packagedInit(t, renderer).release, 'paperloom@1.4.2', 'the renderer reports the same release as its main process');
+  });
+
+  // The last four of the file load the real SDK, which the cases above check is never loaded
+  test('a node report of a request holds none of the headers the host calls private, and every other one', async (t) => {
+    silenceConsole(t);
+
+    assertHoldsNonePrivate(await posted(), 'event');
+  });
+
+  test('a node trace of a request holds none of the headers the host calls private, and every other one', async (t) => {
+    silenceConsole(t);
+
+    assertHoldsNonePrivate(await posted(), 'transaction');
+  });
+
+  test('a node report holds no visitor\'s address, in the error or in the console lines it carries, and a version number stays', async (t) => {
+    silenceConsole(t);
+
+    const { body, text } = onlyPost(await posted(), 'event');
+
+    assert.strictEqual(body.exception.values[0].value, SENT);
+    assert.deepStrictEqual(body.breadcrumbs.map(({ message }) => message).filter((line) => line?.startsWith('No answer for')), [SENT]);
+    assert.deepStrictEqual(VISITORS.filter((address) => text.includes(address)), []);
+  });
+
+  test('a node trace holds no visitor\'s address, the one the SDK notes of the request included, and a version number stays', async (t) => {
+    silenceConsole(t);
+
+    const { body, text } = onlyPost(await posted(), 'transaction');
+
+    const { data } = body.contexts.trace;
+    assert.deepStrictEqual([data['http.client_ip'], data['fixture.said']], ['***', SENT]);
+    assert.deepStrictEqual(VISITORS.filter((address) => text.includes(address)), []);
   });
 });

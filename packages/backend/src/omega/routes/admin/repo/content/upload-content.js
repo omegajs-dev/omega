@@ -19,7 +19,7 @@ async function uploadContent(ctx, octokit, data) {
     path: filename,
   }).catch(e => e);
 
-  ctx.log('uploadContent(): Existing', existing);
+  ctx.log('uploadContent(): Existing', existing instanceof Error ? existing.status : existing.data.sha);
 
   // Quit if error and it's DIFFERENT than 404
   if (existing instanceof Error && existing?.status !== 404) {

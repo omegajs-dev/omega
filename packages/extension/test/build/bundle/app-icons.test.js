@@ -5,11 +5,10 @@
 
 const path  = require('path');
 const fs    = require('fs');
-const { once } = require('node:events');
-const gulp  = require('gulp');
+const gulp = require('gulp');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
+const { describe, test, ownEnv, mkTmp, silentWatch, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
 const { sharp, SHARP_SKIP } = require('../../lib/_sharp.js');
 
@@ -116,30 +115,16 @@ describe('icons task: config/icon.* wins, else the brand brandmark, and only dis
     assert.strictEqual(await colourAt(icon(projectRoot, 128), 0.5, 0), 'clear');
   });
 
-  test('in dev an edit to the company\'s brandmark makes the icons again', async (t) => {
+  test('in dev an edit to the company\'s brandmark, saved once, makes the icons again', async (t) => {
+    silentWatch(t);
     const { projectRoot, brandmark } = stageCompanyBrand();
-    // The task keeps no handle on its watcher, so the real one is kept here to close it
-    const watchers = [];
-    const { watch } = gulp;
-    t.mock.method(gulp, 'watch', (...args) => {
-      const watcher = watch(...args);
-      watchers.push(watcher);
-      return watcher;
-    });
-    t.after(() => Promise.all(watchers.map((watcher) => watcher.close())));
 
     const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined });
     await inProject(projectRoot, async (task) => {
       await new Promise((resolve) => task(resolve));
-      await once(watchers[0], 'ready');
-      assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'green');
-
-      // Saved again until it lands: an OS watcher can drop an edit made as it reports ready
-      await t.waitFor(async () => {
-        const colour = await colourAt(icon(projectRoot, 128));
-        if (colour !== 'blue') jetpack.write(brandmark, brandmarkSvg('blue'));
-        assert.strictEqual(colour, 'blue');
-      }, { timeout: SPAWN_TIMEOUT, interval: 2000 });
+      // The watch has the file's time by now, so there is nothing to wait for. The icons are green, as the case above has them
+      jetpack.write(brandmark, brandmarkSvg('blue'));
+      await t.waitFor(async () => assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'blue'), { timeout: SPAWN_TIMEOUT });
     }, 'gulp/tasks/icons.js', { env });
   });
 

@@ -22,7 +22,7 @@ const { buildOverrideMap, materializeOverride } = require('../../dist/overrides.
 
 const BASE_FOOTER = 'src/_includes/frontend/sections/footer.html';
 const MAIN_SHEET = 'src/assets/css/main.scss';
-const { webTarget, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY, CLI_RUN } = require('../lib/web-target.js');
+const { webTarget, CORE_DIR, THEMES_DIR, BASE_THEME, CLI_RUN } = require('../lib/web-target.js');
 
 /** A consumer tree with a valid config; `extra` seeds files under the root. */
 function consumer({ theme = 'classy', extra = {} } = {}) {
@@ -79,7 +79,6 @@ async function compileCss(root) {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir: out,
-    clientEntry: CLIENT_ENTRY,
     only: 'css',
   });
 

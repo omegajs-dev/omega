@@ -78,6 +78,74 @@ if (existing.owner !== user.uid) {
 
 Immutable fields (`id`, `owner`, `stats`, `metadata.created`) should NOT be editable via PUT. ID generation (POST) and ID-from-path extraction (GET/PUT/DELETE) happen in the **schema**, not the route — see [schemas.md](schemas.md).
 
+### The shape of a record's routes
+
+- omega's own routes for a record answer in one shape. Give a brand's own the same:
+
+| Call | What it answers |
+|---|---|
+| `GET` with an `id` | `{ success: true, item: { ... } }`, or the 404 `Item not found` |
+| `GET` without one | `{ success: true, items: [...], count, nextCursor }` |
+| The next page | `startAfter` with the last `nextCursor`. `null` says there is none |
+| `DELETE` with an `id` | `{ success: true, deleted: '<id>' }`, or the same 404 |
+
+- `limit` is the page's size, from 1 to 100. A number outside that is moved to the nearest one, and a `limit` that is no number is a 400.
+- The cursor is the last record's id. So a list whose last page is full has one empty page after it.
+- A `startAfter` that names no record is a 400, `startAfter names no record: <id>`, and never the first page again. One whose record lacks the field the list is sorted by is the same 400.
+- An admin's route answers nobody with the 401 `Authentication required`, and anybody else with the 403 `Admin access required`.
+- Deleting a document leaves its subcollections.
+
+### A list in your own route
+
+```javascript
+// src/schemas/items/get.js
+import omega from '@omega.js/backend';
+
+export default () => ({
+  id: { type: 'string', default: '' },
+  ...omega.utilities.listFields({ limit: 20 }),
+});
+```
+
+```javascript
+// src/routes/items/get.js
+export default async ({ ctx, omega, user, data }) => {
+  if (!user.authenticated) {
+    return ctx.respond('Authentication required', { code: 401 });
+  }
+
+  // One record
+  if (data.id) {
+    const doc = await omega.utilities.getExisting('items', data.id, 'Item');
+
+    if (doc.data().owner !== user.uid) {
+      return ctx.respond('Not authorized', { code: 403 });
+    }
+
+    return ctx.respond({ success: true, item: { ...doc.data(), id: doc.id } });
+  }
+
+  // One page of the caller's own
+  const { docs: items, nextCursor } = await omega.utilities.listDocs('items', {
+    query: (records) => records.where('owner', '==', user.uid),
+    limit: data.limit,
+    startAfter: data.startAfter,
+  });
+
+  return ctx.respond({ success: true, items, count: items.length, nextCursor });
+};
+```
+
+| On `omega.utilities` | What it answers |
+|---|---|
+| `listDocs(collection, { query, limit, startAfter })` | `{ docs, nextCursor }`, each record as `{ ...data, id }`. `query` filters and sorts the collection it is given. Without it the records come in the order of their ids |
+| `listFields({ limit })` | The two fields of a list, for its schema. `limit` is the size when the caller sends none |
+| `getExisting(collection, id, name)` | A record's snapshot, or the 404 `<name> not found`. An id with a slash names no record |
+| `getRecord(collection, id)` | The same snapshot, or `null` |
+| `documentRef(path)` | The reference to a document, or `null` for a path that names none |
+
+- A `query` that filters by one field and sorts by another needs an index ([common-mistakes.md](common-mistakes.md)).
+
 ### Key route patterns
 
 - Short-circuit returns for auth/validation checks
@@ -98,7 +166,7 @@ Immutable fields (`id`, `owner`, `stats`, `metadata.created`) should NOT be edit
   ```
 
 - Its log lines then hold the names of the body's fields and the event's id and type, never a value.
-- omega's own webhooks, `POST /admin/email` and the admin's Firestore query say it already. A webhook of your own needs the line.
+- omega's own webhooks, `POST /admin/email`, `POST /user/feedback` and the admin's Firestore query say it already. A webhook of your own needs the line.
 - A route that does not exist, or does not load, is logged the same way.
 
 ### The `test/` route folder is development-only
@@ -126,6 +194,8 @@ Both the gate and the module loader read the route path **normalized** (`path.po
   "testExtendedMode": false
 }
 ```
+
+- **An admin's answer has one field more**, `edgeKey`: how the backend and this request stand to the brand's [edge key](../manager/edge.md#the-edge-key), as `none`, `missing` or `valid`. `omega manage` asks for it.
 
 `omega manage`'s live API check reads it on a real host (`@omega.js/manager`'s testing service) and the test runner reads it to confirm the emulator's project and mode. `test/health` still serves the same handler in dev/testing for anything that has not moved yet, but it is a `test/` route — **404 in production** like the rest of the folder. Point liveness checks at `/omega/health`.
 
@@ -236,6 +306,46 @@ Make routes public with rewrites. Use the bracket syntax so sub-paths like `/ite
 ```
 
 Order: most specific → least specific → catch-all.
+
+## The records omega keeps, and their routes
+
+- Each path stands under `/omega`, and most are an admin's. A person calls the ones about their own account.
+- **db** stands for [the raw database routes](firestore.md#the-raw-database-routes), an admin's: `GET /admin/firestore` reads, `POST /admin/firestore/query` lists, `POST /admin/firestore` creates and changes, `DELETE /admin/firestore` deletes.
+- A dash is left out on purpose, and the last column says why.
+
+| Record, and where it is kept | Create | Read one | List | Change | Delete | Why not, or how |
+|---|---|---|---|---|---|---|
+| Blog post, the repo | `POST /admin/post` | `GET /content/post` by address, `GET /admin/post` by path | `GET /admin/post` | `PUT /admin/post` | `DELETE /admin/post` | [admin-post-route.md](admin-post-route.md) |
+| File of a website, the repo | `POST /admin/repo/content` | `GET /admin/repo/content` | - | the same `POST` writes over it | `DELETE /admin/repo/content` | Whoever wrote a file knows its path |
+| Vert, `verts` | `POST /verts` | `GET /verts` | `GET /verts` | `PUT /verts` | `DELETE /verts` | [verts.md](verts.md) |
+| Campaign, `marketing-campaigns` | `POST /marketing/campaign` | `GET` | `GET` | `PUT` | `DELETE` | [marketing-campaigns.md](marketing-campaigns.md) |
+| Marketing contact, SendGrid and Beehiiv | `POST /marketing/contact` | `GET` | - | the same `POST`; `PUT` sends an account's fields again | `DELETE` | SendGrid gives its 50 newest or an export file, never pages |
+| Account, `users` and Firebase Auth | `POST /admin/users` | `GET /admin/users` | `GET /admin/users` | - | `DELETE /user` with `uid` | Its fields: db. On or off: `POST /admin/users/disable`. omega changes an address nowhere, since the lists and the payment service hold it too |
+| Subscription, in the account | the checkout | `GET /user/subscription` | - | `payments/plan`, `cancel`, `uncancel`, `winback` | - | It is money: only these routes and the payment service change it |
+| Order, `payments-orders` | - | `GET /payments/orders` | `GET /payments/orders`; the buyer's own: `GET /user/orders` | - | - | The payment service's events write it. A refund and the check for a free trial read it |
+| Checkout, payment event, dispute, cart: `payments-intents`, `-webhooks`, `-disputes`, `-carts` | the checkout | db | db | - | db | omega's own books of a payment |
+| Push subscriber, `notifications` | the browser | db | db | the browser | db | A list would answer push tokens, and a token reaches a device |
+| Feedback, `feedback` | `POST /user/feedback` | db | db | - | db | A person's own words are not edited |
+| Data request, `data-requests` | `POST /user/data-request` | `GET` | db | - | `DELETE`, while it waits | The daily job finishes it |
+| Session, Realtime Database | the app | - | `GET /user/sessions` | - | `DELETE /user/sessions`, all at once | One alone is of no use to anybody |
+| Connected account, in the account | `POST /user/connections` | `GET` | `GET` | `POST`, a refresh | `DELETE` | [connections.md](connections.md) |
+| API key, in the account | with the account | `GET /user`, the person's own | - | `POST /user/api-keys` | - | A new key takes the place of the old |
+| Yes or no to mails, in the account | `POST /user/activity` | `GET /marketing/contact` | - | `POST /marketing/email-preferences` | - | A "no" is kept for good |
+| Use counters, `usage` | omega counts | db | db | db | db | [usage-rate-limiting.md](usage-rate-limiting.md) |
+| Statistics, `meta/stats` | - | `GET /admin/stats` | - | the same, with `update` | - | One document that omega counts |
+| Mail sent or waiting, `emails`, `emails-queue` | `POST /admin/email` | db | db | - | db | Deleting a waiting one stops it |
+| omega's own notes: `content-sources`, `users-signups`, `marketing-prune-logs` | omega | db | db | - | db | |
+| Brand of a company, `brands` | `omega manage` | db | db | `omega manage` | db | |
+| Backup, Google's storage | `POST /admin/backup` | - | - | - | - | Google's console lists and restores them |
+| Newsletter picture, the public assets repo | with the newsletter | - | - | - | - | A sent mail shows it for good |
+| Settings and discount codes, the config file | - | `GET /brand`, `GET /payments/discount` | - | - | - | The file is the record |
+| Path in the Realtime Database | `POST /admin/database` | `GET` | - | the same `POST` | the same `POST`, with `document: null` | omega keeps only sessions there |
+| A record of a brand's own | its own files under `src/routes/` | | | | | [The shape](#the-shape-of-a-records-routes). db reaches it too |
+
+- **No record, so one call each**:
+  - an admin's cron, hook, mail, push, sync, disable, backup and restart routes;
+  - every payment action and webhook;
+  - `user/token`, `user/confirm-address`, `user/activity`, `user/settings/validate`, `general/*`, `handler/post`, `special/electron-client`, `verts/serve`, `verts/redirect`, `health` and `test/*`.
 
 ## New Event Handler
 

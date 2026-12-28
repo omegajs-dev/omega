@@ -39,5 +39,6 @@ export default async ({ ctx, omega, user, data }) => {
 
   const sessions = snapshot.val() || {};
 
-  return ctx.respond(sessions);
+  // Never printed: a session holds where its person is
+  return ctx.respond(sessions, { log: false });
 };

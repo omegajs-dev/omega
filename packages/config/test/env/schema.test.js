@@ -18,7 +18,7 @@ const configIndex = require('../../src/index.js');
 
 const {
   ENV_SCHEMA, ENV_GROUPS, TARGETS, DELIVERY_MODES,
-  envSchemaEntry, envKeysForTarget, envKeysByGroup, envFileGroups, generatedEnvKeys, baseMissingKeys,
+  envSchemaEntry, envKeysForTarget, envKeysByGroup, envFileGroups, generatedEnvKeys, baseMissingKeys, missingEnvKeys, ENV_VERBS,
 } = configIndex;
 
 // What the manager's lanes read: a floor, not a ceiling. The schema may grow,
@@ -67,6 +67,11 @@ const cloudSigning = (provider) => signing({ strategy: 'cloud', cloud: { provide
 const GA_ID = { analytics: { providers: { google: { id: 'G-ACME123' } } } };
 const DESKTOP = { targets: { desktop: { type: 'desktop' } } };
 const desktopCloud = (provider) => ({ ...DESKTOP, ...cloudSigning(provider) });
+/** A brand with a backend and a desktop app that sends to one phone app from <sender>. */
+const sentTo = (environment, sender) => ({
+  targets: { backend: { type: 'backend' }, desktop: { type: 'desktop' } },
+  certificates: { providers: { apple: { apps: [{ bundleId: 'com.acme.phone', push: [environment], pushFrom: [sender] }] } } },
+});
 
 // Each ruled key, a config its rule holds on, and one beside it that it does
 // not hold on: the rule's meaning is pinned, never its written form.
@@ -97,6 +102,9 @@ const REQUIRED_WHEN = {
   GOOGLE_ANALYTICS_SECRET_BACKEND: [GA_ID, { analytics: { providers: { google: {} } } }],
   GOOGLE_ANALYTICS_SECRET_DESKTOP: [GA_ID, { analytics: { providers: { google: {} } } }],
   GOOGLE_ANALYTICS_SECRET_EXTENSION: [GA_ID, { analytics: { providers: { google: {} } } }],
+  // Owed by the backend that sends there, never by an app the desktop alone sends to
+  APPLE_PUSH_KEY_SANDBOX: [sentTo('sandbox', 'backend'), sentTo('sandbox', 'desktop')],
+  APPLE_PUSH_KEY_PRODUCTION: [sentTo('production', 'backend'), sentTo('sandbox', 'backend')],
 };
 
 // ─── The Windows cloud-signing keys: owed only by a shipped, cloud-signed installer ───
@@ -112,6 +120,7 @@ const owed = (config, keys) => keys.filter((name) => envSchemaEntry(name).requir
 const COMPANY_KEYS = [
   'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SENTRY_AUTH_TOKEN',
   'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', ...SELF_HOSTED_KEYS, ...CLOUD_KEYS, 'SNAPCRAFT_STORE_CREDENTIALS',
+  'APPLE_PUSH_KEY_ID_SANDBOX', 'APPLE_PUSH_KEY_ID_PRODUCTION',
   'CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN', 'FIREFOX_API_KEY', 'FIREFOX_API_SECRET', 'EDGE_CLIENT_ID', 'EDGE_API_KEY',
   'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
   // The one of them omega makes: the password of the company's shared certificates
@@ -129,6 +138,11 @@ const HELD_AT = {
   OMEGA_SERVICE_ACCOUNT_JSON: { target: 'service-account.json', brand: '.omega/secrets/service-account.json' },
   CSC_LINK: { typed: true, ...everyBrand(`${APPLE_DIR}/certificates/{type}.p12`) },
   APPLE_API_KEY: { typed: true, ...everyBrand(`${APPLE_DIR}/AuthKey_{keyId}.p8`) },
+  // Not typed: a line in `.env` holds the key itself, never a path to one
+  APPLE_PUSH_KEY_SANDBOX: everyBrand(`${APPLE_DIR}/AuthKey_{keyId}.p8`),
+  APPLE_PUSH_KEY_PRODUCTION: everyBrand(`${APPLE_DIR}/AuthKey_{keyId}.p8`),
+  // For an installed app, which has no brand folder beside it
+  APPLE_PUSH_KEY_COPY: { machine: 'push-keys/{companyId}.json' },
   APPLE_CERTIFICATE: everyBrand(`${APPLE_DIR}/certificates/{type}.cer`),
   APPLE_CERTIFICATE_REQUEST: everyBrand(`${APPLE_DIR}/csr/{type}/request.csr`),
   APPLE_PRIVATE_KEY: everyBrand(`${APPLE_DIR}/csr/{type}/private.key`),
@@ -291,6 +305,24 @@ describe('env-schema', () => {
     assert.strictEqual(entry.secret, true, 'the API key is the whole credential — it never reaches config');
     assert.strictEqual(entry.required, false);
     assert.ok(envKeysForTarget('backend').includes('COINBASE_COMMERCE_API_KEY'), 'it composes into targets/backend/.env');
+  });
+
+  // The edge step makes it once its rule stands, so no list of keys to make or to ask for holds it
+  test('OMEGA_EDGE_KEY is declared for the backend alone: no walk mints it, and a brand without it owes nothing', () => {
+    const entry = envSchemaEntry('OMEGA_EDGE_KEY');
+
+    assert.ok(entry, 'the backend reads it, so it is declared');
+    assert.strictEqual(entry.secret, true);
+    assert.deepStrictEqual(TARGETS.filter((target) => envKeysForTarget(target).includes('OMEGA_EDGE_KEY')), ['backend']);
+    assert.strictEqual('OMEGA_EDGE_KEY' in generatedEnvKeys(), false);
+
+    const config = {
+      brand: { id: 'acme', name: 'Acme', url: 'https://acme.com' },
+      cloud: { provider: 'firebase', config: { projectId: 'acme-live' } },
+      targets: { backend: { type: 'backend' } },
+    };
+    const named = ENV_VERBS.filter((verb) => missingEnvKeys(config, {}, { verb }).some(({ key }) => key === 'OMEGA_EDGE_KEY'));
+    assert.deepStrictEqual(named, [], 'each of these verbs names it as missing');
   });
 
   test('every key the manager lanes carried resolves to an entry', () => {
@@ -532,7 +564,7 @@ describe('env-schema', () => {
     assert.ok(added.every((name) => envKeysByGroup()['desktop-publishing'].includes(name)));
   });
 
-  test('requiredWhen: exactly the 23 keys a config can make required, each on its own setting', () => {
+  test('requiredWhen: exactly the 25 keys a config can make required, each on its own setting', () => {
     const ruled = ENV_SCHEMA.filter((entry) => entry.requiredWhen);
 
     assert.deepStrictEqual(ruled.map((entry) => entry.name).sort(), Object.keys(REQUIRED_WHEN).sort());
@@ -641,6 +673,28 @@ describe('env-schema', () => {
       'STRIPE_SECRET_KEY',
       'TIKTOK_ACCESS_TOKEN',
     ]);
+  });
+
+  test('askedWhen: a brand with an app at Apple is asked for the account\'s keys with no desktop or mobile target, and one with none is not', () => {
+    const custom = (apple) => ({ targets: { phone: { type: 'custom' } }, certificates: { providers: { apple } } });
+
+    for (const name of ['APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID']) {
+      const { askedWhen } = envSchemaEntry(name);
+      assert.strictEqual(askedWhen(custom({ apps: [{ bundleId: 'com.acme.phone' }] })), true, name);
+      assert.strictEqual(askedWhen(custom({ apps: [] })), false, name);
+    }
+  });
+
+  test('who may send with a push key is what its rows say: the backend is given it, the desktop app reads this computer\'s file', () => {
+    const { applePushSenders } = require('../../src/apple-apps.js');
+    const roadOf = ({ targets, delivery }) => ({ targets, delivery });
+
+    assert.deepStrictEqual(applePushSenders(), ['backend', 'desktop']);
+    for (const name of ['APPLE_PUSH_KEY_SANDBOX', 'APPLE_PUSH_KEY_PRODUCTION']) {
+      assert.deepStrictEqual(roadOf(envSchemaEntry(name)), { targets: ['backend'], delivery: { backend: 'env' } }, name);
+    }
+    // With a road an app anyone can unpack would be packed with it
+    assert.deepStrictEqual(roadOf(envSchemaEntry('APPLE_PUSH_KEY_COPY')), { targets: ['desktop'], delivery: undefined });
   });
 
   test('askedWhen and requiredWhen differ on purpose: the Sentry token is asked before it is required', () => {

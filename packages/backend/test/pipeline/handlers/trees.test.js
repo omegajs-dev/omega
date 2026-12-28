@@ -72,7 +72,8 @@ fs.writeFileSync(out, JSON.stringify(failures));
 describe('Every framework handler loads through loadHandler as a function', () => {
   test('every-handler-under-routes-schemas-and-events-answers-a-function', async () => {
     const files = handlerFiles();
-    assert.strictEqual(files.length, 200, 'the handler set the loaders load');
+    // A floor and no count: a new route must not turn this red, a rule that stopped matching must
+    assert.ok(files.length >= 200, `only ${files.length} handler files were found`);
 
     const dir = writeTree({ 'child.js': CHILD, 'files.json': JSON.stringify(files) }, 'omega-backend-handler-trees-');
 

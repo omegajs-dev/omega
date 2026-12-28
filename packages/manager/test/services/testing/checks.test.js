@@ -6,7 +6,7 @@
  * gates, the working tree and GitHub Actions outcomes, and a dry run that asks nobody.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole, ownEnv } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -17,9 +17,15 @@ require('../../lib/machine-floor.js');
 const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
 const { compareVersions, installedVersion, parseWorkingTree } = require('../../../src/services/testing/lib/checks.js');
 const {
-  HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig, stageWebTarget, stageBackendTarget, fakeExec, runService,
+  HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig: ownBrand, stageWebTarget, stageBackendTarget, fakeExec, runService,
 } = require('../../lib/testing-fixtures.js');
+const { DOMAIN, ZONE, fakeApi, cloudflareFetch } = require('../../lib/edge-fixture.js');
 const { liveSite, HANG_UP } = require('../../lib/live-site.js');
+
+// A brand with its DNS elsewhere has no edge key, so its live backend is asked for its health alone
+const EDGE_OFF = { providers: { cloudflare: { enabled: false } } };
+const brandConfig = (overrides) => ownBrand({ edge: EDGE_OFF, ...overrides });
+const VISITOR_CHECK = 'backend: visitor addresses';
 
 const API_URL = 'https://api.fixture-brand.test/omega/health';
 // A brand with no domain of its own: brand.url is its GitHub Pages address
@@ -251,6 +257,82 @@ describe('testing', () => {
     assert.deepStrictEqual(report.output.results.failed, [
       { name: 'backend: API health', error: `${API_URL} → 503` },
     ]);
+  });
+
+  // ─── The key of the brand's zone ─────────────────────────────────────────────
+
+  /**
+   * What the service said of a brand's visitor addresses: the checks of that name, and each line.
+   * @param {import('node:test').TestContext} t - The case
+   * @param {string} edgeKey - What its live backend tells an admin
+   * @param {{ config?: object, proxied?: boolean }} [brand] - More config, and whether its API's DNS record is behind Cloudflare
+   */
+  async function visitorAddresses(t, edgeKey, { config = {}, proxied = true } = {}) {
+    const root = stageBrand();
+    const env = ownEnv({ OMEGA_ADMIN_KEY: 'made-up-admin-key', CLOUDFLARE_TOKEN: 'cfut_made-up' });
+    const answer = ({ headers }) => ({
+      status: 200,
+      body: { status: 'healthy', backendVersion: '5.9.0', ...(headers['omega-admin-key'] === env.OMEGA_ADMIN_KEY && { edgeKey }) },
+    });
+    const site = await liveSite(t, { [API_URL]: answer });
+    // Whether a host is behind Cloudflare shows in two places: the headers it puts on each answer, and its own list of records
+    const fetch = async (...call) => {
+      const response = await site(...call);
+      const marks = proxied ? { server: 'cloudflare', 'cf-ray': '8f0a1b2c3d4e5f60-SJC' } : {};
+      return new Response(response.body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...marks } });
+    };
+    const record = { id: 'r1', type: 'CNAME', name: `api.${DOMAIN}`, content: 'fixture-live.web.app', proxied };
+    const cloudflare = fakeApi({ responses: { 'GET /zones': [ZONE], [`GET /zones?name=${DOMAIN}`]: [ZONE], 'GET /zones/zone-1/dns_records': [record] } });
+    // The Cloudflare client calls the global fetch, which has no seam
+    t.mock.method(globalThis, 'fetch', cloudflareFetch(cloudflare));
+    const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
+    const lines = captureConsole(t);
+
+    const report = await runService(
+      ownBrand({ cloud: { config: { projectId: 'fixture-live' } }, targets: { backend: { type: 'backend' } }, ...config }),
+      { root, targets: [stageBackendTarget(root)], fetch, exec, options: { env } },
+    );
+    const { passed, warned, failed } = report.output.results;
+
+    return {
+      status: report.status,
+      passed: passed.filter((name) => name === VISITOR_CHECK),
+      warned: warned.filter(({ name }) => name === VISITOR_CHECK),
+      failed,
+      lines: lines.filter((line) => line.includes('visitor addresses')),
+    };
+  }
+
+  test('testing: the live backend\'s key and the zone\'s are one → visitor addresses passes', async (t) => {
+    const { status, passed, warned, failed } = await visitorAddresses(t, 'valid');
+
+    assert.deepStrictEqual({ status, passed, warned, failed }, { status: 'success', passed: [VISITOR_CHECK], warned: [], failed: [] });
+  });
+
+  for (const [edgeKey, warning] of [
+    ['none', 'the live backend has no key: run npx omega manage, then npx omega deploy'],
+    ['missing', 'the key at Cloudflare and the one of the live backend differ: run npx omega manage, then npx omega deploy'],
+  ]) {
+    test(`testing: a live backend that answers "${edgeKey}" → visitor addresses warns with what to run`, async (t) => {
+      const { status, passed, warned, failed } = await visitorAddresses(t, edgeKey);
+
+      assert.deepStrictEqual({ status, passed, warned, failed }, { status: 'warned', passed: [], warned: [{ name: VISITOR_CHECK, warning }], failed: [] });
+    });
+  }
+
+  test('testing: a brand whose edge service is off has no key, so nothing is said of visitor addresses', async (t) => {
+    const { status, passed, warned, lines } = await visitorAddresses(t, 'none', { config: { edge: EDGE_OFF } });
+
+    assert.deepStrictEqual({ status, passed, warned, lines }, { status: 'success', passed: [], warned: [], lines: [] });
+  });
+
+  test('testing: a brand whose API is DNS alone → visitor addresses names that, and no two keys that differ', async (t) => {
+    const { passed, lines } = await visitorAddresses(t, 'missing', { proxied: false });
+
+    assert.deepStrictEqual(passed, []);
+    assert.strictEqual(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0], /DNS/);
+    assert.ok(!lines[0].includes('differ'), lines[0]);
   });
 
   // ─── Never-deployed vs deployed-but-down ─────────────────

@@ -88,18 +88,18 @@ async function initializeAccount() {
   }
 
   // Initialize all section modules
-  Object.values(sectionModules).forEach(module => {
-    if (module.init) {
-      module.init();
-    }
-  });
+  eachSection('start', (section) => section.init?.());
 
   let isShown = false;
 
   // Setup auth listener. The page carries NO dev control of its own: to test a
   // subscription state, sign in as a seeded emulator persona from the dev
   // palette. What it shows is what the backend seeded.
-  omega.auth.listen({}, async (state, last) => {
+  omega.auth.listen(async (state, last) => {
+    // What a saved account holds can be seen, and nothing of it pressed or typed in: a save
+    // would write its old values over newer ones
+    $sections.forEach(($section) => $section.toggleAttribute('inert', state.saved));
+
     // Each change of the account draws every section anew
     loadAllSectionData(state, last);
 
@@ -120,16 +120,27 @@ async function initializeAccount() {
 
 // Load data for all sections, at the first account and at each change of it. The User IS the
 // account: every section reads its stored fields and its getters off the one object. `last` is
-// the state heard before, null at the first: by it a section knows somebody else
-function loadAllSectionData({ user }, last) {
+// the state heard before, null at the first: by it a section knows somebody else. `saved` says
+// that the server has yet to answer, and `stale` that it could not
+function loadAllSectionData({ user, saved, stale }, last) {
   // What the brand decides, for the two sections that draw from it
   const configs = {
     billing: paymentConfig,
     connections: omega.config?.connections || {},
   };
 
-  Object.entries(sectionModules).forEach(([name, section]) => {
-    section.loadData?.(user, last, configs[name]);
+  eachSection('draw', (section, name) => section.loadData?.(user, last, configs[name], saved, stale));
+}
+
+// Take one step in every section. One that fails, at once or later, is reported, and stops
+// neither the others nor the page
+function eachSection(verb, step) {
+  Object.entries(sectionModules).forEach(async ([name, section]) => {
+    try {
+      await step(section, name);
+    } catch (error) {
+      omega.sentry.captureException(new Error(`Failed to ${verb} the account section: ${name}`, { cause: error }));
+    }
   });
 }
 
@@ -139,12 +150,9 @@ function setupNavigation() {
   $navLinks.forEach(link => {
     link.addEventListener('click', (e) => {
       e.preventDefault();
-      const sectionId = link.dataset.section;
 
-      showSection(sectionId);
-
-      // Update URL hash
-      window.location.hash = sectionId;
+      // The hash alone opens the section, so each click shows and counts it once
+      window.location.hash = link.dataset.section;
     });
   });
 
@@ -152,10 +160,7 @@ function setupNavigation() {
   const $mobileNavSelect = document.getElementById('mobile-nav-select');
   if ($mobileNavSelect) {
     $mobileNavSelect.addEventListener('change', (e) => {
-      const sectionId = e.target.value;
-
-      showSection(sectionId);
-      window.location.hash = sectionId;
+      window.location.hash = e.target.value;
     });
   }
 
@@ -187,8 +192,9 @@ function handleHashChange() {
       // Section doesn't exist, default to profile
       console.warn(`Section "${hash}" not found, defaulting to profile`);
       omega.sentry.captureException(new Error(`Invalid account section hash: ${hash}`));
+
+      // The new hash opens it by itself (the hashchange listener), so it is shown and counted once
       window.location.hash = '#profile';
-      showSection('profile');
     }
   } else {
     // No hash, show profile by default
@@ -295,9 +301,6 @@ function showSection(sectionId) {
   const $targetSection = document.getElementById(`${sectionId}-section`);
   if ($targetSection) {
     $targetSection.classList.remove('d-none');
-
-    // Track section view when actually shown
-    trackAccountSectionView(sectionId);
   }
 
   // Update nav active state
@@ -314,10 +317,21 @@ function showSection(sectionId) {
     $mobileNavSelect.value = sectionId;
   }
 
-  // Call section's onShow method if it exists
-  const sectionModule = sectionModules[sectionId];
-  if (sectionModule && sectionModule.onShow) {
-    sectionModule.onShow();
+  if ($targetSection) {
+    showWithAccount(sectionId, $targetSection);
+  }
+}
+
+// What a section that is shown does once the server's account is there. The page guard has told
+// analytics who is here by then, so the view is counted as theirs
+async function showWithAccount(sectionId, $section) {
+  await omega.auth.getUser();
+
+  trackAccountSectionView(sectionId);
+
+  // It opens dialogs and asks for more of the person, who can be on another section by now
+  if (!$section.classList.contains('d-none')) {
+    sectionModules[sectionId]?.onShow?.();
   }
 }
 

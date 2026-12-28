@@ -42,9 +42,11 @@ omega.appState.reset()                 // wipe persisted state (test helper / fa
 ## Crash detection
 
 - On every boot, `appState.initialize()` reads the previous `sentinel` and `lastQuitAt` values BEFORE overwriting them.
-- If `sentinel === true` AND `lastQuitAt === null`, the previous run never made it to `before-quit` / `will-quit` → it crashed. `recoveredFromCrash()` returns `true` for this launch only.
+- If `sentinel === true` AND `lastQuitAt === null`, the previous run never made it to `will-quit`, so it crashed. `recoveredFromCrash()` returns `true` for this launch only.
 - First launch is exempt (no prior state to compare).
-- Graceful-quit cleanup is wired up via `app.on('before-quit')` and `app.on('will-quit')`. Both fire under different shutdown paths; either one clears the sentinel and writes `lastQuitAt`.
+- Graceful-quit cleanup is wired up via `app.on('will-quit')` alone, which every quit that happens reaches. It clears the sentinel and writes `lastQuitAt`.
+  - A quit called off at a window does not reach it, so the app that runs on keeps its sentinel.
+  - A shutdown of Windows sends neither quit event, so the next launch reads as recovered from a crash.
 
 ## Upgrade detection
 

@@ -55,9 +55,16 @@ function markSignature(name) {
 /**
  * What the section shows for one account: each card on screen as its id, its words
  * and the buttons a visitor can press on it, and whether the empty message is up.
+ * With <isSaved> the account is the browser's own copy, before the server has answered.
  */
-async function shownCards(connections, stored) {
-  const { call } = await connectionsPage(connections, { stored, routes: ROUTES });
+async function shownCards(connections, stored, { isSaved = false } = {}) {
+  const { call } = await connectionsPage(connections, { stored: isSaved ? {} : stored, routes: ROUTES });
+
+  if (isSaved) {
+    await call(async ({ account, connections: section }, document, config) => {
+      await section.loadData(account.userOf(document), null, config, true, false);
+    }, stored, connections);
+  }
 
   return call(() => {
     const shown = ($el) => !$el.closest('.d-none');
@@ -223,6 +230,17 @@ describe('connections-cards', () => {
 
     assert.deepStrictEqual(cards.map(({ controls }) => controls), [['Connect'], ['Disconnect']], 'one account of two allowed: the Connect control shows above the account');
     assert.ok(cards[1].text.includes('Alpha Channel'), 'the linked account has the card with the Disconnect');
+  });
+
+  test('an account in the browser\'s own copy, whose token is left out there, has its card and counts to the limit', async () => {
+    const { cards } = await shownCards(
+      { google: { ...PACKAGED.google, enabled: true, max: 1 } },
+      accountWith({ ...linkedAccount('sub-alpha', 'Alpha Channel'), token: null }),
+      { isSaved: true },
+    );
+
+    assert.deepStrictEqual(cards.map(({ controls }) => controls), [['Disconnect']], 'its card alone, and at the limit no Connect');
+    assert.ok(cards[0].text.includes('Alpha Channel'));
   });
 
   test('a record still in the old one-level shape draws no card and keeps Connect', async () => {

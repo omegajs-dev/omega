@@ -1,13 +1,15 @@
 /**
- * Test: POST /marketing/contact and DELETE /marketing/contact
- * Tests the marketing contact endpoints for adding/removing users to SendGrid/Beehiiv
+ * Test: POST, DELETE and GET /marketing/contact
+ * Tests the marketing contact endpoints for adding/removing users to SendGrid/Beehiiv, and
+ * for whether an address is on their lists
  *
  * Set TEST_EXTENDED_MODE=true to run tests against real SendGrid/Beehiiv APIs
  * (requires SENDGRID_API_KEY and BEEHIIV_API_KEY env vars)
  */
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertSuccess, assertError, applyEnv } = require('@omega.js/backend/test');
 const { MARKETING_RATE_LIMIT } = require('../../../dist/omega/libraries/rate-limits.js');
+const { ADMIN, mailingServices, ownBackend, assertNoneHolds } = require('../../lib/_request-lines.js');
 
 // Test email patterns: real-looking addresses whose +bem suffix marks them for
 // cleanup, on one fixed domain we control, so the AI's name inference and the
@@ -327,4 +329,142 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
 
     assertSuccess(response, 'Remove marketing contact should succeed');
   });
+});
+
+// SendGrid and Beehiiv are clouds, so their servers are stood in for, on a development
+// backend, since a plain test run asks neither
+describe('GET /marketing/contact: whether an address is on the mailing lists', () => {
+  const EMAIL = 'quentin.featherstone@omegajs-test.dev';
+  const NAMED = ['quentin', 'featherstone'];
+  const READER = {
+    'users/reader-1': {
+      auth: { uid: 'reader-1', email: EMAIL },
+      roles: { admin: false },
+      consent: { marketing: { status: 'granted' } },
+      api: { privateKey: 'key-of-the-reader' },
+    },
+  };
+  const MARKETING = {
+    campaigns: { enabled: true, providers: { sendgrid: { listId: 'list_1' } } },
+    newsletter: { enabled: true, providers: { beehiiv: { publicationId: 'pub_1' } } },
+  };
+
+  /** What SendGrid answers for a contact on these lists: its account holds the people of every brand of a company. */
+  const onLists = (...lists) => ({ emails: [email] }) => ({ result: { [email]: { contact: { id: 'contact_1', email, list_ids: lists } } } });
+  const refusing = (status, message) => () => new Response(JSON.stringify({ errors: [{ message }] }), { status });
+  const unknown = refusing(404, 'not found');
+
+  // The role of each service, by its host
+  const ROLES = { 'api.sendgrid.com': 'campaigns', 'api.beehiiv.com': 'newsletter' };
+  const NOT_LISTED = { listed: false, status: null };
+
+  /**
+   * One request for the address.
+   * @param {object} t - The case
+   * @param {object} [options]
+   * @param {Object<string, function(object): object>} [options.services] - What a service answers, by its host: each has the address unless given
+   * @param {object} [options.docs] - The documents beside the admin's (default READER)
+   * @param {object} [options.marketing] - The brand's `marketing` block (default both roles on)
+   * @param {string|null} [options.key] - The caller's API key (default an admin's), or `null` for nobody
+   * @returns {Promise<{ status: number, text: string, lines: string[], debug: string[], asked: string[] }>} The answer, each line it wrote, and the host of each request to a service
+   */
+  async function askAbout(t, { services, docs = READER, marketing = MARKETING, key = ADMIN.key } = {}) {
+    // For this case alone: a live run's own cases above read their keys here
+    t.after(applyEnv({ SENDGRID_API_KEY: 'sendgrid-key', BEEHIIV_API_KEY: 'beehiiv-key' }));
+    const asked = [];
+    const answers = { 'api.sendgrid.com': onLists('list_1'), 'api.beehiiv.com': () => ({ data: { id: 'sub_1', email: EMAIL, status: 'active' } }), ...services };
+
+    mailingServices(t, Object.fromEntries(Object.entries(answers).map(([host, answer]) => [host, (body) => {
+      asked.push(host);
+
+      return answer(body);
+    }])));
+
+    const { ask, changed } = await ownBackend(t, { docs: { ...ADMIN.docs, ...docs }, config: { marketing }, env: { OMEGA_ENVIRONMENT: 'development', OMEGA_DEBUG: '1' } });
+    const answer = await ask({ path: `/omega/marketing/contact?email=${EMAIL}`, ...(key && { key }) });
+
+    assert.deepStrictEqual(await changed(), [], 'asking changes no consent and no account');
+
+    return { ...answer, asked };
+  }
+
+  /** The contact of an answer, which must be a 200 and hold nothing else. */
+  function contactOf({ status, text }) {
+    assert.strictEqual(status, 200, text);
+    const { success, contact, ...rest } = JSON.parse(text);
+    assert.deepStrictEqual([success, rest], [true, {}]);
+
+    return contact;
+  }
+
+  test('on both lists: each says so, Beehiiv in its own word too, beside the account and its consent, and the address is in a debug line alone', async (t) => {
+    const answer = await askAbout(t);
+
+    assert.deepStrictEqual(contactOf(answer), {
+      email: EMAIL,
+      uid: 'reader-1',
+      consent: 'granted',
+      campaigns: { listed: true, status: null },
+      newsletter: { listed: true, status: 'active' },
+    });
+    assertNoneHolds(answer.lines, NAMED);
+    assert.ok(answer.debug.some((line) => line.includes(EMAIL)), `a debug line holds the address: ${answer.debug.join('\n')}`);
+  });
+
+  test('SendGrid knows the address from another brand alone: it is not on this one\'s list', async (t) => {
+    const { campaigns } = contactOf(await askAbout(t, { services: { 'api.sendgrid.com': onLists('list_of_another_brand') } }));
+
+    assert.deepStrictEqual(campaigns, NOT_LISTED);
+  });
+
+  for (const [host, role] of Object.entries(ROLES)) {
+    const [otherRole] = Object.values(ROLES).filter((name) => name !== role);
+
+    test(`the ${role} role is off: it is null, and its service is not asked`, async (t) => {
+      const answer = await askAbout(t, { marketing: { ...MARKETING, [role]: { ...MARKETING[role], enabled: false } } });
+      const contact = contactOf(answer);
+
+      assert.deepStrictEqual([contact[role], contact[otherRole].listed], [null, true]);
+      assert.strictEqual(answer.asked.includes(host), false);
+    });
+
+    for (const [what, fails] of Object.entries({
+      // In words that quote the address
+      'answers a 500': refusing(500, `Could not look ${EMAIL} up`),
+      'answers nothing': () => { throw new TypeError('fetch failed'); },
+    })) {
+      test(`${host} ${what}: a 503, never "not listed", and no line but a debug one holds the address`, async (t) => {
+        const { status, text, lines } = await askAbout(t, { services: { [host]: fails } });
+
+        assert.strictEqual(status, 503, text);
+        assert.doesNotMatch(text, /listed|not found/i);
+        assertNoneHolds([...lines, text], NAMED);
+      });
+    }
+  }
+
+  const NEITHER = { 'api.sendgrid.com': unknown, 'api.beehiiv.com': unknown };
+
+  test('an address on neither list, with no account, is a 404', async (t) => {
+    const { status, text } = await askAbout(t, { services: NEITHER, docs: {} });
+
+    assert.strictEqual(status, 404, text);
+    assert.match(text, /^Contact not found/);
+  });
+
+  test('an address on neither list, with an account, is answered with its consent', async (t) => {
+    const docs = { 'users/reader-1': { ...READER['users/reader-1'], consent: { marketing: { status: 'revoked' } } } };
+
+    assert.deepStrictEqual(contactOf(await askAbout(t, { services: NEITHER, docs })), {
+      email: EMAIL, uid: 'reader-1', consent: 'revoked', campaigns: NOT_LISTED, newsletter: NOT_LISTED,
+    });
+  });
+
+  for (const [who, key, code] of [['nobody signed in', null, 401], ['a user, about their own address', 'key-of-the-reader', 403]]) {
+    test(`${who}: a ${code}, and no service is asked`, async (t) => {
+      const { status, text, asked } = await askAbout(t, { key });
+
+      assert.deepStrictEqual([status, asked], [code, []], text);
+    });
+  }
 });

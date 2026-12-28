@@ -15,10 +15,14 @@
 import { ready as domReady } from './dom.js';
 import { createLogger } from './logger.js';
 import { CLICK_ID_KEYS } from './attribution.js';
+import { fieldsByName, fieldsNamed } from './form-fields.js';
 import { showFieldError, clearFieldError } from './field-error.js';
 import { matchesAccept } from './file-accept.js';
 import { FormFocus } from './form-focus.js';
 import { isPlainObject } from '@omega.js/config/merge';
+/* @dev-only:start */
+import { hideSecrets } from './form-secrets.js';
+/* @dev-only:end */
 
 const logger = createLogger('form-manager');
 
@@ -167,6 +171,9 @@ export class FormManager {
     // Warn about fields missing name attributes (they will be invisible to validation and getData)
     /* @dev-only:start */
     {
+      // The fields that began as a password: the eye button turns one into a text field
+      this._$passwords = new Set(this.$form.querySelectorAll('input[type="password"]'));
+
       this.$form.querySelectorAll('input, select, textarea').forEach(($field) => {
         if (!$field.name && !$field.matches(HONEYPOT_SELECTOR) && $field.type !== 'hidden') {
           logger.warn('Field missing "name" attribute — will be skipped by validation and getData():', $field);
@@ -197,12 +204,14 @@ export class FormManager {
 
   /**
    * Emit event to all listeners
+   * @returns {Promise<Array>} what each of them answered
    */
   async _emit(event, data) {
-    const listeners = this._listeners[event] || [];
-    for (const callback of listeners) {
-      await callback(data);
+    const answers = [];
+    for (const callback of this._listeners[event] || []) {
+      answers.push(await callback(data));
     }
+    return answers;
   }
 
   /**
@@ -229,13 +238,16 @@ export class FormManager {
         continue;
       }
 
-      // Only populate if a matching field exists in the form
-      const $field = this.$form.querySelector(`[name="${key}"]`);
-      if (!$field) {
+      // Only populate if a matching field exists in the form. A file field is left alone: a browser
+      // throws at a file name that code sets
+      const [$field] = fieldsNamed(this.$form, key);
+      if (!$field || $field.type === 'file') {
         continue;
       }
 
-      data[key] = value;
+      // A group of checkboxes has one parameter for each that is ticked
+      const values = params.getAll(key);
+      data[key] = $field.type === 'checkbox' && values.length > 1 ? values : value;
     }
 
     if (Object.keys(data).length > 0) {
@@ -402,15 +414,15 @@ export class FormManager {
     /* @dev-only:start */
     {
       logger.log('Submitting', {
-        data,
+        data: this._loggable(data),
         submitButton: $submitButton?.name ? `${$submitButton.name}=${$submitButton.value}` : null,
       });
     }
     /* @dev-only:end */
 
     try {
-      // Let consumers handle the submission
-      await this._emit('submit', { data, $submitButton });
+      // Let consumers handle the submission. One that answers `false` saved nothing of what is typed
+      const isUnsaved = (await this._emit('submit', { data, $submitButton })).includes(false);
 
       /* @dev-only:start */
       {
@@ -423,14 +435,14 @@ export class FormManager {
 
       if (isInThis()) {
         // Success - clear dirty state
-        this.setDirty(false);
+        if (!isUnsaved) this.setDirty(false);
         this._showSpinner(false);
 
-        if (this.config.resetOnSuccess && isStillTheirs()) {
+        if (this.config.resetOnSuccess && !isUnsaved && isStillTheirs()) {
           this._empty();
         }
 
-        if (this.config.allowResubmit || !isStillTheirs()) {
+        if (this.config.allowResubmit || isUnsaved || !isStillTheirs()) {
           this._setState('ready');
           this._setDisabled(false);
         } else {
@@ -494,27 +506,19 @@ export class FormManager {
     this.setDirty(true);
 
     const data = this.getData();
+    const { name, value } = e.target;
 
     /* @dev-only:start */
     {
-      logger.log('Change', {
-        name: e.target.name,
-        value: e.target.value,
-        data,
-      });
+      logger.log('Change', { name, value: this._loggable({ [name]: value })[name], data: this._loggable(data) });
     }
     /* @dev-only:end */
 
-    this._emit('change', {
-      field: e.target,
-      name: e.target.name,
-      value: e.target.value,
-      data,
-    });
+    this._emit('change', { field: e.target, name, value, data });
 
     // Clear field error when user types in that field
-    if (this._fieldErrors[e.target.name]) {
-      this._clearFieldError(e.target.name);
+    if (this._fieldErrors[name]) {
+      this._clearFieldError(name);
     }
 
     // Clear file drop error when the file input inside a drop zone changes
@@ -621,8 +625,7 @@ export class FormManager {
         }
         if (type === 'radio') {
           // Radio groups: check if any radio in the group is checked
-          const $checked = this.$form.querySelector(`input[name="${name}"]:checked`);
-          if (!$checked) {
+          if (!fieldsNamed(this.$form, name).some(($radio) => $radio.checked)) {
             setError(name, 'This field is required');
           }
           return;
@@ -769,7 +772,7 @@ export class FormManager {
   _focusField(field) {
     // Resolve field element from name if string provided
     const $field = typeof field === 'string'
-      ? this.$form.querySelector(`[name="${field}"]`)
+      ? fieldsNamed(this.$form, field)[0]
       : field;
 
     if (!$field) {
@@ -1026,9 +1029,9 @@ export class FormManager {
       processedGroups.add(name);
 
       const values = {};
-      this.$form.querySelectorAll(`input[type="checkbox"][name="${name}"]`).forEach(($groupCb) => {
+      fieldsNamed(this.$form, name).forEach(($groupCb) => {
         // Only include checkboxes that are in the group
-        if (this._isFieldInGroup($groupCb)) {
+        if ($groupCb.type === 'checkbox' && this._isFieldInGroup($groupCb)) {
           values[$groupCb.value] = $groupCb.checked;
         }
       });
@@ -1037,6 +1040,16 @@ export class FormManager {
 
     return data;
   }
+
+  /* @dev-only:start */
+  /**
+   * The form's data as a console line may hold it: `[hidden]` in place of each secret value
+   */
+  _loggable(data) {
+    const $passwords = [...this._$passwords, ...this.$form.querySelectorAll('input[type="password"]')];
+    return hideSecrets(data, new Set($passwords.map(($field) => $field.name)));
+  }
+  /* @dev-only:end */
 
   /**
    * Show success message
@@ -1423,50 +1436,21 @@ export class FormManager {
   setData(data) {
     /* @dev-only:start */
     {
-      logger.log('setData() called', data);
+      logger.log('setData() called', this._loggable(data));
     }
     /* @dev-only:end */
 
-    // Flatten nested object to dot notation paths
-    const flatData = this._flattenObject(data);
-
     // Set each field value
-    for (const [path, value] of Object.entries(flatData)) {
-      this._setFieldValue(path, value);
+    for (const [name, value] of Object.entries(fieldsByName(data))) {
+      this._setFieldValue(name, value);
     }
-  }
-
-  /**
-   * Flatten a nested object to dot notation paths
-   */
-  _flattenObject(obj, prefix = '') {
-    const result = {};
-
-    for (const [key, value] of Object.entries(obj)) {
-      const path = prefix ? `${prefix}.${key}` : key;
-
-      if (isPlainObject(value)) {
-        // Check if this is a checkbox group (object with boolean values)
-        if (Object.values(value).every((v) => typeof v === 'boolean')) {
-          // Keep as object for checkbox group handling
-          result[path] = value;
-        } else {
-          // Recurse into nested object
-          Object.assign(result, this._flattenObject(value, path));
-        }
-      } else {
-        result[path] = value;
-      }
-    }
-
-    return result;
   }
 
   /**
    * Set a single field value by name (supports dot notation)
    */
   _setFieldValue(name, value) {
-    const $fields = this.$form.querySelectorAll(`[name="${name}"]`);
+    const $fields = fieldsNamed(this.$form, name);
 
     if ($fields.length === 0) {
       /* @dev-only:start */
@@ -1485,10 +1469,10 @@ export class FormManager {
       if ($fields.length === 1) {
         // Single checkbox: boolean value
         $field.checked = !!value;
-      } else if (typeof value === 'object') {
-        // Checkbox group: object with value: boolean
+      } else {
+        // Checkbox group: object with value: boolean, or the ticked values, as an address has them
         $fields.forEach(($cb) => {
-          $cb.checked = !!value[$cb.value];
+          $cb.checked = isPlainObject(value) ? !!value[$cb.value] : [value].flat().includes($cb.value);
         });
       }
     } else if (type === 'radio') {
@@ -1506,7 +1490,7 @@ export class FormManager {
 
     /* @dev-only:start */
     {
-      logger.log('setData: set field', { name, value, type });
+      logger.log('setData: set field', { name, value: this._loggable({ [name]: value })[name], type });
     }
     /* @dev-only:end */
   }

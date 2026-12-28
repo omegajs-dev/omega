@@ -159,11 +159,12 @@ function renderUnconfiguredCard(providerId, reason) {
 
 // The user's linked accounts of one provider, keyed by identity id. An account
 // holds a `token` object, the backend's rule: an old one-level record's own keys
-// and a lease left with no token are never accounts
+// and a lease left with no token are never accounts. In an account that comes from
+// the browser's copy the token is null, which `typeof` calls an object too
 function linkedAccounts(providerId) {
   const entries = Object.entries(accountData?.connections?.[providerId] || {});
 
-  return Object.fromEntries(entries.filter(([, entry]) => entry?.token && typeof entry.token === 'object'));
+  return Object.fromEntries(entries.filter(([, entry]) => typeof entry?.token === 'object'));
 }
 
 // The most accounts of a provider one user may link. 1 is the config schema's
@@ -393,7 +394,7 @@ async function handleConnect(providerId) {
   }
 
   // The address carries the request of whoever pressed, so it leads nobody else away
-  if (!isStillHere(uid)) {
+  if (!await isStillHere(uid)) {
     return;
   }
 
@@ -432,7 +433,7 @@ async function handleDisconnect(providerId, accountId) {
     throw new Error(response.message || 'Failed to disconnect');
   }
 
-  if (!isStillHere(uid)) {
+  if (!await isStillHere(uid)) {
     return false;
   }
 

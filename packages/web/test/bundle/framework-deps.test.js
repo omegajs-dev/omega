@@ -10,9 +10,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
+const { brandIn, clientsIn, BRAND_LAYOUTS, FORM_ENTRY } = require('../../dist/vendor/devkit/test/brand-layouts.js');
 const { buildAssets } = require('../../dist/assets.js');
 
-const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 /**
  * Write a consumer site layer in a temp dir and build it over the real
@@ -31,7 +32,6 @@ async function buildConsumer(files) {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir,
-    clientEntry: CLIENT_ENTRY,
     only: 'js',
   });
   return { build, outDir };
@@ -72,6 +72,34 @@ export default function () {
 
 // The library's own default palette — present in its bundle, nowhere else.
 const CHART_MARKER = 'var(--ts-chart-1, #2563eb)';
+
+// A site outside this repo with a page that has a form.
+const FORM_SITE = {
+  'package.json': JSON.stringify({ name: 'brand-site', private: true }),
+  'src/js/pages/contact/index.js': FORM_ENTRY,
+};
+
+describe('framework-deps: a page of a brand imports the form manager, and the build takes the framework\'s own client', () => {
+  for (const [layout, named] of Object.entries(BRAND_LAYOUTS)) {
+    test(`a brand ${named}`, async () => {
+      const { root, framework, client } = brandIn(layout, { framework: WEB, files: FORM_SITE, prefix: 'omega-web-brand-' });
+      const outDir = path.join(root, 'dist');
+
+      // The build of the brand's own framework, over the brand's files alone
+      await require(path.join(framework, 'dist', 'assets.js')).buildAssets({
+        layers: [path.join(root, 'src')],
+        themeRoots: [],
+        themesDir: path.join(framework, 'themes'),
+        coreDir: path.join(framework, 'core'),
+        outDir,
+        only: 'js',
+      });
+
+      // Splitting puts the client in chunks of its own
+      assert.deepStrictEqual(clientsIn(walkJs(path.join(outDir, 'assets', 'js'))), [client]);
+    });
+  }
+});
 
 describe('framework-deps', () => {
   test('a consumer page imports a framework dependency bare, and SHARES its chunk with core', async () => {

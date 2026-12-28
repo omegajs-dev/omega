@@ -1,4 +1,5 @@
 // Referrals section module
+import { periodStart } from '@omega.js/client/modules/features.js';
 import omega from '@omega.js/web/runtime';
 
 // Load referrals data
@@ -98,8 +99,7 @@ function updateReferralsList(referrals) {
 
   // Calculate stats
   const totalCount = referralData.length;
-  const now = new Date();
-  const thisMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const thisMonth = periodStart('month').getTime();
   const recentCount = referralData.filter(ref => getReferralTime(ref) >= thisMonth).length;
 
   // Update stats

@@ -5,7 +5,7 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 // Libraries
 const build = require('../build.js');
 const logger = build.logger('main');
-const argv = build.getArguments();
+const { shownArgv } = require('../utils/shown-argv.js');
 const { series, parallel } = require('gulp');
 const path = require('path');
 const glob = require('glob').globSync;
@@ -45,7 +45,7 @@ if (logFileEnv !== 'false' && logFileEnv !== '0') {
 // What the env load derived, now that build.log is catching lines.
 reportSigningEnv(signingEnv, logger);
 
-logger.log('Starting...', argv);
+logger.log(`Starting... ${shownArgv(process.argv.slice(2), build.getConfig())}`);
 
 // Auto-load tasks from src/gulp/tasks/*.js
 const tasks = glob('*.js', { cwd: `${__dirname}/tasks` });

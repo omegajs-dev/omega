@@ -16,8 +16,10 @@ This pattern avoids `chrome.storage` (no cross-context tokens on disk, no race c
 - **An open page keeps it current.** Each popup, side panel, options page and page follows the record in Firestore, and hands background the WHOLE document at each change. So a plan bought elsewhere reaches `omega.auth.user` in both, and they read the same `user.plan`, `user.active` and `user.roles`.
 - Background follows no record itself. Chrome stops an idle worker after 30 seconds, and an open Firestore listener does not keep one awake. It reads the account each time it starts instead.
   - A worker that is never idle, with no page open, keeps the account it started with.
-- **With no answer it keeps the last known account**, `stale: true`, from a small copy in the worker's own IndexedDB (key `auth` in `lib/worker-store.js`), until the plan's renewal date ([client/modules.md](../client/modules.md#an-account-that-cannot-be-read)).
-- A page that could not read its own account hands over none, since background keeps its own last one. As it opens it still asks who is signed in, by its uid.
+- **A listener hears the account background saved first**, as soon as the worker has its session back, and the backend's after it ([client/modules.md](../client/modules.md#the-saved-account-first)).
+  - When somebody else signs in, the listeners hear "signed out" in between, also when the last person's own account had not landed yet.
+- **With no answer it keeps the last known account**, `stale: true`, from its copy in the worker's own IndexedDB (key `auth` in `lib/worker-store.js`), until the plan's renewal date ([client/modules.md](../client/modules.md#an-account-that-cannot-be-read)).
+- A page hands over only an account it has read, never a saved one or one it could not read, since background keeps its own last one. As it opens it still asks who is signed in, by its uid.
 - **In a development and a test build background signs in to the LOCAL auth emulator**, as its pages do and as desktop's main process does. A production build never does. The log says it in one line: `Local build: connecting auth to the emulator at …`.
   - The address comes from the ports the build carries, and is read before Firebase makes anything. A build that carries no port for it fails there, naming it, and restores nothing against the live project.
 
@@ -31,8 +33,9 @@ import omega from '@omega.js/extension/background';
 await omega.auth.settled;                         // once it is known who is signed in, and what their account holds
 omega.auth.user;                                  // a User: the restored session's account, then the one the pages push
 await omega.auth.getUser();                       // the same User, once no sign-in is on its way to land
-omega.auth.state;                                 // { user, denied, stale }, or null before that
-const off = omega.auth.listen(({ user, stale }, last) => { });   // first called when the account has landed
+omega.auth.state;                                 // { user, denied, stale, saved }, or null before that
+const off = omega.auth.listen(({ user, stale, saved }, last) => { });   // the saved account first, then the backend's
+omega.auth.listen({ saved: false }, ({ user }) => { });          // the backend's alone, for a listener that acts
 await omega.auth.getIdToken();                    // the restored session's ID token, null with nobody signed in
 await omega.auth.signIn();                        // the website opens in a new tab; answers the address it opened
 await omega.auth.finishSignIn(url);               // whether an address that came in signed somebody in, never rejects
@@ -113,7 +116,8 @@ The messenger holds every message addressed to background
   ↓
 Firebase restores the session it persisted in the worker's IndexedDB (authStateReady)
   ↓
-Signed in → background fetches the stored account document (GET /omega/user, on its own session)
+Signed in → the listeners hear the saved account, when the worker keeps this person's,
+            then background fetches the stored account document (GET /omega/user, on its own session)
             and lands it as omega.auth.user (new User(document, firebaseUser)),
             or with no answer the last known account, stale
 Signed out → the signed-out user lands
@@ -122,7 +126,7 @@ The held messages reach their handlers, which read the restored omega.auth.user
 ```
 
 - Firebase persistence is the source, not `chrome.storage`: it is the session background already signs into. One function lands the account for the boot restore and the `/token` sign-in alike.
-- Until then `omega.auth.state` is `null` and no listener is called, so nothing hears "signed out" for a session that is only being restored.
+- Until the account or the signed-out user has landed `omega.auth.state` is `null`, and a listener hears the saved account at most. So nothing hears "signed out" for a session that is only being restored.
 - A document fetch that fails or takes longer than 10 seconds (offline, the API down) lands the last known account, `stale: true` ([above](#the-account-in-the-background)). The next page that has read the account hands over a fresh one.
 - Firebase boots only when `cloud.config` carries an `apiKey`, the rule every other surface follows. Without one, background writes one line in the log, adds no `token` route and releases its messages at once.
 - The monorepo's root extension auth suite ([test/e2e/extension-auth.serial.test.js](../../test/e2e/extension-auth.serial.test.js), in root `npm test`) proves both flows in a real Chrome, against the real emulator and the playground's real website.
@@ -198,7 +202,7 @@ All contexts sign out
 | Function | Purpose |
 |---|---|
 | `syncWithBackground(omega)` | Called on context boot, awaited by nobody. Compares the context's UID with background's, pushes the account document, syncs if different. |
-| `setupAccountListener(omega)` | Hands background each change of the account this context follows, never one it could not read. |
+| `setupAccountListener(omega)` | Hands background each change of the account this context follows, never a saved one or one it could not read. |
 | `setupAuthBroadcastListener(omega)` | Listens for background's broadcasts: a sign-in, a sign-out, and a sign-in that begins or ends its wait. |
 | `setupSignOutListener(omega)` | Notifies background when this context signs out. |
 | `setupAuthEventListeners(omega)` | Registers the extension's own `omega-account` click trigger on @omega.js/client's shared registry, which holds `omega-signin` and `omega-signout` already. |
@@ -250,7 +254,7 @@ These bindings live in @omega.js/client, not @omega.js/extension, but they're ho
 ## Important implementation details
 
 1. **Nothing in `chrome.storage`.** That would need a permission every brand has to explain to the stores. Firebase persists sessions in IndexedDB per-context. @omega.js/client handles UI bindings off those persisted sessions, and background restores its own on every worker start.
-   - Beside the session each context keeps the small copy of the account, with no token and no key: a page in its `localStorage`, background in its own IndexedDB ([client/modules.md](../client/modules.md#the-saved-copy)).
+   - Beside the session each context keeps a copy of the account, with no token and no key: a page in its `localStorage`, background in its own IndexedDB ([client/modules.md](../client/modules.md#the-saved-copy)).
 
 2. **Firebase in service workers requires static imports.** A service worker cannot fetch code at runtime under MV3, so dynamic `import()` is not an option there. @omega.js/extension's background.js uses static `import { initializeApp } from 'firebase/app'`.
 

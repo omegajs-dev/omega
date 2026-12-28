@@ -16,12 +16,12 @@ import deduplicateImageAlts from './deduplicate-image-alts.js';
 import dispatchDeploy from './dispatch-deploy.js';
 import { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeImage } from './images.js';
 import { commitAll } from './commit-all.js';
+import { renderPost } from './render-post.js';
 import { cmsWriteContext } from '../../../helpers/web-target.js';
-import { postPictureFolder } from '@omega.js/devkit/post-picture';
+import { postsFolder, picturesFolder } from '../../../helpers/post-files.js';
 
 const { get, set } = lodash;
 
-const POST_TEMPLATE = jetpack.read(`${import.meta.dirname}/templates/post.html`);
 const IMAGE_REGEX = /(?:!\[(.*?)\]\((.*?)\))/img;
 
 // Non-JPG raster sources are converted to JPEG at ingest rather than rejected
@@ -33,8 +33,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // The brand's own repo, and WHICH website inside it: the one web target by
   // default, the named one when the brand runs several
   const { octokit, target } = cmsWriteContext(omega.config, { user, data });
-
-  ctx.log('main(): settings', data);
 
   const now = ctx.meta.startTime.timestamp;
 
@@ -66,9 +64,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   data.source = data.source || null;
   data.date = moment.utc(data.date || now).subtract(1, 'days').format('YYYY-MM-DD');
   data.id = data.id || Math.round(new Date(now).getTime() / 1000);
-  data.directory = `${target.path}/src/_posts/${moment.utc(now).format('YYYY')}/${data.postPath}`;
+  data.directory = `${postsFolder(target)}/${moment.utc(now).format('YYYY')}/${data.postPath}`;
 
-  ctx.log('main(): Creating post...', data);
+  ctx.log('main(): Creating post...', data.directory);
 
   // Download all images and collect file data
   const imageFiles = await downloadImages(ctx, data, target).catch(e => e);
@@ -84,10 +82,10 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   }
 
   // Generate post content from template
-  const formattedContent = powertools.template(
-    POST_TEMPLATE,
-    formatClone(data),
-  );
+  const formattedContent = renderPost(data);
+
+  // The answer holds each list as JSON text
+  listsToText(data);
 
   // Build post file entry
   data.path = `${data.directory}/${data.date}-${data.url}.md`;
@@ -118,13 +116,14 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Track analytics
   analytics.event('admin/post', { action: 'create' });
 
-  return ctx.respond(data);
+  // Never printed: it holds the whole post
+  return ctx.respond(data, { log: false });
 };
 
 // Helper: Download all images and return file data (no GitHub uploads)
 async function downloadImages(ctx, data, target) {
   const files = [];
-  const assetsPath = `${target.path}/src${postPictureFolder(data.id)}`;
+  const folder = picturesFolder(target, data.id);
 
   const matches = data.body.matchAll(IMAGE_REGEX);
   const images = Array.from(matches).map(match => ({
@@ -172,7 +171,7 @@ async function downloadImages(ctx, data, target) {
     const base64 = jetpack.read(download.path, 'buffer').toString('base64');
 
     files.push({
-      githubPath: `${assetsPath}${download.filename}`,
+      githubPath: `${folder}/${download.filename}`,
       filename: download.filename,
       base64: base64,
       originalUrl: image.header ? null : image.src,
@@ -220,8 +219,8 @@ async function downloadImage(ctx, src, alt) {
   return result;
 }
 
-// Helper: Format clone for templating
-function formatClone(payload) {
+// Helper: Turn each list of the payload into its JSON text, in place
+function listsToText(payload) {
   powertools.getKeys(payload).forEach((item) => {
     const value = get(payload, item);
     const isArray = Array.isArray(value);
@@ -230,7 +229,5 @@ function formatClone(payload) {
       set(payload, item, JSON.stringify(value));
     }
   });
-
-  return payload;
 }
 

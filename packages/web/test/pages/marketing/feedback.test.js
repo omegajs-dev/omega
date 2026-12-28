@@ -26,10 +26,10 @@ const CONFIG = { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD };
 // Built once, for every case's page.
 let body;
 
-/** The page with its modules loaded, and nothing of it started. */
-function feedbackPage(routes = {}) {
+/** The page with its modules loaded, and nothing of it started. `query` stands behind its address. */
+function feedbackPage(routes = {}, query = '') {
   return brandPage({
-    url: 'https://brand.test/feedback',
+    url: `https://brand.test/feedback${query}`,
     html: body,
     routes: {
       ...googleAuth(),
@@ -96,6 +96,26 @@ describe('feedback', () => {
     await t.waitFor(() => assert.strictEqual(requests(FEEDBACK).length, 2), wait);
     const { headers, body: sent } = requests(FEEDBACK).at(-1);
     assert.deepStrictEqual([claimsOf(headers.authorization).email, sent.rating, sent.positive], [BOB, 'like', 'Words of Bob']);
+  });
+
+  test('a rating in the address marks its button, and one that no button has, a broken one too, is none', async () => {
+    const rated = async (query) => {
+      const { call } = await feedbackPage({}, query);
+      return call(async ({ visit, feedback }, config) => {
+        await visit.boot(config);
+        await feedback.default();
+        return {
+          marked: [...document.querySelectorAll('.feedback-rating-btn.active')].map(($btn) => $btn.dataset.rating),
+          rating: document.getElementById('feedback-rating-input').value,
+        };
+      }, CONFIG);
+    };
+
+    assert.deepStrictEqual(await rated('?rating=love'), { marked: ['love'], rating: 'love' });
+
+    for (const query of ['?rating=%22', '?rating=anything']) {
+      assert.deepStrictEqual(await rated(query), { marked: [], rating: '' }, query);
+    }
   });
 
   test('the form cannot be sent before the page knows who is signed in', async (t) => {

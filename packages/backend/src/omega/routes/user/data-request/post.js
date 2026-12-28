@@ -76,9 +76,10 @@ export default async ({ ctx, omega, user, data }) => {
   // Before the answer: a function that has answered may send nothing more
   await sendConfirmationEmail(ctx, user, requestId, reason);
 
+  // Never printed: it holds the person's own words
   return ctx.respond({
-    request: { id: requestId, ...docData },
-  });
+    request: { ...docData, id: requestId },
+  }, { log: false });
 };
 
 /**

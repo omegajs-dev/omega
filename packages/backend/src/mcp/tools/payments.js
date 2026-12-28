@@ -1,7 +1,15 @@
 /**
- * The built-in MCP tools for payments: cancel a subscription, refund a payment, open the billing portal.
+ * The built-in MCP tools for payments: list the orders, cancel a subscription, refund a payment, open the billing portal.
  */
 module.exports = [
+  {
+    name: 'list_orders',
+    description: 'List every order, newest first, one page at a time: what was bought, by whom (owner), when, for how much, its status and the payment service\'s own ID (resourceId). With id it reads that one order.',
+    role: 'admin',
+    method: 'GET',
+    path: '/omega/payments/orders',
+    annotations: { title: 'List orders', readOnlyHint: true },
+  },
   {
     name: 'cancel_subscription',
     description: 'Cancel a subscription at the end of the current billing period. Requires the authenticated user to have an active subscription.',

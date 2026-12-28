@@ -338,7 +338,7 @@ class Omega extends ClientOmega {
       }
     };
 
-    this.auth.listen((state) => {
+    this.auth.listen({ saved: false }, (state) => {
       // Never one this window could not read: main keeps its own last one
       last = state.stale ? null : state;
       push(last);

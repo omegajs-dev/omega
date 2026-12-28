@@ -3,31 +3,20 @@
  * Admin-only.
  */
 import { resetInventoryCache } from './utils.js';
+import { requireAdmin } from '../../helpers/guards.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
+  requireAdmin(user);
 
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin access required', { code: 403 });
-  }
-
-  const admin = omega.firebase.admin;
   const vertId = (data.id || '').trim();
 
   if (!vertId) {
     return ctx.respond('Vert ID is required', { code: 400 });
   }
 
-  const docRef = admin.firestore().doc(`verts/${vertId}`);
-  const doc = await docRef.get();
+  const { ref } = await omega.utilities.getExisting('verts', vertId, 'Vert');
 
-  if (!doc.exists) {
-    return ctx.respond('Vert not found', { code: 404 });
-  }
-
-  await docRef.delete();
+  await ref.delete();
 
   // Same-instance inventory freshness
   resetInventoryCache();

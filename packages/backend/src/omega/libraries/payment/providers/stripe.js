@@ -7,6 +7,7 @@ const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 const isAlreadyGone = require('../provider-errors.js');
 const namingResource = require('../naming-resource.js');
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 // The Stripe SDK instance of each env object, built on its first init()
 const stripeInstances = new WeakMap();
@@ -113,14 +114,16 @@ const Stripe = {
   },
 
   /**
-   * Extract the UID from a Stripe resource's metadata
-   * Resolves the UID after fetchResource(), for parity with PayPal
+   * Extract the UID any one Stripe record holds. An invoice carries Stripe's copy of its
+   * subscription's metadata, which answers before the invoice's own.
    *
-   * @param {object} resource - Raw Stripe resource (subscription, session, invoice)
+   * @param {object|null} resource - Raw Stripe resource (subscription, session, invoice, charge, payment intent, customer)
    * @returns {string|null}
    */
   getUid(resource) {
-    return resource.metadata?.uid || null;
+    return resource?.parent?.subscription_details?.metadata?.uid
+      || resource?.metadata?.uid
+      || null;
   },
 
   /**
@@ -155,6 +158,31 @@ const Stripe = {
       return invoiceId ? await stripe.invoices.retrieve(invoiceId) : null;
     } catch (e) {
       throw fetchFailure(e, { provider: 'stripe', fn: 'invoiceOfCharge', resourceType: 'payment_intent', resourceId: paymentIntent });
+    }
+  },
+
+  /**
+   * Whose payment a charge is: the uid on the first of its records that holds one, the
+   * customer and the invoice as the caller read them. The subscription is read only when
+   * none before it does, and one that cannot be read names nobody: it never throws.
+   * @returns {Promise<string|null>}
+   */
+  async ownerOfCharge(charge, { customer, invoice, ctx }) {
+    const uid = this.getUid(customer)
+      || this.getUid(charge)
+      || this.getUid(charge.payment_intent)
+      || this.getUid(invoice);
+    const subscriptionId = this.subscriptionOfInvoice(invoice);
+
+    if (uid || !subscriptionId) {
+      return uid;
+    }
+
+    try {
+      return this.getUid(await this.fetchResource('subscription', subscriptionId, { ctx }));
+    } catch (e) {
+      ctx.error(`Failed to retrieve subscription ${subscriptionId}: ${redactTextForLog(e.message)}`);
+      return null;
     }
   },
 
@@ -233,7 +261,7 @@ const Stripe = {
     // subscription: placeEvent put this event on the one the charge's own invoice names. A
     // uid the charge carries must still be this owner's
     if (chargeUid) {
-      assertRefundLinkage({ provider: 'stripe', refundType: 'charge', refundId: charge.id, field: 'metadata.uid', found: chargeUid, expected: this.getUid(resource || {}), resourceType: resource?.object || 'resource', resourceId: resource?.id || null, ctx: options.ctx });
+      assertRefundLinkage({ provider: 'stripe', refundType: 'charge', refundId: charge.id, field: 'metadata.uid', found: chargeUid, expected: this.getUid(resource), resourceType: resource?.object || 'resource', resourceId: resource?.id || null, ctx: options.ctx });
     }
 
     return this.toRefundDetails(charge);

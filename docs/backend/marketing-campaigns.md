@@ -5,9 +5,13 @@
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | POST | `/marketing/campaign` | Create campaign (immediate or scheduled) |
-| GET | `/marketing/campaign` | List/filter campaigns by date range, status, type |
+| GET | `/marketing/campaign` | List/filter campaigns by date range, status, type, or read one by `id` |
 | PUT | `/marketing/campaign` | Update pending campaigns (reschedule, edit) |
 | DELETE | `/marketing/campaign` | Delete pending campaigns |
+
+- The list answers page by page in [the shape every list has](routes.md#the-shape-of-a-records-routes), 100 at a time unless `limit` says fewer.
+- `start` and `end` read a date, a unix second or `now`, as a `sendAt` is read. An unreadable one is a 400.
+  - A date alone is its first second in UTC, so `end: 2027-01-31` leaves out that day's later campaigns.
 
 ## Firestore Collection: `marketing-campaigns/{id}`
 

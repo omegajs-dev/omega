@@ -10,7 +10,9 @@
  */
 
 const { User } = require('../helpers/account.js');
+const { networkOf } = require('../helpers/address.js');
 const printAs = require('../helpers/print-as.js');
+const { resolvedLimit } = require('../helpers/resolved-config.js');
 const { lookUp } = require('../libraries/look-up.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
@@ -25,23 +27,36 @@ try {
 }
 
 // Where an anonymous key's counters live when the brand stores them in
-// Firestore (the default) — one document per key, wiped daily by the cron.
+// Firestore (the default): one document per key, wiped daily by the cron.
 const ANONYMOUS_COLLECTION = 'usage';
+
+// The record beside them that counts everybody who is not signed in together, one for each day
+// (UTC): `signed-out-2026-05-14`, `{ daily, told }`. And where a brand sets how high it goes
+const signedOutKey = (now) => `signed-out-${features.periodStart('day', now).toISOString().slice(0, 10)}`;
+const SIGNED_OUT_LIMIT = 'usage.signedOut.maxPerDay';
+const SIGNED_OUT_FULL = 'Today\'s uses for visitors who are not signed in are all taken. Sign in to go on, or try again tomorrow.';
+
+// Where a key's record stands in the local store. A list, since an address holds dots
+const localPath = (key, ...rest) => ['users', key, 'usage', ...rest];
 
 /**
  * A feature's counters after some more uses: the one sum made in this process,
  * for the numbers a request holds and for the local store. Firestore makes its own.
- * @param {object} counters - What was counted so far, {} for nothing
+ * It starts from the numbers the limit is checked by: 0 for a day or a month that is over.
+ * @param {object} usage - What was counted so far, feature id → counters
+ * @param {string} feature - Feature id
  * @param {number} amount - How many uses more
- * @param {object} last - The stamp of the last use
- * @returns {object} The counters, a new object
+ * @param {object} last - The stamp of the last use, the moment it is counted at
+ * @returns {object} The feature's counters, a new object
  */
-function addUses(counters, amount, last) {
+function addUses(usage, feature, amount, last) {
+  const { monthly, daily, total } = features.featureCounters({ usage }, feature, new Date(last.timestamp));
+
   return {
-    ...counters,
-    monthly: (counters.monthly || 0) + amount,
-    daily: (counters.daily || 0) + amount,
-    total: (counters.total || 0) + amount,
+    ...usage[feature],
+    monthly: monthly + amount,
+    daily: daily + amount,
+    total: total + amount,
     last,
   };
 }
@@ -70,6 +85,9 @@ class Usage {
     // user. Set ONLY by forKey(), never inferred from a request.
     this.key = null;
 
+    // Whether that key is the request's own address by Cloudflare's header (`addressFrom`)
+    this.claimed = false;
+
     // The account uid this counter counts against, or null for the caller. Set
     // ONLY by forUser().
     this.uid = null;
@@ -78,6 +96,10 @@ class Usage {
     // on first use.
     this.user = null;
     this.resolved = false;
+
+    // The features whose records may hold numbers of a day or a month that is over, until
+    // clearLeftovers() has looked (see count())
+    this.leftoverFeatures = new Set();
 
     this.storage = null;
   }
@@ -109,8 +131,9 @@ class Usage {
    * counter, so a signed-in user's own counters are never moved into the
    * anonymous store by a caller that only meant to rate-limit by address.
    *
-   * Keyed counters are day-only in practice: the reset cron wipes the whole
-   * anonymous store every day (docs/backend/usage-rate-limiting.md).
+   * Keyed counters are day-only in practice: the nightly job deletes the visitors'
+   * records (docs/backend/usage-rate-limiting.md). An address is counted by its
+   * network, so everybody on one home connection is one caller.
    *
    * @param {string} key - The key to count against
    * @returns {Usage} A new counter bound to that key
@@ -119,8 +142,10 @@ class Usage {
     const self = this;
 
     const keyed = self.fork();
+    const { request } = self.ctx;
 
-    keyed.key = `${key || 'unknown'}`;
+    keyed.key = networkOf(`${key || 'unknown'}`);
+    keyed.claimed = request?.addressFrom === 'claimed' && request.geolocation.ip === key;
 
     return keyed;
   }
@@ -208,7 +233,7 @@ class Usage {
     }
 
     if (self.key) {
-      self.user = { usage: await self.loadKeyed() };
+      self.user = { usage: await self.loadKeyed(self.key) };
     } else if (self.uid) {
       self.user = await self.loadAccount();
     } else {
@@ -267,19 +292,20 @@ class Usage {
   }
 
   /**
-   * The stored counters for this counter's anonymous key.
-   * @returns {Promise<object>} feature id → counters, {} for a key with no record
+   * One record of the anonymous store: an anonymous key's, or everybody's together.
+   * @param {string} key - The key, or a day's signedOutKey()
+   * @returns {Promise<object>} feature id → counters, or `{ daily, told }`; {} with no record
    * @throws {Error} 503 when the record cannot be read: never taken for "nothing used"
    */
-  async loadKeyed() {
+  async loadKeyed(key) {
     const self = this;
 
     if (self.options.unauthenticatedMode !== 'firestore') {
       // A copy: the store hands out its own object, and count() would already move it
-      return structuredClone(self.localStore().get(`users.${self.key}.usage`, {}).value());
+      return structuredClone(self.localStore().get(localPath(key), {}).value());
     }
 
-    const ref = self.ctx.omega.firebase.admin.firestore().doc(`${ANONYMOUS_COLLECTION}/${self.key}`);
+    const ref = self.ctx.omega.firebase.admin.firestore().doc(`${ANONYMOUS_COLLECTION}/${key}`);
 
     return (await lookUp(() => ref.get())).data() || {};
   }
@@ -333,11 +359,82 @@ class Usage {
   }
 
   /**
+   * Refuse a use that goes past the day's number of everybody who is not signed in. The first
+   * refusal of a day is reported to the brand. A use given back always goes through.
+   * @param {number} amount - How many uses to count
+   * @returns {Promise<void>}
+   * @throws {Error} 429 when the number is reached, 503 when the count cannot be read
+   */
+  async checkTotal(amount) {
+    const self = this;
+    const ctx = self.ctx;
+
+    const limit = resolvedLimit(ctx.omega.config, SIGNED_OUT_LIMIT);
+
+    if (amount < 0) {
+      return;
+    }
+
+    const key = signedOutKey(self.now());
+    const { daily = 0, told } = await self.loadKeyed(key);
+
+    if (daily + amount <= limit) {
+      return;
+    }
+
+    if (!told && await self.isFirstRefusal(key)) {
+      ctx.report(`Visitors who are not signed in have used all ${limit} uses of this day (UTC), so they are asked to sign in. The number is ${SIGNED_OUT_LIMIT}.`, { code: 500 });
+    }
+
+    throw ctx.report(SIGNED_OUT_FULL, { code: 429 });
+  }
+
+  /**
+   * Note on everybody's record that the brand hears of the full day, once however many
+   * requests ask together.
+   * @param {string} key - The day's signedOutKey()
+   * @returns {Promise<boolean>} Whether this request is the one that noted it
+   */
+  async isFirstRefusal(key) {
+    const self = this;
+
+    if (self.options.unauthenticatedMode !== 'firestore') {
+      const store = self.localStore();
+      const path = localPath(key, 'told');
+      const isFirst = !store.get(path).value();
+
+      store.set(path, true).write();
+
+      return isFirst;
+    }
+
+    const firestore = self.ctx.omega.firebase.admin.firestore();
+    const ref = firestore.doc(`${ANONYMOUS_COLLECTION}/${key}`);
+
+    try {
+      return await firestore.runTransaction(async (transaction) => {
+        const isFirst = !(await transaction.get(ref)).data()?.told;
+
+        if (isFirst) {
+          transaction.set(ref, { told: true }, { merge: true });
+        }
+
+        return isFirst;
+      });
+    } catch (e) {
+      // The day is full all the same, so the visitor still hears that and not a failed note
+      self.ctx.report(e, { code: 500 });
+
+      return false;
+    }
+  }
+
+  /**
    * Count one use of a feature: the ONE call a route makes. The MONTH is checked before the
-   * day's share, since a spent month is not "try again tomorrow".
-   *
+   * day's share, since a spent month is not "try again tomorrow", and for a visitor both
+   * before checkTotal().
    * @param {string} feature - Feature id from the catalog
-   * @param {number} [amount] - How much to count (default 1)
+   * @param {number} [amount] - How much to count (default 1); below 0 gives uses back, never refused
    * @param {object} [options] - Consume options
    * @param {number} [options.limit] - An explicit limit for a counter that is NOT a plan
    *   feature (a security gate): the catalog is skipped and there is no day share
@@ -377,7 +474,11 @@ class Usage {
     // never gets refused.
     const whitelisted = self.options.whitelistKeys.some((key) => key && key === self.user?.api?.privateKey);
 
-    if (!whitelisted) {
+    // Everybody's number takes a catalog feature's uses on a key, and leaves those of an account,
+    // of a counter with a limit of its own and of a `claimed` key to their own limits
+    const total = Boolean(self.key) && !explicit && !self.claimed;
+
+    if (!whitelisted && amount >= 0) {
       if (state.limit >= 0 && state.used + amount > state.limit) {
         throw ctx.report(
           `You have used all ${state.limit} of your ${name} this month (${state.used}/${state.limit}). Upgrade your plan for more.`,
@@ -393,9 +494,13 @@ class Usage {
       }
     }
 
+    if (total) {
+      await self.checkTotal(amount);
+    }
+
     self.count(feature, amount);
 
-    await self.write(feature, amount);
+    await self.write(feature, amount, { total });
 
     const counted = explicit ? self.explicitState(feature, options.limit) : self.state(feature);
 
@@ -404,6 +509,16 @@ class Usage {
       left: counted.left,
       day: { used: counted.day.used, left: counted.day.left },
     };
+  }
+
+  /**
+   * The moment a use is counted at.
+   * @returns {Date} The `today` option, else now
+   */
+  now() {
+    const self = this;
+
+    return self.options.today ? new Date(self.options.today) : new Date();
   }
 
   /**
@@ -416,10 +531,18 @@ class Usage {
   count(feature, amount) {
     const self = this;
 
-    const now = self.options.today ? new Date(self.options.today) : new Date();
+    const now = self.now();
 
     self.user.usage = self.user.usage || {};
-    self.user.usage[feature] = addUses(self.user.usage[feature] || {}, amount, stamp(now));
+
+    // The first use of a day looks for old numbers, whatever this request read: another one can
+    // have stored a use since, and a mirror record can be shared by accounts. Its write dates
+    // the record today, and the nightly job passes that by
+    if (!features.isOfPeriod(self.user.usage[feature], 'day', now)) {
+      self.leftoverFeatures.add(feature);
+    }
+
+    self.user.usage[feature] = addUses(self.user.usage, feature, amount, stamp(now));
 
     // Log the counter this moved, not the whole user document
     self.log(`Usage.count(): Counted ${amount} ${feature} for ${self.key || self.user?.auth?.uid || 'unauthenticated'}`, self.user.usage[feature]);
@@ -481,24 +604,71 @@ class Usage {
   }
 
   /**
-   * Store more uses of ONE feature: on the account and every mirror in one batch, so
-   * they count together or not at all, or on the anonymous key's own record.
+   * Set ONE feature's numbers of a day or a month that is over to 0, so that write() adds
+   * to nothing old. Only for a feature count() noted: else nothing is asked. Each record is
+   * read again in a transaction of its own and judged by its own numbers, so of many requests
+   * at once one clears, and the others find nothing left and lose no use.
+   * @param {string} feature - Feature id, counted in memory before: `last` is that use's
+   * @param {string[]} paths - The records write() is about to add to
+   * @returns {Promise<void>}
+   */
+  async clearLeftovers(feature, paths) {
+    const self = this;
+
+    if (!self.leftoverFeatures.has(feature)) {
+      return;
+    }
+
+    // Heavy (it brings Firestore's client), and only a stored use needs it
+    const { FieldPath } = require('firebase-admin/firestore');
+
+    const firestore = self.ctx.omega.firebase.admin.firestore();
+    const now = new Date(self.user.usage[feature].last.timestamp);
+    const keys = self.key ? [feature] : ['usage', feature];
+
+    await Promise.all(paths.map((path) => firestore.runTransaction(async (transaction) => {
+      const ref = firestore.doc(path);
+      const stored = (await transaction.get(ref)).get(new FieldPath(...keys));
+      const zeros = features.leftovers(stored, now).flatMap((period) => [new FieldPath(...keys, period), 0]);
+
+      if (zeros.length) {
+        transaction.update(ref, ...zeros);
+      }
+    })));
+
+    self.leftoverFeatures.delete(feature);
+  }
+
+  /**
+   * Store more uses of ONE feature: on the account and every mirror, or on the anonymous
+   * key's own record and everybody's, in one batch, so they count together or not at all.
    * @param {string} feature - Feature id
    * @param {number} amount - How many uses to add to the stored count
+   * @param {object} [options]
+   * @param {boolean} [options.total] - Whether they go on everybody's number for the day too
    * @returns {Promise<void>}
-   * @throws {Error} 500 when the write failed: nothing is stored then
+   * @throws {Error} 500 when the write failed: no use is stored then
    */
-  async write(feature, amount) {
+  async write(feature, amount, { total = false } = {}) {
     const self = this;
+    const { last } = self.user.usage[feature];
+    const totalKey = signedOutKey(new Date(last.timestamp));
 
     if (self.key && self.options.unauthenticatedMode !== 'firestore') {
       const store = self.localStore();
-      const path = `users.${self.key}.usage.${feature}`;
 
       // Read and written with no wait in between, so no other request lands meanwhile
-      const stored = addUses(store.get(path, {}).value(), amount, self.user.usage[feature].last);
+      const stored = addUses(store.get(localPath(self.key), {}).value(), feature, amount, last);
 
-      store.set(path, stored).write();
+      store.set(localPath(self.key, feature), stored);
+
+      if (total) {
+        const path = localPath(totalKey, 'daily');
+
+        store.set(path, store.get(path, 0).value() + amount);
+      }
+
+      store.write();
       self.log(`Usage.write(): Wrote ${feature} to local storage`, stored);
 
       return;
@@ -510,11 +680,20 @@ class Usage {
       : [...new Set([`users/${self.user.auth.uid}`, ...self.mirrorPaths(feature)])];
 
     try {
+      await self.clearLeftovers(feature, paths);
+
       const firestore = self.ctx.omega.firebase.admin.firestore();
       const patch = self.countersPatch(feature, amount);
       const batch = firestore.batch();
 
       paths.forEach((path) => batch.set(firestore.doc(path), patch, { merge: true }));
+
+      if (total) {
+        // Heavy (it brings Firestore's client), and only a stored use needs it
+        const { FieldValue } = require('firebase-admin/firestore');
+
+        batch.set(firestore.doc(`${ANONYMOUS_COLLECTION}/${totalKey}`), { daily: FieldValue.increment(amount) }, { merge: true });
+      }
 
       await batch.commit();
     } catch (e) {
@@ -525,15 +704,15 @@ class Usage {
   }
 
   /**
-   * The counters this request read, plus its own uses: the `omega-properties` header's
-   * `usage.current`. Empty until the counter has RESOLVED: a route that never
-   * counted read nothing, and the header must not force a read to report one.
+   * The counters this request read, plus its own uses, each as it counts now: the
+   * `omega-properties` header's `usage.current`. Empty until the counter has RESOLVED: a
+   * route that never counted read nothing, and the header must not force a read to report one.
    * @returns {object} feature id → counters
    */
   counters() {
     const self = this;
 
-    return self.resolved ? (self.user?.usage || {}) : {};
+    return self.resolved ? features.currentUsage(self.user, self.options.today) : {};
   }
 
   /**
@@ -595,5 +774,8 @@ printAs(Usage, (usage) => ({
   uid: usage.uid,
   resolved: usage.resolved,
 }));
+
+// The nightly wipe leaves the record of the day that has begun
+Usage.signedOutKey = signedOutKey;
 
 module.exports = Usage;

@@ -87,17 +87,18 @@ The rest of `src/modules/` follows one rule:
 
 See [docs/client/architecture.md](architecture.md) for the directory structure and module dependency graph, and [docs/client/modules.md](modules.md) for the API reference of each module.
 
-Pages built on this runtime follow the **page paint contract** ([docs/web/page-contract.md](../web/page-contract.md)): the client fills the `auth`, `usage`, `config` and `device` binding roots at auth settle so page code never hides its DOM waiting for a user, `bindings.update()` filters by root key so a spot that must wait for a server answer lives under a root the early paint does not publish, and `FormManager`'s `addGate()` / `resolveGate()` hold a form's submit controls disabled until every async answer it depends on has landed.
+Pages built on this runtime follow the **page paint contract** ([docs/web/page-contract.md](../web/page-contract.md)): the client fills the `auth`, `usage`, `config` and `device` binding roots by itself, the saved account first, so page code never hides its DOM waiting for a user, `bindings.update()` filters by root key so a spot that must wait for a server answer lives under a root the early paint does not publish, and `FormManager`'s `addGate()` / `resolveGate()` hold a form's submit controls disabled until every async answer it depends on has landed.
 
 ### The auth state: one `User`, one state per change
 
-- While a person is signed in, every open page and app follows their record, `users/{uid}`. Each change builds ONE state, `{ user, denied, stale, termsRequired }`, before anything reads it. No page asks for the account again.
+- While a person is signed in, every open page and app follows their record, `users/{uid}`. Each change builds ONE state, `{ user, denied, stale, saved, termsRequired }`, before anything reads it. No page asks for the account again.
 - `omega.auth.user` is that `User`, every listener receives that state, and the bindings publish it as `auth.user`.
+- `saved` is true for the copy this browser keeps, which the listeners and the bindings get at each start before the server has answered. A listener that acts on the account, and does not only draw it, is set with `{ saved: false }` ([modules.md § The saved account first](modules.md#the-saved-account-first)).
 - Which change calls a listener, and where each target's account comes from: [modules.md § The account a target holds](modules.md#the-account-a-target-holds-accountholder).
 - `denied` is true only when Firestore rules refused the account read. A document not written yet is the normal state right after signup and reads as an empty account.
 - `stale` is true when the account could not be read: `user` is the last one known, and a paid plan in it counts until its renewal date ([modules.md § An account that cannot be read](modules.md#an-account-that-cannot-be-read)).
 - `termsRequired` is true once the backend has said that this person has not agreed to the terms ([modules.md § The activity request](modules.md#the-activity-request-activityjs)).
-- `omega.auth.listen((state, last) => { })` fires at each change of the account, a change of the usage counters alone left out, and returns the unsubscribe. Registered after a state landed, it catches up with that state once. `last` is the state it heard before, so one comparison says whether it is somebody else.
+- `omega.auth.listen((state, last) => { })` fires with the saved account, with the server's and at each change of it, a change of the usage counters alone left out, and returns the unsubscribe. Registered after a state landed, it catches up with that state once. `last` is the state it heard before, so one comparison says whether it is somebody else.
 - `await omega.auth.getUser()` answers the person once, when no sign-in is on its way to land.
 - `omega.auth.signIn()` and `omega.auth.signOut()` mean the whole app, on every target ([modules.md § Sign-in and sign-out by one name](modules.md#sign-in-and-sign-out-by-one-name)).
 - `omega.auth.reload()` reads the account anew and tells every listener, for a page with a "Try again" button. A save or a purchase needs no call of it.

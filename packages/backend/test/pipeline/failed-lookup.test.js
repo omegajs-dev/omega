@@ -35,6 +35,8 @@ const DOCS = {
 // Where every request of the suite comes from, and what counts a visitor's uses there
 const ADDRESS = '203.0.113.9';
 const COUNTED_AS_VISITOR = `usage/${ADDRESS}`;
+// The record all visitors of a UTC day share
+const COUNTED_WITH_ALL = 'usage/signed-out-<day>';
 
 /**
  * A backend of the case's own that knows Ada, with her record in `docs`: ownFirestore's
@@ -154,9 +156,9 @@ describe('a key or a token that is not good is a visitor\'s, and nothing is repo
     assert.strictEqual(status, 200, text);
     assert.deepStrictEqual({
       authenticated: JSON.parse(text).authenticated,
-      written: await changed(),
+      written: (await changed()).map((docPath) => docPath.replace(/\d{4}-\d{2}-\d{2}$/, '<day>')),
       reported: reports.map(({ message }) => message),
-    }, { authenticated: false, written: [COUNTED_AS_VISITOR], reported: [] });
+    }, { authenticated: false, written: [COUNTED_AS_VISITOR, COUNTED_WITH_ALL], reported: [] });
   }
 
   const NOT_GOOD = {

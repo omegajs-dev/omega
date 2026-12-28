@@ -185,19 +185,21 @@ describe('dev-palette', () => {
   test('a roster the emulator cannot answer leaves the placeholder alone and says why', async () => {
     const { call, page, bootClient } = await devPage({ config: CONFIG, roster: UNREACHABLE, signedInAs: '_test.referrer@playground.omegajs.dev' });
 
-    // The next load of a signed-in visitor: the saved session is restored, and
-    // its account is still being read when the roster attempt fails.
+    // The next load of a signed-in visitor: the who line shows the saved copy of
+    // the account, which is still being read when the roster attempt fails.
     await page.reload();
     await bootClient({ unread: true });
     const look = () => call(({ panel }) => panel.look());
     await call(async ({ palette, visit }) => {
       palette.default();
       await visit.answered();
+      // The palette's two listeners, each handed the saved copy
+      await visit.heard(2);
     });
 
     const waiting = await look();
     assert.deepStrictEqual(values(waiting.personas), [''], 'no fallback list: the placeholder stands on its own');
-    assert.strictEqual(waiting.who, `Checking auth…\n${UNREACHED}`, 'and the who line carries the same failure every other control reports');
+    assert.strictEqual(waiting.who, `_test.referrer@playground.omegajs.dev · basic\n${UNREACHED}`, 'and the who line carries the same failure every other control reports');
 
     // Auth settles on its own schedule, and with no emulator up the fetch
     // rejects long before it does. The explanation has to SURVIVE that delivery:

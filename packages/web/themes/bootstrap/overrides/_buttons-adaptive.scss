@@ -47,8 +47,7 @@
 // Outline Adaptive Buttons
 // ============================================
 .btn-outline-adaptive {
-  --bs-btn-color: var(--bs-dark);
-  --bs-btn-bg: transparent;
+  --bs-btn-color: var(--bs-body-color);
   --bs-btn-border-color: var(--bs-dark);
   --bs-btn-hover-color: #fff;
   --bs-btn-hover-bg: var(--bs-dark);
@@ -57,19 +56,15 @@
   --bs-btn-active-bg: var(--bs-dark);
   --bs-btn-active-border-color: var(--bs-dark);
 
-  color: var(--bs-body-color);
   border-color: var(--bs-dark);
 
   // btn-check checked state (radio/checkbox toggle buttons)
   .btn-check:checked + & {
-    color: var(--bs-btn-active-color);
     border-color: var(--bs-btn-active-border-color);
   }
 }
 
 [data-bs-theme="dark"] .btn-outline-adaptive {
-  --bs-btn-color: var(--bs-light);
-  --bs-btn-bg: transparent;
   --bs-btn-border-color: var(--bs-light);
   --bs-btn-hover-color: #000;
   --bs-btn-hover-bg: var(--bs-light);
@@ -113,8 +108,7 @@
 // Outline Inverse Adaptive Buttons
 // ============================================
 .btn-outline-adaptive-inverse {
-  --bs-btn-color: var(--bs-light);
-  --bs-btn-bg: transparent;
+  --bs-btn-color: var(--bs-body-color);
   --bs-btn-border-color: var(--bs-light);
   --bs-btn-hover-color: #000;
   --bs-btn-hover-bg: var(--bs-light);
@@ -123,13 +117,10 @@
   --bs-btn-active-bg: var(--bs-light);
   --bs-btn-active-border-color: var(--bs-light);
 
-  color: var(--bs-body-color);
   border-color: var(--bs-light);
 }
 
 [data-bs-theme="dark"] .btn-outline-adaptive-inverse {
-  --bs-btn-color: var(--bs-dark);
-  --bs-btn-bg: transparent;
   --bs-btn-border-color: var(--bs-dark);
   --bs-btn-hover-color: #fff;
   --bs-btn-hover-bg: var(--bs-dark);

@@ -101,15 +101,14 @@
   font-size: 0.85rem;
 }
 
-// Outline buttons: transparent fill, ink frame, fill-on-hover (no fade)
-[class*="btn-outline-"] {
-  background: transparent;
-  border-color: var(--nb-border-color);
-  color: var(--bs-body-color);
-
-  &:hover {
-    color: #111111;
-  }
+// Outline buttons: transparent fill, ink words and frame, fill-on-hover (no fade). Set as Bootstrap's own
+// variables, so its rules for the mouse, the press and a toggle's label keep working on them. Two classes
+// (0,2,0) on purpose: the page bundles re-emit Bootstrap's own rule for each variant after the main bundle.
+.btn[class*="btn-outline-"] {
+  --bs-btn-color: var(--omega-ink);
+  --bs-btn-border-color: var(--nb-border-color);
+  --bs-btn-disabled-color: var(--omega-ink);
+  --bs-btn-disabled-border-color: var(--nb-border-color);
 }
 .btn-outline-primary:hover { background: $primary; }
 .btn-outline-secondary:hover { background: $secondary; }

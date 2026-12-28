@@ -1,12 +1,12 @@
 /**
- * The last known account: the copy every target keeps of it, the User that comes back out of one,
- * and until when a paid plan counts in an account that could not be read again. When a target
- * writes its copy and reads it back is account-holder.test.js's.
+ * The last known account: the copy every target keeps of it, whole but for the secrets, the User
+ * that comes back out of one, and until when a paid plan counts in an account that could not be
+ * read again. When a target writes its copy and reads it back is account-holder.test.js's.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { User, savedAccount, restoreAccount, renewalDate } = require('../../src/index.js');
+const { USER_SCHEMA, User, savedAccount, restoreAccount, renewalDate } = require('../../src/index.js');
 const { stamp } = require('../../src/stamp.js');
 
 const HOUR = 60 * 60;
@@ -17,13 +17,39 @@ const NOW = 1767312000;
 const ADA = { uid: 'ada', email: 'ada@brand.test', displayName: 'Ada Lovelace', photoURL: 'https://img.brand.test/ada.png', emailVerified: true };
 
 const PAID = { product: { id: 'pro' }, status: 'active', payment: { startDate: stamp(NOW - DAY) } };
+
+// A value for each kind of field, none of them what the schema gives by itself.
+const VALUES = { string: 'a word', number: 7, boolean: true, array: ['one', 'two'] };
+
+/** A part of the schema with each field it names filled. */
+function filled(part) {
+  // The schema's short word for a date
+  if (typeof part === 'string') return stamp(NOW - DAY);
+  if (typeof part.type === 'string') return VALUES[part.type];
+
+  return Object.fromEntries(Object.entries(part).filter(([name]) => !name.startsWith('$')).map(([name, field]) => [name, filled(field)]));
+}
+
+// What opens a door by itself, in a record that has everything.
+const SECRETS = ['key-of-ada', 'access-of-ada', 'refresh-of-ada'];
+const linked = (id, name) => ({ type: 'oauth2', token: { access_token: SECRETS[1], refresh_token: SECRETS[2] }, identity: { id, name } });
+
+// Every part of the schema filled, what a part holds under names of its own beside it, and a brand's own field.
+const EVERY = filled(USER_SCHEMA);
 const RECORD = {
-  subscription: { ...PAID, expires: stamp(NOW + DAY) },
-  roles: { betaTester: true, editor: true },
-  usage: { credits: { monthly: 7 }, overrides: { credits: 500 } },
-  api: { clientId: 'client-1', privateKey: 'the-key' },
-  personal: { name: { first: 'Ada', last: 'Lovelace' } },
-  consent: { legal: { status: 'granted' } },
+  ...EVERY,
+  auth: { uid: 'ada', email: 'ada@brand.test', temporary: true },
+  subscription: { ...EVERY.subscription, product: { id: 'pro', name: 'Pro' }, status: 'active', expires: stamp(NOW + DAY) },
+  roles: { ...EVERY.roles, editor: true },
+  usage: { credits: { monthly: 7, daily: 2, total: 40, last: stamp(NOW) }, overrides: { credits: 500 } },
+  owns: { teams: ['team-1'] },
+  api: { clientId: 'client-1', privateKey: SECRETS[0] },
+  // An account, one that is not connected yet, and one in the old shape, a level higher
+  connections: { twitch: { 77: linked('77', 'Ada on Twitch'), 78: { lease: 'begun' } }, google: linked('g-1', 'Ada on Google') },
+  attribution: { ...EVERY.attribution, last: { ...EVERY.attribution.last, tags: { utm_source: 'mail' }, clickIds: { gclid: 'click-1' } } },
+  trackingConsent: { analytics: true },
+  consent: { ...EVERY.consent, legal: { ...EVERY.consent.legal, status: 'granted' } },
+  notes: { created: 3, pinned: ['n1'] },
 };
 
 /** The copy as a store hands it back: every target keeps it as text. */
@@ -32,41 +58,69 @@ const stored = (saved) => JSON.parse(JSON.stringify(saved));
 /** What a person may use now. */
 const facts = ({ plan, active, trialing, cancelling, everPaid }) => ({ plan, active, trialing, cancelling, everPaid });
 
+const GETTERS = Object.entries(Object.getOwnPropertyDescriptors(User.prototype)).filter(([, { get }]) => get).map(([name]) => name);
+const derived = (user) => Object.fromEntries(GETTERS.map((name) => [name, user[name]]));
+
+/** Each field the schema fills with an API key: its name, and whether its part, or one around that, names it a secret. */
+function apiKeysIn(part, around = []) {
+  const secrets = [...around, ...(part.$secret || [])];
+
+  return Object.entries(part).filter(([, field]) => typeof field === 'object' && field !== null).flatMap(([name, field]) => (
+    field.default === '$apiKey' ? [{ name, isNamed: secrets.includes(name) }] : apiKeysIn(field, secrets)
+  ));
+}
+
 describe('saved-account', () => {
   // ─── The copy ───
-  test('the copy is what a page shows of the person and what decides what they may use, and nothing else', () => {
+  test('the copy says who the person is, alone where their record was not read, and nobody signed in leaves none', () => {
     const user = new User(RECORD, ADA);
-    const { subscription, roles, usage } = user.toJSON();
 
-    assert.deepStrictEqual(savedAccount(user), {
-      user: {
-        authenticated: true,
-        uid: 'ada',
-        email: 'ada@brand.test',
-        profile: { displayName: 'Ada Lovelace', photoURL: 'https://img.brand.test/ada.png' },
-        subscription,
-        roles,
-        usage,
-      },
-    });
-    assert.strictEqual(savedAccount(new User()), null, 'and nobody signed in leaves none');
+    for (const isRead of [true, false]) {
+      const { authenticated, uid, email, profile } = savedAccount(user, { isRead }).user;
+      assert.deepStrictEqual(
+        { authenticated, uid, email, displayName: profile.displayName, photoURL: profile.photoURL },
+        { authenticated: true, uid: 'ada', email: 'ada@brand.test', displayName: 'Ada Lovelace', photoURL: 'https://img.brand.test/ada.png' },
+      );
+    }
+    assert.deepStrictEqual(Object.keys(savedAccount(user, { isRead: false }).user).sort(), ['authenticated', 'email', 'profile', 'uid']);
+    assert.strictEqual(savedAccount(new User()), null);
   });
 
-  test('a copy that was kept as text gives the person back, with their plan, their roles and their counters', () => {
-    const user = restoreAccount(stored(savedAccount(new User(RECORD, ADA))), ADA);
+  test('an account that comes back out of its copy reads as the server\'s in every field and every getter, the brand\'s own too, and each secret alone reads null', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW * 1000 });
+    const user = new User(RECORD, ADA);
+    const whole = stored(user);
+    const expected = structuredClone(whole);
+    expected.api.privateKey = null;
+    expected.connections.twitch[77].token = null;
+    expected.connections.google.token = null;
 
-    assert.deepStrictEqual(
-      { authenticated: user.authenticated, uid: user.uid, email: user.email, displayName: user.profile.displayName },
-      { authenticated: true, uid: 'ada', email: 'ada@brand.test', displayName: 'Ada Lovelace' },
-    );
-    assert.strictEqual(user.subscription.product.id, 'pro');
-    assert.deepStrictEqual([user.roles.betaTester, user.roles.editor, user.roles.admin], [true, true, false]);
-    assert.deepStrictEqual([user.usage.credits.monthly, user.usage.overrides.credits], [7, 500]);
+    const back = restoreAccount(stored(savedAccount(user)), ADA);
+
+    assert.deepStrictEqual(stored(back), expected);
+    assert.deepStrictEqual(derived(back), derived(user));
+    assert.deepStrictEqual(back.profile, user.profile);
+    assert.deepStrictEqual(stored(user), whole, 'and the account it was made of keeps its secrets');
+  });
+
+  test('no API key and no token of a connected service stands in the text of a copy, one in the old one-level shape included', () => {
+    const user = new User(RECORD, ADA);
+    const secretsIn = (value) => SECRETS.filter((secret) => JSON.stringify(value).includes(secret));
+
+    assert.deepStrictEqual(secretsIn(user), SECRETS, 'the premise: the record holds each');
+    assert.deepStrictEqual([true, false].flatMap((isRead) => secretsIn(savedAccount(user, { isRead }))), []);
+  });
+
+  test('every field the schema fills by itself with an API key is named a secret', () => {
+    const keys = apiKeysIn(USER_SCHEMA);
+
+    assert.notStrictEqual(keys.length, 0);
+    assert.deepStrictEqual(keys.filter(({ isNamed }) => !isNamed), []);
   });
 
   for (const [named, saved] of [
     ['no copy', () => null],
-    ['the copy of somebody else', () => stored(savedAccount(new User(RECORD, { uid: 'bob', email: 'bob@brand.test' })))],
+    ['the copy of somebody else', () => stored(savedAccount(new User({ ...RECORD, auth: { uid: 'bob', email: 'bob@brand.test' } }, { uid: 'bob', email: 'bob@brand.test' })))],
     ['the copy of an older omega, the whole record of the same person', () => ({ user: { ...RECORD, auth: { uid: 'ada', email: 'ada@brand.test' } }, denied: false })],
   ]) {
     test(`${named} gives nobody back`, () => {

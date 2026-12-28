@@ -3,20 +3,12 @@
  * Admin-only endpoint to process payment events
  */
 import jetpack from 'fs-jetpack';
+import { requireAdmin } from '../../../helpers/guards.js';
 import { loadHandler } from '../../../libraries/load-handler.js';
 import { providerPath as providerFile } from '../../../libraries/load-provider.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
+  requireAdmin(user);
 
   // Check for productId in payload
   const productId = data?.payload?.details?.productIdGlobal;

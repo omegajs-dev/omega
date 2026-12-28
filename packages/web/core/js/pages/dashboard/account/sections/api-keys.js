@@ -14,20 +14,21 @@ export function init() {
 }
 
 // Load data
-export function loadData(account) {
+export function loadData(account, last, config, saved, stale) {
   if (!account.authenticated) {
     return;
   }
 
-  updateApiKey(account.api?.privateKey);
+  // The browser's copy holds no key, so the server alone can say that the person has none
+  updateApiKey(account.api?.privateKey, { isComing: saved || stale });
 }
 
-// Update API key display
-function updateApiKey(apiKey) {
+// Update API key display. The field was built with the words for a key that is on its way
+function updateApiKey(apiKey, { isComing = false } = {}) {
   const $apiKeyInput = document.getElementById('api-key-input');
 
   if ($apiKeyInput) {
-    $apiKeyInput.value = apiKey || 'No API key generated';
+    $apiKeyInput.value = apiKey || (isComing ? $apiKeyInput.defaultValue : 'No API key generated');
   }
 }
 
@@ -146,7 +147,7 @@ function setupResetApiKeyForm() {
     }
 
     // Somebody else can have come to the page since: the key is not theirs to see
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       updateApiKey(response.privateKey);
     }
 

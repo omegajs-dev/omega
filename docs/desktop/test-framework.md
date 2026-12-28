@@ -20,6 +20,8 @@
 
 - **What a test may replace is one list, shared by every framework**: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On desktop that is mostly a call that would end the run (`app.quit`, an update's `installNow`), another operating system (`process.platform`, the signing tools), the developer's browser (`shell.openExternal`) and their keychain.
 - If you can run it for real, you must. The list is no license to unit-test in isolation when an in-app layer would work.
+- **A case about a quit does it for real**, through `heldQuit` of the framework's own `test/lib/_held-quit.js`: the quit runs, and is stopped at `will-quit`, its last step. `calledOffQuit` beside it is a quit that a window says no to.
+  - It counts Electron's `app.relaunch` in its place, so a case about a relaunch never starts a second app.
 
 ## Test coverage: every surface gets a test (HARD RULE)
 
@@ -108,7 +110,7 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
   - `npm test -- test/build/commands/*` runs one subject ([the rule](../shared/testing.md#mirrored-suite-shape)). The subjects of each layer:
     - `build/`: `auth/`, `bundle/`, `commands/`, `config/`, `package/`, `runner/`, `runtime/`, `scaffold/`, `security/`, `signing/`, `styles/`, `updates/`;
     - `main/`: `auth/`, `links/`, `menus/`, `runner/`, `runtime/`, `startup/`, `updates/`, `windows/`;
-    - `renderer/` and `boot/` hold their suites straight, but for `boot/auth/`, the account and the sign-in across the built app's windows and launches, and `boot/network/`, what a booted app may reach.
+    - `renderer/` and `boot/` hold their suites straight, but for `boot/auth/`, the account and the sign-in across the built app's windows and launches, `boot/launch/`, a start of the app and a second one beside it, and `boot/network/`, what a booted app may reach.
   - Support, not suites: `test/_in-app/` (the suites the in-app runner's own tests start). A helper goes in `test/lib/` and a fixture in `test/fixtures/`.
 - **A target's**: `<target>/test/**/*.test.js`.
 - The `.test.js` suffix is the discovery signal. A file without it is never a suite, nor is a `_`-prefixed file or folder at any depth, so a target's own `test/` may keep a helper beside the suites that use it (`test/main/_helper.js`).
@@ -231,7 +233,7 @@ describe('a forwarded launch exits as a duplicate', () => {
 
 ## Output
 
-- The kit's runner prints each file's block whole (`▶ <file>`, a line per case, `✓`, `✗` or a skip with its reason), a failed case's message and diff under its line, then one totals line.
+- The kit's runner prints each file's block whole (`▶ <file> (0.2s)`, a line per case, `✓`, `✗` or a skip with its reason), a failed case's message and diff under its line, then one totals line.
 - Lines an app prints that are not case events pass through as they come.
 - The whole run is teed (ANSI-stripped) to `<targetRoot>/logs/test.log`, truncated fresh on each run: grep it after a run instead of scrolling.
 

@@ -2,10 +2,11 @@
  * The import specifiers web answers for consumer code, as one esbuild plugin:
  * the asset build and the test door's loadModule both bundle through it, so a
  * page module resolves the same framework files in a build and in a test.
+ * `@omega.js/client` is none of them: devkit's bundle() answers it, as every
+ * library web declares.
  *
  *   __main_assets__/js/...  → the core layer (framework runtime modules)
  *   __main_assets__/themes/…→ the packaged themes dir (e.g. bootstrap js)
- *   @omega.js/client        → the @omega.js/client entry, subpaths included
  *   @omega.js/web/runtime   → the web runtime instance (runtime/omega.js)
  */
 const path = require('node:path');
@@ -16,12 +17,9 @@ const { PATHS } = require('./paths.js');
  * @param {object} options
  * @param {string} options.coreDir - the core layer `__main_assets__/` resolves into
  * @param {string} options.themesDir - the packaged themes dir `__main_assets__/themes/` resolves into
- * @param {string} options.clientEntry - the resolved @omega.js/client entry module
  * @returns {object} the esbuild plugin
  */
-function consumerAliasPlugin({ coreDir, themesDir, clientEntry }) {
-  const clientDir = path.dirname(clientEntry);
-
+function consumerAliasPlugin({ coreDir, themesDir }) {
   return {
     name: 'omega-consumer-aliases',
     setup(build) {
@@ -32,13 +30,6 @@ function consumerAliasPlugin({ coreDir, themesDir, clientEntry }) {
           ? path.join(themesDir, rest.slice('themes/'.length))
           : path.join(coreDir, rest);
         return { path: target };
-      });
-
-      // Directory alias so SUBPATH imports work too (@omega.js/client/modules/dom.js).
-      // The rewritten path is absolute, so esbuild's own resolution never re-enters this hook.
-      build.onResolve({ filter: /^@omega\.js\/client(\/|$)/ }, (args) => {
-        const target = clientDir + args.path.slice('@omega.js/client'.length);
-        return build.resolve(target, { kind: args.kind, resolveDir: args.resolveDir });
       });
 
       // `@omega.js/web/runtime` is this package's own file, pinned here so it

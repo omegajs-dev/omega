@@ -7,9 +7,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { applyEnv, ownEnv, writeTree } = require('@omega.js/desktop/test');
+const { applyEnv, ownEnv, writeLinkedTree } = require('@omega.js/desktop/test');
 const { portsToEnv } = require('../../dist/vendor/config/index.js');
-const { linkFixtureDeps } = require('../../dist/vendor/devkit/test/fixture-links.js');
 const { RUN_FACTS_ENV, writeRunFacts } = require('../../dist/vendor/devkit/test/run-facts.js');
 const { FIXTURE_PROJECT } = require('../../dist/test/runners/boot-app.js');
 const { NO_ELECTRON_REASON, resolveElectron } = require('../../dist/test/runners/app-child.js');
@@ -35,20 +34,15 @@ const PORT_NAME = /^OMEGA_[A-Z0-9]+_PORT$/;
  * @returns {Promise<string>} The app's folder, its build in `dist/`.
  */
 async function builtApp({ files = {}, ...options } = {}) {
-  const root = writeTree({
+  // As a brand linked to a local omega has it: the framework alone, no client of the app's own
+  const root = writeLinkedTree({
     'package.json': JSON.stringify({ name: 'built-app', version: '1.0.0', main: 'dist/main.bundle.js' }),
     'src/main.js': MAIN,
     ...files,
-  }, 'desktop-built-app-');
+  }, 'desktop-built-app-', { '@omega.js/desktop': FRAMEWORK_ROOT });
   for (const folder of ['src', 'config']) {
     fs.cpSync(path.join(FIXTURE_PROJECT, folder), path.join(root, folder), { recursive: true, force: false });
   }
-  linkFixtureDeps({
-    project: root,
-    framework: { name: '@omega.js/desktop', root: FRAMEWORK_ROOT },
-    deps: ['@omega.js/client'],
-    warn: (line) => { throw new Error(line); },
-  });
 
   await buildApp(root, options);
   return root;

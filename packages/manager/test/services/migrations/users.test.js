@@ -339,6 +339,38 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.deepStrictEqual(left, { ...convergedUser(), usage: { requests: { total: 5, monthly: 4, daily: 0 } } });
   });
 
+  for (const [which, overrides] of [['the extra limits of an account stay', { credits: 500 }], ['an empty list of them stays', {}]]) {
+    test(`users: ${which}, and nothing is written`, async () => {
+      const { result, project, left } = await migrate({ ...convergedUser(), usage: { overrides } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(left.usage, { overrides });
+    });
+  }
+
+  test('users: a map stored as null is an empty one', async () => {
+    const { result, left } = await migrate({ ...convergedUser(), owns: null, connections: null, trackingConsent: null });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual([left.owns, left.connections, left.trackingConsent], [{}, {}, {}]);
+  });
+
+  test('users: two people whose records have no key and no code get their own each', async () => {
+    const uids = ['uid-1', 'uid-2'];
+    const { api, affiliate, ...bare } = convergedUser();
+    const records = Object.fromEntries(uids.map((uid) => [`users/${uid}`, { ...bare, auth: { ...bare.auth, uid } }]));
+    const project = await projectWith(google, records, uids);
+
+    await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    const [one, two] = await Promise.all(uids.map((uid) => project.read(`users/${uid}`)));
+    for (const made of [({ api }) => api.privateKey, ({ api }) => api.clientId, ({ affiliate }) => affiliate.code]) {
+      assert.ok(made(one));
+      assert.notStrictEqual(made(one), made(two));
+    }
+  });
+
   test('users: a usage key that is no plain word is migrated like any other', async () => {
     const { result, left } = await migrate({
       ...convergedUser(),

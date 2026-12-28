@@ -6,6 +6,8 @@
  * the resource type + ID needed to fetch the latest state from Stripe's API.
  */
 
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
+
 // A renewal causes NO subscription transition, so the invoice event is the only thing
 // that tells the pipeline money moved. `invoice.paid` is deliberately NOT here: Stripe
 // fires it beside `invoice.payment_succeeded` for the same invoice, and both would
@@ -80,7 +82,7 @@ module.exports = {
       category = 'subscription';
       resourceType = 'subscription';
       resourceId = dataObject.id;
-      uid = dataObject.metadata?.uid || null;
+      uid = StripeLib.getUid(dataObject);
 
     } else if (INVOICE_EVENTS.has(eventType)) {
       // Invoice outcome (renewal or failure): inspect billing_reason to determine
@@ -97,16 +99,14 @@ module.exports = {
         resourceId = subscriptionId;
         // The invoice IS the charge — one per renewal, recovery and conversion.
         chargeId = dataObject.id || null;
-        uid = dataObject.parent?.subscription_details?.metadata?.uid
-          || dataObject.metadata?.uid
-          || null;
       } else {
         // One-time (manual) invoice
         category = 'one-time';
         resourceType = 'invoice';
         resourceId = dataObject.id;
-        uid = dataObject.metadata?.uid || null;
       }
+
+      uid = StripeLib.getUid(dataObject);
 
     } else if (eventType === 'checkout.session.completed') {
       const mode = dataObject.mode;
@@ -119,7 +119,7 @@ module.exports = {
         category = 'one-time';
         resourceType = 'session';
         resourceId = dataObject.id;
-        uid = dataObject.metadata?.uid || null;
+        uid = StripeLib.getUid(dataObject);
       }
 
     } else if (eventType === 'charge.refunded') {
@@ -129,7 +129,7 @@ module.exports = {
       category = 'one-time';
       resourceType = 'charge';
       resourceId = dataObject.id;
-      uid = dataObject.metadata?.uid || null;
+      uid = StripeLib.getUid(dataObject);
     }
 
     return {

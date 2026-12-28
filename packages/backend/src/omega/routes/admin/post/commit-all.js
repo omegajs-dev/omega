@@ -2,7 +2,7 @@
  * The one commit POST /admin/post makes: every file (images + post) through the
  * Git Trees API, then the same tree on the deploy branch.
  */
-const { commitTreeToDeployBranch } = require('../lib/deploy-branch.js');
+const { defaultBranchHead, commitTree, commitTreeToDeployBranch } = require('../lib/deploy-branch.js');
 
 // Helper: Commit all files (images + post) in a single commit using Git Trees API
 async function commitAll(ctx, octokit, data, files) {
@@ -11,33 +11,10 @@ async function commitAll(ctx, octokit, data, files) {
 
   ctx.log('commitAll(): Committing', files.length, 'files');
 
-  // Get the latest commit SHA on the default branch
-  const refResult = await octokit.rest.git.getRef({
-    owner: owner,
-    repo: repo,
-    ref: 'heads/master',
-  }).catch(() => {
-    // Try 'main' if 'master' fails
-    return octokit.rest.git.getRef({
-      owner: owner,
-      repo: repo,
-      ref: 'heads/main',
-    });
-  });
+  // The commit stands on the default branch as it is now
+  const head = await defaultBranchHead({ octokit, owner, repo });
 
-  const latestCommitSha = refResult.data.object.sha;
-  const branch = refResult.data.ref;
-
-  ctx.log('commitAll(): Latest commit', latestCommitSha, 'on', branch);
-
-  // Get the tree SHA of the latest commit
-  const commitResult = await octokit.rest.git.getCommit({
-    owner: owner,
-    repo: repo,
-    commit_sha: latestCommitSha,
-  });
-
-  const baseTreeSha = commitResult.data.tree.sha;
+  ctx.log('commitAll(): Latest commit', head.sha, 'on', head.ref);
 
   // Create blobs for each file
   const treeItems = [];
@@ -60,38 +37,12 @@ async function commitAll(ctx, octokit, data, files) {
     });
   }
 
-  // Create a new tree with all files
-  const newTree = await octokit.rest.git.createTree({
-    owner: owner,
-    repo: repo,
-    base_tree: baseTreeSha,
-    tree: treeItems,
-  });
-
-  ctx.log('commitAll(): Created tree', newTree.data.sha);
-
   // Create the commit
   const postPath = files[files.length - 1].path;
   const message = `📦 admin/post:create ${postPath}`;
-  const newCommit = await octokit.rest.git.createCommit({
-    owner: owner,
-    repo: repo,
-    message: message,
-    tree: newTree.data.sha,
-    parents: [latestCommitSha],
-  });
+  const commitSha = await commitTree({ octokit, owner, repo, head, tree: treeItems, message });
 
-  ctx.log('commitAll(): Created commit', newCommit.data.sha);
-
-  // Update the branch ref to point to the new commit
-  const updateResult = await octokit.rest.git.updateRef({
-    owner: owner,
-    repo: repo,
-    ref: branch.replace('refs/', ''),
-    sha: newCommit.data.sha,
-  });
-
-  ctx.log('commitAll(): Updated ref', updateResult.data.object.sha);
+  ctx.log('commitAll(): Created commit', commitSha);
 
   // The same files, on the branch CI builds. The blobs above are repo-level
   // objects, so the tree items are reused and nothing uploads twice; a brand
@@ -108,7 +59,7 @@ async function commitAll(ctx, octokit, data, files) {
 
   data.deployBranch = deployed.deployBranch;
 
-  return updateResult;
+  return commitSha;
 }
 
 module.exports = { commitAll };

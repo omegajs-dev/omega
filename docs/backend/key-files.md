@@ -12,6 +12,7 @@
 | Schema adapter (the one schema system) | `src/omega/helpers/schema.js` |
 | Schema loading and validation into `ctx.data` | `src/omega/services/settings.js` |
 | Counted-feature gate (`ctx.usage`) | `src/omega/services/usage.js` |
+| What a caller's address is, and its network | `src/omega/helpers/address.js`, read by `src/omega/context/client-info.js` |
 | `User` id generators | `src/omega/services/user.js` |
 | Shared utilities (`omega.utilities`) | `src/omega/services/utilities.js` |
 | Auth: before-create | `src/omega/events/auth/before-create.js` |

@@ -52,6 +52,17 @@ function apiAddress(url, projectId, region = FUNCTIONS_REGION) {
     return `https://api.${hostname}`;
   }
 
+  return functionApiAddress(projectId, region);
+}
+
+/**
+ * The address of the brand's `omega_api` function, which is the API of a brand on a default
+ * Pages host.
+ * @param {string} [projectId] - The brand's Firebase project id.
+ * @param {string} [region] - The functions region, FUNCTIONS_REGION by default.
+ * @returns {string} The address, or '' with no project id.
+ */
+function functionApiAddress(projectId, region = FUNCTIONS_REGION) {
   return projectId ? `https://${region}-${projectId}.cloudfunctions.net/omega_api` : '';
 }
 
@@ -65,4 +76,4 @@ function runServiceName(functionName) {
   return functionName.toLowerCase().replaceAll('_', '-');
 }
 
-module.exports = { DEFAULT_PAGES_HOST, FUNCTIONS_REGION, isDefaultPagesHost, apiAddress, runServiceName };
+module.exports = { DEFAULT_PAGES_HOST, FUNCTIONS_REGION, isDefaultPagesHost, apiAddress, functionApiAddress, runServiceName };

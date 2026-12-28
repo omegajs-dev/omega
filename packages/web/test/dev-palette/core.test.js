@@ -4,8 +4,10 @@
  * The website's palette, on the same core, is panel.test.js.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { User, savedAccount } = require('../../dist/vendor/account/index.js');
 const { devPage, ROSTER } = require('../lib/dev-palette.js');
+const { keptSession } = require('../lib/kept-session.js');
 
 const PERSON = 'ada@playground.omegajs.dev';
 
@@ -56,6 +58,22 @@ describe('dev-palette core', () => {
     lines.push((await look()).who);
 
     assert.deepStrictEqual(lines, [`${PERSON} · basic`, `${PERSON} · premium`, 'Signed out']);
+  });
+
+  test('it shows the address and the plan of the account the browser saved before the server has answered', async (t) => {
+    const person = { uid: 'u1', email: PERSON };
+    const { call, page, bootClient } = await devPage({ roster: { json: { personas: [] } } });
+    // Once this page knows that nobody is here, which it saves too
+    await call(async ({ omega }) => { await omega.auth.settled; });
+    await keptSession(person).keep(call);
+    await call(({ omega }, saved) => { omega.storage.set('auth', saved); }, savedAccount(new User({ subscription: { product: { id: 'premium' }, status: 'active' } }, person)));
+
+    // The next page of that browser, whose read of the record never comes back
+    await page.reload();
+    await bootClient({ unread: true });
+    await call(({ core, omega }) => { core.createDevPalette(omega); });
+
+    await t.waitFor(async () => assert.strictEqual(await page.$eval('.omega-devbar__who', ($who) => $who.textContent), `${PERSON} · premium`), { timeout: SPAWN_TIMEOUT });
   });
 
   test('"Switch account" runs the sign-in the app registered, and the page stays', async () => {

@@ -29,11 +29,6 @@ const logger = new Logger('bundle');
 // one would get a build that silently is not a bundle() build, so it crashes.
 const RESERVED_OPTIONS = ['bundle', 'metafile', 'minify', 'sourcemap', 'plugins', 'entryPoints'];
 
-// The lanes. A typo'd mode would otherwise fall through to the one-shot branch and
-// hand back a result with no `dispose`, which a watch caller only discovers
-// when it tries to shut down.
-const MODES = ['build', 'watch'];
-
 // esbuild rewrites `import.meta` to `{}` in cjs output, so a dependency calling
 // `createRequire(import.meta.url)` would throw at boot. A define onto an IDENTIFIER
 // plus a banner declaring it, because esbuild refuses an expression as a define
@@ -112,16 +107,14 @@ function frameworkDepsPlugin(frameworkRoot) {
 }
 
 /**
- * The one timing line, as a plugin rather than a stopwatch around the call:
- * watch-mode rebuilds never come back through the caller, and a lane that
- * rebuilds on every save is exactly where the number is wanted.
- * @param {string} destination - where the build writes (the outdir, or the outfile — the line names it)
+ * The one timing line, as a plugin rather than a stopwatch around the call, so a build
+ * that fails prints it too.
+ * @param {string} destination - where the build writes: the outdir, or the outfile
  * @param {number} entryCount - how many entries the build was handed
- * @param {object} options - `watching`, watch mode, where a failed build has no rejection to carry its
- *   errors, and `env`, which names the folder the command was typed in
+ * @param {object} env - it names the folder the command was typed in
  * @returns {object} the plugin
  */
-function timingPlugin(destination, entryCount, { watching, env }) {
+function timingPlugin(destination, entryCount, env) {
   let started = 0;
 
   return {
@@ -135,10 +128,8 @@ function timingPlugin(destination, entryCount, { watching, env }) {
         logger.log(`${label} → ${shownFile(destination, { env }) || destination} in ${seconds}s${failed}`);
 
         // esbuild's own printer is OFF (`logLevel` below), so this is where its
-        // findings reach a human. Errors only while WATCHING: a one-shot build
-        // rejects with every error formatted, and would print each one twice.
+        // warnings reach a human. Its errors ride the rejection, each one formatted.
         result.warnings.forEach((warning) => logger.warn(describe(warning)));
-        if (watching) result.errors.forEach((error) => logger.error(describe(error)));
       });
     },
   };
@@ -172,7 +163,7 @@ function keepImportMetaUrl(config) {
 
 /**
  * One esbuild message as a line: what, and where.
- * @param {object} message - an esbuild warning or error
+ * @param {object} message - an esbuild warning
  * @returns {string}
  */
 function describe(message) {
@@ -187,11 +178,10 @@ function describe(message) {
  * @param {object} options - `frameworkRoot` (required), `entries`, exactly one of `outdir` or
  *   `outfile` (a single entry that owns its name), and esbuild's `target` (a non-node build
  *   naming none gets `BROWSER_TARGET`), `format`, `splitting`, `define`; `plugins` are the
- *   caller's own, composed first. `mode` is the lane, `'build'` (default) or `'watch'`; `dev`
- *   is the OUTPUT rule (no minify, dev blocks kept), defaulting to `mode === 'watch'`, since a
- *   dev lane is not always a watching one. `env` (default process.env) never reaches esbuild.
- * @returns {Promise<object>} in `'build'` mode, esbuild's result (metafile on); in `'watch'` mode, `{ context,
- *   dispose }`: the startup build lands after this resolves, its results arriving through a plugin's `onEnd`.
+ *   caller's own, composed first. `dev` (default false) is the OUTPUT rule: no minify, dev
+ *   blocks kept. `env` (default process.env) never reaches esbuild. A dev lane watches with
+ *   `watchFiles` and calls this again.
+ * @returns {Promise<object>} esbuild's result (metafile on)
  */
 async function bundle(options) {
   const {
@@ -202,8 +192,7 @@ async function bundle(options) {
     target,
     format,
     splitting,
-    mode = 'build',
-    dev = mode === 'watch',
+    dev = false,
     define,
     plugins = [],
     env = process.env,
@@ -217,9 +206,6 @@ async function bundle(options) {
   // as a build with nowhere to write (and a timing line naming `undefined`).
   if (Boolean(outdir) === Boolean(outfile)) {
     throw new Error(`[devkit bundle] name exactly one destination — \`outdir\` (many entries) or \`outfile\` (one entry that owns its name), not ${outdir ? 'both' : 'neither'}`);
-  }
-  if (!MODES.includes(mode)) {
-    throw new Error(`[devkit bundle] unknown mode '${mode}' — expected one of: ${MODES.join(', ')}`);
   }
   const reserved = RESERVED_OPTIONS.filter((key) => key in passthrough);
   if (reserved.length) {
@@ -252,7 +238,7 @@ async function bundle(options) {
       ...plugins,
       frameworkDepsPlugin(frameworkRoot),
       dev ? null : stripDevBlocksPlugin,
-      timingPlugin(outdir || outfile, entryCount, { watching: mode === 'watch', env }),
+      timingPlugin(outdir || outfile, entryCount, env),
     ].filter(Boolean),
     ...passthrough,
   };
@@ -270,23 +256,7 @@ async function bundle(options) {
 
   keepImportMetaUrl(config);
 
-  if (mode !== 'watch') {
-    return esbuild.build(config);
-  }
-
-  // `context.watch()` does the startup build ITSELF and resolves before it ends, so
-  // no `rebuild()` here: that would build twice, and a failing first build would
-  // throw and leak this context, which keeps the host alive. A broken first build
-  // is reported like any rebuild's; a caller reads results from a plugin's `onEnd`.
-  const context = await esbuild.context(config);
-  try {
-    await context.watch();
-  } catch (error) {
-    await context.dispose();
-    throw error;
-  }
-
-  return { context, dispose: () => context.dispose() };
+  return esbuild.build(config);
 }
 
 /**

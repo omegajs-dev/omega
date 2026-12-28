@@ -226,7 +226,7 @@ const manifest = build.getManifest();
 
 ## Output
 
-- The kit's runner prints each file's block whole (`▶ <file>`, a line per case, `✓`, `✗` or a skip with its reason), a failed case's message and diff under its line, then one totals line.
+- The kit's runner prints each file's block whole (`▶ <file> (0.2s)`, a line per case, `✓`, `✗` or a skip with its reason), a failed case's message and diff under its line, then one totals line.
 - The whole run is teed (ANSI-stripped) to `<targetRoot>/logs/test.log`, truncated fresh on each run: grep it after a run instead of scrolling.
 
 ## Why a custom harness instead of Jest or Vitest?

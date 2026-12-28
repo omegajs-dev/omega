@@ -6,12 +6,26 @@ const { projectUserForLog, keyNames } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
 const { mapStrings } = require('@omega.js/config/map-strings');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
+
+// The sizes a page of a list may have
+const PAGE_SIZE = { min: 1, max: 100 };
+
+// A query from a record on. Firestore refuses a record without the field the query sorts by,
+// and such a record is on no page of it, so the answer is null
+function pageAfter(query, record) {
+  try {
+    return query.startAfter(record);
+  } catch (e) {
+    return null;
+  }
+}
 
 /**
  * Utilities: the process service of shared helpers (`omega.utilities`), built
  * with the instance: Firestore and Auth iteration, the owner-user document read,
- * the cached document read, id minting, and the slug, sanitize and trim passes
- * the request pipeline and the routes share.
+ * the cached document read, a list's page and one record or a 404, id minting, and
+ * the slug, sanitize and trim passes the request pipeline and the routes share.
  */
 class Utilities {
   /**
@@ -464,6 +478,104 @@ class Utilities {
           .catch((e) => reject(e));
       }
     });
+  }
+
+  /**
+   * One page of a collection, for a route that lists records.
+   *
+   * @param {string} collection - The collection's name.
+   * @param {object} [options]
+   * @param {function(object): object} [options.query] - Filters and sorts the collection it is given. Without it the records come in the order of their ids.
+   * @param {number} [options.limit] - The page's size: a whole number from 1 to 100, the nearest one for any other.
+   * @param {string} [options.startAfter] - The `nextCursor` of the page before; empty for the first page.
+   * @returns {Promise<{ docs: Array<object>, nextCursor: string|null }>} Each record as `{ ...data, id }`. The cursor is the last record's id on a full page, so a list whose last page is full has an empty one after it.
+   * @throws {Error} A `code: 400` error when `startAfter` names no record of the list.
+   */
+  async listDocs(collection, { query = (records) => records, limit = PAGE_SIZE.max, startAfter } = {}) {
+    const size = _.clamp(Math.trunc(limit), PAGE_SIZE.min, PAGE_SIZE.max);
+    let page = query(this.omega.firebase.admin.firestore().collection(collection)).limit(size);
+
+    if (startAfter) {
+      const cursor = await this.getRecord(collection, startAfter);
+
+      page = cursor && pageAfter(page, cursor);
+
+      // Starting over at the first page would never end for a caller that reads on to the last
+      if (!page) {
+        throw errorWithCode(`startAfter names no record: ${startAfter}`, 400);
+      }
+    }
+
+    const { docs } = await page.get();
+
+    return {
+      // The document's own id wins: a person can write a field named `id` on their record
+      docs: docs.map((doc) => ({ ...doc.data(), id: doc.id })),
+      nextCursor: docs.length === size ? docs.at(-1).id : null,
+    };
+  }
+
+  /**
+   * The two fields every list takes, for its route's schema: `...omega.utilities.listFields({ limit: 20 })`.
+   *
+   * @param {object} options
+   * @param {number} options.limit - The page's size when the caller sends none.
+   * @returns {{ limit: object, startAfter: object }} The fields, as listDocs() takes them.
+   */
+  listFields({ limit }) {
+    return {
+      limit: { type: 'number', default: limit, ...PAGE_SIZE, clean: Math.trunc, description: `Page size, clamped to ${PAGE_SIZE.min} through ${PAGE_SIZE.max}` },
+      startAfter: { type: 'string', default: '', description: 'The nextCursor of the page before, to read the one after it' },
+    };
+  }
+
+  /**
+   * A record by its id, as a caller names it.
+   *
+   * @param {string} collection - The collection's name.
+   * @param {string} id - The id. One that holds a slash names no record: it would read a document below another.
+   * @returns {Promise<object|null>} Its snapshot, or null when there is none.
+   */
+  async getRecord(collection, id) {
+    const ref = this.documentRef(`${collection}/${id}`);
+    const doc = ref?.id === id ? await ref.get() : null;
+
+    return doc?.exists ? doc : null;
+  }
+
+  /**
+   * getRecord(), or the 404 a route answers when there is none.
+   *
+   * @param {string} collection - The collection's name, such as `verts`.
+   * @param {string} id - The id, as getRecord() takes it.
+   * @param {string} name - What the record is called in the refusal, such as `Vert`.
+   * @returns {Promise<object>} Its snapshot, with the reference to write to in `ref`.
+   * @throws {Error} A `code: 404` error, `<name> not found`.
+   */
+  async getExisting(collection, id, name) {
+    const doc = await this.getRecord(collection, id);
+
+    if (!doc) {
+      throw errorWithCode(`${name} not found`, 404);
+    }
+
+    return doc;
+  }
+
+  /**
+   * The reference to a document.
+   *
+   * @param {string} path - A document's path, such as `feedback/<id>`.
+   * @returns {object|null} The reference, or null for a path that names no document, such as `feedback`.
+   */
+  documentRef(path) {
+    const firestore = this.omega.firebase.admin.firestore();
+
+    try {
+      return firestore.doc(path);
+    } catch (e) {
+      return null;
+    }
   }
 
   /**

@@ -358,6 +358,16 @@ describe('PayPal parseWebhook() event categorization', () => {
     assert.strictEqual(result.uid, null, 'UID should be null when no purchase_units');
   });
 
+  test('order-approved-names-the-person-of-its-own-custom-id', async () => {
+    const result = parseWebhook({
+      id: 'WH-order-own-custom-id',
+      event_type: 'CHECKOUT.ORDER.APPROVED',
+      resource: { id: 'ORDER-OWN-ID', custom_id: 'uid:user-own-id,orderId:ord-own-id', purchase_units: [{ reference_id: 'default' }] },
+    });
+
+    assert.strictEqual(result.uid, 'user-own-id', 'UID from the order\'s own custom_id when no purchase unit carries one');
+  });
+
   test('order-approved-null-uid-when-empty-custom-id', async () => {
     const result = parseWebhook({
       id: 'WH-order-empty',

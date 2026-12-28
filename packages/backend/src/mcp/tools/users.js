@@ -4,7 +4,7 @@
 module.exports = [
   {
     name: 'get_user',
-    description: 'Get the currently authenticated user info. To look up a specific user, use firestore_read with path "users/{uid}" instead.',
+    description: 'Get the currently authenticated user info. To look up a specific user, use list_users with their uid or email instead (admin only).',
     role: 'user',
     method: 'GET',
     path: '/omega/user',
@@ -28,10 +28,10 @@ module.exports = [
   },
   {
     name: 'list_users',
-    description: 'List users (newest first) with the Firebase Auth join the client cannot read: providers, disabled flag, email verification, last sign-in. Supports email/uid prefix search and cursor pagination.',
+    description: 'List users (newest first) with the Firebase Auth join the client cannot read: providers, disabled flag, email verification, last sign-in. Supports email/uid prefix search and cursor pagination. With uid or email it reads that one user, with the whole stored record but no API key and no token.',
     role: 'admin',
     method: 'GET',
-    path: '/omega/admin/users/list',
+    path: '/omega/admin/users',
     annotations: { title: 'List users with auth records', readOnlyHint: true },
   },
   {

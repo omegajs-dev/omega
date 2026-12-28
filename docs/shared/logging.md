@@ -34,6 +34,7 @@ emulator (`FUNCTIONS_EMULATOR`) and latched once-per-process everywhere else, an
   - A secret that has to be acknowledged at all renders through backend's `redactSecret()` (`***<last 4> (<n> chars)`).
   - A device is named by the last eight characters of its push token, `shownToken(token)`: whoever holds the whole one can push to it.
   - A checkout or billing portal link is never printed, in the answer's line either: whoever holds it is let in.
+- **A desktop app names its private start flags.** Its log holds the arguments of each launch, with `***` for the value of a flag in `startup.privateFlags` ([desktop/logging.md](../desktop/logging.md#private-start-flags)).
 - **An outside service's own words can quote an address**, so they go through backend's `redactTextForLog()`. The line of a 5xx does that by itself.
   - That holds for what it answers as well as for what it refuses: a sender list or a segment's query can hold an address.
   - A result that carries such words, as a campaign's does, goes through `redactResponseForLog()`. What is answered and stored keeps them.
@@ -42,8 +43,11 @@ emulator (`FUNCTIONS_EMULATOR`) and latched once-per-process everywhere else, an
   - a value that is an email address, `%40` in a web address counting as `@`;
   - what stands under a key for a name, a phone number or a picture, under `personal`, or under `identity`, a connected account's profile (the list: `PERSON_KEYS` in `packages/backend/src/omega/helpers/log-redaction.js`). The same names as a parameter of a web address count too;
   - a name beside an address.
+- **The brand's [edge key](../manager/edge.md#the-edge-key) is on no line**, a request's headers included. A backend whose key is not in place names `npx omega manage` in its log, once for each running copy, and only for a brand that can have a key.
 - **A route whose body is somebody else's words about a person** (a service's event, a mail) says `export const privateBody = true` beside its handler. Its lines hold the body's field names and the event's id and type, never a value ([routes.md](../backend/routes.md#a-route-whose-body-is-somebody-elses-words)).
   - The answer on the wire is never changed, only the log line.
+- **A route that answers a person's whole record, a stored document or a whole file passes `{ log: false }`**, so its answer has no `Sending response` line: `ctx.respond(answer, { log: false })`.
+  - omega's own do it for an account, a person's sessions, a feedback, a data request, a document of either database, a vert, a campaign, and a post or a file of a website. A route of your own that answers one does the same.
 
 **A third party's credential is a credential.** An OAuth token exchange response holds the
 access, refresh and id tokens; the identity a provider answers with is the user's PII. Both

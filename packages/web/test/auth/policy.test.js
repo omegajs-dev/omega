@@ -9,11 +9,13 @@
 const assert = require('node:assert/strict');
 const { describe, test, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
+const { User, savedAccount } = require('../../dist/vendor/account/index.js');
 const { LISTEN, NETWORK_CHECK } = require('../../dist/vendor/devkit/test/firebase-emulator.js');
 const { arrived } = require('../lib/arrived.js');
 const { authSite } = require('../lib/auth-site.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { googleAuth, returnFromProvider, session, AUTH, CLOUD, REDIRECT_PENDING } = require('../lib/google-auth.js');
+const { keptSession } = require('../lib/kept-session.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 
 const MODULES = {
@@ -26,6 +28,7 @@ const MODULES = {
   // disables the form, runs the OAuth return leg, and re-enables.
   pages: path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js'),
   visit: path.join(__dirname, '..', 'lib', 'page', 'auth.js'),
+  pixels: path.join(__dirname, '..', 'lib', 'page', 'pixels.js'),
 };
 
 const ACTIVITY = 'POST /omega/user/activity';
@@ -457,6 +460,39 @@ describe('auth-policy', () => {
 
     await t.waitFor(async () => assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account']), { timeout: SPAWN_TIMEOUT });
   });
+
+  // A browser that knows the visitor tells whoever draws of the account it saved first. The guard sends
+  // away and tells the pixels, so it acts on the server's account alone.
+  const ON_ADMIN = { href: 'https://brand.test/dashboard/admin', policy: 'authenticated', roles: { admin: true }, pagePath: '/dashboard/admin' };
+  for (const [named, page, kept] of [
+    ['a page that asks for a role the saved account has', ON_ADMIN, { roles: { admin: true } }],
+    ['a page that asks for a role the saved account has not', ON_ADMIN, {}],
+    ['the sign-in page', ON_SIGNIN, {}],
+  ]) {
+    test(`auth policy: nobody is sent away from ${named}, and no pixel is told who is here, until the record has been read`, async (t) => {
+      const visitor = { uid: 'u1', email: 'a@brand.test' };
+      const browser = keptSession(visitor);
+      const { call, config, watched } = await openPage(t, { ...page, routes: browser.routes });
+      await browser.keep(call);
+      browser.settle();
+      await call(async ({ omega, visit, pixels, policy }, settings, saved) => {
+        omega.storage.set('auth', saved);
+        pixels.install(['ttq']);
+        await visit.boot(settings, { unread: true });
+        policy.default({ omega });
+        await omega.auth.sessionUser();
+      }, config, savedAccount(new User({ ...SETTLED_ACCOUNT, ...kept }, visitor)));
+      const isTold = () => call(({ omega }) => omega.bindings.getContext().auth?.saved ?? null);
+      await t.waitFor(async () => assert.strictEqual(await isTold(), true, 'the premise: whoever draws has the saved account'), { timeout: SPAWN_TIMEOUT });
+      const acts = async () => ({ sentTo: (await watched()).sentTo, identified: await call(({ pixels }) => pixels.told.length) });
+
+      assert.strictEqual(await happensWithin(t, async () => assert.notDeepStrictEqual(await acts(), { sentTo: [], identified: 0 }), { timeout: 750, interval: 1 }), false);
+
+      // The record says nothing of a role
+      await call(({ visit }, account) => visit.reconnect(account), SETTLED_ACCOUNT);
+      await t.waitFor(async () => assert.deepStrictEqual(await acts(), { sentTo: ['https://brand.test/dashboard/account'], identified: 1 }), { timeout: SPAWN_TIMEOUT });
+    });
+  }
 
   // The listener never AWAITs the page's own request (fire-and-forget), so a fresh
   // signup never sits on a loading page for the server round trip. Two states

@@ -98,7 +98,7 @@ function setupProfileForm() {
 
     // The fields show what was saved, a phone number without its spaces. The rest of the
     // page has it already: the account is followed. Somebody else's fields are their own
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       formManager.setData({ personal: personalFields(data.personal) });
     }
 

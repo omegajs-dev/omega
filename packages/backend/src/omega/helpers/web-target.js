@@ -45,6 +45,23 @@ function resolveWebTarget(config, requested) {
 }
 
 /**
+ * A file of a website, from the root of the repo. The one check that a request stays
+ * inside the website it names: its other targets lie beside it.
+ *
+ * @param {{ path: string }} target - The web target, as resolveWebTarget() answers it.
+ * @param {string} path - The file's path from the website's folder, e.g. `src/_data/authors.json`.
+ * @returns {string} e.g. `targets/web/src/_data/authors.json`.
+ * @throws {Error} A `code: 400` error for an empty path, one holding `..` or `//`, or one that starts with `/`.
+ */
+function sitePath(target, path) {
+  if (!path || path.startsWith('/') || path.includes('..') || path.includes('//')) {
+    throw errorWithCode(`Invalid path: it must stay inside ${target.path}`, 400);
+  }
+
+  return `${target.path}/${path}`;
+}
+
+/**
  * The public read's door to the brand's repo: the SOURCE repo, the web target inside it
  * the request addresses, and the client. A refusal is thrown with the `code` the pipeline
  * answers, before `data` is touched.
@@ -77,7 +94,8 @@ function cmsContext(config, data) {
 }
 
 /**
- * The door of every CMS route that writes: the caller first, then `cmsContext`.
+ * The door of every CMS route but the public read, whether it writes or lists: the caller
+ * first, then `cmsContext`.
  *
  * @param {object} config - The composed omega config (omega.config).
  * @param {object} request - `{ user, data }`, as the route received them.
@@ -96,4 +114,4 @@ function cmsWriteContext(config, { user, data }) {
   return cmsContext(config, data);
 }
 
-module.exports = { resolveWebTarget, cmsContext, cmsWriteContext };
+module.exports = { resolveWebTarget, sitePath, cmsContext, cmsWriteContext };

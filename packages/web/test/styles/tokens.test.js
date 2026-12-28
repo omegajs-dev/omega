@@ -14,7 +14,7 @@ const sass = require('sass');
 const { composeBrandTokens, parseHex, DEFAULT_BRAND_COLOR } = require('../../dist/vendor/devkit/brand-tokens.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { builtSite, builtPage, contrast, sameColor, PLATFORMS } = require('../lib/built-page.js');
+const { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET } = require('../lib/built-page.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 // This file's builds, by its own name
@@ -51,6 +51,26 @@ const MARKS = [...MARKED.map((control) => [control, CORE]), [SWITCH_ON, FAR]];
 // Each theme, with a shape filled with the brand's color that has words on it. Newsflash and
 // neobrutalism fill their primary button from a color of the theme's own, so a badge stands in.
 const FILLED = [['classy', '#primary'], ['newsflash', '#badge'], ['neobrutalism', '#badge']];
+
+// Where an outline button lies on the page of controls, and the ones that are a gray or a status color
+const PLACES = ['page', 'card'];
+const TONED = ['secondary', 'success', 'danger', 'warning', 'info'];
+
+// The page of controls, alone and with a sheet of its own that repeats the theme's Bootstrap
+const OUTLINE_PAGES = ['/controls', WITH_SHEET];
+
+// Each theme's outline buttons that are read at rest too, and so as a toggle that is not selected, which keeps
+// that look under the pointer. Classy makes the light and the dark one for a place that is dark or light in both modes.
+const READ_AT_REST = {
+  classy: OUTLINES.filter((name) => !['light', 'dark'].includes(name)),
+  newsflash: OUTLINES,
+  neobrutalism: OUTLINES,
+};
+const LOOKS = ['rest', 'hovered', 'pressed'];
+
+// How far into an outline button its edge is read: past the round corner and before the letters, so
+// that no letter is taken for an edge that is missing
+const BEFORE_WORD = 0.12;
 
 /** One sheet compiled on its own, its warnings unheard. */
 const compiled = (...file) => sass.compile(path.join(...file), { quietDeps: true, logger: { warn: () => {}, debug: () => {} } }).css;
@@ -114,6 +134,48 @@ async function controlsPage(options) {
   const shown = await builtPage('/controls', options);
   await shown.call(() => { document.querySelector('#half').indeterminate = true; });
   return shown;
+}
+
+/** A button's word color and the color under it, at rest, under the pointer and pressed. */
+async function looksOf({ call, colors, page }, button) {
+  const [rest] = await colors(button);
+  await page.hover(button);
+  const [hovered] = await colors(button);
+  await page.mouse.down();
+  const [pressed] = await colors(button);
+  assert.ok(await call((_, selector) => document.querySelector(selector).matches(':hover:active'), button), `the pointer is down on ${button}`);
+  await page.mouse.up();
+
+  return { rest, hovered, pressed };
+}
+
+/** The outline buttons of these names, on the page and on a card, or the toggles in their look. */
+const outlines = (names, kind = 'outline') => names.flatMap((name) => PLACES.map((place) => `#${kind}-${name}-${place}`));
+
+/** Each of these buttons whose words are hard to read in one of these looks. */
+async function hardToRead(shown, buttons, looks) {
+  const hard = {};
+
+  for (const button of buttons) {
+    const painted = await looksOf(shown, button);
+    for (const look of looks) {
+      const { word, ground } = painted[look];
+      const ratio = contrast(word, ground);
+      if (ratio < READ) hard[`${button} ${look}`] = `${word} on ${ground}, ${ratio.toFixed(2)} to 1`;
+    }
+  }
+
+  return hard;
+}
+
+/** Runs in the page: open the account's API section with every tab of its MCP card at once, and name the copy button on each dark code box. */
+function openCodeBoxes() {
+  document.querySelectorAll('.account-section').forEach(($section) => $section.classList.toggle('d-none', $section.id !== 'api-keys-section'));
+  document.querySelectorAll('#mcp-card .tab-pane').forEach(($pane) => $pane.classList.add('show', 'active'));
+  // A section fades in as it opens, and is read once it has
+  document.querySelector('#api-keys-section').getAnimations().forEach((fade) => fade.finish());
+
+  return [...document.querySelectorAll('#mcp-card pre ~ [data-omega-copy]')].map(({ dataset }) => `[data-omega-copy="${dataset.omegaCopy}"]`);
 }
 
 /** Put the page in the system's light high contrast palette, which puppeteer's own call for a media feature refuses. */
@@ -377,6 +439,68 @@ describe('controls', () => {
         assert.deepStrictEqual(fill, accent, theme);
       }
     });
+
+    test(`the words of an adaptive outline button on an ink panel are read (${mode})`, async () => {
+      const shown = await builtPage('/controls', { mode });
+
+      assert.deepStrictEqual(await hardToRead(shown, ['#outline-adaptive-panel', '#toggle-adaptive-panel'], LOOKS), {});
+    });
+
+    for (const theme of Object.keys(READ_AT_REST)) {
+      test(`an outline button that is off keeps the color of its words (${theme}, ${mode})`, async () => {
+        const buttons = outlines(OUTLINES);
+        const changed = {};
+
+        for (const address of OUTLINE_PAGES) {
+          const shown = await builtPage(address, { theme, mode, color: '#c2410c' });
+          const on = await shown.colors(...buttons);
+          await shown.call((_, selector) => { document.querySelectorAll(selector).forEach(($button) => { $button.disabled = true; }); }, buttons.join());
+
+          (await shown.colors(...buttons)).forEach(({ word }, index) => {
+            if (!sameColor(word, on[index].word)) changed[`${buttons[index]} on ${address}`] = `${word}, not ${on[index].word}`;
+          });
+        }
+        assert.deepStrictEqual(changed, {});
+      });
+
+      test(`the copy button on every dark code box of the account page is seen, and its icon is read (${theme}, ${mode})`, async () => {
+        const shown = await builtPage('/dashboard/account', { theme, mode });
+        const buttons = await shown.call(openCodeBoxes);
+        assert.ok(buttons.length > 0, 'the page has dark code boxes');
+
+        for (const button of buttons) {
+          // Its frame or its fill, whichever stands out more
+          const [[box, ...shape]] = await shown.down(button, BEFORE_WORD);
+          assertSeen(shape.sort((one, other) => contrast(other, box) - contrast(one, box))[0], box, `the button ${button}`);
+
+          const [fill, icon] = await shown.face(button);
+          assertSeen(icon, fill, `the icon of ${button}`, READ);
+        }
+      });
+    }
+
+    for (const address of OUTLINE_PAGES) {
+      test(`the edge of a gray, green, red, orange and teal outline button is seen, on the page and on a card (${mode}, ${address})`, async () => {
+        const shown = await builtPage(address, { mode });
+
+        for (const button of outlines(TONED)) {
+          const [[behind, edge]] = await shown.down(button, BEFORE_WORD);
+          assertSeen(edge, behind, `the edge of ${button}`);
+        }
+      });
+
+      for (const [theme, atRest] of Object.entries(READ_AT_REST)) {
+        test(`the words of every outline button, and of a toggle that is not selected, are read on the page and on a card (${theme}, ${mode}, ${address})`, async () => {
+          const shown = await builtPage(address, { theme, mode });
+          const others = OUTLINES.filter((name) => !atRest.includes(name));
+
+          assert.deepStrictEqual({
+            ...await hardToRead(shown, [...outlines(atRest), ...outlines(atRest, 'toggle')], LOOKS),
+            ...await hardToRead(shown, outlines(others), ['hovered', 'pressed']),
+          }, {});
+        });
+      }
+    }
   }
 
   // The mode a page shows: the system's own, or the visitor's choice over a system in the other one
@@ -385,19 +509,14 @@ describe('controls', () => {
       const painted = [];
 
       for (const color of [undefined, DEFAULT_BRAND_COLOR]) {
-        const { call, colors, page } = await builtPage('/controls', { mode, color });
-        if (system) await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: system }]);
-        else await call(() => { document.documentElement.removeAttribute('data-bs-theme'); });
+        const shown = await builtPage('/controls', { mode, color });
+        if (system) await shown.page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: system }]);
+        else await shown.call(() => { document.documentElement.removeAttribute('data-bs-theme'); });
 
-        const [rest] = await colors('#primary');
-        await page.hover('#primary');
-        const [hovered] = await colors('#primary');
-        await page.mouse.down();
-        const [pressed] = await colors('#primary');
-
-        for (const [when, { word, ground }] of Object.entries({ rest, hovered, pressed })) assertSeen(word, ground, `the words, ${when}`, READ);
-        assert.strictEqual(new Set([rest, hovered, pressed].map(({ ground }) => ground.join())).size, 3, 'the button answers the pointer and the press');
-        painted.push({ rest, hovered, pressed });
+        const looks = await looksOf(shown, '#primary');
+        for (const [when, { word, ground }] of Object.entries(looks)) assertSeen(word, ground, `the words, ${when}`, READ);
+        assert.strictEqual(new Set(Object.values(looks).map(({ ground }) => ground.join())).size, 3, 'the button answers the pointer and the press');
+        painted.push(looks);
       }
 
       assert.deepStrictEqual(painted[0], painted[1], 'the shades classy holds are the ones its blue gets as a brand.color');
@@ -420,20 +539,40 @@ describe('controls', () => {
     test(`a link, a word, an outline button, a checked box, a switch and a progress bar are seen, on the page and on a card (${mode}, ${color})`, async () => {
       const shown = await builtPage('/controls', { mode, color });
 
-      for (const place of ['page', 'card']) {
-        const [link, word, outline, track, bar] = await shown.colors(...['link', 'word', 'outline', 'track', 'bar'].map((name) => `#${name}-${place}`));
+      for (const place of PLACES) {
+        const [link, word, outline, track, bar] = await shown.colors(...['link', 'word', 'outline-primary', 'track', 'bar'].map((name) => `#${name}-${place}`));
         assertSeen(link.word, link.ground, `the link on the ${place}`);
         assertSeen(word.word, word.ground, `the word on the ${place}`);
         assertSeen(outline.word, outline.ground, `the word of the outline button on the ${place}`);
         assertSeen(bar.ground, track.ground, `the progress bar on its track on the ${place}`);
 
-        const [[behind, edge]] = await shown.down(`#outline-${place}`, 0.5);
+        const [[behind, edge]] = await shown.down(`#outline-primary-${place}`, BEFORE_WORD);
         assertSeen(edge, behind, `the edge of the outline button on the ${place}`);
 
         for (const control of ['box', 'switch']) {
           const [fill, mark] = await shown.face(`#${control}-${place}`);
           assertSeen(fill, behind, `the ${control} on the ${place}`);
           assertSeen(mark, fill, `the mark of the ${control} on the ${place}`);
+        }
+      }
+    });
+
+    test(`a primary outline button is drawn in the brand's accent, and filled as a primary button is under the pointer and pressed (${mode}, ${color})`, async () => {
+      const alone = await builtPage('/controls', { mode, color });
+      const [{ ground: accent }] = await alone.colors('#accent');
+      const solid = await looksOf(alone, '#primary');
+
+      for (const address of OUTLINE_PAGES) {
+        const shown = await builtPage(address, { mode, color });
+
+        for (const button of outlines(['primary'])) {
+          const [[, edge]] = await shown.down(button, BEFORE_WORD);
+          const { rest, hovered, pressed } = await looksOf(shown, button);
+
+          assert.deepStrictEqual(rest.word, accent, `the word of ${button} on ${address}`);
+          assert.ok(edge && sameColor(edge, accent), `the edge of ${button} on ${address} is ${edge}, and the accent ${accent}`);
+          assert.deepStrictEqual(hovered, solid.rest, `${button} on ${address} under the pointer is a primary button at rest`);
+          assert.deepStrictEqual(pressed, solid.pressed, `${button} on ${address} pressed is a primary button pressed`);
         }
       }
     });

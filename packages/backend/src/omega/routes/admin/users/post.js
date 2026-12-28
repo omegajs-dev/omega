@@ -4,20 +4,13 @@
  * `omega.createAccount()` over HTTP, for the admin key or an admin alone in EVERY
  * environment: `kind` says who the account is for, and a browser cannot claim to be a service.
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 
 // Firebase's refusals of an address, or a uid, that has an account
 const TAKEN = ['auth/email-already-exists', 'auth/uid-already-exists'];
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
+  requireAdmin(user);
 
   let uid;
 

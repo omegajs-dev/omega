@@ -2,7 +2,9 @@
  * The dispute alert email the payments-disputes trigger (on-write.js) sends to
  * the brand contact.
  */
+const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const { escapeHtml, safeUrl } = require('../../../libraries/email/constants.js');
+const registry = require('../../../libraries/payment/providers/index.js');
 
 /**
  * Send dispute alert email to brand contact. Resolves the outcome the dispute doc
@@ -11,11 +13,12 @@ const { escapeHtml, safeUrl } = require('../../../libraries/email/constants.js')
  * @param {object} options.alert - Normalized alert data
  * @param {object|null} options.match - Match details (null if no match)
  * @param {object} [options.result] - Processing result (refund/cancel statuses)
+ * @param {string} [options.reason] - Why the run failed, as a log line may carry it (none for a run that did not)
  * @param {string} options.alertId - Dispute alert ID
  * @param {object} options.ctx - Assistant instance
  * @returns {Promise<'success'|'failed'|'skipped'>}
  */
-function sendDisputeEmail({ alert, match, result, alertId, ctx }) {
+function sendDisputeEmail({ alert, match, result, reason, alertId, ctx }) {
   const omega = ctx.omega;
   const email = ctx.email;
   const brandEmail = omega.config.brand?.contact?.email;
@@ -26,16 +29,21 @@ function sendDisputeEmail({ alert, match, result, alertId, ctx }) {
   }
 
   const matched = match ? 'Matched' : 'Unmatched';
-  const subject = `Dispute Alert: ${matched}, $${alert.amount} on ****${alert.card.last4} [${alertId}]`;
+  const outcome = reason ? 'Failed' : matched;
+  const errors = [...(result?.errors || []), ...(reason ? [reason] : [])];
+  const subject = `Dispute Alert: ${outcome}, $${alert.amount} on ****${alert.card.last4} [${alertId}]`;
 
   // The alert body is hand-built markup (trustedContent below), so every value that
   // came off the dispute webhook or the provider match gets escaped on the way in.
   const messageLines = [];
 
   // Status banner
-  if (match && result) {
-    const hasErrors = result.errors?.length > 0;
-    const banner = hasErrors ? 'Partially processed (see errors below)' : 'Automatically processed';
+  if (reason) {
+    // The alert names any service it likes, so one with no row stands as it came
+    const service = registry.paymentProvider(alert.provider)?.name || alert.provider;
+    messageLines.push(`<strong>Could not be handled: look at this dispute by hand in ${escapeHtml(service)}.</strong>`);
+  } else if (match && result) {
+    const banner = errors.length ? 'Partially processed (see errors below)' : 'Automatically processed';
     messageLines.push(`<strong>${banner}</strong>`);
   } else {
     messageLines.push('<strong>Could not be matched to a charge: manual review required.</strong>');
@@ -86,11 +94,11 @@ function sendDisputeEmail({ alert, match, result, alertId, ctx }) {
   }
 
   // Errors
-  if (result?.errors?.length) {
+  if (errors.length) {
     messageLines.push('');
     messageLines.push('<strong>Errors:</strong>');
     messageLines.push('<ul>');
-    result.errors.forEach((err) => {
+    errors.forEach((err) => {
       messageLines.push(`<li>${escapeHtml(err)}</li>`);
     });
     messageLines.push('</ul>');
@@ -107,10 +115,10 @@ function sendDisputeEmail({ alert, match, result, alertId, ctx }) {
     trustedContent: true,
     data: {
       email: {
-        preview: `Dispute Alert: ${matched}, $${alert.amount} on ****${alert.card.last4}`,
+        preview: `Dispute Alert: ${outcome}, $${alert.amount} on ****${alert.card.last4}`,
       },
       content: {
-        title: `Dispute Alert: ${matched}`,
+        title: `Dispute Alert: ${outcome}`,
         message: messageLines.join('\n'),
       },
     },
@@ -120,7 +128,7 @@ function sendDisputeEmail({ alert, match, result, alertId, ctx }) {
       return 'success';
     })
     .catch((e) => {
-      ctx.error(`sendDisputeEmail(): Failed alertId=${alertId}: ${e.message}`);
+      ctx.error(`sendDisputeEmail(): Failed alertId=${alertId}: ${redactTextForLog(e.message)}`);
       return 'failed';
     });
 }

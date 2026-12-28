@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import powertools from 'node-powertools';
+import { requireAdmin } from '../../../../helpers/guards.js';
 import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 
 // The name or the address a query looks for
@@ -10,18 +11,9 @@ export const privateBody = true;
  * Admin-only endpoint to run complex queries
  */
 export default async ({ ctx, omega, user, data }) => {
+  requireAdmin(user);
+
   const admin = omega.firebase.admin;
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
-
   const queries = powertools.arrayify(data.queries).map((query) => ({ ...query, filter: parseFilters(query?.filter) }));
 
   ctx.log('main(): Queries', queries.map(describeQuery));
@@ -89,7 +81,8 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(ran.message, { code: 500 });
   }
 
-  return ctx.respond(docs);
+  // Never printed: a document can be a person's whole record
+  return ctx.respond(docs, { log: false });
 };
 
 // A query as a log line may carry it: its collection and its fields, never a value it looks for

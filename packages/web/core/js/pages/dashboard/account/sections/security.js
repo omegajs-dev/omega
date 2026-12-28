@@ -20,6 +20,7 @@ const GOOGLE = 'google.com';
 let firebaseAuth = null;
 const signinMethodForms = new Map(); // Store FormManager instances for signin methods
 let signoutAllFormManager = null; // FormManager instance for sign out all sessions
+let signinLinkFormManager = null; // FormManager instance for the signin link dialog
 
 // What the list of sessions says until they are in: the page's own markup
 let sessionsLoading = null;
@@ -100,18 +101,11 @@ async function checkRedirectResult() {
 async function updateSigninMethods() {
   logger.log('security.js - updateSigninMethods() called');
 
-  // Use Firebase auth directly for most up-to-date provider information
+  // Use Firebase auth directly for most up-to-date provider information: providers live on the
+  // Firebase session, never on the User, and it is there before the account is
   const firebaseUser = firebaseAuth?.currentUser;
   if (!firebaseUser) {
     logger.log('security.js - No firebaseUser, returning');
-    return;
-  }
-
-  // The User for the email, but firebaseUser for provider data: providers
-  // live on the Firebase session, never on the User
-  const user = omega.auth.user;
-  if (!user.authenticated) {
-    logger.log('security.js - No user, returning');
     return;
   }
 
@@ -122,7 +116,7 @@ async function updateSigninMethods() {
   if ($passwordEmail) {
     // Check if user has password provider using firebaseUser for most up-to-date data
     const hasPassword = firebaseUser.providerData?.some(provider => provider.providerId === 'password');
-    $passwordEmail.textContent = hasPassword ? user.email : 'Not set';
+    $passwordEmail.textContent = hasPassword ? firebaseUser.email : 'Not set';
     logger.log('security.js - hasPassword:', hasPassword);
   }
 
@@ -229,7 +223,7 @@ async function updateActiveSessions(account) {
   sessions.push(...await otherSessions(account.uid));
 
   // Somebody else has come to the page since: the answer is not theirs to see
-  if (!isStillHere(account.uid)) {
+  if (!await isStillHere(account.uid)) {
     return;
   }
 
@@ -398,37 +392,33 @@ function initializeSignoutAllForm() {
 // full account access to anyone who holds it, so we gate it behind a typed
 // confirmation phrase before hitting @omega.js/backend's /user/token route.
 function initializeSigninLinkGenerator() {
-  const $modal = document.getElementById('generate-signin-link-modal');
-  if (!$modal) {
+  const $form = document.getElementById('signin-link-form');
+  if (!$form) {
     return;
   }
 
-  const $phrase = document.getElementById('signin-link-confirm-phrase');
-  const $input = document.getElementById('signin-link-confirm-input');
-  const $generateBtn = document.getElementById('signin-link-generate-btn');
-
-  const expectedPhrase = $phrase.textContent.trim();
+  const expectedPhrase = document.getElementById('signin-link-confirm-phrase').textContent.trim();
 
   // Reset modal state every time it opens. The custom token is never persisted
   // outside its input.
-  $modal.addEventListener('show.bs.modal', clearSigninLink);
+  document.getElementById('generate-signin-link-modal').addEventListener('show.bs.modal', clearSigninLink);
 
-  // Enable Generate only when the typed phrase matches exactly.
-  $input.addEventListener('input', () => {
-    $generateBtn.disabled = $input.value.trim() !== expectedPhrase;
+  signinLinkFormManager = new FormManager(omega, $form, {
+    allowResubmit: false,
+    warnOnUnsavedChanges: false,
+    submittingText: 'Generating...',
+    submittedText: 'Generate link',
   });
 
-  $generateBtn.addEventListener('click', async () => {
-    // Defensive: the button is disabled until the phrase matches, but re-check
-    // in case anything bypassed the input handler.
-    if ($input.value.trim() !== expectedPhrase) {
-      return;
+  // Nothing is sent until the typed phrase matches exactly.
+  signinLinkFormManager.on('validation', ({ data, setError }) => {
+    if (data.phrase.trim() !== expectedPhrase) {
+      setError('phrase', 'Type the phrase exactly as it is written above');
     }
+  });
 
-    const originalText = $generateBtn.querySelector('.button-text').textContent;
+  signinLinkFormManager.on('submit', async () => {
     const { uid } = omega.auth.user;
-    $generateBtn.disabled = true;
-    $generateBtn.querySelector('.button-text').textContent = 'Generating...';
 
     try {
       const data = await omega.request('/omega/user/token', {
@@ -443,7 +433,7 @@ function initializeSigninLinkGenerator() {
       }
 
       // Somebody else has come to the page since: the link would sign them in as the one before
-      if (!isStillHere(uid)) {
+      if (!await isStillHere(uid)) {
         return;
       }
 
@@ -451,31 +441,26 @@ function initializeSigninLinkGenerator() {
       signinURL.searchParams.set('authCustomToken', token);
       signinURL.searchParams.set('returnUrl', '/dashboard/account');
 
-      document.getElementById('signin-link-output').value = signinURL.toString();
+      const $output = document.getElementById('signin-link-output');
+      $output.value = signinURL.toString();
       document.getElementById('generate-signin-link-warning').classList.add('d-none');
       document.getElementById('generate-signin-link-result').classList.remove('d-none');
+      signinLinkFormManager.moveFocus($output);
     } catch (error) {
       logger.error('Failed to generate signin link:', error);
-      omega.utilities.showNotification(
-        `Failed to generate signin link: ${error.message || 'Unknown error'}`,
-        { type: 'danger', timeout: 8000 }
-      );
-      $generateBtn.disabled = false;
-    } finally {
-      $generateBtn.querySelector('.button-text').textContent = originalText;
+      throw new Error(`Failed to generate signin link: ${error.message || 'Unknown error'}`);
     }
   });
 }
 
 // Put the sign-in link's dialog back to its question, with no link left in it
 function clearSigninLink() {
-  if (!document.getElementById('generate-signin-link-modal')) {
+  if (!signinLinkFormManager) {
     return;
   }
 
-  document.getElementById('signin-link-confirm-input').value = '';
+  signinLinkFormManager.reset();
   document.getElementById('signin-link-output').value = '';
-  document.getElementById('signin-link-generate-btn').disabled = true;
   document.getElementById('generate-signin-link-warning').classList.remove('d-none');
   document.getElementById('generate-signin-link-result').classList.add('d-none');
 }

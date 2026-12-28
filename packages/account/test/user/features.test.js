@@ -16,6 +16,7 @@ const {
   resolveFeatures,
   nextReset,
 } = require('../../src/index.js');
+const { stamp } = require('../../src/stamp.js');
 
 const CATALOG = {
   saves: { name: 'Saves', icon: 'feather', definition: 'Notes you can save.', usage: { mirror: ['teams'] } },
@@ -153,4 +154,43 @@ describe('features', () => {
     assert.strictEqual(nextReset('day', now).toISOString(), '2026-10-20T00:00:00.000Z', 'the next 00:00 UTC');
     assert.strictEqual(nextReset('month', now).toISOString(), '2026-11-01T00:00:00.000Z', 'the 1st of next month, 00:00 UTC');
   });
+});
+
+describe('a count belongs to the day and the month of its last use', () => {
+  /** What a stored month and day of 5 reads as at `now`, beside `stored`: used, left and total, then the day's used. */
+  function readAt(now, stored) {
+    const account = { usage: { saves: { monthly: 5, daily: 5, total: 900, ...stored } } };
+    const { used, left, total, day } = resolveFeature('saves', { catalog: CATALOG, product: PRODUCT, account, now });
+
+    return [used, left, total, day.used];
+  }
+
+  test('one of last month reads as 0, month and day, and the whole limit is left', () => {
+    assert.deepStrictEqual(readAt(IN_MARCH, { last: stamp('2026-02-20T12:00:00.000Z') }), [0, 100, 900, 0]);
+  });
+
+  test('one of yesterday keeps the month, and its day reads as 0', () => {
+    assert.deepStrictEqual(readAt(IN_MARCH, { last: stamp('2026-03-09T23:59:59.000Z') }), [5, 95, 900, 0]);
+    assert.deepStrictEqual(readAt(IN_MARCH, { daily: -1, last: stamp('2026-03-09T23:59:59.000Z') }), [5, 95, 900, 0], 'a day below 0 too');
+  });
+
+  test('one of today stands from its first second on', () => {
+    assert.deepStrictEqual(readAt(IN_MARCH, { last: stamp('2026-03-10T00:00:00.000Z') }), [5, 95, 900, 5]);
+  });
+
+  test('one that says no date stands, the empty date of the schema included', () => {
+    assert.deepStrictEqual(readAt(IN_MARCH, {}), [5, 95, 900, 5]);
+    assert.deepStrictEqual(readAt(IN_MARCH, { last: { timestamp: '1970-01-01T00:00:00.000Z', timestampUNIX: 0 } }), [5, 95, 900, 5]);
+  });
+
+  for (const [where, TZ] of [['in Los Angeles', 'America/Los_Angeles'], ['at UTC+14', 'Pacific/Kiritimati']]) {
+    test(`the last second of February is over at midnight UTC, on a machine ${where}`, (t) => {
+      // The zone belongs to the whole process, so the case sets it and puts it back
+      t.after(applyEnv({ TZ }));
+
+      const atMidnight = new Date('2026-03-01T00:00:00.000Z');
+
+      assert.deepStrictEqual(readAt(atMidnight, { last: stamp('2026-02-28T23:59:59.000Z') }), [0, 100, 900, 0]);
+    });
+  }
 });

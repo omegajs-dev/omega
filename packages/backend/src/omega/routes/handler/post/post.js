@@ -3,19 +3,12 @@
  * Admin-only endpoint that creates invoices and sends notifications for guest posts
  */
 import fetch from 'wonderful-fetch';
+import { requireAdmin } from '../../../helpers/guards.js';
 import env from '../../../libraries/env.js';
 import notification from '../../../libraries/notification.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
+  requireAdmin(user);
 
   const response = {
     invoice: {

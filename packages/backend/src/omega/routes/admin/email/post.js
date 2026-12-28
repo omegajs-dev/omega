@@ -6,6 +6,7 @@
  *
  * See: src/manager/libraries/email/ for the shared email builder and sender.
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 import prepare from '../../../libraries/email/prepare.js';
 import env from '../../../libraries/env.js';
 
@@ -34,15 +35,7 @@ function recipientCount(data) {
 }
 
 export default async ({ ctx, user, data }) => {
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
+  requireAdmin(user);
 
   // The raw-HTML fields are internal-caller only — this route (and the MCP
   // send_email tool that calls it) sends markdown through the escaped lane.

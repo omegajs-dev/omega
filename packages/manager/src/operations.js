@@ -42,6 +42,7 @@ const OPERATIONS = {
     { name: 'rules-redirect', ensure: true },
     { name: 'rules-configuration', ensure: true },
     { name: 'rules-response-headers', ensure: true },
+    { name: 'rules-request-headers', ensure: true },    // The rule that sends the brand's edge key to its API, and the key in the brand .env; every other rule of the phase stays
     { name: 'rules-security', ensure: true },
     { name: 'speed-scheduled-tests', ensure: true },    // Custom Speed API endpoint
     { name: 'web-analytics', ensure: true },            // The account's RUM site for the zone (the edge-injected beacon), on or off per config
@@ -164,7 +165,8 @@ const OPERATIONS = {
   certificates: [
     { name: 'api-key', ensure: true },      // App Store Connect creds resolved + client ready
     { name: 'certificates', ensure: true }, // Signing certs — download or create via CSR, export .p12, keychain import
-    { name: 'bundle-ids', ensure: true },   // Brand bundle ID exists with the required capabilities
+    { name: 'bundle-ids', ensure: true },   // The bundle ID of the brand and of each listed app, with its capabilities
+    { name: 'push-keys', ensure: true },    // A push key per environment an app names: found, taken over, or made by a person
     { name: 'profiles', ensure: true },     // Provisioning profiles per platform × cert type
   ],
 

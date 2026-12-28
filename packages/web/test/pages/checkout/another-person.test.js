@@ -8,6 +8,8 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { signedIn } = require('../../lib/auth-site.js');
 const { claimsOf } = require('../../lib/google-auth.js');
 const {
@@ -82,6 +84,29 @@ describe('checkout-another-person', () => {
     assert.strictEqual(await tab.who(), BOB);
     assert.strictEqual(await tab.page.$eval('#discount-code', ($code) => $code.value), '');
     assert.deepStrictEqual(asked, []);
+  });
+
+  test('somebody whose account the browser has saved signs in over her: the page loads again once his record has been read, and not before', async (t) => {
+    const { promise, resolve: arrive } = Promise.withResolvers();
+    t.after(arrive);
+    const { tab, costs, loads, bobSignsIn } = await adasCheckout(t, {
+      routes: { 'GET /case/account': async ({ query }) => { if (query.uid === BOB) await promise; return { json: {} }; } },
+    });
+    // Another tab of this browser had him signed in
+    await tab.page.evaluate((saved) => { window.__omega.storage.set('auth', saved); }, savedAccount(new User(settledDoc(), { uid: BOB, email: BOB })));
+
+    await bobSignsIn();
+    // The premise: whoever draws has his saved account
+    await tab.page.waitForFunction((email) => {
+      const { user, saved } = window.__omega.bindings.getContext().auth;
+      return saved === true && user.email === email;
+    }, wait, BOB);
+    assert.strictEqual(await happensWithin(t, () => assert.ok(loads() > 1), briefly), false);
+
+    arrive();
+    await costs('$0.00');
+    assert.strictEqual(loads(), 2);
+    assert.strictEqual(await tab.who(), BOB);
   });
 
   test('the page loads again while a payment is on its way, and its answer sends nobody to the provider', async (t) => {

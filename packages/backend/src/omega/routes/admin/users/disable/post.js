@@ -3,7 +3,7 @@
  * Auth level. Disabling blocks new sign-ins AND revokes refresh tokens so
  * live sessions end at their next token refresh; `disabled: false` restores
  * access. The flag is invisible to client SDKs — read it back through
- * GET /admin/users/list (the auth join).
+ * GET /admin/users (the auth join).
  */
 export default async ({ ctx, omega, user, data, analytics }) => {
   const admin = omega.firebase.admin;

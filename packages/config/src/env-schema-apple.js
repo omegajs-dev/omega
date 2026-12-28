@@ -1,10 +1,10 @@
 /**
- * Env schema rows for the Apple signing files: the ones a desktop build reads, those the
- * certificates service keeps beside them, and the passwords that open them. No service asks for
- * one: a path is typed for a file with a name of its own, and CSC_LINK and APPLE_API_KEY come
- * from the kept files when nobody types them.
+ * Env schema rows for the Apple files: the signing ones a desktop build reads, those the
+ * certificates service keeps beside them, the passwords that open them, and the push keys. No
+ * service asks for one: a path is typed for a file with a name of its own, and CSC_LINK,
+ * APPLE_API_KEY and the push keys come from the kept files when nobody types them.
  */
-const { holds } = require('./env-when.js');
+const { holds, sendsPush } = require('./env-when.js');
 
 // A brand that declares Apple signing owes the whole mac set.
 const APPLE_SIGNING = holds('certificates.providers.apple');
@@ -112,4 +112,49 @@ const APPLE_FILE_KEYS = [
   },
 ];
 
-module.exports = { APPLE_SIGNING, APPLE_FILE_KEYS };
+/** The row of a push key's id: the name its file goes by. */
+const pushKeyId = (name, environment) => ({
+  name,
+  owner:       'certificates',
+  answerLevel: 'company',
+  targets:     [],
+  group:       'apple',
+  secret:      false,
+  required:    false,
+  description: `The id of the ${environment} push key, which names its file AuthKey_<id>.p8. \`omega manage\` reads it off the file a person downloads and saves it for every brand of the company, since one key serves every app of the Apple team.`,
+});
+
+/** The row of a push key: the file omega keeps, and the one value a backend gets of it. */
+const pushKey = (name, environment) => ({
+  name,
+  owner:       'certificates',
+  targets:     ['backend'],
+  group:       'apple',
+  secret:      true,
+  required:    false,
+  requiredWhen: sendsPush('backend', environment),
+  delivery:    { backend: 'env' },
+  heldAt:      inAppleFolder('AuthKey_{keyId}.p8'),
+  description: `The ${environment} push key a backend sends with: the key, its id and the team's id as one line of base64. Leave it empty: each build and each deploy works it out from the kept .p8, for a brand with an app that is sent to from its backend. A value typed here wins over that.`,
+});
+
+// The push keys of the Apple team, and the copy an installed app reads on the owner's computer.
+// Their `targets` are the one list of who may get a key (apple-apps.js, applePushSenders)
+const APPLE_PUSH_ROWS = [
+  pushKeyId('APPLE_PUSH_KEY_ID_SANDBOX', 'sandbox'),
+  pushKeyId('APPLE_PUSH_KEY_ID_PRODUCTION', 'production'),
+  pushKey('APPLE_PUSH_KEY_SANDBOX', 'sandbox'),
+  pushKey('APPLE_PUSH_KEY_PRODUCTION', 'production'),
+  {
+    name:        'APPLE_PUSH_KEY_COPY',
+    owner:       'certificates',
+    targets:     ['desktop'],
+    group:       'kept',
+    secret:      true,
+    required:    false,
+    heldAt:      { machine: 'push-keys/{companyId}.json' },
+    description: 'This computer\'s own copy of the push keys, one file for each company: an installed desktop app has no brand folder beside it and holds no key itself. `omega manage` writes it, and no build and no deploy carries it.',
+  },
+];
+
+module.exports = { APPLE_SIGNING, APPLE_FILE_KEYS, APPLE_PUSH_ROWS };

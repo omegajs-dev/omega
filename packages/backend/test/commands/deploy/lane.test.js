@@ -309,3 +309,48 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged');
   });
 });
+
+describe('a deploy says when the brand has no edge key yet', () => {
+  const LINE = 'This brand has no OMEGA_EDGE_KEY yet. Run npx omega manage, then deploy again.';
+
+  /** A target of a brand on a domain of its own and a live project, which has an edge key, with `config` and an `.env` over it. */
+  function liveTarget({ config = {}, env = '' } = {}) {
+    const { dir } = targetDir({ project: true });
+    const file = path.join(dir, 'config', 'omega.json5');
+    const cloud = { config: { projectId: 'fixture-live' } };
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), cloud, ...config }));
+    fs.writeFileSync(path.join(dir, '.firebaserc'), JSON.stringify({ projects: { default: cloud.config.projectId } }));
+    fs.writeFileSync(path.join(dir, '.env'), env);
+
+    return dir;
+  }
+
+  /** The lines about the key each lane printed for this brand, once each has gone on to its deploy. */
+  async function saidByEachLane(t, brand) {
+    const direct = await runDeploy(t, liveTarget(brand), { direct: true });
+    assert.ok(direct.shell.some((command) => command.startsWith('firebase deploy')), `--direct goes on (ran: ${direct.shell.join(', ')})`);
+
+    const dispatched = await runDispatchedDeploy(t, liveTarget(brand));
+    assert.strictEqual(dispatched.error, null, dispatched.error && dispatched.error.message);
+    assert.strictEqual(dispatched.handed.length, 1, 'the workflow is dispatched');
+
+    return [direct.output.split('\n'), dispatched.lines].map((lines) => lines.filter((line) => line.includes('has no OMEGA_EDGE_KEY')));
+  }
+
+  test('one that has none hears it on both lanes, with the way to turn it off, and both go on', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    for (const said of await saidByEachLane(t, {})) {
+      assert.strictEqual(said.length, 1, said.join('\n'));
+      assert.ok(said[0].includes(LINE), said[0]);
+      assert.ok(said[0].includes('edge.providers.cloudflare.enabled: false'), said[0]);
+    }
+  });
+
+  for (const [which, brand] of Object.entries({
+    'one with its key': { env: 'OMEGA_EDGE_KEY="made-up"\n' },
+    'one whose edge service is off': { config: { edge: { providers: { cloudflare: { enabled: false } } } } },
+  })) {
+    test(`${which} hears nothing of it on either lane`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      assert.deepStrictEqual(await saidByEachLane(t, brand), [[], []]);
+    });
+  }
+});

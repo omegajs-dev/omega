@@ -78,7 +78,7 @@ No logic operators (`&&`, `||`) in conditions — keep conditions simple. Right-
 
 ### Auth paths (automatically populated by @omega.js/client)
 
-ONE root, `auth.user`: the live `User` (`omega.auth.user`), never null, so every path below resolves on a signed-out page too. `auth.user` itself is always truthy: test `auth.user.authenticated`.
+ONE root, `auth.user`: the `User` the page shows, never null, so every path below resolves on a signed-out page too. `auth.user` itself is always truthy: test `auth.user.authenticated`.
 
 ```
 auth.user.authenticated          # Boolean: true when signed in
@@ -97,9 +97,11 @@ auth.user.profile.displayName    # Display name (from the sign-in)
 auth.user.profile.photoURL       # Avatar URL
 auth.user.profile.emailVerified  # Boolean
 auth.stale                       # Boolean: the account could not be read, and auth.user is the last one known
+auth.saved                       # Boolean: auth.user is the copy this browser keeps, until the server has answered
 ```
 
 - The page follows the account, so these fill again at each change of it, with no reload.
+- At a start they fill from the saved account first, its plan and its roles included, then from the server's ([modules.md § The saved account first](modules.md#the-saved-account-first)). A part that must not show a saved plan is drawn in a listener set with `{ saved: false }`.
 - `auth.stale` is what a note on the page asks. The note goes away by itself once the account can be read again. What it means for a plan: [modules.md § An account that cannot be read](modules.md#an-account-that-cannot-be-read).
 
 ```html
@@ -109,14 +111,16 @@ auth.stale                       # Boolean: the account could not be read, and a
 ### Usage paths (server usage — auto-populated by @omega.js/client)
 
 ```
-usage.{feature}.monthly              # Current monthly usage count
-usage.{feature}.daily                # Current daily usage count
+usage.{feature}.monthly              # Uses in this UTC month
+usage.{feature}.daily                # Uses in this UTC day
 usage.{feature}.limit                # Plan limit for this feature
 ```
 
+- `monthly` and `daily` are the numbers the limit is checked by: 0 once the month or the day of the last use is over, whatever the record still holds ([how a count ages](../backend/usage-rate-limiting.md#two-counters-and-the-days-share)).
+
 Example: `usage.credits.monthly`, `usage.credits.limit`
 
-Filled from `auth.user.usage` + the site's payment plan config, at each change of the account, one of the counters alone included. Refreshed after every `omega.request()` call from the `omega-properties` response header: the backend attaches fresh usage counters to every response, so bound elements stay current automatically.
+Filled from `auth.user.usage` + the site's payment plan config, with the saved account first and at each change of the account, one of the counters alone included. Refreshed after every `omega.request()` call from the `omega-properties` response header: the backend attaches fresh usage counters to every response, so bound elements stay current automatically.
 
 ### Device paths (local stats — auto-populated on initialize)
 
@@ -228,7 +232,7 @@ omega.bindings.update({
 ## The early script
 
 - On a website a signed-in person's picture, name and email are on screen from the first frame, before the main script has run. Desktop windows and extension pages have no early script: their bindings fill in when the bundle has run.
-- `@omega.js/web` prints the source of `paintIdentity` (`src/modules/identity-paint.js`) into the head of every page. It reads the small copy of the person the browser keeps ([modules.md § The saved copy](modules.md#the-saved-copy)), and fills each part while the browser reads the page.
+- `@omega.js/web` prints the source of `paintIdentity` (`src/modules/identity-paint.js`) into the head of every page. It reads the copy of the person the browser keeps ([modules.md § The saved copy](modules.md#the-saved-copy)), and fills each part while the browser reads the page.
 - When the main script lands, the same bindings correct the parts in place.
 - It knows these ten forms and nothing else:
 
@@ -241,7 +245,7 @@ omega.bindings.update({
 | `@value auth.user.email` | sets the field's `value` attribute, so what a person has typed stays |
 | `@attr src auth.user.profile.photoURL` | sets the picture, when its address starts with `http://` or `https://` |
 
-- Every other binding waits for the main script: the plan, the usage, the roles, and every root but `auth`.
+- Every other binding waits for the main script: the plan, the usage, the roles, and every root but `auth`. The first three then come from the same copy, once Firebase has named the person.
 - An element it has filled loses its skeleton at once. One that is only shown early keeps its skeleton while its value waits for the main script, as in `@show auth.user.authenticated, @text auth.user.plan`.
 - Of two bindings that write the same thing on one element, the last one holds, in the early script as in the main one.
 - With nobody saved, a copy it cannot read or a browser that refuses storage, it does nothing. It also does nothing when it runs after the page has been read, as on a host that holds scripts back.

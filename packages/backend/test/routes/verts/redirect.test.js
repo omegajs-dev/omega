@@ -57,9 +57,13 @@ describe('Verts redirect route (fail-closed)', () => {
 
   test('unknown-id-returns-404', step(async () => {
     const { config } = await emulator();
-    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=does-not-exist`, { redirect: 'manual' });
 
-    assert.strictEqual(response.status, 404, 'Unknown vert id should 404');
+    // One with a slash names a document below another, or none at all
+    for (const id of ['does-not-exist', 'redirect-a/below', 'redirect-a/below/another']) {
+      const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=${id}`, { redirect: 'manual' });
+
+      assert.strictEqual(response.status, 404, `${id} should 404`);
+    }
   }));
 
   test('missing-id-returns-400', step(async () => {

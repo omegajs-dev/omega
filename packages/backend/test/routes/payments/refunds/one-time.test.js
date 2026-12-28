@@ -62,10 +62,14 @@ function refund(omega, user, orderId) {
 describe('Payment refund endpoint: one-time purchases', () => {
   test('rejects-an-order-that-does-not-exist', async () => {
     const { omega } = await emulator();
-    const sent = await refund(omega, purchaser(omega, OWNER), '_test-order-never-existed');
 
-    assert.strictEqual(sent.code, 400, `An unknown order should be rejected, got ${sent.code}: ${sent.body}`);
-    assert.match(`${sent.body}`, /order not found/i, 'The rejection should name the order');
+    // One with a slash names a document below another, or none at all
+    for (const orderId of ['_test-order-never-existed', '_test-order/below', '_test-order/below/another']) {
+      const sent = await refund(omega, purchaser(omega, OWNER), orderId);
+
+      assert.strictEqual(sent.code, 400, `${orderId} should be rejected, got ${sent.code}: ${sent.body}`);
+      assert.match(`${sent.body}`, /order not found/i, 'The rejection should name the order');
+    }
   });
 
   test('rejects-an-order-owned-by-somebody-else', async () => {

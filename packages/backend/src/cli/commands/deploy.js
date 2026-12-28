@@ -16,6 +16,7 @@ const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-t
 const { refuseV1Functions } = require('../utils/v1-functions');
 const { deployAccount } = require('../utils/deploy-roles');
 const { loadConfig, loadEnv, assertValidConfig, targetNameFromDir } = require('@omega.js/config');
+const { EDGE_KEY, wantsEdgeKey } = require('@omega.js/config/edge-key');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { dispatchTarget } = require('@omega.js/devkit/deploy');
@@ -72,6 +73,11 @@ class DeployCommand extends BaseCommand {
     // must not push its secrets and dispatch a build of the wrong number. It
     // only reads, so it runs on every lane, `--dry-run` included.
     assertBrandVersion({ dir: self.firebaseProjectPath });
+
+    // The deploy goes on without it: the edge service makes the key, and the next one takes it along
+    if (!this.env[EDGE_KEY] && wantsEdgeKey(config)) {
+      this.logWarning(`  This brand has no ${EDGE_KEY} yet. Run npx omega manage, then deploy again. (A brand whose DNS is not at Cloudflare turns it off with edge.providers.cloudflare.enabled: false in config/omega.json5.)`);
+    }
 
     return self.argv?.direct ? this.deployDirect(config) : this.dispatchDeploy(config);
   }

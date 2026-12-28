@@ -2,6 +2,7 @@
  * The error of one form field: its text under the field, and both tied together for a
  * screen reader, which then says that the field is wrong and why. FormManager's own.
  */
+import { fieldsNamed } from './form-fields.js';
 
 // How many error texts have an id of ours, so no two on a page share one
 let named = 0;
@@ -13,7 +14,7 @@ let named = 0;
  *   radio of a group, and what holds the text: a box's own `.form-check`, the last radio's, any other field's parent
  */
 function partsOf($form, fieldName) {
-  const $named = [...$form.querySelectorAll(`[name="${fieldName}"]`)];
+  const $named = fieldsNamed($form, fieldName);
   const isGroup = $named[0]?.type === 'radio';
   const $fields = isGroup ? $named : $named.slice(0, 1);
   const $last = $fields[$fields.length - 1];

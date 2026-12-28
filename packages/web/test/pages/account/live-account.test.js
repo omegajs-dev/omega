@@ -1,6 +1,7 @@
 /**
  * Pages that stay open while the account of the person on them changes: the account page's own
- * sections and forms, and the page guard that says who may stay.
+ * sections and forms, and the page guard that says who may stay. The first change is the server's
+ * account, which comes after the one the browser saved.
  *
  * The REAL page modules over the page a build renders, and Firestore and Auth emulators of the
  * suite's own under the framework's real rules. A change is a write to the person's record there,
@@ -9,7 +10,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const cheerio = require('cheerio');
-const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
+const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
+const { startFirebase, handOn, LISTEN } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
 const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { describe, test, before, after, needs, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { paymentConfig, paidAccount, refusal, FREE_ACCOUNT, WEEK_FROM_NOW } = require('../../lib/billing-page.js');
@@ -29,6 +31,7 @@ const MODULES = {
   guard: path.join(CORE_DIR, 'js', 'core', 'auth.js'),
   accountPage: path.join(__dirname, '..', '..', 'lib', 'page', 'live-account.js'),
   recorders: path.join(__dirname, '..', '..', 'lib', 'page', 'recorders.js'),
+  pixels: path.join(__dirname, '..', '..', 'lib', 'page', 'pixels.js'),
 };
 
 const ACCOUNT = '/dashboard/account';
@@ -51,9 +54,12 @@ const named = (first, last) => ({ personal: { name: { first, last } } });
 const CONNECTIONS = { twitch: { enabled: true, name: 'Twitch', logo: 'twitch', description: 'Connect your Twitch account' } };
 const ELSEWHERE = 'https://provider.test/page';
 
+// Notifications on, as a brand has them by default: only then does the page hold their card. No question comes by itself
+const PUSH = { enabled: true, config: { autoRequest: 0 } };
+
 /** The body of the account page as a build renders it, with no file left that it would load. */
 async function renderMarkup() {
-  const $ = cheerio.load((await buildWith({ ...miniData, connections: CONNECTIONS }, {}, 'live-account')).get(ACCOUNT));
+  const $ = cheerio.load((await buildWith({ ...miniData, connections: CONNECTIONS, client: { pushNotifications: PUSH } }, {}, 'live-account')).get(ACCOUNT));
   $('script, link, iframe, video, source').remove();
   $('img').not('[src^="data:"]').removeAttr('src').removeAttr('srcset');
 
@@ -79,16 +85,25 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
    * A page a person of the case's own is signed in on, its guard and its own module not started.
    * @param {string} at - Its address.
    * @param {object} doc - Their record, over a settled one.
-   * @param {object} [options] - `html`, its body, `auth`, what the page says of who may see it, `routes`, answers over
-   *   the suite's, `config`, the brand's over the suite's, and `open`, the `brandPage` it is.
-   * @returns {Promise<object>} The page, with `account`, `write(changes)`, which lays them over the record, and
-   *   `reads()`, how often the page has started to read it.
+   * @param {object} [options] - `query`, what stands behind the address, `html`, its body, `auth`, what the page says of who
+   *   may see it, `routes`, answers over the suite's, `config`, the brand's over the suite's, and `open`, the `brandPage` it is.
+   * @returns {Promise<object>} The page, with `account`, `settings`, its client's config, `write(changes)`, which lays them
+   *   over the record, and `reads()`, how often the page has started to read it.
    */
-  async function signedIn(at, doc, { html = '', auth = { policy: 'authenticated' }, routes = {}, config = {}, open = brandPage } = {}) {
+  async function signedIn(at, doc, { query = '', html = '', auth = { policy: 'authenticated' }, routes = {}, config = {}, open = brandPage } = {}) {
     let record = settledDoc(doc);
     const account = await firebase.account({ doc: record });
+    const settings = {
+      ...PAGE_CONFIG,
+      ...firebase.config,
+      pushNotifications: PUSH,
+      brand: { id: 'test', name: 'Test', url: 'https://brand.test' },
+      payment: paymentConfig(),
+      auth: { config: { redirects: { authenticated: ACCOUNT, unauthenticated: '/signin' }, ...auth } },
+      ...config,
+    };
     const opened = await open({
-      url: `https://brand.test${at}`,
+      url: `https://brand.test${at}${query}`,
       html: `<html data-page-path="${at}"><body>${html}</body></html>`,
       modules: MODULES,
       routes: {
@@ -105,27 +120,21 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
         ...routes,
       },
     });
-    await opened.call(async ({ omega }, config, { email, password }) => {
+    await opened.call(async ({ omega }, given, { email, password }) => {
       const { _followAccount: follow, reload } = omega.auth;
       window.reads = 0;
       omega.auth._followAccount = (...args) => { window.reads += 1; return follow.apply(omega.auth, args); };
       omega.auth.reload = (...args) => { window.reads += 1; return reload.apply(omega.auth, args); };
 
-      await omega.initialize(config);
+      await omega.initialize(given);
       await omega.auth.signInWithEmailAndPassword(email, password);
       await new Promise((resolve) => { omega.auth.listen({}, ({ user }) => user.authenticated && resolve()); });
-    }, {
-      ...PAGE_CONFIG,
-      ...firebase.config,
-      brand: { id: 'test', name: 'Test', url: 'https://brand.test' },
-      payment: paymentConfig(),
-      auth: { config: { redirects: { authenticated: ACCOUNT, unauthenticated: '/signin' }, ...auth } },
-      ...config,
-    }, account);
+    }, settings, account);
 
     return {
       ...opened,
       account,
+      settings,
       write(changes) {
         record = { ...record, ...changes };
         return firebase.seed(`users/${account.uid}`, record);
@@ -164,6 +173,185 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
     await page.type(field, text);
   }
 
+  // Runs in the page: hold the server's answer about each record it asks for from now on, until `window.answer()`.
+  const holdsAnswers = ({ omega: { auth } }) => {
+    const { _followAccount: follow } = auth;
+    let held = [];
+    auth._followAccount = (uid, land) => follow.call(auth, uid, (read) => {
+      if (held) held.push(() => land(read));
+      else land(read);
+    });
+    window.isAnswerHeld = () => held.length > 0;
+    window.answer = () => {
+      const lands = held;
+      held = null;
+      lands.forEach((land) => land());
+    };
+  };
+
+  // ---- The account the browser saved ------------------------------------------
+
+  const KEY = 'key-of-ada';
+  const ADAS = {
+    ...paidAccount(), personal: { name: { first: 'Ada', last: 'Lovelace' }, location: { city: 'London' } }, api: { clientId: 'client-1', privateKey: KEY },
+  };
+
+  /**
+   * The account page such a person comes back to, their session and their account kept by the browser. The guard is not
+   * started: what it does meanwhile is auth/policy.test.js's.
+   * @param {object} t - The case.
+   * @param {object} doc - Their record, as it was when the browser saved it.
+   * @param {object} [options] - `changes`, made to the record since, `query`, what stands behind the address, and
+   *   `isConnected`: false for no way to the database, whose answer about the record is held back else.
+   * @returns {Promise<object>} The page, with `shows()`, what stands in the profile, on the plan's line and in the field of
+   *   the API key, `reachable()`, whether a person can get at `none`, `some` or `all` buttons and fields of the sections,
+   *   `synced()`, how often the browser's push subscription was looked at, and `arrive()`, which lets the server answer.
+   */
+  async function comingBack(t, doc, { changes = {}, query, isConnected = true } = {}) {
+    let isDown = false;
+    const opened = await signedIn(ACCOUNT, doc, {
+      query, html: await accountMarkup(), routes: { [LISTEN]: (request) => (isDown ? { abort: true } : handOn(request)) },
+    });
+    const { call, page, load, settings } = opened;
+    await page.reload();
+    // Once no page of theirs is open that would save it
+    await opened.write(changes);
+    isDown = !isConnected;
+    await load(MODULES);
+    if (isConnected) await call(holdsAnswers);
+    await call(async ({ omega, accountPage: own }, given) => {
+      const { notifications } = omega;
+      const { syncSubscription } = notifications;
+      window.syncs = 0;
+      notifications.syncSubscription = (...args) => { window.syncs += 1; return syncSubscription.apply(notifications, args); };
+      await omega.initialize(given);
+      await own.start();
+    }, settings);
+    if (isConnected) await t.waitFor(async () => assert.ok(await call(() => window.isAnswerHeld())), wait);
+
+    return {
+      ...opened,
+      shows: () => call((loaded, first, plan) => ({
+        first: document.querySelector(first).value,
+        city: document.getElementById('city-input').value,
+        plan: document.querySelector(plan).textContent,
+        key: document.getElementById('api-key-input').value,
+      }), FIRST, PLAN),
+      reachable: () => page.$$eval('.account-section :is(button, input, select, textarea)', ($all) => {
+        const open = $all.filter(($one) => !$one.closest('[inert]')).length;
+        return { 0: 'none', [$all.length]: 'all' }[open] ?? 'some';
+      }),
+      synced: () => call(() => window.syncs),
+      async arrive() {
+        if (isConnected) {
+          await call(() => window.answer());
+          return;
+        }
+        // The network that comes back is what has the database asked again at once
+        isDown = false;
+        await page.setOfflineMode(true);
+        await page.setOfflineMode(false);
+      },
+    };
+  }
+
+  const SAVED = { first: 'Ada', city: 'London', plan: 'Premium', key: 'Loading...' };
+
+  test('the page opens with the saved account: the name, the city and the plan stand there, the menu works, and no button can be pressed and no field typed in', async (t) => {
+    const { page, shows, reachable } = await comingBack(t, ADAS);
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), SAVED), wait);
+
+    await page.type(FIRST, 'Grace');
+    assert.deepStrictEqual([await shows(), await reachable()], [SAVED, 'none']);
+
+    await page.$eval('#account-nav [data-section="billing"]', ($link) => $link.click());
+    await page.waitForSelector('#billing-section:not(.d-none)', wait);
+    assert.strictEqual(await reachable(), 'none');
+  });
+
+  test('once the record has been read the sections open with what it says: the new name, and the API key in its field', async (t) => {
+    const { page, shows, reachable, arrive } = await comingBack(t, ADAS, { changes: { personal: { ...ADAS.personal, name: { first: 'Augusta', last: 'King' } } } });
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), SAVED), wait);
+
+    await arrive();
+
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), { ...SAVED, first: 'Augusta', key: KEY }), wait);
+    assert.strictEqual(await reachable(), 'all');
+    await type(page, FIRST, 'Grace');
+    assert.strictEqual((await shows()).first, 'Grace');
+  });
+
+  // The copy holds no key, which is no word of the server's that the person has none
+  test('with no connection from the start the sections open on the last known account, and the field of the API key says "Loading..." until the record has been read', async (t) => {
+    const { call, shows, reachable, arrive } = await comingBack(t, ADAS, { isConnected: false });
+    await t.waitFor(async () => assert.strictEqual(await call(({ omega }) => omega.auth.state?.stale ?? null), true), wait);
+
+    await t.waitFor(async () => assert.strictEqual(await reachable(), 'all'), wait);
+    assert.deepStrictEqual(await shows(), SAVED);
+
+    await arrive();
+
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), { ...SAVED, key: KEY }), wait);
+  });
+
+  test('a plan switch asked for on /pricing opens no dialog over a saved account on Basic, and its dialog once the record says that the person has a plan', async (t) => {
+    const { page, arrive } = await comingBack(t, { ...ADAS, ...FREE_ACCOUNT }, { changes: paidAccount(), query: '?product=pro&frequency=monthly#billing' });
+    const isOpen = () => page.$eval('#change-plan-modal', ($modal) => $modal.classList.contains('show'));
+
+    assert.strictEqual(await happensWithin(t, async () => assert.ok(await isOpen()), { timeout: 750, interval: 50 }), false);
+
+    await arrive();
+    await t.waitFor(async () => assert.ok(await isOpen()), wait);
+    assert.strictEqual(await page.$eval('#change-plan-options input:checked', ($picked) => $picked.value), 'pro');
+  });
+
+  test('the push subscription of this browser is looked at once the record has been read, one time, and not for the saved account', async (t) => {
+    const { page, write, synced, arrive } = await comingBack(t, { ...ADAS, ...FREE_ACCOUNT });
+    assert.strictEqual(await happensWithin(t, async () => assert.notStrictEqual(await synced(), 0), { timeout: 750, interval: 50 }), false);
+
+    await arrive();
+    await t.waitFor(async () => assert.strictEqual(await synced(), 1), wait);
+
+    await write(paidAccount());
+    await t.waitFor(async () => assert.strictEqual(await page.$eval(PLAN, ($plan) => $plan.textContent), 'Premium'), wait);
+    assert.strictEqual(await synced(), 1);
+  });
+
+  // The profile is the first section, so whatever stops with it takes the others along
+  const BROKEN = {
+    'cannot draw the account': {
+      // A birthday that is no date has none the form could show
+      doc: { ...ADAS, personal: { birthday: { timestamp: 'no date', timestampUNIX: 1 } } },
+      reported: ['Failed to draw the account section: profile'],
+    },
+    'cannot start, as a brand\'s own page has no form for it,': {
+      doc: ADAS,
+      without: '#profile-form',
+      reported: ['Failed to start the account section: profile', 'Failed to draw the account section: profile'],
+    },
+  };
+  for (const [what, { doc, without, reported }] of Object.entries(BROKEN)) {
+    test(`a section that ${what} is reported, and the page opens with the others drawn`, async (t) => {
+      const { page, call } = await signedIn(ACCOUNT, doc, { html: await accountMarkup() });
+
+      await call(async ({ accountPage: own, recorders }, missing) => {
+        if (missing) document.querySelector(missing).remove();
+        window.reported = [];
+        recorders.hearCaptures((error) => window.reported.push(error.message));
+        await own.start();
+      }, without);
+
+      await page.waitForSelector('#loading-section.d-none', wait);
+      await page.waitForSelector('#profile-section:not(.d-none)', wait);
+      await t.waitFor(async () => assert.deepStrictEqual(await call((loaded, plan) => ({
+        plan: document.querySelector(plan).textContent,
+        key: document.getElementById('api-key-input').value,
+        orders: document.getElementById('orders-list').textContent.includes('100 Credits'),
+      }), PLAN), { plan: 'Premium', key: KEY, orders: true }), wait);
+      assert.deepStrictEqual(await call(() => window.reported), reported);
+    });
+  }
+
   test('text a person has typed in the profile form stays when their plan changes, and the billing card shows the new plan', async (t) => {
     const { page, write, until } = await accountPage(t, { ...named('Ada', 'Lovelace'), ...FREE_ACCOUNT });
     await until({ first: 'Ada', last: 'Lovelace', plan: 'Basic' });
@@ -172,6 +360,54 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
     await write(paidAccount());
 
     await until({ first: 'Grace', last: 'Lovelace', plan: 'Premium' });
+  });
+
+  /**
+   * The account page of a person whose views are counted, with `opensOnce(expected)`: `views`, the sections opened so far,
+   * and `asked`, how often one of them asked for a data request, come to that and stay so.
+   */
+  async function countedPage(t) {
+    const page = await accountPage(t, { ...named('Ada', 'Lovelace'), ...FREE_ACCOUNT });
+    const { call, requests } = page;
+    await call(({ omega, pixels }) => {
+      omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
+      pixels.install(['gtag']);
+    });
+    const opened = async () => ({
+      views: await call(({ pixels }) => pixels.told.filter(([, , name]) => name === 'user_section_view').map(([, , , { section_name: section }]) => section)),
+      asked: requests(DATA_REQUEST).length,
+    });
+
+    return {
+      ...page,
+      async opensOnce(expected) {
+        await t.waitFor(async () => assert.deepStrictEqual(await opened(), expected), wait);
+        const opensAgain = await happensWithin(t, async () => assert.notDeepStrictEqual(await opened(), expected), { timeout: 750, interval: 50 });
+        assert.strictEqual(opensAgain, false, JSON.stringify(await opened()));
+      },
+    };
+  }
+
+  test('one click on the menu, and one choice in the list a phone has, opens a section once: one view is counted for it, and it asks once for what it shows', async (t) => {
+    const { page, opensOnce } = await countedPage(t);
+
+    await page.$eval('#account-nav [data-section="data-request"]', ($link) => $link.click());
+    await opensOnce({ views: ['data-request'], asked: 1 });
+
+    await page.select('#mobile-nav-select', 'billing');
+    await page.waitForSelector('#billing-section:not(.d-none)', wait);
+    await opensOnce({ views: ['data-request', 'billing'], asked: 1 });
+  });
+
+  test('an address that names no section opens the profile once: one view is counted for it', async (t) => {
+    const { page, call, opensOnce } = await countedPage(t);
+    await page.$eval('#account-nav [data-section="billing"]', ($link) => $link.click());
+    await opensOnce({ views: ['billing'], asked: 0 });
+
+    await call(() => { window.location.hash = '#nowhere'; });
+
+    await page.waitForSelector('#profile-section:not(.d-none)', wait);
+    await opensOnce({ views: ['billing', 'profile'], asked: 0 });
   });
 
   test('the menu tells a screen reader which section is open', async (t) => {
@@ -317,7 +553,8 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
    *   Bob asks.
    * @param {object} [options] - `adas` and `bobs`, the subscription in the record of each, free unless told, and `config`,
    *   the brand's over the suite's.
-   * @returns {Promise<object>} Her page, with `bobSignsIn()`, `bobWrites(changes)`, which lays them over his record,
+   * @returns {Promise<object>} Her page, with `bobSignsIn()`, `savedBobSignsIn()`, whose own account the browser has saved
+   *   and the server's answer about him waits for `answersForBob()`, `bobWrites(changes)`, which lays them over his record,
    *   `holds(words)`, which of these stand in its markup or in a field of it, and `subjects()`, what the refund form can be about.
    */
   async function adasPage(t, answers = {}, { adas = FREE_ACCOUNT, bobs = FREE_ACCOUNT, config } = {}) {
@@ -333,13 +570,21 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
       },
       config,
     );
+    const bobSignsIn = async () => {
+      await opened.call(async ({ omega }, email, password) => { await omega.auth.signInWithEmailAndPassword(email, password); }, bob.email, bob.password);
+      await opened.until({ first: 'Bob', last: 'Stone', plan: bobs.subscription.product.name });
+    };
 
     return {
       ...opened,
-      async bobSignsIn() {
-        await opened.call(async ({ omega }, email, password) => { await omega.auth.signInWithEmailAndPassword(email, password); }, bob.email, bob.password);
-        await opened.until({ first: 'Bob', last: 'Stone', plan: bobs.subscription.product.name });
+      bobSignsIn,
+      async savedBobSignsIn() {
+        await opened.call(holdsAnswers);
+        // Another tab of this browser had him signed in
+        await opened.call(({ omega }, saved) => { omega.storage.set('auth', saved); }, savedAccount(new User(record, bob)));
+        await bobSignsIn();
       },
+      answersForBob: () => opened.call(() => window.answer()),
       bobWrites: (changes) => firebase.seed(`users/${bob.uid}`, { ...record, ...changes }),
       holds: (words) => opened.call((loaded, wanted) => {
         const held = [document.body.innerHTML, ...[...document.querySelectorAll('input')].map(({ value }) => value)].join('\n');
@@ -349,21 +594,24 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
     };
   }
 
+  const session = (ip) => ({ login: { platform: 'mac', ip, timestampUNIX: 1767312000 } });
+
+  /** Have the page make the sign-in link of whoever is on it: the dialog with its form stands there, closed. */
+  const asksForLink = (page) => page.$eval('#signin-link-confirm-input', ($input) => {
+    $input.value = document.getElementById('signin-link-confirm-phrase').textContent.trim();
+    $input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('signin-link-generate-btn').click();
+  });
+
   test('a person who signs in over another sees none of their purchases, sessions or sign-in link, neither while their own are awaited nor after', async (t) => {
     const [adas, bobs] = [[FIRST_ORDER.id, '203.0.113.7', 'token-of-ada'], [SECOND.id, '198.51.100.9']];
-    const session = (ip) => ({ login: { platform: 'mac', ip, timestampUNIX: 1767312000 } });
     const { promise: arrived, resolve: arrive } = Promise.withResolvers();
     const { page, bobSignsIn, holds, subjects } = await adasPage(t, {
       [ORDERS]: async (isBob) => { if (isBob) await arrived; return { json: { orders: [isBob ? SECOND : FIRST_ORDER] } }; },
       [SESSIONS]: async (isBob) => { if (isBob) await arrived; return { json: session(isBob ? '198.51.100.9' : '203.0.113.7') }; },
       'POST /omega/user/token': () => ({ json: { token: 'token-of-ada' } }),
     });
-    // The dialog that makes the link stands in the page, closed
-    await page.$eval('#signin-link-confirm-input', ($input) => {
-      $input.value = document.getElementById('signin-link-confirm-phrase').textContent.trim();
-      $input.dispatchEvent(new Event('input', { bubbles: true }));
-      document.getElementById('signin-link-generate-btn').click();
-    });
+    await asksForLink(page);
     await t.waitFor(async () => assert.deepStrictEqual(await holds(adas), adas), wait);
 
     await bobSignsIn();
@@ -373,6 +621,41 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
     arrive();
     await t.waitFor(async () => assert.deepStrictEqual(await holds([...adas, ...bobs]), bobs), wait);
     assert.deepStrictEqual(await subjects(), [SECOND.id]);
+  });
+
+  // His saved account is drawn at once, while hers is still the last one the server has answered
+  test('what was asked for one person and comes while the saved account of the next stands on the page is not shown: no purchase, session, sign-in link, refund or new API key, nor once his record has been read', async (t) => {
+    const LINK = 'POST /omega/user/token';
+    const NEW_KEY = 'POST /omega/user/api-keys';
+    const adas = [FIRST_ORDER.id, '203.0.113.7', 'token-of-ada', 'new-key-of-ada'];
+    const bobs = [SECOND.id, '198.51.100.9', 'key-of-bob'];
+    const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+    t.after(arrive);
+    const answers = (hers, his) => async (isBob) => { if (!isBob) await arrived; return { json: isBob ? his : hers }; };
+    const { page, requests, savedBobSignsIn, answersForBob, holds, subjects } = await adasPage(t, {
+      [ORDERS]: answers({ orders: [FIRST_ORDER] }, { orders: [SECOND] }),
+      [SESSIONS]: answers(session('203.0.113.7'), session('198.51.100.9')),
+      [LINK]: answers({ token: 'token-of-ada' }),
+      [NEW_KEY]: answers({ privateKey: 'new-key-of-ada' }),
+    }, { bobs: { ...FREE_ACCOUNT, api: { clientId: 'client-2', privateKey: 'key-of-bob' } } });
+    await asksForLink(page);
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.waitForSelector('#reset-api-key-form[data-form-state="ready"]', wait);
+    await page.$eval('#reset-api-key-form button[type="submit"]', ($button) => $button.click());
+    await t.waitFor(() => assert.deepStrictEqual([ORDERS, SESSIONS, LINK, NEW_KEY].map((key) => requests(key).length), [1, 1, 1, 1], 'the premise: each is asked for her'), wait);
+    await savedBobSignsIn();
+    const hers = async () => ({ page: await holds(adas), refund: (await subjects()).filter((id) => id === FIRST_ORDER.id) });
+    const showsNoneOfHers = async () => {
+      const isShown = await happensWithin(t, async () => assert.notDeepStrictEqual(await hers(), { page: [], refund: [] }), { timeout: 750, interval: 50 });
+      assert.strictEqual(isShown, false, JSON.stringify(await hers()));
+    };
+
+    arrive();
+    await showsNoneOfHers();
+
+    await answersForBob();
+    await t.waitFor(async () => assert.deepStrictEqual([await holds([...adas, ...bobs]), await subjects()], [bobs, [SECOND.id]]), wait);
+    await showsNoneOfHers();
   });
 
   test('a person whose own purchases cannot be read is offered none of the person before', async (t) => {

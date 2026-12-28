@@ -147,6 +147,7 @@ Each subsystem has its own API reference under [`docs/desktop/`](../../docs/desk
 - [dev-palette](../../docs/desktop/dev-palette.md): the DEV panel of a development app, and your own sections in it
 - [auto-updater](../../docs/desktop/auto-updater.md) — startup + periodic checks, 30-day max-age gate, dev simulation
 - [analytics](../../docs/desktop/analytics.md) — GA4 Measurement Protocol with cross-platform `uuidv5` identity (same human → same `user_id` across desktop/web/backend)
+- [push](../../docs/desktop/push.md): notifications to your phone app, from the app on your own computer
 - [context](../../docs/desktop/context.md) — runtime info block (geolocation, client, session, app) — @omega.js/backend-shaped
 - [usage](../../docs/desktop/usage.md) — opens / hoursTotal / hoursThisSession; clean-exit accumulation
 - [remote-config](../../docs/desktop/remote-config.md) — "hot config" fetched from brand site for runtime flag flips without re-releases

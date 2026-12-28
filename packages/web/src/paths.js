@@ -20,9 +20,8 @@ const PATHS = {
 };
 
 /**
- * Resolve the @omega.js/client entry (the `@omega.js/client` esbuild alias target).
- * In the monorepo this resolves the workspace package; published tarballs
- * carry a vendored copy (publish wiring is a later gated step).
+ * Resolve the @omega.js/client entry: the copy every bundle takes, whose versions the
+ * build writes down and whose dist `omega dev` watches.
  * @returns {string} absolute path to the client entry module
  */
 function resolveClientEntry() {

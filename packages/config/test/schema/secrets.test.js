@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { findSecretKeys, SECRET_KEY_PATTERN } = require('../../src/index.js');
+const { isSecretKey } = require('@omega.js/config/secrets');
 
 describe('secrets', () => {
   test('flags secret-shaped keys at any depth, case-insensitive', () => {
@@ -64,6 +65,12 @@ describe('secrets', () => {
     ]) {
       assert.ok(found.includes(expected), `missing ${expected}`);
     }
+  });
+
+  test('one name is asked for as a whole config is: a secret shape is one, a public credential is none', () => {
+    const names = ['password', 'newPassword', 'refresh_token', 'secretKey', 'email', 'publishableKey', 'passwordHint'];
+
+    assert.deepStrictEqual(names.map((name) => isSecretKey(name)), [true, true, true, true, false, false, false]);
   });
 
   test('public key shapes still pass: vapidKey, siteKey, apiKey', () => {

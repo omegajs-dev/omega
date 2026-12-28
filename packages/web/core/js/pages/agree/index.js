@@ -74,7 +74,7 @@ export default async function () {
       }
     } catch (error) {
       // The line stays on the page, where the form's own notice goes away
-      if (isStillHere(uid)) {
+      if (await isStillHere(uid)) {
         say(error.message);
       }
 
@@ -83,7 +83,7 @@ export default async function () {
 
     trackTerms('agree');
 
-    if (isStillHere(uid)) {
+    if (await isStillHere(uid)) {
       followReturnUrl();
     }
   });
@@ -119,7 +119,7 @@ export default async function () {
     }
   });
 
-  omega.auth.listen({}, ({ user }, last) => {
+  omega.auth.listen({ saved: false }, ({ user }, last) => {
     // The same person, a changed account say
     if (last?.user.uid === user.uid) {
       return;
@@ -147,7 +147,7 @@ function trackTerms(action) {
 // the page stays as it is, and its form asks again
 async function sendOnWhoAgreed({ uid }) {
   try {
-    if (await omega.auth.settleTerms() && isStillHere(uid)) {
+    if (await omega.auth.settleTerms() && await isStillHere(uid)) {
       followReturnUrl();
     }
   } catch (error) {

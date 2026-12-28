@@ -37,7 +37,7 @@ export default async ({ ctx, omega, data }) => {
 
   // Check spam filter using local storage
   const storage = omega.storage({ temporary: true });
-  const ipPath = ['api:general:email', 'ips', ctx.request.geolocation.ip || 'unknown'];
+  const ipPath = ['api:general:email', 'ips', ctx.usage.forKey(ctx.request.geolocation.ip).key];
   const emailPath = ['api:general:email', 'emails', data.email];
 
   const ipData = storage.get(ipPath).value() || {};

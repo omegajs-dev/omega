@@ -154,6 +154,32 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.auth.signup.maxPerIpPerDay has wrong type') && e.includes('integer')));
   });
 
+  test('usage.signedOut.maxPerDay: a backend that names none has 2000, one it names is used, and anything but a whole number over 0 fails its load', () => {
+    const key = 'config.usage.signedOut.maxPerDay';
+    const load = (usage) => loadStaged(`{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend'${usage} } } }`, 'backend');
+    const loadWith = (value) => load(`, usage: { signedOut: { maxPerDay: ${value} } }`);
+
+    const unset = load('');
+    assert.deepStrictEqual(unset.errors, []);
+    assert.strictEqual(unset.config.usage?.signedOut?.maxPerDay, 2000);
+
+    const named = loadWith(50000);
+    assert.deepStrictEqual(named.errors, []);
+    assert.strictEqual(named.config.usage.signedOut.maxPerDay, 50000);
+
+    for (const [value, finding] of [
+      ['0', `${key} 0 is below the minimum 1`],
+      ['-1', `${key} -1 is below the minimum 1`],
+      ['\'10\'', `${key} has wrong type: got string, expected integer`],
+      ['false', `${key} has wrong type: got boolean, expected integer`],
+      ['null', `${key} has wrong type: got null, expected integer`],
+    ]) {
+      const { errors } = loadWith(value);
+      assert.strictEqual(errors.length, 1, `${value}: ${errors.join(' | ')}`);
+      assert.ok(errors[0].startsWith(finding), errors[0]);
+    }
+  });
+
   test('connections.<provider>.max is a positive whole number, on a packaged provider and a brand\'s own', () => {
     for (const provider of ['google', 'house-sso']) {
       for (const max of [0, 1.5]) {

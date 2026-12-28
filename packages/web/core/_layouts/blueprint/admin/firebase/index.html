@@ -195,17 +195,20 @@ config:
 
           <!-- JSON Editor (hidden by default) -->
           <div id="doc-editor-wrapper" class="d-none p-3">
-            <textarea class="form-control json-editor" id="doc-json-editor"></textarea>
-            <div id="doc-editor-error" class="text-danger small mt-2 d-none"></div>
-            <div class="d-flex gap-2 mt-3">
-              <button class="btn btn-sm btn-adaptive" id="btn-save-doc">
-                <i class="fa-solid fa-floppy-disk fa-sm me-1"></i>
-                Save
-              </button>
-              <button class="btn btn-sm btn-outline-adaptive" id="btn-cancel-edit">
-                Cancel
-              </button>
-            </div>
+            <form id="doc-edit-form" data-form-state="initializing" onsubmit="return false">
+              <div class="mb-3">
+                <textarea class="form-control json-editor" id="doc-json-editor" name="document"></textarea>
+              </div>
+              <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-sm btn-adaptive" id="btn-save-doc">
+                  <i class="fa-solid fa-floppy-disk fa-sm me-1"></i>
+                  Save
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-adaptive" id="btn-cancel-edit">
+                  Cancel
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       </div>

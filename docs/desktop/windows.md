@@ -108,9 +108,10 @@ The `main` window's X button **hides instead of closes** by default. Real quit o
 
 - `Cmd+Q` (macOS standard `role: 'quit'` accelerator)
 - Menu Quit (`main/quit` on mac, `file/quit` on win/linux)
+- Menu Relaunch (`main/relaunch`), and `omega.relaunch()`
 - Tray Quit (`quit` item)
 - Auto-updater install (`autoUpdater.installNow()`)
-- Programmatic `omega.quit({ force: true })`
+- Programmatic `omega.quit()`
 
 The window-manager close handler checks three flags before deciding to swallow vs let through:
 
@@ -121,6 +122,22 @@ The window-manager close handler checks three flags before deciding to swallow v
 | `win._emForceClose` | `omega.windows.close(name)` | Per-window override. |
 
 Other named windows default to `hideOnClose: false` (X actually closes). Override per window via config or call-site overrides.
+
+## A form somebody typed in
+
+- **A window asks before it goes with a form half filled in**: "Leave without saving?", with "Stay" and "Leave". "Stay" is the default, and Escape means it too. The form manager's `warnOnUnsavedChanges` says which forms ask, and it is on by default ([client/modules.md](../client/modules.md#forms-form-managerjs-field-errorjs-form-focusjs-file-acceptjs-form-secretsjs-form-fieldsjs)).
+- The question comes when the window is closed, when the app quits or relaunches, and when the page is reloaded or goes to another page.
+- **A quit asks before the first window closes**, one question for each window with typed text. The first "Stay" ends it, and every window and every text is as it was.
+  - A window that is hidden or minimized is brought up to be asked about.
+  - `before-quit` comes again when the quit goes on, so it can come several times for one quit ([restart-manager.md](restart-manager.md#lifecycle-what-this-lib-does)).
+- **"Stay" calls off what it came from**: the quit, a relaunch or `omega.windows.close(name)`.
+  - The X of a window that hides on close hides it again after that.
+  - The next quit does not start the app again.
+- A page hears `beforeunload` for a quit that is then called off, as in a browser. Tidy nothing up there.
+- A `main` window that hides on its X keeps its page and its text, and asks nothing. Neither does a form nobody touched, or one that was sent.
+- **A forced quit asks nobody**, and typed text goes: `omega.quit({ force: true })`, `omega.relaunch({ force: true })`, and the install of a downloaded update. A relaunch with an update downloaded is such an install.
+- A test run that keeps its windows out of sight asks nobody either.
+- Only a window made by `omega.windows.create()` asks. One you make with `new BrowserWindow()` answers Electron's `will-prevent-unload` itself, or it stays open and says nothing.
 
 ## Bounds persistence
 

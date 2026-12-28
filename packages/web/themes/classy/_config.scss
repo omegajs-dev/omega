@@ -120,7 +120,7 @@ $input-placeholder-color: #a1a19e !default;
 $card-border-color: $classy-line-light !default;
 $card-border-radius: $border-radius-lg !default;
 $card-cap-bg: transparent !default;
-$card-bg: $classy-surface-light !default;
+$card-bg: var(--omega-surface) !default; // the sheet of a page repeats it in both modes
 
 $dropdown-border-radius: $border-radius-lg !default;
 $dropdown-border-color: $classy-line-light !default;

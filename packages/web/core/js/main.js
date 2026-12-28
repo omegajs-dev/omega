@@ -5,6 +5,7 @@ import lazyLoadingModule from '__main_assets__/js/core/lazy-loading.js';
 import queryStringsModule from '__main_assets__/js/core/query-strings.js';
 import serviceWorkerModule from '__main_assets__/js/core/service-worker.js';
 import languageSwitcherModule from '__main_assets__/js/core/language-switcher.js';
+import topbarSearchModule from '__main_assets__/js/core/topbar-search.js';
 import completeModule from '__main_assets__/js/core/complete.js';
 import { setupPasswordToggle } from '__main_assets__/js/libs/auth/password-toggle.js';
 import { setupAlertDismiss } from '__main_assets__/js/libs/alert-dismiss.js';
@@ -72,6 +73,9 @@ const MODULES = [
   // `data-omega-copy` button is wired on every page, including the rows a
   // page module renders after boot
   { name: 'copy', load: () => setupCopy() },
+
+  // The app top bar's search box, on a page whose top bar data asks for one
+  { name: 'topbar-search.js', load: (context) => topbarSearchModule(context) },
 
   // Dev palette: the yellow DEV pull-tab (persona switcher + quick links).
   // Development only, and never INSIDE a frame: the showcase gallery stacks one

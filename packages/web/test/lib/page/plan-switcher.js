@@ -3,6 +3,7 @@
  * clicked as a visitor does, and what it shows read back as plain data.
  */
 import { press, settled } from './billing.js';
+import { errorIn } from './form-error.js';
 
 const byId = (id) => document.getElementById(id);
 const words = ($el) => ($el ? $el.textContent.replace(/\s+/g, ' ').trim() : null);
@@ -37,6 +38,16 @@ export async function clickCard(productId, area) {
 
   $part.click();
   await settled();
+}
+
+/** Press the dialog's own button, which sends its form. */
+export function send() {
+  byId('change-plan-form').querySelector('[type="submit"]').click();
+}
+
+/** The form's own state, and the error it shows, null without one. */
+export function form() {
+  return { state: byId('change-plan-form').dataset.formState, error: errorIn('#change-plan-form') };
 }
 
 function readCard($option) {
@@ -81,7 +92,6 @@ export function read() {
     text: words(byId('change-plan-options')),
     selection: $picked && { productId: $picked.value, frequency: $picked.dataset.frequency },
     changes,
-    confirmDisabled: byId('change-plan-confirm-btn').disabled,
     tooltips: tooltips().filter(($el) => bootstrap.Tooltip.getInstance($el)).length,
     cadence: {
       hidden: $cadence.classList.contains('d-none'),

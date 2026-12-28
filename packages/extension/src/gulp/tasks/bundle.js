@@ -18,8 +18,7 @@
 // Libraries
 const build = require('../../build.js');
 const logger = build.logger('bundle');
-const watcherLogger = build.logger('bundle:watcher');
-const { watch, series } = require('gulp');
+const { series } = require('gulp');
 const glob = require('glob').globSync;
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -28,6 +27,7 @@ const version = require('wonderful-version');
 const { bundle, formatBytes } = require('@omega.js/devkit/bundle');
 const { emptyModulesPlugin } = require('@omega.js/devkit/empty-modules-plugin');
 const { resolveThemeId } = require('../../lib/theme.js');
+const { watchTask } = require('../../utils/watch-task.js');
 const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, envPorts, clientConfig, targetNameFromDir, hasTargetOfType, missingEnvKeys } = require('@omega.js/config');
 const { bakeKeys } = require('@omega.js/config/env-delivery');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
@@ -139,7 +139,6 @@ const watchInput = [
   `${rootPathPackage}/../client/src`,
 ];
 
-const delay = 250;
 const compiled = {};
 
 /**
@@ -407,28 +406,6 @@ function bundleTask(complete) {
     .catch((e) => build.reportBuildError(Object.assign(e, { plugin: 'Bundle' }), complete));
 }
 
-// Watcher task
-function bundleWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Log
-  watcherLogger.log('Watching for changes...');
-
-  // Watch for changes
-  watch(watchInput, { delay: delay, dot: true }, bundleTask)
-  .on('change', (path) => {
-    // Log
-    watcherLogger.log(`File changed (${path})`);
-  });
-
-  // Complete
-  return complete();
-}
-
 function updateEntryPoints(inputArray) {
   // Get all JS files
   const files = glob(inputArray).map((f) => path.resolve(f));
@@ -512,7 +489,7 @@ function getTemplateReplaceOptions() {
 }
 
 // Default Task
-module.exports = series(bundleTask, bundleWatcher);
+module.exports = series(bundleTask, watchTask('bundle', watchInput, bundleTask));
 
 // The syntax floor and the browser Node-builtin shim list, pinned by
 // test/build/bundle/syntax-floor.test.js. The `%%%key%%%` pass and the

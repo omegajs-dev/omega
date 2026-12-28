@@ -5,8 +5,8 @@
  * relative to the repo ROOT lands outside the site and never builds.
  *
  * These run the real handlers and read the request Octokit would have sent: the
- * tree the create route commits, the file the repo-content route writes, and
- * the workflow the publish dispatches. The last case runs a sandbox brand
+ * tree the create route commits, the file the repo-content route writes, what the
+ * delete route takes away, and the workflow each dispatches. One case runs a sandbox brand
  * shaped like the monorepo's own, built in a temp dir so the suite resolves
  * inside a published install too.
  */
@@ -18,13 +18,20 @@ const {
   ONE_WEBSITE,
   TWO_WEBSITES,
   EXISTING_POST,
+  answerOf,
+  callOf,
   cmsOmega,
   githubDouble,
+  postFile,
+  readAgainst,
   createAgainst,
   editAgainst,
   writeAgainst,
+  deleteAgainst,
 } = require('../../../lib/_cms-target-harness.js');
+const { githubRepo, headOf, isBuild, isWrite, refuse } = require('../../../lib/_github-repo.js');
 const { LIVE_BRAND_ID } = require('../../../lib/_live-repo.js');
+const { SNAPSHOT_REF } = require('../../../../dist/vendor/devkit/deploy.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/backend/test');
 
@@ -116,6 +123,31 @@ describe('CMS routes: every commit lands inside the web target', () => {
     assert.strictEqual(github.calls.length, 0, 'nothing may reach GitHub before the target is known');
   });
 
+  test('delete-takes-the-post-and-its-images-from-the-named-target-alone', async () => {
+    // The two websites hold a post of the same name with the same id, each with its own picture
+    const [web, community] = ['web', 'community'].map((target) => ({
+      [`targets/${target}/src/_posts/2026/guest/2026-01-14-a-post.md`]: postFile(),
+      [`targets/${target}/src/assets/images/blog/post-1234/a-post.jpg`]: `The picture on ${target}`,
+    }));
+    const github = githubRepo({ main: { ...web, ...community }, [SNAPSHOT_REF]: { ...web, ...community } });
+    const [path] = Object.keys(community);
+    const run = await deleteAgainst(TWO_WEBSITES, { path, target: 'community' }, { github });
+
+    assert.deepStrictEqual(answerOf(run), { code: 200, body: { path, target: 'community', deleted: true, deployDispatched: true } });
+    assert.deepStrictEqual([github.files('main'), github.files(SNAPSHOT_REF)], [web, web]);
+    assert.deepStrictEqual(run.calls.filter(isBuild).map(({ url }) => url.split('/actions/workflows/')[1]), ['community-build.yml/dispatches']);
+  });
+
+  test('delete-refuses-an-unnamed-or-unknown-target-when-the-brand-runs-several', async () => {
+    for (const [target, message] of [[undefined, /Missing required parameter: target.*\[web, community\]/], ['blog', /Unknown target "blog".*\[web, community\]/]]) {
+      const run = await deleteAgainst(TWO_WEBSITES, { path: EXISTING_POST, target }, { github: githubRepo({ main: { [EXISTING_POST]: postFile() } }) });
+
+      assert.strictEqual(run.sent.code, 400);
+      assert.match(run.sent.body, message);
+      assert.deepStrictEqual(run.calls, [], 'nothing may reach GitHub before the target is known');
+    }
+  });
+
   test('the-sandbox-brand-config-lands-under-targets-web', async () => {
     // A sandbox brand shaped like the monorepo's own (a brand layer naming both
     // targets, a backend LOCAL layer under targets/backend), booted from its
@@ -190,6 +222,64 @@ describe('CMS routes: the address names the one post that is written', () => {
       assert.strictEqual(path.basename(committedTree(run.calls)[1].path).replace(/^\d{4}-\d{2}-\d{2}-/, ''), file);
     });
   }
+});
+
+describe('CMS routes: a create commits to main only when there is no master', () => {
+  test('a look for master that GitHub refuses is a 500 with the reason, and nothing is written, though there is a main', async () => {
+    const github = githubDouble();
+    const isMaster = headOf('master');
+    const fetch = async (url, init) => (isMaster(callOf(url, init)) ? refuse(401, 'Bad credentials')() : github.fetch(url, init));
+    const { sent, calls } = await createAgainst(ONE_WEBSITE, {}, { github: { ...github, fetch } });
+
+    assert.strictEqual(sent.code, 500, JSON.stringify(sent.body));
+    assert.ok(sent.body.includes('Bad credentials'), sent.body);
+    assert.deepStrictEqual(calls.filter(isWrite), []);
+  });
+});
+
+describe('CMS routes: the file a create writes', () => {
+  /** Create a post, and answer its file as it was committed: `{ file, text }`. */
+  const createdPost = async (words) => {
+    const { sent, calls } = await createAgainst(ONE_WEBSITE, words);
+
+    assert.strictEqual(sent.code, 200, `the create should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+
+    // The post itself is the last file written, after its pictures
+    const blob = calls.filter((call) => call.url.endsWith('/git/blobs')).at(-1);
+
+    return { file: committedTree(calls).at(-1).path, text: Buffer.from(blob.body.content, 'base64').toString() };
+  };
+
+  test('a post of plain words has them as they are', async () => {
+    const { text } = await createdPost({ layout: 'blueprint/blog/post', author: 'ada', tags: ['one', 'two'], categories: [], source: 'https://news.test/story' });
+
+    assert.deepStrictEqual(text.split('\n'), [
+      '---',
+      'layout: blueprint/blog/post',
+      '',
+      'post:',
+      '  title: "A Post"',
+      '  description: "A post about posting"',
+      '  author: ada',
+      '  id: 1234',
+      '  tags: ["one","two"]',
+      '  categories: []',
+      '  source: https://news.test/story',
+      '---',
+      '',
+      'The body of the post.',
+      '',
+    ]);
+  });
+
+  test('words YAML has a use for are read back as they were sent', async () => {
+    const words = { title: 'Say "hi": the C:\\new folder', description: 'A "quoted" word: and a \\ too', author: '@ada', source: 'News: a "site"' };
+    const { file, text } = await createdPost(words);
+    const { body: { title, description, author, source, id } } = answerOf(await readAgainst(ONE_WEBSITE, { url: 'https://acme.com/blog/a-post' }, githubDouble({ contents: { [file]: text } })));
+
+    // A delete finds the post's pictures by the id, which one unreadable word would hide
+    assert.deepStrictEqual({ title, description, author, source, id }, { ...words, id: 1234 });
+  });
 });
 
 describe('CMS routes: only a "# <title>" heading line of its own leaves the body', () => {

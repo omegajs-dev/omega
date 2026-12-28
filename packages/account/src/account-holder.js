@@ -3,14 +3,14 @@
  * page, desktop's main process, the extension's worker. A target adds three things: where an
  * account comes from (it hands what it read to the function `begin()` answers), where the
  * saved copy of it is kept (`_readSaved` and `_writeSaved`), and what it updates before its
- * listeners hear (`_beforeListeners`).
+ * listeners hear (`_beforeListeners`, and `_beforeSaved` for a saved account).
  *
  * Who hears which change, and what lands when a read fails: docs/client/modules.md.
  */
 const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 const { fetchAccount } = require('./fetch-account.js');
 const { identityOf } = require('./profile.js');
-const { restoreAccount, savedAccount } = require('./saved-account.js');
+const { holdsRecord, restoreAccount, savedAccount } = require('./saved-account.js');
 const { signOutSession } = require('./session-user.js');
 const { renewalDate } = require('./subscription.js');
 const User = require('./user.js');
@@ -31,19 +31,26 @@ class AccountHolder {
   constructor({ logger = console } = {}) {
     this.logger = logger;
 
-    // Whoever listens, `{ callback, last }`: `last` is the state that one heard last, or null
+    // Whoever listens, `{ callback, hearsSaved, last }`: `last` is the state that one heard
+    // last, or null
     this._listeners = [];
 
     // The account as one `User`, never null: signed out until an account lands, and replaced
     // at each change before anything reads it
     this.user = new User();
 
-    // The newest landed state, `{ user, denied, stale }`, or null until the first one lands.
+    // The newest landed state, `{ user, denied, stale, saved }`, or null until the first one lands.
     // `denied` is true when the rules refused the read, never for a record not written yet.
     // `stale` is true for an account that could not be read: `user` is the last one known.
+    // `saved` is false: a saved account is told and never lands.
     this.state = null;
 
-    // The state the listeners heard last: the counters alone replace `state` and not this
+    // The saved state told for the newest sign-in: null where none was, and once their account
+    // has landed or somebody else begins
+    this._savedState = null;
+
+    // The state the listeners heard last, a saved one included: the counters alone replace
+    // `state` and not this
     this._heard = null;
 
     // What was read last, as it was read, or what a failed read left in place:
@@ -85,10 +92,11 @@ class AccountHolder {
   }
 
   /**
-   * Listen for the account: every change of it after this call, plus a catch-up with the
-   * state already landed, delivered after listen() returns. A change of the counters alone
-   * (`COUNTER_KEYS`) calls nobody.
-   * @param {object|Function} [options] - no option exists; may be left out
+   * Listen for the account: the saved one at once, then the one that was read and every change
+   * of it. What is there already is caught up with after listen() returns. A change of the
+   * counters alone (`COUNTER_KEYS`) calls nobody.
+   * @param {object|Function} [options] - may be left out
+   * @param {boolean} [options.saved] - false to hear no saved account, for whoever acts and does not only draw
    * @param {function(object, object|null): void} callback - called with the state, and the one
    *   this listener heard before it: null at its first call
    * @returns {Function} the unsubscribe
@@ -105,16 +113,17 @@ class AccountHolder {
       throw new Error('omega.auth.listen() hears every change. For one answer: await omega.auth.getUser()');
     }
 
-    const listener = { callback, last: null };
-    const heard = this._heard;
+    const listener = { callback, hearsSaved: options.saved !== false, last: null };
+    const newest = () => (listener.hearsSaved && this._savedState) || this.state;
 
     this._listeners.push(listener);
 
-    if (heard) {
+    if (newest()) {
       Promise.resolve().then(() => {
-        // Not one that unsubscribed, or that a newer state has reached first
-        if (this._heard === heard && this._listeners.includes(listener)) {
-          this._deliver(listener);
+        // Not one that unsubscribed, or that a newer state has reached first. A saved account
+        // can be over by now, with nothing landed yet
+        if (newest() && !listener.last && this._listeners.includes(listener)) {
+          this._deliver(listener, newest());
         }
       });
     }
@@ -125,7 +134,8 @@ class AccountHolder {
   }
 
   /**
-   * Start a new sign-in, or a sign-out with null. Nothing lands until its answer does.
+   * Start a new sign-in, or a sign-out with null. The listeners hear the saved account of this
+   * person before it returns, and nothing lands until its answer does.
    * @param {object|null} identity - who signed in, a Firebase user as it is or what `_identity` made of one
    * @returns {Function} lands what was read for them, as often as it is read: `{ document }`,
    *   `{ denied: true }` or `{ failed: true }`. It does nothing once a newer sign-in began.
@@ -137,6 +147,7 @@ class AccountHolder {
     this._landing ||= deferred();
     this._logPerson(signIn.identity);
     this._savePerson(signIn.identity);
+    this._tellSaved(signIn.identity);
 
     return (read) => {
       if (this._newest === signIn) {
@@ -239,6 +250,38 @@ class AccountHolder {
     }
   }
 
+  // Tell the saved account of whoever begins, once, while theirs has not landed here. A copy
+  // that holds no record is told to nobody: Basic would be a guess
+  _tellSaved(identity) {
+    const uid = identity?.uid;
+
+    if (this._savedState && this._savedState.user.uid === uid) {
+      return;
+    }
+
+    this._savedState = null;
+
+    // Theirs is the account that is here. Whoever has heard of somebody else since hears of it again
+    if (this._read && this._read.identity?.uid === uid) {
+      if (this._heard.saved) {
+        this._put();
+      }
+
+      return;
+    }
+
+    const saved = this._readSaved();
+    const user = holdsRecord(saved) ? restoreAccount(saved, identity) : null;
+
+    if (!user) {
+      return;
+    }
+
+    this._savedState = { user, denied: false, stale: false, saved: true };
+    this._beforeSaved();
+    this._tell(this._savedState);
+  }
+
   // The identity of a Firebase user, null for nobody
   _identity(user) {
     return identityOf(user);
@@ -269,13 +312,15 @@ class AccountHolder {
       this._awaitRenewal();
     }
 
-    // `begin()` has saved a sign-out already, and a kept account is never saved
-    if (isNews && identity && !next.stale) {
+    // `begin()` has saved a sign-out already, and a kept account is never saved. A person who comes
+    // back after somebody else has a copy with no record in it
+    if (identity && !next.stale && (isNews || !holdsRecord(this._readSaved()))) {
       this._writeSaved(savedAccount(this.user, { isRead: !next.denied }));
     }
 
     this._landing?.resolve();
     this._landing = null;
+    this._savedState = null;
 
     if (isChanged) {
       this._put(isNews);
@@ -331,18 +376,23 @@ class AccountHolder {
   // Put the account that is here in place for whoever reads it, and tell the listeners when
   // it is news to them
   _put(isNews = true) {
-    this.state = { user: this.user, denied: this._read.denied, stale: this._read.stale };
+    this.state = { user: this.user, denied: this._read.denied, stale: this._read.stale, saved: false };
     this._beforeListeners(isNews);
 
-    if (!isNews) {
-      return;
+    if (isNews) {
+      this._tell(this.state);
     }
+  }
 
-    this._heard = this.state;
+  // Tell a state to whoever hears its kind
+  _tell(state) {
+    this._heard = state;
 
     // Iterate a copy: a listener may set another one while it is being called
     for (const listener of [...this._listeners]) {
-      this._deliver(listener);
+      if (listener.hearsSaved || !state.saved) {
+        this._deliver(listener, state);
+      }
     }
   }
 
@@ -350,24 +400,26 @@ class AccountHolder {
   // place when the counters alone changed (`isNews` false)
   _beforeListeners() {}
 
-  // The copy this target keeps of the person signed in, for a start that cannot read their
-  // account: what was saved last (null for nobody), and saving it. Answered at once, since a
-  // read that failed lands at once.
+  // The same for a saved account, which is in `_savedState` alone
+  _beforeSaved() {}
+
+  // The copy this target keeps of the person signed in: what was saved last (null for nobody),
+  // and saving it. Answered at once, since it is told the moment somebody begins.
   _readSaved() {
     return null;
   }
 
   _writeSaved() {}
 
-  // Hand the landed state to one listener, beside the one it heard before; a throwing
-  // listener never stops the others
-  _deliver(listener) {
+  // Hand a state to one listener, beside the one it heard before; a throwing listener never
+  // stops the others
+  _deliver(listener, state) {
     const { callback, last } = listener;
 
-    listener.last = this.state;
+    listener.last = state;
 
     try {
-      callback(this.state, last);
+      callback(state, last);
     } catch (error) {
       this.logger.error('Auth state callback error:', error);
     }
@@ -377,16 +429,20 @@ class AccountHolder {
   // else, the signed-out user lands at once, so `user` never claims a session that is over.
   // For a target that reads the account a while after Firebase has named who signed in.
   _keepOnly(identity) {
-    const held = this._read?.identity;
+    // A saved account the listeners were told is theirs too
+    const held = this._savedState?.user ?? this._read?.identity;
+    const landing = this._landing;
 
     if (!identity || (held && held.uid !== identity.uid)) {
+      // Whoever waits already is no part of this landing when somebody else comes
+      this._landing = identity ? null : landing;
       this.begin(null)({ document: {} });
     }
 
     // Their own account is still to be read, so whoever waits for the person waits on: nobody
     // is no answer between two people
     if (identity && held?.uid !== identity.uid) {
-      this._landing ||= deferred();
+      this._landing ||= landing ?? deferred();
     }
   }
 }

@@ -40,6 +40,11 @@ module.exports = async (options) => {
     console.log(`  Targets     ${report.targets.map((entry) => `${entry.name} ${chalk.dim(`(${entry.type})`)}`).join(', ')}`);
   }
 
+  for (const { environment, keyId, path } of report.pushKeys) {
+    const held = path ? `${keyId} ${chalk.dim(`(${path})`)}` : `none here ${chalk.dim('(npm run manage gets it)')}`;
+    console.log(`  Push key    ${environment} ${held}`);
+  }
+
   for (const [key, label] of GAP_LABELS) {
     if (report.missing[key].length === 0) continue;
     console.log(`  ${chalk.yellow(label)}:`);

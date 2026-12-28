@@ -1,5 +1,6 @@
-// Main finds out by itself who is signed in and what they pay for: at a start with a saved session, after
-// a sign-in by link, with no backend to reach, and when the date of a plan comes.
+// Main finds out by itself who is signed in and what they pay for: at a start with a saved session, whose
+// saved account its listeners hear first, after a sign-in by link, with no backend to reach, and when the
+// date of a plan comes.
 //
 // Firebase is the suite's own Auth emulator, its session kept in a store of the case's that a real sign-in
 // has filled, and the backend is a server in the app, which a case holds back or breaks. A start is auth's
@@ -17,7 +18,9 @@ const { linkApp, BRAND_ID } = require('../../lib/_link-app.js');
 const RULES = "rules_version = '2'; service cloud.firestore { match /databases/{db}/documents { match /{document=**} { allow read, write: if false; } } }";
 
 // What a listener of main's is told of a person, and of nobody.
-const told = ({ uid }, plan, { stale = false } = {}) => ({ uid, plan, stale, denied: false });
+const told = ({ uid }, plan, { stale = false, isSaved = false } = {}) => ({ uid, plan, stale, denied: false, isSaved });
+// What it is told first at a start of an app that person has signed in to, before the backend has answered.
+const saved = (person) => told(person, 'pro', { isSaved: true });
 const NOBODY = told({ uid: null }, 'basic');
 
 describe('main restores its account by itself', { skip: fixtureOnly() || needs('firebase', 'java') }, () => {
@@ -122,7 +125,7 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
       });
 
       const heard = [];
-      auth.listen(({ user, stale, denied }) => heard.push({ uid: user.uid, plan: user.plan, stale, denied }));
+      auth.listen(({ user, stale, denied, saved: isSaved }) => heard.push({ uid: user.uid, plan: user.plan, stale, denied, isSaved: isSaved === true }));
       await auth.initialize(omega);
       return heard;
     }
@@ -138,11 +141,14 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
       return kept;
     }
 
-    /** Such an app, opened again, whose read of the account has reached the backend and waits there for `release()`. */
-    async function readingAgain(person) {
+    /**
+     * Such an app, opened again, whose read of the account has reached the backend and waits there for `release()`.
+     * <id> is the plan of their record by then.
+     */
+    async function readingAgain(person, id = 'pro') {
       const kept = await signedInBefore(person);
       const { promise, resolve: release } = Promise.withResolvers();
-      backend[person.uid].until = promise;
+      backend[person.uid] = { record: plan(id), until: promise };
       const before = reads.length;
       const heard = await start(kept);
       await waitFor(() => reads.length > before);
@@ -166,8 +172,8 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
     const closeWindows = () => wins.splice(0).forEach((win) => win.destroy());
 
     // ─── A start ───
-    inAppTest('an app that starts with a saved session and no window lands the person and their plan, and until then holds no account and tells nobody', async () => {
-      const { heard, release } = await readingAgain(given.ada);
+    inAppTest('an app that starts with a saved session and no window tells its listeners the saved plan first, and once the backend has answered lands the person and the plan of now', async () => {
+      const { heard, release } = await readingAgain(given.ada, 'max');
       const meanwhile = { state: omega.auth.state, heard: heard.slice() };
 
       release();
@@ -176,7 +182,7 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
       await turn();
       return { meanwhile, settled: { uid, plan: id }, heard, windows: require('electron').BrowserWindow.getAllWindows().length };
     }, (value) => assert.deepStrictEqual(value, {
-      meanwhile: { state: null, heard: [] }, settled: { uid: ada.uid, plan: 'pro' }, heard: [told(ada, 'pro')], windows: 0,
+      meanwhile: { state: null, heard: [saved(ada)] }, settled: { uid: ada.uid, plan: 'max' }, heard: [saved(ada), told(ada, 'max')], windows: 0,
     }));
 
     inAppTest('with nobody signed in `settled` ends with the signed-out user, and the backend is asked nothing', async () => {
@@ -199,7 +205,7 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
         await omega.auth.settled;
         await turn();
         return heard;
-      }, (heard) => assert.deepStrictEqual(heard, [told(ada, id, { stale: true })]));
+      }, (heard) => assert.deepStrictEqual(heard, [...(isKept ? [saved(ada)] : []), told(ada, id, { stale: true })]));
     }
 
     inAppTest('a sign-in by link with no window open lands the account', async () => {
@@ -248,7 +254,7 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
       } finally {
         closeWindows();
       }
-    }, (value) => assert.deepStrictEqual(value, { accepted: true, heard: [told(ada, 'max')] }));
+    }, (value) => assert.deepStrictEqual(value, { accepted: true, heard: [saved(ada), told(ada, 'max')] }));
 
     inAppTest('the answer for a person who has signed out meanwhile never lands', async () => {
       const { heard, release } = await readingAgain(given.ada);
@@ -256,17 +262,17 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
       release();
       await arrived();
       return heard;
-    }, (heard) => assert.deepStrictEqual(heard, [NOBODY]));
+    }, (heard) => assert.deepStrictEqual(heard, [saved(ada), NOBODY]));
 
     inAppTest('the answer for a person after whom somebody else has signed in never lands', async () => {
       const { heard, release } = await readingAgain(given.ada);
       backend[given.bob.uid] = { record: plan('basic') };
       await omega.auth.signInWithCustomToken(tokenOf(given.bob));
-      await waitFor(() => heard.length > 0);
+      await waitFor(() => heard.some(({ uid }) => uid === given.bob.uid));
       release();
       await arrived();
       return heard;
-    }, (heard) => assert.deepStrictEqual(heard, [told(bob, 'basic')]));
+    }, (heard) => assert.deepStrictEqual(heard, [saved(ada), NOBODY, told(bob, 'basic')], 'ada goes before the account of bob is read'));
 
     // ─── A sign-out while Firebase still looks for the session ───
     inAppTest('a sign-out asked while main still restores its session holds: the person is not back, nor at the next start', async () => {
@@ -326,10 +332,10 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
         await omega.auth.settled;
 
         whenAsked();
-        await waitFor(() => heard.length > 1, { timeout: 15000 });
+        await waitFor(() => heard.length > 2, { timeout: 15000 });
         await arrived();
         return { heard, asked: reads.length - before };
-      }, (value) => assert.deepStrictEqual(value, { heard: [told(ada, 'pro'), told(ada, id, { stale: !isRenewed })], asked: 2 }));
+      }, (value) => assert.deepStrictEqual(value, { heard: [saved(ada), told(ada, 'pro'), told(ada, id, { stale: !isRenewed })], asked: 2 }));
 
       inAppTest(`it asks for a plan it only kept as well, having started with no backend to reach: ${named}`, async () => {
         const kept = await signedInBefore(given.ada);
@@ -341,10 +347,10 @@ describe('main restores its account by itself', { skip: fixtureOnly() || needs('
         // The backend is there again, and nothing but the date has main ask
         whenAsked();
         env({ OMEGA_HOSTING_PORT: String(api) });
-        await waitFor(() => heard.length > 1, { timeout: 15000 });
+        await waitFor(() => heard.length > 2, { timeout: 15000 });
         await arrived();
         return { heard, asked: reads.length - before };
-      }, (value) => assert.deepStrictEqual(value, { heard: [told(ada, 'pro', { stale: true }), told(ada, id, { stale: !isRenewed })], asked: 1 }));
+      }, (value) => assert.deepStrictEqual(value, { heard: [saved(ada), told(ada, 'pro', { stale: true }), told(ada, id, { stale: !isRenewed })], asked: 1 }));
     }
   });
 

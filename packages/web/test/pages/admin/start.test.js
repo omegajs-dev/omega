@@ -57,7 +57,7 @@ describe('admin-start, with an admin', { skip: RULES_SKIP || needs('firebase', '
   });
   after(() => firebase?.stop());
 
-  const USERS = 'GET /omega/admin/users/list';
+  const USERS = 'GET /omega/admin/users';
   const [NEW_VERT, SAVED_VERT] = ['POST /omega/verts', 'PUT /omega/verts'];
 
   // The dialog an admin writes in on each page, the button that opens it, and what the page lists.

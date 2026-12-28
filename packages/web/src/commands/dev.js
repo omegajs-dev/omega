@@ -28,6 +28,7 @@ const { watchEnvChain } = require('@omega.js/devkit/env-watch');
 const { ensureLocalHttpsCerts, startLocalHttpsProxy, mkcertInstallHint } = require('@omega.js/devkit/local-https');
 const { exitOnStop } = require('@omega.js/devkit/stop-signals');
 const { isInside } = require('@omega.js/devkit/typed-path');
+const { watchFiles } = require('@omega.js/devkit/watch');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { watchInBatches } = require('./lib/watch-batches.js');
@@ -47,14 +48,9 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 
 const logger = new Logger('dev');
 
-const WATCH_DEBOUNCE_MS = 250;
 // The rescan lane settles faster than the asset lane: a scan is a readdir, and
 // the sooner it lands the sooner a permalink collision is on screen.
-const RESCAN_DEBOUNCE_MS = 50;
-// How often a re-arming watcher probes for its directory to come back. A
-// prepare's wipe-to-rewrite gap is a build's worth of time, so a coarse probe
-// costs nothing and never busy-loops.
-const REARM_POLL_MS = 200;
+const RESCAN_QUIET_MS = 50;
 
 module.exports = async function (options) {
   options = options || {};
@@ -150,7 +146,6 @@ module.exports = async function (options) {
     themesDir: framework.themesDir,
     coreDir: framework.coreDir,
     outDir: paths.out,
-    clientEntry,
     dev: true,
     only,
     env,
@@ -160,6 +155,7 @@ module.exports = async function (options) {
   // the manifest's favicon flag depends on what will ship
   const staticDirs = await resolveStaticDirs({ brandRoot, companyRoot, assetsDir: paths.assets, name: siteData.brand.name, log: (line) => logger.log(line) });
 
+  const assetsReadAt = Date.now();
   const manifest = await build();
   manifest.favicons = hasFaviconSet(staticDirs);
   manifest.brandmarkSvg = brandmarkSvgUrl(staticDirs);
@@ -200,46 +196,36 @@ module.exports = async function (options) {
   emitIcons({ outDir: paths.out, coreIconsDir: path.join(framework.coreDir, 'icons'), env });
   emitLanguageFlags({ outDir: paths.out });
 
-  // ---- Rebuild assets in place on source changes
-  // A rebuild folds its content lists (the font preloads, `js.imports`) into
-  // the LIVE manifest, so the served head never waits on an unrelated edit.
-  // The manifest file is the courier (the watch target registered below).
-  watchAssetSources({
-    dirs: assetWatchDirs(layering),
-    clientDist: path.dirname(clientEntry),
-    build,
-    manifest,
-    manifestPath: paths.manifest,
-  });
-
   // The .env chain is a dev INPUT too: an edit to any layer reloads the cascade
   // into `env`, so a new, edited or dropped key lands on the next rebuild.
-  // A SHELL-set value still wins over every file.
-  watchEnvSources(paths.root, { env });
+  // A SHELL-set value still wins over every file. The run read the chain after it began.
+  watchEnvSources(paths.root, { env, since: performance.timeOrigin });
 
-  // The consumer's service-worker entry lives OUTSIDE the asset trees
-  // (src/service-worker.js) — its own watcher; the browser picks the new
-  // worker up on the next reload's registration update check.
-  const consumerSwEntry = path.join(paths.src, 'service-worker.js');
-  if (fs.existsSync(consumerSwEntry)) {
-    let swTimer = null;
-    fs.watch(consumerSwEntry, () => {
-      clearTimeout(swTimer);
-      swTimer = setTimeout(() => {
-        buildSw()
-          .then(() => logger.log('Service worker rebuilt — reload to activate the new worker'))
-          .catch((error) => logger.error('Service worker rebuild failed:', error));
-      }, WATCH_DEBOUNCE_MS);
-    });
-  }
+  // The consumer's service-worker entry lives OUTSIDE the asset trees, so it has
+  // a watch of its own; the browser picks the new worker up on the next reload's
+  // registration update check.
+  watchFiles({
+    paths: path.join(paths.src, 'service-worker.js'),
+    since: assetsReadAt,
+    onChange: async () => {
+      try {
+        await buildSw();
+        logger.log('Service worker rebuilt: reload to activate the new worker');
+      } catch (error) {
+        logger.error('Service worker rebuild failed:', error);
+      }
+    },
+  });
 
   // ---- Eleventy watch + serve
   const Eleventy = require('@11ty/eleventy').default;
   let rescanWatchers = [];
+  const pagesReadAt = Date.now();
   const elev = new Eleventy(paths.src, paths.out, {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
+      const readAt = Date.now();
       eleventyConfig.setServerOptions(devServerOptions(paths.out, authPort, devPorts));
       // The asset manifest is a template INPUT (its URLs, font preloads and
       // `js.imports`), rewritten when a rebuild moves either list. Watching the
@@ -251,7 +237,7 @@ module.exports = async function (options) {
       registerTemplateWatchTargets(eleventyConfig, {
         onRescans: (rescans) => {
           rescanWatchers.forEach((watcher) => watcher.close());
-          rescanWatchers = watchRescanTargets(rescans);
+          rescanWatchers = watchRescanTargets(rescans, { since: readAt });
         },
       });
       return configureOmega(eleventyConfig, {
@@ -267,11 +253,27 @@ module.exports = async function (options) {
   });
 
   await elev.init();
-  await watchInBatches(elev);
+
+  // ---- Rebuild assets in place on source changes
+  // A rebuild folds its content lists (the font preloads, `js.imports`) into
+  // the LIVE manifest, so the served head never waits on an unrelated edit.
+  // The manifest file is the courier (the watch target registered above).
+  watchAssetSources({
+    dirs: assetWatchDirs(layering),
+    clientDist: path.dirname(clientEntry),
+    since: assetsReadAt,
+    build,
+    // New styles are swapped into the open pages, anything else reloads them
+    onBuilt: (only) => elev.eleventyServe.reload(only === 'css' ? { subtype: 'css' } : {}),
+    manifest,
+    manifestPath: paths.manifest,
+  });
+
+  await watchInBatches(elev, { since: pagesReadAt });
   try {
     await startServers(elev, port, httpsCerts);
   } catch (error) {
-    // The watchers above would hold this process up past its error
+    // A dev loop with no server has nothing left to do, whatever still runs
     logger.error(error.lostPort ? error.message : error);
     process.exit(1);
   }
@@ -326,7 +328,7 @@ async function listenOn(elev, port) {
 /**
  * The dirs the asset watcher rebuilds on: the `assets` lane's brand and theme
  * levels, core's js and css, and the brand's own section folders (a theme's sit
- * inside its root above). Existing dirs only: fs.watch needs one.
+ * inside its root above). One that is not there yet is watched from the moment it is made.
  * @param {object} options - layers.js's layer options ({ consumerDir, siteData, ... })
  * @returns {string[]} the dirs to watch
  */
@@ -338,7 +340,7 @@ function assetWatchDirs(options) {
     path.join(coreDir, 'js'),
     path.join(coreDir, 'css'),
     ...brandSectionBases.flatMap((root) => SECTION_DIRS.map((dir) => path.join(root.dir, dir))),
-  ].filter((dir) => fs.existsSync(dir));
+  ];
 }
 
 // The session's server-options objects, keyed by (outDir, authPort) — why they
@@ -370,10 +372,6 @@ function devServerOptions(outDir, authPort, devChrome) {
         devCleanUrls(outDir),
         devImageFallback(outDir),
       ],
-      watch: [
-        path.join(outDir, 'assets', 'css'),
-        path.join(outDir, 'assets', 'js'),
-      ],
     });
   }
 
@@ -385,9 +383,8 @@ function devServerOptions(outDir, authPort, devChrome) {
  * (@omega.js/devkit/reads) record: layouts and `_includes` data are read at config
  * time, and Eleventy reuses one config unless a changed file asks for a reset; it runs
  * this first, arming the registration for the engine's scope. A dir inside cwd registers
- * its absolute and relative forms, the pair that delivers a packaged layer's events
- * (test/commands/dev/watch/rebuild.serial.test.js): never drop the relative form. One outside only
- * absolute, as a `../` target re-roots the watcher. Rescans go to `options.onRescans`.
+ * relative, one outside absolute, as a `../` target re-roots Eleventy's own watcher.
+ * Rescans go to `options.onRescans`.
  * @param {object} eleventyConfig
  * @param {object} [options]
  * @param {function} [options.onRescans] - (rescanTargets) => void, the rescan lane
@@ -395,180 +392,94 @@ function devServerOptions(outDir, authPort, devChrome) {
 function registerTemplateWatchTargets(eleventyConfig, options) {
   reads.onNextScope((targets, rescans) => {
     for (const { dir } of targets) {
-      const forms = isInside(process.cwd(), dir) ? new Set([dir, path.relative(process.cwd(), dir)]) : [dir];
-      for (const form of forms) {
-        eleventyConfig.addWatchTarget(form, { resetConfig: true });
-      }
+      eleventyConfig.addWatchTarget(isInside(process.cwd(), dir) ? path.relative(process.cwd(), dir) : dir, { resetConfig: true });
     }
     if (options && options.onRescans) options.onRescans(rescans);
   });
 }
 
 /**
- * The ASSET lane's source watchers: one recursive fs.watch per asset source dir
- * and the @omega.js/client dist, feeding ONE debounced rebuild. A css-only
- * change set hot-swaps the stylesheets; anything else rebuilds js and reloads.
- * @param {object} options
- * @param {string[]} options.dirs - the asset source dirs (existing ones only)
- * @param {string} [options.clientDist] - the resolved @omega.js/client dist dir
+ * The ASSET lane's source watch: every asset source dir and the @omega.js/client dist, feeding
+ * ONE rebuild at a time. A css-only change set rebuilds the styles alone.
+ * @param {object} options - beside the keys below, `dirs`, the asset source dirs, and `clientDist`, the client's
+ * @param {number} [options.since] - when the build in the output began, in ms (default: the call)
  * @param {function} options.build - (only) => Promise, the dev asset rebuild
+ * @param {function} [options.onBuilt] - (only) => void, once a rebuild has landed that no render follows
  * @param {object} [options.manifest] - the LIVE manifest: a moved font preload or `js.imports` list folds in
  * @param {string} [options.manifestPath] - where that manifest is written, again on a fold
- * @returns {{ close: function }} the live watchers (tests close them)
+ * @returns {{ close: function }} the live watch (tests close it)
  */
-function watchAssetSources(options) {
-  let timer = null;
-  let pendingKinds = new Set();
+function watchAssetSources({ dirs, clientDist, since, build, onBuilt = () => {}, manifest, manifestPath }) {
   const kindOf = (file) => {
-    if (/\.(scss|css)$/.test(file || '')) return 'css';
-    if (/\.(js|mjs)$/.test(file || '')) return 'js';
+    if (/\.(scss|css)$/.test(file)) return 'css';
+    if (/\.(js|mjs)$/.test(file)) return 'js';
     return 'other';
   };
-  const schedule = (file) => {
-    pendingKinds.add(kindOf(file));
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const kinds = pendingKinds;
-      pendingKinds = new Set();
-      const only = kinds.size === 1 && !kinds.has('other') ? kinds.values().next().value : undefined;
-      options.build(only)
-        .then((next) => {
-          // The font preloads and `js.imports` are manifest CONTENT: a moved list
-          // folds into the live manifest and the FILE is rewritten, so Eleventy
-          // re-renders after this build, never racing it, and only on a change.
-          if (options.manifest && options.manifestPath && refreshLiveManifest(options.manifest, next)) {
-            writeJson(options.manifestPath, options.manifest);
-          }
-          logger.log(`Assets rebuilt (${only || 'all'}) — browser live-reloads${only === 'css' ? ' via css hot-swap' : ''}`);
-        })
-        .catch((error) => logger.error('Asset rebuild failed:', error));
-    }, WATCH_DEBOUNCE_MS);
-  };
 
-  const watchers = options.dirs.map((dir) => fs.watch(dir, { recursive: true }, (event, file) => schedule(file)));
+  return watchFiles({
+    paths: clientDist ? [...dirs, clientDist] : dirs,
+    since,
+    onChange: async (changes) => {
+      const kinds = new Set(changes.map(({ file }) => kindOf(file)));
+      const only = kinds.size === 1 && !kinds.has('other') ? [...kinds][0] : undefined;
+      let next;
+      try {
+        next = await build(only);
+      } catch (error) {
+        logger.error('Asset rebuild failed:', error);
+        return;
+      }
+      logger.log(`Assets rebuilt (${only || 'all'})`);
 
-  // The client dist is the one watched root that gets REPLACED rather than
-  // written into (its own `npm run prepare` deletes dist/ and writes it again),
-  // so it registers replace-safe. Absent at boot (no client installed) → not
-  // watched, the same existence rule the dirs above are filtered by.
-  if (options.clientDist && fs.existsSync(options.clientDist)) {
-    watchers.push(watchReplaceable(options.clientDist, schedule));
-  }
-
-  return {
-    close: () => {
-      clearTimeout(timer);
-      watchers.forEach((watcher) => watcher.close());
+      // The font preloads and `js.imports` are manifest CONTENT: a moved list folds into
+      // the live manifest and the FILE is rewritten, so Eleventy re-renders after this
+      // build, never racing it, and that render tells the open pages.
+      if (manifest && manifestPath && refreshLiveManifest(manifest, next)) writeJson(manifestPath, manifest);
+      else await onBuilt(only);
     },
-  };
+  });
 }
 
 /**
- * The ENV lane's watcher: every layer of the `.env` chain (company,
- * brand, this target) and each layer's `.env.<environment>` overlay. A change
- * reloads the cascade into `env`, and the log line names the FILE, never
- * a value. Resolution and watching live in @omega.js/devkit/env-watch, shared
- * with the desktop and extension dev lanes; this binds web's own target name.
+ * The ENV lane's watcher: every layer of the `.env` chain (company, brand, this target)
+ * and each layer's `.env.<environment>` overlay. A change reloads the cascade into `env`,
+ * and the log line names the FILE, never a value. It is @omega.js/devkit/env-watch,
+ * shared with the desktop and extension dev lanes, under web's own target name.
  * @param {string} root - the target root
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts (default: the one `env` names)
  * @param {object} [options.env] - the environment reloaded, the object the verb loaded (default: process.env)
+ * @param {number} [options.since] - when that object was loaded, in ms (default: the call)
  * @returns {{ inputs: Array<{ level: string, file: string }>, close: function }}
  */
-function watchEnvSources(root, { environment, env } = {}) {
-  return watchEnvChain({ projectDir: root, target: 'web', environment, env, log: (line) => logger.log(line) });
+function watchEnvSources(root, { environment, env, since } = {}) {
+  return watchEnvChain({ projectDir: root, target: 'web', environment, env, since, log: (line) => logger.log(line) });
 }
 
 /**
- * A recursive fs.watch over a directory that may be REPLACED under it. A
- * handle is bound to the directory it was opened on: once that directory is
- * deleted, the handle is watching something the filesystem cannot resolve:
- * on some platforms it errors or closes, on others it stays quietly useless.
- * So: whenever the root is gone (an event that finds it missing, an `error`, a
- * `close` nobody asked for), drop the handle, probe until the directory is back,
- * watch the NEW one, and report the replacement as one change.
- * @param {string} dir - the directory to watch
- * @param {function} onChange - (file) => void, the same sink the plain watchers use
- * @returns {{ close: function }}
- */
-function watchReplaceable(dir, onChange) {
-  let watcher = null;
-  let poll = null;
-  let closed = false;
-
-  const arm = () => {
-    watcher = fs.watch(dir, { recursive: true }, (event, file) => {
-      if (!fs.existsSync(dir)) return rearm();
-      return onChange(file);
-    });
-    watcher.on('error', rearm);
-    watcher.on('close', rearm);
-  };
-
-  // Arming the probe FIRST makes every re-entrant call (closing the handle
-  // emits its own 'close') a no-op instead of a second interval.
-  const rearm = () => {
-    if (closed || poll) return;
-
-    poll = setInterval(() => {
-      if (!fs.existsSync(dir)) return;
-      try {
-        arm();
-      } catch (error) {
-        return; // replaced again between the probe and the watch — keep probing
-      }
-      clearInterval(poll);
-      poll = null;
-      onChange(dir);
-    }, REARM_POLL_MS);
-
-    const dead = watcher;
-    watcher = null;
-    if (dead) dead.close();
-  };
-
-  arm();
-
-  return {
-    close: () => {
-      closed = true;
-      clearInterval(poll);
-      if (watcher) watcher.close();
-    },
-  };
-}
-
-/**
- * The RESCAN lane: a light watcher per recorded rescan dir that re-runs just the
+ * The RESCAN lane: a light watch per recorded rescan dir that re-runs just the
  * capture whose input changed. Never a config reset: these dirs hold the brand's
  * CONTENT, and a reset would drag every page edit off the incremental lane.
  * It only makes diagnostics early; a render is fresh because the engine re-scans
- * on `eleventy.before`. A missing dir is skipped, since fs.watch cannot arm one.
- * Closing DROPS the queued re-run, which belongs to the previous build.
+ * on `eleventy.before`. Closing DROPS the queued re-run: it belongs to the previous build.
  * @param {Array<{ dir: string, rerun: function }>} targets - the recorded rescan union
- * @returns {Array<{ close: function }>} the live watchers (the caller closes them)
+ * @param {object} [options]
+ * @param {number} [options.since] - when the captures were read, in ms (default: the call)
+ * @returns {Array<{ close: function }>} the live watches (the caller closes them)
  */
-function watchRescanTargets(targets) {
-  return targets.filter((target) => fs.existsSync(target.dir)).map((target) => {
-    let timer = null;
-    const watcher = fs.watch(target.dir, { recursive: true }, () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        try {
-          target.rerun();
-        } catch (error) {
-          logger.error('Rescan failed:', error);
-        }
-      }, RESCAN_DEBOUNCE_MS);
-    });
-
-    return {
-      close: () => {
-        clearTimeout(timer);
-        watcher.close();
-      },
-    };
-  });
+function watchRescanTargets(targets, { since } = {}) {
+  return targets.map(({ dir, rerun }) => watchFiles({
+    paths: dir,
+    since,
+    quietMs: RESCAN_QUIET_MS,
+    onChange: () => {
+      try {
+        rerun();
+      } catch (error) {
+        logger.error('Rescan failed:', error);
+      }
+    },
+  }));
 }
 
 /**

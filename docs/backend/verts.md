@@ -16,6 +16,8 @@ Client-inaccessible by rules (the framework's default admin-only lock — proven
 | `GET /omega/verts/redirect?id&parent` | public | fail-closed click hop: 302 ONLY to the ad's STORED http(s) link + `utm_source=<parent>`/`utm_medium=omega-vert`/`utm_campaign=<vertId>`; a utm key the advertiser already put on the link WINS (the tagger only fills what is missing, so nothing double-appends); unknown id or non-http link → 404; caller-supplied URLs are never redirected to. The tagging itself is `applyVertUtm` in `@omega.js/client`'s `modules/vert-document.js` — the same function the client's promo lane tags its own link with |
 | `GET/POST/PUT/DELETE /omega/verts` | admin | schema-validated CRUD; PUT edits the fields it was sent only, read through `sentFields()` ([schemas.md](schemas.md#edits-the-fields-the-caller-sent)), each replaced whole (a sent `targeting` is stored exactly as sent) by one `update()` with a `FieldPath` per field (id/created immutable); writes bust the inventory cache |
 
+- `GET /omega/verts` reads one vert by its `id`, or lists them page by page in [the shape every list has](routes.md#the-shape-of-a-records-routes), 100 at a time unless `limit` says fewer.
+
 ## Selection pipeline (`routes/verts/utils.js`)
 
 Eligibility (enabled ≠ false → whitelist [fail-closed on unknown parent] → blacklist → never-advertise-self via normalized link-host == parent-host) → optional eligible `vertId` pin → contextual score (overlap count of the ad's flattened targeting tags × the request's tags; no tags anywhere = neutral) → weighted random among the TOP scorers (`weight` default 1).

@@ -1,10 +1,9 @@
 // Libraries
 const build = require('../../build.js');
 const logger = build.logger('package');
-const watcherLogger = build.logger('package:watcher');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { series, parallel, watch } = require('gulp');
+const { series } = require('gulp');
 const { execute, template } = require('node-powertools');
 const JSON5 = require('json5');
 const { CLASSIC_DEV_ORIGIN, readConfigFile } = require('@omega.js/config');
@@ -14,6 +13,7 @@ const { listingId, deriveFirefoxId } = require('../../lib/listings.js');
 const { renderTokens, unresolvedTokens } = require('@omega.js/devkit/tokens');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { runConsumerHook } = require('@omega.js/devkit/run-consumer-hook');
+const { watchTask } = require('../../utils/watch-task.js');
 
 // Load package
 const project = build.getPackage('project');
@@ -29,7 +29,6 @@ const input = [
   // '!dist/**',
 ];
 const output = 'dist';
-const delay = 250;
 
 // Permissions Firefox has no API for: it rejects an unknown permission at
 // install, so the firefox artifact drops every one of them.
@@ -628,29 +627,8 @@ async function packageFn(complete) {
   }
 }
 
-// Watcher Task
-function packageFnWatcher(complete) {
-  // Quit if in build mode
-  if (build.isBuildMode()) {
-    watcherLogger.log('Skipping watcher in build mode');
-    return complete();
-  }
-
-  // Log
-  watcherLogger.log('Watching for changes...');
-
-  // Watch for changes in the dist folder
-  watch(input, { delay: delay, dot: true }, packageFn)
-    .on('change', function (path) {
-      watcherLogger.log(`File ${path} was changed`);
-    });
-
-  // Complete
-  return complete();
-}
-
 // Export tasks
-module.exports = series(packageFn, packageFnWatcher);
+module.exports = series(packageFn, watchTask('package', input, packageFn));
 module.exports.packageFn = packageFn;
 module.exports.packageZip = packageZip;
 module.exports.compileManifest = compileManifest;

@@ -21,6 +21,7 @@
     "./apex-domain": "./src/apex-domain.js",
     "./api-address": "./src/api-address.js",
     "./dev-facts": "./src/dev-facts.js",
+    "./edge-key": "./src/edge-key.js",
     "./email-providers": "./src/email-providers.js",
     "./env-schema": "./src/env-schema.js",
     "./env-delivery": "./src/env-delivery.js",
@@ -28,6 +29,7 @@
     "./env-permissions": "./src/env-permissions.js",
     "./env-when": "./src/env-when.js",
     "./held-file": "./src/held-file.js",
+    "./ipv6": "./src/ipv6.js",
     "./site-global": "./src/site-global.js",
     "./switches": "./src/switches.js",
     "./payment-cadences": "./src/payment-cadences.js",
@@ -51,6 +53,6 @@
   "author": "ITW Creative Works",
   "license": "Elastic-2.0",
   "devDependencies": {
-    "workkit-core": "^0.119.0"
+    "workkit-core": "^0.128.0"
   }
 }

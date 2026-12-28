@@ -15,7 +15,7 @@ const { describe, test, after } = require('@omega.js/web/test');
 
 const { buildAssets } = require('../../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 // Per-process out dir: a second suite run must never wipe this one's
 // assets mid-flight.
@@ -40,7 +40,6 @@ async function buildProductionJs() {
     themesDir: THEMES_DIR,
     coreDir: CORE_DIR,
     outDir: JS_OUT,
-    clientEntry: CLIENT_ENTRY,
     only: 'js',
   });
   return fs.readdirSync(path.join(JS_OUT, 'assets', 'js'), { recursive: true, withFileTypes: true })

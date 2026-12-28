@@ -359,9 +359,10 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     // wired as it started pushes it. Answers once that push has landed.
     const signInLater = async (account) => {
       const { auth } = window.__omegaInstance;
-      // On a slow machine a sign-in lands without its document first, `stale`, and no window tells main of that
+      // On a slow machine a sign-in lands without its document first, `stale`, and no window tells main of
+      // that, nor of the account another window has left saved
       const landed = new Promise((resolve) => {
-        auth.listen(({ user, stale }) => { if (user.uid === account.uid && !stale) resolve(); });
+        auth.listen({ saved: false }, ({ user, stale }) => { if (user.uid === account.uid && !stale) resolve(); });
       });
       await auth.signInWithEmailAndPassword(account.email, account.password);
       await landed;
@@ -821,6 +822,38 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
         return heard.pushes.length - before;
       });
     }, (value) => assert.strictEqual(value, 0));
+
+    test('a window that has the saved account of its person tells main nothing until it has read their record', async () => {
+      return withWindow(async ({ page, another, heard, main }) => {
+        const later = await another();
+        main.currentUser = { uid: bridge.account.uid };
+        await signedInOn(page, bridge.account);
+        const copy = await page(() => window.__omegaInstance.storage.get('auth'));
+        const before = heard.pushes.length;
+
+        await later(() => {
+          const { auth } = window.__omegaInstance;
+          const follow = auth._followAccount;
+          window.__held = [];
+          auth._followAccount = (uid, land) => follow.call(auth, uid, (read) => { window.__held.push(() => land(read)); });
+        });
+        await later(onEmulators, bridge);
+        await later(async ({ email, password }, saved) => {
+          const { auth, storage } = window.__omegaInstance;
+          // A start that found nobody signed in has just emptied it
+          storage.set('auth', saved);
+          await auth.signInWithEmailAndPassword(email, password);
+        }, bridge.account, copy);
+        await waitFor(() => later(() => window.__held.length > 0));
+        // Whatever the window told main has landed
+        await later(roundTrip);
+        const meanwhile = heard.pushes.length - before;
+
+        await later(() => { window.__held.forEach((land) => land()); });
+        await waitFor(() => heard.pushes.length > before);
+        return { kept: copy.user.uid, meanwhile, pushes: heard.pushes.slice(before).map(({ uid, document }) => [uid, document.subscription.product.id]) };
+      });
+    }, (value) => assert.deepStrictEqual(value, { kept: signedUp.uid, meanwhile: 0, pushes: [[signedUp.uid, 'premium']] }));
 
     test('a window whose connection goes tells main nothing, so main keeps the last good account; back again, it tells the change', { timeout: 60000 }, async () => {
       return withWindow(async ({ page, heard, main }) => {

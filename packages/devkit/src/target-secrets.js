@@ -10,14 +10,14 @@
  * Every skip prints a line. A REQUIRED key with no value, or a signing key's path with no
  * file, stops the whole publish, dry run included: half a signing set installs nowhere.
  */
-const { composeTargetEnv, envSchemaEntry, loadConfig, sourceRepo, repoMissing, missingEnvKeys } = require('@omega.js/config');
+const { composeTargetEnv, envSchemaEntry, sourceRepo, repoMissing, missingEnvKeys } = require('@omega.js/config');
 const { deliveredName, publishSecretKeys } = require('@omega.js/config/env-delivery');
 const { publishActionsSecrets } = require('./actions-secrets.js');
 const { isCI } = require('./ci.js');
 const { dryRunLine } = require('./dry-run.js');
 const { assertOriginMatches } = require('./git-remote.js');
 const { findInstallRoot } = require('./local.js');
-const { targetSeams } = require('./target-seams.js');
+const { targetSeams, productionConfig } = require('./target-seams.js');
 
 /**
  * The target's COMPOSED env, the derivations applied to it, for the required-key
@@ -98,41 +98,14 @@ function missingRequiredSecrets(options) {
     ? options.deriveValues
     : targetSeams({ target, targetDir, env }).deriveValues;
 
-  let config;
-  try {
-    // PRODUCTION, the same environment `composeValues` composes for: the rules
-    // and the values have to be read off ONE config, or a developer machine's
-    // `config/omega.development.json5` decides whether a release publish
-    // refuses.
-    config = loadConfig(targetDir, target, { environment: 'production', env }).config;
-  } catch (e) {
-    // No loadable config: there is no declaration to owe anything to.
-    return [];
-  }
+  const config = productionConfig({ targetDir, target, env });
+  // No loadable config: there is no declaration to owe anything to
+  if (!config) return [];
 
   const { values, fixes } = composeValues({ targetDir, target, deriveValues, env });
 
   return missingEnvKeys(config, values, { target, verb: 'deploy' })
     .map(({ key, path, text }) => ({ key, path, text, fix: fixes[key] || null }));
-}
-
-/**
- * The target's resolved PRODUCTION config, like every other read this publish
- * makes: the repo a release's secrets belong to is the one the
- * production config names. Null when it doesn't load.
- *
- * @param {object} options
- * @param {string} options.targetDir - The target root.
- * @param {string} options.target - Target name ('web', 'extension', …).
- * @param {object} options.env - As collectTargetSecrets takes it.
- * @returns {object|null}
- */
-function productionConfig({ targetDir, target, env }) {
-  try {
-    return loadConfig(targetDir, target, { environment: 'production', env }).config || null;
-  } catch (e) {
-    return null;
-  }
 }
 
 /**

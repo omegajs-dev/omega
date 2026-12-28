@@ -5,6 +5,7 @@
  * step: it stages the CSR in Downloads, opens the create page, and polls for the
  * issued .cer, installing it when it is unexpired and names the expected type.
  */
+const fs = require('node:fs');
 const { homedir } = require('node:os');
 const { join, basename } = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -30,6 +31,19 @@ const PORTAL_LABELS = [
 /** Where the browser saves: Downloads in the home `env` (default `process.env`) names. */
 function downloadsDir({ env = process.env } = {}) {
   return join(env.HOME || homedir(), 'Downloads');
+}
+
+/**
+ * File a private key a person downloaded, readable by this user alone: a browser saves it
+ * for everybody on the computer to read.
+ *
+ * @param {string} download - Where the browser saved it
+ * @param {string} home - Where it is kept
+ */
+function takeKeyFile(download, home) {
+  // Before the move, which keeps the mode: nobody else can read it at its new place for a moment
+  fs.chmodSync(download, 0o600);
+  jetpack.move(download, home, { overwrite: true });
 }
 
 function portalLabelOf(type) {
@@ -150,4 +164,4 @@ async function runManualCertWalkthrough({ type, certPath, signingFile, teamId, e
   return { installed: Boolean(result.success) };
 }
 
-module.exports = { runManualCertWalkthrough, downloadsDir, PORTAL_CREATE_URL };
+module.exports = { runManualCertWalkthrough, downloadsDir, takeKeyFile, PORTAL_CREATE_URL };

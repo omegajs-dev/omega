@@ -11,6 +11,7 @@ const fs       = require('fs');
 const jetpack  = require('fs-jetpack');
 const { spawn } = require('child_process');
 const { shownPath, shownFile } = require('@omega.js/devkit/typed-path');
+const { shownArgv } = require('../utils/shown-argv.js');
 
 const build = require('../build.js');
 const logger  = build.logger('launch');
@@ -47,6 +48,9 @@ module.exports = async function (options) {
   if (typeof options.args === 'string') extraArgs.push(...options.args.split(/\s+/).filter(Boolean));
   else if (Array.isArray(options.args)) extraArgs.push(...options.args);
 
+  // Only arguments need the config, which names the private ones: a launch without any reads none
+  const shownArgs = extraArgs.length ? ` ${shownArgv(extraArgs, build.getConfig({ env }))}` : '';
+
   const platform = process.platform;
   let cmd;
   let args;
@@ -57,7 +61,7 @@ module.exports = async function (options) {
     // routes to this instance for activate events). Pass extra argv via --args.
     cmd = 'open';
     args = ['-n', appPath, ...(extraArgs.length ? ['--args', ...extraArgs] : [])];
-    logHint = `open -n ${shellEscape(appPath)}${extraArgs.length ? ` --args ${extraArgs.map(shellEscape).join(' ')}` : ''}`;
+    logHint = `open -n ${shellEscape(appPath)}${shownArgs && ` --args${shownArgs}`}`;
   } else {
     // Direct binary launch — Windows .exe, Linux binary, or running the .app's MacOS
     // binary directly (rare, a way past LaunchServices for diagnosis).
@@ -66,7 +70,7 @@ module.exports = async function (options) {
       cmd = path.join(appPath, 'Contents', 'MacOS', path.basename(appPath, '.app'));
     }
     args = extraArgs;
-    logHint = `${shellEscape(cmd)}${args.length ? ` ${args.map(shellEscape).join(' ')}` : ''}`;
+    logHint = `${shellEscape(cmd)}${shownArgs}`;
   }
 
   logger.log(`launching with clean env (ELECTRON_RUN_AS_NODE stripped)...`);
@@ -80,6 +84,12 @@ module.exports = async function (options) {
     env:      childEnv,
     detached: true,
     stdio:    'inherit',
+  });
+  // A start that fails still ends the command, without the arguments Node lists on its error,
+  // a private value too: the line above has them as a log may
+  child.once('error', (error) => {
+    delete error.spawnargs;
+    throw error;
   });
   child.unref();
 

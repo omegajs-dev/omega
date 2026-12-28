@@ -315,18 +315,22 @@ Firebase Authentication, and the signed-in account as one `User` that follows th
 ```javascript
 const auth = omega.auth;
 
-// Fires at a sign-in, a sign-out and each change of the account, such as a plan that was
-// just bought in another tab. `last` is the state this listener heard before, null at first
-const unsubscribe = auth.listen(({ user, denied, stale }, last) => {
+// Fires with the account this browser saved (`saved: true`), then with the server's, and at
+// each change of it, such as a plan that was just bought in another tab. `last` is the state
+// this listener heard before, null at first
+const unsubscribe = auth.listen(({ user, denied, stale, saved }, last) => {
   if (last?.user.uid !== user.uid) {
     console.log('Somebody else, or nobody:', user.uid);
   }
 });
 
-// One question: the person, once it is known who that is
+// The server's account alone, for a listener that acts: it sends, pays, deletes or leads away
+auth.listen({ saved: false }, ({ user }) => { /* ... */ });
+
+// One question: the person, once the server has said who that is
 const person = await auth.getUser();
 
-// The current user, any time (a signed-out User until auth settles)
+// The last account the server told of, any time (a signed-out User until auth settles)
 if (auth.user.authenticated) {
   console.log('Logged in as:', auth.user.profile.displayName);
 }
@@ -356,8 +360,9 @@ unsubscribe();
 
 **Auth State Design**:
 
-On page load, Firebase Auth takes time to restore the user session. Then the page follows the person's record, and each change of it builds ONE state (`{ user, denied, stale, termsRequired }`) before anything reads it. Every listener, `auth.user` and the bindings hold that same `User`. `auth.settled` resolves the first time a state lands, so consumers never see an intermediate/unknown state.
+On page load, Firebase Auth takes time to restore the user session. Then the page follows the person's record, and each change of it builds ONE state (`{ user, denied, stale, saved, termsRequired }`) before anything reads it. Every listener, `auth.user` and the bindings hold that same `User`. `auth.settled` resolves the first time a state lands, so consumers never see an intermediate/unknown state.
 
+- The listeners and the bindings get the account this browser saved first, `saved: true`, as soon as Firebase has named the person. `auth.user`, `auth.settled` and `auth.getUser()` wait for the server's ([docs/client/modules.md](../../docs/client/modules.md#the-saved-account-first)).
 - A listener fires at each change of the account, a change of the usage counters alone left out. Registered after a state already landed, it catches up with that state once, asynchronously.
 - For one answer there is `await auth.getUser()`. A listener takes no `once` ([docs/client/modules.md](../../docs/client/modules.md#getuser-the-person-once)).
 - `stale` is true when the account could not be read, on a lost connection say: `user` is the last one known, and a paid plan in it counts until its renewal date ([docs/client/modules.md](../../docs/client/modules.md#an-account-that-cannot-be-read)).
@@ -396,7 +401,7 @@ On page load, Firebase Auth takes time to restore the user session. Then the pag
 
 `user.toJSON()` returns the stored document alone, so storing or sending a `User` carries one shape.
 
-- The browser keeps a small copy of the person: uid, email, name, picture, plan, roles and usage, with no token and no key. The next page of a website shows them from its first frame, and a page with no connection still has their plan.
+- The browser keeps a copy of the whole account until the person signs out, the API key and the tokens of connected services left out. The next page shows the name and the picture from its first frame, and a page with no connection still has the last account.
 - After a sign-in and a sign-up the client tells the backend about the person by itself, in one request (`POST /omega/user/activity`). Nothing on the page waits for it. A brand with no backend sends none.
 - An app signs in through the brand's website, a desktop app and an extension alike: `omega.auth.signIn()` opens it. The module behind it, `createSignIn()`, is in [docs/client/modules.md](../../docs/client/modules.md#sign-in-of-an-app-sign-injs).
 
@@ -709,7 +714,7 @@ try {
 ### DOM Utilities
 
 ```javascript
-import { loadScript, ready } from '@omega.js/client/modules/dom';
+import { loadScript, ready } from '@omega.js/client/modules/dom.js';
 // Or: const { loadScript, ready } = omega.dom;
 
 // Wait for DOM ready
@@ -761,7 +766,7 @@ import {
   isMobile,
   getDevice,
   getContext
-} from '@omega.js/client/modules/utilities';
+} from '@omega.js/client/modules/utilities.js';
 // Or: const utils = omega.utilities;
 
 // Copy to clipboard (rejects when the clipboard refuses — catch it)
@@ -852,29 +857,29 @@ Import individual modules to reduce bundle size:
 
 ```javascript
 // Storage only
-import Storage from '@omega.js/client/modules/storage';
+import Storage from '@omega.js/client/modules/storage.js';
 const storage = new Storage();
 
 // Utilities only
-import { clipboardCopy, escapeHTML } from '@omega.js/client/modules/utilities';
+import { clipboardCopy, escapeHTML } from '@omega.js/client/modules/utilities.js';
 
 // DOM utilities only
-import { loadScript, ready } from '@omega.js/client/modules/dom';
+import { loadScript, ready } from '@omega.js/client/modules/dom.js';
 
 // The base class a host framework extends
 import { Omega } from '@omega.js/client';
 ```
 
 **Available Modules**:
-- `@omega.js/client/modules/storage` - Storage class
-- `@omega.js/client/modules/utilities` - Utility functions
-- `@omega.js/client/modules/dom` - DOM utilities
-- `@omega.js/client/modules/auth` - Auth class (constructed with the instance)
-- `@omega.js/client/modules/bindings` - Bindings class (constructed with the instance)
-- `@omega.js/client/modules/firestore` - Firestore class (constructed with the instance)
-- `@omega.js/client/modules/notifications` - Notifications class (constructed with the instance)
-- `@omega.js/client/modules/service-worker` - ServiceWorker class (constructed with the instance)
-- `@omega.js/client/modules/sentry` - Sentry class (constructed with the instance)
+- `@omega.js/client/modules/storage.js` - Storage class
+- `@omega.js/client/modules/utilities.js` - Utility functions
+- `@omega.js/client/modules/dom.js` - DOM utilities
+- `@omega.js/client/modules/auth.js` - Auth class (constructed with the instance)
+- `@omega.js/client/modules/bindings.js` - Bindings class (constructed with the instance)
+- `@omega.js/client/modules/firestore.js` - Firestore class (constructed with the instance)
+- `@omega.js/client/modules/notifications.js` - Notifications class (constructed with the instance)
+- `@omega.js/client/modules/service-worker.js` - ServiceWorker class (constructed with the instance)
+- `@omega.js/client/modules/sentry.js` - Sentry class (constructed with the instance)
 
 ## Browser Support
 

@@ -12,8 +12,10 @@ const path = require('path');
 const FRAMEWORK_ROOT = path.resolve(__dirname, '..', '..', '..');
 const { bundle } = require('../../../dist/vendor/devkit/bundle.js');
 const { packageName } = require('../../../dist/vendor/devkit/load-forms.js');
+const { createInProject } = require('../../../dist/vendor/devkit/test/in-project.js');
+const { brandIn, clientsIn, BRAND_LAYOUTS, FORM_ENTRY } = require('../../../dist/vendor/devkit/test/brand-layouts.js');
 const assert = require('node:assert/strict');
-const { describe, test, steps, writeLinkedTree } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, writeLinkedTree } = require('@omega.js/extension/test');
 
 // Framework-declared deps sampled by the first test: two bare packages plus a subpath
 // import, all of them real `dependencies` of @omega.js/extension and all browser-safe
@@ -109,6 +111,32 @@ function stageConflictInstall() {
 
   return { root, frameworkRoot };
 }
+
+// An extension outside this repo whose popup has a form.
+const EXTENSION = {
+  'package.json': JSON.stringify({ name: 'brand-extension', version: '1.0.0' }),
+  'config/omega.json5': JSON.stringify({ brand: { id: 'brand', name: 'Brand' }, targets: { extension: { type: 'extension' } } }),
+  'src/assets/js/components/popup/index.js': FORM_ENTRY,
+};
+
+// Run the framework's own bundle task over the extension, as a development build has it run.
+async function bundleExtension({ root, framework }) {
+  const env = ownEnv({ OMEGA_ENVIRONMENT: 'development', OMEGA_BUILD_MODE: undefined, OMEGA_AUDIT_FORCE: undefined });
+  const failure = await createInProject(path.join(framework, 'dist'))(root, (task) => new Promise((resolve) => task.bundleTask(resolve)), 'gulp/tasks/bundle.js', { env });
+  if (failure) throw failure;
+}
+
+describe('framework-deps: a popup of a brand imports the form manager, and the build takes the framework\'s own client', () => {
+  for (const [layout, named] of Object.entries(BRAND_LAYOUTS)) {
+    test(`a brand ${named}`, async () => {
+      const extension = brandIn(layout, { framework: FRAMEWORK_ROOT, files: EXTENSION, prefix: 'omega-extension-brand-' });
+
+      await bundleExtension(extension);
+
+      assert.deepStrictEqual(clientsIn([path.join(extension.root, 'dist', 'assets', 'js', 'components', 'popup.bundle.js')]), [extension.client]);
+    });
+  }
+});
 
 describe('framework-deps: a consumer bundle resolves framework-declared deps from the framework', () => {
   const step = steps();

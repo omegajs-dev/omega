@@ -3,15 +3,11 @@
  * Admin-only endpoint to send push notifications.
  * Uses shared notification library (also used by marketing-campaigns cron and POST /handler/post).
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 import notification from '../../../libraries/notification.js';
 
 export default async ({ ctx, user, data, analytics }) => {
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
+  requireAdmin(user);
 
   // Open objects keep a sent null: a null notification names nothing to send, null filters filter nothing
   const message = data.notification || {};

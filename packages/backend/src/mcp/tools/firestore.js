@@ -1,5 +1,5 @@
 /**
- * The built-in MCP tools for Firestore: read, write and query documents through the admin routes.
+ * The built-in MCP tools for Firestore: read, write, delete and query documents through the admin routes.
  */
 module.exports = [
   {
@@ -17,6 +17,14 @@ module.exports = [
     method: 'POST',
     path: '/omega/admin/firestore',
     annotations: { title: 'Write a Firestore document', readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'firestore_delete',
+    description: 'Delete a Firestore document by path (e.g. "feedback/abc123"). It cannot be undone. An account ("users/{uid}") is refused: its sign-in would stay behind.',
+    role: 'admin',
+    method: 'DELETE',
+    path: '/omega/admin/firestore',
+    annotations: { title: 'Delete a Firestore document', readOnlyHint: false, destructiveHint: true },
   },
   {
     name: 'firestore_query',

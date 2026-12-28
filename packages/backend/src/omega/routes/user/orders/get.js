@@ -1,4 +1,4 @@
-import { summarize } from './summarize.js';
+import { summarize } from '../../../libraries/payment/order-summary.js';
 
 /**
  * GET /user/orders - The caller's own purchase history

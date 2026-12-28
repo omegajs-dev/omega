@@ -312,6 +312,47 @@ describe('notifications-record', { skip: needs('firebase', 'java') }, () => {
     assert.strictEqual((await firebase.read(`notifications/token-of-${account.uid}`))?.owner, account.uid);
   });
 
+  // The token is a trip to Google away, and a sign-in in another tab waits for nobody
+  for (const saves of ['subscribe', 'syncSubscription']) {
+    test(`Notifications Module > ${saves} > a token that comes while somebody else signs in over the person is saved as the one who comes`, async (t) => {
+      const [first, second] = [await firebase.account(), await firebase.account()];
+      const token = `token-of-${first.uid}`;
+      const { html, routes } = pushService(firebase.projectId, token);
+      const registry = Object.keys(routes).find((address) => address.endsWith('/registrations'));
+      const { [registry]: handsOut, ...rest } = routes;
+      const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+      t.after(arrive);
+      const { call, requests } = await allowedPage({
+        html,
+        routes: { ...rest, [`POST ${registry}`]: async () => { await arrived; return handsOut; }, '/service-worker.js': { body: '' } },
+        config: { serviceWorker: { enabled: true } },
+      });
+      await call(async ({ omega, auth }, given, name) => {
+        await auth.signIn(omega, given);
+        window.saves = auth.callsOf(omega.notifications, '_saveSubscription');
+        window.saving = omega.notifications[name]();
+      }, first, saves);
+      await t.waitFor(() => assert.strictEqual(requests(`POST ${registry}`).length, 1, 'the token is asked for'), { timeout: SPAWN_TIMEOUT });
+      await call(async ({ omega, auth }, { email, password }) => {
+        window.reads = auth.holdReads(omega);
+        await omega.auth.signInWithEmailAndPassword(email, password);
+        await auth.until(() => window.reads.count() === 1);
+      }, second);
+
+      arrive();
+      const saved = await call(async ({ omega, auth }, deviceToken) => {
+        // It is about to be saved, and the record of the one who comes is not there yet
+        await auth.until(() => window.saves.length === 1);
+        window.reads.release();
+        await window.saving;
+        const { owner } = (await omega.firestore.doc(`notifications/${deviceToken}`).get()).data();
+        return { owner, uid: omega.storage.get('notifications').uid };
+      }, token);
+
+      assert.deepStrictEqual(saved, { owner: second.uid, uid: second.uid });
+    });
+  }
+
   for (const [named, answer] of [
     ['holds the visitor\'s answer on tracking, beside where they came from', { analytics: false, marketing: true, region: 'opt-in' }],
     ['of an app, which asks nobody, says that there is no answer', undefined],

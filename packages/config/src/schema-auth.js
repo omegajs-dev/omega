@@ -58,7 +58,7 @@ const BACKEND = [
     nullable:    false,
     min:         1,
     default:     2,
-    description: 'Signups allowed per client IP per day (beforeUserCreated blocks the rest). Default 2. Raise it when the audience shares egress (NAT/CGNAT/VPN, offices, campuses).',
+    description: 'Signups allowed per client network per day (beforeUserCreated blocks the rest). Default 2. Raise it when the audience shares egress (NAT/CGNAT/VPN, offices, campuses).',
   },
 ];
 

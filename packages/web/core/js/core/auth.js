@@ -62,9 +62,10 @@ export default function ({ omega }) {
   // with them (null until it is asked); null while nobody is signed in
   let met = null;
 
-  // Setup Auth listener: it runs at every change of the account, in the middle of a visit too
+  // Setup Auth listener: it runs at every change of the account, in the middle of a visit too, and
+  // never at a saved one, since it leads people away and signs them out
   try {
-    omega.auth.listen({}, async (state) => {
+    omega.auth.listen({ saved: false }, async (state) => {
       const user = state.user;
       const url = new URL(window.location.href);
       const authSignout = url.searchParams.get('authSignout');

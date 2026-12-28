@@ -47,6 +47,23 @@ How the rows are reached:
   - A role that is off is never asked: `add()`, `sync()` and `remove()` call the other role alone, and their result has no entry for it.
 - The role words are the public shape: results, `settings.providers`, `data.providers.*` and config keep `campaigns` and `newsletter`.
 
+### Whether an address is on the lists
+
+- `GET /omega/marketing/contact` with an `email` answers an admin `{ success: true, contact: { email, uid, consent, campaigns, newsletter } }`. In code it is `ctx.email.find(email, { uid })`, which answers the two roles.
+
+| Field | What it says |
+|---|---|
+| `uid` | the account behind the address, or `null` |
+| `consent` | that account's `consent.marketing.status`, or `null` |
+| `campaigns`, `newsletter` | `{ listed, status }`, or `null` for a role that is off |
+
+- `listed` is about this brand's own list. SendGrid holds the contacts of every brand of a company together, so being known there is not enough.
+- `status` is Beehiiv's own word for whether the address gets mail, and `null` for SendGrid. So an address that left the newsletter is still `listed: true` there, with `status: inactive`.
+- An address with no account, listed nowhere, is a 404, `Contact not found`.
+- **A service that does not answer is a 503, never "not listed".**
+- A removal whose look-up failed answers `success: false` for that service, and nothing is deleted there.
+- A plain test run asks no service: both roles are `null`.
+
 ### Shared Preparation (`prepare.js`)
 
 Both transactional and marketing paths share the same preparation layer:
@@ -577,6 +594,7 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 | `newsletter/theme.test.js` | [The newsletter's colors](marketing-campaigns.md#the-newsletters-colors), in its pictures, links and button | No |
 | `newsletter/generate.test.js` | Full AI newsletter generation pipeline (5min timeout) | Yes |
 | `marketing/contact-lifecycle.test.js` | Contact lifecycle (add/sync/remove) | Yes |
+| `marketing/find-contact.test.js` | [Whether an address is on the lists](#whether-an-address-is-on-the-lists), as each service answers it | No |
 | `marketing/consent-lifecycle.test.js` | Consent webhook round-trip | Yes |
 | `content/render-content.test.js` | The [content-trust](#content-trust) render lanes | No |
 | `identity.test.js` | Config-driven identity + the loud failures | No |

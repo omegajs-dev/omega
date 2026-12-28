@@ -164,24 +164,26 @@ function registeredForms(fixture) {
   return config.watched;
 }
 
+/** The folders of registered targets, each spelled absolute: a relative one starts at cwd, the fixture's root. */
+const foldersOf = (forms) => forms.map((entry) => path.resolve(entry.target));
+
 describe('dev-watch-targets', () => {
   test('the recorded union covers every target the hand list registered', (t) => {
     const fixture = app(t);
-    const forms = registeredForms(fixture);
-    const registered = new Set(forms.map((entry) => entry.target));
+    const registered = foldersOf(registeredForms(fixture));
 
     // COVERAGE, not membership: a watch target is recursive, so containment pruning
     // drops a recorded dir whose recorded ancestor already watches it (`_sections/
     // toy-section` rides `_sections`, the defaults tree rides its root). What may
     // never happen is a hand-list dir no target covers.
     for (const target of legacyWatchTargets(fixture)) {
-      assert.ok([...registered].some((form) => path.isAbsolute(form) && covers(form, target)), `${target} is watched by no registered target: the derivation may only ever add coverage`);
+      assert.ok(registered.some((folder) => covers(folder, target)), `${target} is watched by no registered target: the derivation may only ever add coverage`);
     }
   });
 
   test('a target whose ancestor is already registered is pruned away', (t) => {
     const fixture = app(t);
-    const registered = registeredForms(fixture).map((entry) => entry.target).filter((form) => path.isAbsolute(form));
+    const registered = foldersOf(registeredForms(fixture));
 
     const entryDir = path.join(fixture.consumerDir, '_sections', 'toy-section');
     assert.ok(registered.includes(path.join(fixture.consumerDir, '_sections')), 'the sections root is the target');
@@ -194,7 +196,7 @@ describe('dev-watch-targets', () => {
 
   test('the consumer scan dirs stay OFF the reset lane', (t) => {
     const fixture = app(t);
-    const registered = new Set(registeredForms(fixture).map((entry) => entry.target));
+    const registered = foldersOf(registeredForms(fixture));
 
     // pages/ and the collection dirs are where a brand's
     // content lives. A reset target on either would rebuild the whole Eleventy
@@ -202,7 +204,7 @@ describe('dev-watch-targets', () => {
     // dies the moment one appears here.
     for (const dir of ['pages', '_posts', '_team', '_updates']) {
       const target = path.join(fixture.consumerDir, dir);
-      assert.ok(![...registered].some((form) => path.isAbsolute(form) && covers(form, target)), `${target} resets the config: the content lanes are rescan captures, never resets`);
+      assert.ok(!registered.some((folder) => covers(folder, target)), `${target} resets the config: the content lanes are rescan captures, never resets`);
     }
   });
 
@@ -224,7 +226,7 @@ describe('dev-watch-targets', () => {
     // layers, the sections, the defaults tree) is already recorded.
     assert.throws(() => configure(config, fixture, { ...SITE_DATA, dev: { limitCollections: { bogus: 5 } } }), { message: /limitCollections/ });
 
-    const registered = config.watched.map((entry) => entry.target);
+    const registered = foldersOf(config.watched);
     assert.ok(registered.includes(path.join(fixture.consumerDir, '_layouts')), 'the scope closes in a finally: a broken config must still watch the dirs where its fix will land, or the fix needs a restart to be seen');
   });
 
@@ -242,33 +244,18 @@ describe('dev-watch-targets', () => {
     assert.ok(assetWatchDirs({ ...later, siteData: { theme: { id: 'company-skin' } } }).includes(folder));
   });
 
-  test('in-cwd targets register both path forms, out-of-cwd targets absolute only', (t) => {
+  test('a folder is named once: relative inside cwd, one whose name starts with two dots too, and absolute outside', (t) => {
     const fixture = app(t);
-    const forms = registeredForms(fixture);
-    const registered = new Set(forms.map((entry) => entry.target));
+    const dotted = path.join(fixture.root, '..site');
+    const namesOf = (options, folder) => registeredForms(options).map((entry) => entry.target).filter((form) => path.resolve(form) === folder);
 
-    const inCwd = path.join(fixture.consumerDir, '_layouts');
-    assert.ok(registered.has(inCwd), 'the absolute form carries the reset today');
-    // Not dead insurance, measured: registering the absolute form ALONE
-    // starved the packaged-layer reset in 5 of 8 interleaved A/B runs, against
-    // 0 of 8 with both. The duplicate event is the cost of an FSEvents stream
-    // arrangement that actually delivers.
-    assert.ok(registered.has(path.relative(process.cwd(), inCwd)), 'the relative form is the insurance form');
+    const packaged = path.join(fs.realpathSync(fixture.coreDir), '_layouts');
+    assert.deepStrictEqual(namesOf(fixture, packaged), [packaged]);
+    // An escaping `../` target re-roots Eleventy's paths, and no edit below it resets the config
+    assert.deepStrictEqual(registeredForms(fixture).map((entry) => entry.target).filter((form) => form.startsWith(`..${path.sep}`)), []);
+    assert.deepStrictEqual(namesOf(fixture, path.join(fixture.consumerDir, '_layouts')), [path.join('src', '_layouts')]);
 
-    const outOfCwd = path.join(fs.realpathSync(fixture.coreDir), '_layouts');
-    assert.ok(registered.has(outOfCwd), 'a packaged layer registers its resolved absolute path');
-    for (const form of registered) {
-      assert.ok(!form.startsWith('..'), `${form} escapes cwd: an escaping relative target re-roots Eleventy's watcher and kills every reset`);
-    }
-  });
-
-  test('a folder of cwd whose name starts with two dots registers both path forms', (t) => {
-    const fixture = app(t);
-    const consumerDir = path.join(fixture.root, '..site');
-    fs.renameSync(fixture.consumerDir, consumerDir);
-    const registered = new Set(registeredForms({ ...fixture, consumerDir }).map((entry) => entry.target));
-
-    assert.ok(registered.has(path.join(consumerDir, '_layouts')), 'the absolute form');
-    assert.ok(registered.has(path.join('..site', '_layouts')), 'the relative form');
+    fs.renameSync(fixture.consumerDir, dotted);
+    assert.deepStrictEqual(namesOf({ ...fixture, consumerDir: dotted }, path.join(dotted, '_layouts')), [path.join('..site', '_layouts')]);
   });
 });

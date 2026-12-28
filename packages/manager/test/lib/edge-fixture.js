@@ -77,6 +77,19 @@ function pageOf(items, endpoint) {
   return new Page(result, { page, per_page: size, count: result.length, total_count: items.length, total_pages: Math.ceil(items.length / size) });
 }
 
+/**
+ * The DNS records `endpoint` asks for by a type or a name: the list they are in, and which of
+ * it they are. Null for any other endpoint.
+ */
+function recordsAsked(endpoint) {
+  const [list, query] = endpoint.split('?');
+  const asked = new URLSearchParams(query);
+  const fields = ['type', 'name'].filter((field) => asked.has(field));
+  if (!list.endsWith('/dns_records') || fields.length === 0) return null;
+
+  return { list, matches: (record) => fields.every((field) => record[field] === asked.get(field)) };
+}
+
 /** Cloudflare's envelope around the errors it refuses a call with, under its HTTP status. */
 const refusalOf = ({ errors, status }) => Response.json({ success: false, errors, messages: [], result: null }, { status });
 
@@ -103,7 +116,8 @@ function refusedCall(endpoint, options, refusal) {
  * Recording fake CloudflareAPI. `responses` maps "METHOD endpoint" to a result
  * (or a function of the call: an `apiError` thrown inside it is refused through the
  * real client). Missing keys throw, so any unexpected call fails loudly, but a list
- * is keyed by its path and answers each page of it, as Cloudflare does. A FormData
+ * is keyed by its path and answers each page of it, and the DNS records of one type or
+ * name, as Cloudflare does. A FormData
  * body is kept on the call as `form`, so a test can read its parts. `refuse` is asked
  * about each write before its answer, and refuses it by throwing.
  */
@@ -134,11 +148,14 @@ function fakeApi({ zones = [], responses = {}, refuse = () => {} } = {}) {
     if (MUTATING.has(method)) refuse(call);
 
     const key = `${method} ${endpoint}`;
-    const responder = api.responses[method === 'GET' && !(key in api.responses) ? `GET ${listPath(endpoint)}` : key];
+    const isList = method === 'GET' && !(key in api.responses);
+    const records = isList ? recordsAsked(endpoint) : null;
+    const responder = api.responses[isList ? `GET ${records?.list ?? listPath(endpoint)}` : key];
     if (responder === undefined) {
       throw new Error(`fakeApi: no response for "${method} ${endpoint}"`);
     }
-    const given = typeof responder === 'function' ? responder(call) : responder;
+    const whole = typeof responder === 'function' ? responder(call) : responder;
+    const given = records ? whole.filter(records.matches) : whole;
     const answer = method === 'GET' && Array.isArray(given) ? pageOf(given, endpoint) : given;
     if (answer instanceof Page) {
       return { success: true, result: answer.result, result_info: answer.resultInfo };
@@ -216,6 +233,41 @@ function dnsZone(records) {
   };
 
   return { responses, states };
+}
+
+// The phase of the rules that set headers on a request on its way to the brand
+const REQUEST_PHASE = 'http_request_late_transform';
+
+/**
+ * A zone that keeps the rules of its request headers over a run: each write is the whole
+ * list, and a rule sent with no id is given one.
+ * @param {object[]|null} rules - What it holds at the start, null for a phase never used
+ * @returns {{ responses: object, rules: Function }} `fakeApi`'s answers, and what the zone holds now
+ */
+function requestRules(rules) {
+  const own = '/zones/zone-1/rulesets';
+  const entrypoint = `${own}/phases/${REQUEST_PHASE}/entrypoint`;
+  let held = structuredClone(rules);
+  let made = 0;
+
+  const land = ({ body }) => {
+    held = body.rules.map((rule) => {
+      if (!rule.id) made += 1;
+      return { ...rule, id: rule.id ?? `made-${made}` };
+    });
+    return ruleset();
+  };
+  const ruleset = () => ({ id: 'rs-request', kind: 'zone', phase: REQUEST_PHASE, name: 'Request Header Rules', description: '', rules: structuredClone(held) });
+
+  return {
+    rules: () => structuredClone(held),
+    responses: {
+      [`GET ${entrypoint}`]: () => (held ? ruleset() : missingRuleset()),
+      [`POST ${own}`]: land,
+      [`PUT ${own}/rs-request`]: land,
+      [`PUT ${entrypoint}`]: land,
+    },
+  };
 }
 
 /**
@@ -505,7 +557,7 @@ function convergedResponses(config) {
 }
 
 module.exports = {
-  DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, ROUTING, tmpRoot, brandConfig, pageOf, fakeApi, dnsZone, mailRouting, cloudflareFetch, stageZoneRun,
+  DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, ROUTING, tmpRoot, brandConfig, pageOf, fakeApi, dnsZone, requestRules, mailRouting, cloudflareFetch, stageZoneRun,
   handlerContext, runService, runOnly, convergedResponses, rumSite, rumResponses, apiError, forbidden, serverError, missingRuleset, unconfirmedInbox, removedNames,
   missingPermissionsSaid, missingPermissionsOf,
 };

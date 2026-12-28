@@ -106,7 +106,7 @@ describe('admin-slow-answers', () => {
       ...Object.fromEntries([ADA, BOB].map((uid) => [`users/${uid}`, { subscription: { product: { id: `record-of-${uid}` } } }])),
       ...records,
     }, {
-      'GET /omega/admin/users/list': { json: { users: USERS } },
+      'GET /omega/admin/users': { json: { users: USERS } },
       [TOKEN]: async ({ body }) => { await links[body.uid].promise; return { json: { token: `record-of-${body.uid}` } }; },
     });
     const { call, page, letGo } = opened;
@@ -218,7 +218,7 @@ describe('admin-slow-answers', () => {
   test('the users page lists what the newest search has found, however late "Load more" of the one before is answered', async (t) => {
     const { promise: arrived, resolve: arrive } = Promise.withResolvers();
     const opened = await adminPage('users', {}, {
-      'GET /omega/admin/users/list': async ({ query }) => {
+      'GET /omega/admin/users': async ({ query }) => {
         if (query.startAfter) await arrived;
         return { json: query.search ? { users: [USERS[1]] } : { users: [USERS[0]], nextCursor: ADA } };
       },

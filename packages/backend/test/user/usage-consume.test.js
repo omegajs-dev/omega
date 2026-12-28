@@ -12,6 +12,7 @@
  */
 const assert = require('node:assert/strict');
 const os = require('node:os');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { describe, test, mkTmp, happensWithin } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
@@ -20,6 +21,11 @@ const { aroundReads, failWrites } = require('../lib/_firestore-faults.js');
 
 // A 31-day month, so ceil(100 / 31) = 4 is a number the assertions can name.
 const IN_MARCH = new Date('2026-03-10T12:00:00.000Z');
+const IN_FEBRUARY = new Date('2026-02-20T12:00:00.000Z');
+
+// Where the caller's own counters are stored, and the key a visitor's are
+const PERSON = 'users/user-647';
+const VISITOR = '203.0.113.7';
 
 const CATALOG = {
   saves: {
@@ -79,9 +85,9 @@ function recordWrites(usage) {
   const writes = [];
   const write = usage.write;
 
-  usage.write = function (feature, amount) {
+  usage.write = function (feature, amount, ...rest) {
     writes.push({ feature: feature, uid: this.user.auth.uid, paths: this.mirrorPaths(feature), patch: this.countersPatch(feature, amount) });
-    return write.call(this, feature, amount);
+    return write.call(this, feature, amount, ...rest);
   };
 
   return writes;
@@ -99,6 +105,16 @@ async function tenAtOnce(build, feature) {
   await Promise.all(counters.map((counter) => counter.read(feature)));
 
   return Promise.all(counters.map((counter) => counter.consume(feature)));
+}
+
+/** A visitor whose counters are in the local store: each call answers the counter of one more request, on `today`. */
+async function localVisitor(t) {
+  const store = mkTmp('omega-usage-store-');
+  const { another } = await attach(null);
+  // The local store is one file per name in the machine's temp folder, which a running backend shares
+  t.mock.method(os, 'tmpdir', () => store);
+
+  return (today = IN_MARCH) => another().configure({ unauthenticatedMode: 'local', today }).forKey(VISITOR);
 }
 
 function account(overrides) {
@@ -517,9 +533,6 @@ describe('Usage.consume() — the counted-feature gate', () => {
 });
 
 describe('requests at once: every use is counted', () => {
-  const PERSON = 'users/user-647';
-  const VISITOR = '203.0.113.7';
-
   test('ten of one person count ten: this month, today and in all', async () => {
     const { another, read } = await attach(account({ usage: { saves: { monthly: 30, daily: 1, total: 500 } } }));
 
@@ -548,11 +561,7 @@ describe('requests at once: every use is counted', () => {
   });
 
   test('ten of one visitor in the local store count ten, and ten more count twenty', async (t) => {
-    const store = mkTmp('omega-usage-store-');
-    const { another } = await attach(null);
-    // The local store is one file per name in the machine's temp folder, which a running backend shares
-    t.mock.method(os, 'tmpdir', () => store);
-    const visitor = () => another().configure({ unauthenticatedMode: 'local' }).forKey(VISITOR);
+    const visitor = await localVisitor(t);
     const stored = async () => (await visitor().read('exports')).used;
 
     await tenAtOnce(visitor, 'exports');
@@ -601,6 +610,144 @@ describe('requests at once: every use is counted', () => {
 
     assert.strictEqual(error.code, 500, `the request ends with a server fault: ${error.message}`);
     assert.strictEqual(counted, false, 'the account and its teams count together or not at all');
+  });
+});
+
+describe('a count is worth nothing once its day or its month is over', () => {
+  // The last use of a counter, as a request of March 10 finds it
+  const LAST_MONTH = stamp(IN_FEBRUARY);
+  const YESTERDAY = stamp('2026-03-09T12:00:00.000Z');
+  const THIS_MORNING = stamp('2026-03-10T08:00:00.000Z');
+
+  // A limit typed in a brand's own code, which no catalog names, and an account that reached it
+  const TYPED = { limit: 5 };
+  const invited = (last) => account({ usage: { invites: { monthly: 5, daily: 5, total: 12, last } } });
+
+  /** An account's saves, by their last use. */
+  const saved = (last, overrides) => account({ usage: { saves: { monthly: 30, daily: 1, total: 500, last } }, ...overrides });
+
+  // A team more than one account owns: its numbers are of last month, whoever of them counted
+  const ON_THE_TEAM = { owns: { teams: ['team-a'] } };
+  const TEAM = { 'teams/team-a': { name: 'Team A', usage: { saves: { monthly: 9, daily: 2, total: 40, last: LAST_MONTH } } } };
+
+  /** Watch the database from here on: the answer tells how many batches and transactions it was asked for. */
+  function writesAsked(t, admin) {
+    const db = admin.firestore();
+    const batch = t.mock.method(db, 'batch');
+    const runTransaction = t.mock.method(db, 'runTransaction');
+
+    return () => ({ batch: batch.mock.callCount(), runTransaction: runTransaction.mock.callCount() });
+  }
+
+  test('a typed limit reached last month lets the person go on, with no other counter on the account', async () => {
+    const { usage, read } = await attach(invited(LAST_MONTH));
+
+    const left = await usage.consume('invites', 1, TYPED);
+
+    assert.deepStrictEqual(left, { used: 1, left: 4, day: { used: 1, left: -1 } });
+    assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.invites), [1, 1, 13]);
+  });
+
+  test('the same limit reached this month refuses, and the record stays as it was', async () => {
+    const reached = invited(YESTERDAY);
+    const { usage, read } = await attach(reached);
+
+    const error = await usage.consume('invites', 1, TYPED).catch((e) => e);
+
+    assert.strictEqual(error.code, 429, error.message);
+    assert.deepStrictEqual((await read(PERSON)).usage, reached.usage);
+  });
+
+  test('a day filled yesterday leaves today its whole share, and the month goes on', async () => {
+    const { usage, read } = await attach(account({ usage: { saves: { monthly: 30, daily: 4, total: 500, last: YESTERDAY } } }));
+
+    const left = await usage.consume('saves');
+
+    assert.deepStrictEqual(left, { used: 31, left: 69, day: { used: 1, left: 3 } });
+    assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.saves), [31, 1, 501]);
+  });
+
+  test('ten requests at once on a count of last month are all counted, from 0', async () => {
+    const { another, read } = await attach(saved(LAST_MONTH));
+
+    await tenAtOnce(another, 'saves');
+
+    assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.saves), [10, 10, 510]);
+  });
+
+  // The numbers a request read had nothing old in them, and the record has by the time it counts
+  for (const { when, landed, saves, after } of [
+    { when: 'yesterday', landed: new Date('2026-03-09T23:59:00.000Z'), saves: { monthly: 30, daily: 0, total: 500, last: stamp('2026-03-08T12:00:00.000Z') }, after: [32, 1, 502] },
+    { when: 'last month', landed: IN_FEBRUARY, saves: { monthly: 0, daily: 0, total: 500, last: stamp('2026-01-20T12:00:00.000Z') }, after: [1, 1, 502] },
+  ]) {
+    test(`another request's use of ${when}, stored after this one read the account, is not counted into today`, async () => {
+      const { usage, another, read } = await attach(account({ usage: { saves } }));
+      await usage.read('saves');
+      await another().configure({ today: landed }).consume('saves');
+
+      await usage.consume('saves');
+
+      assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.saves), after);
+    });
+  }
+
+  test('a team the feature mirrors to starts from 0 with the account', async () => {
+    const { usage, read } = await attach(saved(LAST_MONTH, ON_THE_TEAM), { docs: TEAM });
+
+    await usage.consume('saves');
+
+    assert.deepStrictEqual(numbersOf((await read(PERSON)).usage.saves), [1, 1, 501]);
+    assert.deepStrictEqual(numbersOf((await read('teams/team-a')).usage.saves), [1, 1, 41]);
+  });
+
+  test('a team starts from 0 with a member who never used the feature, whose second use that day is one batch and no transaction', async (t) => {
+    const { usage, another, admin, read } = await attach(account(ON_THE_TEAM), { docs: TEAM });
+    await usage.consume('saves');
+    const asked = writesAsked(t, admin);
+
+    await another().consume('saves');
+
+    assert.deepStrictEqual(asked(), { batch: 1, runTransaction: 0 });
+    assert.deepStrictEqual(numbersOf((await read('teams/team-a')).usage.saves), [2, 2, 42]);
+  });
+
+  test('counters() shows a typed counter of last month as 0, and the granted extra credits as they are', async () => {
+    const { usage } = await attach(account({ usage: { ...invited(LAST_MONTH).usage, overrides: { saves: 50 } } }));
+
+    await usage.resolve();
+
+    const { invites, overrides } = usage.counters();
+    assert.deepStrictEqual(numbersOf(invites), [0, 0, 12]);
+    assert.deepStrictEqual(overrides, { saves: 50 });
+  });
+
+  test('a visitor\'s record in Firestore that holds yesterday\'s numbers starts its day from 0, one below 0 too', async () => {
+    const { usage, read } = await attach(null, {
+      docs: { [`usage/${VISITOR}`]: { exports: { monthly: 3, daily: -1, total: 3, last: YESTERDAY } } },
+    });
+
+    await usage.forKey(VISITOR).consume('exports');
+
+    assert.deepStrictEqual(numbersOf((await read(`usage/${VISITOR}`)).exports), [4, 1, 4]);
+  });
+
+  test('a visitor in the local store who used three last month starts from 0, in the store too', async (t) => {
+    const visitor = await localVisitor(t);
+    await visitor(IN_FEBRUARY).consume('exports', 3);
+
+    await visitor().consume('exports');
+
+    const { used, day, total } = await visitor().read('exports');
+    assert.deepStrictEqual([used, day.used, total], [1, 1, 4]);
+  });
+
+  test('a use on a record that is up to date is one batch and no transaction', async (t) => {
+    const { usage, admin } = await attach(saved(THIS_MORNING));
+    const asked = writesAsked(t, admin);
+
+    await usage.consume('saves');
+
+    assert.deepStrictEqual(asked(), { batch: 1, runTransaction: 0 });
   });
 });
 

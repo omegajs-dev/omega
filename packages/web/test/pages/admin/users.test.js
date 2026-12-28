@@ -56,6 +56,42 @@ describe('admin-users', () => {
   });
 });
 
+/**
+ * The whole page with an admin on it, who says yes to whatever it asks. Its database is down.
+ * @param {object} routes - The backend's answers.
+ * @returns {Promise<{ call: Function, page: object }>} As brandPage() answers them.
+ */
+async function startedPage(routes) {
+  const { call, page } = await brandPage({
+    url: 'https://brand.test/admin/users',
+    html: adminMarkup('users/index'),
+    modules: {
+      theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'),
+      users: USERS_PAGE,
+      visit: path.join(PAGE_PARTS, 'auth.js'),
+      recorders: path.join(PAGE_PARTS, 'recorders.js'),
+    },
+    routes: {
+      ...googleAuth(),
+      // The counts above the table, as Firestore answers one
+      'POST /v1/projects/brand-test/databases/(default)/documents:runAggregationQuery': {
+        json: [{ result: { aggregateFields: { aggregate_0: { integerValue: '1' } } }, readTime: '2026-01-01T00:00:00Z' }],
+      },
+      ...routes,
+    },
+  });
+  // The page asks before it changes or deletes somebody, and tells what failed
+  page.on('dialog', (dialog) => { dialog.accept(); });
+  await call(async ({ omega, users, visit }, config) => {
+    await visit.boot(config, { account: { roles: { admin: true } } });
+    await omega.firestore._ensureInitialized();
+    omega.firestore._firestoreMethods.getDoc = async () => { throw new Error('the database is down'); };
+    await users.default();
+  }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD });
+
+  return { call, page };
+}
+
 describe('admin-users-failures', () => {
   const MEMBER = { uid: 'member-7', email: 'member@brand.test', plan: 'premium' };
   const REFUSED = { status: 500, body: 'it failed' };
@@ -70,35 +106,12 @@ describe('admin-users-failures', () => {
 
   for (const [what, button] of Object.entries(ACTIONS)) {
     test(`${what} that fails leaves an error line with the id of the person it was about`, async (t) => {
-      const { call, page } = await brandPage({
-        url: 'https://brand.test/admin/users',
-        html: adminMarkup('users/index'),
-        modules: {
-          theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'),
-          users: USERS_PAGE,
-          visit: path.join(PAGE_PARTS, 'auth.js'),
-          recorders: path.join(PAGE_PARTS, 'recorders.js'),
-        },
-        routes: {
-          ...googleAuth(),
-          'GET /omega/admin/users/list': { json: { users: [MEMBER] } },
-          'POST /omega/admin/users/disable': REFUSED,
-          'DELETE /omega/user': REFUSED,
-          'POST /omega/user/token': REFUSED,
-          // The counts above the table, as Firestore answers one
-          'POST /v1/projects/brand-test/databases/(default)/documents:runAggregationQuery': {
-            json: [{ result: { aggregateFields: { aggregate_0: { integerValue: '1' } } }, readTime: '2026-01-01T00:00:00Z' }],
-          },
-        },
+      const { call, page } = await startedPage({
+        'GET /omega/admin/users': { json: { users: [MEMBER] } },
+        'POST /omega/admin/users/disable': REFUSED,
+        'DELETE /omega/user': REFUSED,
+        'POST /omega/user/token': REFUSED,
       });
-      // The page asks before it changes or deletes somebody, and tells what failed
-      page.on('dialog', (dialog) => { dialog.accept(); });
-      await call(async ({ omega, users, visit }, config) => {
-        await visit.boot(config, { account: { roles: { admin: true } } });
-        await omega.firestore._ensureInitialized();
-        omega.firestore._firestoreMethods.getDoc = async () => { throw new Error('the database is down'); };
-        await users.default();
-      }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD });
 
       await page.waitForSelector(button, { timeout: SPAWN_TIMEOUT });
       await call(({ recorders }, selector) => {
@@ -117,6 +130,42 @@ describe('admin-users-failures', () => {
   }
 });
 
+describe('admin-users-load-more', () => {
+  const UIDS = ['u-ada', 'u-bob', 'u-carl', 'u-dora', 'u-emil'];
+
+  test('"Load more" goes on after the last row left, once the last account listed is deleted', async (t) => {
+    let held = UIDS.map((uid) => ({ uid, email: `${uid}@brand.test`, plan: 'basic' }));
+    const { call } = await startedPage({
+      // Two to a page, and a cursor of an account that is gone is refused, as the route does
+      'GET /omega/admin/users': ({ query: { startAfter } }) => {
+        const after = held.findIndex(({ uid }) => uid === startAfter);
+        if (startAfter && after < 0) return { status: 400, body: `startAfter names no record: ${startAfter}` };
+
+        const users = held.slice(after + 1, after + 3);
+
+        return { json: { success: true, users, count: users.length, nextCursor: users.length === 2 ? users[1].uid : null } };
+      },
+      'DELETE /omega/user': ({ body }) => {
+        held = held.filter(({ uid }) => uid !== body.uid);
+
+        return { json: { success: true } };
+      },
+    });
+    const press = (selector, index = 0) => call((loaded, found, at) => { document.querySelectorAll(found)[at].click(); }, selector, index);
+    const lists = (...uids) => t.waitFor(async () => assert.deepStrictEqual(
+      await call((loaded, known) => [...document.querySelectorAll('#users-tbody tr')].map((row) => known.find((uid) => row.textContent.includes(uid))), UIDS),
+      uids,
+    ), { timeout: SPAWN_TIMEOUT });
+
+    await lists('u-ada', 'u-bob');
+    await press('.btn-delete-user', 1);
+    await lists('u-ada');
+
+    await press('#btn-load-more');
+    await lists('u-ada', 'u-carl', 'u-dora');
+  });
+});
+
 describe('admin-users-edit', { skip: RULES_SKIP || needs('firebase', 'java') }, () => {
   test('the edit form saves the expiry as the end of its UTC day, wherever the admin is', async (t) => {
     const firebase = await startFirebase({ projectId: 'demo-omega-web-admin-users-edit', prefix: 'omega-web-admin-users-edit-', rules: frameworkRules() });
@@ -129,7 +178,7 @@ describe('admin-users-edit', { skip: RULES_SKIP || needs('firebase', 'java') }, 
       url: 'https://brand.test/admin/users',
       html: MARKUP,
       timeZone: 'America/Los_Angeles',
-      routes: { ...firebase.routes, 'GET /omega/admin/users/list': { json: { users: [{ uid: member.uid, email: member.email, plan: 'premium' }] } } },
+      routes: { ...firebase.routes, 'GET /omega/admin/users': { json: { users: [{ uid: member.uid, email: member.email, plan: 'premium' }] } } },
     });
 
     await load({ theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'), users: USERS_PAGE });

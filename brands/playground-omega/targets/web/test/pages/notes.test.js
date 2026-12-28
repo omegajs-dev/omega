@@ -17,6 +17,7 @@ const modules = { notes: path.join(__dirname, '..', '..', 'src', 'assets', 'js',
 
 // The backend's own notes function, never /omega/notes: a request anywhere else fails the case.
 const LIST = 'GET https://api.brand.test/notes';
+const SAVE = 'POST https://api.brand.test/notes';
 
 // What the notes-list section holds of the page's, the counter's binding included.
 const HTML = `
@@ -74,7 +75,7 @@ function note(id, text) {
 
 /** A page holding the section, its client booted, GET /notes answering `notes`, or what `answer` says to whoever asks. */
 async function notesPage(notes = [], answer = () => ({ json: { notes } })) {
-  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: ({ headers }) => answer(headers.authorization) } });
+  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: ({ headers }) => answer(headers.authorization), [SAVE]: { json: {} } } });
   await opened.load(modules, { stubs: FIRESTORE });
   await opened.call(({ omega }, config) => omega.initialize(config).then(() => {}), CONFIG);
   return opened;
@@ -97,19 +98,32 @@ const drawList = (call) => call(async ({ notes, omega }) => {
   };
 });
 
-/** The page's module running as the site runs it, its visitor signed in and their first follow open. */
+/** Have the page's module run as the site runs it. */
+const runs = (call) => call(({ notes, omega }) => notes.default({ omega }).then(() => {}));
+
+const follows = (call) => call(() => window.follows.map(({ docPath, stopped }) => ({ docPath, stopped })));
+
+/** Sign <uid> in, whose follow is the <count>th the page has opened. */
+async function signsIn(t, call, uid, count = 1) {
+  await call(({ omega }, token) => omega.auth.signInWithCustomToken(token).then(() => {}), uid);
+  await t.waitFor(async () => assert.strictEqual((await follows(call)).length, count, 'signing in opens one follow'), wait);
+}
+
+/** The page's module running, its visitor signed in and their first follow open. */
 async function signedInPage(t, answer) {
   const opened = await notesPage([], answer);
-  const { call } = opened;
-  await call(async ({ notes, omega }) => {
-    await notes.default({ omega });
-    await omega.auth.signInWithCustomToken('uid-1');
-  });
-  await t.waitFor(async () => assert.strictEqual((await follows(call)).length, 1, 'signing in opens one follow'));
+  await runs(opened.call);
+  await signsIn(t, opened.call, 'uid-1');
   return opened;
 }
 
-const follows = (call) => call(() => window.follows.map(({ docPath, stopped }) => ({ docPath, stopped })));
+/** A page with no module running, its visitor signed in and their record there. */
+async function landedPage(t, notes) {
+  const opened = await notesPage(notes);
+  await signsIn(t, opened.call, 'uid-1');
+  await counterAfter(opened.call, {});
+  return opened;
+}
 
 /** Send the newest follow a document; answers what the counter then shows. */
 const counterAfter = (call, data) => call((loaded, sent) => {
@@ -118,8 +132,8 @@ const counterAfter = (call, data) => call((loaded, sent) => {
 }, data);
 
 describe('notes', () => {
-  test('loadNotes draws what GET /notes answers, escaped', async () => {
-    const { call, requests } = await notesPage([
+  test('loadNotes draws what GET /notes answers, escaped', async (t) => {
+    const { call, requests } = await landedPage(t, [
       note('n1', 'Buy milk'),
       note('n2', '<img src=x onerror=alert(1)>'),
     ]);
@@ -140,8 +154,8 @@ describe('notes', () => {
     assert.strictEqual(list.emptyHidden, true, 'the empty state hides while notes exist');
   });
 
-  test('an empty answer clears the list and shows the empty state', async () => {
-    const { call } = await notesPage([]);
+  test('an empty answer clears the list and shows the empty state', async (t) => {
+    const { call } = await landedPage(t, []);
 
     const list = await drawList(call);
 
@@ -159,6 +173,26 @@ describe('notes', () => {
     await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1));
   });
 
+  test('the next page shows the count the browser saved at once, and asks for the list once the record is there, one time', async (t) => {
+    const { call, page, load, requests } = await signedInPage(t);
+    await counterAfter(call, { notes: { created: 4 } });
+    await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1), wait);
+    await page.reload();
+    await load(modules, { stubs: FIRESTORE });
+    await call(async ({ notes, omega }, config) => {
+      await omega.initialize(config);
+      await notes.default({ omega });
+    }, CONFIG);
+
+    await t.waitFor(async () => assert.strictEqual(await call(() => document.getElementById('created').textContent), '4'), wait);
+    const isAsked = (times) => happensWithin(t, () => assert.ok(requests(LIST).length > times), { timeout: 750, interval: 50 });
+    assert.strictEqual(await isAsked(1), false, 'the answer about the record is not there yet');
+
+    assert.strictEqual(await counterAfter(call, { notes: { created: 5 } }), '5');
+    await t.waitFor(() => assert.strictEqual(requests(LIST).length, 2), wait);
+    assert.strictEqual(await isAsked(2), false);
+  });
+
   test('the page says that there are no notes once an answer has said so, and not before', async (t) => {
     const { promise: arrived, resolve: arrive } = Promise.withResolvers();
     const { call, requests } = await signedInPage(t, async () => { await arrived; return { json: { notes: [] } }; });
@@ -172,25 +206,70 @@ describe('notes', () => {
     await t.waitFor(async () => assert.strictEqual(await isSaid(), true), wait);
   });
 
+  /** GET /notes, whose answer to uid-1 waits for <arrived>. */
+  const firstOneLate = (arrived) => async (bearer) => {
+    if (uidOf(bearer) !== 'uid-1') return { json: { notes: [note('n2', 'Words of the next one')] } };
+    await arrived;
+    return { json: { notes: [note('n1', 'Words of the first')] } };
+  };
+
+  // The saved account is drawn at once, while the first one's is still the last the server has answered
+  test('the notes of a person that come while the saved account of the next one stands on the page are not shown, nor once the record of that one is there', async (t) => {
+    const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+    t.after(arrive);
+    const { call, requests } = await notesPage([], firstOneLate(arrived));
+    const shows = (part) => call((loaded, id) => document.getElementById(id).innerText, part);
+    await runs(call);
+    // His own sign-in leaves his copy, which another tab brings back once the first one is here
+    await signsIn(t, call, 'uid-2');
+    await counterAfter(call, { notes: { created: 7 } });
+    const copy = await call(({ omega }) => omega.storage.get('auth'));
+    await signsIn(t, call, 'uid-1', 2);
+    await counterAfter(call, {});
+    await t.waitFor(() => assert.strictEqual(requests(LIST).filter(({ headers }) => uidOf(headers.authorization) === 'uid-1').length, 1, 'the premise: they are asked for'), wait);
+    await call(({ omega }, saved) => { omega.storage.set('auth', saved); }, copy);
+    await signsIn(t, call, 'uid-2', 3);
+    await t.waitFor(async () => assert.strictEqual(await shows('created'), '7', 'the premise: the saved account stands there'), wait);
+
+    const isShown = async () => assert.match(await shows('notes-list'), /Words of the first/);
+    arrive();
+    assert.strictEqual(await happensWithin(t, isShown, { timeout: 750, interval: 50 }), false);
+
+    await counterAfter(call, { notes: { created: 7 } });
+    await t.waitFor(async () => assert.match(await shows('notes-list'), /Words of the next one/), wait);
+    assert.strictEqual(await happensWithin(t, isShown, { timeout: 750, interval: 50 }), false);
+  });
+
   test('the notes of a person that come once somebody else has signed in are not shown', async (t) => {
     const { promise: arrived, resolve: arrive } = Promise.withResolvers();
-    const { call, requests } = await signedInPage(t, async (bearer) => {
-      if (uidOf(bearer) !== 'uid-1') return { json: { notes: [note('n2', 'Words of the next one')] } };
-      await arrived;
-      return { json: { notes: [note('n1', 'Words of the first')] } };
-    });
+    const { call, requests } = await signedInPage(t, firstOneLate(arrived));
     const shown = () => call(() => document.getElementById('notes-list').innerText);
     await counterAfter(call, {});
     await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1), wait);
 
-    await call(({ omega }) => omega.auth.signInWithCustomToken('uid-2').then(() => {}));
-    await t.waitFor(async () => assert.strictEqual((await follows(call)).length, 2), wait);
+    await signsIn(t, call, 'uid-2', 2);
     await counterAfter(call, {});
     await t.waitFor(async () => assert.match(await shown(), /Words of the next one/), wait);
     arrive();
 
     const isShown = async () => assert.match(await shown(), /Words of the first/);
     assert.strictEqual(await happensWithin(t, isShown, { timeout: 750, interval: 50 }), false);
+  });
+
+  test('a note that is stored empties the form, also when the list cannot be read after it', async (t) => {
+    let isDown = false;
+    const { call, page, requests } = await signedInPage(t, () => (isDown ? { status: 500, body: 'The list is down' } : { json: { notes: [] } }));
+    await counterAfter(call, {});
+    await t.waitFor(() => assert.strictEqual(requests(LIST).length, 1), wait);
+    isDown = true;
+    await page.waitForSelector('#notes-form[data-form-state="ready"]', wait);
+    await page.type('[name="text"]', 'Buy milk');
+
+    await call(() => { document.querySelector('#notes-form button').click(); });
+
+    await t.waitFor(async () => assert.match(await call(() => document.body.innerText), /The list is down/), wait);
+    await t.waitFor(async () => assert.strictEqual(await call(() => document.querySelector('[name="text"]').value), ''), wait);
+    assert.deepStrictEqual(requests(SAVE).map(({ body }) => body), [{ text: 'Buy milk' }]);
   });
 
   test('signing out stops the follow and starts no other', async (t) => {

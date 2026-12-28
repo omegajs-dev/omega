@@ -2,20 +2,13 @@
  * POST /admin/database - Write Realtime Database
  * Admin-only endpoint to write any path
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 import { keyNames } from '../../../helpers/log-redaction.js';
 
 export default async ({ ctx, omega, user, data }) => {
+  requireAdmin(user);
+
   const admin = omega.firebase.admin;
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
 
   // Require path
   if (!data.path) {
@@ -33,5 +26,6 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(write.message, { code: 500 });
   }
 
-  return ctx.respond(data.document);
+  // Never printed: the line above names its fields
+  return ctx.respond(data.document, { log: false });
 };

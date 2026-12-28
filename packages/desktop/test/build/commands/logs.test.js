@@ -1,11 +1,14 @@
-// Build-layer tests for commands/logs.js: the `mgr logs` CLI surface.
+// Build-layer tests for commands/logs.js: the `mgr logs` CLI surface, and the two
+// commands that follow a log, `omega logs -f` and `omega runner monitor`.
 
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, ownEnv, captureConsole, captureWrites } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, writeTree, ownEnv, captureConsole, captureWrites, start, SPAWN_TIMEOUT } = require('@omega.js/desktop/test');
 
 const MOD_PATH = path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'logs.js');
+const RUNNER_PATH = path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'runner.js');
+const SILENT_SYSTEM = require.resolve('../../../dist/vendor/devkit/test/silent-watch-preload.js');
 // devkit's one opener as the built command loads it
 const opener = require('../../../dist/vendor/devkit/open.js');
 
@@ -188,4 +191,38 @@ describe('logs command: `npx omega logs`', () => {
       assert.ok(error.message.includes(surface), `expected ${JSON.stringify(error.message)} to include ${JSON.stringify(surface)}`);
     }
   }));
+});
+
+describe('a log somebody follows, on a system that tells its watch nothing', () => {
+  // A follow ends only with its process, so each runs in one of its own
+  function follow(t, source, { cwd, env = {} }) {
+    const child = start(process.execPath, ['-r', SILENT_SYSTEM, '-e', source], { cwd, env: ownEnv(env) });
+    t.after(() => child.end('SIGKILL'));
+    return (text) => t.waitFor(() => assert.ok(child.stdout().includes(text), child.output()), { timeout: SPAWN_TIMEOUT });
+  }
+
+  test('`omega logs -f` prints a line added to its log', async (t) => {
+    const cwd = writeTree({ 'logs/dev.log': 'the first line\n' }, 'desktop-logs-follow-');
+    const prints = follow(t, `
+      require(${JSON.stringify(MOD_PATH)})({ _: ['logs', 'dev'], f: true });
+      console.log('it follows');
+    `, { cwd });
+    await prints('it follows');
+
+    fs.appendFileSync(path.join(cwd, 'logs', 'dev.log'), 'the second line\n');
+    await prints('the second line');
+  });
+
+  test('`omega runner monitor` prints an event added to the signing log', async (t) => {
+    const event = (owner) => `${JSON.stringify({ event: 'job-start', ts: '2026-01-01T00:00:00Z', github_owner: owner })}\n`;
+    const home = writeTree({ 'omega-signing.log': event('first-org') }, 'desktop-monitor-follow-');
+    const file = path.join(home, 'omega-signing.log');
+    const prints = follow(t, `
+      require(${JSON.stringify(RUNNER_PATH)})({ _: ['runner', 'monitor'], file: ${JSON.stringify(file)}, _home: ${JSON.stringify(home)} });
+    `, { cwd: home, env: { OMEGA_RUNNER_HOME: home, OMEGA_ENVIRONMENT: 'testing' } });
+    await prints('first-org');
+
+    fs.appendFileSync(file, event('second-org'));
+    await prints('second-org');
+  });
 });

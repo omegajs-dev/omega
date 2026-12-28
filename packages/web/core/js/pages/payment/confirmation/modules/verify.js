@@ -71,8 +71,8 @@ export function purchaseLanded(user, productId) {
 /**
  * Listen to the buyer's account until it carries the purchase, or the time is up. The page
  * follows the record, so nothing is asked again: the account of now is heard first, then each
- * change of it. An account that could not be read is no answer, whatever plan it names, and
- * the time decides.
+ * change of it. A saved account and one that could not be read are no answer, whatever plan
+ * they name, and the time decides.
  *
  * @param {object} state - the confirmation page state (productId, frequency)
  * @param {object} [options]
@@ -89,7 +89,7 @@ export async function verifyPurchase(state, { timeoutMs = VERIFY_TIMEOUT_MS } = 
 
   const answer = await new Promise((resolve) => {
     timer = setTimeout(() => resolve('timeout'), timeoutMs);
-    stop = omega.auth.listen(({ user, stale }) => {
+    stop = omega.auth.listen({ saved: false }, ({ user, stale }) => {
       if (!stale && purchaseLanded(user, state.productId)) {
         resolve('confirmed');
       }

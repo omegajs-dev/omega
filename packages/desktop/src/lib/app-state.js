@@ -73,9 +73,9 @@ const appState = {
       _wasUpgraded:      Boolean(versionChanged),                      // true only if THIS launch differs from prior
     };
 
-    // Wire graceful-quit cleanup. We listen to both `before-quit` and `will-quit`
-    // so a quick `app.quit()` from the main process is captured even if the
-    // window-close path didn't fire. Either firing clears the sentinel.
+    // Wire graceful-quit cleanup, on `will-quit` alone: every quit that happens gets
+    // there, and one somebody calls off at a window does not, so the app that runs on
+    // keeps its sentinel.
     appState._wireGracefulQuit();
 
     logger.log(`initialize — firstLaunch=${isFirstLaunch} count=${next.launchCount} version=${currentVersion || '(unknown)'} recoveredFromCrash=${appState._recoveredFromCrash}`);
@@ -88,19 +88,14 @@ const appState = {
     appState._quitWired = true;
     const { app } = appState._electron;
 
-    let cleared = false;
-    const onQuit = () => {
-      if (cleared) return;
-      cleared = true;
+    // It can come twice (the restart manager stops the first one), and the last one's time stands
+    app.on('will-quit', () => {
       const storage = appState._omega.storage;
       const cur = storage.get(STORAGE_KEY) || {};
       cur.sentinel  = false;
       cur.lastQuitAt = Date.now();
       storage.set(STORAGE_KEY, cur);
-    };
-
-    app.on('before-quit', onQuit);
-    app.on('will-quit',   onQuit);
+    });
   },
 
   // Public API ─────────────────────────────────────────────────────────────────

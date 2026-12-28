@@ -77,7 +77,7 @@ npx omega build                     # build fan-out: every target, backend first
 npx omega clean                     # clean fan-out: wipe every target's build output
 npx omega test                      # test fan-out: the brand's own e2e lane, then every target
 npx omega bump                      # print the brand's version; `patch|minor|major` moves the root and EVERY target
-npx omega status                    # what this folder is, what it lacks, and the next command (--json for scripts); writes nothing, runs anywhere
+npx omega status                    # what this folder is, the push keys it has, what it lacks, and the next command (--json for scripts); writes nothing, runs anywhere
 npx omega i local                   # link the local framework monorepo, brand-wide (ONE-TIME: the link is durable; rerun only to heal)
 npx omega i live                    # restore published registry versions, brand-wide
 npx omega translate --target=web    # any framework verb, on the targets --target= picks

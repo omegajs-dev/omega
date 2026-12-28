@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, casePage } = require('@omega.js/web/test');
 
 const { buildAssets } = require('../../dist/assets.js');
-const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 const graph = require('../../core/js/libs/graph.js');
 
@@ -95,7 +95,6 @@ describe('graph', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir,
-      clientEntry: CLIENT_ENTRY,
     });
 
     // Mermaid's own words: present in the library, nowhere else.

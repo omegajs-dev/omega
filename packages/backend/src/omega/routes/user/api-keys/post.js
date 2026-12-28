@@ -8,8 +8,6 @@ const uidgen = new UIDGenerator(256);
  * Regenerates clientId and/or privateKey for the user
  */
 export default async ({ ctx, omega, user, data }) => {
-  const admin = omega.firebase.admin;
-
   // Require authentication
   if (!user.authenticated) {
     return ctx.respond('Authentication required', { code: 401 });
@@ -26,6 +24,8 @@ export default async ({ ctx, omega, user, data }) => {
   // The lines from here on name the account acted on, not an admin who acts on it
   ctx = ctx.forUser(uid);
 
+  const { ref } = await omega.utilities.getExisting('users', uid, 'User');
+
   // Determine which keys to regenerate
   const keys = powertools.arrayify(data.keys);
   const newKeys = {};
@@ -39,7 +39,7 @@ export default async ({ ctx, omega, user, data }) => {
   });
 
   // Update user document
-  const write = await admin.firestore().doc(`users/${uid}`)
+  const write = await ref
     .set({
       api: newKeys,
       metadata: ctx.metadata({ tag: 'user/api-keys' }),

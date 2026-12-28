@@ -6,7 +6,7 @@
  * (service account, scope) pair; the token is cached until shortly before
  * expiry.
  */
-const { signJwt } = require('./jwt.js');
+const { signJwt } = require('@omega.js/devkit/jwt');
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 

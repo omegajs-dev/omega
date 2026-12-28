@@ -12,10 +12,10 @@ const { collectBareRequires, nudgeBareRequires } = require('../../src/bare-requi
 
 const DOOR = (name) => `omega.require('${name}')`;
 
-/** A framework root declaring fs-jetpack. */
-function framework() {
+/** A framework root declaring `dependencies`, fs-jetpack unless named. */
+function framework(dependencies = { 'fs-jetpack': '^5.1.0' }) {
   return writeTree({
-    'package.json': JSON.stringify({ name: '@omega.js/fake', dependencies: { 'fs-jetpack': '^5.1.0' } }),
+    'package.json': JSON.stringify({ name: '@omega.js/fake', dependencies }),
   }, 'devkit-bare-framework-');
 }
 
@@ -80,6 +80,18 @@ describe('bare-requires: the framework flag and the nudge', () => {
     const plain = await look(`${throughTheDoor}const again = require('fs-jetpack');\n`);
     assert.strictEqual(plain.length, 1, plain.join(' | '));
     assert.strictEqual(plain[0].startsWith(`${path.join('hooks', 'build', 'pre.js')}:4: \`fs-jetpack\``), true, plain[0]);
+  });
+
+  test('a desktop hook that imports the omega client without declaring it hears both ways out', async () => {
+    const frameworkRoot = framework({ '@omega.js/client': '^1.0.0' });
+    const root = project("import { FormManager } from '@omega.js/client/modules/form-manager.js';\n", { '@omega.js/desktop': '^1.0.0' }, 'hooks/build/pre.js');
+
+    const lines = [];
+    await nudgeBareRequires({ root, srcDir: 'hooks', frameworkRoot, door: (name) => `desktop.require('${name}')`, warn: (line) => lines.push(line) });
+
+    assert.deepStrictEqual(lines, [
+      `${path.join('hooks', 'build', 'pre.js')}:1: \`@omega.js/client\` is not declared in this project's package.json: declare it (\`npm install @omega.js/client\`), or load the framework's copy with desktop.require('@omega.js/client')`,
+    ]);
   });
 
   test('a declared package yields nothing, framework-declared or not', async () => {

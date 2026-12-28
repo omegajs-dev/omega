@@ -1,8 +1,9 @@
 /**
  * A page of a real production build, opened in the case's own Chrome page with the
- * purged stylesheet that build wrote for it. The site holds one page of controls
- * and one blog post, and is built once per theme and only read. A page's scripts
- * are left out: a case loads the modules it is about itself.
+ * purged stylesheet that build wrote for it. The site holds one page of controls,
+ * the same page with a sheet of its own, and one blog post, and is built once per
+ * theme and only read. A page's scripts are left out: a case loads the modules it
+ * is about itself.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,19 +38,26 @@ post:
 The post's words.
 `;
 
-/** What is drawn in the brand's color, one of each on the place it is named for. */
+// Every outline button but the soft ones (`btn-outline-<name>-soft`), by the end of its class.
+const OUTLINES = ['primary', 'secondary', 'success', 'danger', 'warning', 'info', 'light', 'dark', 'adaptive', 'adaptive-inverse'];
+
+/** One outline button, `#outline-<name>-<place>`, and a toggle in its look that is not selected, `#toggle-<name>-<place>`, each in a padded box of its own. */
+const outline = (name, place) => `
+  <div class="p-3"><button type="button" class="btn btn-outline-${name}" id="outline-${name}-${place}">Outline</button></div>
+  <div class="p-3"><input type="checkbox" class="btn-check" id="toggled-${name}-${place}" autocomplete="off"><label class="btn btn-outline-${name}" id="toggle-${name}-${place}" for="toggled-${name}-${place}">Toggle</label></div>`;
+
+/** What is drawn in the brand's color, one of each, and every outline button, on the place it is named for. */
 const drawn = (place) => `
   <div class="p-3"><input type="range" class="form-range" id="slider-${place}" min="0" max="100" value="50" aria-label="On the ${place}"></div>
-  <p><a href="#" id="link-${place}">A plain link</a> <span class="text-primary" id="word-${place}">A word</span></p>
-  <div class="p-3"><button type="button" class="btn btn-outline-primary" id="outline-${place}">Outline</button></div>
+  <p><a href="#" id="link-${place}">A plain link</a> <span class="text-primary" id="word-${place}">A word</span></p>${OUTLINES.map((name) => outline(name, place)).join('')}
   <input type="checkbox" class="form-check-input" id="box-${place}" aria-label="Checked" checked>
   <div class="form-check form-switch"><input type="checkbox" role="switch" class="form-check-input" id="switch-${place}" aria-label="On" checked></div>
   <div class="progress" id="track-${place}"><div class="progress-bar" id="bar-${place}" style="width: 50%"></div></div>`;
 
 // Each control stands in a padded box, so what lies behind it is seen around it, and all of them clear of the nav.
-const CONTROLS = `---
+const controls = (address) => `---
 layout: frontend/core/base
-permalink: /controls
+permalink: ${address}
 ---
 <div class="container" style="padding-block: 10rem">
   <div class="p-3"><div id="accent" style="height: 2rem; background-color: var(--omega-accent)"></div></div>
@@ -59,6 +67,7 @@ permalink: /controls
   <span id="ground"></span>
   ${drawn('page')}
   <div class="card"><div class="card-body p-3">${drawn('card')}</div></div>
+  <div class="omega-ink-panel">${outline('adaptive', 'panel')}</div>
   <div class="p-3"><input type="range" class="form-range" id="slider-ten" min="10" max="20" value="15" aria-label="From ten"></div>
 
   <div class="p-3">
@@ -112,6 +121,11 @@ permalink: /controls
 </div>
 `;
 
+// The page of controls again, with a sheet of its own. It reads the theme's variables, as the pricing page's
+// does in newsflash and neobrutalism, and so repeats the theme's Bootstrap after the main sheet.
+const WITH_SHEET = '/controls-with-sheet';
+const OWN_SHEET = "@use 'config' as *;\n";
+
 const sites = new Map();
 const recolored = new Map();
 
@@ -124,7 +138,10 @@ function once(made, key, make) {
 /** Build the site as `omega build` does: production, its stylesheet purged. */
 async function build(theme) {
   const consumerDir = ownSite(BARE);
-  fs.writeFileSync(path.join(consumerDir, 'pages', 'controls.html'), CONTROLS);
+  for (const address of ['/controls', WITH_SHEET]) fs.writeFileSync(path.join(consumerDir, 'pages', `${address}.html`), controls(address));
+  const sheetDir = path.join(consumerDir, 'assets', 'css', 'pages', WITH_SHEET);
+  fs.mkdirSync(sheetDir, { recursive: true });
+  fs.writeFileSync(path.join(sheetDir, 'index.scss'), OWN_SHEET);
   fs.mkdirSync(path.join(consumerDir, '_posts'));
   fs.writeFileSync(path.join(consumerDir, '_posts', '2026-01-15-hello.md'), POST);
 
@@ -220,7 +237,7 @@ async function picture(page, selector) {
 
 /**
  * Open a page of the built site.
- * @param {string} address - `/controls`, or the post's `/blog/hello`
+ * @param {string} address - `/controls`, `WITH_SHEET`, or the post's `/blog/hello`
  * @param {object} [options]
  * @param {string} [options.mode] - `light` or `dark`
  * @param {string} [options.theme]
@@ -319,4 +336,4 @@ function contrast(one, other) {
   return brandTokens.contrast(...[one, other].map(([r, g, b]) => ({ r, g, b })));
 }
 
-module.exports = { builtSite, builtPage, contrast, sameColor, PLATFORMS };
+module.exports = { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET };

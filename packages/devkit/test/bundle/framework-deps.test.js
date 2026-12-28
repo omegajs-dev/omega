@@ -47,13 +47,17 @@ function makeFramework(manifest) {
 }
 
 describe('framework-deps', () => {
-  test('the declared set IS the list — `@omega.js/*` deps excluded, devDependencies never counted', () => {
+  test('the declared set IS the list, the omega client with the rest: a private omega package stands under devDependencies, never counted', () => {
     const dir = makeFramework({
       dependencies: { 'chart.js': '^4.5.1', 'fs-jetpack': '^5.1.0', '@omega.js/client': '^0.1.0' },
-      devDependencies: { webpack: '^5.0.0' },
+      devDependencies: { webpack: '^5.0.0', '@omega.js/config': '*' },
     });
 
-    assert.deepStrictEqual(frameworkDependencyNames(dir), ['chart.js', 'fs-jetpack']);
+    const names = frameworkDependencyNames(dir);
+
+    assert.deepStrictEqual(names, ['chart.js', 'fs-jetpack', '@omega.js/client']);
+    assert.ok(frameworkDepsPattern(names).test('@omega.js/client/modules/form-manager.js'), 'a module of the client is the client');
+    assert.ok(!frameworkDepsPattern(names).test('@omega.js/client-extras'), 'a longer name is another package');
   });
 
   test('a package declaring no dependencies yields no names', () => {

@@ -10,24 +10,12 @@ const { setEnvironment, buildLaneEnvironment } = require('@omega.js/config/envir
 const { readConfigFile } = require('@omega.js/config/load');
 const { isPlainObject } = require('@omega.js/config/merge');
 const fs = require('fs');
-const { force } = require('node-powertools');
-const { parseArgv } = require('@omega.js/devkit/argv');
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('./utils/mode-helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON } = require('./utils/package-root.js');
 
 // Logger: a named build logger
 function logger(name) {
   return new (require('@omega.js/devkit/logger'))(name);
-}
-
-// argv: the gulp lane's own parse. It is spawned with the TASK NAME alone
-// (`npm run gulp -- build`), so `debug` is the one flag it declares.
-function getArguments() {
-  const options = parseArgv(process.argv.slice(2), { booleans: ['debug'] });
-
-  options.debug = force(options.debug === undefined ? false : options.debug, 'boolean');
-
-  return options;
 }
 
 // Report build errors with notification (parity with @omega.js/extension)
@@ -206,7 +194,6 @@ function logMemory(log, label) {
 // functions the runtime `Omega` classes call
 module.exports = {
   logger,
-  getArguments,
   reportBuildError,
   isBuildMode,
   isPublishMode,

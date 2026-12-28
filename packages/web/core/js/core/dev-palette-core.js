@@ -186,8 +186,7 @@ export function createDevPalette(omega, { buildAccount, sections = [], styles = 
   signOut.before(...(buildAccount ? buildAccount(panel) : [devButton(doc, 'Switch account', 'omega-signin')]));
 
   // Live auth readout
-  omega.auth.listen({}, () => {
-    const { email, plan } = omega.auth.user;
+  omega.auth.listen(({ user: { email, plan } }) => {
     identity.textContent = email ? `${email} · ${plan}` : 'Signed out';
   });
 }

@@ -155,8 +155,11 @@ export function buildAccounts(omega, panel) {
   // the roster lands.
   let personas = [];
 
+  // The address the panel shows, from the account it heard last
+  let shownEmail = null;
+
   const syncSelection = () => {
-    const localpart = (omega.auth.user.email || '').split('@')[0];
+    const localpart = (shownEmail || '').split('@')[0];
     personaSelect.value = personas.some((persona) => persona.localpart === localpart) ? localpart : '';
   };
 
@@ -202,8 +205,8 @@ export function buildAccounts(omega, panel) {
   // Only personas can be reset, so it stays hidden for anybody else.
   const resetButton = devButton(doc, 'Reset to seed');
   resetButton.hidden = true;
-  resetButton.addEventListener('click', () => {
-    const { email } = omega.auth.user;
+  resetButton.addEventListener('click', async () => {
+    const { email } = await omega.auth.getUser();
     if (!email) {
       return;
     }
@@ -217,8 +220,9 @@ export function buildAccounts(omega, panel) {
   // The dropdown reads as state, not just a menu: it shows the persona you are actually
   // signed in as, and falls back to the placeholder for anybody else (a real account,
   // signed out, a persona the seed does not offer)
-  omega.auth.listen({}, () => {
-    resetButton.hidden = !isPersona(omega.auth.user.email);
+  omega.auth.listen(({ user }) => {
+    shownEmail = user.email;
+    resetButton.hidden = !isPersona(shownEmail);
     syncSelection();
   });
 

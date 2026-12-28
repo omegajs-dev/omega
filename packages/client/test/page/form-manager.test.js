@@ -109,6 +109,46 @@ describe('form-manager', () => {
     assert.deepStrictEqual(values, ['Ada', '', '']);
   });
 
+  for (const [what, query] of [
+    ['a parameter whose name has a quote in it', 'a%22b=1'],
+    ['a parameter for a file field', 'scan=scan.pdf'],
+  ]) {
+    test(`FormManager Module > ${what} stops nothing: the form fills from the rest of the address and can be sent`, async () => {
+      const { call } = await clientPage({
+        url: `https://brand.test/contact?${query}&name=Ada&topic=print`,
+        html: `<form id="form"><input name="name"><input type="file" name="scan">
+          <input type="checkbox" name="topic" value="print"><input type="checkbox" name="topic" value="web">
+          <button type="submit" disabled>Send</button></form>`,
+        modules: { forms: SRC_PATH, watch: WATCH },
+      });
+      const seen = await call(async ({ omega, forms, watch }) => {
+        const form = new forms.FormManager(omega, '#form');
+        await watch.until(() => form.state === 'ready');
+        return { data: form.getData(), isHeld: document.querySelector('button').disabled };
+      });
+
+      assert.deepStrictEqual(seen, { data: { name: 'Ada', scan: '', topic: { print: true, web: false } }, isHeld: false });
+    });
+  }
+
+  test('FormManager errors > a refusal of a field the form has not, its name with a quote in it, marks the others and gives the form back', async () => {
+    const { call } = await clientPage({
+      html: '<form id="form"><div><input name="title"></div><button type="submit">Save</button></form>',
+      modules: { forms: SRC_PATH, watch: WATCH },
+    });
+    const seen = await call(async ({ omega, forms, watch }) => {
+      const form = new forms.FormManager(omega, '#form');
+      const told = watch.callsOf(omega.utilities, 'showNotification');
+      form.on('submit', () => form.throwFieldErrors({ 'a"b': 'No such field', title: 'Taken' }));
+      await watch.until(() => form.state === 'ready');
+      document.querySelector('button').click();
+      await watch.until(() => told.length === 1);
+      return { wrong: [...document.querySelectorAll('.is-invalid')].map(({ name }) => name), isHeld: document.querySelector('button').disabled };
+    });
+
+    assert.deepStrictEqual(seen, { wrong: ['title'], isHeld: false });
+  });
+
   test('FormManager errors > a field with an error is announced as wrong with its text beside its own help, and is right again once it is typed in', async () => {
     const { call, page } = await clientPage({
       html: `<form id="form" novalidate>
@@ -289,6 +329,71 @@ describe('form-manager', () => {
     await assert.rejects(act('addGate', 'too-late'), { message: /addGate.*ready/ }, 'the error names the call that was wrong and the state it found');
   });
 
+  // ---- What a development build prints ----------------------------------------
+
+  // A letter that stands nowhere else in what the page prints, so the first one typed shows as well
+  const SECRET = 'ΩΩΩ';
+
+  /**
+   * A form of an email address and one more field, filled in letter by letter and sent, on a
+   * development build's page.
+   * @param {string} field - The other field's markup.
+   * @param {{typed?: string, eye?: boolean}} [options] - What goes in it, and whether its eye button was
+   *   pressed first, which makes a text field of it.
+   * @returns {Promise<{lines: string[], submitting: object, sent: object}>} Every console line with its
+   *   objects written out, the data its `Submitting` line shows, and what the `submit` handler got.
+   */
+  async function printedForm(field, { typed = SECRET, eye = false } = {}) {
+    const { call, page } = await clientPage({
+      html: `<form id="form"><input type="email" name="email">${field}<button type="submit">Send</button></form>`,
+      modules: { forms: SRC_PATH, watch: WATCH },
+    });
+    await call(async ({ omega, forms, watch }, isShown) => {
+      window.printed = ['log', 'info', 'warn', 'error', 'debug'].map((method) => watch.callsOf(console, method));
+      window.form = new forms.FormManager(omega, '#form');
+      window.form.on('submit', ({ data }) => { window.sent = data; });
+      if (isShown) document.querySelector('[type="password"]').type = 'text';
+      await watch.until(() => window.form.state === 'ready');
+    }, eye);
+    await page.type('[name="email"]', 'ada@brand.test');
+    if (typed) await page.type('input:not([name="email"])', typed);
+    await page.click('button');
+
+    return call(async ({ watch }) => {
+      await watch.until(() => window.sent);
+      const calls = window.printed.flat();
+      const [, , { data: submitting }] = calls.find(([, line]) => line === 'Submitting');
+      return { lines: calls.map((args) => JSON.stringify(args)), submitting, sent: window.sent };
+    });
+  }
+
+  for (const [named, field, options, submitting] of [
+    ['a password', '<input type="password" name="password">', {}, { password: '[hidden]' }],
+    ['a password its eye button shows', '<input type="password" name="password">', { eye: true }, { password: '[hidden]' }],
+    ['a password inside another value', '<input type="password" name="user.password">', {}, { user: { password: '[hidden]' } }],
+    ['a password field of any other name', '<input type="password" name="pin">', {}, { pin: '[hidden]' }],
+  ]) {
+    test(`FormManager console > ${named} stands in no line, and the email address beside it does`, async () => {
+      const printed = await printedForm(field, options);
+
+      assert.deepStrictEqual(printed.lines.filter((line) => line.includes(SECRET[0])), []);
+      assert.deepStrictEqual(printed.submitting, { email: 'ada@brand.test', ...submitting });
+      assert.ok(printed.lines.some((line) => line.includes('"Change"') && line.includes('"value":"ada@brand.test"')), 'and so does the line of its own change');
+    });
+  }
+
+  test('FormManager console > a password nobody typed shows as empty', async () => {
+    const { submitting } = await printedForm('<input type="password" name="password">', { typed: '' });
+
+    assert.deepStrictEqual(submitting, { email: 'ada@brand.test', password: '' });
+  });
+
+  test('FormManager console > the submit handler gets the password itself', async () => {
+    const { sent } = await printedForm('<input type="password" name="password">');
+
+    assert.deepStrictEqual(sent, { email: 'ada@brand.test', password: SECRET });
+  });
+
   // ---- The next person on the same page ---------------------------------------
 
   const FIELDS = `<div><input name="email" required></div><div><input name="phone" value="555"></div>
@@ -322,7 +427,7 @@ describe('form-manager', () => {
       window.form = form;
       form.on('submit', async ({ data }) => {
         window.sent.push(data.email);
-        await window.answer;
+        return window.answer;
       });
       if (form.config.autoReady) await watch.until(() => form.state === 'ready');
     }, options);
@@ -538,6 +643,27 @@ describe('form-manager', () => {
     });
 
     assert.deepStrictEqual(seen, { before: 'scan.pdf', after: 'No file selected', files: 0 });
+  });
+
+  test('FormManager Module > a submit handler that answers `false` has saved nothing: the words stay, the page asks before it is left, and the form can be sent', async () => {
+    const { page, call, read, send, ends } = await sharedForm({ allowResubmit: false, resetOnSuccess: true });
+    const asks = () => call(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    const sent = (count) => call(({ watch }, times) => watch.until(() => window.sent.length === times), count);
+    await call(() => { window.answer = false; });
+    await page.type('[name="email"]', 'a');
+
+    await send();
+    await sent(1);
+    await ends('ready');
+    assert.deepStrictEqual(await read(), { fields: { ...AS_BUILT, email: 'a' }, wrong: 0, ...READY });
+    assert.strictEqual(await asks(), true);
+
+    await call(() => { window.answer = true; });
+    await send();
+    await sent(2);
+    await ends('submitted');
+    assert.deepStrictEqual((await read()).fields, AS_BUILT);
+    assert.strictEqual(await asks(), false);
   });
 
   test('FormManager Module > reset() opens a form again that was sent for good', async () => {

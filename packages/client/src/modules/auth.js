@@ -3,7 +3,7 @@
 // The browser never assigns `User.generators`: $uuid/$randomId/$apiKey fields
 // resolve to null (real values always come from the backend-written doc).
 import { AccountHolder, SAVED_KEY, sessionUser } from '@omega.js/account';
-import { resolveFeatures } from '@omega.js/account/features';
+import { OVERRIDES_KEY, currentUsage, resolveFeatures } from '@omega.js/account/features';
 import { Activity } from './activity.js';
 import { createLogger } from './logger.js';
 
@@ -182,21 +182,31 @@ class Auth extends AccountHolder {
   // state, the backend's word that this person has not agreed
   _beforeListeners(isNews) {
     this.state.termsRequired = this._activity.requiresTerms(this.user);
+    this._drawState(this.state);
 
+    if (isNews) {
+      this._drawSignInNotice();
+    }
+  }
+
+  // A saved account is drawn as one that landed. The backend has said nothing of its terms
+  _beforeSaved() {
+    this._savedState.termsRequired = false;
+    this._drawState(this._savedState);
+  }
+
+  // Put a state on the page, before its listeners do
+  _drawState({ user, stale, saved }) {
     // First of all: the bindings and the listeners fill what is emptied here
-    this._meetPerson(this.user.uid);
+    this._meetPerson(user.uid);
 
     // Bindings read the live User, so `auth.user.plan` resolves through its getter. A host with
     // no document has none to fill
     if (this.omega.doc) {
       this.omega.bindings.update({
-        auth: { user: this.user, stale: this.state.stale },
-        usage: this._resolveUsage(this.user),
+        auth: { user, stale, saved },
+        usage: this._resolveUsage(user),
       });
-    }
-
-    if (isNews) {
-      this._drawSignInNotice();
     }
   }
 
@@ -293,7 +303,7 @@ class Auth extends AccountHolder {
   // The arithmetic is @omega.js/account's, which the backend's `consume` gate
   // also reads, so a bar can never draw a limit the gate would not enforce.
   _resolveUsage(user) {
-    const accountUsage = user.usage || {};
+    const accountUsage = currentUsage(user);
     const productId    = user.plan;
     const products     = this.omega.config.payment?.products || [];
     const product      = products.find(p => p.id === productId) || {};
@@ -318,7 +328,7 @@ class Auth extends AccountHolder {
     // A counter the account carries that the catalog does not define still
     // rides the bindings — a page that reads it must not blank out mid-release
     for (const key of Object.keys(accountUsage)) {
-      if (key !== 'overrides' && !usage[key]) {
+      if (key !== OVERRIDES_KEY && !usage[key]) {
         usage[key] = { ...accountUsage[key], limit: 0 };
       }
     }

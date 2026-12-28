@@ -2,20 +2,12 @@
  * POST /admin/infer-contact - Infer contact info from email addresses
  * Admin-only endpoint for testing/debugging the inferContact pipeline
  */
+import { requireAdmin } from '../../../helpers/guards.js';
 import { inferContact } from '../../../libraries/infer-contact.js';
 import { instanceEnv } from '../../../libraries/env.js';
 
 export default async ({ ctx, user, data }) => {
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
+  requireAdmin(user);
 
   // Accept single email or array of emails. Schema defaults `emails` to [], so check length:
   // an empty default should NOT shadow a provided single `email`.

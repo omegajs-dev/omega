@@ -7,14 +7,15 @@
  */
 
 const { inspect } = require('node:util');
+const { EDGE_KEY_HEADER } = require('@omega.js/config/edge-key');
 const { isPlainObject } = require('@omega.js/config/merge');
 const redactSecret = require('./redact-secret.js');
 
-// The header channels a credential arrives on, one-to-one with the lanes
-// context/authenticate.js reads: the bearer/API-key header, the admin key and
-// the __session cookie. Anything here is rendered presence + last-4 before it
-// reaches a log line.
-const CREDENTIAL_HEADERS = ['authorization', 'omega-admin-key', 'cookie'];
+// The header channels a credential arrives on: the lanes context/authenticate.js reads
+// (the bearer/API-key header, the admin key and the __session cookie) and the brand's edge
+// key. Anything here is rendered presence + last-4 before it reaches a log line, and no
+// error report holds it.
+const CREDENTIAL_HEADERS = ['authorization', 'omega-admin-key', 'cookie', EDGE_KEY_HEADER];
 
 // The credential FAMILIES a RESPONSE carries, at any depth, matched as the END of
 // a key's NORMALIZED spelling (lower-cased, `-` and `_` stripped): `token` catches

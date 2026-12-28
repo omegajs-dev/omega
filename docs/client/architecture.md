@@ -56,7 +56,8 @@ export default async ({ omega, options }) => {
 │                              #   logger, icon-core, icon-renderer, features,
 │                              #   reveal-stagger, site-page, loopback, page-of,
 │                              #   shown-link, sign-in-method, field-error,
-│                              #   file-accept, form-focus
+│                              #   file-accept, form-focus, form-secrets,
+│                              #   form-fields
 ├── dist/                      # Transpiled ES5 output (generated)
 └── test/                      # Tests
 ```

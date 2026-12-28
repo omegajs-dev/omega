@@ -5,7 +5,7 @@
  *   new-account.js: the record an account is born with; profile.js: a sign-in's name and picture.
  *   account-holder.js: the signed-in account of a target and its listeners.
  *   session-user.js, fetch-account.js: who is signed in, and their account over the backend.
- *   saved-account.js: the copy a target keeps for a start that cannot read it.
+ *   saved-account.js: the copy a target keeps of it, and a record without its secrets.
  *   features.js: what a plan counts and allows.
  */
 const USER_SCHEMA = require('./schema.js');
@@ -13,7 +13,7 @@ const resolveAccount = require('./resolve-account.js');
 const { resolveSubscription, renewalDate } = require('./subscription.js');
 const User = require('./user.js');
 const { AccountHolder, COUNTER_KEYS } = require('./account-holder.js');
-const { savedAccount, restoreAccount, SAVED_KEY } = require('./saved-account.js');
+const { withoutSecrets, savedAccount, holdsRecord, restoreAccount, SAVED_KEY } = require('./saved-account.js');
 const { fetchAccount, ACCOUNT_TIMEOUT } = require('./fetch-account.js');
 const { sessionUser } = require('./session-user.js');
 const { resolveProfile, identityOf } = require('./profile.js');
@@ -25,7 +25,9 @@ module.exports = {
   User,
   AccountHolder,
   COUNTER_KEYS,
+  withoutSecrets,
   savedAccount,
+  holdsRecord,
   restoreAccount,
   SAVED_KEY,
   fetchAccount,

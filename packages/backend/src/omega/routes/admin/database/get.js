@@ -2,18 +2,12 @@
  * GET /admin/database - Read Realtime Database
  * Admin-only endpoint to read any path
  */
+import { requireAdmin } from '../../../helpers/guards.js';
+
 export default async ({ ctx, omega, user, data }) => {
+  requireAdmin(user);
+
   const admin = omega.firebase.admin;
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin
-  if (!user.roles.admin) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
 
   // Require path
   if (!data.path) {
@@ -30,6 +24,7 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(snapshot.message, { code: 500 });
   }
 
-  // Return empty object if path doesn't exist (snapshot.val() returns null)
-  return ctx.respond(snapshot.val() || {});
+  // Return empty object if path doesn't exist (snapshot.val() returns null).
+  // Never printed: a session holds where its person is
+  return ctx.respond(snapshot.val() || {}, { log: false });
 };

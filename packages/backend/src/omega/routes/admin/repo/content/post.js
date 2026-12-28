@@ -2,7 +2,7 @@
  * POST /admin/repo/content - Write content to GitHub repo
  * Admin/blogger endpoint to write files to GitHub
  */
-import { cmsWriteContext } from '../../../../helpers/web-target.js';
+import { cmsWriteContext, sitePath } from '../../../../helpers/web-target.js';
 import { uploadContent } from './upload-content.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
@@ -10,21 +10,15 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // the target's folder is what turns it into a repo path
   const { octokit, target } = cmsWriteContext(omega.config, { user, data });
 
-  ctx.log('main(): settings', data);
+  // `path` stays the caller's site-relative value; `repoPath` is where it lands
+  data.repoPath = sitePath(target, data.path);
 
   // Check for required values
-  if (!data.path) {
-    return ctx.respond('Missing required parameter: path', { code: 400 });
-  }
   if (!data.content) {
     return ctx.respond('Missing required parameter: content', { code: 400 });
   }
 
-  // Fix other values
-  // `path` stays the caller's site-relative value; `repoPath` is where it lands
-  data.repoPath = `${target.path}/${data.path}`;
-
-  ctx.log('main(): Creating file...', data);
+  ctx.log('main(): Creating file...', data.repoPath);
 
   // Upload content
   const uploadResult = await uploadContent(ctx, octokit, data).catch(e => e);
@@ -37,5 +31,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Track analytics
   analytics.event('admin/repo/content', { action: 'write' });
 
-  return ctx.respond(data);
+  // Never printed: it holds the whole file
+  return ctx.respond(data, { log: false });
 };

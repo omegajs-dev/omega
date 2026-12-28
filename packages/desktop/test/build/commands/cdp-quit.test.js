@@ -72,14 +72,15 @@ describe('omega cdp quit', { skip: process.platform !== 'darwin' && 'quit is mac
     assert.deepStrictEqual(answer, [true, false, false]);
   });
 
-  test('a process that never ends is named in the warning', async (t) => {
+  // Behind a flag can stand a value the app keeps out of its logs
+  test('a process that never ends is named in the warning, up to its first flag', async (t) => {
     const { pid, options } = await makeTarget(t);
-    start(process.execPath, ['omega dev'], { ...options, detached: true });
+    start(process.execPath, ['omega dev', '--pair=CODE'], { ...options, detached: true });
 
     const reader = start(process.execPath, ['-e', reading(`await quit.quitAndDrain(['Electron'], { limit: 500 })`)], options);
 
     assert.strictEqual(await answerOf(reader), true);
-    assert.match(reader.stderr(), new RegExp(`still running[^]*\\b${pid('wrapper')} .*omega dev`));
+    assert.match(reader.stderr(), new RegExp(`still running[^]*\\b${pid('wrapper')} .*omega dev$`, 'm'));
     assert.doesNotMatch(reader.stderr(), /app\.js/);
   });
 

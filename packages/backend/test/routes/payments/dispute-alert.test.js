@@ -256,6 +256,54 @@ describe('Dispute alert endpoint', () => {
     assert.notStrictEqual(doc.error, 'Previous error', 'The retry should replace the seeded error');
   });
 
+  // Whether an alert that ended as `status`, its ids then in `saved` and what was done in `actions`, is
+  // a duplicate when it comes again with the fields in `sent`. The test provider asks no payment service
+  const isDuplicate = async ({ name, status = 'no-match', saved, actions = {}, sent }) => {
+    const { http, firestore } = await emulator();
+    const alertId = `_test-dispute-again-${name}`;
+    await firestore.set(`payments-disputes/${alertId}`, { id: alertId, status, actions, alert: { id: alertId, chargeId: null, paymentIntentId: null, ...saved } });
+
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '4242',
+      amount: 29.99,
+      transactionDate: '2026-03-07',
+      processor: 'test',
+      ...sent,
+    });
+    assertSuccess(response, `The alert "${name}" should be accepted`);
+
+    return response.data.duplicate === true;
+  };
+
+  test('takes-a-failed-alert-again-unless-its-money-went-back', async () => {
+    const { firestore } = await emulator();
+    const failed = { status: 'failed', sent: { externalOrder: 'ch_test_again' } };
+    const refunded = { refund: 'success', cancel: 'failed', email: 'success' };
+
+    assert.strictEqual(await isDuplicate({ ...failed, name: 'refunded', actions: refunded }), true, 'A refund that was made is not made again');
+
+    const { status, actions } = await firestore.get('payments-disputes/_test-dispute-again-refunded');
+    assert.deepStrictEqual([status, actions], ['failed', refunded], 'And its record keeps what was done');
+
+    assert.strictEqual(await isDuplicate({ ...failed, name: 'refund-refused', actions: { refund: 'failed', cancel: 'success', email: 'success' } }), false, 'One whose refund was refused is taken again');
+    assert.strictEqual(await isDuplicate({ ...failed, name: 'before-the-refund', actions: { refund: 'pending', cancel: 'pending', email: 'success' } }), false, 'And so is one that failed before it');
+  });
+
+  test('takes-an-alert-that-matched-nothing-again-only-once-it-names-its-payment', async () => {
+    const { firestore } = await emulator();
+
+    assert.strictEqual(await isDuplicate({ name: 'repeat' }), true, 'A plain repeat stays a duplicate');
+    assert.strictEqual(await isDuplicate({ name: 'same-charge', saved: { chargeId: 'ch_test_again' }, sent: { externalOrder: 'ch_test_again' } }), true, 'So does a repeat that names the charge the saved one had');
+    assert.strictEqual(await isDuplicate({ name: 'resolved', status: 'resolved', sent: { externalOrder: 'ch_test_again' } }), true, 'And one whose money is already back');
+
+    assert.strictEqual(await isDuplicate({ name: 'charge', sent: { externalOrder: 'ch_test_again' } }), false, 'One that names its charge now is taken again');
+    assert.strictEqual(await isDuplicate({ name: 'intent', sent: { metadata: 'pi_test_again' } }), false, 'And so is one that names its PaymentIntent now');
+
+    const doc = await firestore.get('payments-disputes/_test-dispute-again-charge');
+    assert.strictEqual(doc.alert.chargeId, 'ch_test_again', 'And the charge it names is saved');
+  });
+
   test('defaults-provider-to-chargeblast', async () => {
     const { http, firestore } = await emulator();
     const alertId = '_test-dispute-default-provider';

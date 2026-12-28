@@ -26,7 +26,7 @@ const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, e
 const { WORKFLOW_OWNED_KEYS, deliveredName, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
 const { permissionNames, permissionIds, googleScopes, accessTitle, permissionById, permissionLine, noteMissing, refusedCall, missingPermissions, neededPermissions, cloudflareRefusal } = require('./env-permissions.js');
-const { resolveCompany, resolveCompanyRoot, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
+const { resolveCompany, resolveCompanyRoot, companyBrandId, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
 const { schemaDefaults, planMerge, defaultsOver, setAtPath } = require('./defaults.js');
@@ -35,7 +35,7 @@ const { nodeVersions } = require('./node-versions.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
 const { LEVELS, levelFile, levelDir, typedFile, shownValue } = require('./levels.js');
-const { heldFile, heldFolder, typedFileKeys } = require('./held-file.js');
+const { heldFile, heldFolder, heldParts, typedFileKeys } = require('./held-file.js');
 const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
@@ -47,7 +47,8 @@ const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, INTERVAL_PER_CADENCE, interva
 const { REPO_PROVIDERS, HOSTING_PROVIDERS, repoBlock, sourceRepo, repoDrift, repoMissing, releasesRepo, releasesOn, websiteRepo, hostingProvider, pagesHost, pagesAddress, defaultAddressReason, brandVisibility } = require('./repo.js');
 const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress, runServiceName } = require('./api-address.js');
 const { isDemoProject } = require('./demo.js');
-const { deriveBundleIdPrefix, composeBundleId } = require('./bundle-id.js');
+const { deriveBundleIdPrefix, composeBundleId, brandBundleId } = require('./bundle-id.js');
+const { APPLE_PUSH_ENVIRONMENTS, applePushSenders, applePlatforms, appleApps, appsSentFrom, pushEnvironments, appleAppErrors } = require('./apple-apps.js');
 const { DEV_FACT_CHANNEL, devFactMissing } = require('./dev-facts.js');
 const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, FAMILY_UNAVAILABLE, isPortFree, isTcpPortFree, lostPortError, NO_HOSTING_PORT, noHostingPortError, takenPortError, resolvePorts, writePortsFile, readPortsFile, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
 const { TARGET_NAME_PATTERN, TARGET_TYPES, targetEntries, targetsOfType, hasTargetOfType, targetPath, targetNameFromDir, targetUrl, targetPortOffset, brandHost } = require('./targets.js');
@@ -178,9 +179,11 @@ module.exports = {
   levelFile,
   levelDir,
   // The file an env schema row names (`heldAt`), through that lookup, and the `home`
-  // a new one is written to; its folder; and the keys whose line holds a file's path
+  // a new one is written to; its folder; the blanks read back from a file's name; and the
+  // keys whose line holds a file's path
   heldFile,
   heldFolder,
+  heldParts,
   typedFileKeys,
   // The file a path typed in a `.env` names, through that lookup, and the places
   // asked, for the message of a path that names none
@@ -194,6 +197,8 @@ module.exports = {
   // A brand root in, its company's tree out (or null): the `companyRoot` a
   // caller resolves once and hands to each level lookup
   resolveCompanyRoot,
+  // A config in, the `brand.id` of its company out, the brand's own with none
+  companyBrandId,
   // The resolved `company` section picked from a resolveCompany() answer: the
   // one shape the loader and the deploy snapshot's generated layer both write
   companySection,
@@ -365,9 +370,22 @@ module.exports = {
 
   // The bundle-identifier policy:
   // ONE derivation for the id the certificates service registers and the id the
-  // desktop build signs under
+  // desktop build signs under. brandBundleId is the brand's own at Apple: the one its
+  // desktop target declares, else the derived one
   deriveBundleIdPrefix,
   composeBundleId,
+  brandBundleId,
+
+  // The apps a brand has at Apple, what each needs there, and who sends to it. Who may
+  // send at all is the `targets` of the push rows of the env schema. applePlatforms is what
+  // the brand's own identifier is signed for: with none, no app has it
+  APPLE_PUSH_ENVIRONMENTS,
+  applePushSenders,
+  applePlatforms,
+  appleApps,
+  appsSentFrom,
+  pushEnvironments,
+  appleAppErrors,
 
   // Validation
   validateConfig,

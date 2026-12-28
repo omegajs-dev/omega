@@ -16,7 +16,7 @@ const { resolvePathPrefix, prefixUrl, stripPathPrefix, readPathPrefixStamp, pref
 const { pathPrefix } = require('../../../core/js/libs/path-prefix.js');
 const { buildAssets } = require('../../../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('../../lib/build.js');
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../../lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME } = require('../../lib/web-target.js');
 
 // Per-process out dir: a second suite run must never wipe this one's
 // assets mid-flight.
@@ -188,7 +188,6 @@ describe('path-prefix', () => {
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
       outDir: JS_OUT,
-      clientEntry: CLIENT_ENTRY,
       only: 'js',
       // Dev names + no minify: the point is WHICH code shipped, and a minified
       // bundle renames nothing that matters here but hides the dataset read.
@@ -212,7 +211,6 @@ describe('path-prefix', () => {
       sectionRoots: themeRoots,
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
-      clientEntry: CLIENT_ENTRY,
       only: 'css',
     };
 

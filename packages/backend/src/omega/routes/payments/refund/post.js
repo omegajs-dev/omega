@@ -112,16 +112,13 @@ export default async ({ ctx, user, data }) => {
  * @param {object} options.settings - Resolved request settings
  */
 async function refundOneTimePurchase({ ctx, uid, data }) {
-  const admin = ctx.omega.firebase.admin;
   const orderId = data.orderId;
-
-  const orderSnap = await admin.firestore().doc(`payments-orders/${orderId}`).get();
-  const order = orderSnap.exists ? orderSnap.data() : null;
+  const order = (await ctx.omega.utilities.getRecord('payments-orders', orderId))?.data();
 
   // Missing and not-yours answer identically: an order id must never be a probe
   // for whether somebody else's purchase exists
   if (!order || order.owner !== uid) {
-    ctx.log(`Refund rejected: uid=${uid}, orderId=${orderId}, exists=${orderSnap.exists}, owner=${order?.owner || 'null'}`);
+    ctx.log(`Refund rejected: uid=${uid}, orderId=${orderId}, exists=${!!order}, owner=${order?.owner || 'null'}`);
     return ctx.respond('Order not found', { code: 400 });
   }
 

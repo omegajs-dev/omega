@@ -817,9 +817,26 @@ config:
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
               </div>
-              <div class="modal-body">
+
+              <!-- Result view (hidden until generated). It stands outside the form, which has nothing in it to send -->
+              <div class="modal-body d-none" id="generate-signin-link-result">
+                <div class="alert alert-warning small mb-3">
+                  <i class="fa-solid fa-clock me-1"></i>
+                  This link expires in <strong>1 hour</strong>. Use it immediately and do not share it.
+                </div>
+                <label for="signin-link-output" class="form-label small text-muted mb-1">Your signin link:</label>
+                <div class="input-group">
+                  <input type="text" class="form-control font-monospace small" id="signin-link-output" readonly>
+                  <button type="button" class="btn btn-outline-adaptive" id="signin-link-copy-btn" data-omega-copy aria-label="Copy signin link">
+                    <i class="fa-solid fa-copy me-1"></i>
+                    <span class="button-text">Copy</span>
+                  </button>
+                </div>
+              </div>
+
+              <form id="signin-link-form" class="d-flex flex-column overflow-hidden" novalidate data-form-state="initializing" onsubmit="return false">
                 <!-- Warning view -->
-                <div id="generate-signin-link-warning">
+                <div class="modal-body" id="generate-signin-link-warning">
                   <div class="alert alert-danger">
                     <strong>This is a dangerous feature for advanced users.</strong>
                     <p class="mb-2 mt-2 small">
@@ -836,31 +853,15 @@ config:
                   <p class="mb-2">Type the following phrase exactly to confirm you understand the risks:</p>
                   <p class="mb-2"><code id="signin-link-confirm-phrase">I will not share this link</code></p>
 
-                  <input type="text" class="form-control" id="signin-link-confirm-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type the phrase above" aria-label="Type the phrase above">
+                  <input type="text" class="form-control" id="signin-link-confirm-input" name="phrase" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type the phrase above" aria-label="Type the phrase above">
                 </div>
-
-                <!-- Result view (hidden until generated) -->
-                <div id="generate-signin-link-result" class="d-none">
-                  <div class="alert alert-warning small mb-3">
-                    <i class="fa-solid fa-clock me-1"></i>
-                    This link expires in <strong>1 hour</strong>. Use it immediately and do not share it.
-                  </div>
-                  <label for="signin-link-output" class="form-label small text-muted mb-1">Your signin link:</label>
-                  <div class="input-group">
-                    <input type="text" class="form-control font-monospace small" id="signin-link-output" readonly>
-                    <button type="button" class="btn btn-outline-adaptive" id="signin-link-copy-btn" data-omega-copy aria-label="Copy signin link">
-                      <i class="fa-solid fa-copy me-1"></i>
-                      <span class="button-text">Copy</span>
-                    </button>
-                  </div>
+                <div class="modal-footer">
+                  <button type="submit" class="btn btn-adaptive" id="signin-link-generate-btn">
+                    <i class="fa-solid fa-key me-1"></i>
+                    <span class="button-text">Generate link</span>
+                  </button>
                 </div>
-              </div>
-              <div class="modal-footer">
-                <button type="button" class="btn btn-adaptive" id="signin-link-generate-btn" disabled>
-                  <i class="fa-solid fa-key me-1"></i>
-                  <span class="button-text">Generate link</span>
-                </button>
-              </div>
+              </form>
             </div>
           </div>
         </div>
@@ -1222,45 +1223,47 @@ config:
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
               </div>
-              <div class="modal-body">
-                <p class="mb-3">
-                  You are currently on the <strong data-omega-bind="@text billing.plan.name">Current</strong> plan.
-                </p>
+              <form id="change-plan-form" class="d-flex flex-column overflow-hidden" novalidate data-form-state="initializing" onsubmit="return false">
+                <div class="modal-body">
+                  <p class="mb-3">
+                    You are currently on the <strong data-omega-bind="@text billing.plan.name">Current</strong> plan.
+                  </p>
 
-                <!-- Cadence toggle — injected by JS, opening on the cadence
-                     the account is billed at. One card per plan below follows
-                     it; a brand selling a single cadence gets no toggle. -->
-                <div id="change-plan-cadence" class="d-flex justify-content-center mb-4"></div>
+                  <!-- Cadence toggle: injected by JS, opening on the cadence
+                       the account is billed at. One card per plan below follows
+                       it; a brand selling a single cadence gets no toggle. -->
+                  <div id="change-plan-cadence" class="d-flex justify-content-center mb-4"></div>
 
-                <fieldset>
-                  <legend class="form-label">Move to</legend>
-                  <div id="change-plan-options">
-                    <!-- Plan cards injected by JS from the brand's plans -->
-                  </div>
-                </fieldset>
+                  <fieldset>
+                    <legend class="form-label">Move to</legend>
+                    <div id="change-plan-options">
+                      <!-- Plan cards injected by JS from the brand's plans -->
+                    </div>
+                  </fieldset>
 
-                <!-- The switcher shows each plan's headline features; the full
-                     story (every feature, the comparison table) is the pricing page -->
-                <p class="small mb-3">
-                  <a href="/pricing" target="_blank" rel="noopener" aria-label="Compare plans on the pricing page (opens in a new tab)">
-                    Compare plans
-                    <i class="fa-solid fa-arrow-up-right-from-square fa-xs ms-1"></i>
-                  </a>
-                </p>
+                  <!-- The switcher shows each plan's headline features; the full
+                       story (every feature, the comparison table) is the pricing page -->
+                  <p class="small mb-3">
+                    <a href="/pricing" target="_blank" rel="noopener" aria-label="Compare plans on the pricing page (opens in a new tab)">
+                      Compare plans
+                      <i class="fa-solid fa-arrow-up-right-from-square fa-xs ms-1"></i>
+                    </a>
+                  </p>
 
-                <p class="small text-muted mb-0">
-                  Your payment provider prorates the difference: you are billed or credited for the remainder of the current period, and your next invoice reflects the new plan.
-                </p>
-              </div>
-              <div class="modal-footer">
-                <button type="button" class="btn btn-outline-adaptive" data-bs-dismiss="modal">
-                  <span>Cancel</span>
-                </button>
-                <button type="button" class="btn btn-adaptive" id="change-plan-confirm-btn" disabled>
-                  <i class="fa-solid fa-arrow-right-arrow-left me-2"></i>
-                  <span class="button-text">Change plan</span>
-                </button>
-              </div>
+                  <p class="small text-muted mb-0">
+                    Your payment provider prorates the difference: you are billed or credited for the remainder of the current period, and your next invoice reflects the new plan.
+                  </p>
+                </div>
+                <div class="modal-footer">
+                  <button type="button" class="btn btn-outline-adaptive" data-bs-dismiss="modal">
+                    <span>Cancel</span>
+                  </button>
+                  <button type="submit" class="btn btn-adaptive" id="change-plan-confirm-btn">
+                    <i class="fa-solid fa-arrow-right-arrow-left me-2"></i>
+                    <span class="button-text">Change plan</span>
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         </div>
@@ -1579,7 +1582,7 @@ config:
                     <li class="mb-2">Select <strong>New MCP Server</strong> and paste:
                       <div class="position-relative mt-1">
                         <pre class="bg-dark text-light rounded p-3 small mb-0" id="mcp-cmd-cursor" data-mcp-cmd="cursor"><code>Loading...</code></pre>
-                        <button type="button" class="btn btn-outline-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-cursor" aria-label="Copy the Cursor configuration"><i class="fa-solid fa-copy"></i></button>
+                        <button type="button" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-cursor" aria-label="Copy the Cursor configuration"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
                   </ol>
@@ -1599,7 +1602,7 @@ config:
                     <li class="mb-2">Add to your <code>settings.json</code>:
                       <div class="position-relative mt-1">
                         <pre class="bg-dark text-light rounded p-3 small mb-0" id="mcp-cmd-vscode" data-mcp-cmd="vscode"><code>Loading...</code></pre>
-                        <button type="button" class="btn btn-outline-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-vscode" aria-label="Copy the VS Code configuration"><i class="fa-solid fa-copy"></i></button>
+                        <button type="button" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-vscode" aria-label="Copy the VS Code configuration"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
                     <li>Save the file and restart VS Code.</li>
@@ -1623,7 +1626,7 @@ config:
                     <li class="mb-2">Edit <code>~/.gemini/settings.json</code> and add the HTTP MCP server configuration:
                       <div class="position-relative mt-1">
                         <pre class="bg-dark text-light rounded p-3 small mb-0" id="mcp-cmd-gemini" data-mcp-cmd="gemini"><code>Loading...</code></pre>
-                        <button type="button" class="btn btn-outline-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-gemini" aria-label="Copy the Gemini CLI configuration"><i class="fa-solid fa-copy"></i></button>
+                        <button type="button" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-gemini" aria-label="Copy the Gemini CLI configuration"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
                     <li class="mb-2">Save the file and restart Gemini CLI.</li>
@@ -1642,7 +1645,7 @@ config:
                     <li class="mb-2">Edit <code>~/.config/opencode/opencode.json</code> and add the remote MCP server configuration:
                       <div class="position-relative mt-1">
                         <pre class="bg-dark text-light rounded p-3 small mb-0" id="mcp-cmd-opencode" data-mcp-cmd="opencode"><code>Loading...</code></pre>
-                        <button type="button" class="btn btn-outline-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-opencode" aria-label="Copy the OpenCode configuration"><i class="fa-solid fa-copy"></i></button>
+                        <button type="button" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-opencode" aria-label="Copy the OpenCode configuration"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
                     <li class="mb-2">Save the file and restart OpenCode.</li>
@@ -1663,7 +1666,7 @@ config:
                     <li class="mb-2">Select <strong>Add Server</strong> and paste:
                       <div class="position-relative mt-1">
                         <pre class="bg-dark text-light rounded p-3 small mb-0" id="mcp-cmd-windsurf" data-mcp-cmd="windsurf"><code>Loading...</code></pre>
-                        <button type="button" class="btn btn-outline-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-windsurf" aria-label="Copy the Windsurf configuration"><i class="fa-solid fa-copy"></i></button>
+                        <button type="button" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-windsurf" aria-label="Copy the Windsurf configuration"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
                   </ol>
@@ -1675,7 +1678,7 @@ config:
                     <li class="mb-2">Add the MCP server configuration:
                       <div class="position-relative mt-1">
                         <pre class="bg-dark text-light rounded p-3 small mb-0" id="mcp-cmd-zed" data-mcp-cmd="zed"><code>Loading...</code></pre>
-                        <button type="button" class="btn btn-outline-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-zed" aria-label="Copy the Zed configuration"><i class="fa-solid fa-copy"></i></button>
+                        <button type="button" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2" data-omega-copy="#mcp-cmd-zed" aria-label="Copy the Zed configuration"><i class="fa-solid fa-copy"></i></button>
                       </div>
                     </li>
                     <li>Restart Zed to activate the server.</li>

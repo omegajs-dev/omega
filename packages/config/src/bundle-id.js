@@ -10,6 +10,9 @@
  * and brand-id hyphens become dots (each id word is its own segment).
  */
 
+const { isPlainObject } = require('./merge.js');
+const { getAtPath } = require('./paths.js');
+
 /**
  * Reverse-DNS prefix from a company/brand url, or null when the url does
  * not parse. `www.` is dropped; every other hostname label survives (a
@@ -46,4 +49,23 @@ function composeBundleId(prefix, brandId) {
   return `${prefix}.${String(brandId).toLowerCase().replace(/-+/g, '.')}`;
 }
 
-module.exports = { deriveBundleIdPrefix, composeBundleId };
+/**
+ * The identifier the brand is registered under at Apple: the one its first desktop target
+ * declares (`app.appId`), whatever that target is named, else the one made from the prefix.
+ *
+ * @param {object} config - the brand's whole config, with its `targets`
+ * @returns {string|null} null with neither a declared id nor a prefix
+ */
+function brandBundleId(config) {
+  const targets = getAtPath(config, 'targets');
+  const desktop = Object.values(isPlainObject(targets) ? targets : {}).find((entry) => entry?.type === 'desktop');
+  const declared = getAtPath(desktop, 'app.appId');
+  if (declared) return declared;
+
+  const prefix = getAtPath(config, 'certificates.providers.apple.bundleIdPrefix');
+  const brandId = getAtPath(config, 'brand.id');
+
+  return prefix && brandId ? composeBundleId(prefix, brandId) : null;
+}
+
+module.exports = { deriveBundleIdPrefix, composeBundleId, brandBundleId };

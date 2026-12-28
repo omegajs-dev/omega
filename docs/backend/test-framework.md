@@ -59,6 +59,12 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
   - It puts a stand-in `firebase` first on the PATH, which answers `--version` and `functions:list`, and a registry on this machine for the npm that locks the upload. `targetDir({ project: true })` holds the key a deploy of functions needs.
   - A suite that starts the verb itself takes `npmSettings` and `firebaseUploading` from the same file.
 
+### A brand's repo on GitHub
+
+- `githubRepo({ main: files, 'omega-deploy': files })` ([test/lib/_github-repo.js](../../packages/backend/test/lib/_github-repo.js)) is a GitHub repo in memory, for a route that takes files away. A commit moves its branch, so a second call reads what the first one left.
+  - It refuses what GitHub refuses: a commit that deletes a file that is not there, and a move of a branch somebody else moved. `repo.on(matches, act)` makes one call fail.
+- `deleteAgainst(targets, data, { github })` ([test/lib/_cms-target-harness.js](../../packages/backend/test/lib/_cms-target-harness.js)) runs the delete of a post over it, on a production instance, since the route deletes on no other.
+
 ### A payment provider's answers
 
 - A payments suite swaps a provider's transport through [test/lib/_webhook-harness.js](../../packages/backend/test/lib/_webhook-harness.js), never by hand.
@@ -359,7 +365,9 @@ Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispu
 
 The marketing library gates at the SSOT level: `Marketing.add()`, `Marketing.sync()`, and `Marketing.remove()` each answer `{}` when `isCapturing(ctx)` says so, before touching any provider. Callers (auth `onDelete`, webhook providers, contact-delete route) inherit the gate for free: do NOT rely on a per-caller guard for provider safety; add the gate to the library method itself when introducing a new provider-touching method.
 
-**Live sync — no env coordination across terminals.** The flag flows automatically from the test command to the running emulator via a small shared state file at `<projectRoot>/.temp/test-mode.json`. The test command writes the file pre-flight; the emulator's function workers watch it via `fs.watch` and change `TEST_EXTENDED_MODE` in their instance's env (`process.env`) in place. Effect: you only need to set the flag on **the test command**. The emulator follows.
+- **Live sync: no env coordination across terminals.** The flag flows by itself from the test command to the running emulator, through a small shared file, `<projectRoot>/.temp/test-mode.json`. So you set it on **the test command** alone, and the emulator follows.
+  - The test command writes the file before it starts anything.
+  - The emulator's function workers follow it through [omega's one watcher](../devkit/index.md#the-one-file-watcher) and change `TEST_EXTENDED_MODE` in their instance's env (`process.env`) in place, about half a second later at the latest.
 
 ```bash
 # Terminal 1 — start once, leave running. NO flag needed.
@@ -440,6 +448,8 @@ A handler that mails ends once its mail is out, the payment transitions among th
 - The answer counts the tokens in `captured`, beside `sent` (0 on a captured run), and the log says `Captured batch #<n>`. Nothing is written to the email store.
 - The answer also carries `subscribers` (the tokens the send was for), `batches`, `deleted` (the dead tokens cleaned) and, only when a batch, the lone token or the token read failed, `error` with the first failure's message.
 - A captured token keeps its record: only FCM's own answer marks a token bad and deletes it.
+- **`omega.push.send()`, to a phone app at Apple, asks the same gate.** A captured run answers `{ ok: false, refused: null, reason: null, captured: true }` for each message.
+  - A call that names a server of its own in `origins` sends there on a captured run too. `apnsServer()` of `@omega.js/devkit/test/apns-server` is one, and `mintPushKey()` beside it makes a key ([test/runtime/push.test.js](../../packages/backend/test/runtime/push.test.js)).
 - A framework suite that must reach the send takes `ownPush({ docs, google })` ([test/lib/_own-push.js](../../packages/backend/test/lib/_own-push.js)): a real instance and ctx that deliver, with Google's answer alone the case's own.
 
 ## Log Files

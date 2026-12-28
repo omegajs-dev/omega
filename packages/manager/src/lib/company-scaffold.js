@@ -25,8 +25,10 @@ const CERTIFICATES_DIR = heldFolder('APPLE_CERTIFICATE');
 const REQUESTS_DIR = heldFolder('APPLE_CERTIFICATE_REQUEST');
 const COMPANY_DIRS = [CERTIFICATES_DIR, REQUESTS_DIR, 'assets/templates'];
 
-// The App Store Connect key as the README names it: the id stands in the file's name
-const APPLE_KEY_FILE = path.posix.basename(envSchemaEntry('APPLE_API_KEY').heldAt.company).replace('{keyId}', '<APPLE_API_KEY_ID>');
+// A key's file as the README names it: the id stands in the file's name
+const keyFile = (name, id) => path.posix.basename(envSchemaEntry(name).heldAt.company).replace('{keyId}', `<${id}>`);
+const APPLE_KEY_FILE = keyFile('APPLE_API_KEY', 'APPLE_API_KEY_ID');
+const PUSH_KEY_FILE = keyFile('APPLE_PUSH_KEY_SANDBOX', 'id');
 
 /**
  * The company config LAYER: brand-agnostic placeholders only. Every key here
@@ -105,7 +107,8 @@ relative path wins over the one here, and one the brand lacks resolves from here
   (shell > brand \`.env\` > this file). Gitignored.
 - \`${heldFolder('APPLE_API_KEY')}/\`: the shared Apple signing tree, each file used by
   every brand that holds none of its own there. Gitignored; drop the App Store
-  Connect \`${APPLE_KEY_FILE}\` here.
+  Connect \`${APPLE_KEY_FILE}\` here. The push keys of the Apple team stand beside it,
+  \`${PUSH_KEY_FILE}\`: \`omega manage\` files each one, and \`.env\` holds its id.
 - \`${envSchemaEntry('GOOGLE_SIGN_IN').heldAt.company}\`: the one Google sign-in, saved here by the first
   brand that signs in and used by every brand that holds none of its own. Gitignored.
 - A key file \`.env\` names by a relative path (\`SLAPFORM_SERVICE_ACCOUNT\` and the

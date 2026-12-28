@@ -1,7 +1,7 @@
 # The edge service — the brand's Cloudflare zone
 
 The `edge` service reconciles the brand's zone to `edge.providers.cloudflare` in
-`config/omega.json5`: the zone itself, DNS records, email routing, zone settings, the five
+`config/omega.json5`: the zone itself, DNS records, email routing, zone settings, the six
 rulesets, scheduled speed tests, Web Analytics, and workers. It runs early — third in the walk — because
 every DNS-dependent service after it needs the zone to exist. Every handler follows
 read → diff → write (Cloudflare requires fetching current state before patching), and each
@@ -20,6 +20,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | `rules-redirect` | The `http_request_dynamic_redirect` ruleset — the ONE home for a brand's templated redirects ([#466](https://github.com/omegajs-dev/omega/issues/466), below). |
 | `rules-configuration` | The `http_config_settings` ruleset. |
 | `rules-response-headers` | The `http_response_headers_transform` ruleset. |
+| `rules-request-headers` | One rule of omega's own in `http_request_late_transform`, which sends the brand's edge key and the visitor's address to `api.<domain>`. Every other rule of that phase stays: [The edge key](#the-edge-key). |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
 | `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). |
@@ -52,11 +53,44 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 - **A rule to an inbox that has not confirmed waits.** Cloudflare sends that inbox an email, which is a change of its own. A run in a terminal opens the dashboard page and writes the rule again until Cloudflare takes it or a person skips; any other run warns.
 - What it removes, and what waits for a new rule: [What the edge steps delete](#what-the-edge-steps-delete).
 
+### The edge key
+
+- The edge key, `OMEGA_EDGE_KEY`, is what the brand's zone and its backend share. The zone sends it, and the visitor's address, with every request to `api.<domain>`, and the backend reads both.
+- **Which brand gets one**: a brand with a backend at a real cloud project of its own (no demo one, and `cloud.shared` is not `true`), an address of its own and this service on. Every other brand passes the step over with one line.
+- **The rule** is named `omega: key of api.<domain>`. It stands behind every rule that is not omega's, and leaves all others as they are. The rules of two brands in one zone may stand in either order.
+- **The key is made with the rule**, and saved in the brand's `.env` once the rule is there. A `.env` without the key takes the rule's, so a second computer makes no other.
+- **The step asks the live backend first**, with one request to `/omega/health` as an admin:
+
+| What the live backend answers | What the step does |
+|---|---|
+| It is new enough for the rule | Makes or corrects the rule |
+| Nothing is live: a 404, or an address that does not exist | The same |
+| It is older than the rule | Writes nothing, and names the command: `npx omega deploy --target=backend`, then `npx omega manage` |
+| Anything else | Writes nothing, names the answer and asks for another run |
+
+- After a new key the step says when the backend still has to be deployed.
+- So a brand that is live already runs three commands, in this order. Each names the next:
+
+```bash
+npx omega deploy --target=backend
+npx omega manage
+npx omega deploy --target=backend
+```
+
+- **To change the key**:
+  1. put a new value before the old one, `OMEGA_EDGE_KEY="<new>,<old>"`: the backend takes both, and the zone sends the first;
+  2. run `npx omega deploy --target=backend`, then `npx omega manage`;
+  3. take the old value out and deploy the backend again.
+- The key is on no line of a run and in no error. The step's read on disk holds `***` for every header value of this phase.
+- The backend takes the key and the address off a request as it reads them, so no route, schema, hook or log line holds the key.
+- The [testing service](testing.md) checks that both sides hold the same key.
+
 ### What the edge steps delete
 
 - **Inside the brand's own zone, config is the whole list.** The zone matches config exactly, and whatever the zone holds that config does not name is removed, hand-made things included.
   - The zone's things: worker routes; cache, redirect, configuration, security and response header rules; email forwarding rules and the catch-all.
-  - Only an apex brand runs these steps, so the zone is always its own. A subdomain project runs only `zone` and `dns-records` on its parent's zone ([below](#subdomain-projects-use-the-parent-zone)).
+  - Only an apex brand runs these steps, so the zone is always its own. A subdomain project runs `zone`, `dns-records` and `rules-request-headers` alone on its parent's zone ([below](#subdomain-projects-use-the-parent-zone)).
+  - Request header rules are the exception: config names none, and one that is not omega's own stays ([The edge key](#the-edge-key)).
 - **What is shared beyond the zone is removed only when it carries this brand's mark.**
   - **Workers** live on the whole Cloudflare account. Each upload tags the worker `omega:<brand.id>`, keeping the tags it has, and a worker config does not name is deleted only when that is the one `omega:` tag it carries. A worker with no tag, another brand's tag, or two brands' tags stays.
   - SendGrid's temporary segments and other Google accounts' verification records are the other two shared things ([campaigns.md](campaigns.md), [search.md](search.md)).
@@ -68,7 +102,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
   - A name is kept once: under each name config gives, the first rule the zone lists stays and every later one (a twin) is dropped, named on the removed line as `"<name>" (<id>)`.
   - A config list naming one rule twice fails the step before anything is written, in a dry run too: `config names the rule "<name>" twice: a rule is matched by its name, so each name appears once in the list`. Every list's refusal reads this way, through one helper, `refuseTwice` (`services/edge/lib/ruleset-helper.js`).
   - A rule an earlier run wrote with an `omega: ` reference (`ref`) keeps it, untouched.
-  - All five steps write config's list whole, in config's order, with one write. So a hand-made rule beside matching ones, or another order, causes that one write.
+  - These five steps write config's list whole, in config's order, with one write. So a hand-made rule beside matching ones, or another order, causes that one write.
 - **Email forwarding:** a rule stays only when it forwards an address config lists (`<from>@<domain>`) to the inbox config gives, and is on.
   - Every other rule is deleted, whatever its name or action, on or off. A configured address with no such rule gets one, named `Forward <address>`.
   - An old rule stays until the new rule of its address is made. One for an address config names no more stays while config's catch-all is not made.
@@ -240,11 +274,12 @@ Verify a rule against the zone.
 
 ## Subdomain projects use the parent zone
 
-When `brand.url` is not an apex (`playground.omegajs.dev`), the service works on the PARENT
-zone (`omegajs.dev`) and runs only `zone` and `dns-records` — zone-level settings, rules and
-workers belong to the parent brand. `dns-records` then only touches records belonging to the
-subdomain. Creating the parent zone is inert until the registrar's nameservers point at it,
-which the `domain` service handles right after.
+- When `brand.url` is not an apex (`playground.omegajs.dev`), the service works on the PARENT zone (`omegajs.dev`). Zone-level settings, rules and workers belong to the parent brand.
+- It runs three steps there, each on what is the project's own:
+  - `zone`;
+  - `dns-records`, which only touches records belonging to the subdomain;
+  - `rules-request-headers`, once the DNS record of the project's `api` host is behind Cloudflare. Until then it says so and does nothing.
+- Creating the parent zone is inert until the registrar's nameservers point at it, which the `domain` service handles right after.
 
 ## Gotcha: a subdomain project's API host stays DNS-only, so it gets no Cloudflare geo headers
 
@@ -318,7 +353,7 @@ the SendGrid records are skipped outright.
 - **The Speed API rejects a zone that is not active yet** (`speed.errors.zone_not_active`) —
   the operation skips until activation instead of failing.
 - **A never-used ruleset phase** answers "could not find entrypoint ruleset"; that is detected,
-  and the first write of any of the five rule steps POSTs a new ruleset. A ruleset the zone
+  and the first write of any of the six rule steps POSTs a new ruleset. A ruleset the zone
   holds takes a PUT.
 - **Rules are matched by their `name`** (Cloudflare's `description`): rename a rule in config
   and the old one is removed and a new one created.
