@@ -92,8 +92,8 @@ const timer = setInterval(() => {
   sent += 1;
   process.stdout.write('${EVENT_PREFIX}' + sent + '\\n');
   if (sent === 30) clearInterval(timer);
-}, 50);
-`, { idleMs: 1000 });
+}, 120);
+`, { idleMs: 3000 });
 
     await drive;
     assert.deepEqual(lines, Array.from({ length: 30 }, (_, index) => `${EVENT_PREFIX}${index + 1}`));

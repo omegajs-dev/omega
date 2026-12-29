@@ -100,6 +100,7 @@ describe('An admin who writes a person\'s record to the Realtime Database', () =
       auth: { uid: 'user-1', email: 'quentin.featherstone@example.com' },
       personal: { name: { first: 'Quentin', last: 'Featherstone' } },
       attribution: { source: 'footer' },
+      notes: ['a line\n', { text: '  indented' }],
     };
 
     const { status, text, lines } = await ask({ path: '/omega/admin/database', method: 'POST', body: { path: '_test/database-lines', document }, key: ADMIN.key });

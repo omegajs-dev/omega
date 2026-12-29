@@ -23,6 +23,32 @@ function canPrompt(options) {
 }
 
 /**
+ * Whether a step may wait for something that needs no person, in a terminal or without
+ * one. A dry run never does, and neither does a run told `wait: false`: the walk inside
+ * `omega dev`, whose stack would stand still meanwhile.
+ *
+ * @param {object} [options] - The run options (may carry `dryRun` and `wait`).
+ * @returns {boolean} True when the step may wait.
+ */
+function canWait(options) {
+  return !options?.dryRun && options?.wait !== false;
+}
+
+// The code of an error that is no failure: a service has not finished what this run began. Its first
+// line ends as finishWith() says, and wherever it is thrown the step ends in a warning by that line
+const NOT_READY = 'OMEGA_NOT_READY';
+
+/**
+ * What finishes a wait that was skipped or ran out, the end of its reason.
+ *
+ * @param {string} service - The service the step is of.
+ * @returns {string}
+ */
+function finishWith(service) {
+  return `finish it with npx omega manage --service=${service}`;
+}
+
+/**
  * Print the canonical dry-run line and pass `result` back so the modal
  * gate reads `return dryRunPlan('create 3 records', { output: … })`.
  *
@@ -59,4 +85,4 @@ function needsInteractiveSkip(key, action, note) {
   };
 }
 
-module.exports = { canPrompt, dryRunPlan, needsInteractiveSkip };
+module.exports = { canPrompt, canWait, NOT_READY, finishWith, dryRunPlan, needsInteractiveSkip };

@@ -22,7 +22,7 @@
     // options: controls default ON, and an authored autoplay is ALWAYS muted. A `custom` demo fills
     // from `name` (a src/_hero/<name>/ animation folder, which wins) or `options.content` (finished
     // call-site markup); `orbit` is the shipped reference (docs/web/sections.md, Hero animations).
-    demo: 'object', // { enabled, type, placement, name, options } — type: input | form | video | custom; placement: 'side' sets the demo BESIDE the copy; anything else (the default) centres it under the CTAs
+    demo: 'object', // { enabled, type, placement, name, options }. type: input | form | video | custom; placement: 'side' sets the demo BESIDE the copy; anything else (the default) centres it under the CTAs; options.autocomplete (input) and options.fields[].autocomplete (form) say what the field asks for in the HTML standard's words: with none, a field of the type email, tel or url says that word and any other says off
     demo_html: 'html', // finished markup for the demo position ({% slot demo_html %}) — replaces the typed demo lanes when set
   },
 
@@ -115,6 +115,7 @@
             placeholder: 'Enter your business name...',
             name: 'business_name',
             input_type: 'text',
+            autocomplete: 'organization',
             required: true,
             redirect: '/dashboard',
             subtext: 'No credit card required - 5 free logos',

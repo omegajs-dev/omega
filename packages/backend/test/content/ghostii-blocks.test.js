@@ -1,7 +1,7 @@
 /**
  * Test: content/ghostii.blocksToPost(), the one place Ghostii's generic block array
  * ([{ name, content }], name ∈ heading-1..6/image/paragraph/blockquote/list) becomes
- * the post admin/post wants. Pure function, no I/O.
+ * the post admin/posts wants. Pure function, no I/O.
  *
  * Contract:
  *   - title          ← first heading-1 block, leading markdown `#` stripped

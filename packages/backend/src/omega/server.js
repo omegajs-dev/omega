@@ -12,9 +12,6 @@ const pipeline = require('./pipeline.js');
 const { instanceEnv } = require('./libraries/env.js');
 const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR } = require('./framework-dirs.js');
 
-// The HTTP method files a route directory may carry (index.js serves every method)
-const METHOD_FILES = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'];
-
 /**
  * Build the app, register every route, and listen.
  * @param {object} omega - the Omega instance (sets `omega.server` once listening, emits 'online').
@@ -74,10 +71,10 @@ function start(omega, options) {
       let routeName;
 
       if (fileName === 'index') {
-        // routes/restart/index.js -> restart; routes/index.js -> '' (the root path)
+        // routes/test/index.js -> test; routes/index.js -> '' (the root path)
         routeName = dirName === '.' ? '' : dirName;
-      } else if (METHOD_FILES.includes(fileName.toLowerCase())) {
-        // routes/restart/get.js -> restart (GET only)
+      } else if (pipeline.METHOD_FILES.includes(fileName.toLowerCase())) {
+        // routes/restart/post.js -> restart (POST only)
         method = fileName.toLowerCase();
         routeName = dirName === '.' ? '' : dirName;
       } else {

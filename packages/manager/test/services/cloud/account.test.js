@@ -19,8 +19,11 @@ const { derivePassword } = require('../../../src/services/account/lib/password.j
 const { passwordEnvVar } = require('../../../src/services/account/lib/resolve-password.js');
 const { createAuthAdmin, CUSTOM_TOKEN_AUD } = require('../../../src/lib/auth-admin.js');
 const { writeEnvValue } = require('../../../src/lib/env-secret.js');
+const { runManage } = require('../../../src/manage.js');
 const service = require('../../../src/services/account/index.js');
+const { recordDeploy } = require('@omega.js/devkit/deploy-record');
 const { ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { throughWaits } = require('../../lib/cloud-fixture.js');
 const { startProjects, DENIED, UNAVAILABLE } = require('../../lib/emulator-projects.js');
 const { liveSite, HANG_UP } = require('../../lib/live-site.js');
 
@@ -35,7 +38,8 @@ const USER_PATH = `users/${UID}`;
 const ADMIN_DOC = { roles: { admin: true }, subscription: { product: { id: 'pro', name: 'Pro' } } };
 
 const CREATE = `https://api.${DOMAIN}/omega/admin/users`;
-const CONTACT = `https://api.${DOMAIN}/omega/marketing/contact`;
+const CONTACT = `https://api.${DOMAIN}/omega/marketing/contacts`;
+const HEALTH = `https://api.${DOMAIN}/omega/health`;
 
 // The one key the brand's backend takes for an admin's call
 const ADMIN_KEY = 'fixture-admin-key';
@@ -64,6 +68,13 @@ const CHECK = 'accounts:signInWithPassword';
 
 function stageBrand() {
   return mkTmp('omega-account-');
+}
+
+/** A brand root whose backend was deployed from this computer. */
+function deployedBrand() {
+  const root = stageBrand();
+  recordDeploy({ dir: root, target: 'backend' });
+  return root;
 }
 
 function brandConfig({ account, admins, products, cloud, url } = {}) {
@@ -272,14 +283,14 @@ describe('account', () => {
      * The case's project and the brand's backend. The project holds the one admin, converged but
      * for the `password` and `doc` given (a null `password`: no account, a null `doc`: no document),
      * and the backend answers the call that makes an account `create`, which makes it unless the
-     * case says otherwise, and its marketing call `contact`.
+     * case says otherwise, its marketing call `contact` and a look at whether it is up `health`.
      */
-    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, create, contact = 200 } = {}) {
+    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, create, contact = 200, health = 200 } = {}) {
       const project = google.project();
       if (password) await project.addUser({ uid: UID, email: EMAIL, password, google: true });
       if (doc) await project.seed(USER_PATH, doc);
 
-      const backend = await liveSite(t, { [CREATE]: create ?? makesAccounts(project), [CONTACT]: contact });
+      const backend = await liveSite(t, { [CREATE]: create ?? makesAccounts(project), [CONTACT]: contact, [HEALTH]: health });
       google.site = backend;
       t.after(() => { google.site = null; });
       return { project, backend };
@@ -506,19 +517,63 @@ describe('account', () => {
       });
     }
 
+    // ─── Waiting for the backend ─────────────────────────────────────────────────
+    test('account: a backend that was deployed and answers at the third look has its account made in the same run', async (t) => {
+      let looks = 0;
+      const { project } = await stage(t, {
+        password: null,
+        doc: null,
+        create: (request) => ((looks += 1) < 3 ? 503 : makesAccounts(project)(request)),
+        health: () => ((looks += 1) < 3 ? 503 : { status: 200, body: {} }),
+      });
+
+      const result = await throughWaits(t, () => runService(brandConfig(), { root: deployedBrand(), project }));
+
+      assert.strictEqual(result.status, 'success', JSON.stringify(result.failed ?? result.warned));
+      await assertAdmin(project, EMAIL, PASSWORD);
+    });
+
+    test('omega manage: with no backend the account waits for the first deploy and the run ends well; once one was deployed from here, it fails', async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const { project } = await stage(t, { password: null, doc: null, create: HANG_UP, health: HANG_UP });
+      const manage = async (root) => {
+        const config = brandConfig();
+        config.cloud.config.apiKey = project.apiKey;
+        jetpack.write(join(root, 'config', 'omega.json5'), JSON.stringify(config));
+        jetpack.write(join(root, '.omega', 'secrets', 'service-account.json'), project.serviceAccount);
+        const env = ownEnv({ ACCOUNT_PASSWORD_SEED: SEED, OMEGA_ADMIN_KEY: ADMIN_KEY, OMEGA_NON_INTERACTIVE: '1' });
+
+        return throughWaits(t, () => runManage(root, { service: 'account', env }));
+      };
+
+      const before = await manage(stageBrand());
+      const after = await manage(deployedBrand());
+
+      // The command answers 1 when a service failed, else 0
+      assert.deepStrictEqual([before.hasErrors, after.hasErrors], [false, true]);
+      const waiting = before.results.account.changes.filter(({ status }) => status === 'waiting');
+      assert.deepStrictEqual(waiting.map(({ reason }) => reason), ['the first omega deploy makes it']);
+      assert.strictEqual(await project.signIn(EMAIL, PASSWORD), null);
+      assert.deepStrictEqual(project.writes(), []);
+    });
+
     for (const [what, answer, reason] of [
       ['refuses', 503, /503/],
       ['does not answer', HANG_UP, /./],
     ]) {
-      test(`account: a backend that ${what} makes no account and fails the step, which says to deploy first; the next run makes it`, async (t) => {
+      test(`account: a deployed backend that ${what} for the whole wait makes no account and fails the step, which says to deploy; the next run makes it`, async (t) => {
         let up = false;
-        const { project, backend } = await stage(t, { password: null, doc: null, create: (request) => (up ? makesAccounts(project)(request) : answer) });
+        const down = (then) => (request) => (up ? then(request) : answer);
+        const { project, backend } = await stage(t, {
+          password: null, doc: null, create: down((request) => makesAccounts(project)(request)), health: down(() => ({ status: 200, body: {} })),
+        });
         const lines = captureConsole(t, ['log', 'warn', 'error']);
+        const root = deployedBrand();
 
-        const result = await runService(brandConfig(), { project });
+        const result = await throughWaits(t, () => runService(brandConfig(), { root, project }));
         const left = [await project.signIn(EMAIL, PASSWORD), project.writes()];
         up = true;
-        const next = await runService(brandConfig(), { project });
+        const next = await runService(brandConfig(), { root, project });
 
         assertRefusedAlone(result, 'users', reason);
         assert.match(stripVTControlCharacters([...lines, result.failed[0].reason].join('\n')), /\bdeploy\b/);

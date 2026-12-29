@@ -22,4 +22,4 @@ service-account.json
 firestore.rules
 
 # Per-run port-bumped emulator config
-firebase.resolved.json
+firebase.resolved*.json

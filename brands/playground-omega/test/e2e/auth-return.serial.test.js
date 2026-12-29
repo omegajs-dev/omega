@@ -2,9 +2,9 @@
  * OMEGA Playground's own browser suite, run by the brand-root `omega test` walk
  * before every target.
  *
- * Infrastructure is the shared harness from @omega.js/manager/test: the classic-port
- * hold, the backend emulator with its seeded personas, the web target's real dev
- * server, and the browser (resolved from this brand root, which is why nothing
+ * Infrastructure is the shared harness from @omega.js/manager/test: the backend
+ * emulator with its seeded personas and the web target's real dev server, both on
+ * test ports, and the browser (resolved from this brand root, which is why nothing
  * here installs puppeteer). This file is only the brand-specific cases.
  * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason).
  */

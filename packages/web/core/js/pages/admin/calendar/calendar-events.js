@@ -30,7 +30,7 @@ import { renderResultsBody } from './campaign-results.js';
  * @returns {Promise<object>} The route's answer
  */
 function campaignRequest(method, body) {
-  return omega.request(`${omega.getApiUrl()}/omega/marketing/campaign`, {
+  return omega.request(`${omega.getApiUrl()}/omega/marketing/campaigns`, {
     method,
     timeout: 60000,
     tries: 1,

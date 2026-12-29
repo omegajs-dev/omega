@@ -47,7 +47,7 @@ module.exports = function serve(complete) {
   // clash; a config `ports.livereload` pins it, and a busy pin is an error.
   // OMEGA_LIVERELOAD_PORT is set BEFORE any build task bakes it, so the built
   // extension always connects to THIS server.
-  const { resolvePorts, envPort, CLASSIC_PORTS } = require('@omega.js/config');
+  const { resolvePorts, movedPortsLine, envPort, CLASSIC_PORTS } = require('@omega.js/config');
   const pins = {};
   if (typeof config.ports?.livereload === 'number') {
     pins.livereload = config.ports.livereload;
@@ -57,7 +57,7 @@ module.exports = function serve(complete) {
     .then(({ ports, bumped }) => {
       process.env.OMEGA_LIVERELOAD_PORT = String(ports.livereload);
       if (bumped.length) {
-        logger.log(`LiveReload port bumped to ${ports.livereload} (classic taken — another target's serve?)`);
+        logger.log(movedPortsLine(bumped, ports));
       }
 
       try {

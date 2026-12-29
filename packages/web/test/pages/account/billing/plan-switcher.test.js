@@ -137,8 +137,8 @@ const TOGGLE_SKIN = {
 };
 
 // Bootstrap's own segment neutraliser: it resets a `.btn-check`-paired label to
-// its RESTING colours on hover, and every theme page sheet re-emits it after
-// the main bundle. Any hover a theme paints on the toggle has to out-specify it.
+// its RESTING colours on hover, and a page's sheet that loads a whole theme repeats
+// it after the main bundle. Any hover a theme paints on the toggle has to out-specify it.
 const BOOTSTRAP_HOVER = '.btn-check + .btn:hover';
 
 /**
@@ -257,14 +257,14 @@ describe('billing-plan-switcher', () => {
       assert.ok(base, `${theme}: the main bundle carries the toggle`);
       assert.match(main.filter((rule) => rule.selector.endsWith('.omega-billing-toggle')).at(-1).body, TOGGLE_SKIN[theme], `${theme}: the theme's OWN dressing lands in the main bundle, last, after the classy floor`);
 
-      // A page sheet re-emits Bootstrap AFTER the main bundle, so a toggle hover
-      // that only TIES the neutraliser loses on /pricing and the segments go dead
-      // under the pointer. Out-specifying it is what makes the two surfaces
-      // behave the same.
+      // A page's sheet that loads a whole theme repeats Bootstrap AFTER the main bundle,
+      // so a toggle hover that only TIES the neutraliser loses there and the segments go
+      // dead under the pointer. Out-specifying it is what makes every surface behave the
+      // same.
       assert.ok(rulesFor(mainCss, BOOTSTRAP_HOVER).some((rule) => rule.selector === BOOTSTRAP_HOVER), `${theme}: Bootstrap's segment neutraliser is in the bundle: it is the rule to beat`);
 
       for (const rule of main.filter((candidate) => candidate.selector.endsWith(':hover'))) {
-        assert.ok(classWeight(rule.selector) > classWeight(BOOTSTRAP_HOVER), `${theme}: "${rule.selector}" must out-specify "${BOOTSTRAP_HOVER}", which loads after it on every page sheet`);
+        assert.ok(classWeight(rule.selector) > classWeight(BOOTSTRAP_HOVER), `${theme}: "${rule.selector}" must out-specify "${BOOTSTRAP_HOVER}", which a page's sheet that loads a whole theme repeats after it`);
       }
 
       // And nothing of it is left behind on the pricing page, where only that

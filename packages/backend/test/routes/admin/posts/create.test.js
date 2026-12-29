@@ -1,5 +1,5 @@
 /**
- * Test: POST /admin/post
+ * Test: POST /admin/posts
  * What the endpoint refuses, over the run's own backend, and on the extended lane one post
  * created on the real GitHub, in the live repo alone (_live-repo.js).
  */
@@ -13,7 +13,7 @@ const { LIVE_BRANCHES, seedLiveRepo } = require('../../../lib/_live-repo.js');
 describe('Admin create post: what it refuses', () => {
   test('missing-title-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       url: 'test-post',
       description: 'Test description',
       headerImageURL: 'https://example.com/image.jpg',
@@ -25,7 +25,7 @@ describe('Admin create post: what it refuses', () => {
 
   test('missing-url-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       title: 'Test Post',
       description: 'Test description',
       headerImageURL: 'https://example.com/image.jpg',
@@ -37,7 +37,7 @@ describe('Admin create post: what it refuses', () => {
 
   test('missing-description-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       title: 'Test Post',
       url: 'test-post',
       headerImageURL: 'https://example.com/image.jpg',
@@ -49,7 +49,7 @@ describe('Admin create post: what it refuses', () => {
 
   test('missing-header-image-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       title: 'Test Post',
       url: 'test-post',
       description: 'Test description',
@@ -61,7 +61,7 @@ describe('Admin create post: what it refuses', () => {
 
   test('missing-body-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       title: 'Test Post',
       url: 'test-post',
       description: 'Test description',
@@ -73,7 +73,7 @@ describe('Admin create post: what it refuses', () => {
 
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       title: 'Test Post',
       url: 'test-post',
       description: 'Test description',
@@ -86,7 +86,7 @@ describe('Admin create post: what it refuses', () => {
 
   test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
-    const response = await http.post('omega/admin/post', {
+    const response = await http.post('omega/admin/posts', {
       title: 'Test Post',
       url: 'test-post',
       description: 'Test description',

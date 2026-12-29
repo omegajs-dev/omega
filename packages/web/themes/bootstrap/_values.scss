@@ -1,0 +1,9 @@
+// Bootstrap's variables, maps, functions and mixins: the first half of scss/bootstrap.scss, in its
+// order. It writes no css, so _config.scss can hand it to any sheet. The other half is _rules.scss.
+
+@import './scss/functions';
+@import './scss/variables';
+@import './scss/variables-dark';
+@import './scss/maps';
+@import './scss/mixins';
+@import './scss/utilities';

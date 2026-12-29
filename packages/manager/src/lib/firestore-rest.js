@@ -11,7 +11,7 @@ const fs = require('node:fs');
 
 const { typedFile, shownValue } = require('@omega.js/config');
 const { encodeFields, decodeFields } = require('@omega.js/devkit/firestore-values');
-const { createTokenProvider } = require('./google-token.js');
+const { createTokenProvider } = require('@omega.js/devkit/google-token');
 
 const FIRESTORE_API_BASE = 'https://firestore.googleapis.com/v1';
 const SCOPE = 'https://www.googleapis.com/auth/datastore';

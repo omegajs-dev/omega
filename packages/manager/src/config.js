@@ -278,7 +278,7 @@ const SERVICE_ORDER = [
   'workspace',       // brand monorepo structure + config health — everything depends on a sane workspace
   'repo',            // the brand repo must exist before services that write to it
   'edge',            // zone must exist before DNS-dependent services
-  'domain',          // registrar nameservers point at the zone the edge service just created/verified
+  'domain',          // registrar nameservers point at the zone the edge service just created/verified, the one wait for it, then the mail Cloudflare routes
   'cloud',           // cloud project (Firebase provider) must exist before analytics/backend-dependent services
   'captcha',         // validates the shared keys the frontend/backend consume from .env
   'analytics',       // GA4 streams need the firebase link; search links to analytics next
@@ -297,10 +297,10 @@ const SERVICE_ORDER = [
   'certificates',    // Apple certs, bundle IDs, push keys, provisioning profiles (desktop/mobile targets, or listed apps)
   'publishing',      // Every SHIP credential the brand's declared formats need: store keys + ids, Windows signing, the snap login
   'ai',              // AI provider keys, asked into the brand .env
-  'disperse',        // registered with no operations today
-  'seo',             // parasite SEO GitHub repos — low priority, no downstream deps
+  'disperse',        // the keys go to GitHub: after ai, the last service that asks for one or makes one
+  'seo',             // parasite SEO GitHub repos: low priority, no downstream deps
   'update',          // installs deps + builds every target
-  'account',         // required Firebase Auth accounts + admin roles (after deploy: the live backend makes a new one)
+  'account',         // required Firebase Auth accounts + admin roles; the live backend makes a new one, so the first `omega deploy` runs it too
   'migrations',      // Firestore data migrations — only with --migration (audit unless --execute), after the deployed backend is current
   'bookmark',        // brand bookmarks → the OMEGA Companion extension (interactive sessions only)
   'testing',         // health checks after everything else ran
@@ -313,7 +313,6 @@ const SERVICE_ORDER = [
 const BOOT_SERVICES = [
   'workspace',       // brand structure + config health — a broken brand must not serve
   'assets',          // derived logo/icon variants the targets read from their own dirs
-  'disperse',        // registered with no operations today
 ];
 
 // =============================================================================
@@ -339,7 +338,7 @@ const REQUIRES = {
   },
 
   domain: {
-    why: 'points the registrar nameservers at the Cloudflare zone',
+    why: 'points the registrar nameservers at the Cloudflare zone, waits for it, and turns on the mail Cloudflare routes',
     label: 'Domain registrar',
     disablePath: SERVICE_SWITCHES.domain.path,
     prompted: true,
@@ -409,8 +408,8 @@ const REQUIRES = {
   },
 
   // A brand mid-setup must never be gated out of a whole manage run by a store
-  // it has not registered yet: the service refuses at the moment a shipped
-  // format has no credential to ship with.
+  // it has not registered yet: the service names each credential a shipped format
+  // lacks, and the publish refuses.
   publishing: {
     why: 'collects the store API keys, the snap login and the Windows signing set the declared formats need, plus the per-listing store ids',
     label: 'Publishing',

@@ -1,5 +1,5 @@
 /**
- * Test: POST /general/email, the contact form: the lines of one person's request hold no
+ * Test: POST /emails, the contact form: the lines of one person's request hold no
  * address and no name, neither their own nor those of the person before them.
  *
  * Both requests are whole ones to one backend of the case's own, every line of the second
@@ -10,7 +10,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
-const downloadLink = require('../../dist/omega/routes/general/email/templates/general/download-app-link.js');
+const downloadLink = require('../../dist/omega/routes/emails/templates/general/download-app-link.js');
 const { readCaptured } = require('../../dist/test/utils/email-capture.js');
 const { ownBackend, assertNoneHolds, assertOneHolds } = require('../lib/_request-lines.js');
 
@@ -18,7 +18,7 @@ const FIRST = { email: 'quentin.featherstone@example.com', name: 'Quentin Feathe
 const SECOND = { email: 'philippa.oakhurst@example.com', name: 'Philippa Oakhurst' };
 
 /** One person's use of the form. */
-const formOf = (person) => ({ path: '/omega/general/email', method: 'POST', body: { id: 'general:download-app-link', ...person } });
+const formOf = (person) => ({ path: '/omega/emails', method: 'POST', body: { id: 'general:download-app-link', ...person } });
 
 describe('the contact form, used by two people one after the other', () => {
   test('the lines of the second hold nothing of the first, and no address or name of their own', async (t) => {

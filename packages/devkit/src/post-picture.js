@@ -1,8 +1,8 @@
 /**
  * The pictures of a website: where a post's is, and which ones the build makes
  * sizes of. Whether a file is there is the caller's question, through
- * `hasFile(address)`: the build asks its disk, the backend asks a listing from
- * GitHub.
+ * `hasFile(address)`: the build asks its disk, the backend the list it has of
+ * the website's files.
  */
 
 // Where a page finds the pictures, the one folder the build makes sizes in
@@ -52,6 +52,15 @@ function pictureAt(base, hasFile) {
 }
 
 /**
+ * A post's name without the date in front of it, as its address has it.
+ * @param {string} name - the name of its file without the ending, a date in front or not
+ * @returns {string}
+ */
+function undated(name) {
+  return name.replace(/^\d{4}-\d{2}-\d{2}-/, '');
+}
+
+/**
  * A post's main picture: the one it names, none for `image: false`, else the
  * file of its own name in its own folder. A post with no id has its name there.
  * @param {object} post
@@ -65,8 +74,7 @@ function postPicture({ image, id, slug }, hasFile) {
   if (image) return image;
   if (image === false) return '';
 
-  const name = slug.replace(/^\d{4}-\d{2}-\d{2}-/, '');
-  return pictureAt(`${postPictureFolder(id || slug)}${name}`, hasFile);
+  return pictureAt(`${postPictureFolder(id || slug)}${undated(slug)}`, hasFile);
 }
 
-module.exports = { PICTURES, SIZED_ENDINGS, hasSizes, postPictureFolder, pictureAt, postPicture };
+module.exports = { PICTURES, SIZED_ENDINGS, hasSizes, postPictureFolder, pictureAt, undated, postPicture };

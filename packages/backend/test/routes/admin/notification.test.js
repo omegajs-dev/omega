@@ -1,5 +1,5 @@
 /**
- * Test: POST /admin/notification
+ * Test: POST /admin/notifications
  * Tests the admin send notification (FCM) endpoint
  * Requires admin authentication
  */
@@ -18,7 +18,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 1: Admin can call send-notification with no subscribers
   test('admin-succeeds-empty-collection', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: '@omega.js/backend Test Notification',
         body: 'Testing from @omega.js/backend test suite',
@@ -34,7 +34,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 2: An owner with no token
   test('with-owner-filter', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: 'Filtered Notification',
         body: 'Testing owner filter',
@@ -53,7 +53,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 3: Notification with tags filter
   test('with-tags-filter', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: 'Tagged Notification',
         body: 'Testing tags filter',
@@ -69,7 +69,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 4: Notification with limit filter
   test('with-limit-filter', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: 'Limited Notification',
         body: 'Testing limit filter',
@@ -87,7 +87,7 @@ describe('Admin send notification (FCM)', () => {
   test('default-values-applied', async () => {
     const http = (await emulator()).http.as('admin');
     // Omit notification entirely to test schema defaults are applied
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       filters: {
         limit: 1,
       },
@@ -102,7 +102,7 @@ describe('Admin send notification (FCM)', () => {
     : false }, async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: '@omega.js/backend Test Notification',
         body: `Test sent at ${new Date().toISOString()}`,
@@ -121,7 +121,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 7: The emulator captures a single token in place of sending to it
   test('one-token-is-captured', { skip: CAPTURE_SKIP }, async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: 'Captured Notification',
         body: 'Testing the capture',
@@ -139,8 +139,8 @@ describe('Admin send notification (FCM)', () => {
   // A null object is a value the schema keeps: a null notification names nothing to send, null filters filter nothing
   test('a-null-notification-is-refused-and-null-filters-are-no-filters', { skip: CAPTURE_SKIP }, async () => {
     const http = (await emulator()).http.as('admin');
-    const refused = await http.post('omega/admin/notification', { notification: null });
-    const unfiltered = await http.post('omega/admin/notification', {
+    const refused = await http.post('omega/admin/notifications', { notification: null });
+    const unfiltered = await http.post('omega/admin/notifications', {
       notification: { title: 'Unfiltered Notification', body: 'Testing null filters', clickAction: 'https://example.com/test' },
       filters: null,
     });
@@ -163,7 +163,7 @@ describe('Admin send notification (FCM)', () => {
       await firestore.set(`notifications/${token}`, { token, owner: tokenOwner, tags: [] });
     }
 
-    const response = await http.as('admin').post('omega/admin/notification', {
+    const response = await http.as('admin').post('omega/admin/notifications', {
       notification: {
         title: 'Captured Notification',
         body: 'Testing the capture by owner',
@@ -302,7 +302,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 11: Unauthenticated request fails
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: 'Test Notification',
         body: 'This is a test',
@@ -315,7 +315,7 @@ describe('Admin send notification (FCM)', () => {
   // Test 12: Non-admin user fails
   test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
-    const response = await http.post('omega/admin/notification', {
+    const response = await http.post('omega/admin/notifications', {
       notification: {
         title: 'Test Notification',
         body: 'This is a test',

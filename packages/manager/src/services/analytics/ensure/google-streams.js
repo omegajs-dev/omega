@@ -15,6 +15,7 @@ const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { writeEnvValue } = require('../../../lib/env-secret.js');
 const { streamSecretEnvName } = require('../../../lib/analytics-secret.js');
+const { finishWith } = require('../../../lib/run-gates.js');
 const { writeWhenReady } = require('../../../lib/write-when-ready.js');
 
 // target TYPE → stream URI subdomain (null = the target's own url; the
@@ -213,7 +214,7 @@ async function ensureSecret(context, target, streamId) {
       },
     }),
     known: (error) => (isUnacknowledged(error)
-      ? 'Google\'s data terms are not accepted yet: acknowledge the data collection in the GA console, then rerun'
+      ? `Google's data terms are not accepted yet: acknowledge the data collection in the GA console, then ${finishWith('analytics')}`
       : undefined),
     help: `The stream's settings and its secrets: ${chalk.cyan(settingsUrl)}`,
   });

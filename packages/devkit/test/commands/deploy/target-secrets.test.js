@@ -351,6 +351,7 @@ describe('target-secrets', () => {
 
       assert.throws(() => publishTargetSecrets({ targetDir: path.join(brand, 'targets', target), target, logger: quiet, env: ownEnv(CI_FLAGS), execFn: noExec }), (error) => {
         assert.deepStrictEqual(error.message.match(/GOOGLE_ANALYTICS_SECRET\w*/g), [key], error.message);
+        assert.deepStrictEqual(error.missing.map((owed) => owed.key), [key], 'and as a list, for who acts on it');
         return true;
       });
     }

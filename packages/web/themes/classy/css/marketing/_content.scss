@@ -583,7 +583,7 @@
     color: var(--omega-ink);
 
     &::placeholder {
-      color: var(--omega-ink-faint);
+      color: var(--omega-ink-muted);
     }
   }
 }
@@ -645,7 +645,9 @@
       // Bootstrap's heading/body bridges resolve at :root, so the scrim
       // re-points them at its own ink or an h1 would stay theme-dark
       --bs-body-color: var(--omega-ink);
+      --bs-body-color-rgb: 247, 247, 246;
       --bs-emphasis-color: var(--omega-ink);
+      --bs-emphasis-color-rgb: 247, 247, 246;
       --bs-heading-color: var(--omega-ink);
 
       position: absolute;

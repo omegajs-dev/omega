@@ -13,7 +13,7 @@
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, finishWith } = require('../../../lib/run-gates.js');
 
 const CREATE_URL = 'https://app.beehiiv.com/settings/workspace/overview?create_publication=true';
 
@@ -91,5 +91,6 @@ module.exports = async function ensurePublication(context) {
     }
   }
 
-  return { status: 'warned', reason: 'no publication yet: create one in the beehiiv dashboard', output: { publication: { missing: true, suggestedName: brandName } } };
+  console.log(`      ${chalk.dim('→')} Once it is there, ${finishWith('newsletter')}`);
+  return { status: 'warned', reason: `no publication yet: create one in the beehiiv dashboard, then ${finishWith('newsletter')}`, output: { publication: { missing: true, suggestedName: brandName } } };
 };

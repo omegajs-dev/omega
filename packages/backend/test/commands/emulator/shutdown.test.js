@@ -20,9 +20,9 @@ const emulatorOrphans = require('../../../dist/cli/commands/emulator-orphans.js'
 const WatchCommand = require('../../../dist/cli/commands/watch.js');
 const { FIREBASE_READY_THEN_EXITS, bootableCommand } = require('../../lib/_bootable-command.js');
 const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
-const { freePins, emulatorsOn } = require('../../lib/_backend-target.js');
+const { EMULATORS, emulatorsOn } = require('../../lib/_backend-target.js');
 const assert = require('node:assert/strict');
-const { describe, test, start, alive, mkTmp, ownEnv, freePort, askUntilEnded, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, start, alive, mkTmp, ownEnv, freePort, freePorts, askUntilEnded, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 
 const { isStoppableEmulatorProcess, listListeningPids } = EmulatorCommand;
@@ -40,6 +40,9 @@ const NODEMON_WATCHER = 'nodemon --on-change-only --delay 1 --watch /omega/packa
 // A `firebase` that dies before its ready line. It still answers the tool probe
 // (`firebase --version`): the firebase is installed, and the boot is what fails.
 const FIREBASE_DIES_BEFORE_READY = firebaseScript('echo "Error: could not start emulators" >&2\nexit 1\n');
+
+// A `firebase` that comes up and stays until it is signalled.
+const FIREBASE_STAYS = firebaseScript('echo "All emulators ready!"\nexec tail -f /dev/null\n');
 
 // How long a reaped or ended child gets to leave the table, and a delay that
 // makes a fire-and-forget shutdown visible.
@@ -89,9 +92,9 @@ function envWithoutRow(pid) {
 }
 
 /**
- * An emulator command pointed at a throwaway project dir, with a pid record
- * already written: the state a stop path finds after boot recorded the stack.
- * It runs on `env`, the process's own when the case names none.
+ * An emulator command pointed at a throwaway project dir, and `ownership`, what the
+ * stack it stops recorded: these pids. It runs on `env`, the process's own when the
+ * case names none.
  */
 function commandWithRecord(pids, env) {
   const projectDir = mkTmp('omega-shutdown-');
@@ -101,14 +104,7 @@ function commandWithRecord(pids, env) {
   command.log = (message) => lines.push(String(message));
   command.logWarning = (message) => lines.push(String(message));
 
-  jetpack.write(command.getTempPath('emulator-pids.json'), {
-    pids: pids,
-    projectId: OURS,
-    rootPid: pids[0],
-    startedAt: new Date().toISOString(),
-  });
-
-  return { command, lines };
+  return { command, lines, ownership: { pids, projectId: OURS } };
 }
 
 /**
@@ -173,9 +169,9 @@ function firebaseGroupThenIdles(groupPath, ready) {
 /**
  * The run under test, as a REAL child process: a signal is only a signal when
  * it arrives at a process. The recorded-pid reap is proven by the cases above,
- * and here would look at ports outside the throwaway project, so it stands down
- * to a step that takes `reapMs` and then adds a mark to the reap file. The
- * machine-wide sweep signals every real orphan, so it stands down whole.
+ * so it stands down to a step that takes `reapMs` and then adds a mark to the
+ * reap file. The machine-wide sweep signals every real orphan, so it stands
+ * down whole.
  */
 const SIGNAL_DRIVER = `
 const fs = require('fs');
@@ -231,7 +227,7 @@ async function bootedRun(t, { step = 'ready', reapMs = 0, stageMs = 0 } = {}) {
   const statePath = path.join(dir, 'watcher.txt');
   const reapPath = path.join(dir, 'reap.txt');
 
-  jetpack.write(path.join(dir, 'firebase.json'), JSON.stringify({ emulators: emulatorsOn(await freePins()) }, null, 2));
+  jetpack.write(path.join(dir, 'firebase.json'), JSON.stringify({ emulators: emulatorsOn(await freePorts(EMULATORS)) }, null, 2));
   jetpack.dir(path.join(dir, 'dist'));
   jetpack.write(path.join(dir, 'driver.js'), SIGNAL_DRIVER);
   jetpack.file(path.join(dir, 'bin', 'firebase'), { content: firebaseGroupThenIdles(groupPath, step !== 'booting'), mode: '755' });
@@ -248,7 +244,7 @@ async function bootedRun(t, { step = 'ready', reapMs = 0, stageMs = 0 } = {}) {
     String(reapMs),
     String(stageMs),
   ], {
-    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}` },
+    env: ownEnv({ PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, OMEGA_TEST_PORTS: 'true' }),
     detached: true,
     timeout: RUN_TIMEOUT,
   });
@@ -295,19 +291,14 @@ async function stopsEverything(t, signal, { copied = false, pressed = false, ...
   return { status: run.child.exitCode, reaps: reaps(), booted: stub.length > 0 };
 }
 
-// The stop path also sweeps the ports it was handed, and on a defaults run the
-// SHARED hub/storage numbers with them. A unit test's map is synthetic, so the
-// shared pair is never this record's business: every direct call below says so.
-const NO_SHARED_SWEEP = { sweepShared: false };
-
 describe('emulator stop path: the recorded stack goes down with it', () => {
   test('the-stop-path-terminates-the-jars-the-group-signal-missed', async (t) => {
     const firestore = spawnDetached(FIRESTORE_JAR);
     const pubsub = spawnDetached(PUBSUB_JAR);
     t.after(() => stopAll([firestore, pubsub]));
-    const { command } = commandWithRecord([firestore, pubsub]);
+    const { command, ownership } = commandWithRecord([firestore, pubsub]);
 
-    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, ownership);
 
     assert.strictEqual(alive(firestore), false, 'the recorded firestore jar should be stopped');
     assert.strictEqual(alive(pubsub), false, 'the recorded pubsub jar should be stopped');
@@ -319,9 +310,9 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     // is a stranger, and the stop path has no port to narrow by.
     const stranger = spawnDetached('some-other-tool --serve');
     t.after(() => stopAll([stranger]));
-    const { command } = commandWithRecord([stranger]);
+    const { command, ownership } = commandWithRecord([stranger]);
 
-    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, ownership);
 
     assert.strictEqual(alive(stranger), true, 'a recycled pid running something else must be left alone');
   });
@@ -331,9 +322,9 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     // the jar names ITS project on its own command line, and it is not ours.
     const neighbour = spawnDetached(NEIGHBOUR_JAR);
     t.after(() => stopAll([neighbour]));
-    const { command } = commandWithRecord([neighbour]);
+    const { command, ownership } = commandWithRecord([neighbour]);
 
-    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, ownership);
 
     assert.strictEqual(alive(neighbour), true, "another brand's live jar must survive our recorded pid");
   });
@@ -342,11 +333,11 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     const unreadable = spawnDetached(FIRESTORE_JAR);
     const pubsub = spawnDetached(PUBSUB_JAR);
     t.after(() => stopAll([unreadable, pubsub]));
-    const { command, lines } = commandWithRecord([unreadable, pubsub], envWithoutRow(unreadable));
+    const { command, lines, ownership } = commandWithRecord([unreadable, pubsub], envWithoutRow(unreadable));
 
-    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, ownership);
     // The port sweep meets the same pid again, recorded as this run's own.
-    await command.terminateOrphanedEmulatorProcesses({ firestore: 1 }, { ...NO_SHARED_SWEEP, isFree: async () => false, listPids: () => [unreadable] });
+    await command.terminateOrphanedEmulatorProcesses({ firestore: 1 }, ownership, { isFree: async () => false, listPids: () => [unreadable] });
 
     assert.strictEqual(alive(pubsub), false, 'the readable one is stopped');
     assert.strictEqual(alive(unreadable), true, 'neither path signals a pid it could not read');
@@ -360,9 +351,9 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     t.after(() => server.close());
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
-    const { command, lines } = commandWithRecord([]);
+    const { command, lines, ownership } = commandWithRecord([]);
 
-    await command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ hosting: port }, ownership);
 
     assert.strictEqual(server.listening, true, 'the foreign listener keeps its port');
     assert.ok(lines.join('\n').includes(`still in use after shutdown: ${port}`), 'the held port is reported');
@@ -390,9 +381,9 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
     const lsof = hungLsof();
-    const { command, lines } = commandWithRecord([], lsof.env);
+    const { command, lines, ownership } = commandWithRecord([], lsof.env);
 
-    await command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ hosting: port }, ownership);
 
     assert.strictEqual(server.listening, true, 'a holder the sweep could not identify keeps its port');
     assert.ok(lines.join('\n').includes(`still in use after shutdown: ${port}`), 'the held port is reported');
@@ -407,7 +398,7 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     t.after(() => server.close());
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
-    const { command, lines } = commandWithRecord([]);
+    const { command, lines, ownership } = commandWithRecord([]);
     const portWait = t.mock.method(emulatorOrphans, 'waitForPortsReleased');
     let waitsBeforeSweep = null;
 
@@ -418,7 +409,7 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
       server.close();
     };
 
-    await command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP);
+    await command.terminateRecordedEmulatorProcesses({ hosting: port }, ownership);
 
     assert.strictEqual(waitsBeforeSweep, 0, 'the stop path runs the owned-orphan sweep itself, with no wait on the ports before it');
     assert.strictEqual(portWait.mock.callCount(), 1, 'and waits on them once, after it');
@@ -432,8 +423,8 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     stopAll([gone]);
     await t.waitFor(() => assert.strictEqual(alive(gone), false, 'the jar is gone'), { timeout: GONE_WITHIN_MS });
 
-    const { command, lines } = commandWithRecord([gone]);
-    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
+    const { command, lines, ownership } = commandWithRecord([gone]);
+    await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, ownership);
 
     assert.strictEqual(lines.length, 0, `a clean stop should say nothing, said: ${lines.join(' | ')}`);
   });
@@ -469,18 +460,77 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
 
     // Resolves a beat late on purpose: a shutdown that fires and forgets
     // returns before this records anything.
-    command.terminateRecordedEmulatorProcesses = async (emulatorPorts, options) => {
+    command.terminateRecordedEmulatorProcesses = async (emulatorPorts) => {
       await sleep(LATE_MS);
-      reaped.push({ emulatorPorts, options });
+      reaped.push(emulatorPorts);
       return [];
     };
 
     await command.execute();
 
     assert.strictEqual(reaped.length, 1, 'the run must join the shutdown it started, reaper included');
-    assert.strictEqual(reaped[0].emulatorPorts.hosting, ports.hosting, 'the reaper gets this run\'s RESOLVED port map');
-    assert.strictEqual(reaped[0].options.sweepShared, true, 'nothing bumped, so the shared hub/storage ports are this run\'s to sweep');
+    assert.strictEqual(reaped[0].hosting, ports.hosting, 'the reaper gets this run\'s RESOLVED port map');
     await t.waitFor(() => assert.ok(exited(watchers[0]), 'the background watcher goes down with the run'), { timeout: GONE_WITHIN_MS });
+  });
+
+  test('a-stop-looks-at-the-ports-of-its-own-run-and-at-no-other', async () => {
+    const { command } = await bootableCommand(FIREBASE_READY_THEN_EXITS);
+    const looked = [];
+
+    // The real sweep of the stop, each port it looks at written down.
+    const { terminateOrphanedEmulatorProcesses: sweep } = command;
+    command.terminateOrphanedEmulatorProcesses = (ports, ownership, options) => sweep.call(command, ports, ownership, {
+      ...options,
+      isFree: async (port) => { looked.push(port); return true; },
+    });
+
+    const stack = await command.startEmulators({ https: false });
+    await stack.shutdown();
+
+    assert.deepStrictEqual(new Set(looked), new Set(Object.values(stack.emulatorPorts)));
+  });
+
+  test('a-stop-leaves-another-stack-alone-that-recorded-itself-in-between-and-took-a-port-it-let-go', async (t) => {
+    const { command } = await bootableCommand(FIREBASE_STAYS);
+    const stack = await command.startEmulators({ https: false });
+    const { pubsub } = stack.emulatorPorts;
+
+    // A jar that names no project, so the record alone says whose it is
+    const listens = `require('net').createServer().listen(${pubsub}, '127.0.0.1')`;
+    const other = spawn(process.execPath, ['-e', listens, ...PUBSUB_JAR.split(' ')], { detached: true, stdio: 'ignore' });
+    t.after(() => stopAll([other.pid]));
+    await t.waitFor(async () => assert.deepStrictEqual(await EmulatorCommand.heldPorts([pubsub]), [pubsub]), { timeout: SPAWN_TIMEOUT });
+
+    // Every stack of a target writes the one file, here right after the stop has
+    const { writeEmulatorPidRecord: record } = command;
+    command.writeEmulatorPidRecord = (...args) => {
+      const recorded = record.apply(command, args);
+      jetpack.write(command.getTempPath('emulator-pids.json'), { pids: [other.pid], projectId: OURS, rootPid: other.pid, startedAt: new Date().toISOString() });
+
+      return recorded;
+    };
+
+    const held = await stack.shutdown();
+
+    assert.strictEqual(exited(other), false, 'the other stack runs on');
+    assert.deepStrictEqual(held, [pubsub], 'and keeps its port, which the stop reports');
+    assert.strictEqual(exited(stack.child), true, 'while its own is gone');
+  });
+
+  test('a-test-stack-publishes-its-ports-in-a-file-of-its-own-and-the-one-of-npm-start-stays-as-it-was', async () => {
+    const { command } = await bootableCommand(FIREBASE_STAYS);
+    const published = (name) => path.join(command.firebaseProjectPath, '.temp', name);
+    // The `npm start` of the same brand, up right now: this process stands in for it.
+    const ofNpmStart = JSON.stringify({ ports: { hosting: 5002 }, pid: process.pid, startedAt: new Date().toISOString() });
+    jetpack.write(published('ports.json'), ofNpmStart);
+
+    const stack = await command.startEmulators({ https: false });
+    const whileUp = [jetpack.read(published('ports.json')), jetpack.read(published('ports-test.json'), 'json')?.ports];
+    await stack.shutdown();
+
+    assert.deepStrictEqual(whileUp, [ofNpmStart, stack.emulatorPorts]);
+    assert.strictEqual(jetpack.read(published('ports.json')), ofNpmStart, 'the stop left it too');
+    assert.strictEqual(jetpack.exists(published('ports-test.json')), false, 'and took its own away');
   });
 
   test('a-boot-that-never-came-up-still-tears-down-what-it-started', async (t) => {

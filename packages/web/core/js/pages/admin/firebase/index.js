@@ -111,10 +111,18 @@ function initDocumentDetail() {
   });
 
   documentFormManager.on('validation', ({ data, setError }) => {
+    let typed;
+
     try {
-      JSON.parse(data.document);
+      typed = JSON.parse(data.document);
     } catch (e) {
       setError('document', `Invalid JSON: ${e.message}`);
+      return;
+    }
+
+    // The route would store a list's items under the names 0, 1, 2
+    if (!typed || typeof typed !== 'object' || Array.isArray(typed)) {
+      setError('document', 'A document is an object: { ... }');
     }
   });
 
@@ -448,7 +456,13 @@ async function saveDocument(parsedData) {
   const doc = documents.find((d) => d.id === docPath.split('/').pop());
 
   try {
-    await omega.firestore.doc(docPath).set(parsedData, { merge: true });
+    // Never from the browser: the backend logs who saved what, and the database rules refuse a
+    // field omega keeps in a person's record
+    await omega.request('/omega/admin/firestore', {
+      method: 'POST',
+      timeout: 30000,
+      body: { path: docPath, document: parsedData, metadataTag: 'admin/firebase' },
+    });
   } catch (error) {
     console.error('Failed to save document:', error);
     throw new Error(`${isStillOpen() ? 'Save failed' : `Failed to save ${docPath}`}: ${error.message}`);

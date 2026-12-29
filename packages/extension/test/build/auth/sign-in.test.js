@@ -9,7 +9,9 @@ const { describe, test, before, after, SPAWN_TIMEOUT } = require('@omega.js/exte
 const { chromeMissing } = require('../../../dist/vendor/devkit/test/browser.js');
 const { SIGN_IN_TRIPS, playTrip, answerOf, valueOf, WAITING_LINE } = require('../../../dist/vendor/devkit/test/sign-in-trips.js');
 const { omegaExtension, bundledTarget } = require('../../lib/_omega-extension.js');
-const { identityServer, startSignIn, openedPage, signIn, SITE, BRAND, UID, REFUSAL } = require('../../lib/_identity-server.js');
+const {
+  identityServer, startSignIn, openedPage, signIn, SITE, BRAND, UID, ID_TOKEN, REFUSAL, TOKEN_ROUTE,
+} = require('../../lib/_identity-server.js');
 
 // Chrome wakes a stopped worker for a page, and hands a page over, on its own time.
 const ONCE = { timeout: SPAWN_TIMEOUT };
@@ -245,6 +247,32 @@ describe('the extension\'s sign-in', { skip: chromeMissing(__dirname) }, () => {
 
     assert.strictEqual(session, null);
     assert.deepStrictEqual(await judged(extension), [true, true]);
+  });
+
+  // A page hands background the uid of its person beside what it asks for: background can be somebody else's by then.
+  test('a call of background\'s that names another person than its session is of is refused, and nothing is sent; one that names its own, or nobody, goes out', async (t) => {
+    const extension = await launch(t);
+    await signIn(t, extension);
+    const before = identity.asked(TOKEN_ROUTE).length;
+
+    const refused = await extension.inWorker(async (address) => {
+      const said = (asking) => asking.then(() => null, ({ code, message }) => ({ code, message }));
+      return Promise.all([
+        said(omega.request(address, { method: 'POST', body: {}, uid: 'uid-of-ada' })),
+        said(omega.auth.getIdToken(false, 'uid-of-ada')),
+        said(omega.auth.sessionUser('uid-of-ada')),
+      ]);
+    }, TOKEN_ROUTE);
+    const sentThen = identity.asked(TOKEN_ROUTE).length - before;
+    await extension.inWorker(async (address, own) => {
+      await omega.request(address, { method: 'POST', body: {}, uid: own });
+      await omega.request(address, { method: 'POST', body: {} });
+    }, TOKEN_ROUTE, UID);
+
+    const changed = { code: 'person-changed', message: 'Somebody else is signed in now, so nothing was sent. Check who is signed in and try again.' };
+    assert.deepStrictEqual(refused, [changed, changed, changed]);
+    assert.strictEqual(sentThen, 0);
+    assert.deepStrictEqual(identity.asked(TOKEN_ROUTE).slice(before), [`Bearer ${ID_TOKEN}`, `Bearer ${ID_TOKEN}`]);
   });
 
   // What a person copies out of the console when they ask for help.

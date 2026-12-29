@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { start, verbEnv, freePort, SPAWN_TIMEOUT, VERB_TIMEOUT } = require('@omega.js/web/test');
+const { start, verbEnv, freePorts, SPAWN_TIMEOUT, VERB_TIMEOUT } = require('@omega.js/web/test');
 const { webTarget, CLI_RUN } = require('./web-target.js');
 
 /**
@@ -13,17 +13,16 @@ const { webTarget, CLI_RUN } = require('./web-target.js');
  * boot's last step, after both watchers have started.
  * @param {object} t - The case's context.
  * @param {object} files - The target's own `{ relativePath: content }` files (webTarget's `extra`).
- * @param {{timeout?: number, brand?: object, silent?: boolean}} [options] - How long the process may live, VERB_TIMEOUT
- *   by default; `brand` puts the target inside a brand, as webTarget takes it; `silent` runs it on a system that tells
- *   its watches nothing by itself (devkit's `silent-watch-preload.js`).
+ * @param {{timeout?: number, brand?: object, silent?: boolean, dir?: string}} [options] - How long the process may live,
+ *   VERB_TIMEOUT by default; `brand` puts the target inside a brand, as webTarget takes it; `silent` runs it on a system that
+ *   tells its watches nothing by itself (devkit's `silent-watch-preload.js`); `dir` is an earlier run's target, in place of a fresh one.
  * @returns {Promise<{dir: string, port: number, url: string, portsFile: string, dev: object, tell: function(string): void}>}
  *   `dev` is the running process, as `start` answers it; `tell(file)` has a silent system tell the run of a file now.
  */
-async function startDevRun(t, files, { timeout = VERB_TIMEOUT, brand, silent = false } = {}) {
-  const dir = webTarget(files, 'omega-dev-run-', { brand });
-  const port = await freePort();
+async function startDevRun(t, files, { timeout = VERB_TIMEOUT, brand, silent = false, dir = webTarget(files, 'omega-dev-run-', { brand }) } = {}) {
+  const { website: port } = await freePorts(['website']);
   const url = `http://localhost:${port}`;
-  const portsFile = path.join(dir, '.temp', 'ports.json');
+  const portsFile = path.join(dir, '.temp', 'ports-test.json');
   const preload = silent ? ['-r', require.resolve('../../dist/vendor/devkit/test/silent-watch-preload.js')] : [];
 
   const dev = start(process.execPath, [...preload, CLI_RUN, 'dev', '--no-https', `--port=${port}`], {

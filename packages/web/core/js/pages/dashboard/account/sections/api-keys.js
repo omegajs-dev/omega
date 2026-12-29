@@ -127,17 +127,20 @@ function setupResetApiKeyForm() {
   });
 
   formManager.on('submit', async () => {
+    // Who pressed, before any wait: the next person can sign in during one
+    const { uid } = omega.auth.user;
+
     await new Promise(resolve => setTimeout(resolve, 1));
 
     if (!confirm('Are you sure you want to reset your API key? This will invalidate your current key and any applications using it will stop working.')) {
       throw new Error('API key reset cancelled.');
     }
 
-    const { uid } = omega.auth.user;
     const serverApiURL = `${omega.getApiUrl()}/omega/user/api-keys`;
 
     const response = await omega.request(serverApiURL, {
       method: 'POST',
+      uid,
       timeout: 30000,
       tries: 2,
     });

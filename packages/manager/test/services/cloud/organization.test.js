@@ -299,6 +299,7 @@ describe('cloud-organization', () => {
     assert.match(printed(), /still|not finished/i);
     assert.strictEqual(result.status, 'warned');
     assert.deepStrictEqual(result.warned.map(({ operation }) => operation), ['organization']);
+    assert.match(result.warned[0].reason, /finish it with npx omega manage --service=cloud$/);
     assert.strictEqual(firebase.callsTo('listBrands').length, 1, 'the consent screen step ran');
   });
 });

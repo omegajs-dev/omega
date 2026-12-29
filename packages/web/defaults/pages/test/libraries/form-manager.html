@@ -24,7 +24,7 @@ meta:
           <small class="text-muted">Success/failure toggle, nested dot notation, change events (check console)</small>
         </div>
         <div class="card-body">
-          <form id="test-form-main" data-form-state="initializing" onsubmit="return false">
+          <form id="test-form-main" autocomplete="off" data-form-state="initializing" onsubmit="return false">
             <div class="row">
               <div class="col-md-6">
                 <div class="mb-3">
@@ -118,7 +118,7 @@ meta:
           <button type="button" id="validation-set-correct" class="btn btn-sm btn-outline-success">Set correct</button>
         </div>
         <div class="card-body">
-          <form id="test-form-validation" data-form-state="initializing" onsubmit="return false">
+          <form id="test-form-validation" autocomplete="off" data-form-state="initializing" onsubmit="return false">
             <div class="mb-3">
               <label for="validation-name" class="form-label">Name (required)</label>
               <input type="text" class="form-control" id="validation-name" name="name" required>
@@ -152,7 +152,7 @@ meta:
           <small class="text-muted">allowResubmit: false, resetOnSuccess: true</small>
         </div>
         <div class="card-body">
-          <form id="test-form-contact" data-form-state="initializing" onsubmit="return false">
+          <form id="test-form-contact" autocomplete="off" data-form-state="initializing" onsubmit="return false">
             <div class="mb-3">
               <label for="contact-message" class="form-label">Message</label>
               <textarea class="form-control" id="contact-message" name="message" rows="2">Hello!</textarea>
@@ -174,7 +174,7 @@ meta:
           <small class="text-muted">autoReady: false, ready after 2 seconds</small>
         </div>
         <div class="card-body">
-          <form id="test-form-manual" data-form-state="initializing" onsubmit="return false">
+          <form id="test-form-manual" autocomplete="off" data-form-state="initializing" onsubmit="return false">
             <div class="mb-3">
               <label for="manual-data" class="form-label">Data</label>
               <input type="text" class="form-control" id="manual-data" name="data">
@@ -196,7 +196,7 @@ meta:
           <small class="text-muted">setInputGroup() filters getData() - fields without data-input-group are global</small>
         </div>
         <div class="card-body">
-          <form id="test-form-groups" data-form-state="initializing" onsubmit="return false">
+          <form id="test-form-groups" autocomplete="off" data-form-state="initializing" onsubmit="return false">
             <div class="row">
               <!-- Global settings (no data-input-group = always included) -->
               <div class="col-md-4">
@@ -305,7 +305,7 @@ meta:
           <small class="text-muted">Elements disabled in HTML stay disabled through every FM state transition. Submit buttons are loading guards. FM takes them over.</small>
         </div>
         <div class="card-body">
-          <form id="test-form-snapshot" data-form-state="initializing" onsubmit="return false">
+          <form id="test-form-snapshot" autocomplete="off" data-form-state="initializing" onsubmit="return false">
             <div class="row">
               <div class="col-md-6">
                 <h6 class="text-muted mb-3">FM-managed <span class="badge bg-success">enabled on ready</span></h6>

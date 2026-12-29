@@ -22,7 +22,7 @@ const { collectLayered, activeThemeOf, frameworkDirs, layerDirs } = require('./l
 const { registerMarkdown } = require('./markdown-images.js');
 const { siteHasSizes } = require('./imagemin.js');
 const { permalinkOf } = require('./consumer-scan.js');
-const { pageUrlFromPath } = require('./page-url.js');
+const { jekyllPermalink } = require('./page-url.js');
 const { createDecisions } = require('./decisions.js');
 const { readDataIncludes } = require('./data-includes.js');
 const { registerVirtualLayouts, composeSymlinkFarm } = require('./layouts.js');
@@ -36,6 +36,7 @@ const { readTargetShortlinks, targetShortlinkPages } = require('./target-shortli
 const { pageAssets, layoutAssets, modulePreloads } = require('./page-assets.js');
 const { resolvePathPrefix, prefixHtml } = require('./path-prefix.js');
 const { SAMPLE_SETS, resolveAnchor, generateSampleSet } = require('./sample-content.js');
+const { addLocalPosts, hasLocalPicture } = require('./local-content.js');
 const { composePricing } = require('./pricing.js');
 const { resolveFontAwesomeRoots, createIconLoader } = require('@omega.js/devkit/icons');
 const { inlineIcons } = require('./inline-icons.js');
@@ -294,7 +295,8 @@ function buildConfig(eleventyConfig, options) {
       site: config,
       getCollection: (name) => collectionsHolder.get(name) || [],
       getCollectionNames: () => [...collectionsHolder.keys()],
-      fileExists: (file) => fs.existsSync(path.join(options.consumerDir, file)),
+      fileExists: (file) => fs.existsSync(path.join(options.consumerDir, file))
+        || (environment !== 'production' && hasLocalPicture(options.consumerDir, file)),
       hasSizes,
       markdown: (content) => md.render(content),
       logos: { dir: path.join(coreDir, 'logos') },
@@ -377,6 +379,10 @@ function buildConfig(eleventyConfig, options) {
     return chain;
   };
 
+  // ---- The posts made or changed on this computer (local-content.js), development only.
+  // They are no content of the brand's own, so the samples further down stay beside them.
+  const localPosts = environment === 'production' ? new Map() : addLocalPosts(eleventyConfig, { consumerDir: options.consumerDir });
+
   // ---- Frontmatter Liquid + collection tagging
   const frontmatter = createFrontmatterResolver({ site });
   // The page's pagination ALIAS: a frontmatter value naming it is per-page BY DEFINITION,
@@ -400,9 +406,10 @@ function buildConfig(eleventyConfig, options) {
   const pageOwnSource = new Map();
   const readOwnSource = (inputPath) => {
     if (pageOwnSource.has(inputPath)) return pageOwnSource.get(inputPath);
-    let source = null;
+    // A local post is a file too, though its template is a virtual one
+    let source = localPosts.get(path.resolve(inputPath)) ?? null;
     try {
-      source = fs.readFileSync(path.resolve(inputPath), 'utf8');
+      source ??= fs.readFileSync(path.resolve(inputPath), 'utf8');
     } catch { /* virtual template — there is no file behind it */ }
     pageOwnSource.set(inputPath, source);
     return source;
@@ -862,11 +869,7 @@ function buildConfig(eleventyConfig, options) {
     const sampleAnchorMs = resolveAnchor(options.sampleAnchor, { env: options.env });
     for (const set of SAMPLE_SETS) {
       for (const { name, content } of generateSampleSet(defaultsDir, set, sampleAnchorMs)) {
-        eleventyConfig.addTemplate(
-          `omega-defaults/${set.collectionDir}/${name}`,
-          content,
-          renderGate(() => !decisions.hasOwn(set.collectionDir), resolvePermalink),
-        );
+        eleventyConfig.addTemplate(`omega-defaults/${set.collectionDir}/${name}`, content, renderGate(() => !decisions.hasOwn(set.collectionDir), resolvePermalink));
       }
     }
   }
@@ -1056,42 +1059,6 @@ function jekyllDoc(item) {
     configurable: true,
   });
   return doc;
-}
-
-/**
- * The permalink every template computes — the ONE Jekyll-convention rule, so a
- * gated virtual template (renderGate below) resolves its URL exactly like an
- * ungated one.
- * @param {object} data - the template's data cascade
- * @param {object[]} collections - the declared collections: `{ dir: '_<name>', base }`, where a document under `dir` publishes at `<base>/<slug>`
- * @returns {string|object|undefined} the permalink Eleventy writes to
- */
-function jekyllPermalink(data, collections) {
-  const inputPath = data.page.inputPath;
-  let permalink = data.permalink;
-  // Collection URLs mirror Jekyll's defaults (fileSlug strips the dated-filename part),
-  // but an EXPLICIT permalink in the doc's frontmatter wins. '' counts as absent:
-  // Eleventy's computed dependency pass probes with an empty-string proxy, and that
-  // probe value persists into the data.
-  if (permalink === undefined || permalink === '') {
-    const collection = collections.find((entry) => inputPath.includes(`/${entry.dir}/`));
-    // Any other page under pages/ serves at its file path; a paginated one's
-    // later pages follow it as `<path>/<number>` (page 2 onward).
-    const pageUrl = pageUrlFromPath(inputPath);
-    const pageNumber = data.pagination ? data.pagination.pageNumber : 0;
-    if (collection) permalink = `${collection.base}/${data.page.fileSlug}`;
-    else if (pageUrl) permalink = pageNumber > 0 ? `${pageUrl.replace(/\/$/, '')}/${pageNumber + 1}` : pageUrl;
-  }
-  // Jekyll flat URLs: `/about` writes `about.html`, NOT `about/index.html`. A whitelist of
-  // real output extensions, NOT path.extname: dotted slugs (`/updates/v1.0.0`) must still
-  // get their .html. Liquid-carrying permalinks (pagination/taxonomy) can't be shape-tested
-  // as raw strings, so they spell their full shape and pass through untouched.
-  const KNOWN_EXT = /\.(html|xml|txt|json|js|css|webmanifest|svg|ics|pdf)$/i;
-  if (typeof permalink === 'string' && !/[{}]/.test(permalink)
-      && !KNOWN_EXT.test(permalink) && !permalink.endsWith('/')) {
-    return `${permalink}.html`;
-  }
-  return permalink;
 }
 
 /**

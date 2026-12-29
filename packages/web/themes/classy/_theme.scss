@@ -1,5 +1,5 @@
 // Classy v2 — SCSS entry point.
-// Order matters: config (loads Bootstrap with our tokens) → root bridge
+// Order matters: config → Bootstrap's rules, with our tokens in them → root bridge
 // (Bootstrap CSS vars ← --omega-* tokens, both modes) → base → components →
 // layout → marketing → pages → universal Bootstrap overrides (shared across
 // all themes; after the theme so @extend works) → the no-raise opt-out.
@@ -7,6 +7,7 @@
 // Forward theme configuration (allows consuming project to override)
 @forward 'config';
 @use 'config' as *;
+@use '../bootstrap/rules';
 
 // Vendored webfonts (Inter + Newsreader)
 @import 'css/base/fonts';
@@ -50,7 +51,7 @@
 @import 'css/pages/auth';
 
 // Universal Bootstrap overrides (shared across all omega themes)
-// Must come AFTER Bootstrap is loaded via config to use @extend
+// Must come AFTER Bootstrap's rules to use @extend
 @import '../bootstrap/overrides';
 
 // The no-raise opt-out. LAST on purpose: it cancels the hover lifts

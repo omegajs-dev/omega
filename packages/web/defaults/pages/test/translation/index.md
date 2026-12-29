@@ -42,7 +42,7 @@ By vising {{ brand }}, you agree to comply.
 
 ## This is an input
 <div class="form-group">
-  <input type="email" class="form-control" placeholder="Your email" aria-label="Email address" name="email">
+  <input type="email" class="form-control" placeholder="Your email" aria-label="Email address" name="email" autocomplete="email">
 </div>
 
 ## This button has a title

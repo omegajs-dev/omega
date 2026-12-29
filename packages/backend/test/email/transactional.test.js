@@ -2,8 +2,8 @@
  * Test: Email library (libraries/email.js)
  * Library-level tests: validation edge cases, recipient formats, deduplication, features
  *
- * These tests exercise the email library through the admin/email route to get a real
- * SendGrid integration. Route-level tests (auth, permissions) are in test/routes/admin/email.js.
+ * These tests exercise the email library through the admin/emails route to get a real
+ * SendGrid integration. Route-level tests (auth, permissions) are in test/routes/admin/email.test.js.
  */
 
 const assert = require('node:assert/strict');
@@ -12,7 +12,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   // --- Validation / Rejection ---
   test('empty-to-array-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Empty To',
       to: [],
       copy: false,
@@ -23,7 +23,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
 
   test('object-recipient-without-email-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Bad Object',
       to: [{ name: 'No Email' }],
       copy: false,
@@ -35,7 +35,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('default-template-used-when-omitted', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Default Template',
       to: [{ email: `_test-receiver@${config.domain}` }],
       copy: false,
@@ -56,7 +56,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
 
   test('nonexistent-uid-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Bad UID',
       to: 'nonexistent_uid_12345',
       copy: false,
@@ -69,7 +69,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('subject-from-data-fallback', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       to: [{ email: `_test-receiver@${config.domain}` }],
       copy: false,
       data: {
@@ -90,7 +90,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('string-email-recipient', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - String Email',
       to: `_test-receiver@${config.domain}`,
       copy: false,
@@ -111,7 +111,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('uid-recipient', async () => {
     const { accounts } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - UID Recipient',
       to: accounts.admin.uid,
       copy: false,
@@ -132,7 +132,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('mixed-recipients', async () => {
     const { accounts, config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Mixed Recipients',
       to: [
         `_test-receiver@${config.domain}`,
@@ -157,7 +157,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('object-recipient-with-name', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Object Recipient',
       to: { email: `_test-receiver@${config.domain}`, name: 'Named Recipient' },
       copy: false,
@@ -178,7 +178,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('cc-bcc-recipients-accepted', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - CC/BCC',
       to: `_test-receiver@${config.domain}`,
       cc: `_test-cc@${config.domain}`,
@@ -204,7 +204,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
     const http = (await emulator()).http.as('admin');
     const email = `_test-dedup@${config.domain}`;
 
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Dedup To',
       to: [email, email],
       copy: false,
@@ -228,7 +228,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
     const http = (await emulator()).http.as('admin');
     const email = `_test-dedup-cc@${config.domain}`;
 
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Dedup CC',
       to: email,
       cc: email,
@@ -251,7 +251,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('dedup-case-insensitive', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Case Dedup',
       to: [`_TEST-DEDUP@${config.domain}`, `_test-dedup@${config.domain}`],
       copy: false,
@@ -274,7 +274,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('copy-false-no-carbon-copies', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - No Copy',
       to: `_test-receiver@${config.domain}`,
       copy: false,
@@ -297,7 +297,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('html-override-replaces-template', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - HTML Override',
       to: `_test-receiver@${config.domain}`,
       html: '<p>This is raw HTML content.</p>',
@@ -312,7 +312,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('svg-images-converted-to-png', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - SVG to PNG',
       to: `_test-receiver@${config.domain}`,
       copy: false,
@@ -338,7 +338,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('sender-orders-resolves-from-and-asm', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Sender Orders',
       to: `_test-receiver@${config.domain}`,
       sender: 'orders',
@@ -364,7 +364,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('sender-security-resolves-from-asm-and-unsubscribe', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Sender Security',
       to: `_test-receiver@${config.domain}`,
       sender: 'security',
@@ -391,7 +391,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
     const http = (await emulator()).http.as('admin');
     const customFrom = { email: `custom@${config.domain}`, name: 'Custom Sender' };
 
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - From Override',
       to: `_test-receiver@${config.domain}`,
       sender: 'orders',
@@ -416,7 +416,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
   test('sender-unknown-falls-back-to-defaults', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Unknown Sender',
       to: `_test-receiver@${config.domain}`,
       sender: 'nonexistent',
@@ -443,7 +443,7 @@ describe('Email library', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTEND
     // Use a time 1 hour from now (well within the 71h limit)
     const sendAtDate = new Date(Date.now() + (60 * 60 * 1000)).toISOString();
 
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - ISO SendAt',
       to: `_test-receiver@${config.domain}`,
       sendAt: sendAtDate,

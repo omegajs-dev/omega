@@ -2,9 +2,10 @@
  * Test: MCP OAuth authorize + token endpoints
  * Tests admin auto-approve, manual form fallback, token exchange
  */
+const cheerio = require('cheerio');
 const fetch = require('wonderful-fetch');
 const assert = require('node:assert/strict');
-const { describe, test, emulator } = require('@omega.js/backend/test');
+const { describe, test, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 async function fetchJSON(url, options) {
   try {
@@ -58,6 +59,14 @@ describe('MCP OAuth authorize + token flow', () => {
       // Redirect to external site may fail; that's fine, it means the redirect happened
       assert.ok(true, 'Redirect was attempted');
     }
+  });
+
+  test('the page that asks for the admin key lets no browser keep it', async () => {
+    const { config } = await emulator();
+    // With no redirect_uri there is no website to send the visitor to, so the page asks for the key itself
+    const $ = cheerio.load(await fetch(`${config.apiUrl}/omega/mcp/authorize`, { method: 'GET', response: 'text', timeout: SPAWN_TIMEOUT }));
+
+    assert.deepStrictEqual($('form [name="key"]').toArray().map((field) => field.attribs.autocomplete), ['off']);
   });
 
   // --- Token endpoint ---

@@ -141,7 +141,8 @@ await omega.auth.signInWithCustomToken(token);
 
 // Fresh Firebase ID token for calling authenticated backend routes from main
 // (send as `Authorization: Bearer <token>`). It waits for the restored session, and
-// answers null when nobody is signed in.
+// answers null when nobody is signed in. With a `uid` it is for that person alone, and
+// rejects when somebody else is signed in: getIdToken(false, uid).
 await omega.auth.getIdToken();
 
 // Or let the instance fetch: @omega.js/client's request, built once on main,
@@ -320,6 +321,29 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
   omega.windows.get('main').webContents.send('navigate', { to: `/profile/${ctx.params.id}` });
 });
 ```
+
+### A window that has main call for it
+
+- A window's own `omega.request()` goes out as the person it shows, or not at all ([client/modules.md](../client/modules.md#whom-a-call-goes-out-as)). Main shows nobody. It calls on its own session, which can be somebody else's by then.
+- So the window sends the `uid` of its person along, and main hands it to its call. With somebody else signed in there, nothing is sent and main's call rejects with the code `person-changed`.
+- A `code` does not reach a window by itself, so main answers the error as a value ([how](ipc.md#what-a-renderer-hears-of-an-error)). Its message can be shown as it is.
+
+```js
+// In the window, as the person presses
+const { uid } = omega.auth.user;
+const { error } = await omega.desktop.ipc.invoke('notes:create', { text, uid });
+
+// In main
+omega.ipc.handle('notes:create', async ({ text, uid }) => {
+  try {
+    return { note: await omega.request('/notes', { method: 'POST', uid, body: { text } }) };
+  } catch (error) {
+    return { error: { code: error.code, message: error.message } };
+  }
+});
+```
+
+- omega's own messages need no `uid`.
 
 ### Sign-out button in a renderer
 

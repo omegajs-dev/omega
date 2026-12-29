@@ -4,10 +4,10 @@
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| POST | `/marketing/campaign` | Create campaign (immediate or scheduled) |
-| GET | `/marketing/campaign` | List/filter campaigns by date range, status, type, or read one by `id` |
-| PUT | `/marketing/campaign` | Update pending campaigns (reschedule, edit) |
-| DELETE | `/marketing/campaign` | Delete pending campaigns |
+| POST | `/marketing/campaigns` | Create campaign (immediate or scheduled) |
+| GET | `/marketing/campaigns` | List/filter campaigns by date range, status, type, or read one by `id` |
+| PUT | `/marketing/campaigns` | Update pending campaigns (reschedule, edit) |
+| DELETE | `/marketing/campaigns` | Delete pending campaigns |
 
 - The list answers page by page in [the shape every list has](routes.md#the-shape-of-a-records-routes), 100 at a time unless `limit` says fewer.
 - `start` and `end` read a date, a unix second or `now`, as a `sendAt` is read. An unreadable one is a 400.
@@ -66,7 +66,7 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
   - **`sendStartedAt` on a one-off**: it may have gone out, so it ends `failed` and is never sent again by itself. Its `error` reads `The send started at <ISO time> and its result was never stored, so it may have gone out. Check the provider before sending it again.` (`unconfirmedSendError()`), also logged with `ctx.error`.
   - **`sendStartedAt` on a recurring campaign**: a history doc with status `failed` and that error, and the move to its next future occurrence, land in the same transaction, so one lost confirmation never stops a weekly newsletter.
   - Neither email provider takes a key that makes a repeat harmless, so a send is never guaranteed exactly once. Between a repeat and a miss, the miss is the one a person can see and fix: the admin calendar's results window shows the `error`, and its Retry button opens a new campaign to check and send.
-- **An immediate campaign from the admin route** (`POST /marketing/campaign` with a `sendAt` of now or past, `email` or `push`) is stored as `processing` with `processingStartedAt` and `sendStartedAt` from its first write, so the cron never sees it due while the request sends it.
+- **An immediate campaign from the admin route** (`POST /marketing/campaigns` with a `sendAt` of now or past, `email` or `push`) is stored as `processing` with `processingStartedAt` and `sendStartedAt` from its first write, so the cron never sees it due while the request sends it.
   - A send that throws there is stored as `failed` with its message, and the route answers as it always did (a missing `brand.url` is still the 400).
 - A `POST` or `PUT` naming a `type` that is not `email` or `push` is refused 400 at the request (`Invalid settings {type}: must be one of [email, push]`), so nothing is stored; both schemas declare `enum: CAMPAIGN_TYPES`.
 - Unknown campaign `type`s on a stored doc and unknown `generator`s are marked `failed` with an `error` field (a config typo must not retry every 10 minutes forever)
@@ -78,7 +78,7 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
 - Every other failure keeps its existing path: a code-less throw stays `processing` for the reclaim, a code-less provider failure rides the `success: false` bookkeeping
   - A throw before the send starts (no `sendStartedAt`) is retried by the reclaim.
   - A throw after it is marked `failed` by the reclaim (a recurring campaign moves on), never resent: nothing can tell that the send did not go out.
-- `PUT /marketing/campaign` only edits `pending` campaigns, so a mid-flight campaign can't be edited out from under the cron
+- `PUT /marketing/campaigns` only edits `pending` campaigns, so a mid-flight campaign can't be edited out from under the cron
 - A `PUT` writes every field its request names, read through `sentFields()` ([schemas.md](schemas.md#edits-the-fields-the-caller-sent)), and keeps every field it does not name, so a drag reschedule sending `{ id, sendAt }` changes nothing else.
   - A value replaces the stored one; each type's empty value removes the stored key, so the campaign reads as one where the field was never set: `''` for a text field, `[]` for a list, and `{}` or `null` for an object field (`data`, `filters`, `utm`, `recurrence`). `false` and `0` are values: `all: false` turns send-to-all off.
   - `null` on any other field is a wrong type, refused 400 at the request before anything is written (`Invalid settings {preheader}: must be a string`, `{sendAt}: must be one of the types [string, number]`); the `update_campaign` MCP tool's description and its JSON Schema say the same ([schemas.md](schemas.md#as-an-mcp-tools-inputs)).
@@ -321,7 +321,7 @@ Pipeline:
 Flow (runs in parallel with SVG generation, between structure and render):
 1. `buildLinkedArticle()` builds a brief from the lead section's title + body, folded with the shared `tone` + `instructions`.
 2. **Ghostii** (`libraries/content/ghostii.js` → `writeArticle()`) expands it into a full article + hero image.
-3. `publishArticle()` POSTs to the `admin/post` route (commits markdown + images to the website repo). Public URL = `{brand.url}/blog/{slug}`. On a testing run, `--extended` included, it sends nothing and answers no path, so the newsletter ships with no article link.
+3. `publishArticle()` calls `POST /admin/posts` (commits markdown + images to the website repo). Public URL = `{brand.url}/blog/{slug}`. On a testing run, `--extended` included, it sends nothing and answers no path, so the newsletter ships with no article link.
 4. The URL is injected as `structure.sections[0].cta = { label: 'Read the full article', url }`. The MJML `sectionCard` and the markdown renderer both render `section.cta` automatically.
 
 **Failure is isolated** — if the article build throws, it resolves to `null`, no CTA is injected, and the newsletter ships normally. The newsletter never depends on the article succeeding.
@@ -525,7 +525,7 @@ marketing: {
       instructions: '',                     // free-form AI instructions
       tone: 'professional',
       template: 'clean',                    // clean | editorial | field-report
-      article: {                            // expand the lead section into a linked blog post (Ghostii → admin/post)
+      article: {                            // expand the lead section into a linked blog post (Ghostii → /admin/posts)
         enabled: false,
         author: 'alex-raeburn',             // author slug for the linked article
       },
@@ -561,7 +561,7 @@ marketing: {
 | Notification library | `src/omega/libraries/notification.js` |
 | SendGrid provider | `src/omega/libraries/email/providers/sendgrid.js` |
 | Beehiiv provider | `src/omega/libraries/email/providers/beehiiv.js` |
-| Campaign routes | `src/omega/routes/marketing/campaign/{get,post,put,delete}.js` |
+| Campaign routes | `src/omega/routes/marketing/campaigns/{get,post,put,delete}.js` |
 | Campaign + newsletter cron | `src/omega/events/cron/frequent/marketing-campaigns.js` |
 | Recurring campaign definitions + ensure | `src/omega/libraries/email/recurring-campaigns.js` |
 | Pruning cron | `src/omega/events/cron/daily/marketing-prune.js` |

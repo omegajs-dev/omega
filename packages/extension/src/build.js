@@ -179,7 +179,7 @@ function getDevWebsiteOrigin({ env = process.env } = {}) {
     return null;
   }
 
-  return readSiblingOrigin(getRootPath('project'));
+  return readSiblingOrigin(getRootPath('project'), { env });
 }
 
 // Touch files so a watcher rebuilds them

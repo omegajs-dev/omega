@@ -67,9 +67,10 @@ TikTok is the instance where the credential is MINTED rather than pasted ([#448]
   prompt clears the gate for every stream after it.
   - Any other refusal of a secret is a failure. When Google does not show a stream's secrets, `google-streams` stops there, so none is made beside one it could not see.
 - **GA holds a just-deleted link for a moment.** When the service unlinks a wrong property and
-  immediately creates the right link, the create can fail as "still propagating"; since
-  [#662](https://github.com/omegajs-dev/omega/issues/662) an interactive run polls the create
-  until GA releases it, and only a skipped or headless run reports warned.
+  immediately creates the right link, GA can refuse the create for a while. The run tries it again
+  until GA lets go, up to 10 minutes, with a terminal and without one, and warns with its command after that.
+- **The Firebase app gets its measurement id with the link**, which comes after `cloud` has saved the app's settings.
+  So the run that links saves it, at `cloud.config.measurementId`. On every other run the `cloud` service reads it from Firebase itself.
 - **A shared cloud project skips the link** — the owning brand manages it.
 - **The TikTok pixel path is a scaffold.** The wiring is complete and the token is the gate, but
   no brand carries the key yet, so the create path has never run against the live API and the

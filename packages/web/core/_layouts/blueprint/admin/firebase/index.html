@@ -76,7 +76,7 @@ config:
         <hr class="my-2">
 
         <!-- Custom Collection Input -->
-        <form id="collection-form" data-form-state="initializing" onsubmit="return false">
+        <form id="collection-form" autocomplete="off" autocapitalize="none" spellcheck="false" data-form-state="initializing" onsubmit="return false">
           <div class="input-group input-group-sm">
             <input type="text" class="form-control" name="collection.path" placeholder="Collection path..." aria-label="Collection path" required>
             <button type="submit" class="btn btn-outline-adaptive" aria-label="Load collection">
@@ -93,7 +93,7 @@ config:
         <h6 class="mb-0"><i class="fa-solid fa-magnifying-glass fa-sm me-2"></i> Query</h6>
       </div>
       <div class="card-body">
-        <form id="query-form" data-form-state="initializing" onsubmit="return false">
+        <form id="query-form" autocomplete="off" autocapitalize="none" spellcheck="false" data-form-state="initializing" onsubmit="return false">
           <div class="mb-2">
             <label for="query-field" class="form-label small mb-1">Field</label>
             <input type="text" class="form-control form-control-sm" name="query.field" id="query-field" placeholder="e.g. auth.email" required>
@@ -195,7 +195,7 @@ config:
 
           <!-- JSON Editor (hidden by default) -->
           <div id="doc-editor-wrapper" class="d-none p-3">
-            <form id="doc-edit-form" data-form-state="initializing" onsubmit="return false">
+            <form id="doc-edit-form" autocomplete="off" autocapitalize="none" spellcheck="false" data-form-state="initializing" onsubmit="return false">
               <div class="mb-3">
                 <textarea class="form-control json-editor" id="doc-json-editor" name="document"></textarea>
               </div>

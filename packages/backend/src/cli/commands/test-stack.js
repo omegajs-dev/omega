@@ -10,7 +10,7 @@ const fs = require('fs');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
-const { readPortsFile, CLASSIC_PORTS, STRIPE_API_VERSION } = require('@omega.js/config');
+const { readRunningPorts, CLASSIC_PORTS, STRIPE_API_VERSION } = require('@omega.js/config');
 const { suitePaths } = require('@omega.js/devkit/test/run-kit');
 const { LANE_ENV } = require('@omega.js/devkit/test/declared-lanes');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
@@ -58,11 +58,11 @@ const stackMethods = {
       this.log(chalk.gray(`  Test mode: ${extended ? 'extended (real external APIs)' : 'normal (external APIs skipped)'}`));
     }
 
-    // A RUNNING emulator's published port map wins: it may have bumped off the
-    // firebase.json values (second-brand boot). No live map: firebase.json or
-    // classic (and the auto-start path re-resolves after boot).
+    // A RUNNING emulator's published port map wins, `npm start`'s or another test
+    // run's: it may have bumped off the firebase.json values (second-brand boot).
+    // No live map: firebase.json or classic (and the auto-start path re-resolves after boot).
     let emulatorPorts = loadEmulatorPorts(projectDir);
-    const publishedPorts = readPortsFile(projectDir);
+    const publishedPorts = readRunningPorts(projectDir);
     if (publishedPorts) {
       emulatorPorts = { ...emulatorPorts, ...publishedPorts };
     }
@@ -112,6 +112,8 @@ const stackMethods = {
       throw error;
     }
 
+    // Where this command's own firebases log, and they are all up: one that a suite starts logs in its own target
+    delete this.env.FIREBASE_DEBUG_PATH;
     const env = runEnv(stack.config, lane.env);
     Object.assign(this.env, env);
     // firebase-admin and a brand's `test/_init.js` run in this process and read the stack's hosts from `process.env` alone
@@ -332,8 +334,7 @@ const stackMethods = {
    * @returns {Promise<boolean>}
    */
   isEmulatorRunning(emulatorPorts) {
-    // Check if functions emulator port is in use
-    // If it is, assume emulator is running
+    // Something answering on the functions port is an emulator; whose, upStack asks next
     return this.isPortInUse(emulatorPorts.functions);
   },
 
@@ -416,7 +417,9 @@ const stackMethods = {
 
     this.log(chalk.gray('  Starting Firebase emulator...\n'));
 
-    const emulator = new EmulatorCommand(this.main);
+    // On test ports, in an env of its own: this command's goes to the suites too, and the switch is not for them
+    const env = { ...this.env, OMEGA_TEST_PORTS: 'true' };
+    const emulator = new EmulatorCommand(Object.create(this.main, { env: { value: env } }));
     let said = false;
     // runScopes hears the run's stop signals, and awaits this however the run ends
     const done = async (stopped) => {

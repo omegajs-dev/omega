@@ -13,7 +13,7 @@
         </p>
 
         <form id="notes-form" class="notes-list__form d-flex gap-2 mb-4" novalidate>
-          <input type="text" name="text" class="form-control" maxlength="280" required placeholder="{{ args.placeholder }}" aria-label="{{ args.placeholder }}">
+          <input type="text" name="text" class="form-control" autocomplete="off" maxlength="280" required placeholder="{{ args.placeholder }}" aria-label="{{ args.placeholder }}">
           <button type="submit" class="btn btn-adaptive">{{ args.submit_label }}</button>
         </form>
 

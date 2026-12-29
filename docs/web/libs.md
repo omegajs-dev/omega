@@ -278,7 +278,7 @@ error in it is a programmer error and says so instead of drawing nothing.
 
 - The three auth pages (`/signin`, `/signup`, `/reset`) share nearly all of their logic, so the page modules import one orchestrator and the flows live in focused modules beside it.
 - `auth/index.js` builds a shared context object (`{ formManager, useAuthPopup, pending }`) and passes it explicitly to every flow that needs it.
-- The email field of all three is marked `autocomplete="username"`, the word for the name of a saved account, so a browser offers the accounts it has saved. A contact or newsletter form keeps `email`.
+- The email field of all three is marked `autocomplete="username"`, the word for the name of a saved account, so a browser offers the accounts it has saved. A contact or newsletter form keeps `email`. The words of every other field: [client/modules.md](../client/modules.md#what-a-field-asks-for).
 - The boot order is the orchestrator's whole job. Inside `omega.dom.ready()` it goes through these steps:
   1. `?authSignout`, then `?authCustomToken`, then `?authPrivateKey`. It stops when either sign-in took over, since the page is leaving.
   2. The page's form, from the `data-page-path` suffix, its fields disabled.
@@ -345,7 +345,7 @@ error in it is a programmer error and says so instead of drawing nothing.
 | `auth/routes.js` | The routes of omega's own sign-in pages and of the short links that lead to them (`/login`, `/join`, ...) | `AUTH_PAGES`, `isAuthRoute`, `pageOf` |
 | `auth/terms.js` | The terms (above): the two boxes, the ticks of a sign-up until the backend has them, and the pages open before a person agrees | `OPEN_BEFORE_TERMS`, `isOpenBeforeTerms`, `readTicks`, `keepTicks`, `claimTicks`, `validateConsent`, `clearConsentErrorOnChange` |
 | `auth/arrival.js` | [The question after a sign-in](#the-question-after-a-sign-in): the tab's mark, and what `core/js/core/auth.js` runs for each new person who stays on a page. With no mark, or on a page that asks nothing, it only ties a browser that allowed notifications to the person | `markSignIn`, `forgetSignIn`, `askAfterSignIn` |
-| `auth/delete-account.js` | The form that deletes the account of the person signed in, behind the account page's own section and the link on `/agree`: it asks for `DELETE`, sends the request and signs out. Somebody else who signed in meanwhile keeps their session, and gets no notice of it | `setupDeleteForm` |
+| `auth/delete-account.js` | The form that deletes the account of the person signed in, behind the account page's own section and the link on `/agree`: it asks for `DELETE`, sends the request for the person who pressed and signs out. With somebody else signed in by then nothing is sent. Whoever signs in after that keeps their session, and gets no notice of it | `setupDeleteForm` |
 | `auth/somebody-else.js` | Who an answer finds on the page, since another person can sign in while it is on its way: `isStillHere(uid)` for an answer that is drawn, opened or kept, and `isSomebodyElse(uid)` for work that ends the session. Both answer a promise: whoever is still signing in is waited for | `isStillHere`, `isSomebodyElse` |
 | `auth/sign-in-address.js` | The address a sign-in starts at, from any page: `/signin` with this whole address to come back to, a sign-in token taken out of it | `signInAddress`, `addressToReturn` |
 | `auth/session-params.js` | The URL-parameter session behaviors, below | `handleAuthSignout`, `handleCustomTokenSignin`, `handlePrivateKeySignin`, `checkSubdomainAuth` |

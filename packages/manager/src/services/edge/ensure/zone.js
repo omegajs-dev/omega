@@ -12,10 +12,11 @@ const chalk = require('chalk').default;
 const { openBrowserAndPoll, pollWithSpinner } = require('@omega.js/devkit/flows');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
+const { keepZone } = require('../lib/run-zone.js');
 const { DOMAIN_PROVIDERS, resolveRegistrar } = require('../../domain/lib/providers.js');
 const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, finishWith } = require('../../../lib/run-gates.js');
 
 const CONFIG_PATH = 'edge.providers.cloudflare.zone';
 
@@ -54,11 +55,13 @@ async function waitForActiveZone(context, zone) {
   const provider = resolveRegistrar(brandConfig);
   const registrar = DOMAIN_PROVIDERS.registrar[provider];
 
-  // API registrars: the domain service sets the nameservers right after this
-  // service. No provider yet: nothing to open (fresh brand). Non-interactive
-  // and dry runs never sit in a poll.
+  // API registrars: the domain service, next in the walk, sets the nameservers and
+  // waits for the zone. No provider yet: nothing to open (fresh brand).
+  // Non-interactive and dry runs never sit in a poll for a person.
   if (!canPrompt(options) || !provider || registrar?.api) {
-    console.log(`      ${chalk.dim('Rerun after the nameservers propagate (the domain service automates this for API registrars).')}`);
+    console.log(`      ${chalk.dim(registrar?.api
+      ? `The domain service, next in a whole run, sets them at ${provider} and waits for the zone (alone: npx omega manage --service=domain)`
+      : `Once they are set, ${finishWith('edge')}`)}`);
     return null;
   }
 
@@ -90,10 +93,10 @@ async function waitForActiveZone(context, zone) {
 
   if (result.success) {
     console.log(`      ${chalk.green('✓')} Nameservers configured: zone is active`);
-    return result.result;
+    return keepZone(context, result.result);
   }
 
-  console.log(`      ${chalk.dim('⊘ Zone still pending: rerun to check again later')}`);
+  console.log(`      ${chalk.dim(`⊘ Zone still pending: once it is active, ${finishWith('edge')}`)}`);
   return null;
 }
 
@@ -115,6 +118,7 @@ module.exports = async function ensureZone(context) {
 
   const zone = existing || await addZone(context, accountId);
   if (!zone) return;
+  keepZone(context, zone);
 
   // A subdomain project waits for the parent zone it added itself, never for the parent brand's
   if (zone.status === 'pending' && !(existing && isSubdomainProject)) {

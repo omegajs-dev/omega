@@ -27,7 +27,7 @@ const EXEMPT_PATH = /(^|\/)(test|tests|fixtures)(\/|$)/;
 
 // Each refusal and the role of the repo it could not address.
 const REFUSALS = {
-  'packages/backend/src/omega/helpers/web-target.js': 'source',
+  'packages/backend/src/omega/helpers/site-files/github.js': 'source',
   'packages/desktop/src/commands/finalize-release.js': 'releases',
   'packages/desktop/src/commands/lib/deploy-precheck.js': 'releases',
   'packages/desktop/src/gulp/tasks/audit.js': 'releases',

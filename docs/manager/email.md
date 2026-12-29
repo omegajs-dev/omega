@@ -5,7 +5,7 @@ The `email` service keeps the brand's customer-service email agent on
 agent-owner account to the configured plan. Agents live in Replyify's OWN Firestore, so this
 is an OPERATOR service, with the same clean-skip contract as forms and chat.
 
-Not to be confused with `domain.email` (mailbox routing, owned by the `edge` service) or the
+Not to be confused with `domain.email` (the brand's mailboxes, owned by the `edge` and `domain` services) or the
 marketing lanes (`campaigns`, `newsletter`).
 
 ## What it reconciles

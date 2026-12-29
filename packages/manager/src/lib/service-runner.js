@@ -16,24 +16,29 @@ const { join, basename } = require('node:path');
 const chalk = require('chalk').default;
 const { isPlainObject } = require('@omega.js/config/merge');
 
-const { needsInteractiveSkip } = require('./run-gates.js');
+const { needsInteractiveSkip, NOT_READY } = require('./run-gates.js');
 const { CONSENT_REQUIRED } = require('./google-auth.js');
-const { tellFailure } = require('./change.js');
+const { tellFailure, firstLine } = require('./change.js');
 
 /**
  * Class a caught error: a consent gate is a pending HUMAN step, not a
- * failure — it becomes the warned step-aside the run summary's ⚑ section
- * names, so the walk (and an `omega dev` boot on top of it) continues.
- * Everything else stays loud.
+ * failure: it becomes the warned step-aside the run summary's ⚑ section
+ * names, so the walk (and an `omega dev` boot on top of it) continues. A service
+ * that is not ready yet is none either. Everything else stays loud.
  *
  * @param {Error} error - The caught error.
  * @param {string} operationName - The operation's output key.
- * @returns {object|null} The needsInteractiveSkip return, or null when the
- *   error is a real failure.
+ * @returns {{ reason: string, output?: object }|null} What the warned step says, null for a real failure.
  * @throws {Error} A stop, which ends the walk and the command.
  */
 function pendingGate(error, operationName) {
   if (error?.stopped) throw error;
+
+  if (error?.code === NOT_READY) {
+    const reason = firstLine(error);
+    console.log(`      ${chalk.yellow('⚠')} ${reason}`);
+    return { reason };
+  }
 
   if (error?.code !== CONSENT_REQUIRED) {
     return null;

@@ -211,7 +211,7 @@ describe('Whom the front of a request\'s lines names', () => {
     'deletes it': { path: '/omega/user', method: 'DELETE', body: { uid: READER } },
     'ends its sessions': { path: '/omega/user/sessions', method: 'DELETE', body: { uid: READER } },
     'makes it a sign-in token': { path: '/omega/user/token', method: 'POST', body: { uid: READER } },
-    'checks its connection': { path: `/omega/user/connections?action=status&provider=google&uid=${READER}`, method: 'GET' },
+    'checks its connection': { path: `/omega/user/connections?provider=google&uid=${READER}`, method: 'GET' },
   };
 
   for (const [what, request] of Object.entries(ACTS)) {
@@ -230,6 +230,6 @@ describe('Whom the front of a request\'s lines names', () => {
     await act({ path: `/omega/user/orders?uid=${READER}`, method: 'GET' });
     await act({ path: `/omega/user/sessions?uid=${READER}`, method: 'GET' }, { isPrinted: false });
     await act({ path: '/omega/user/settings/validate', method: 'POST', body: { uid: READER, defaultsPath: 'app', existingSettings: {}, newSettings: { theme: 'light' } } });
-    await act({ path: '/omega/admin/users/disable', method: 'POST', body: { uid: READER } });
+    await act({ path: '/omega/admin/users', method: 'PUT', body: { uid: READER, disabled: true } }, { isPrinted: false });
   });
 });

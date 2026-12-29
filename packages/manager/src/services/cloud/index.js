@@ -64,6 +64,7 @@ module.exports.run = createServiceRunner({
       brandRoot: context.brandRoot,
       companyRoot: context.companyRoot,
       env,
+      run: context.options,
     });
 
     // ONE home: cloud.config.projectId, where the framework flow

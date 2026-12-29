@@ -8,9 +8,9 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Storage } = require('@google-cloud/storage');
 const { isPortFree } = require('@omega.js/backend/config');
-const { describe, test, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, emulator, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { EMULATED_SERVICES, emulatorHostsEnv } = require('../../../dist/cli/utils/emulator-hosts.js');
-const { backendTarget, freePins, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { EMULATORS, backendTarget, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
 
 const STORED = 'kept on this machine';
 
@@ -64,7 +64,7 @@ describe('the Storage emulator', () => {
   test('another stack that stops leaves this one\'s files, and its Storage working', { timeout: SPAWN_TIMEOUT * 6 }, async () => {
     const bucket = await localBucket();
     const file = await stored(bucket);
-    const other = await runVerb(backendTarget({ 'test/mark.test.js': MARK_SUITE }, { ports: await freePins() }), [], { timeout: SPAWN_TIMEOUT * 5 });
+    const other = await runVerb(backendTarget({ 'test/mark.test.js': MARK_SUITE }, { ports: await freePorts(EMULATORS) }), [], { timeout: SPAWN_TIMEOUT * 5 });
     assert.strictEqual(other.status, 0, other.output);
 
     assert.strictEqual(await read(file), STORED);

@@ -1,5 +1,5 @@
 /**
- * Test: PUT /admin/post
+ * Test: PUT /admin/posts
  * What the endpoint refuses, over the run's own backend, and on the extended lane an edit on
  * the real GitHub, in the live repo alone (_live-repo.js).
  */
@@ -45,7 +45,7 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
 describe('Admin edit post: what it refuses', () => {
   test('missing-url-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.put('omega/admin/post', {
+    const response = await http.put('omega/admin/posts', {
       body: 'Test content',
     });
 
@@ -54,7 +54,7 @@ describe('Admin edit post: what it refuses', () => {
 
   test('missing-body-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.put('omega/admin/post', {
+    const response = await http.put('omega/admin/posts', {
       url: 'https://example.com/blog/test-post',
     });
 
@@ -63,7 +63,7 @@ describe('Admin edit post: what it refuses', () => {
 
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
-    const response = await http.put('omega/admin/post', {
+    const response = await http.put('omega/admin/posts', {
       url: 'https://example.com/blog/test-post',
       body: 'Test content',
     });
@@ -73,7 +73,7 @@ describe('Admin edit post: what it refuses', () => {
 
   test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
-    const response = await http.put('omega/admin/post', {
+    const response = await http.put('omega/admin/posts', {
       url: 'https://example.com/blog/test-post',
       body: 'Test content',
     });

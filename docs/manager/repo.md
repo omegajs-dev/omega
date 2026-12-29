@@ -54,8 +54,8 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
   `<brand.id>-<target name>` exists with the target's url as its homepage and
   `<brand.name> website (<target name>)` as its description, then Pages is pointed at the
   `gh-pages` branch with the target url's host as the custom domain. Pages cannot be
-  configured before that branch exists, which the FIRST deploy pushes, so a fresh repo
-  reports "Pages configures after the first deploy" and the next walk finishes the job.
+  configured before that branch exists, which the FIRST deploy pushes. That deploy turns Pages
+  on by itself, so a fresh repo gets one line that says so and owes this walk nothing.
 - **`runners`** ([#872](https://github.com/omegajs-dev/omega/issues/872)): the org's Actions runner groups allow this repo. It runs
   only where all three hold: the brand has a desktop target, the SOURCE repo is PUBLIC (the
   brand root's `package.json` says so), and the Windows signing strategy is `self-hosted`
@@ -79,17 +79,7 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
   nothing else ([../shared/deploys.md](../shared/deploys.md)). It WARNS rather than fails: the
   file is the brand's to fix and every legitimate deploy still runs, and a stray trigger never
   softens the runner-group error it may ride with.
-- **`secrets`** ([#891](https://github.com/omegajs-dev/omega/issues/891)), LAST, because it
-  publishes into the repos the roles above make: every target dir the brand maps gets its
-  composed `.env` set published as the SOURCE repo's Actions secrets, through the ONE function
-  each framework's deploy precheck calls (`publishTargetSecrets`, `@omega.js/devkit/target-secrets`).
-  The push belongs to a deploy first (that is when a runner needs them), and Ian's call was that
-  it "could happen elsewhere like manage too", so a brand can be brought current without
-  deploying anything. A REFUSAL (a key this brand's config requires that the cascade cannot
-  value, or a signing path that names no file or climbs out with `../`) is the operation's `status: 'error'` with the key and its fix line, and nothing is
-  published on that path. A dry run prints the key NAMES it would send and issues no `gh` call.
-  - A key `gh` refuses is the same `status: 'error'`, naming the target, the key and gh's own reason, never a value.
-  - That target's other keys are sent, and either way the next target is still tried.
+- The keys that go into the source repo, as its Actions secrets, are sent at the end of the walk: [disperse.md](disperse.md).
 
 ## The website repo's visibility, and the plan rule
 
@@ -170,9 +160,9 @@ authorizes through `gh`, not through a key.
 
 ## Gotchas
 
-- **A repo GitHub refuses fails its step, and the run goes on.** The repos of the other web targets are still made. No secret is sent while the source repo could not be made.
-- **A missing `gh-pages` branch is not an error.** It appears with the first deploy; the
-  website step reports pending and moves on.
+- **A repo GitHub refuses fails its step, and the run goes on.** The repos of the other web targets are still made.
+- **A missing `gh-pages` branch is not an error.** It appears with the first deploy, which turns
+  Pages on too.
 - **No brand rewrites an org profile.** One org hosts as many brands as it likes, so the org
   reconcile (and the `shared` switch that guarded it) is gone as of #883.
 - **An owner that is a user, not an org**, makes the `runners` operation inapplicable, and

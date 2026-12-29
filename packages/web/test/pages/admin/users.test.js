@@ -5,33 +5,26 @@
  * read is always truthy and turns a missing user into `{ id }` instead of null. Its one
  * read is stood in for, since it goes to a cloud.
  *
- * The edit form's save runs the whole page on Firestore and Auth emulators of the case's
- * own under the framework's real rules: an admin signs in and edits a seeded user. What the
- * console says of a failed action runs the page too, each failure the case's own.
+ * The edit form's save runs the whole page on Firestore and Auth emulators of the suite's
+ * own under the framework's real rules: an admin signs in and edits a seeded user, whose
+ * record the page only reads. What a failed action says runs the page too, each failure
+ * the case's own.
  */
 const assert = require('node:assert/strict');
 const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
-const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, before, after, needs, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
 const { adminMarkup } = require('../../lib/admin-markup.js');
+const { adminPage } = require('../../lib/admin-page.js');
 const { brandPage } = require('../../lib/brand-page.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
-const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
 const { googleAuth, CLOUD } = require('../../lib/google-auth.js');
 
 const USERS_PAGE = path.join(CORE_DIR, 'js', 'pages', 'admin', 'users', 'index.js');
 const PAGE_PARTS = path.join(__dirname, '..', '..', 'lib', 'page');
 
-// The search form, the directory table and the edit modal's form, as the page's layout names them
-const MARKUP = `<form id="user-search-form"><input type="search" name="search.query"></form>
-<table id="users-table"><tbody id="users-tbody"></tbody></table>
-<div class="modal" id="user-edit-modal"><div class="modal-dialog"><div class="modal-content"><div class="modal-body"><form id="user-edit-form">
-  <input type="checkbox" id="edit-role-admin" name="roles.admin">
-  <input type="text" id="edit-plan" name="subscription.product.id">
-  <input type="date" id="edit-expires" name="subscription.expires.date">
-  <button type="submit">Save changes</button>
-</form></div></div></div></div>`;
+const CHANGE = 'PUT /omega/admin/users';
 
 describe('admin-users', () => {
   test('a missing user resolves to null, not a bare { id }', async () => {
@@ -59,10 +52,10 @@ describe('admin-users', () => {
 /**
  * The whole page with an admin on it, who says yes to whatever it asks. Its database is down.
  * @param {object} routes - The backend's answers.
- * @returns {Promise<{ call: Function, page: object }>} As brandPage() answers them.
+ * @returns {Promise<{ call: Function, page: object, requests: Function }>} As brandPage() answers them.
  */
 async function startedPage(routes) {
-  const { call, page } = await brandPage({
+  const { call, page, requests } = await brandPage({
     url: 'https://brand.test/admin/users',
     html: adminMarkup('users/index'),
     modules: {
@@ -89,7 +82,7 @@ async function startedPage(routes) {
     await users.default();
   }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD });
 
-  return { call, page };
+  return { call, page, requests };
 }
 
 describe('admin-users-failures', () => {
@@ -108,7 +101,7 @@ describe('admin-users-failures', () => {
     test(`${what} that fails leaves an error line with the id of the person it was about`, async (t) => {
       const { call, page } = await startedPage({
         'GET /omega/admin/users': { json: { users: [MEMBER] } },
-        'POST /omega/admin/users/disable': REFUSED,
+        [CHANGE]: REFUSED,
         'DELETE /omega/user': REFUSED,
         'POST /omega/user/token': REFUSED,
       });
@@ -128,6 +121,25 @@ describe('admin-users-failures', () => {
       assert.deepStrictEqual(errors.filter((line) => !line.includes(MEMBER.uid)), []);
     });
   }
+});
+
+describe('admin-users-disable', () => {
+  test('"Disable user" asks the backend for that alone, and the row says what it answered', async (t) => {
+    const member = { uid: 'member-7', email: 'member@brand.test', plan: 'basic', auth: { disabled: false, emailVerified: true, providers: [] } };
+    const { call, page, requests } = await startedPage({
+      'GET /omega/admin/users': { json: { users: [member] } },
+      [CHANGE]: { json: { success: true, user: { ...member, auth: { ...member.auth, disabled: true } } } },
+    });
+
+    await page.waitForSelector('.btn-toggle-disabled', { timeout: SPAWN_TIMEOUT });
+    await call(() => { document.querySelector('.btn-toggle-disabled').click(); });
+
+    await t.waitFor(async () => assert.strictEqual(
+      await call(() => document.querySelector('.btn-toggle-disabled').textContent.trim()),
+      'Enable user',
+    ), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual(requests(CHANGE).map(({ body }) => body), [{ uid: 'member-7', disabled: true }]);
+  });
 });
 
 describe('admin-users-load-more', () => {
@@ -167,42 +179,121 @@ describe('admin-users-load-more', () => {
 });
 
 describe('admin-users-edit', { skip: RULES_SKIP || needs('firebase', 'java') }, () => {
-  test('the edit form saves the expiry as the end of its UTC day, wherever the admin is', async (t) => {
-    const firebase = await startFirebase({ projectId: 'demo-omega-web-admin-users-edit', prefix: 'omega-web-admin-users-edit-', rules: frameworkRules() });
-    t.after(() => firebase.stop());
-    const admin = await firebase.account({ doc: settledDoc({ roles: { admin: true } }) });
-    const member = await firebase.account({ doc: { subscription: { product: { id: 'premium' } } } });
+  let firebase;
 
+  before(async () => {
+    firebase = await startFirebase({ projectId: 'demo-omega-web-admin-users-edit', prefix: 'omega-web-admin-users-edit-', rules: frameworkRules() });
+  });
+  after(() => firebase?.stop());
+
+  const wait = { timeout: SPAWN_TIMEOUT };
+
+  // Whoever is edited: on Premium until noon of a day, an hour the form does not show
+  const RECORD = {
+    roles: { admin: false },
+    subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active', expires: { timestamp: '2026-06-30T12:00:00.000Z', timestampUNIX: 1782820800 } },
+  };
+  // The same person once their Premium was cancelled: it stands in the record, and counts as Basic
+  const CANCELLED = { ...RECORD, subscription: { ...RECORD.subscription, status: 'cancelled' } };
+
+  /**
+   * The page of an admin with somebody's editor open, their record in it.
+   * @param {object} t - The case's context.
+   * @param {(member: object) => object} answer - The backend's to a change, told who it is about.
+   * @param {object} [options] - What `casePage` takes, and `record`, theirs instead of RECORD.
+   * @returns {Promise<object>} `member`, their account; `save(typed)`, a value typed into each field named by its id, then
+   *   "Save"; `seen()`, the dialog and the member's row; `asked()`, each change the backend was asked for; and `stored()`,
+   *   what the database holds of them.
+   */
+  async function openEditor(t, answer, { record = RECORD, ...options } = {}) {
+    const member = await firebase.account({ doc: record });
+    const row = { uid: member.uid, email: member.email, plan: 'premium', subscriptionStatus: record.subscription.status, roles: record.roles };
+    const { call, page, requests } = await adminPage(firebase, 'users', {
+      html: adminMarkup('users/index'),
+      modules: { theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js') },
+      routes: { 'GET /omega/admin/users': { json: { users: [row] } }, [CHANGE]: () => answer(row) },
+      ...options,
+    });
+
+    await page.waitForSelector('.btn-edit-user', wait);
+    // Bootstrap closes no dialog while it still opens
+    await call(async () => {
+      const opened = new Promise((resolve) => { document.getElementById('user-edit-modal').addEventListener('shown.bs.modal', resolve, { once: true }); });
+      document.querySelector('.btn-edit-user').click();
+      await opened;
+    });
+    await page.waitForSelector('#user-edit-form[data-form-state="ready"]', wait);
+
+    return {
+      member,
+      save: (typed) => call((loaded, fields) => {
+        for (const [id, value] of Object.entries(fields)) {
+          document.getElementById(id)[typeof value === 'boolean' ? 'checked' : 'value'] = value;
+        }
+        document.getElementById('user-edit-form').requestSubmit();
+      }, typed),
+      seen: () => call(() => ({
+        isOpen: document.getElementById('user-edit-modal').classList.contains('show'),
+        plan: document.getElementById('edit-plan').value,
+        row: document.querySelector('#users-tbody tr td:nth-child(2) .omega-chip').textContent,
+        page: document.body.innerText,
+      })),
+      asked: () => requests(CHANGE).map(({ body }) => body),
+      stored: () => firebase.read(`users/${member.uid}`),
+    };
+  }
+
+  test('a new plan and a new date go to the backend and nothing else does, the date as the end of its UTC day wherever the admin is', async (t) => {
     // Still Dec 31 in Los Angeles when it is already Jan 1 in UTC
-    const { load, call } = await casePage({
-      url: 'https://brand.test/admin/users',
-      html: MARKUP,
-      timeZone: 'America/Los_Angeles',
-      routes: { ...firebase.routes, 'GET /omega/admin/users': { json: { users: [{ uid: member.uid, email: member.email, plan: 'premium' }] } } },
-    });
+    const { member, save, seen, asked, stored } = await openEditor(t, (row) => ({ json: { success: true, user: { ...row, plan: 'max' } } }), { timeZone: 'America/Los_Angeles' });
 
-    await load({ theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'), users: USERS_PAGE });
-    await call(async ({ omega, users }, config, signIn) => {
-      await omega.initialize(config);
-      await omega.auth.signInWithEmailAndPassword(signIn.email, signIn.password);
-      await new Promise((resolve) => omega.auth.listen((state) => state.user.authenticated && resolve()));
-      await users.default();
-    }, { ...PAGE_CONFIG, ...firebase.config }, { email: admin.email, password: admin.password });
+    await save({ 'edit-plan': 'max', 'edit-expires': '2026-12-31' });
 
-    // Open the member's editor, and change the expiry once their document has filled it
-    await t.waitFor(() => call(() => document.querySelector('.btn-edit-user').click()), { timeout: SPAWN_TIMEOUT });
-    await t.waitFor(async () => assert.deepStrictEqual(await call(() => [document.getElementById('edit-plan').value, document.getElementById('user-edit-form').dataset.formState]), ['premium', 'ready']), { timeout: SPAWN_TIMEOUT });
-    await call(() => {
-      document.getElementById('edit-expires').value = '2026-12-31';
-      document.getElementById('user-edit-form').requestSubmit();
-    });
+    await t.waitFor(async () => assert.strictEqual((await seen()).row, 'Max'), wait);
+    const [{ expires, ...change }, ...more] = asked();
+    assert.deepStrictEqual([change, more], [{ uid: member.uid, plan: 'max' }, []]);
+    assert.strictEqual(new Date(expires).toISOString(), '2026-12-31T23:59:59.000Z');
+    assert.deepStrictEqual(await stored(), RECORD, 'the page itself writes nothing');
+  });
 
-    const expires = await t.waitFor(async () => {
-      const doc = await firebase.read(`users/${member.uid}`);
-      assert.ok(doc?.subscription?.expires, 'the edit is saved');
-      return doc.subscription.expires;
-    }, { timeout: SPAWN_TIMEOUT });
+  test('a new role goes to the backend alone, so a plan that was cancelled is not given again', async (t) => {
+    const { member, save, seen, asked } = await openEditor(t, (row) => ({ json: { success: true, user: { ...row, roles: { admin: true } } } }), { record: CANCELLED });
 
-    assert.deepStrictEqual(expires, { timestamp: '2026-12-31T23:59:59.000Z', timestampUNIX: Date.UTC(2026, 11, 31, 23, 59, 59) / 1000 });
+    await save({ 'edit-role-admin': true });
+
+    await t.waitFor(async () => assert.strictEqual((await seen()).isOpen, false), wait);
+    assert.deepStrictEqual(asked(), [{ uid: member.uid, roles: { admin: true } }]);
+  });
+
+  test('a plan that was cancelled reads as the one that counts, so typing it is a change and gives it again', async (t) => {
+    const { member, save, seen, asked } = await openEditor(t, (row) => ({ json: { success: true, user: { ...row, subscriptionStatus: 'active' } } }), { record: CANCELLED });
+    const shown = (await seen()).plan;
+
+    await save({ 'edit-plan': 'premium' });
+
+    await t.waitFor(async () => assert.strictEqual((await seen()).isOpen, false), wait);
+    assert.strictEqual(shown, 'basic');
+    assert.deepStrictEqual(asked(), [{ uid: member.uid, plan: 'premium' }]);
+  });
+
+  test('a change the backend refuses leaves the dialog open with what is typed, says its words, and the row stays', async (t) => {
+    const words = 'Unknown plan "premum". The plans are basic, premium';
+    const { save, seen } = await openEditor(t, () => ({ status: 400, body: words }));
+
+    await save({ 'edit-plan': 'premum' });
+
+    await t.waitFor(async () => assert.ok((await seen()).page.includes(words)), wait);
+    const { isOpen, plan, row } = await seen();
+    assert.deepStrictEqual({ isOpen, plan, row }, { isOpen: true, plan: 'premum', row: 'Premium' });
+  });
+
+  test('"Save" with nothing changed closes the dialog, and asks for nothing', async (t) => {
+    const { save, seen, asked, stored } = await openEditor(t, () => ({ status: 500, body: 'Nothing was to be asked' }));
+
+    await save({});
+
+    await t.waitFor(async () => assert.strictEqual((await seen()).isOpen, false), wait);
+    assert.deepStrictEqual(asked(), []);
+    assert.deepStrictEqual(await stored(), RECORD);
   });
 });

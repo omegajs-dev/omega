@@ -1,5 +1,5 @@
 /**
- * Test: POST, DELETE and GET /marketing/contact
+ * Test: POST, DELETE and GET /marketing/contacts
  * Tests the marketing contact endpoints for adding/removing users to SendGrid/Beehiiv, and
  * for whether an address is on their lists
  *
@@ -24,7 +24,7 @@ const TEST_EMAILS = {
 describe('Marketing contact (POST add + DELETE remove)', () => {
   const state = {};
 
-  // --- POST /marketing/contact tests ---
+  // --- POST /marketing/contacts tests ---
   // Test 1: Admin can add valid email (with real provider calls if TEST_EXTENDED_MODE is set)
   test('add-admin-valid-email-succeeds', async (t) => {
     const { config } = await emulator();
@@ -37,7 +37,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
 
       console.log(`Cleaning up test contact: ${state.testEmail}`);
 
-      const result = await http.delete('omega/marketing/contact', {
+      const result = await http.delete('omega/marketing/contacts', {
         email: state.testEmail,
       });
       console.log('Cleanup result:', result.data);
@@ -46,7 +46,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
     const testEmail = TEST_EMAILS.valid();
     state.testEmail = testEmail;
 
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: testEmail,
       source: 'backend-test',
       // skipValidation bypasses the mailbox verification check: the test email
@@ -91,7 +91,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
   // Test 2: Invalid email format rejected
   test('add-invalid-email-format-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: 'not-a-valid-email',
       source: 'backend-test',
     });
@@ -102,7 +102,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
   // Test 3: Missing email rejected
   test('add-missing-email-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       firstName: 'Test',
       source: 'backend-test',
     });
@@ -113,7 +113,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
   // Test 4: Disposable email rejected
   test('add-disposable-email-rejected', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: 'test@mailinator.com',
       source: 'backend-test',
     });
@@ -129,14 +129,14 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
         return;
       }
 
-      await http.delete('omega/marketing/contact', { email: state.testEmail });
+      await http.delete('omega/marketing/contacts', { email: state.testEmail });
     });
 
     // Use valid email without providing name - should infer "Rachel Greene"
     const testEmail = TEST_EMAILS.valid();
     state.testEmail = testEmail;
 
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: testEmail,
       source: 'backend-test',
       // No firstName/lastName - should be inferred
@@ -168,14 +168,14 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
         return;
       }
 
-      await http.delete('omega/marketing/contact', { email: state.testEmail });
+      await http.delete('omega/marketing/contacts', { email: state.testEmail });
     });
 
     // Use disposable domain - normally blocked, but skipValidation bypasses
     const testEmail = 'rachel.greene+bem@mailinator.com';
     state.testEmail = testEmail;
 
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: testEmail,
       source: 'backend-test',
       skipValidation: true,
@@ -200,13 +200,13 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
         return;
       }
 
-      await http.delete('omega/marketing/contact', { email: state.testEmail });
+      await http.delete('omega/marketing/contacts', { email: state.testEmail });
     });
 
     const testEmail = TEST_EMAILS.valid();
     state.testEmail = testEmail;
 
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: testEmail,
       source: 'backend-test',
     });
@@ -258,7 +258,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
     // Must NOT trip earlier checks (localPart blocklist, disposable, corporate).
     const testEmail = TEST_EMAILS.invalid();
 
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: testEmail,
       source: 'backend-test',
     });
@@ -299,7 +299,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
     // `MARKETING_RATE_LIMIT` subscribes from one caller go through, the next is
     // a 429. In production reCAPTCHA answers first (a 403); the emulator skips
     // it (OMEGA_ENVIRONMENT=testing), leaving the rate limit visible here.
-    const send = () => http.post('omega/marketing/contact', {
+    const send = () => http.post('omega/marketing/contacts', {
       email: TEST_EMAILS.valid(),
       source: 'backend-test',
     });
@@ -316,14 +316,14 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
     assert.strictEqual(refused.status, 429, `Expected 429 past the gate but got ${refused.status}`);
   });
 
-  // --- DELETE /marketing/contact tests ---
+  // --- DELETE /marketing/contacts tests ---
   // Test: Final cleanup (runs last to clean up test contacts from providers)
   test('delete-cleanup-test-contacts', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set' : false }, async () => {
     const http = (await emulator()).http.as('admin');
     // Clean up the rachel.greene+bem test contact from marketing providers
     const testEmail = TEST_EMAILS.valid();
 
-    const response = await http.delete('omega/marketing/contact', {
+    const response = await http.delete('omega/marketing/contacts', {
       email: testEmail,
     });
 
@@ -333,7 +333,7 @@ describe('Marketing contact (POST add + DELETE remove)', () => {
 
 // SendGrid and Beehiiv are clouds, so their servers are stood in for, on a development
 // backend, since a plain test run asks neither
-describe('GET /marketing/contact: whether an address is on the mailing lists', () => {
+describe('GET /marketing/contacts: whether an address is on the mailing lists', () => {
   const EMAIL = 'quentin.featherstone@omegajs-test.dev';
   const NAMED = ['quentin', 'featherstone'];
   const READER = {
@@ -381,7 +381,7 @@ describe('GET /marketing/contact: whether an address is on the mailing lists', (
     }])));
 
     const { ask, changed } = await ownBackend(t, { docs: { ...ADMIN.docs, ...docs }, config: { marketing }, env: { OMEGA_ENVIRONMENT: 'development', OMEGA_DEBUG: '1' } });
-    const answer = await ask({ path: `/omega/marketing/contact?email=${EMAIL}`, ...(key && { key }) });
+    const answer = await ask({ path: `/omega/marketing/contacts?email=${EMAIL}`, ...(key && { key }) });
 
     assert.deepStrictEqual(await changed(), [], 'asking changes no consent and no account');
 

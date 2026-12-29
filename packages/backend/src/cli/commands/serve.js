@@ -5,7 +5,7 @@ const WatchCommand = require('./watch');
 const { exitOnStop } = require('@omega.js/devkit/stop-signals');
 const { spawnShell } = require('../utils/spawn-shell');
 const { createChildLog } = require('../utils/attach-log-file');
-const { FIREBASE_NPM } = require('../utils/stack-env.js');
+const { FIREBASE_NPM, FIREBASE_DISCOVERY } = require('../utils/stack-env.js');
 const { refuseWhenCustom } = require('../utils/project-type');
 const { resolveProjectId } = require('../utils/project-id');
 const { hostingPortReader } = require('./emulator-lost-port');
@@ -23,7 +23,7 @@ class ServeCommand extends BaseCommand {
     // mirrored to our stdout. The dist/dev.log wired further down is the
     // child-only view, and the one that rolls on each reload.
     this.attachVerbLog('dev');
-    const { lostPortError, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
+    const { lostPortError, searchStart, movedPortsLine, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
     const { loadEmulatorPorts } = require('./setup-tests/emulator-config.js');
 
     // HTTPS: proxy on the public port (classic 5002), firebase serve on an
@@ -35,21 +35,27 @@ class ServeCommand extends BaseCommand {
     // positional) PINS: busy = hard error, never a silent move.
     const flagPort = parseInt(self.argv.port || self.argv?._?.[1], 10) || null;
     if (flagPort === NO_HOSTING_PORT && !httpsEnabled) throw noHostingPortError('--port');
-    const { ports: servePorts, bumped } = await resolvePorts({
-      wanted: {
-        public: flagPort || loadEmulatorPorts(projectDir).hosting || 5000,
-        internal: 5443,
-      },
-      // Firebase gets the public port when no certificate can be had. A pinned one is refused here by its flag
-      hosting: flagPort ? [] : ['public'],
-    });
-    const port = servePorts.public;
-    const internalPort = servePorts.internal;
-    // The flag is no config pin, so a move off it is refused here, in the flag's own name
-    if (flagPort && port !== flagPort) throw takenPortError(flagPort, '--port');
-    if (bumped.length) {
-      this.log(chalk.yellow(`  Ports bumped (classic taken): ${bumped.map((name) => `${name}→${servePorts[name]}`).join(', ')}\n`));
-    }
+    const pick = async (wanted, firebaseGets) => {
+      const { ports, bumped } = await resolvePorts({
+        wanted,
+        // Firebase puts the functions on the port after the one it is given
+        pairs: [firebaseGets],
+        // Firebase gets the public port when no certificate can be had. A pinned one is refused here by its flag
+        hosting: flagPort ? [] : ['public'],
+        // No env: a flag stays where it is typed in a test run too, and the rest of `wanted` is test ports already
+        env: {},
+      });
+      // The flag is no config pin, so a move off it is refused here, in the flag's own name
+      if (flagPort && ports.public !== flagPort) throw takenPortError(flagPort, '--port', { pair: firebaseGets === 'public' });
+      if (bumped.length) this.log(chalk.yellow(`  ${movedPortsLine(bumped, ports)}\n`));
+      return ports;
+    };
+    const wantedPublic = flagPort || searchStart(loadEmulatorPorts(projectDir).hosting, { env: this.env });
+    const picked = httpsEnabled
+      ? await pick({ public: wantedPublic, internal: searchStart(5443, { env: this.env }) }, 'internal')
+      : await pick({ public: wantedPublic }, 'public');
+    const internalPort = picked.internal;
+    let port = picked.public;
 
     // Wipe stale firebase-tools debug logs + any leftover @omega.js/backend logs from older
     // versions. Keeps the project tree clean across runs.
@@ -80,12 +86,17 @@ class ServeCommand extends BaseCommand {
 
     // Start HTTPS proxy if enabled. If certs can't be obtained, fall back to
     // plain HTTP: don't set OMEGA_HTTPS_PORT or redirect to the internal port.
-    const proxy = httpsEnabled
-      ? await this._startHttpsProxy(port, internalPort, projectDir).catch(async (error) => {
-        await cleanUp();
-        throw error;
-      })
-      : null;
+    let proxy = null;
+    try {
+      if (httpsEnabled) {
+        proxy = await this._startHttpsProxy(port, internalPort, projectDir);
+        // Firebase gets the public port after all, and with it the next one
+        if (proxy === null) port = (await pick({ public: port }, 'public')).public;
+      }
+    } catch (error) {
+      await cleanUp();
+      throw error;
+    }
     const httpsReady = proxy !== null;
     if (httpsReady) closers.push(() => proxy.close());
 
@@ -101,11 +112,10 @@ class ServeCommand extends BaseCommand {
     // speaks plain http. Retracted when the firebase child exits.
     writePortsFile(projectDir, httpsReady
       ? { https: port, hosting: internalPort }
-      : { hosting: port });
-    // Armed here and no earlier: until now the file there may be a running emulator's
-    closers.push(() => clearPortsFile(projectDir));
+      : { hosting: port }, {}, { env: this.env });
+    closers.push(() => clearPortsFile(projectDir, { env: this.env }));
 
-    // The firebase child's own log, beside firebase-tools' *-debug.log files.
+    // The firebase child's own log, apart from firebase-tools' *-debug.log files.
     // The reset sentinel lets a sibling process ask this long-lived log for a
     // fresh slate mid-run; the poll + roll live in the shared child-log sink.
     const logPath = this.getLogsPath('dev.log');
@@ -134,6 +144,7 @@ class ServeCommand extends BaseCommand {
       ...this.env,
       FORCE_COLOR: '1',
       ...FIREBASE_NPM,
+      ...FIREBASE_DISCOVERY,
     };
 
     if (httpsReady) {

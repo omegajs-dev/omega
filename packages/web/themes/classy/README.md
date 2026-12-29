@@ -4,85 +4,74 @@ Classy is a skin over the base layer: structural markup (layouts, sections, incl
 
 ## How to Customize in Your Consuming Project
 
-The Classy theme is designed to be fully customizable. All theme variables use `!default` which means you can override them BEFORE the theme is imported.
+A website restyles classy from its own `src/assets/css/main.scss`, in two ways:
 
-> **How the import actually resolves:** Your project's `src/assets/css/main.scss`
-> does `@use 'omega:main' with (…);`. That entry point `@forward`s the
-> theme, and the framework's SASS `loadPaths` resolve the theme to whichever
-> `src/assets/themes/<theme.id>/_theme.scss` wins — your project's copy first,
-> then the packaged copy. You never import the theme file by path directly.
-> See [`docs/shared/theming.md`](../../../../docs/shared/theming.md) for the full mechanism.
+- **Sass variables** decide what is worked out at build time: headings, corners, paddings, the fill of a gray or a green button. They go in the `with (...)` of the `@use`.
+- **Tokens** (`--omega-*`) are what a page is painted from: its backgrounds, words, lines and fonts, in light and dark mode. They are plain CSS, below the `@use`.
 
-### Example: Customizing Colors in Your Project
+> **How the import actually resolves:** your `main.scss` does `@use 'omega:main' with (…);`,
+> which finds the framework's own `main.scss` below yours. That one loads the active theme:
+> the folder `themes/<theme.id>/` of the website's `src/`, else of the brand root, else of the
+> company, else the packaged one. You never import the theme file by path.
+> The full mechanism: [`docs/shared/theming.md`](../../../../docs/shared/theming.md).
 
-In your consuming project's `src/assets/css/main.scss`:
+### Example: your own corners, headings and backgrounds
 
 ```scss
-// 1. Import the framework, configuring Classy's !default variables — the
-//    theme loads with YOUR values
+// 1. The framework, with your values in the theme's variables
 @use 'omega:main' with (
-  $classy-bg-light: #F5F5F5,  // Change light mode background
-  $classy-bg-dark: #1A1A1A,   // Change dark mode background
-  $font-family-sans-serif: ('Inter', sans-serif),  // Change font
+  $border-radius: 0.375rem,
+  $headings-font-weight: 700,
 );
 
-// 2. Add your custom styles below
+// 2. The background, one value for each mode. The -rgb line is the same color, for `.bg-body`
+:root[data-bs-theme='light'] {
+  --omega-ground: #f2f2f7;
+  --bs-body-bg-rgb: 242, 242, 247;
+}
+
+:root[data-bs-theme='dark'] {
+  --omega-ground: #101018;
+  --bs-body-bg-rgb: 16, 16, 24;
+}
+
+// 3. Your own styles
 .my-custom-class {
-  // Your custom CSS
+  color: var(--omega-ink);
 }
 ```
 
-To customize beyond variables — change actual component styles or markup —
-**shadow the theme**: create `src/assets/themes/classy/` in your project. The
-framework's loadPaths resolve your copy before the packaged one. (To build a wholly new
-look, author a new theme instead — see `docs/shared/theming.md`.)
+To change component styles or markup too, **shadow the theme**:
 
-## Available Customizable Variables
+- Make `src/themes/classy/` in the website with a `_theme.scss` whose first line is `@forward 'omega:theme';`. That brings classy's main sheet along, and your own rules go below it.
+- The folder wins whole. Without that line none of classy's styles are there, and its sheets for one page alone (`css/pages/`) never come along: copy the ones you keep.
+- A wholly new look is a theme of its own: `docs/shared/theming.md`.
 
-See `_config.scss` for the full list of variables you can override:
+## What you can set
 
-### Bootstrap Colors
-- The brand's color is no Sass variable: set `brand.color` in `config/omega.json5`
-- `$secondary` - Secondary color
-- `$success`, `$info`, `$warning`, `$danger` - Utility colors
-- `$light`, `$dark` - Light and dark variants
-
-### Background Colors
-- `$classy-bg-light` - Light mode background
-- `$classy-bg-dark` - Dark mode background
-
-### Typography
-- `$font-family-sans-serif` - Main font family
-- `$headings-font-weight` - Heading font weight
-
-### Border Radius
-- `$border-radius` - Default border radius
-- `$border-radius-sm`, `$border-radius-lg` - Size variants
-
-### Gradients
-- `$classy-gradient-primary`, `$classy-gradient-aurora`, etc.
+- Every name, what it is and where you write it: [`docs/shared/theming.md` § "What you can set in classy"](../../../../docs/shared/theming.md#what-you-can-set-in-classy).
+- `_config.scss` holds every variable of the theme, and the `with (...)` takes Bootstrap's too. A name that is in neither stops the build.
+- Bootstrap paints `.bg-body`, `.text-body` and their kind from channels of its own. Which one goes with which token: `docs/shared/theming.md` § "Consumer customization".
 
 ## File Structure
 
 ```
 classy/
-├── _config.scss       ← All customizable variables with !default
-├── _theme.scss        ← Main entry point, imports config then Bootstrap
-├── css/base/
-│   ├── _variables.scss  ← Internal non-customizable values
-│   └── _root.scss       ← CSS custom property overrides
-└── ...
+├── _config.scss       ← every variable, with !default, and Bootstrap's
+├── _theme.scss        ← the entry: the config, Bootstrap's rules, then the parts below
+├── _theme.js          ← what the theme starts on a page
+├── fonts/             ← Inter and Newsreader
+└── css/
+    ├── base/          ← _root.scss points Bootstrap's CSS variables at the tokens
+    ├── components/    ← buttons, cards, forms, badges
+    ├── layout/        ← navigation, footer, the app shell
+    ├── app/           ← the panels of the dashboard and the admin pages
+    ├── marketing/     ← hero, bento, sections
+    └── pages/         ← the sign-in pages, and sheets for one page alone
 ```
 
 ## How It Works
 
-1. **`_config.scss`**: Defines all variables with `!default` (can be overridden)
-2. **Your `main.scss`**: Sets custom values BEFORE importing theme
-3. **`_theme.scss`**: Imports config (uses your values or defaults), then Bootstrap
-4. **`_root.scss`**: Converts SCSS variables to CSS custom properties for runtime
-
-This ensures:
-- ✅ You can customize anything
-- ✅ Bootstrap gets configured with your colors
-- ✅ CSS custom properties update for light/dark mode
-- ✅ No need to modify theme files
+1. **`_config.scss`** defines each variable with `!default`, so a value of yours wins.
+2. **`_theme.scss`** loads that config, then Bootstrap's rules with those values in them, then classy's own parts.
+3. **`_root.scss`** points Bootstrap's CSS variables at the tokens. So a token you set reaches every Bootstrap component, in both modes, and nothing is compiled again for it.

@@ -720,6 +720,11 @@ same name's chart series. The class vocabulary is `omega-`-namespaced on
 purpose — a live page rendering it from JS keeps the connectors AND survives
 the PurgeCSS content scan. Pinned in `test/runtime/charts.test.js`.
 
+- **What a field of the hero's demo asks a browser for** is the brand's to say, with the words in [client/modules.md](../client/modules.md#what-a-field-asks-for). A company's name takes `organization`.
+  - It is `demo.options.autocomplete` for a demo of the type `input`, and `demo.options.fields[].autocomplete` for each field of a `form`.
+  - With none written, a field of the type `email`, `tel` or `url` says that word. Any other says `off`: a text, a search, a number, a choice.
+  - A `password` field says `off` then too, so write `current-password` or `new-password` on it.
+
 The porting pass (#513, #500, #515, #493) — four gaps the operst and
 playlisteer ports found, each closed in the library rather than brand-side:
 

@@ -1,3 +1,1 @@
-export default() => ({
-  action: { type: 'string', default: 'status' },
-});
+export default() => ({});

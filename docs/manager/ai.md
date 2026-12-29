@@ -6,8 +6,8 @@ backend needs before it can call OpenAI or Anthropic (contact inference, content
 newsletter generation). The whole service is the shared setup contract's gate plus a line in
 the run record naming which providers the brand has credentials for.
 
-It runs before the delivery lane, because the keys must be in the `.env` cascade before a
-target's runtime env composes from it.
+It is the last service that asks for a key, and [`disperse`](disperse.md) sends them all
+right after it.
 
 ## What it reconciles
 

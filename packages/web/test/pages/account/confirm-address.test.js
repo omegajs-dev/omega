@@ -16,16 +16,17 @@ const { googleAuth, claimsOf, AUTH, CLOUD } = require('../../lib/google-auth.js'
 const { minifyHtml } = require('../../../dist/minify-html.js');
 
 const CONFIRM = 'POST /omega/user/confirm-address';
-const PERSON = 'ada@brand.test';
+const FORM = '#signin-method-address-form';
+const [PERSON, NEXT] = ['ada@brand.test', 'bob@brand.test'];
 
 // The one style rule the row is shown and hidden by
 const HIDES = '<style>.d-none { display: none !important; }</style>';
 
 /**
  * The row of a person whose address is confirmed as `confirmed()` says when Google is asked. The
- * backend mails the link while it is not.
+ * backend mails the link while it is not, and answers once `held` has settled.
  */
-async function addressRow(t, confirmed) {
+async function addressRow(t, confirmed, held = null) {
   const opened = await brandPage({
     url: ACCOUNT_URL,
     html: `${HIDES}${minifyHtml(await accountSection('security'))}`,
@@ -36,7 +37,11 @@ async function addressRow(t, confirmed) {
         const { sub: localId, email } = claimsOf(body.idToken);
         return { json: { users: [{ localId, email, emailVerified: confirmed(), providerUserInfo: [{ providerId: 'password', email, federatedId: email, rawId: email }] }] } };
       },
-      [CONFIRM]: () => ({ json: { sent: !confirmed() } }),
+      [CONFIRM]: async () => {
+        const sent = !confirmed();
+        await held;
+        return { json: { sent } };
+      },
     },
   });
   await opened.call(async ({ omega, visit, address }, config, email) => {
@@ -108,6 +113,33 @@ describe('account-confirm-address', () => {
     assert.match(later, /\bConfirmed\b/);
     assert.strictEqual(button, false);
   });
+
+  // The answer names the address of whoever pressed, and the backend can take a minute to give it
+  for (const [who, leave] of Object.entries({
+    'another person is signed in': ({ visit }, next) => visit.signIn(next),
+    'nobody is signed in any more': ({ visit }) => visit.signOut(),
+  })) {
+    for (const [what, isConfirmed] of Object.entries({ 'that the link was sent': false, 'that the address is confirmed already': true })) {
+      test(`the answer ${what}, once ${who}, shows nothing and leaves the session there alone`, async (t) => {
+        const { promise: held, resolve: answer } = Promise.withResolvers();
+        t.after(answer);
+        let confirmed = false;
+        const { page, call, requests, until } = await addressRow(t, () => confirmed, held);
+        await until(({ ready }) => assert.strictEqual(ready, true, 'the button can be pressed'));
+        confirmed = isConfirmed;
+        await page.click('[data-case="confirm"]');
+        await t.waitFor(() => assert.strictEqual(requests(CONFIRM).length, 1), { timeout: SPAWN_TIMEOUT });
+        await call(leave, NEXT);
+        const lookups = requests(AUTH.lookup).length;
+
+        answer();
+
+        await page.waitForSelector(`${FORM}:not([data-form-state="submitting"])`, { timeout: SPAWN_TIMEOUT });
+        assert.deepStrictEqual(await call(({ visit }) => visit.notifications()), []);
+        assert.strictEqual(requests(AUTH.lookup).length, lookups);
+      });
+    }
+  }
 
   test('a confirmed address says so, and has no button', async (t) => {
     const { until } = await addressRow(t, () => true);

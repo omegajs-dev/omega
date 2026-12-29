@@ -47,7 +47,7 @@ describe('account-page', () => {
     const street = inputNamed(markup, 'personal.location.street');
     assert.ok(street, 'the street input is on the page');
     assert.match(street, /id="street-input"/, 'the id the label points at');
-    assert.match(street, /autocomplete="street-address"/, 'the browser can fill it');
+    assert.match(street, /autocomplete="address-line1"/, 'the browser fills it with the first line, all that fits in one');
     assert.match(street, /placeholder="Street address"/);
 
     const postalCode = inputNamed(markup, 'personal.location.postalCode');

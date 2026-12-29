@@ -274,7 +274,7 @@ Transactional.prototype.send = async function (settings) {
   await saveAuditTrail(email, messageId, admin, ctx);
 
   if (ctx.analytics) {
-    ctx.analytics.event('admin/email', { status: 'sent' });
+    ctx.analytics.event('admin/emails', { status: 'sent' });
   }
 
   return { status: 'sent', options: email, response: send };

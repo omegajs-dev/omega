@@ -37,6 +37,9 @@ Main.prototype.process = async function (args, { argv, env = process.env }) {
   approveQuestions(self.argv, self.env);
   // The dispatcher stands at the target's root before it starts this CLI
   self.firebaseProjectPath = process.cwd();
+  // firebase-tools makes its debug log where it is started and removes it after a good run, which writes the target's
+  // folder twice. So every firebase a command starts logs beside the command's own log; one set in the shell wins.
+  self.env.FIREBASE_DEBUG_PATH ||= path.join(self.firebaseProjectPath, 'logs', 'firebase-debug.log');
   self.testCount = 0;
   self.testTotal = 0;
   self.warnCount = 0;

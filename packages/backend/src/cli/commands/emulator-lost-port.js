@@ -1,7 +1,7 @@
 /**
  * A port another program took between the allocator's probe and firebase-tools'
  * bind: read out of the child's output and its logs, tagged on the boot's error so the
- * boot retries once off it (bootPastLostPort), and reported when the retry meets the same wall.
+ * boot retries off it (bootPastLostPort), and reported when every boot of the start lost one.
  * A boot that died of a java emulator's other fault says what that emulator logged.
  */
 const fs = require('node:fs');
@@ -12,6 +12,9 @@ const { stripVTControlCharacters } = require('node:util');
 // What an app logs is printed behind a `>`. The space at its end proves the number whole.
 const HOSTING_LINE = /^(?:[✔+] {2})?hosting(?:\[[^\]]*\])?: Local server: \S+:(\d+)\s/m;
 
+// firebase-tools' own debug log, by the name it gives one.
+const FIREBASE_LOG = 'firebase-debug.log';
+
 // The emulators firebase-tools runs as java programs, each writing to a log of its own.
 const JAVA_EMULATORS = ['firestore', 'database', 'pubsub'];
 
@@ -19,6 +22,9 @@ const JAVA_EMULATORS = ['firestore', 'database', 'pubsub'];
 // nor the options java prints at every healthy start (`Picked up JAVA_TOOL_OPTIONS: ...`), which can name an error class.
 const CAUSE_LINE = /^(?!\s|(?:NOTE: )?Picked up ).*(?:SEVERE|ERROR|Error|Exception)/;
 const CAUSE_LINES_SHOWN = 4;
+
+// The boots one start gets, the first included. Each is off the ports lost before it, so a second loss is one more race.
+const MAX_BOOTS = 3;
 
 /**
  * The allocated port firebase-tools just failed to bind, or null: matched against
@@ -69,16 +75,20 @@ function hostingPortReader(port) {
 }
 
 /**
- * The port a firebase-tools that died ahead of ready could not bind, one it picked itself among them:
- * it probes and then binds the hub, logging, Eventarc and Cloud Tasks ports on its own, so of two stacks
- * starting together one can lose such a port. It prints `An unexpected error has occurred.` for that, and
- * its debug log alone names the port.
- * @param {string} projectDir - Where firebase-tools writes `firebase-debug.log`.
+ * The port a firebase-tools that died ahead of ready could not bind. For one it lost after its own look at
+ * it, the hub's, logging's, Eventarc's or Cloud Tasks' say, it prints `An unexpected error has occurred.`,
+ * and its debug log alone names the port.
+ * @param {string} projectDir - Where firebase-tools is started, and logs without a FIREBASE_DEBUG_PATH.
+ * @param {object} env - What it is started in, whose FIREBASE_DEBUG_PATH names the log, or a folder for it.
  * @returns {function(): number|null} Reads what was logged since this call; null when no port was lost.
  */
-function portLostInCrash(projectDir) {
-  const file = path.join(projectDir, 'firebase-debug.log');
-  const read = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+function portLostInCrash(projectDir, env) {
+  const named = path.resolve(projectDir, env.FIREBASE_DEBUG_PATH || FIREBASE_LOG);
+  const read = () => {
+    // Asked at each read: firebase-tools makes a folder that is not there yet
+    const file = fs.statSync(named, { throwIfNoEntry: false })?.isDirectory() ? path.join(named, FIREBASE_LOG) : named;
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
   const before = read().length;
 
   return () => {
@@ -125,12 +135,13 @@ function unboundJarPort(projectDir, ports) {
 /**
  * Watch one boot for why its firebase died ahead of ready: of a port it lost, which tags the boot's error, or of
  * a fault in a java emulator, whose own words join the message. firebase-tools says neither on its output.
- * @param {string} projectDir - Where firebase-tools writes its logs.
+ * @param {string} projectDir - Where firebase-tools is started, and writes the java emulators' logs.
  * @param {object} ports - This attempt's resolved name to port map.
+ * @param {object} options - `env`, what firebase-tools is started in, which names its own log.
  * @returns {function(Error, number[]): Error} Handed the boot's error and the ports still held once its stack is down, the same error.
  */
-function crashReader(projectDir, ports) {
-  const lostInCrash = portLostInCrash(projectDir);
+function crashReader(projectDir, ports, { env }) {
+  const lostInCrash = portLostInCrash(projectDir, env);
   const readFaults = javaFaults(projectDir);
   const readUnbound = unboundJarPort(projectDir, ports);
 
@@ -148,29 +159,35 @@ function crashReader(projectDir, ports) {
   };
 }
 
+/** A port as every line here names it: `9099 (auth)`, or the number alone for one the allocation has no name for. */
+function namedPort(port, name) {
+  return `${port}${name ? ` (${name})` : ''}`;
+}
+
 /**
- * The report for a boot whose retry hit the same wall.
+ * The report for a start whose every boot lost a port.
  *
  * The holder is NAMED, never signalled: it is another session's live stack,
  * and this run has no proof of ownership over it, which is the same bar every
  * sweep clears before it sends a signal.
- * @param {{port: number, name: string|null}} failed - The port the retry could not bind.
- * @param {Array<{pid: number, command: string}>} holders - Who holds it now.
+ * @param {Map<number, string|null>} lost - Each port a boot could not bind, to its name.
+ * @param {number} last - The one the last boot lost.
+ * @param {Array<{pid: number, command: string}>} holders - Who holds that one now.
  * @returns {string}
  */
-function formatAddressInUseFailure(failed, holders) {
-  const named = `port ${failed.port}${failed.name ? ` (${failed.name})` : ''}`;
-  const report = [`Emulator boot failed: ${named} was taken while the stack was coming up, and the bumped retry hit the same wall.`];
+function formatAddressInUseFailure(lost, last, holders) {
+  const named = [...lost].map(([port, name]) => `port ${namedPort(port, name)}`).join(', ');
+  const report = [`Emulator boot failed: each of ${MAX_BOOTS} boots lost a port while the stack was coming up: ${named}.`];
 
   for (const { pid, command } of holders) {
-    report.push(`Port ${failed.port} is held by pid ${pid}${command ? `: ${command}` : ''}.`);
+    report.push(`Port ${last} is held by pid ${pid}${command ? `: ${command}` : ''}.`);
   }
 
   if (holders.length === 0) {
-    report.push(`Nothing answers for port ${failed.port} now: whatever took it came and went inside this boot.`);
+    report.push(`Nothing answers for port ${last} now: whatever took it came and went inside this boot.`);
   }
 
-  report.push(`Stop whatever keeps taking ${failed.port} and run this again. This run's stack was shut down; nothing of it is left running.`);
+  report.push('Stop whatever keeps taking the ports of this stack and run this again. This run\'s stack was shut down; nothing of it is left running.');
 
   return report.join('\n  ');
 }
@@ -199,36 +216,31 @@ function tagLostPort(error, ports, port) {
 }
 
 /**
- * Boot, and once more when a stranger took a port between the allocator's probe and the bind: the next
- * allocation moves off it. A second loss is no race, so it is reported with who holds the port. A run
- * that was asked to stop boots nothing more: the child's exit code does not say so, since firebase-tools
- * catches the signal and can exit 1, as a boot that lost a port does.
+ * Boot, and again when a stranger took a port between the allocator's probe and the bind: the next
+ * allocation moves off every port lost so far. The loss that ends the last boot is reported with who
+ * holds the port. A run that was asked to stop boots nothing more: the child's exit code does not say so,
+ * since firebase-tools catches the signal and can exit 1, as a boot that lost a port does.
  * @param {function(Set<number>): Promise<object>} boot - One attempt, handed the ports it may not allocate.
  * @param {object} run
  * @param {function(): boolean} run.stopped - Whether the run was asked to stop.
- * @param {function(string): void} run.log - Prints the retry's line.
+ * @param {function(string): void} run.log - Prints each retry's line.
  * @param {function(number): Array<{pid: number, command: string}>} run.holdersOf - Who holds a port now.
  * @returns {Promise<object>} The attempt that came up.
  */
 async function bootPastLostPort(boot, { stopped, log, holdersOf }) {
-  const taken = new Set();
-  const lostPort = (error) => (stopped() ? undefined : error?.addressInUsePort);
+  const lost = new Map();
 
-  try {
-    return await boot(taken);
-  } catch (error) {
-    const port = lostPort(error);
-    if (!port) throw error;
-    taken.add(port);
-    log(`Port ${port}${error.addressInUseName ? ` (${error.addressInUseName})` : ''} was taken while the stack came up; reallocating around it and booting once more.`);
-  }
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await boot(new Set(lost.keys()));
+    } catch (error) {
+      const port = stopped() ? undefined : error?.addressInUsePort;
+      if (!port) throw error;
 
-  try {
-    return await boot(taken);
-  } catch (error) {
-    const port = lostPort(error);
-    if (!port) throw error;
-    throw new Error(formatAddressInUseFailure({ port, name: error.addressInUseName }, holdersOf(port)));
+      lost.set(port, error.addressInUseName);
+      if (attempt === MAX_BOOTS) throw new Error(formatAddressInUseFailure(lost, port, holdersOf(port)));
+      log(`Port ${namedPort(port, error.addressInUseName)} was taken while the stack came up; reallocating around it for boot ${attempt + 1} of ${MAX_BOOTS}.`);
+    }
   }
 }
 

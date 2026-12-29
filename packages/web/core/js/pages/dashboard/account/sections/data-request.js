@@ -81,7 +81,7 @@ function setupDownloadButton() {
 
   downloadFormManager.on('submit', async () => {
     const { uid } = omega.auth.user;
-    const response = await omega.request(`/omega/user/data-request?action=download`, {
+    const response = await omega.request(`/omega/user/data-request/download`, {
       method: 'GET',
       timeout: 60000,
     });

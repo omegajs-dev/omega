@@ -360,6 +360,9 @@ function initializeSignoutAllForm() {
     });
 
     signoutAllFormManager.on('submit', async () => {
+      // Who pressed, before any wait: the next person can sign in during one
+      const { uid } = omega.auth.user;
+
       // 1ms wait to allow form state to update and show processing
       await new Promise(resolve => setTimeout(resolve, 1));
 
@@ -369,8 +372,7 @@ function initializeSignoutAllForm() {
       }
 
       // This browser's own last: its sign-in is what asks to end the others
-      const { uid } = omega.auth.user;
-      await endSessions();
+      await endSessions(uid);
 
       // Somebody else has come to the page since: the session here is theirs now
       if (await isSomebodyElse(uid)) {
@@ -467,6 +469,9 @@ function clearSigninLink() {
 
 // Connect Google provider
 async function connectGoogleProvider() {
+  // Who pressed, before any wait: each step below rejects once somebody else is signed in
+  const { uid } = omega.auth.user;
+
   // Dynamic import of Firebase auth methods
   const { GoogleAuthProvider, linkWithPopup, linkWithRedirect } = await import('@firebase/auth');
 
@@ -475,11 +480,11 @@ async function connectGoogleProvider() {
   // Use popup if query parameter is set, otherwise use redirect
   if (useAuthPopup) {
     try {
-      const result = await linkWithPopup(firebaseAuth.currentUser, provider);
+      const result = await linkWithPopup(await omega.auth.sessionUser(uid), provider);
       omega.utilities.showNotification(`${providerName(GOOGLE)} account connected successfully`, 'success');
 
-      // Force refresh of the current user to get updated provider data
-      await firebaseAuth.currentUser.reload();
+      // Force refresh of this user to get updated provider data
+      await result.user.reload();
 
       return result;
     } catch (error) {
@@ -491,7 +496,7 @@ async function connectGoogleProvider() {
         console.log('Popup failed, falling back to redirect:', error.code);
 
         // Fallback to redirect
-        await linkWithRedirect(firebaseAuth.currentUser, provider);
+        await linkWithRedirect(await omega.auth.sessionUser(uid), provider);
         // This will redirect the page, so no immediate result
       } else if (error.code === 'auth/credential-already-in-use') {
         throw new Error(`This ${providerName(GOOGLE)} account is already linked to another user`);
@@ -502,13 +507,16 @@ async function connectGoogleProvider() {
   } else {
     // Use redirect by default
     console.log('Using redirect for Google account linking');
-    await linkWithRedirect(firebaseAuth.currentUser, provider);
+    await linkWithRedirect(await omega.auth.sessionUser(uid), provider);
     // This will redirect the page, so no immediate result
   }
 }
 
 // Disconnect Google provider
 async function disconnectGoogleProvider() {
+  // Who pressed, before any wait: the next person can sign in during one
+  const { uid } = omega.auth.user;
+
   // Wait 1 ms to allow FormManager to show "Processing..." spinner
   await new Promise(resolve => setTimeout(resolve, 1));
 
@@ -520,7 +528,7 @@ async function disconnectGoogleProvider() {
   // Dynamic import of Firebase auth methods
   const { unlink } = await import('@firebase/auth');
 
-  const user = firebaseAuth.currentUser;
+  const user = await omega.auth.sessionUser(uid);
 
   // Check if user has another sign-in method
   if (user.providerData.length <= 1) {

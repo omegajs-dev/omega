@@ -3,7 +3,8 @@
 // =============================================================================
 // The groove is filled with the accent up to a white handle, by CSS alone: the handle carries
 // a view timeline, so the browser itself says where it is, after a script's `.value =` too.
-// The class is doubled to beat the Bootstrap a theme's page sheet repeats after this one.
+// The class is doubled to beat the Bootstrap that a page's sheet repeats after this one when it
+// loads a whole theme.
 
 $_groove: 6px;
 $_handle: 16px;

@@ -63,18 +63,30 @@ src/assets/scss/pages/about.scss   → dist/assets/css/components/about.bundle.c
 
 The page template auto-loads both: `main.bundle.css` is on every HTML page, and `components/<page.name>.bundle.css` is loaded only on its specific page. To add styles for a new page, drop a new file at `src/assets/scss/pages/<view>.scss` — it'll auto-compile and auto-inject.
 
-Per-page bundles can themselves `@use 'omega-desktop' as *;` if they need access to theme variables. Just be aware this means re-emitting some shared CSS — for very small per-page tweaks, prefer plain selectors that ride on the shared `main.bundle.css`.
+- **A window's sheet reads the theme's variables and mixins with `@use 'config' as *;`**, and its bundle holds its own rules alone. Never load `omega-desktop` or `theme` there: each brings every rule of the theme a second time, after the main sheet, without what your `main.scss` set.
+- What the sheet reads is the theme's own values. To read yours there, put them into one small file that both sheets load ([the rule](../shared/theming.md#what-a-pages-own-sheet-can-read)):
+
+```scss
+// src/assets/scss/_knobs.scss
+@use 'brand';
+@forward 'config' with ($primary: brand.$primary, $border-radius: 1rem);
+
+// src/assets/scss/main.scss
+@use 'brand';
+@use 'knobs';
+@use 'omega-desktop';
+@include brand.ramp;
+
+// src/assets/scss/pages/settings.scss
+@use '../knobs' as *;
+.my-card { border-radius: $border-radius; }
+```
 
 ## Customizable variables
 
-The full classy variable list lives at `<em>/dist/assets/themes/classy/_config.scss`. ~60 variables you can override via the `@use ... with ()` form:
-
-**Colors:** `$primary`, `$secondary`, `$success`, `$info`, `$warning`, `$danger`, `$light`, `$dark`
-**Backgrounds (light mode):** `$classy-bg-light`, `$classy-bg-light-secondary`, `$classy-bg-light-tertiary`
-**Backgrounds (dark mode):** `$classy-bg-dark`, `$classy-bg-dark-secondary`, `$classy-bg-dark-tertiary`
-**Typography:** `$font-family-sans-serif`, `$font-family-base`, `$headings-font-weight`, `$classy-font-mono`, `$classy-font-accent`
-**Border radius:** `$border-radius`, `$border-radius-sm/lg/xl/2xl/pill`
-**Spacing, transitions, shadows** — see `_config.scss`
+- **Every name you can set, what it is and where you write it: [shared/theming.md § What you can set in classy](../shared/theming.md#what-you-can-set-in-classy).**
+- Classy's own variables stand in `<em>/dist/assets/themes/classy/_config.scss`. The `with (...)` of the `@use` takes those and Bootstrap's. A name that is in neither stops the build.
+- Backgrounds, lines and fonts are tokens, no variables. Set them in plain CSS, below the `@use` ([the rule](../shared/theming.md#consumer-customization-tier-1--mainscss)).
 
 ## Switching themes
 

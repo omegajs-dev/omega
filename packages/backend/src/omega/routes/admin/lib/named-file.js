@@ -1,5 +1,5 @@
 /**
- * The file a caller of POST /admin/cron or POST /admin/hook names, found through
+ * The file a caller of POST /admin/cron/run or POST /admin/hooks/run names, found through
  * the one cascade lookup, or the error both routes answer.
  */
 const path = require('path');

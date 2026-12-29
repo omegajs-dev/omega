@@ -11,13 +11,25 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Lock by default
     match /{document=**} {
-      allow read, write: if isAdmin();
+      allow read: if isAdmin();
+      // The partner of a brand's own `write` on this path: each `allow` there joins the one
+      // of its name here, and a `write` that found none would stand alone and open every
+      // document to whoever it names. The block below says what an admin's browser writes.
+      allow write: if false;
+    }
+
+    // An admin's browser writes everything but a person's plan, roles and the other
+    // fields omega keeps in their record, and it deletes no such record, which would
+    // leave its sign-in behind. The backend does both, and logs who asked.
+    match /{collection}/{document=**} {
+      allow create, update: if isAdmin() && !(collection == 'users' && isWritingFrameworkField());
+      allow delete: if isAdmin() && collection != 'users';
     }
 
     // Protect user account data. A brand TIGHTENS it with its own block on
     // this path. DELETE is not declared: the auth trigger removes the doc, and
-    // the admin catch-all above denies a client delete, where `allow write`
-    // would deny it by an evaluation error (a delete carries no data).
+    // no block here allows a client one, where `allow write` would deny it by an
+    // evaluation error (a delete carries no data).
     match /users/{uid} {
       allow read: if isUser(uid);
       allow create, update: if isUser(uid) && !isWritingFrameworkField();

@@ -13,6 +13,7 @@ const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const { GOOGLE_TOKEN_URL } = require('@omega.js/devkit/google-token');
 const opener = require('@omega.js/devkit/open');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
@@ -20,7 +21,6 @@ const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 const { googleScopes } = require('@omega.js/config');
 const { REQUIRES } = require('../../../src/config.js');
 const { GoogleOAuth2Client, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
-const { GOOGLE_TOKEN_URL } = require('../../../src/lib/google-token.js');
 const { missingPermissionsOf } = require('../../lib/edge-fixture.js');
 const { realFetch } = require('../../lib/routed-fetch.js');
 

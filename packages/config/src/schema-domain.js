@@ -10,14 +10,14 @@ const DOMAIN_RULES = [
     path:        'domain.enabled',
     type:        'boolean',
     required:    false,
-    description: "The domain service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and the registrar credentials are never asked for again. Absence means on.",
+    description: "The domain service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and the registrar credentials are never asked for again. The mail `domain.email` has Cloudflare route still runs. Absence means on.",
   },
   {
     path:        'domain.providers',
     type:        'object',
     required:    false,
     answerLevel: 'company',
-    description: "The brand's REGISTRAR, named as the one KEY under it ({ namecheap: {} }). Presence picks it, and no entry means nothing chosen, so the domain service skips. The accepted registrars are the rows below, one per registrar in the manager's domain provider registry (services/domain/lib/providers.js); the entry may be empty.",
+    description: "The brand's REGISTRAR, named as the one KEY under it ({ namecheap: {} }). Presence picks it, and no entry means nothing chosen, so the domain service leaves the nameservers alone. The accepted registrars are the rows below, one per registrar in the manager's domain provider registry (services/domain/lib/providers.js); the entry may be empty.",
   },
   {
     path:        'domain.providers.namecheap',
@@ -35,13 +35,13 @@ const DOMAIN_RULES = [
     path:        'domain.email.providers',
     type:        'object|boolean',
     required:    false,
-    description: "The brand's MAILBOX provider, named as the one KEY under it. The accepted providers are the rows below, one per mailbox provider in the manager's domain provider registry (services/domain/lib/providers.js), which owns each one's MX records and SPF include. Presence picks it; no entry leaves the MX/SPF records and the edge service's email-routing operations off, and the manage walk asks for one. `false` = none, and stop asking.",
+    description: "The brand's MAILBOX provider, named as the one KEY under it. The accepted providers are the rows below, one per mailbox provider in the manager's domain provider registry (services/domain/lib/providers.js), which owns each one's MX records and SPF include. Presence picks it; no entry leaves the MX/SPF records and the domain service's email-routing operation off, and the manage walk asks for one. `false` = none, and stop asking.",
   },
   {
     path:        'domain.email.providers.cloudflare',
     type:        'object|boolean',
     required:    false,
-    description: 'Cloudflare Email Routing as the mailbox: its MX records and SPF include, and the edge service forwards domain.email.forwarding through it. An empty object is the whole declaration, and `false` turns it off.',
+    description: 'Cloudflare Email Routing as the mailbox: its MX records and SPF include, and the domain service forwards domain.email.forwarding through it. An empty object is the whole declaration, and `false` turns it off.',
   },
   {
     path:        'domain.email.providers.squarespace',

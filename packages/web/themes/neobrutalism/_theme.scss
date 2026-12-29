@@ -1,11 +1,12 @@
 // Neobrutalism Theme — SCSS entry point
-// Forwards config (so consuming projects can override vars), loads Bootstrap via
-// config, then layers the neobrutalist system on top. Import order matters:
-// config → mixins → root vars → base → layout → components → bootstrap overrides.
+// Forwards config (so consuming projects can override vars), loads Bootstrap's rules
+// with it, then layers the neobrutalist system on top. Import order matters: config →
+// Bootstrap → mixins → root vars → base → layout → components → bootstrap overrides.
 
 // Forward theme configuration (allows consuming project to override)
 @forward 'config';
 @use 'config' as *;
+@use '../bootstrap/rules';
 
 // Mixins must be available to every partial below.
 // @import (not @use) so the mixins land in the global scope the @imports share.
@@ -45,5 +46,5 @@
 @import 'css/components/billing-toggle';
 
 // Universal Bootstrap overrides (shared across all omega themes).
-// Must come AFTER Bootstrap is loaded via config to use @extend.
+// Must come AFTER Bootstrap's rules to use @extend.
 @import '../bootstrap/overrides';

@@ -23,8 +23,7 @@ const MONOREPO_ROOT = path.join(__dirname, '..', '..');
 
 // The full consumer shape: every framework target, classy defaults. The .invalid
 // URL (RFC 2606) keeps the live probe off anyone's real domain. No service may error
-// on a virgin brand but `publishing`, which refuses a declared store format whose keys
-// a headless run cannot collect.
+// on a virgin brand: a key or a login a headless run cannot collect is a warning.
 const SPEC = {
   id: 'journey-brand',
   origin: 'https://github.com/journey-org/journey-brand-omega.git',
@@ -33,7 +32,7 @@ const SPEC = {
   expect: { brandName: 'Journey Brand', themeId: 'classy' },
   // The runtime legs run gh signed out on purpose: the headless walk skips the
   // repo service for it, like a missing key.
-  allowedServiceErrors: ['publishing'],
+  allowedServiceErrors: [],
 };
 
 // A stage's ceiling where it sets none, past each wait the harness limits in such a stage: that

@@ -5,9 +5,8 @@
  * FOREIGN one. The decision is pure (port evidence + two project ids), and the
  * identity READ below it takes real files and real pids, since firebase-tools
  * publishes the running hub's identity as a FILE. The bump itself is the
- * emulator's own machinery, exercised by every emulator-backed suite.
- *
- * Run (from packages/backend): npm test -- test/commands/emulator/adoption.test.js
+ * emulator's own machinery, exercised by every emulator-backed suite. The last
+ * case is the verb's own: it finds the emulator an `npm start` published.
  */
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -15,9 +14,10 @@ const jetpack = require('fs-jetpack');
 
 const { CLASSIC_PORTS } = require('../../../dist/vendor/config/ports.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const { decideEmulatorAdoption, readHubLocatorProjectId } = require('../../../dist/cli/utils/emulator-adoption.js');
+const { EMULATORS, backendTarget, holdPort, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
 
 const OURS = 'demo-sandbox-brand';
 const THEIRS = 'demo-other-brand';
@@ -93,8 +93,7 @@ describe('omega test adopt-or-bump decision for a running emulator', () => {
   test('our-own-live-ports-file-is-proof-on-its-own', async () => {
     // This project's .temp/ports.json is written by OUR emulator and only
     // survives while its writer is alive. It is the proof that holds when
-    // the hub cannot answer for us: the hub sits on a fixed port, so a
-    // run whose emulator bumped shares it with whoever booted first.
+    // the hub on the port we read names another project.
     const decision = decideEmulatorAdoption({
       portInUse: true,
       ownsPortsFile: true,
@@ -209,5 +208,21 @@ describe('omega test adopt-or-bump decision for a running emulator', () => {
 
       assert.strictEqual(readHubLocatorProjectId(HUB_PORT, dir), 'my.brand-staging');
     });
+  });
+});
+
+describe('omega test in a brand whose npm start is up', () => {
+  test('it-joins-the-emulator-that-run-published-and-leaves-its-ports-file-as-it-was', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    // Something is on the functions port alone, so the joined run ends at its first request, with no emulator to boot.
+    const ports = await freePorts(EMULATORS);
+    t.after(await holdPort(ports.functions));
+    const published = JSON.stringify({ ports, pid: process.pid, startedAt: new Date().toISOString() });
+    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE, '.temp/ports.json': published });
+
+    // The verb as a person types it: it alone knows that it is a test.
+    const { output } = await runVerb(dir, [], { env: { OMEGA_TEST_PORTS: undefined }, timeout: SPAWN_TIMEOUT * 2 });
+
+    assert.ok(output.includes('Running tests against EXISTING emulator'), output);
+    assert.strictEqual(jetpack.read(path.join(dir, '.temp', 'ports.json')), published);
   });
 });

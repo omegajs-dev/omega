@@ -9,7 +9,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
-const { authSite, signedIn, signinWith, addressOf, tokenFor, TOKEN, ACTIVITY, ORIGIN } = require('../lib/auth-site.js');
+const { authSite, signedIn, signinWith, addressOf, tokenFor, TOKEN, ACTIVITY, ACCOUNT, ORIGIN } = require('../lib/auth-site.js');
 const { googleTrip, session, claimsOf, AUTH } = require('../lib/google-auth.js');
 const { notAgreed, askedToAgree, agree, NOT_AGREED } = require('../lib/terms.js');
 
@@ -17,9 +17,6 @@ const wait = { timeout: SPAWN_TIMEOUT };
 
 const A = 'a@brand.test';
 const B = 'b@brand.test';
-
-// Where a page of the site reads the record of whoever is signed in (lib/auth-site.js).
-const RECORD = 'GET /case/account';
 
 const APP = 'myapp://auth/token';
 const CALLBACK = 'https://assistant.test/callback';
@@ -66,6 +63,12 @@ const handed = (t, tab, program) => t.waitFor(async () => {
   return token;
 }, wait);
 
+/** The query an OAuth program's address was opened with, once it was. */
+const sentBack = (t, requests) => t.waitFor(() => {
+  assert.strictEqual(requests(ASKED_BACK).length, 1);
+  return requests(ASKED_BACK)[0].query;
+}, wait);
+
 const wordsOn = (tab) => tab.page.evaluate(() => document.querySelector('main').innerText);
 
 describe('auth-token-page', () => {
@@ -83,7 +86,7 @@ describe('auth-token-page', () => {
 
   test('token: no question stands for the account the browser saved, until the record has been read', async (t) => {
     let answer = Promise.resolve();
-    const { tab } = await signedIn(t, { routes: { [RECORD]: async () => { await answer; return { json: {} }; } } });
+    const { tab } = await signedIn(t, { routes: { [ACCOUNT]: async () => { await answer; return { json: {} }; } } });
     const { promise, resolve: arrive } = Promise.withResolvers();
     t.after(arrive);
     answer = promise;
@@ -135,11 +138,7 @@ describe('auth-token-page', () => {
     await ask(tab, 'oauth');
     await tab.press(ALLOW);
 
-    const [{ query }] = await t.waitFor(() => {
-      assert.strictEqual(requests(ASKED_BACK).length, 1);
-      return requests(ASKED_BACK);
-    }, wait);
-    const { code, ...rest } = query;
+    const { code, ...rest } = await sentBack(t, requests);
     assert.strictEqual(claimsOf(code).email, A);
     assert.deepStrictEqual(rest, { state: STATE });
   });
@@ -194,6 +193,33 @@ describe('auth-token-page', () => {
     assert.deepStrictEqual((await tab.seen()).sentTo, []);
     assert.deepStrictEqual(requests(ASKED_BACK), []);
   });
+
+  // Firebase tells the page of the next person at once, and their record comes later: the question names the last one until then.
+  for (const program of Object.keys(PROGRAMS)) {
+    test(`token: "Allow" for the ${program} once somebody else has signed in over the person it names gives nothing away, and the question comes back for the next one`, async (t) => {
+      const { tab, requests } = await signedIn(t, { routes: { [ASKED_BACK]: { body: 'Connected' } } });
+      await ask(tab, program);
+      const arrive = await tab.signInOver(B, { isHeld: true });
+      assert.ok((await tab.question()).account.includes(A), 'the premise: the question still names the first person');
+
+      await tab.press(ALLOW);
+
+      const given = () => [...requests(TOKEN), ...requests(ASKED_BACK)].map(({ url }) => url);
+      const told = await t.waitFor(async () => {
+        const messages = await tab.messages();
+        assert.notStrictEqual(messages.length + given().length, 0, 'the press is answered');
+        return messages;
+      }, wait);
+      assert.deepStrictEqual([given(), (await tab.seen()).sentTo], [[], []]);
+      assert.ok(told.some((message) => message.includes('nothing was sent')), JSON.stringify(told));
+
+      arrive();
+      await t.waitFor(async () => assert.ok((await tab.question()).account.includes(B)), wait);
+      await tab.press(ALLOW);
+      if (program === 'oauth') assert.strictEqual(claimsOf((await sentBack(t, requests)).code).email, B);
+      else assert.strictEqual(await handed(t, tab, program), tokenFor(B));
+    });
+  }
 
   test('token: "Use another account" signs the person out, and asks again for the next one at the same address', async (t) => {
     const { tab } = await signedIn(t);
@@ -447,10 +473,7 @@ describe('auth-token-page', () => {
   test('token: no line of the console holds what a program is handed', async (t) => {
     // The program's page never comes, so the page that sent the code is there to be read.
     const { newTab, requests } = await signedIn(t, { routes: { [ASKED_BACK]: { abort: true } } });
-    const code = () => t.waitFor(() => {
-      assert.strictEqual(requests(ASKED_BACK).length, 1);
-      return requests(ASKED_BACK)[0].query.code;
-    }, wait);
+    const code = async () => (await sentBack(t, requests)).code;
 
     for (const [program, given] of [['app', (tab) => handed(t, tab, 'app')], ['extension', (tab) => handed(t, tab, 'extension')], ['oauth', code]]) {
       // A tab for each: Chrome takes no press in one it has asked whether to open an app

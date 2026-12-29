@@ -217,13 +217,14 @@ module.exports = async (options = {}) => {
   const shell = { ...env };
 
   // A brand-level edit reaches the targets through this walk alone: the boot lane
-  // unless `--full`, and headless, so an ask steps aside instead of stalling. The
-  // switch goes on the walk's `env` and is restored after it (docs/shared/local-dev.md).
+  // unless `--full`, headless, so an ask steps aside, and told not to wait, so nothing
+  // stalls the stack. The switch goes on the walk's `env` and is restored after it
+  // (docs/shared/local-dev.md).
   const priorNonInteractive = env.OMEGA_NON_INTERACTIVE;
   env.OMEGA_NON_INTERACTIVE = '1';
   let report;
   try {
-    report = await runManage(brandRoot, { env, ...(options.full ? {} : { lane: 'boot' }) });
+    report = await runManage(brandRoot, { env, wait: false, ...(options.full ? {} : { lane: 'boot' }) });
   } finally {
     if (priorNonInteractive === undefined) {
       delete env.OMEGA_NON_INTERACTIVE;

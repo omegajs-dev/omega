@@ -154,6 +154,20 @@ describe('background notes commands (packaged)', () => {
     assert.deepStrictEqual(await calls(), []);
   });
 
+  // The side panel and the notes page name their person: background can be somebody else's by the time they ask
+  test('a change that names the person background is signed in as goes out, and one that names another is refused before any call', async () => {
+    const { send, signIn, calls } = await background();
+    await signIn();
+    const refused = { ok: false, error: 'Somebody else is signed in now, so nothing was sent. Check who is signed in and try again.' };
+
+    assert.deepStrictEqual(await send({ command: 'notes:create', payload: { text: 'hi', uid: 'uid-2' } }), refused);
+    assert.deepStrictEqual(await send({ command: 'notes:delete', payload: { id: 'a', uid: 'uid-2' } }), refused);
+    assert.deepStrictEqual(await calls(), []);
+
+    assert.deepStrictEqual(await send({ command: 'notes:delete', payload: { id: 'a', uid: 'uid-1' } }), { ok: true, id: 'a' });
+    assert.deepStrictEqual(await calls(), [{ url: NOTES, method: 'DELETE', body: { id: 'a' }, signed: true }]);
+  });
+
   test('a sign-out drops the cached count and clears the badge', async () => {
     const { send, signIn, badge } = await background({ notes: [{ id: 'a' }] });
     await signIn();

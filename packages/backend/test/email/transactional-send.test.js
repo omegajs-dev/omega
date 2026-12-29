@@ -8,7 +8,7 @@ const { test, emulator, assertSuccess } = require('@omega.js/backend/test');
 test('Transactional email send', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set' : false }, async () => {
   const { config } = await emulator();
   const http = (await emulator()).http.as('admin');
-  const response = await http.post('omega/admin/email', {
+  const response = await http.post('omega/admin/emails', {
     subject: '[TEST] Transactional pipeline \u{2014} card template',
     to: `_test-email-send@${config.domain}`,
     template: 'card',

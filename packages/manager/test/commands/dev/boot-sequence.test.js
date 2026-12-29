@@ -117,9 +117,9 @@ stubModule(require.resolve('@omega.js/devkit/local-https'), {
 });
 
 // The real cycle, for the cases about the .env load it does at the brand root. Its
-// `disperse` service holds no operation, so nothing else of the walk runs.
+// `migrations` service steps aside without its flag, so nothing else of the walk runs.
 const { runManage: realRunManage } = require('../../../src/manage.js');
-const realManageLoad = (brandRoot, env) => realRunManage(brandRoot, { lane: 'boot', service: 'disperse', env });
+const realManageLoad = (brandRoot, env) => realRunManage(brandRoot, { lane: 'boot', service: 'migrations', env });
 
 stubModule(require.resolve('../../../src/manage.js'), {
   runManage: async (startDir, { env, ...asked }) => {
@@ -506,7 +506,7 @@ describe('dev', () => {
     await bootDev(root, { target: 'web' });
     const log = lines.join('\n');
 
-    assert.deepStrictEqual(manageOptions, [{ lane: 'boot' }], 'the dev legs consume the local slice — the slow services must not hold the boot');
+    assert.deepStrictEqual(manageOptions, [{ lane: 'boot', wait: false }], 'the dev legs consume the local slice: neither a slow service nor a wait may hold the boot');
     assert.match(log, /npm run manage/, 'and the boot names the one command that runs the rest');
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web', `manage:${root}`, 'spawn:web'], 'still manage, then the legs');
   });
@@ -520,7 +520,7 @@ describe('dev', () => {
     await bootDev(root, { target: 'web', full: true });
     const log = lines.join('\n');
 
-    assert.deepStrictEqual(manageOptions, [{}], 'no lane — the full walk');
+    assert.deepStrictEqual(manageOptions, [{ wait: false }], 'no lane, so the full walk, and it waits for nothing either');
     assert.deepStrictEqual(nonInteractiveAt.manage, ['1'], 'and it is still quiet');
     assert.ok(!/local lane/.test(log), 'nothing to point at — this run WAS the full setup');
   });

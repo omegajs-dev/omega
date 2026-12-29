@@ -1,7 +1,7 @@
 /**
  * `omega deploy`. The default dispatches the brand's composed workflow, whose
- * runner runs THIS verb with `--direct`: the v1-functions check, license verdict,
- * stage, the pack step, `firebase deploy`. The precheck publishes the
+ * runner runs THIS verb with `--direct`: the v1-functions check, the image rule's,
+ * license verdict, stage, the pack step, `firebase deploy`. The precheck publishes the
  * target's .env keys as repo Actions secrets, because the runner has no .env to
  * read; `--no-secrets` opts out. The contract: docs/shared/deploys.md.
  */
@@ -24,8 +24,11 @@ const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
 const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { hearStop } = require('@omega.js/devkit/stop-signals');
-const { runProgram, assertEnded } = require('@omega.js/devkit/start-program');
+const { assertEnded } = require('@omega.js/devkit/start-program');
+const { sendUntilEvents } = require('../utils/deploy-again');
+const { refuseNoImageRule } = require('../utils/image-rule');
 const { spawnShell } = require('../utils/spawn-shell');
+const { FIREBASE_DISCOVERY } = require('../utils/stack-env.js');
 const { deployPrecheck } = require('../utils/deploy-precheck');
 const { STAGED_DIR } = require('../utils/stage-functions');
 
@@ -162,7 +165,8 @@ class DeployCommand extends BaseCommand {
       this.log(chalk.gray(`  Logs saving to: ${logPath}\n`));
 
       // Before anything is built or sent: what Google would refuse at the end of the
-      // upload, and the account the functions run as, which the staged key names.
+      // upload, the account the functions run as, which the staged key names, and the
+      // rule without which the Firebase CLI fails a deploy that is live already.
       if (deployingFunctions) {
         if (await refuseV1Functions({ projectDir: self.firebaseProjectPath, projectId: this.getProjectId(), only: self.argv?.only, env: this.env, stop })) return 1;
         await stop.throwIfAsked();
@@ -170,6 +174,9 @@ class DeployCommand extends BaseCommand {
         if (!deployAccount(self.firebaseProjectPath)) {
           throw refusal(`No ${SERVICE_ACCOUNT_FILE}, and the functions run as the account it names. Run npx omega manage --service=cloud at the brand root.`);
         }
+
+        if (await refuseNoImageRule({ projectDir: self.firebaseProjectPath, projectId: this.getProjectId() })) return 1;
+        await stop.throwIfAsked();
       }
 
       // Once per deploy, BEFORE the stage: the verdict rides dist/.env as
@@ -201,13 +208,6 @@ class DeployCommand extends BaseCommand {
       // brand's locked versions and its local packages into the staged tree, never into another codebase
       const functionsPath = path.join(self.firebaseProjectPath, STAGED_DIR);
 
-      // Without an Artifact Registry cleanup policy, firebase deploy EXITS 1
-      // after a successful functions deploy. Ensure it up front.
-      if (deployingFunctions) {
-        await this.ensureArtifactCleanupPolicy(stop);
-        await stop.throwIfAsked();
-      }
-
       staging = deployingFunctions
         ? await stageLocalPackages({ dir: functionsPath, log: (message) => this.log(message), stop, env: this.env })
         : null;
@@ -215,16 +215,7 @@ class DeployCommand extends BaseCommand {
       // The publish step: a stop lets it go on to its end, then the cleanup below runs and nothing further starts
       await stop.throwIfAsked();
       const command = `firebase deploy${only}`;
-      const { child, closed } = spawnShell(command, {
-        cwd: self.firebaseProjectPath,
-        stdio: ['inherit', 'pipe', 'pipe'],
-        env: { ...this.env, FORCE_COLOR: '1' },
-        finishes: true,
-        stop,
-      });
-      child.stdout.on('data', (data) => process.stdout.write(data));
-      child.stderr.on('data', (data) => process.stderr.write(data));
-      const end = await closed;
+      const end = await sendUntilEvents(() => this.sendDeploy(command, stop), { stop, log: (line) => this.logWarning(`  ${line}`) });
 
       if (end.code === 0) {
         require('@omega.js/devkit/deploy-record').recordDeploy({ dir: self.firebaseProjectPath, target: targetNameFromDir(self.firebaseProjectPath) || 'backend', detail: { method: 'firebase' } });
@@ -240,24 +231,34 @@ class DeployCommand extends BaseCommand {
   }
 
   /**
-   * Ensure the Artifact Registry cleanup policy exists (old container images
-   * auto-delete). Best-effort: on a Spark plan, a disabled API, or a first-ever
-   * deploy (no gcf-artifacts repo yet) the deploy goes on without it.
-   * @param {object} [stop] - The deploy's hearStop.
+   * Run `firebase deploy` once, its output shown and kept.
+   *
+   * @param {string} command - The whole command line.
+   * @param {object} stop - The deploy's hearStop.
+   * @returns {Promise<{ end: object, output: string }>} How it ended, as startProgram's `closed`
+   *   answers it, and what it printed on both streams.
    */
-  async ensureArtifactCleanupPolicy(stop) {
-    try {
-      await runProgram('firebase functions:artifacts:setpolicy --force', {
-        cwd: this.main.firebaseProjectPath,
-        env: this.env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        ownGroup: true,
-        stop,
+  async sendDeploy(command, stop) {
+    const { child, closed } = spawnShell(command, {
+      cwd: this.main.firebaseProjectPath,
+      stdio: ['inherit', 'pipe', 'pipe'],
+      env: { ...this.env, FORCE_COLOR: '1', ...FIREBASE_DISCOVERY },
+      finishes: true,
+      stop,
+    });
+
+    // Each stream is kept on its own, or a line of one could split a line of the other
+    const printed = { stdout: '', stderr: '' };
+    for (const name of ['stdout', 'stderr']) {
+      child[name].setEncoding('utf8');
+      child[name].on('data', (data) => {
+        printed[name] += data;
+        process[name].write(data);
       });
-      this.log(chalk.gray('  Artifact cleanup policy ensured\n'));
-    } catch (e) {
-      // Non-fatal — the deploy itself doesn't need the policy
     }
+
+    const end = await closed;
+    return { end, output: `${printed.stdout}\n${printed.stderr}` };
   }
 
   getProjectId() {

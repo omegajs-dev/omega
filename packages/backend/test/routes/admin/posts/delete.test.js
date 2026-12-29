@@ -1,5 +1,5 @@
 /**
- * Test: DELETE /admin/post
+ * Test: DELETE /admin/posts
  *
  * A post leaves the repo in one commit on each branch that holds it, its file and its own
  * pictures together, and nothing else is touched: not a picture another post uses, and no
@@ -70,7 +70,7 @@ function assertHolds(repo, files, branches = BRANCHES) {
   for (const branch of branches) assert.deepStrictEqual(repo.files(branch), files, `on ${branch}`);
 }
 
-describe('DELETE /admin/post: the post and its pictures leave both branches', () => {
+describe('DELETE /admin/posts: the post and its pictures leave both branches', () => {
   test('one commit on each branch takes the file and both pictures, and the website is built', async () => {
     const repo = onBoth(FILES);
     const heads = BRANCHES.map(repo.head);
@@ -80,14 +80,14 @@ describe('DELETE /admin/post: the post and its pictures leave both branches', ()
     assertHolds(repo, REST);
     assert.deepStrictEqual(
       BRANCHES.map(repo.tip).map(({ message, parents }) => ({ message, parents })),
-      heads.map((head) => ({ message: `📦 admin/post:delete ${POST}`, parents: [head] })),
+      heads.map((head) => ({ message: `📦 admin/posts:delete ${POST}`, parents: [head] })),
       'each on top of what the branch held',
     );
     assert.deepStrictEqual(
       run.calls.filter(isBuild).map(({ url, body }) => [url.split('/actions/workflows/')[1], body.ref]),
       [['web-build.yml/dispatches', SNAPSHOT_REF]],
     );
-    assert.deepStrictEqual(run.events, [['admin/post', { action: 'delete' }]]);
+    assert.deepStrictEqual(run.events, [['admin/posts', { action: 'delete' }]]);
   });
 
   test('the same call again changes nothing, builds nothing and counts nothing', async () => {
@@ -151,7 +151,7 @@ describe('DELETE /admin/post: the post and its pictures leave both branches', ()
     const dotted = `${POSTS}/2026/guest/2026-01-13-and-then...md`;
     const others = Object.fromEntries([page, undated, dotted].map((path, index) => [path, postFile({ title: `Post ${index}`, id: 5678 + index })]));
     const repo = onBoth({ ...FILES, ...others, ...picturesOf(5678) });
-    const { posts } = answerOf(await runAgainst('admin/post/get.js', ONE_WEBSITE, {}, { github: repo })).body;
+    const { posts } = answerOf(await runAgainst('admin/posts/get.js', ONE_WEBSITE, {}, { github: repo })).body;
     const paths = posts.map(({ path }) => path);
 
     assert.deepStrictEqual([...paths].sort(), [POST, page, undated, dotted].sort());
@@ -164,7 +164,7 @@ describe('DELETE /admin/post: the post and its pictures leave both branches', ()
   });
 });
 
-describe('DELETE /admin/post: a picture folder another post uses stays', () => {
+describe('DELETE /admin/posts: a picture folder another post uses stays', () => {
   for (const [named, text] of [
     ['another post with the same id', postFile({ title: 'Another Post' })],
     ['another post that writes the id in quotes', postFile({ title: 'Another Post', id: '"1234"' })],
@@ -226,7 +226,7 @@ describe('DELETE /admin/post: a picture folder another post uses stays', () => {
   });
 });
 
-describe('DELETE /admin/post: a front matter that cannot be read', () => {
+describe('DELETE /admin/posts: a front matter that cannot be read', () => {
   // Texts that hold no id at all
   const NAMELESS = {
     'no front matter': 'The body of the post.',
@@ -289,8 +289,8 @@ describe('DELETE /admin/post: a front matter that cannot be read', () => {
   });
 });
 
-describe('DELETE /admin/post: nothing in the request reaches another file', () => {
-  const INVALID = 'Invalid path: it must be a .md or .html file under targets/web/src/_posts/, as GET /admin/post lists it';
+describe('DELETE /admin/posts: nothing in the request reaches another file', () => {
+  const INVALID = 'Invalid path: it must be a .md or .html file under targets/web/src/_posts/, as GET /admin/posts lists it';
 
   test('a path that is no post of the website is a 400, and GitHub is never asked', async () => {
     for (const path of [
@@ -347,7 +347,8 @@ describe('DELETE /admin/post: nothing in the request reaches another file', () =
   });
 });
 
-describe('DELETE /admin/post: only a deployed backend deletes', () => {
+// What each deletes in a brand's folder is local.test.js's: this backend has none above it
+describe('DELETE /admin/posts: only a deployed backend asks GitHub', () => {
   for (const [named, env] of Object.entries({
     'a testing run': { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: undefined },
     'an extended testing run': { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: 'true' },
@@ -356,13 +357,13 @@ describe('DELETE /admin/post: only a deployed backend deletes', () => {
     test(`${named} answers a 500 and never asks GitHub`, async () => {
       const run = await deletePost(onBoth(FILES), POST, { env: { ...env, GCLOUD_PROJECT: undefined } });
 
-      assert.deepStrictEqual(answerOf(run), { code: 500, body: 'Not deleted: only a deployed backend changes a website\'s repo' });
+      assert.deepStrictEqual(answerOf(run), { code: 500, body: 'No brand folder above this backend: a local run keeps a website\'s files in it' });
       assert.deepStrictEqual(run.calls, []);
     });
   }
 });
 
-describe('DELETE /admin/post: a read that fails changes no branch', () => {
+describe('DELETE /admin/posts: a read that fails changes no branch', () => {
   const FILES_OF_TWO = { ...FILES, [OTHER]: postFile({ title: 'Another Post' }) };
 
   for (const [named, statuses, matching] of [
@@ -414,7 +415,7 @@ describe('DELETE /admin/post: a read that fails changes no branch', () => {
   }
 });
 
-describe('DELETE /admin/post: a branch somebody else moved meanwhile', () => {
+describe('DELETE /admin/posts: a branch somebody else moved meanwhile', () => {
   const THEIRS = { [`${POSTS}/2026/guest/2026-01-15-their-post.md`]: postFile({ title: 'Their Post', id: 4321 }) };
 
   /** Let somebody else commit to a branch just before the route moves it, until the function this answers is called. */
@@ -455,23 +456,23 @@ describe('DELETE /admin/post: a branch somebody else moved meanwhile', () => {
 });
 
 // Refused before anything reaches GitHub, over the run's own backend
-describe('DELETE /admin/post: what the endpoint refuses', () => {
+describe('DELETE /admin/posts: what the endpoint refuses', () => {
   test('missing-path-rejected, whoever asks', async () => {
     const { http } = await emulator();
 
-    assertError(await http.as('admin').delete('omega/admin/post', {}), 400, 'Missing path should return 400');
-    assertError(await http.delete('omega/admin/post', {}), 400, 'and before the caller is checked');
+    assertError(await http.as('admin').delete('omega/admin/posts', {}), 400, 'Missing path should return 400');
+    assertError(await http.delete('omega/admin/posts', {}), 400, 'and before the caller is checked');
   });
 
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
 
-    assertError(await http.delete('omega/admin/post', { path: POST }), 401, 'Delete post should fail without authentication');
+    assertError(await http.delete('omega/admin/posts', { path: POST }), 401, 'Delete post should fail without authentication');
   });
 
   test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
 
-    assertError(await http.delete('omega/admin/post', { path: POST }), 403, 'Delete post should fail for non-admin user');
+    assertError(await http.delete('omega/admin/posts', { path: POST }), 403, 'Delete post should fail for non-admin user');
   });
 });

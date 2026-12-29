@@ -40,7 +40,32 @@ framework-internal channels are prefixed `desktop:` (e.g. `desktop:storage:get`,
 - `handle()` throws if `channel` is empty/non-string or `handler` is non-function.
 - `handle()` throws on duplicate registration. Call `unhandle()` first if you need to swap.
 - `invoke()` rejects with a clear message if no handler is registered for the channel.
-- Handler errors propagate through `invoke()` (both main-local and renderer-side) — your renderer's `await window.desktop.ipc.invoke(...)` will reject with the original error message.
+- A handler that throws makes `invoke()` reject. In main that is the handler's own error, and in a renderer it is another one ([below](#what-a-renderer-hears-of-an-error)).
+
+## What a renderer hears of an error
+
+- Electron hands a renderer the message alone, behind words of its own: `Error invoking remote method 'notes:create': Error: Sign in to save notes.` A `code`, or any other field of the error, does not come along.
+- **A window that shows the message, or tells one error from another, gets it as a value.** The handler catches the error and answers what the window needs:
+
+```js
+// main
+omega.ipc.handle('notes:create', async ({ text, uid }) => {
+  try {
+    return { note: await omega.request('/notes', { method: 'POST', uid, body: { text } }) };
+  } catch (error) {
+    return { error: { code: error.code, message: error.message } };
+  }
+});
+
+// renderer
+const { note, error } = await window.desktop.ipc.invoke('notes:create', { text, uid });
+
+if (error) {
+  omega.utilities.showNotification(error.message, { type: 'danger' });
+}
+```
+
+- Why this call names a `uid`: [auth.md](auth.md#a-window-that-has-main-call-for-it).
 
 ## Zero-trust payloads
 

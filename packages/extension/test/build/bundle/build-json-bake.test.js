@@ -10,9 +10,12 @@ const path = require('path');
 const fs   = require('fs');
 const vm   = require('vm');
 const assert = require('node:assert/strict');
-const { describe, test, steps, ownEnv, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, applyEnv, mkTmp } = require('@omega.js/extension/test');
 const { writeJson } = require('../../../dist/vendor/devkit/write-json.js');
 const { SRC, stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
+
+// The siblings' ports files here are the ones of an `npm start`, so no bake is a run of tests.
+applyEnv(['OMEGA_TEST_PORTS']);
 
 const TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'bundle.js');
 const { readBakedBuildJson } = require(path.join(SRC, 'gulp', 'tasks', 'utils', 'build-json.js'));

@@ -8,7 +8,7 @@
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, finishWith } = require('../../../lib/run-gates.js');
 const { API_ACCESS_URL, isWhitelistError } = require('./namecheap-api.js');
 
 /**
@@ -28,7 +28,7 @@ async function walkWhitelist(error, retry, options = {}) {
   console.log(`      ${chalk.yellow('⚠')} Namecheap refused this machine's IP ${chalk.cyan(clientIp)}: it is not on the API whitelist`);
 
   if (!canPrompt(options)) {
-    console.log(`      ${chalk.dim(`→ Add it under "Whitelisted IPs" at ${API_ACCESS_URL}, then rerun`)}`);
+    console.log(`      ${chalk.dim(`→ Add it under "Whitelisted IPs" at ${API_ACCESS_URL}, then ${finishWith('domain')}`)}`);
     return { success: false };
   }
 
@@ -64,7 +64,7 @@ async function walkWhitelist(error, retry, options = {}) {
     return { success: false, error: result.error };
   }
 
-  console.log(`      ${chalk.dim('⊘ Still refused: rerun once the IP is whitelisted')}`);
+  console.log(`      ${chalk.dim(`⊘ Still refused: once the IP is whitelisted, ${finishWith('domain')}`)}`);
   return { success: false };
 }
 

@@ -314,7 +314,7 @@ describe('the day\'s number holds for all visitors together', () => {
     });
     const headers = direct('203.0.113.7');
 
-    const form = await ask({ path: '/omega/marketing/contact', method: 'POST', headers, body: { email: EMAIL, source: 'footer', firstName: 'Quentin', lastName: 'Featherstone' } });
+    const form = await ask({ path: '/omega/marketing/contacts', method: 'POST', headers, body: { email: EMAIL, source: 'footer', firstName: 'Quentin', lastName: 'Featherstone' } });
     const link = await ask({
       path: '/omega/marketing/email-preferences',
       method: 'POST',

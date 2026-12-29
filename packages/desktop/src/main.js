@@ -88,7 +88,7 @@ class Omega {
     // fresh Bearer token from main's session when signed in
     this._request = createRequest({
       getApiUrl: () => this.getApiUrl(),
-      getIdToken: (force) => this.auth.getIdToken(force),
+      getIdToken: (force, uid) => this.auth.getIdToken(force, uid),
       hasBackend: () => this.config.backend,
     });
 

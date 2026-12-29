@@ -7,249 +7,143 @@
  * both branches and the dispatch names the deploy one.
  *
  * All THREE writers are pinned: the post CREATE (a Git Trees commit), the post EDIT and
- * the content route (contents-API writes). Offline: Octokit is a recorder and `fetch`
- * is stubbed.
+ * the content route (contents-API writes). The real routes run on a deployed backend, and
+ * what GitHub's stand-in was sent is the assertion.
  */
-const dispatchDeploy = require('../../../../dist/omega/routes/admin/post/dispatch-deploy.js');
-const { commitAll } = require('../../../../dist/omega/routes/admin/post/commit-all.js');
-const { uploadPost } = require('../../../../dist/omega/routes/admin/post/upload-post.js');
-const { uploadContent } = require('../../../../dist/omega/routes/admin/repo/content/upload-content.js');
-const { SNAPSHOT_REF } = require('../../../../dist/vendor/devkit/deploy.js');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/backend/test');
-const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+const { describe, test } = require('@omega.js/backend/test');
+const {
+  ONE_WEBSITE,
+  POST_SETTINGS,
+  EXISTING_POST,
+  answerOf,
+  answeredAs,
+  githubDouble,
+  jsonResponse,
+  postsAt,
+  runAgainst,
+} = require('../../../lib/_cms-target-harness.js');
+const { headOf, isBuild, refuse } = require('../../../lib/_github-repo.js');
+const { SNAPSHOT_REF } = require('../../../../dist/vendor/devkit/deploy.js');
 
-applyEnv({ GH_TOKEN: 'fixture-dispatch-token' });
+const create = (github) => runAgainst('admin/posts/post.js', ONE_WEBSITE, POST_SETTINGS, { github });
+const edit = (github) => runAgainst('admin/posts/put.js', ONE_WEBSITE, { url: 'https://acme.com/blog/a-post', body: 'The new body.' }, { github });
 
-/**
- * An Octokit double: every write recorded, the ONE branch-exists read
- * (`git.getRef`) answering whether the deploy branch is there, `getContent`
- * answering per branch, and the git-data routes the CREATE route commits
- * through (blobs, trees, commits, refs).
- *
- * @param {object} [options] - `deployBranch: false` is a brand nobody has
- *   deployed locally yet; `refStatus` is the status THAT read fails with (404 =
- *   no branch, 401 = a token that cannot read it); `held` names the paths each
- *   branch already carries.
- * @returns {{ octokit: object, writes: object[], git: object }} The double.
- */
-function octokitDouble({ deployBranch = true, held = {}, refStatus = 404 } = {}) {
-  const writes = [];
-  // Every git-data call the trees lane makes, in order, so a test can assert
-  // WHICH ref points at WHAT and how many blobs were uploaded for it.
-  const git = { blobs: [], trees: [], commits: [], refs: [] };
-  const notFound = (message) => Object.assign(new Error(message), { status: 404 });
-  const refFailure = (message) => Object.assign(new Error(message), { status: refStatus });
-  const heads = { 'heads/main': 'head-main', 'heads/master': null, [`heads/${SNAPSHOT_REF}`]: deployBranch ? 'head-deploy' : null };
+/** A GitHub that holds the post an edit names. */
+const withPost = () => githubDouble({ contents: postsAt(EXISTING_POST) });
+
+/** The same GitHub, for a brand nobody has deployed locally yet. */
+const undeployed = (github) => answeredAs(github, headOf(SNAPSHOT_REF), refuse(404, 'Not Found'));
+
+/** Each file the contents API was told to write, its branch undefined on the default one. */
+const writesIn = (calls) => calls
+  .filter((call) => call.method === 'PUT')
+  .map(({ url, body: { branch, sha, content } }) => ({ path: decodeURIComponent(url.split('/contents/')[1]), branch, sha, content: Buffer.from(content, 'base64').toString() }));
+
+/** What the git-data API was sent, in order: the body of each blob, tree and commit, and each branch that moved. */
+const commitsIn = (calls) => {
+  const sent = (what) => calls.filter((call) => call.method === 'POST' && call.url.endsWith(`/git/${what}`)).map((call) => call.body);
 
   return {
-    writes,
-    git,
-    octokit: {
-      rest: {
-        repos: {
-          getContent: async ({ path, ref }) => {
-            const key = `${ref || 'default'}:${path}`;
-            if (!held[key]) throw notFound('Not Found');
-            return { data: { sha: held[key] } };
-          },
-          createOrUpdateFileContents: async (args) => {
-            writes.push({ branch: args.branch || 'default', path: args.path, sha: args.sha, message: args.message, content: Buffer.from(args.content, 'base64').toString('utf8') });
-            return { data: { commit: { sha: `commit-${writes.length}` } } };
-          },
-        },
-        git: {
-          getRef: async ({ ref }) => {
-            if (!heads[ref]) throw (ref === `heads/${SNAPSHOT_REF}` ? refFailure(`${ref} unreadable`) : notFound(`${ref} not found`));
-            return { data: { ref: `refs/${ref}`, object: { sha: heads[ref] } } };
-          },
-          getCommit: async ({ commit_sha: sha }) => ({ data: { tree: { sha: `tree-of-${sha}` } } }),
-          createBlob: async ({ content }) => {
-            git.blobs.push(content);
-            return { data: { sha: `blob-${git.blobs.length}` } };
-          },
-          createTree: async ({ base_tree: base, tree }) => {
-            git.trees.push({ base, paths: tree.map((entry) => entry.path), shas: tree.map((entry) => entry.sha) });
-            return { data: { sha: `tree-${git.trees.length}` } };
-          },
-          createCommit: async ({ message, tree, parents }) => {
-            git.commits.push({ message, tree, parents });
-            return { data: { sha: `newcommit-${git.commits.length}` } };
-          },
-          updateRef: async ({ ref, sha }) => {
-            git.refs.push({ ref, sha });
-            return { data: { object: { sha } } };
-          },
-        },
-      },
-    },
+    blobs: sent('blobs'),
+    trees: sent('trees'),
+    commits: sent('commits'),
+    moved: calls.filter((call) => call.method === 'PATCH').map((call) => decodeURIComponent(call.url).split('/git/refs/heads/')[1]),
   };
-}
+};
 
-/** Run `body` with a stubbed global fetch, then put it back. */
-async function offline(body, fetchFn) {
-  const savedFetch = globalThis.fetch;
-  globalThis.fetch = fetchFn || (async () => ({ status: 204, text: async () => '' }));
+/** What a run was answered, which must be a 200. */
+function succeeded(run) {
+  const { code, body } = answerOf(run);
 
-  try {
-    return await body();
-  } finally {
-    globalThis.fetch = savedFetch;
-  }
+  assert.strictEqual(code, 200, JSON.stringify(body));
+
+  return body;
 }
 
 describe('admin publish: both branches written, the deploy branch dispatched', () => {
   test('dispatch: the ref is the DEPLOY branch, never the default one', async () => {
-    const requests = [];
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit } = octokitDouble();
+    const run = await create(githubDouble());
 
-    const settings = await offline(
-      () => dispatchDeploy(ctx, octokit, {
-        deploy: true, target: 'web', githubUser: 'acme', githubRepo: 'acme-omega',
-      }),
-      async (url, init) => { requests.push({ url, body: JSON.parse(init.body) }); return { status: 204, text: async () => '' }; },
-    );
-
-    assert.strictEqual(settings.deployDispatched, true, `the dispatch should have been sent: ${said.join(' | ')}`);
-    assert.strictEqual(requests.length, 1, 'exactly one dispatch');
-    assert.strictEqual(requests[0].body.ref, SNAPSHOT_REF, `the dispatch runs the branch CI builds, got ${requests[0].body.ref}`);
+    assert.strictEqual(succeeded(run).deployDispatched, true);
+    assert.deepStrictEqual(run.calls.filter(isBuild).map((call) => call.body.ref), [SNAPSHOT_REF], 'one dispatch, of the branch CI builds');
   });
 
   test('dispatch: no deploy branch yet is a LOUD failure, never a build of main', async () => {
-    const requests = [];
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit } = octokitDouble({ deployBranch: false });
+    const run = await create(undeployed(githubDouble()));
 
-    const settings = await offline(
-      () => dispatchDeploy(ctx, octokit, {
-        deploy: true, target: 'web', githubUser: 'acme', githubRepo: 'acme-omega',
-      }),
-      async (url) => { requests.push(url); return { status: 204, text: async () => '' }; },
-    );
-
-    assert.strictEqual(settings.deployDispatched, false, 'the publish says the deploy did not happen');
-    assert.strictEqual(requests.length, 0, 'and nothing was dispatched: no fallback to building the default branch');
-    assert.ok(said.join(' | ').includes('no deploy branch yet: run omega deploy once from the brand'), `the message names the fix, got: ${said.join(' | ')}`);
+    assert.strictEqual(succeeded(run).deployDispatched, false, 'the publish says the deploy did not happen');
+    assert.deepStrictEqual(run.calls.filter(isBuild), [], 'no fallback to building the default branch');
+    assert.ok(run.logs.some((line) => line.includes('no deploy branch yet: run omega deploy once from the brand')), run.logs.join('\n'));
   });
 
   test('the POST write lands on the default branch AND the deploy branch', async () => {
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit, writes } = octokitDouble({ held: { [`${SNAPSHOT_REF}:web/src/_posts/2026/post.md`]: 'sha-on-deploy' } });
-    const settings = { githubUser: 'acme', githubRepo: 'acme-omega', body: 'The body.' };
+    // The two branches hold different commits, so the file's sha is read from the branch
+    // being written, never carried over from the other
+    const isOnDeploy = (call) => call.method === 'GET' && call.url.endsWith(`?ref=${SNAPSHOT_REF}`);
+    const run = await edit(answeredAs(withPost(), isOnDeploy, () => jsonResponse(200, { sha: 'sha-on-deploy' })));
+    const content = postsAt(EXISTING_POST)[EXISTING_POST].replace('The body of the post.', 'The new body.');
 
-    await uploadPost(ctx, octokit, settings, {
-      path: 'web/src/_posts/2026/post.md',
-      sha: 'sha-on-default',
-      frontmatter: 'title: Post',
-    });
-
-    assert.strictEqual(writes.length, 2, `both branches were written, got ${writes.length}`);
-    assert.strictEqual(writes[0].branch, 'default', 'the record first');
-    assert.strictEqual(writes[0].sha, 'sha-on-default');
-    assert.strictEqual(writes[1].branch, SNAPSHOT_REF, 'then the branch CI builds');
-    // The two branches hold different commits, so the file's sha is read
-    // from the branch being written, never carried over from the other.
-    assert.strictEqual(writes[1].sha, 'sha-on-deploy', 'with THAT branch\'s own sha');
-    assert.strictEqual(writes[1].content, writes[0].content, 'and the same bytes');
-    assert.strictEqual(settings.deployBranch, true, 'the response says the deploy branch has it');
+    assert.strictEqual(succeeded(run).deployBranch, true, 'the response says the deploy branch has it');
+    assert.deepStrictEqual(writesIn(run.calls), [
+      { path: EXISTING_POST, branch: undefined, sha: 'file-sha', content },
+      { path: EXISTING_POST, branch: SNAPSHOT_REF, sha: 'sha-on-deploy', content },
+    ], 'the record first');
   });
 
   test('the CONTENT write lands on the default branch AND the deploy branch', async () => {
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit, writes } = octokitDouble();
-    const settings = {
-      githubUser: 'acme', githubRepo: 'acme-omega', repoPath: 'web/src/_data/x.json', content: '{"a":1}',
-    };
+    const run = await runAgainst('admin/repo/content/post.js', ONE_WEBSITE, { path: 'src/_data/x.json', content: '{"a":1}' }, { github: githubDouble() });
+    const written = { path: 'targets/web/src/_data/x.json', sha: undefined, content: '{"a":1}' };
 
-    await uploadContent(ctx, octokit, settings);
-
-    assert.strictEqual(writes.length, 2, `both branches were written, got ${writes.length}`);
-    assert.strictEqual(writes[0].branch, 'default');
-    assert.strictEqual(writes[1].branch, SNAPSHOT_REF);
-    assert.strictEqual(writes[1].sha, undefined, 'a file neither branch holds yet is created on both');
-    assert.strictEqual(settings.deployBranch, true);
+    assert.strictEqual(succeeded(run).deployBranch, true);
+    assert.deepStrictEqual(writesIn(run.calls), [{ ...written, branch: undefined }, { ...written, branch: SNAPSHOT_REF }], 'a file neither branch holds yet is created on both');
   });
 
   // The CREATE route commits the article AND its images in ONE Git Trees
   // commit, so it reaches the deploy branch as a tree, not a file write.
   test('the CREATE commit lands on the default branch AND the deploy branch, reusing its blobs', async () => {
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit, git } = octokitDouble();
-    const settings = { githubUser: 'acme', githubRepo: 'acme-omega' };
-    const files = [
-      { path: 'web/src/assets/images/blog/post-1/header.jpg', content: 'aW1n', encoding: 'base64' },
-      { path: 'web/src/_posts/2026/2026-09-14-post.md', content: 'cG9zdA==', encoding: 'base64' },
-    ];
+    const run = await create(githubDouble());
+    const { blobs, trees, commits, moved } = commitsIn(run.calls);
 
-    await commitAll(ctx, octokit, settings, files);
-
-    assert.strictEqual(git.blobs.length, 2, `one blob per file, uploaded ONCE for both branches, got ${git.blobs.length}`);
-    assert.strictEqual(git.refs.length, 2, 'two refs moved');
-    assert.strictEqual(git.refs[0].ref, 'heads/main', 'the record first');
-    assert.strictEqual(git.refs[1].ref, `heads/${SNAPSHOT_REF}`, 'then the branch CI builds');
+    assert.strictEqual(succeeded(run).deployBranch, true, 'the response says the deploy branch has it');
+    assert.strictEqual(blobs.length, 2, 'the post and its picture, each uploaded ONCE for both branches');
+    assert.deepStrictEqual(moved, ['master', SNAPSHOT_REF], 'the record first, then the branch CI builds');
 
     // The deploy branch's commit is built on ITS head, never on the default
     // branch's: the two hold different history, and a tree off the wrong
     // base would deploy the other branch's files away.
-    assert.strictEqual(git.trees[1].base, 'tree-of-head-deploy', `the deploy tree sits on the deploy branch's own tree, got ${git.trees[1].base}`);
-    assert.deepStrictEqual(git.commits[1].parents, ['head-deploy'], 'and its commit is parented on that head');
-    assert.deepStrictEqual(git.trees[1].shas, git.trees[0].shas, 'the same blobs ride both trees');
-    assert.strictEqual(git.commits[1].message, git.commits[0].message, 'and the same commit message');
-    assert.strictEqual(settings.deployBranch, true, 'the response says the deploy branch has it');
+    assert.deepStrictEqual(trees.map((tree) => tree.base_tree), ['tree-of-head-of-master', `tree-of-head-of-${SNAPSHOT_REF}`]);
+    assert.deepStrictEqual(commits.map((commit) => commit.parents), [['head-of-master'], [`head-of-${SNAPSHOT_REF}`]]);
+    assert.deepStrictEqual(trees[1].tree, trees[0].tree, 'the same blobs ride both trees');
+    assert.strictEqual(commits[1].message, commits[0].message, 'and the same commit message');
   });
 
   test('no deploy branch: the CREATE commit stays on the default branch and says so', async () => {
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit, git } = octokitDouble({ deployBranch: false });
-    const settings = { githubUser: 'acme', githubRepo: 'acme-omega' };
+    const run = await create(undeployed(githubDouble()));
+    const { commits, moved } = commitsIn(run.calls);
 
-    await commitAll(ctx, octokit, settings, [
-      { path: 'web/src/_posts/2026/2026-09-14-post.md', content: 'cG9zdA==', encoding: 'base64' },
-    ]);
-
-    assert.strictEqual(git.refs.length, 1, 'the post is still committed: the record never depends on the deploy branch');
-    assert.strictEqual(git.refs[0].ref, 'heads/main');
-    assert.strictEqual(git.commits.length, 1, 'and nothing was built for a branch that is not there');
-    assert.strictEqual(settings.deployBranch, false);
-    assert.ok(said.join(' | ').includes('omega deploy'), `the warning names the fix, got: ${said.join(' | ')}`);
+    assert.strictEqual(succeeded(run).deployBranch, false);
+    assert.deepStrictEqual([commits.length, moved], [1, ['master']], 'the record never depends on the deploy branch');
+    assert.ok(run.logs.some((line) => line.includes('Run `omega deploy` once from the brand')), run.logs.join('\n'));
   });
 
   // Only a 404 means "no deploy branch". A token that cannot READ the ref
   // answers 401, and swallowing that would land the post on the default
   // branch alone with a warning naming the wrong fix.
   test('a 401 on the deploy-branch read PROPAGATES, never reads as no branch', async () => {
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit, writes } = octokitDouble({ deployBranch: false, refStatus: 401 });
-    const settings = { githubUser: 'acme', githubRepo: 'acme-omega', body: 'The body.' };
-    let thrown = null;
+    const run = await edit(answeredAs(withPost(), headOf(SNAPSHOT_REF), refuse(401, 'Bad credentials')));
+    const { code, body } = answerOf(run);
 
-    try {
-      await uploadPost(ctx, octokit, settings, {
-        path: 'web/src/_posts/2026/post.md', sha: 'sha-on-default', frontmatter: 'title: Post',
-      });
-    } catch (error) {
-      thrown = error;
-    }
-
-    assert.ok(thrown, `the publish should have failed loudly, said: ${said.join(' | ')}`);
-    assert.strictEqual(thrown.status, 401, 'with the octokit failure itself');
-    assert.strictEqual(writes.length, 1, 'the default branch still has the record');
-    assert.strictEqual('deployBranch' in settings, false, 'and nothing claimed the deploy branch simply is not there');
+    assert.strictEqual(code, 500, 'a failure of GitHub\'s, which is no sign-out of the caller');
+    assert.ok(body.includes('Bad credentials'), body);
+    assert.deepStrictEqual(writesIn(run.calls).map(({ branch }) => branch), [undefined], 'the default branch still has the record');
   });
 
   test('no deploy branch: the write lands on the default branch alone and says so', async () => {
-    const { ctx, logs: said } = ownContext(ownOmega());
-    const { octokit, writes } = octokitDouble({ deployBranch: false });
-    const settings = { githubUser: 'acme', githubRepo: 'acme-omega', body: 'The body.' };
+    const run = await edit(undeployed(withPost()));
 
-    await uploadPost(ctx, octokit, settings, {
-      path: 'web/src/_posts/2026/post.md', sha: 'sha-on-default', frontmatter: 'title: Post',
-    });
-
-    assert.strictEqual(writes.length, 1, 'the post is still committed: the record never depends on the deploy branch');
-    assert.strictEqual(writes[0].branch, 'default');
-    assert.strictEqual(settings.deployBranch, false, 'and the response says the deploy branch missed it');
-    assert.ok(said.join(' | ').includes('omega deploy'), `the warning names the fix, got: ${said.join(' | ')}`);
+    assert.strictEqual(succeeded(run).deployBranch, false, 'the response says the deploy branch missed it');
+    assert.deepStrictEqual(writesIn(run.calls).map(({ branch }) => branch), [undefined], 'the record never depends on the deploy branch');
+    assert.ok(run.logs.some((line) => line.includes('Run `omega deploy` once from the brand')), run.logs.join('\n'));
   });
 });

@@ -15,7 +15,7 @@ module.exports = [
     description: 'Manually trigger one of the framework\'s cron jobs by ID (e.g. "daily", "daily/reset-usage", "frequent/marketing-campaigns")',
     role: 'admin',
     method: 'POST',
-    path: '/omega/admin/cron',
+    path: '/omega/admin/cron/run',
     annotations: { title: 'Trigger a cron job', readOnlyHint: false, destructiveHint: false },
   },
   {
@@ -23,7 +23,7 @@ module.exports = [
     description: 'Create a Firestore data backup.',
     role: 'admin',
     method: 'POST',
-    path: '/omega/admin/backup',
+    path: '/omega/admin/backups',
     annotations: { title: 'Create a Firestore backup', readOnlyHint: false, destructiveHint: false },
   },
   {
@@ -31,7 +31,7 @@ module.exports = [
     description: 'Execute a hook or @omega.js/backend cron job by path. The brand\'s own hook at that path wins (its project root, then its hooks/ directory), else the framework\'s job runs (e.g. "cron/daily/blog-auto-publisher", "cron/daily/reset-usage"). Supports both function exports and class-based hooks.',
     role: 'admin',
     method: 'POST',
-    path: '/omega/admin/hook',
+    path: '/omega/admin/hooks/run',
     annotations: { title: 'Run hook or cron', readOnlyHint: false, destructiveHint: false },
   },
   {
@@ -39,7 +39,7 @@ module.exports = [
     description: 'Generate a UUID (v4 random or v5 namespace-based)',
     role: 'admin',
     method: 'POST',
-    path: '/omega/general/uuid',
+    path: '/omega/uuids',
     annotations: { title: 'Generate a UUID', readOnlyHint: true },
   },
   {

@@ -11,7 +11,7 @@ const { UTM_KEYS } = require('@omega.js/client/modules/attribution.js');
 const { adminMarkup } = require('../../../lib/admin-markup.js');
 const { calendarPage } = require('../../../lib/calendar-page.js');
 
-const SAVE = 'POST /omega/marketing/campaign';
+const SAVE = 'POST /omega/marketing/campaigns';
 
 /** Each input `#utm-fields` holds now, in page order. */
 const utmInputs = () => [...document.querySelectorAll('#utm-fields input')].map(($input) => ({
@@ -29,6 +29,21 @@ describe('calendar-utm-fields', () => {
       (await call(utmInputs)).map(({ type, name, placeholder }) => ({ type, name, placeholder })),
       UTM_KEYS.map((key) => ({ type: 'text', name: `campaign.utm.${key}`, placeholder: key })),
     );
+  });
+
+  test('each utm input stands in the campaign\'s form, whose `off` it takes, and gets no capital and no spell check', async () => {
+    const { call } = await calendarPage();
+
+    const inputs = await call(() => [...document.querySelectorAll('#utm-fields input')].map(($input) => ({
+      form: $input.form?.id,
+      autocomplete: $input.getAttribute('autocomplete') ?? $input.form?.getAttribute('autocomplete'),
+      autocapitalize: $input.getAttribute('autocapitalize'),
+      spellcheck: $input.getAttribute('spellcheck'),
+    })));
+
+    assert.deepStrictEqual(inputs, UTM_KEYS.map(() => ({
+      form: 'campaign-editor-form', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
+    })));
   });
 
   test('a new campaign saves the utm typed in and names every other key empty', async (t) => {

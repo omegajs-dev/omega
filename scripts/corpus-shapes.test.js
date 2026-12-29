@@ -324,7 +324,7 @@ async function proveThemeOverride(brandRoot, cell) {
   // and the base js an `inherit: ['js']` folder deliberately left to the chain
   // (its POST target is the string only the base module carries).
   need(js.includes('__corpusOverride'), 'override section js reached the built bundle');
-  need(js.includes('/omega/marketing/contact'), "inherit: ['js'] kept the base section's js in the bundle");
+  need(js.includes('/omega/marketing/contacts'), "inherit: ['js'] kept the base section's js in the bundle");
 
   // The theme ENTRY lane, the js twin of the scss hatch: the fixture ships no
   // `_theme.js`, so the packaged classy module it shadows is what must ride the

@@ -377,9 +377,8 @@ async function handleConnect(providerId) {
 
   // Build URL with query params for GET request
   // Don't send scope - let the backend use the provider's default scopes
-  const url = new URL(getApiUrl());
+  const url = new URL(`${getApiUrl()}/authorize`);
   url.searchParams.set('provider', providerId);
-  url.searchParams.set('action', 'authorize');
   url.searchParams.set('redirect', 'false');
 
   const { uid } = omega.auth.user;
@@ -408,6 +407,8 @@ async function handleConnect(providerId) {
 // Handle disconnect action: one account, named by its identity id. Whether the person who
 // pressed is still there to see it
 async function handleDisconnect(providerId, accountId) {
+  // Before any wait: the next person can sign in during one
+  const { uid } = omega.auth.user;
   const providerName = upperFirst(providerId);
   const displayName = getConnectionDisplayName(linkedAccounts(providerId)[accountId]);
 
@@ -422,9 +423,9 @@ async function handleDisconnect(providerId, accountId) {
   url.searchParams.set('provider', providerId);
   url.searchParams.set('id', accountId);
 
-  const { uid } = omega.auth.user;
   const response = await omega.request(url.toString(), {
     method: 'DELETE',
+    uid,
     timeout: 30000,
     tries: 2,
   });

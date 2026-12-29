@@ -4,19 +4,34 @@
  * it has, so whoever asks for the person, or signs them out, asks here.
  */
 
+// The `code` of the refusal below. A call that meets it is not sent: with the session of
+// somebody else it would act for the wrong person
+const PERSON_CHANGED = 'person-changed';
+
+// What a person reads whose press was not sent
+const SOMEBODY_ELSE = 'Somebody else is signed in now, so nothing was sent. Check who is signed in and try again.';
+
 /**
  * The Firebase user, once the saved session has been restored.
  * @param {object|null} [firebaseAuth] - the caller's own Firebase Auth instance
- * @returns {Promise<object|null>} null when nobody is signed in, and at once with no Firebase
+ * @param {string|null} [uid] - whom the caller asks for; nobody is compared without one
+ * @returns {Promise<object|null>} null when nobody is signed in, and at once with no Firebase;
+ *   rejects with the code PERSON_CHANGED when somebody else than `uid` is
  */
-async function sessionUser(firebaseAuth) {
+async function sessionUser(firebaseAuth, uid) {
   if (!firebaseAuth) {
     return null;
   }
 
   await firebaseAuth.authStateReady();
 
-  return firebaseAuth.currentUser;
+  const user = firebaseAuth.currentUser;
+
+  if (uid && user && user.uid !== uid) {
+    throw Object.assign(new Error(SOMEBODY_ELSE), { code: PERSON_CHANGED });
+  }
+
+  return user;
 }
 
 /**
@@ -45,4 +60,4 @@ async function signOutSession(firebaseAuth, { isKnown, forget, signOut }) {
   return user;
 }
 
-module.exports = { sessionUser, signOutSession };
+module.exports = { sessionUser, signOutSession, PERSON_CHANGED };

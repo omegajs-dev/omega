@@ -40,15 +40,19 @@
   --nb-accent-interactive: var(--omega-accent-fill);
   --nb-accent-interactive-ink: var(--omega-accent-ink); // readable text on the interactive fill
 
-  // Map onto Bootstrap surfaces
+  // Map onto Bootstrap surfaces. Its .text-body and .bg-body-* are painted from the -rgb twins.
   --bs-body-bg: #{$nb-paper};
   --bs-body-bg-rgb: #{red($nb-paper)}, #{green($nb-paper)}, #{blue($nb-paper)};
   --bs-body-color: #{$nb-ink};
+  --bs-body-color-rgb: #{red($nb-ink)}, #{green($nb-ink)}, #{blue($nb-ink)};
   --bs-secondary-bg: #{$nb-surface};
+  --bs-secondary-bg-rgb: #{red($nb-surface)}, #{green($nb-surface)}, #{blue($nb-surface)};
   --bs-tertiary-bg: #{$nb-surface-alt};
+  --bs-tertiary-bg-rgb: #{red($nb-surface-alt)}, #{green($nb-surface-alt)}, #{blue($nb-surface-alt)};
   --bs-border-color: var(--nb-ink);
   --bs-card-bg: #{$nb-surface};
   --bs-emphasis-color: #{$nb-ink};
+  --bs-emphasis-color-rgb: #{red($nb-ink)}, #{green($nb-ink)}, #{blue($nb-ink)};
 
   // Status — one green/amber/red site-wide. Declared once: the tokens
   // themselves flip with the scheme (core/css/tokens), so this needs no
@@ -160,9 +164,13 @@
   --bs-body-bg: #{$nb-paper-dark};
   --bs-body-bg-rgb: #{red($nb-paper-dark)}, #{green($nb-paper-dark)}, #{blue($nb-paper-dark)};
   --bs-body-color: #{$nb-ink-dark};
+  --bs-body-color-rgb: #{red($nb-ink-dark)}, #{green($nb-ink-dark)}, #{blue($nb-ink-dark)};
   --bs-secondary-bg: #{$nb-surface-dark};
+  --bs-secondary-bg-rgb: #{red($nb-surface-dark)}, #{green($nb-surface-dark)}, #{blue($nb-surface-dark)};
   --bs-tertiary-bg: #{$nb-surface-alt-dark};
+  --bs-tertiary-bg-rgb: #{red($nb-surface-alt-dark)}, #{green($nb-surface-alt-dark)}, #{blue($nb-surface-alt-dark)};
   --bs-border-color: var(--nb-ink);
   --bs-card-bg: #{$nb-surface-dark};
   --bs-emphasis-color: #{$nb-ink-dark};
+  --bs-emphasis-color-rgb: #{red($nb-ink-dark)}, #{green($nb-ink-dark)}, #{blue($nb-ink-dark)};
 }

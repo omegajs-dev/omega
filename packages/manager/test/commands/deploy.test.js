@@ -12,26 +12,26 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { stripVTControlCharacters } = require('node:util');
 
-// ─── The delivery lane's boundary ─────────────────────────────────────
-// manage's own runner, stubbed HERE (commands/dev/boot-sequence.test.js's pattern) so
-// the ORDER, lane first, then the targets, shows in the same call log the fake framework
-// bins write to, and no service walk ever touches a fixture brand.
+// ─── The walks a deploy starts ────────────────────────────────────────
+// manage's own runner, stubbed HERE so the ORDER, lane first, then the targets, shows in
+// the call log the fake framework bins write to, and no walk ever touches a fixture brand.
+// A walk of one service is logged under that service's name.
 const manageCalls = [];
 let manageReport = { hasErrors: false, results: {}, brand: {} };
 // What the walk does to the env it is handed before it reports (a case's brand .env load)
 let manageSideEffect = () => {};
 
 // The real walk, for the cases about the .env load it does at the brand root. Its
-// `disperse` service holds no operation, so nothing else of the walk runs.
+// `migrations` service steps aside without its flag, so nothing else of the walk runs.
 const { runManage: realRunManage } = require('../../src/manage.js');
-const realManageLoad = (brandRoot, env) => realRunManage(brandRoot, { lane: 'boot', service: 'disperse', env });
+const realManageLoad = (brandRoot, env) => realRunManage(brandRoot, { service: 'migrations', env });
 
 stubModule(require.resolve('../../src/manage.js'), {
   runManage: async (startDir, options) => {
     manageCalls.push({ startDir, options });
     await manageSideEffect(startDir, options.env);
-    fs.appendFileSync(path.join(startDir, 'calls.log'), `${JSON.stringify({ name: 'delivery-lane', cwd: startDir, argv: [] })}\n`);
-    return manageReport;
+    fs.appendFileSync(path.join(startDir, 'calls.log'), `${JSON.stringify({ name: options.service ?? 'delivery-lane', cwd: startDir, argv: [] })}\n`);
+    return typeof manageReport === 'function' ? manageReport(options) : manageReport;
   },
 });
 
@@ -113,7 +113,7 @@ require('../lib/machine-floor.js');
 const deployCommand = require('../../src/commands/deploy.js');
 const { selectTargets, buildForwardedFlags } = deployCommand;
 const { parseArgv } = require('@omega.js/devkit/argv');
-const { BOOT_SERVICES } = require('../../src/config.js');
+const { recordDeploy } = require('@omega.js/devkit/deploy-record');
 // The walk refuses a brand whose frameworks are not on this manager's version
 const { version: FAMILY_VERSION } = require('../../package.json');
 
@@ -129,7 +129,7 @@ const { version: FAMILY_VERSION } = require('../../package.json');
  *
  * `SKIP-<name>` is the other sentinel: the verb prints ONE line and exits 0,
  * which is what a framework verb does when it steps aside on purpose (the
- * backend's `cloud.shared` skip).
+ * backend's `cloud.shared` skip). A deploy that ends well is recorded, as each verb's is.
  */
 function fakeBinSource(name) {
   return `#!/usr/bin/env node
@@ -164,6 +164,7 @@ if (fs.existsSync(path.join(brandRoot, 'SKIP-' + ${JSON.stringify(name)}))) {
   process.exit(0);
 }
 if (fs.existsSync(path.join(brandRoot, 'FAIL-' + ${JSON.stringify(name)}))) process.exit(1);
+if (!process.argv.includes('--dry-run')) require(${JSON.stringify(require.resolve('@omega.js/devkit/deploy-record'))}).recordDeploy({ dir: process.cwd(), target: ${JSON.stringify(name)} });
 `;
 }
 
@@ -199,16 +200,17 @@ exports.ensureTarget = async ({ projectDir }) => {
 
 /**
  * Stage a brand monorepo with a web target and a backend target (LISTED so the
- * web dir sorts before backend, proving the order comes from
- * TARGET_ORDER, not the directory listing), plus fake framework packages. The
- * config names a repo owner, because a snapshot-lane run derives its push
- * address from it.
+ * web dir sorts before backend: the order comes from TARGET_ORDER), plus fake
+ * framework packages. The config names a repo owner, since a snapshot-lane run
+ * derives its push address from it.
  *
  * @param {string[]} [extra] - Further target types to stage ('desktop', …), the
  *   surfaces that deploy TOGETHER after the backend.
+ * @param {object} [options]
+ * @param {boolean} [options.live] - Whether this computer has deployed the backend before (default true)
  * @returns {{ scratch: string, brand: string }} the staged tree
  */
-function stageBrand(extra = []) {
+function stageBrand(extra = [], { live = true } = {}) {
   const scratch = mkTmp('mgr-deploy-cmd-');
   const brand = path.join(scratch, 'brand');
   const types = ['web', 'backend', ...extra];
@@ -241,6 +243,7 @@ function stageBrand(extra = []) {
     fs.mkdirSync(binDir, { recursive: true });
     fs.symlinkSync(path.join(pkgDir, 'bin.js'), path.join(binDir, 'omega'));
   }
+  if (live) recordDeploy({ dir: brand, target: 'backend' });
 
   return { scratch, brand };
 }
@@ -556,7 +559,60 @@ describe('deploy-command', () => {
     // (commands/manage/walk.test.js pins the resolution), and deploy hand-picks nothing.
     assert.strictEqual(manageCalls[0].options.lane, 'boot');
     assert.strictEqual(manageCalls[0].options.service, undefined);
-    assert.ok(BOOT_SERVICES.includes('disperse'), 'the delivery services are the boot lane\'s');
+  });
+
+  // ─── The accounts after a brand's first backend deploy ────────────────
+  test('the first deploy of a backend from this computer ends with one run of the account service, after every target', async () => {
+    const { brand } = stageBrand(['desktop'], { live: false });
+
+    const code = await runDeployCommand(brand);
+
+    assert.strictEqual(code, undefined);
+    assert.deepStrictEqual(manageCalls.map(({ options }) => options.service), [undefined, 'account']);
+    assert.strictEqual(manageCalls[1].startDir, brand);
+    const rows = readCalls(brand, { all: true, phases: true });
+    assert.deepStrictEqual(rows.slice(0, -1).filter(({ phase }) => phase === 'end').map(({ name }) => name).sort(), ['backend', 'desktop', 'web']);
+    assert.strictEqual(rows.at(-1).name, 'account');
+  });
+
+  for (const [what, { live = false, sentinel, options = {}, code }] of Object.entries({
+    'one after it': { live: true },
+    'one whose backend fails': { sentinel: 'FAIL-backend', options: { 'continue-on-error': true, continueOnError: true }, code: 1 },
+    'one whose backend steps aside': { sentinel: 'SKIP-backend' },
+    'a dry run': { options: { 'dry-run': true, dryRun: true } },
+    'one of the website alone': { options: { target: 'web' } },
+  })) {
+    test(`a deploy that is no first one of a backend runs no account service: ${what}`, async () => {
+      const { brand } = stageBrand([], { live });
+      if (sentinel) fs.writeFileSync(path.join(brand, sentinel), '');
+
+      assert.strictEqual(await runDeployCommand(brand, options), code);
+
+      assert.deepStrictEqual(manageCalls.map(({ options: { service } }) => service), [undefined]);
+    });
+  }
+
+  test('a first deploy whose backend fails is none: the next one that ends well runs the account service', async () => {
+    const { brand } = stageBrand([], { live: false });
+    fs.writeFileSync(path.join(brand, 'FAIL-backend'), '');
+    assert.strictEqual(await runDeployCommand(brand), 1);
+    fs.rmSync(path.join(brand, 'FAIL-backend'));
+
+    assert.strictEqual(await runDeployCommand(brand), undefined);
+
+    assert.deepStrictEqual(manageCalls.map(({ options }) => options.service), [undefined, 'account']);
+  });
+
+  test('an account service that cannot finish fails the first deploy, which names the command that does', async (t) => {
+    const { brand } = stageBrand([], { live: false });
+    manageReport = ({ service }) => ({ hasErrors: service === 'account', results: {}, brand: {} });
+    t.after(() => { manageReport = { hasErrors: false, results: {}, brand: {} }; });
+
+    const { code, printed } = await runCapturingLog(t, brand);
+
+    assert.strictEqual(code, 1);
+    assert.ok(printed.includes('npx omega manage --service=account'), printed);
+    assert.ok(printed.includes('✓ backend'), 'the deploy itself still reads as it was');
   });
 
   test('--dry-run reaches the lane too — a planned deploy plans its delivery', async () => {

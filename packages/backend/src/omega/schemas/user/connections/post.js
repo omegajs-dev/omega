@@ -1,11 +1,8 @@
 export default() => ({
-  // `refresh` honors `uid` (an admin refreshing at the provider on a user's
-  // behalf); `tokenize` refuses it by name.
-  // No default either way: `settings.uid` set means the caller passed one.
+  // Refused by name. Keep the field declared and with no default: an undeclared key is
+  // stripped, so a caller's value would never reach that 400
   uid: { type: 'string' },
-  provider: { type: 'string' },  // Not required for tokenize (provider comes from encrypted state)
-  id: { type: 'string' },  // `refresh` only: the linked account's identity id, required once the user holds several
-  action: { type: 'string', default: 'tokenize', enum: ['tokenize', 'refresh'] },
-  code: { type: 'string' },  // Required for tokenize
-  encryptedState: { type: 'string' },  // Required for tokenize
+  // Both required, with a 400 of the route's own. The provider comes from the encrypted state
+  code: { type: 'string' },
+  encryptedState: { type: 'string' },
 });

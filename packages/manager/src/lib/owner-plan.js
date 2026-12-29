@@ -8,6 +8,7 @@
  */
 const chalk = require('chalk').default;
 
+const { givenPlan } = require('@omega.js/account/subscription');
 const { ensureDoc } = require('./ensure-doc.js');
 
 const SUBSCRIPTION_FIELD_PATHS = [
@@ -50,8 +51,7 @@ async function ensureOwnerPlan(context, { docPath, plan, planPath, label }) {
     // The shape of @omega.js/backend's user schema
     desired: {
       subscription: {
-        product: { id: plan.id, name: plan.name },
-        status: 'active',
+        ...givenPlan(plan),
         payment: {
           provider: 'internal',
           frequency: 'annually',

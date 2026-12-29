@@ -1,11 +1,11 @@
 /**
  * Port auto-allocation: classic defaults, probe at boot, bump +1 if taken. A pin (config
- * `ports` section) never bumps: a busy one throws. `hold` keeps a UDP socket on the number until
- * the process ends: every other run reads the port as taken, and a TCP server still gets it.
+ * `ports` section) never bumps: a busy one throws. Each answered port is this run's until the
+ * process ends, by a sign every other omega run asks for first: a UDP socket on `signOf(port)`.
  *
- * The RESOLVED map reaches sibling processes through `<projectDir>/.temp/ports.json` and
- * spawned children through `OMEGA_<NAME>_PORT`. The website's dev ORIGIN rides the same
- * file, because a port alone cannot say the protocol.
+ * The RESOLVED map reaches sibling processes through `<projectDir>/.temp/ports.json` (a run on
+ * test ports: `ports-test.json`) and spawned children through `OMEGA_<NAME>_PORT`. The website's
+ * dev ORIGIN rides the same file, because a port alone cannot say the protocol.
  *
  * Under local HTTPS a consumer targets `https` (the mkcert proxy), never `hosting`, the
  * proxy's INTERNAL plain-http port. docs/shared/config.md § Port auto-allocation.
@@ -33,19 +33,43 @@ const CLASSIC_PORTS = {
   hosting: 5002,
   storage: 9199,
   pubsub: 8085,
-  // The firebase emulator hub: firebase-tools' own fixed default, shared by
-  // every stack on the machine rather than allocated per run.
-  hub: 4400,
   ui: 4050,
+  // The five firebase-tools picks by itself unless its config names them. `websocket` is Firestore's.
+  hub: 4400,
+  logging: 4500,
+  eventarc: 9299,
+  tasks: 9499,
+  websocket: 9150,
   website: 4000,
   livereload: 35729,
   cdp: 9222,
 };
 
+// Every usual port of a local stack: the classics, and the inner ports behind the two HTTPS servers
+// (web's 4443, the backend's 5443).
+const LOCAL_PORTS = [...new Set([...Object.values(CLASSIC_PORTS), 4443, 5443])];
+
+// How far above the usual ports a test run starts to look, so it never takes one a developer's stack wants.
+const TEST_PORT_OFFSET = 20000;
+
+// How far from a port its sign is. Never the port itself: firebase-tools' macOS check
+// (`lsof -i :<port>`) lists a UDP socket too, and would refuse the run its own port.
+const SIGN_OFFSET = 10000;
+// A port with no room above has it below, by a distance of its own: a usual port's and its test port's
+// would else be one number.
+const HIGH_SIGN_OFFSET = -5000;
+const MAX_PORT = 65535;
+
+// The signs this process holds, port to open socket, and its looks under way (ownPort), port to answer.
+const signs = new Map();
+const looks = new Map();
+
 // firebase-tools keeps hosting off this port, free or not, and serves it on the next one
 const NO_HOSTING_PORT = 5001;
 
+// A run on test ports has a file of its own: it never writes over, reads or removes the one of `npm start`.
 const PORTS_FILE = 'ports.json';
+const TEST_PORTS_FILE = 'ports-test.json';
 
 // The dev website origin every surface assumes when no live website published
 // one: the classic port, over the protocol `omega dev` speaks by default (the
@@ -55,6 +79,12 @@ const CLASSIC_DEV_ORIGIN = `https://localhost:${CLASSIC_PORTS.website}`;
 // The bind errors that mean "this host has no such address family" (no IPv6),
 // which a probe reads as free rather than busy.
 const FAMILY_UNAVAILABLE = ['EADDRNOTAVAIL', 'EAFNOSUPPORT', 'EINVAL'];
+
+// The connect errors that mean nobody is there: a refusal, or no such address family.
+const NOBODY_ANSWERS = ['ECONNREFUSED', 'ENETUNREACH', ...FAMILY_UNAVAILABLE];
+
+// How long an address gets to answer. Windows tries a refused connection three times over, which takes it seconds.
+const ANSWER_LIMIT_MS = process.platform === 'win32' ? 4000 : 1000;
 
 /**
  * Attempt one bind (the probe primitive). On macOS/BSD, wildcard and
@@ -114,25 +144,45 @@ async function udpProbe(type, port) {
 }
 
 /**
- * Keep a port taken until this process ends: an open UDP socket nothing is sent on. The system
- * gives it to one program only and closes it with the process, a crash or a `kill -9` included.
- * It never keeps the process alive.
- * @param {number} port - The port to hold.
- * @returns {Promise<boolean>} True once the socket is open, false when another program was faster.
+ * The number of a port's "taken" sign: 10,000 above it, or 5,000 below for a port above 55,535.
+ * No usual port, test port or sign of either is on another's number.
+ * @param {number} port - The port.
+ * @returns {number}
  */
-async function holdPort(port) {
-  const { socket } = await openUdp('udp4', port);
-  if (!socket) return false;
+function signOf(port) {
+  return port + (port + SIGN_OFFSET > MAX_PORT ? HIGH_SIGN_OFFSET : SIGN_OFFSET);
+}
+
+/**
+ * Open a port's sign for this process: a UDP socket nothing is sent on. The system gives it to one
+ * program only and closes it with the process, a crash or a `kill -9` included. It never keeps the
+ * process alive.
+ * @param {number} port - The port.
+ * @returns {Promise<'opened'|'held'|'taken'>} Whether this call opened it, this process had it, or another program has it.
+ */
+async function openSign(port) {
+  if (signs.has(port)) return 'held';
+
+  const { socket } = await openUdp('udp4', signOf(port));
+  // Of two calls of this process at once the first has it by now, and it counts for both
+  if (!socket) return signs.has(port) ? 'held' : 'taken';
 
   socket.unref();
-  return true;
+  signs.set(port, socket);
+  return 'opened';
+}
+
+/** Give a port's sign back. Nothing to do for one a parent holds in this process's place. */
+function dropSign(port) {
+  signs.get(port)?.close();
+  signs.delete(port);
 }
 
 /**
  * Is this port free of any TCP listener? Four binds, all must succeed: 127.0.0.1, ::1, 0.0.0.0
  * and the bare `::` wildcard. On macOS/BSD specific-address and wildcard listeners coexist per
  * port, and so do the two wildcard families, so any single bind misses a holder. A host with no
- * IPv6 skips ::1. A run asks this alone about a port it holds itself, right before its server starts.
+ * IPv6 skips ::1. A run asks this alone right before its own server starts on the port.
  * @param {number} port - Port to probe.
  * @returns {Promise<boolean>} True when nothing listens on it over TCP.
  */
@@ -144,11 +194,11 @@ async function isTcpPortFree(port) {
 }
 
 /**
- * Is this port free for a dev server to take? The two UDP wildcards, then isTcpPortFree.
- * A UDP socket is another run's hold (holdPort), or one firebase-tools' macOS check
- * (`lsof -i :<port> -sTCP:LISTEN`) lists as taken. UDP goes first: a look at a held port stops
- * there and never binds the TCP port its run is about to serve on.
- * A host with no IPv6 skips the UDP `::`.
+ * Is no program on this port? The two UDP wildcards, then isTcpPortFree. A UDP socket counts,
+ * since firebase-tools' macOS check (`lsof -i :<port> -sTCP:LISTEN`) lists it as taken.
+ * A host with no IPv6 skips the UDP `::`. It never counts a sign, another run's or this one's:
+ * resolvePorts asks for that. The look takes the port for a moment, so a run asks it only about one
+ * it has the sign of, and isPortQuiet about any other.
  * @param {number} port - Port to probe.
  * @returns {Promise<boolean>} True when the port is free.
  */
@@ -156,6 +206,36 @@ async function isPortFree(port) {
   return (await udpProbe('udp4', port))
     && (await udpProbe('udp6', port))
     && isTcpPortFree(port);
+}
+
+/**
+ * Does nobody answer at one address of this machine? No answer in time is a server that is busy or stuck.
+ * @param {string} host - The address, by number: a name can stand for one of the two loopbacks alone.
+ * @param {number} port - Port to ask.
+ * @returns {Promise<boolean>} True on a refusal, or on a host without the address family.
+ */
+function isAddressQuiet(host, port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host, timeout: ANSWER_LIMIT_MS });
+    const answer = (quiet) => {
+      socket.destroy();
+      resolve(quiet);
+    };
+    socket.once('connect', () => answer(false));
+    socket.once('timeout', () => answer(false));
+    socket.once('error', ({ code }) => answer(NOBODY_ANSWERS.includes(code)));
+  });
+}
+
+/**
+ * Does no server answer on this port of this machine? A connection to each loopback address, closed at
+ * once: it takes no port, so it may ask about one another run is about to serve on.
+ * @param {number} port - Port to ask.
+ * @returns {Promise<boolean>} True when nothing answers.
+ */
+async function isPortQuiet(port) {
+  const quiet = await Promise.all(['127.0.0.1', '::1'].map((host) => isAddressQuiet(host, port)));
+  return quiet.every(Boolean);
 }
 
 /**
@@ -185,57 +265,133 @@ function noHostingPortError(pinnedVia) {
  * The refusal of a pinned port something else already holds.
  * @param {number} port - The pinned port.
  * @param {string} pinnedVia - Where the pin was made: `--port`, or `config ports.<name>`.
+ * @param {object} [options]
+ * @param {boolean} [options.pair] - It takes the next port too (resolvePorts' `pairs`), which may be the held one.
  * @returns {Error}
  */
-function takenPortError(port, pinnedVia) {
-  return new Error(`Port ${port} (pinned via ${pinnedVia}) is already in use: free it or pick another`);
+function takenPortError(port, pinnedVia, { pair = false } = {}) {
+  const next = pair ? `, or ${port + 1} is, where firebase puts the functions` : '';
+  return new Error(`Port ${port} (pinned via ${pinnedVia}) is already in use${next}: free it or pick another`);
 }
 
 /**
- * Resolve a port map: a wanted port keeps its value when free, and bumps +1 until free when taken.
+ * Whether a run is on test ports: the one switch, for where it looks for its ports and which file it keeps them in.
+ * @param {object} [env] - Read for `OMEGA_TEST_PORTS` (defaults to process.env).
+ * @returns {boolean}
+ */
+function onTestPorts(env = process.env) {
+  return env.OMEGA_TEST_PORTS === 'true';
+}
+
+/**
+ * Where the search for a wanted port starts: a usual port's test number in a run on test ports, else the port.
+ * @param {number} port - The wanted port.
+ * @param {object} [options]
+ * @param {object} [options.env] - As onTestPorts reads it.
+ * @returns {number}
+ */
+function searchStart(port, { env } = {}) {
+  return onTestPorts(env) && LOCAL_PORTS.includes(port) ? port + TEST_PORT_OFFSET : port;
+}
+
+/**
+ * The line that names the ports a start moved off.
+ * @param {string[]} bumped - The names that moved, as resolvePorts answers them.
+ * @param {object} ports - The resolved map.
+ * @returns {string}
+ */
+function movedPortsLine(bumped, ports) {
+  return `Ports in use, moved: ${bumped.map((name) => `${name} to ${ports[name]}`).join(', ')}`;
+}
+
+/**
+ * Make a port this run's own: its sign, then a look for a program on it. The sign comes first, since the look
+ * binds the port, which would take it from a run that has it and is about to serve on it. With a program on it
+ * the sign goes back, if this look opened it, for whoever wants the port once that program ends.
+ * Two calls of this process at once share one look: each would else find the other's bind.
+ * @param {number} port - The port.
+ * @param {boolean} given - A parent keeps it for this run, so its sign may be the parent's.
+ * @returns {Promise<boolean>} True when the port is free for this run.
+ */
+function ownPort(port, given) {
+  if (!looks.has(port)) {
+    looks.set(port, (async () => {
+      const sign = await openSign(port);
+      if (sign === 'taken' && !given) return false;
+      if (await isPortFree(port)) return true;
+      if (sign === 'opened') dropSign(port);
+      return false;
+    })().finally(() => looks.delete(port)));
+  }
+  return looks.get(port);
+}
+
+/**
+ * Resolve a port map: a wanted port keeps its value when free, and bumps +1 until free. Each is this run's own (ownPort) until the process ends.
  * @param {object} options
  * @param {object} options.wanted - Name → desired port.
  * @param {object} [options.pins] - Name → port from config `ports`, used verbatim.
- * @param {Set<number>} [options.claimed] - Ports already claimed in this process run,
- *   shared across resolvePorts calls so two names never land on one number.
+ * @param {Set<number>} [options.claimed] - Ports no name may land on, shared across calls; each answer joins it.
  * @param {string[]} [options.hosting] - The names firebase serves hosting on, kept off NO_HOSTING_PORT.
- * @param {boolean} [options.hold] - Keep each answered port taken until this process ends (holdPort).
- * @returns {Promise<{ ports: object, bumped: string[] }>} Map + the names that moved.
- * @throws {Error} When a pinned port is busy, or one firebase never serves hosting on.
+ * @param {string[]} [options.pairs] - The names that take the next port too: `firebase serve` puts the functions there.
+ * @param {number[]} [options.given] - Ports a parent keeps for this run: free for it, though the parent has the sign.
+ * @param {object} [options.env] - As onTestPorts reads it.
+ * @returns {Promise<{ ports: object, bumped: string[] }>} Map + the names that moved. Throws on a pin that cannot be had.
  */
-async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = ['hosting'], hold = false }) {
+async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = ['hosting'], pairs = [], given = [], env }) {
   const ports = {};
   const bumped = [];
-  // With `hold` a port counts as free only once this run has it: another may take it right after the check
-  const take = async (port) => (await isPortFree(port)) && (!hold || holdPort(port));
+
+  // One port, or a pair, whose first goes back when the second is taken
+  const take = async (port, pair) => {
+    if (claimed.has(port)) return false;
+    claimed.add(port);
+
+    const had = signs.has(port) || looks.has(port);
+    if (await ownPort(port, given.includes(port))) {
+      if (!pair || (await take(port + 1, false))) return true;
+      if (!had) dropSign(port);
+    }
+    claimed.delete(port);
+    return false;
+  };
 
   for (const [name, wantedPort] of Object.entries(wanted)) {
     const pin = pins[name];
+    const pair = pairs.includes(name);
     const neverServed = (port) => port === NO_HOSTING_PORT && hosting.includes(name);
 
     if (typeof pin === 'number') {
       if (neverServed(pin)) throw noHostingPortError(`config ports.${name}`);
-      if (claimed.has(pin) || !(await take(pin))) {
-        throw takenPortError(pin, `config ports.${name}`);
-      }
+      if (!(await take(pin, pair))) throw takenPortError(pin, `config ports.${name}`, { pair });
       ports[name] = pin;
-      claimed.add(pin);
       continue;
     }
 
-    let candidate = wantedPort;
-    while (neverServed(candidate) || claimed.has(candidate) || !(await take(candidate))) {
+    const start = searchStart(wantedPort, { env });
+    let candidate = start;
+    while (neverServed(candidate) || !(await take(candidate, pair))) {
       candidate += 1;
     }
 
-    if (candidate !== wantedPort) {
+    if (candidate !== start) {
       bumped.push(name);
     }
     ports[name] = candidate;
-    claimed.add(candidate);
   }
 
   return { ports, bumped };
+}
+
+/**
+ * The ports file of whoever writes or reads it: a run on test ports has one of its own.
+ * @param {string} projectDir - The project directory (owns `.temp/`).
+ * @param {object} [options]
+ * @param {object} [options.env] - The writer's or the reader's, as onTestPorts reads it.
+ * @returns {string} Its path.
+ */
+function portsFile(projectDir, { env } = {}) {
+  return path.join(projectDir, '.temp', onTestPorts(env) ? TEST_PORTS_FILE : PORTS_FILE);
 }
 
 /**
@@ -243,11 +399,12 @@ async function resolvePorts({ wanted, pins = {}, claimed = new Set(), hosting = 
  * @param {string} projectDir - The project directory (owns `.temp/`).
  * @param {object} ports - Resolved name → port map.
  * @param {object} [facts] - Resolved non-port facts published beside the map
- *   ({ origin }, the website's resolved dev origin — protocol included).
+ *   ({ origin }, the website's resolved dev origin, protocol included).
+ * @param {object} [options] - `env`, as portsFile takes it.
  * @returns {string} The file path written.
  */
-function writePortsFile(projectDir, ports, facts = {}) {
-  const file = path.join(projectDir, '.temp', PORTS_FILE);
+function writePortsFile(projectDir, ports, facts = {}, options) {
+  const file = portsFile(projectDir, options);
   writeJson(file, { ports, ...facts, pid: process.pid, startedAt: new Date().toISOString() });
   return file;
 }
@@ -257,14 +414,13 @@ function writePortsFile(projectDir, ports, facts = {}) {
  * beside it). Returns null when absent, unparseable, or stale (the writing
  * process has exited).
  * @param {string} projectDir - The project directory.
+ * @param {object} [options] - `env`, as portsFile takes it.
  * @returns {object|null} The parsed payload, or null.
  */
-function readPortsData(projectDir) {
-  const file = path.join(projectDir, '.temp', PORTS_FILE);
-
+function readPortsData(projectDir, options) {
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    parsed = JSON.parse(fs.readFileSync(portsFile(projectDir, options), 'utf8'));
   } catch (error) {
     return null;
   }
@@ -282,23 +438,31 @@ function readPortsData(projectDir) {
  * Read a live ports file. Returns null when absent, unparseable, or stale
  * (the writing process has exited).
  * @param {string} projectDir - The project directory.
+ * @param {object} [options] - `env`, as portsFile takes it.
  * @returns {object|null} The resolved name → port map, or null.
  */
-function readPortsFile(projectDir) {
-  const data = readPortsData(projectDir);
+function readPortsFile(projectDir, options) {
+  const data = readPortsData(projectDir, options);
   return data ? data.ports : null;
 }
 
 /**
- * Remove the ports file (clean shutdown).
+ * The map of whatever stack runs in a target, for one who joins it or must stay out of its way: the one of
+ * `npm start` first, else a test run's.
  * @param {string} projectDir - The project directory.
+ * @returns {object|null} The resolved name → port map, or null when neither runs.
  */
-function clearPortsFile(projectDir) {
-  try {
-    fs.unlinkSync(path.join(projectDir, '.temp', PORTS_FILE));
-  } catch (error) {
-    // Absent is fine.
-  }
+function readRunningPorts(projectDir) {
+  return readPortsFile(projectDir, { env: {} }) || readPortsFile(projectDir, { env: { OMEGA_TEST_PORTS: 'true' } });
+}
+
+/**
+ * Remove the ports file (clean shutdown), when this process wrote it: another run's stays.
+ * @param {string} projectDir - The project directory.
+ * @param {object} [options] - `env`, as portsFile takes it.
+ */
+function clearPortsFile(projectDir, options) {
+  if (readPortsData(projectDir, options)?.pid === process.pid) fs.rmSync(portsFile(projectDir, options), { force: true });
 }
 
 /**
@@ -308,13 +472,14 @@ function clearPortsFile(projectDir) {
  * Read at USE time, never once at boot: a boot-time read races the sibling that has not
  * booted yet and goes stale the moment an emulator restarts on new numbers.
  * @param {string} targetDir - The reading target's root (its own file is skipped).
+ * @param {object} [options] - `env`, as portsFile takes it.
  * @returns {object} Merged name → port map.
  */
-function readSiblingPorts(targetDir) {
+function readSiblingPorts(targetDir, options) {
   const merged = {};
 
   for (const dir of siblingTargetDirs(targetDir)) {
-    Object.assign(merged, readPortsFile(dir) || {});
+    Object.assign(merged, readPortsFile(dir, options) || {});
   }
 
   return merged;
@@ -329,11 +494,12 @@ function readSiblingPorts(targetDir) {
  * Read at USE time like readSiblingPorts, and null when no sibling is live —
  * the caller falls back to the classic assumption and says so.
  * @param {string} targetDir - The reading target's root (its own file is skipped).
+ * @param {object} [options] - `env`, as portsFile takes it.
  * @returns {string|null} The published origin, or null.
  */
-function readSiblingOrigin(targetDir) {
+function readSiblingOrigin(targetDir, options) {
   for (const dir of siblingTargetDirs(targetDir)) {
-    const origin = readPortsData(dir)?.origin;
+    const origin = readPortsData(dir, options)?.origin;
     if (origin) {
       return origin;
     }
@@ -422,16 +588,24 @@ function envPorts({ env = process.env } = {}) {
 module.exports = {
   CLASSIC_PORTS,
   CLASSIC_DEV_ORIGIN,
+  LOCAL_PORTS,
+  TEST_PORT_OFFSET,
   FAMILY_UNAVAILABLE,
   isPortFree,
   isTcpPortFree,
+  isPortQuiet,
+  signOf,
   lostPortError,
   NO_HOSTING_PORT,
   noHostingPortError,
   takenPortError,
+  onTestPorts,
+  searchStart,
+  movedPortsLine,
   resolvePorts,
   writePortsFile,
   readPortsFile,
+  readRunningPorts,
   clearPortsFile,
   readSiblingPorts,
   readSiblingOrigin,

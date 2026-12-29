@@ -5,24 +5,24 @@
  *
  * Port: 4000 plus this target's position among the web targets; a taken port
  * bumps. `--port` or config `ports.website` PINS it: busy is a hard error.
- * The run holds it to its end; lost to another program all the same, the run ends.
+ * It is this run's to its end; lost to a program that is no omega run, the run ends.
  * A sibling backend's live ports are read PER RESPONSE, never at boot: a backend
  * that boots after this server, or restarts onto bumped ports, is the normal
  * case. `--local` links the monorepo first (docs/shared/local-dev.md).
  */
-const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const { refreshLiveManifest } = require('../live-manifest.js');
 const {
-  CLASSIC_PORTS, isTcpPortFree, lostPortError, takenPortError, resolvePorts, envPort,
+  CLASSIC_PORTS, isTcpPortFree, lostPortError, takenPortError, searchStart, movedPortsLine, resolvePorts, envPort,
   readSiblingPorts, writePortsFile, clearPortsFile,
   hasOmegaConfig, loadConfig, targetPortOffset,
 } = require('@omega.js/config');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { isPlainObject } = require('@omega.js/config/merge');
+const { cleanDirs } = require('@omega.js/devkit/clean-dirs');
 const { emitIcons } = require('@omega.js/devkit/icons');
 const { watchEnvChain } = require('@omega.js/devkit/env-watch');
 const { ensureLocalHttpsCerts, startLocalHttpsProxy, mkcertInstallHint } = require('@omega.js/devkit/local-https');
@@ -40,6 +40,7 @@ const { devImageFallback } = require('../imagemin.js');
 const { configureOmega } = require('../engine.js');
 const reads = require('@omega.js/devkit/reads');
 const { reconcileSampleContent } = require('../sample-content.js');
+const { localPicturesDir, watchLocalPosts, watchLocalPictures } = require('../local-content.js');
 const { assetLayers, frameworkDirs, layerRoots } = require('../layers.js');
 const { SECTION_DIRS } = require('../sections.js');
 const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
@@ -84,7 +85,7 @@ module.exports = async function (options) {
   const projectPackage = jetpack.read(path.join(paths.root, 'package.json'), 'json');
   const version = projectPackage?.version;
   const clientEntry = resolveClientEntry();
-  const { port, wanted, bumped } = await resolveWebsitePort(paths.root, Number(options.port) || null, { env });
+  const { port, bumped } = await resolveWebsitePort(paths.root, Number(options.port) || null, { env });
 
   // HTTPS (same contract as the backend's serve/emulator): the PUBLIC website
   // port speaks TLS through the shared mkcert proxy; eleventy sits on an
@@ -112,7 +113,7 @@ module.exports = async function (options) {
 
   // LIVE, never a snapshot: both the baked page chrome and the auth-emulator
   // proxy resolve the sibling backend's map at use time.
-  const devPorts = devPortsOption(paths.root, port, origin);
+  const devPorts = devPortsOption(paths.root, port, origin, { env });
   const authPort = () => devPorts().ports.auth;
 
   // The layer options every asset lane below reads (layers.js), from the Eleventy
@@ -139,7 +140,7 @@ module.exports = async function (options) {
   samples.removed.forEach((collectionDir) => logger.log(`Sample content: ${collectionDir} is yours now — materialized samples removed`));
 
   // ---- Fresh output + dev assets
-  fs.rmSync(paths.out, { recursive: true, force: true });
+  cleanDirs([paths.out]);
 
   const build = (only) => buildAssets({
     ...assetRoots,
@@ -151,9 +152,12 @@ module.exports = async function (options) {
     env,
   });
 
-  // Static assets (the derived brand image + src/assets) resolve up front:
-  // the manifest's favicon flag depends on what will ship
-  const staticDirs = await resolveStaticDirs({ brandRoot, companyRoot, assetsDir: paths.assets, name: siteData.brand.name, log: (line) => logger.log(line) });
+  // Static assets (the derived brand image + src/assets + the local posts' pictures)
+  // resolve up front: the manifest's favicon flag depends on what will ship
+  const staticReadAt = Date.now();
+  const staticDirs = await resolveStaticDirs({
+    brandRoot, companyRoot, assetsDir: paths.assets, localPictures: localPicturesDir(paths.src), name: siteData.brand.name, log: (line) => logger.log(line),
+  });
 
   const assetsReadAt = Date.now();
   const manifest = await build();
@@ -186,8 +190,8 @@ module.exports = async function (options) {
   };
   await buildSw();
 
-  // Copied once at boot; they change rarely, so no watcher (restart to pick
-  // up new ones)
+  // Copied once at boot; they change rarely, so no watcher but the local posts'
+  // pictures' below (restart to pick up new ones)
   copyStaticAssets({ staticDirs, outDir: paths.out });
 
   // Runtime icon set (/assets/icons/) — the browser-side auto-renderer fetches
@@ -268,10 +272,12 @@ module.exports = async function (options) {
     manifest,
     manifestPath: paths.manifest,
   });
+  watchLocalPictures({ consumerDir: paths.src, outDir: paths.out, since: staticReadAt, onCopied: () => elev.eleventyServe.reload({}) });
 
   await watchInBatches(elev, { since: pagesReadAt });
+  watchLocalPosts({ consumerDir: paths.src, since: pagesReadAt, tell: (file, event) => elev.watcher.poke(file, event) });
   try {
-    await startServers(elev, port, httpsCerts);
+    await startServers(elev, port, httpsCerts, { env });
   } catch (error) {
     // A dev loop with no server has nothing left to do, whatever still runs
     logger.error(error.lostPort ? error.message : error);
@@ -281,11 +287,11 @@ module.exports = async function (options) {
   // Publish the PUBLIC website port for sibling tools (the internal eleventy port
   // is plumbing) and retract it on shutdown. The ORIGIN rides along, because a
   // sibling reading `website: 4000` cannot know whether this run speaks TLS.
-  writePortsFile(paths.root, { website: port }, { origin });
-  process.on('exit', () => clearPortsFile(paths.root));
+  writePortsFile(paths.root, { website: port }, { origin }, { env });
+  process.on('exit', () => clearPortsFile(paths.root, { env }));
 
   if (bumped) {
-    logger.log(`Port ${wanted} was taken, bumped to ${port}`);
+    logger.log(movedPortsLine(['website'], { website: port }));
   }
   logger.log(`Dev server: ${httpsCerts ? 'https' : 'http'}://localhost:${port}`);
 };
@@ -295,19 +301,21 @@ module.exports = async function (options) {
  * @param {object} elev - The Eleventy instance, its watch listening
  * @param {number} port - The public website port
  * @param {{ key: string, cert: string }|null} httpsCerts - The mkcert pair, null for plain http
+ * @param {object} options
+ * @param {object} options.env - The run's environment, as resolvePorts reads it
  * @returns {Promise<void>} Rejects with lostPortError when another program took the public port since it was resolved
  */
-async function startServers(elev, port, httpsCerts) {
+async function startServers(elev, port, httpsCerts, { env }) {
   if (httpsCerts) {
-    // Picked now, not with the public port: nobody is told this one, so it needs no holding through the build
-    const { ports } = await resolvePorts({ wanted: { internal: 4443 }, claimed: new Set([port]) });
+    // Picked now, not with the public port: nobody is told this one, so it may wait for the build
+    const { ports } = await resolvePorts({ wanted: { internal: 4443 }, claimed: new Set([port]), env });
     const targetPort = await listenOn(elev, ports.internal);
     await startLocalHttpsProxy({ port, targetPort, certs: httpsCerts, log: (line) => logger.log(line) });
     return;
   }
 
   // The check covers what the port it took cannot show: on macOS a program on 127.0.0.1 alone and
-  // Eleventy's server share one with no error. TCP alone: the UDP socket on it is this run's own hold
+  // Eleventy's server share one with no error. TCP alone, which is all this server needs
   if (!(await isTcpPortFree(port)) || (await listenOn(elev, port)) !== port) throw lostPortError(port, 'website');
 }
 
@@ -672,35 +680,37 @@ function applyDevSiteUrl(siteData, origin) {
 /**
  * Resolve the website port through the allocator. An explicit `--port`
  * flag or a config `ports.website` entry PINS the port (busy = hard error);
- * otherwise start from OMEGA_WEBSITE_PORT (a parent that already allocated)
- * or the classic 4000 and bump +1 while taken. The port is held until this process ends.
+ * otherwise start from OMEGA_WEBSITE_PORT (a parent that already allocated, and
+ * keeps that port for this run) or the classic 4000 and bump +1 while taken.
  * @param {string} root - the target root
  * @param {number|null} [flagPort] - the `--port` flag
  * @param {object} [options]
  * @param {object} [options.env] - the environment naming that port, and the config's (default: process.env)
- * @returns {Promise<{ port: number, wanted: number, bumped: boolean }>} `wanted`: where an unpinned port starts from
+ * @returns {Promise<{ port: number, bumped: boolean }>} `bumped`: whether an unpinned port moved
  */
 async function resolveWebsitePort(root, flagPort, { env } = {}) {
   const configPin = flagPort ? null : loadPortPins(root, { env }).website;
   const pins = typeof configPin === 'number' ? { website: configPin } : {};
 
   const wanted = flagPort || websiteWantedPort(root, { env });
-  const { ports, bumped } = await resolvePorts({ wanted: { website: wanted }, pins, hold: true });
+  const given = [envPort('website', { env })].filter(Boolean);
+  // No env: a flag stays where it is typed in a test run too, and the port wanted without one is a test port already
+  const { ports, bumped } = await resolvePorts({ wanted: { website: wanted }, pins, given, env: {} });
   // The flag is no config pin, so a move off it is refused here, in the flag's own name
   if (flagPort && bumped.length > 0) throw takenPortError(flagPort, '--port');
 
-  return { port: ports.website, wanted, bumped: bumped.length > 0 };
+  return { port: ports.website, bumped: bumped.length > 0 };
 }
 
 /**
  * The wanted (pre-allocator) website port: OMEGA_WEBSITE_PORT (a parent that
- * already allocated) or the classic 4000, plus this target's deterministic
- * offset (a brand's Nth web target wants base + its position among the web
- * targets, so N web targets dev side-by-side off the same base). Lenient like
+ * already allocated) or the classic 4000 (24000 on test ports), plus this target's
+ * deterministic offset (a brand's Nth web target wants base + its position among the
+ * web targets, so N web targets dev side-by-side off the same base). Lenient like
  * loadPortPins: no config means no offset. `env` as resolveWebsitePort takes it.
  */
 function websiteWantedPort(root, { env } = {}) {
-  const base = envPort('website', { env }) || CLASSIC_PORTS.website;
+  const base = envPort('website', { env }) || searchStart(CLASSIC_PORTS.website, { env });
 
   try {
     if (!hasOmegaConfig(root)) {
@@ -737,14 +747,16 @@ function loadPortPins(root, { env }) {
  * @param {string} root - this target's root (its own ports file is skipped)
  * @param {number} port - the resolved website port
  * @param {string} origin - the resolved website origin (devWebsiteOrigin)
+ * @param {object} [options]
+ * @param {object} [options.env] - the run's environment, which says whose backend is read (default: process.env)
  * @returns {function} () => the dev chrome object
  */
-function devPortsOption(root, port, origin) {
+function devPortsOption(root, port, origin, { env } = {}) {
   return () => ({
     // The classic map from @omega.js/config is the FLOOR, under the sibling
     // backend's live ports and this server's own, so a page always receives a
     // COMPLETE map and @omega.js/client needs no copy of the defaults.
-    ports: { ...CLASSIC_PORTS, ...readSiblingPorts(root), website: port },
+    ports: { ...CLASSIC_PORTS, ...readSiblingPorts(root, { env }), website: port },
     origin,
     authEmulatorProxy: true,
   });

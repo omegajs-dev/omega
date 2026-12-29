@@ -69,7 +69,7 @@ const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * collisions). Sources that don't exist are dropped.
  * @param {object} options
  * @param {string|null} options.brandRoot - brand monorepo root, null for a framework used alone; `companyRoot` is its company tree
- * @param {string} options.assetsDir - the consumer's src/assets
+ * @param {string} options.assetsDir - the consumer's src/assets; `localPictures`, which `omega dev` alone names, are laid over it (localPicturesDir)
  * @param {string} [options.name] - the brand name the derived webmanifest carries
  * @param {string} [options.coreDir] - the framework core layer (default: packaged core)
  * @param {function} [options.log] - progress logger (message: string)
@@ -93,6 +93,8 @@ async function resolveStaticDirs(options) {
     if (name.startsWith('.') || name === 'images' || PIPELINE_LANES.has(name)) continue;
     entries.push({ src: path.join(options.assetsDir, name), dest: `assets/${name}` });
   }
+
+  if (options.localPictures) entries.push({ src: options.localPictures, dest: 'assets/images' });
 
   return entries.filter((entry) => jetpack.exists(entry.src));
 }

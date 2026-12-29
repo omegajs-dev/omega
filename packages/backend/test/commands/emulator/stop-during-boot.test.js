@@ -1,16 +1,16 @@
 /**
- * Test: a stop that lands while the emulator still boots, a boot that loses a
- * port or dies, and an emulator that ends by itself. The real verb in a process
- * of its own over a scratch target, its ports its own and `firebase` a stand-in.
- * The spawn, the process groups, the pid record, the sweep and the ports are
- * real; the machine-wide orphan reap, the framework watch and the shared ports'
- * half of the sweep, which reach past the target, stand down.
+ * Test: a boot beside another brand's, a stop that lands while the emulator still
+ * boots, a boot that loses a port or dies, and an emulator that ends by itself.
+ * The real verb in a process of its own over a scratch target, its ports its own
+ * and `firebase` a stand-in. The spawn, the process groups, the pid record, the
+ * sweep and the ports are real; the machine-wide orphan reap and the framework
+ * watch, which reach past the target, stand down.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, start, alive, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { backendTarget, freePins, holdPort, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { describe, test, start, alive, mkTmp, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { EMULATORS, backendTarget, holdPort, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
 const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
 const { isPortFree } = require('../../../dist/vendor/config/index.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
@@ -28,9 +28,9 @@ emulator.terminateOrphanedEmulatorProcesses = async function (...args) {
   await orphans.apply(this, args);
   fs.writeFileSync('port-wait', '');
 };
-emulator.terminateRecordedEmulatorProcesses = async function (ports, options) {
+emulator.terminateRecordedEmulatorProcesses = async function (...args) {
   await new Promise((resolve) => setTimeout(resolve, Number(process.env.SWEEP_MS)));
-  const held = await sweep.call(this, ports, { ...options, sweepShared: false });
+  const held = await sweep.apply(this, args);
   fs.writeFileSync('swept', '');
   return held;
 };
@@ -43,8 +43,11 @@ echo $$ >> boots
 ${body}
 `);
 
+// Where a boot on the ports of tests publishes them.
+const PORTS_FILE = '.temp/ports-test.json';
+
 // The jar a boot got as far as: in a process group of its own, named as firebase-tools names one, on the port it was given.
-const JAR = `const { ports } = JSON.parse(require('node:fs').readFileSync('.temp/ports.json', 'utf8'));
+const JAR = `const { ports } = JSON.parse(require('node:fs').readFileSync('${PORTS_FILE}', 'utf8'));
 require('node:fs').appendFileSync('jars', process.pid + '\\n');
 require('node:net').createServer().listen(ports.firestore, '127.0.0.1', () => require('node:fs').writeFileSync('jar.pid', String(process.pid)));`;
 
@@ -82,16 +85,16 @@ while :; do sleep 0.05; done`;
  * Start a verb over a fresh target and wait until its first firebase is booting.
  * @param {object} t - The case; its end ends whatever of the run is left
  * @param {string[]} argv - The verb and its flags
- * @param {{firebase: string, sweepMs?: number, files?: object}} options - The stand-in's body once it has named its pid, how long each sweep is held up, and more files of the target
+ * @param {{firebase: string, ports?: object, sweepMs?: number, files?: object}} options - The stand-in's body once it has named its pid, the ports its
+ *   firebase.json names, free ones of its own by default, how long each sweep is held up, and more files of the target
  * @returns {Promise<{run: object, wrote: function(string): boolean, boots: function(): number[], jars: function(): number[], at: function(string): string, ports: function(): object}>} The run, its
  *   target's files, each firebase's pid and each jar's in boot order, and the ports the boot took by name, which a boot that has ended retracted
  */
-async function bootingVerb(t, argv, { firebase, sweepMs = 0, files = {} }) {
-  const ports = await freePins();
+async function bootingVerb(t, argv, { firebase, ports, sweepMs = 0, files = {} }) {
   const dir = backendTarget({
     'firebase.json': JSON.stringify({
       firestore: { rules: 'dist/firestore.rules' },
-      emulators: emulatorsOn(ports),
+      emulators: emulatorsOn(ports ?? await freePorts(EMULATORS)),
     }),
     'test/ran.test.js': MARK_SUITE,
     'cli.js': CLI,
@@ -116,8 +119,20 @@ async function bootingVerb(t, argv, { firebase, sweepMs = 0, files = {} }) {
   });
 
   await t.waitFor(() => assert.match(run.output(), /the stand-in is booting/), { timeout: SPAWN_TIMEOUT, interval: 50 });
-  return { run, boots, jars, at, wrote: (name) => fs.existsSync(at(name)), ports: () => JSON.parse(fs.readFileSync(at('.temp/ports.json'), 'utf8')).ports };
+  return { run, boots, jars, at, wrote: (name) => fs.existsSync(at(name)), ports: () => JSON.parse(fs.readFileSync(at(PORTS_FILE), 'utf8')).ports };
 }
+
+describe('two brands whose firebase.json names the same ports', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
+  test('share none when the second starts before the first has opened one', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    // A firebase that opens no port and stays until its run is ended
+    const waiting = { firebase: "echo 'the stand-in is booting'\nexec tail -f /dev/null", ports: await freePorts(EMULATORS) };
+    const first = await bootingVerb(t, IDLE, waiting);
+    const second = await bootingVerb(t, IDLE, waiting);
+
+    const taken = Object.values(first.ports());
+    assert.deepStrictEqual(Object.entries(second.ports()).filter(([, port]) => taken.includes(port)), []);
+  });
+});
 
 describe('a stop while the emulator still boots', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
   test('omega test waits its whole sweep out, and every port of the boot is free when it exits', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
@@ -165,7 +180,7 @@ describe('a stop while the emulator still boots', { skip: process.platform === '
 });
 
 describe('a firebase that dies before it is ready', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
-  // What firebase-tools logs when an emulator whose port it picked itself, Eventarc's say, loses that port to another stack
+  // What firebase-tools logs when one of its servers loses its port to another stack, here a port the boot did not name
   const LOST_TO_A_STACK = '[debug] Error: listen EADDRINUSE: address already in use 127.0.0.1:9300\n    at Server.setupListenHandle [as _listen2] (node:net:2390:16)\n';
   // What java prints at every start while its options variables are set, here with an option that names an error class
   const JAVA_OPTIONS_LINES = `NOTE: Picked up JDK_JAVA_OPTIONS: -XX:+ExitOnOutOfMemoryError
@@ -183,9 +198,10 @@ Picked up JAVA_TOOL_OPTIONS: -XX:+ExitOnOutOfMemoryError
   });
 
   test('on a port another stack bound first, that only its debug log names, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    // It logs where firebase-tools does: at the path it is told, else beside where it was started
     const { run, boots } = await bootingVerb(t, IDLE, {
       firebase: firstBoot(`echo 'Error: An unexpected error has occurred.'
-  printf '%s' '${LOST_TO_A_STACK}' >> firebase-debug.log
+  printf '%s' '${LOST_TO_A_STACK}' >> "\${FIREBASE_DEBUG_PATH:-firebase-debug.log}"
   exit 2`),
     });
     await t.waitFor(() => assert.match(run.output(), /Emulator ready/), { timeout: SPAWN_TIMEOUT, interval: 50 });
@@ -247,7 +263,7 @@ Picked up JAVA_TOOL_OPTIONS: -XX:+ExitOnOutOfMemoryError
 
   test('on a fault in its config fails at once with its own message, whatever an earlier run left in the debug logs', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots } = await bootingVerb(t, IDLE, {
-      files: { 'firebase-debug.log': LOST_TO_A_STACK, 'firestore-debug.log': jarLog(BIND_LOST) },
+      files: { 'logs/firebase-debug.log': LOST_TO_A_STACK, 'firestore-debug.log': jarLog(BIND_LOST) },
       firebase: "echo 'the stand-in is booting'\necho 'Error: Invalid project configuration'\nexit 1",
     });
     const { status } = await run.done;
@@ -264,7 +280,7 @@ describe('a firebase that says it is ready on a port it lost', { skip: process.p
     pubsub: `printf '%s' '${jarLog(BIND_LOST)}' > pubsub-debug.log`,
     // Hosting took the port after its own, which it says in one piece with the ready line. The boot turns colour on,
     // and `node -p` would colour the number.
-    hosting: `given=$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(".temp/ports.json", "utf8")).ports.hosting))')
+    hosting: `given=$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync("${PORTS_FILE}", "utf8")).ports.hosting))')
   printf '✔  hosting[demo-runner]: Local server: http://127.0.0.1:%s\\n✔  All emulators ready!\\n' "$((given + 1))"`,
   };
 

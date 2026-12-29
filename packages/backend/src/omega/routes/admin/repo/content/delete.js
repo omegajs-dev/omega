@@ -1,36 +1,27 @@
 /**
- * DELETE /admin/repo/content - Delete a file of a website from the GitHub repo
- * Admin/blogger endpoint to take one file away on both branches, as POST writes it to both.
- * It starts no build, as POST starts none
+ * DELETE /admin/repo/content - Delete one file of a website
+ * Admin/blogger endpoint to take a file away wherever POST wrote it. It starts no build,
+ * as POST starts none
  */
 import path from 'node:path/posix';
 import { cmsWriteContext, sitePath } from '../../../../helpers/web-target.js';
-import { wholeFolder } from '../../../../helpers/post-files.js';
-import { removeFilesBothBranches } from '../../lib/deploy-branch.js';
+import { wholeFolder, failureCode } from '../../../../helpers/site-files/index.js';
 
-export default async ({ ctx, omega, user, data, analytics }) => {
-  // The brand's own repo, and WHICH website inside it: `path` is SITE-relative
-  const { octokit, source, target } = cmsWriteContext(omega.config, { user, data });
-  const repository = { octokit, owner: source.owner, repo: source.name };
+export default async ({ ctx, user, data, analytics }) => {
+  // WHICH website of the brand, and its files: `path` is SITE-relative
+  const { files, target } = cmsWriteContext(ctx, { user, data });
   const repoPath = sitePath(target, data.path);
 
-  // The file where the branch holds it, looked for in its own folder alone
-  const pick = async (head) => {
-    const files = await wholeFolder({ ...repository, folder: path.dirname(repoPath), at: head.sha, nested: false });
+  // The file where it still is, looked for in its own folder alone
+  const pick = async (place) => {
+    const found = await wholeFolder(place, path.dirname(repoPath), { nested: false });
 
-    return files.map((file) => file.path).filter((file) => file === repoPath);
+    return found.map((file) => file.path).filter((file) => file === repoPath);
   };
 
-  const removed = await removeFilesBothBranches({
-    ctx,
-    ...repository,
-    message: `📦 admin/repo/content:delete ${repoPath}`,
-    pick,
-  }).catch(e => e);
-
-  // GitHub's own status is never the answer's: a 404 there would read as a file that is gone
+  const removed = await files.remove({ pick, message: `📦 admin/repo/content:delete ${repoPath}` }).catch(e => e);
   if (removed instanceof Error) {
-    return ctx.respond(removed.message, { code: 500 });
+    return ctx.respond(removed.message, { code: failureCode(removed) });
   }
 
   if (!removed) {
@@ -40,5 +31,5 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Track analytics
   analytics.event('admin/repo/content', { action: 'delete' });
 
-  return ctx.respond({ success: true, deleted: data.path, repoPath, target: target.name });
+  return ctx.respond({ success: true, deleted: data.path, repoPath, target: target.name, ...(files.local && { local: true }) });
 };

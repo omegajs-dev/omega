@@ -10,8 +10,8 @@ const { calendarPage } = require('../../../lib/calendar-page.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
 
-const TEST = 'POST /omega/marketing/campaign';
-const SAVE = 'PUT /omega/marketing/campaign';
+const TEST = 'POST /omega/marketing/campaigns';
+const SAVE = 'PUT /omega/marketing/campaigns';
 
 const STORED = {
   id: 'stored-1',

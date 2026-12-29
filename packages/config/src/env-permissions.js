@@ -230,6 +230,16 @@ function cloudflareRefusal(status, errors) {
   return all.map(({ message }) => message).filter(Boolean).join('; ') || `HTTP ${status}`;
 }
 
+/**
+ * Whether Google refused a call because the API it goes to is off in the project, or is still
+ * being turned on, which is no missing permission either.
+ * @param {Array<{ reason?: string }>|null} [details] - The refusal's `details`.
+ * @returns {boolean}
+ */
+function googleApiIsOff(details) {
+  return (details || []).some(({ reason }) => reason === 'SERVICE_DISABLED');
+}
+
 module.exports = {
   permissionNames,
   permissionIds,
@@ -243,4 +253,5 @@ module.exports = {
   missingPermissions,
   neededPermissions,
   cloudflareRefusal,
+  googleApiIsOff,
 };

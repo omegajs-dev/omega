@@ -69,11 +69,9 @@ class BaseCommand {
   }
 
   /**
-   * Resolve a path for a human-readable log file. @omega.js/backend-owned logs (dev.log,
-   * emulator.log, production.log) live in `dist/` alongside
-   * firebase-tools' own *-debug.log files so all log output is grep-able from
-   * one place. Reset sentinels and other internal-only artifacts use
-   * `getTempPath()` instead.
+   * Resolve a path for a human-readable log file: the output of what this CLI
+   * starts (dev.log, emulator.log, production.log) lives in `dist/`. Reset
+   * sentinels and other internal-only artifacts use `getTempPath()` instead.
    *
    * @param {string} [filename] - File name to append (omit to get the dir path).
    * @returns {string} Absolute path.
@@ -89,8 +87,8 @@ class BaseCommand {
    * cross-framework verb-log lane: every framework's dev/build/test
    * writes its own run there, so an agent greps one predictable path.
    *
-   * Distinct from `getLogsPath()`, which is `dist/` — where the firebase CHILD
-   * processes' output lands, beside firebase-tools' own *-debug.log files.
+   * Distinct from `getLogsPath()`, which is `dist/`, where the firebase CHILD
+   * processes' output lands. firebase-tools' own debug log is in `logs/` too.
    *
    * @param {string} verb - Log base name (`dev`, `build`, `test`).
    * @returns {string} The absolute log path.
@@ -107,10 +105,10 @@ class BaseCommand {
    * slate. Also catches stale `.reset` sentinels in `.temp/` that a crashed
    * process may have left behind.
    *
-   * Firebase-tools writes its own debug logs (firestore-debug.log,
-   * database-debug.log, pubsub-debug.log, firebase-debug.log, ui-debug.log) to
-   * cwd and we can't redirect them — we deliberately do NOT touch those, so
-   * users can grep them after a crash.
+   * The debug logs of firebase-tools stay, so users can grep them after a crash:
+   * its own, `logs/firebase-debug.log` (Main's `process` names the place), and
+   * its emulators' (firestore-debug.log, database-debug.log, pubsub-debug.log,
+   * ui-debug.log), which it writes to cwd and has no setting for.
    */
   sweepStaleLogs() {
     const logFiles = [
@@ -250,18 +248,17 @@ class BaseCommand {
   /**
    * Check if a port is in use.
    *
-   * A bind probe, not an lsof read: lsof stats every mounted filesystem before
+   * A connection, never a bind: the port may be one another run has picked and is
+   * about to serve on. Nor an lsof read, which stats every mounted filesystem before
    * it answers, so on a machine with a network mount this one question costs
-   * seconds at the head of every `omega test`. The probe is
-   * the same primitive the port allocator resolves with, so the answer here and
-   * the answer boot acts on cannot disagree.
+   * seconds at the head of every `omega test`.
    * @param {number} port - Port number to check
-   * @returns {Promise<boolean>} - true if port is in use
+   * @returns {Promise<boolean>} - true if something answers on it
    */
   async isPortInUse(port) {
-    const { isPortFree } = require('@omega.js/config');
+    const { isPortQuiet } = require('@omega.js/config');
 
-    return !(await isPortFree(port));
+    return !(await isPortQuiet(port));
   }
 
   /**
@@ -325,7 +322,7 @@ class BaseCommand {
     const { readPortsFile } = require('@omega.js/config');
     const { loadEmulatorPorts } = require('./setup-tests/emulator-config.js');
     const hostingPort = forwardPort
-      || readPortsFile(projectDir)?.hosting
+      || readPortsFile(projectDir, { env: this.env })?.hosting
       || loadEmulatorPorts(projectDir).hosting;
 
     const forwardUrl = `http://localhost:${hostingPort}/omega/payments/webhook?provider=stripe&key=${this.env.OMEGA_WEBHOOK_KEY}`;

@@ -4,7 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
-import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
+import { PERSON_CHANGED, WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
@@ -73,8 +73,11 @@ export default async function () {
         throw new Error('Your answer was not saved. Please try again.');
       }
     } catch (error) {
+      // Not sent, since somebody else is on the way here: said at once, and not to them
+      const isTheirs = error.code === PERSON_CHANGED ? omega.auth.user.uid === uid : await isStillHere(uid);
+
       // The line stays on the page, where the form's own notice goes away
-      if (await isStillHere(uid)) {
+      if (isTheirs) {
         say(error.message);
       }
 

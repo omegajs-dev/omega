@@ -57,7 +57,7 @@ describe('admin-start, with an admin', { skip: RULES_SKIP || needs('firebase', '
   });
   after(() => firebase?.stop());
 
-  const USERS = 'GET /omega/admin/users';
+  const [USERS, CHANGE] = ['GET /omega/admin/users', 'PUT /omega/admin/users'];
   const [NEW_VERT, SAVED_VERT] = ['POST /omega/verts', 'PUT /omega/verts'];
 
   // The dialog an admin writes in on each page, the button that opens it, and what the page lists.
@@ -112,17 +112,23 @@ describe('admin-start, with an admin', { skip: RULES_SKIP || needs('firebase', '
   }
 
   test('a "Save" in the dialog of the users page once another admin has signed in changes nobody', async (t) => {
-    const member = await firebase.account({ doc: { subscription: { product: { id: 'premium' } } } });
-    const stored = await firebase.read(`users/${member.uid}`);
-    const { call, page, nextSignsIn } = await openDialog(t, 'users', { [USERS]: { json: { users: [{ uid: member.uid, email: member.email, plan: 'premium' }] } } });
+    const member = await firebase.account({ doc: { subscription: { product: { id: 'premium' }, status: 'active' } } });
+    const row = { uid: member.uid, email: member.email, plan: 'premium' };
+    const { call, page, requests, nextSignsIn } = await openDialog(t, 'users', {
+      [USERS]: { json: { users: [row] } },
+      [CHANGE]: { json: { success: true, user: row } },
+    });
     const isReady = () => page.waitForSelector('#user-edit-form[data-form-state="ready"]', wait);
     await isReady();
     await nextSignsIn();
 
-    await call(() => { document.getElementById('user-edit-form').requestSubmit(); });
+    await call(() => {
+      document.getElementById('edit-plan').value = 'max';
+      document.getElementById('user-edit-form').requestSubmit();
+    });
     await isReady();
 
-    assert.deepStrictEqual(await firebase.read(`users/${member.uid}`), stored);
+    assert.deepStrictEqual(requests(CHANGE), []);
   });
 
   test('a "Save" in the dialog of the verts page once another admin has signed in changes no vert there is', async (t) => {

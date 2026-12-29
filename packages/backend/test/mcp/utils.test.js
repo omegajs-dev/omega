@@ -352,9 +352,21 @@ export default [
       'delete_campaign', 'delete_contact', 'delete_post', 'firestore_delete', 'firestore_query', 'firestore_read', 'firestore_write',
       'generate_uuid', 'get_contact', 'get_payment_portal', 'get_post', 'get_stats', 'get_subscription', 'get_user',
       'health_check', 'list_campaigns', 'list_orders', 'list_posts', 'list_users', 'refund_payment', 'run_cron', 'run_hook',
-      'send_email', 'send_notification', 'set_user_disabled', 'sync_users', 'update_campaign', 'update_post',
+      'send_email', 'send_notification', 'sync_users', 'update_campaign', 'update_post', 'update_user',
     ]);
-    assert.strictEqual(names.length, 33, `no name is served twice: ${names.join(', ')}`);
+    assert.strictEqual(names.length, 33,`no name is served twice: ${names.join(', ')}`);
+  });
+
+  test('every built-in tool calls a route that answers its method', async () => {
+    const tools = require('../../dist/mcp/tools/index.js');
+    const { FRAMEWORK_ROUTES_DIR, resolveRoutePath } = require('../../dist/omega/framework-dirs.js');
+
+    // Its schema is there too: the list does not assemble without one
+    const lost = tools
+      .filter((tool) => !fs.existsSync(path.join(FRAMEWORK_ROUTES_DIR, resolveRoutePath(tool), `${tool.method.toLowerCase()}.js`)))
+      .map((tool) => `${tool.name}: ${tool.method} ${tool.path}`);
+
+    assert.deepStrictEqual(lost, []);
   });
 
   test('create_campaign offers the campaign types the cron helper sends', async () => {
@@ -435,7 +447,7 @@ export default [
   test('delete_post is an admin\'s, asks for a path alone and says that it destroys', async () => {
     const { role, method, path: address, annotations, inputSchema } = builtTool('delete_post');
 
-    assert.deepStrictEqual([role, method, address], ['admin', 'DELETE', '/omega/admin/post']);
+    assert.deepStrictEqual([role, method, address], ['admin', 'DELETE', '/omega/admin/posts']);
     assert.deepStrictEqual(inputSchema.required, ['path']);
     assert.deepStrictEqual(Object.keys(inputSchema.properties).sort(), ['deploy', 'path', 'target']);
     assert.deepStrictEqual([annotations.readOnlyHint, annotations.destructiveHint], [false, true]);
@@ -444,10 +456,10 @@ export default [
   // An assistant asks before a call that destroys, and never before one that only reads
   for (const [name, address, required, hint] of [
     ['firestore_delete', 'DELETE /omega/admin/firestore', ['path'], 'destructiveHint'],
-    ['list_posts', 'GET /omega/admin/post', undefined, 'readOnlyHint'],
+    ['list_posts', 'GET /omega/admin/posts', undefined, 'readOnlyHint'],
     ['list_users', 'GET /omega/admin/users', undefined, 'readOnlyHint'],
     ['list_orders', 'GET /omega/payments/orders', undefined, 'readOnlyHint'],
-    ['get_contact', 'GET /omega/marketing/contact', ['email'], 'readOnlyHint'],
+    ['get_contact', 'GET /omega/marketing/contacts', ['email'], 'readOnlyHint'],
   ]) {
     test(`${name} is an admin's, calls ${address} and says whether it destroys`, async () => {
       const { role, method, path: served, annotations, inputSchema } = builtTool(name);
@@ -456,6 +468,13 @@ export default [
       assert.deepStrictEqual(['readOnlyHint', 'destructiveHint'].filter((key) => annotations[key] === true), [hint]);
     });
   }
+
+  test('update_user is an admin\'s, calls PUT /omega/admin/users, asks for the account alone and changes everything of it', async () => {
+    const { role, method, path: served, inputSchema } = builtTool('update_user');
+
+    assert.deepStrictEqual([role, `${method} ${served}`, inputSchema.required], ['admin', 'PUT /omega/admin/users', ['uid']]);
+    assert.deepStrictEqual(Object.keys(inputSchema.properties).sort(), ['disabled', 'expires', 'plan', 'roles', 'uid']);
+  });
 
   test('each tool requires what its route refuses without, and nothing more', async () => {
     assert.deepStrictEqual(builtTool('send_email').inputSchema.required, ['to']);

@@ -113,7 +113,7 @@ $avatar-sizes: (
 ) !default;
 
 // ============================================
-// Forward Bootstrap with our configuration
+// Forward Bootstrap's variables and mixins with our values
 // ============================================
 @forward '../bootstrap/config' with (
   $primary: $primary,

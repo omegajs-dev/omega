@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { text } = require('node:stream/consumers');
 const { describe, test, before, freePort, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { errorWithCode } = require('../../src/modules/error-with-code.js');
 
 // A real server `answer` handles, closed with every connection when the case ends: its url.
 async function serve(t, answer) {
@@ -79,7 +80,7 @@ describe('request', () => {
     const { url, calls } = await api(t);
     const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
 
-    await request('/omega/marketing/contact', { auth: false, body: { email: 'a@b.co' } });
+    await request('/omega/marketing/contacts', { auth: false, body: { email: 'a@b.co' } });
     await request('/omega/verts/serve', { auth: false });
 
     assert.strictEqual(calls[0].method, 'POST', 'body and no method infers POST');
@@ -129,6 +130,42 @@ describe('request', () => {
 
     await request('/omega/public');
     assert.strictEqual(calls[0].headers.authorization, undefined);
+  });
+
+  for (const [named, options] of [['', {}], [' with tries: 3, and is not tried again', { tries: 3 }]]) {
+    test(`Request Module > a call whose person has changed rejects with that error and sends nothing${named}`, async (t) => {
+      const { url, calls } = await api(t);
+      const changed = errorWithCode('Somebody else is signed in now', 'person-changed');
+      let asked = 0;
+      const request = createRequest({ getApiUrl: () => url, getIdToken: async () => { asked += 1; throw changed; } });
+
+      assert.strictEqual(await request('/omega/user/subscription', options).catch((e) => e), changed);
+      assert.deepStrictEqual(calls, []);
+      assert.strictEqual(asked, 1);
+    });
+  }
+
+  test('Request Module > a call that names its person asks for the token of that person, and one that names nobody for nobody\'s', async (t) => {
+    const { url } = await api(t);
+    const asked = [];
+    const request = createRequest({ getApiUrl: () => url, getIdToken: (isFresh, uid) => { asked.push([isFresh, uid ?? null]); return null; } });
+
+    await request('/omega/user/subscription', { uid: 'ada' });
+    await request('/omega/user/subscription', { uid: 'ada', freshToken: false });
+    await request('/omega/user/subscription');
+
+    assert.deepStrictEqual(asked, [[true, 'ada'], [false, 'ada'], [true, null]]);
+  });
+
+  test('Request Module > should send without Authorization when the token could not be fetched', async (t) => {
+    const { url, calls } = await api(t);
+    const request = createRequest({
+      getApiUrl: () => url,
+      getIdToken: async () => { throw errorWithCode('Firebase: Error (auth/network-request-failed).', 'auth/network-request-failed'); },
+    });
+
+    await request('/omega/public');
+    assert.deepStrictEqual(calls.map(({ headers }) => headers.authorization ?? null), [null]);
   });
 
   test('Request Module > wakeup: the ping carries the param, skips the token, and never awaits a body', async (t) => {

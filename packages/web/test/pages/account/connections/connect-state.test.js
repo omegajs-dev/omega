@@ -24,7 +24,7 @@ const CONNECTIONS_CONFIG = {
 async function bootConnections(t) {
   const { call, requests } = await connectionsPage(CONNECTIONS_CONFIG, {
     routes: {
-      'GET /omega/user/connections': { json: { url: `${AUTHORIZE_URL}?x=1` } },
+      'GET /omega/user/connections/authorize': { json: { url: `${AUTHORIZE_URL}?x=1` } },
       [AUTHORIZE_URL]: { abort: true },
     },
   });

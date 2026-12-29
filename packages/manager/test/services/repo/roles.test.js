@@ -10,11 +10,10 @@
  * The three org-Actions reads of the runner check come from stubs, since their
  * ANSWERS are the whole point of that step.
  */
-const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { CI_FLAGS } = require('@omega.js/devkit/ci');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
@@ -311,75 +310,6 @@ async function captureRun(t, body) {
   return { ...(await body()), lines };
 }
 
-
-
-// ─── secrets: the manage-lane call of the ONE publisher ──────────────
-// The push is a deploy PRECHECK first, and the walk that owns the brand's repos
-// runs it too. The transport is devkit's; what these prove is the framing.
-
-/**
- * A brand root with one target, its .env, and the target entry shape the walk
- * hands every service (lib/brand.js discoverTargets).
- *
- * @param {object} input
- * @param {string} input.target - Target type.
- * @param {string} [input.brandEnv] - The brand .env contents.
- * @param {object} [input.extra] - Extra brand config keys.
- * @returns {{ root: string, targets: object[] }}
- */
-function brandWithTarget({ target, brandEnv = '', extra = {} }) {
-  const root = mkTmp('omega-repo-secrets-');
-
-  jetpack.write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true, workspaces: ['targets/*'] });
-  jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify({
-    brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
-    repo: { provider: 'github', owner: 'fixture-org' },
-    targets: { [target]: { type: target } },
-    ...extra,
-  }));
-  jetpack.write(path.join(root, '.env'), brandEnv);
-
-  const targetPath = path.join(root, 'targets', target);
-  jetpack.write(path.join(targetPath, 'package.json'), { name: `fixture-brand-${target}`, private: true });
-
-  // A real checkout of the brand's own SOURCE repo: the origin gate the walk's
-  // setup and the publisher share reads it, and it agrees.
-  withOrigin(root, `https://github.com/${SOURCE}.git`);
-
-  return { root, targets: [{ name: target, dir: `targets/${target}`, path: targetPath, target }] };
-}
-
-/** A `gh` that takes every secret it is sent: an execFn whose calls' words land on `.calls`. */
-function takesSecrets() {
-  const calls = [];
-  return Object.assign((file, args) => { calls.push(args); return ''; }, { calls });
-}
-
-/**
- * One run of the whole service over a brand root with targets.
- *
- * @param {{ root: string, targets: object[] }} brand - From brandWithTarget().
- * @param {object} [run]
- * @param {function} [run.gh] - The `gh` of the two roles, over the converged world by default.
- * @param {function} [run.send] - The `gh` the secrets go through; none means the one on the env's PATH.
- * @param {object} [run.options] - The run's options.
- * @returns {Promise<object>} The run's result.
- */
-function runTargets({ root, targets }, { gh = ghWorld(convergedWorld()), send, options = {} } = {}) {
-  return service.run({
-    brandId: 'fixture-brand',
-    brandRoot: root,
-    brandConfig: brandConfig(),
-    brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
-    targets,
-    operations: OPERATIONS.repo,
-    options: { env: ownEnv(CI_FLAGS), ...options },
-    serviceData: {},
-    githubApi: client(gh),
-    ...(send ? { execFn: send } : {}),
-  });
-}
-
 describe('repo', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('repo service: a config with no repo block skips, naming repo.owner', async () => {
@@ -414,9 +344,8 @@ describe('repo', () => {
     assert.deepStrictEqual(execFn.calls, [], 'not one gh call: nothing read, nothing ensured');
   });
 
-  test('repo service: the operations are the look at the sign-in, the two roles, the runner check, then the secrets push', () => {
-    // `secrets` is LAST: it publishes into the repos the roles above make.
-    assert.deepStrictEqual(OPERATIONS.repo.map((op) => op.name), ['permissions', 'repo', 'website', 'runners', 'secrets']);
+  test('repo service: the operations are the look at the sign-in, the two roles and the runner check', () => {
+    assert.deepStrictEqual(OPERATIONS.repo.map((op) => op.name), ['permissions', 'repo', 'website', 'runners']);
   });
 
   // ─── What the sign-in may do ─────────────────────────────────────────────────
@@ -503,18 +432,14 @@ describe('repo', () => {
   });
 
   // ─── What GitHub refuses ─────────────────────────────────────────────────────
-  test('repo: a source repo GitHub refuses to make fails the step with its reason, the website repo is made, and no secret is sent', async (t) => {
+  test('repo: a source repo GitHub refuses to make fails the step with its reason, and the website repo is made', async (t) => {
     captureConsole(t, ['log', 'warn', 'error']);
     const gh = refusing(ghWorld(), creates(SOURCE));
-    const send = takesSecrets();
 
-    const result = await runTargets(brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' }), { gh, send });
+    const result = await run(brandConfig(), client(gh));
 
     assertRefusedAlone(result, 'repo', /does not have the correct permissions/);
     assert.strictEqual(gh.calls.filter(creates(WEBSITE)).length, 1);
-    assert.strictEqual(result.warned, undefined, 'the secrets wait for the repo, and are no warning of their own');
-    assert.deepStrictEqual(ended(result, 'secrets'), []);
-    assert.deepStrictEqual(send.calls, []);
   });
 
   test('website: a repo GitHub refuses to make fails the step with its reason, its Pages is not asked for, and the other target\'s repo is made', async (t) => {
@@ -534,18 +459,14 @@ describe('repo', () => {
     'the visibility of the source repo': { step: 'repo', drift: (world) => { world.repos[SOURCE].private = false; }, refused: `repos/${SOURCE}` },
     'the Pages of the website repo': { step: 'website', drift: (world) => { world.pages = {}; }, refused: `repos/${WEBSITE}/pages` },
   })) {
-    test(`${step}: ${what} refused fails the step with GitHub's reason, and the secrets are sent`, async (t) => {
+    test(`${step}: ${what} refused fails the step with GitHub's reason, and the walk may go on`, async (t) => {
       captureConsole(t, ['log', 'warn', 'error']);
       const world = convergedWorld();
       drift(world);
-      const send = takesSecrets();
 
-      const result = await runTargets(brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' }), {
-        gh: refusing(ghWorld(world), (args) => args[1] === refused && args.includes('-X')), send,
-      });
+      const result = await run(brandConfig(), client(refusing(ghWorld(world), (args) => args[1] === refused && args.includes('-X'))));
 
       assertRefusedAlone(result, step, /Must have admin rights to Repository/);
-      assert.ok(send.calls.some((words) => words.includes('CHROME_CLIENT_ID')), 'the last step ran');
     });
   }
 
@@ -919,63 +840,5 @@ describe('repo', () => {
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /Allow public repositories/);
-  });
-
-  test('secrets: a dry run says the plan once and the target\'s key NAMES once, never the sender\'s own line beside them, and issues no gh call', async (t) => {
-    const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const send = takesSecrets();
-
-    const result = await runTargets(brandWithTarget({ target: 'extension', brandEnv: 'CHROME_CLIENT_ID=client-id\n' }), {
-      send, options: { dryRun: true, env: ownEnv(CI_FLAGS) },
-    });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(ended(result), ['planned']);
-    assert.deepStrictEqual(unsaid(result, lines), []);
-    assert.deepStrictEqual(wordsAfter('Dry run: would ', lines).filter((words) => words.includes('secret')), wordsOf(result, 'planned'), lines.join('\n'));
-    assert.strictEqual(lines.filter((line) => line.includes('CHROME_CLIENT_ID')).length, 1, lines.join('\n'));
-    assert.deepStrictEqual(send.calls, [], 'a dry run sends nothing');
-  });
-
-  test('secrets: a REFUSED target is the operation\'s error, with the key and its fix', async (t) => {
-    const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const send = takesSecrets();
-
-    // Apple signing declared, no signing tree: the mac set is required and the
-    // cascade cannot value it, so the publisher refuses and publishes nothing.
-    const result = await runTargets(brandWithTarget({
-      target: 'desktop',
-      brandEnv: 'CSC_KEY_PASSWORD=pw\n',
-      extra: { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } },
-    }), { send });
-
-    assert.strictEqual(result.status, 'error');
-    assert.deepStrictEqual(operationsOf(result.failed), ['secrets']);
-    const printed = lines.join('\n');
-    assert.match(printed, /CSC_LINK/);
-    assert.match(printed, /omega manage --service certificates/);
-    assert.deepStrictEqual(send.calls, [], 'a refusal publishes nothing');
-  });
-
-  test('secrets: a key gh refuses is the operation\'s error, naming the target, the key and the reason, and the next target is still sent', { skip: NO_RECORDED_TOOLS }, async (t) => {
-    captureConsole(t, ['log', 'warn', 'error']);
-    const { root, targets } = brandWithTarget({
-      target: 'extension',
-      brandEnv: 'CHROME_CLIENT_ID=client-fixture\nMY_KEY=own-fixture\n',
-      extra: { targets: { extension: { type: 'extension' }, web: { type: 'web' } } },
-    });
-    const web = path.join(root, 'targets', 'web');
-    jetpack.write(path.join(web, 'package.json'), { name: 'fixture-brand-web', private: true });
-    const { env: { PATH }, ran } = recordTools({ gh: { 'secret set CHROME_CLIENT_ID': { status: 1, stderr: 'HTTP 403: no access' } } });
-
-    const result = await runTargets({ root, targets: [...targets, { name: 'web', dir: 'targets/web', path: web, target: 'web' }] }, {
-      options: { env: { ...ownEnv(CI_FLAGS), PATH } },
-    });
-
-    assertRefusedAlone(result, 'secrets', /HTTP 403: no access/);
-    const [{ what, reason }, ...others] = result.changes.filter(({ status }) => status === 'failed');
-    assert.deepStrictEqual(others, []);
-    for (const named of ['extension', 'CHROME_CLIENT_ID']) assert.ok(`${what}: ${reason}`.includes(named), `${what}: ${reason}`);
-    assert.strictEqual(ran().filter((command) => command.startsWith(`gh secret set MY_KEY --repo ${SOURCE}`)).length, 2, 'the refused target\'s other key, and the next target\'s');
   });
 });

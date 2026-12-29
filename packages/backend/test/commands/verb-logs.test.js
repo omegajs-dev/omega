@@ -2,9 +2,9 @@
  * Test: the backend's two log lanes, which must not be confused.
  * `attachVerbLog(verb)` tees THIS process to `<targetRoot>/logs/<verb>.log`, the
  * lane every framework's dev/build/test writes. `getLogsPath()` is `dist/`, where
- * the firebase CHILD processes' output lands beside firebase-tools' own
- * *-debug.log files; `sweepStaleLogs()` clears our files there at every verb
- * start and leaves firebase-tools' debug logs alone. Real files in a temp root.
+ * the firebase CHILD processes' output lands; `sweepStaleLogs()` clears our files there
+ * at every verb start and leaves a debug log of firebase-tools alone. The one the Firebase CLI
+ * itself writes goes to `logs/`, whichever verb starts it. Real files in a temp root.
  *
  * Run (from packages/backend): npm test -- test/commands/verb-logs.test.js
  */
@@ -15,8 +15,12 @@ const jetpack = require('fs-jetpack');
 const BaseCommand = require('../../dist/cli/commands/base-command.js');
 const attachLogFile = require('../../dist/cli/utils/attach-log-file.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, run, mkTmp, ownEnv, describeRun } = require('@omega.js/backend/test');
 const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');
+const { childEnv } = require('../lib/_backend-target.js');
+
+const CLI_RUN = require.resolve('../../dist/cli/run.js');
 
 // A command bound to a throwaway target root: BaseCommand reads its paths off main.
 // The tee deliberately skips under a runner, so its env names none.
@@ -79,5 +83,28 @@ describe('log lanes — the verb tee at the target root, the sweep in dist/', ()
     }
 
     jetpack.remove(root);
+  });
+});
+
+describe('the debug log of a firebase that a verb starts', { skip: NO_RECORDED_TOOLS }, () => {
+  /** `omega indexes` in a target of its own, `vars` set in the shell: the target, and where each firebase it started is told to log. */
+  function indexesRun(vars) {
+    const root = mkTmp('omega-backend-firebase-debug-');
+    const { env: { PATH }, calls } = recordTools({ firebase: { 'firestore:indexes': { stdout: '{}' } } }, { keeps: ['FIREBASE_DEBUG_PATH'] });
+    const result = run(process.execPath, [CLI_RUN, 'indexes'], { cwd: root, env: childEnv({ PATH, ...vars }) });
+    assert.strictEqual(result.status, 0, describeRun(result));
+    return { root, told: calls().map(({ env }) => env.FIREBASE_DEBUG_PATH) };
+  }
+
+  test('it-is-in-the-logs-folder-of-the-target', () => {
+    const { root, told } = indexesRun();
+
+    assert.deepStrictEqual(told, [path.join(root, 'logs', 'firebase-debug.log')]);
+  });
+
+  test('it-is-where-the-shell-says-when-the-shell-names-a-place', () => {
+    const own = path.join(mkTmp('omega-backend-own-debug-'), 'own.log');
+
+    assert.deepStrictEqual(indexesRun({ FIREBASE_DEBUG_PATH: own }).told, [own]);
   });
 });

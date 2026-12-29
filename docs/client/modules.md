@@ -14,8 +14,10 @@
 - **Key Methods**: `listen(options, callback)`, whose options may be left out, `getUser()`, `signIn()`, `signOut()`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `sessionUser()`, `getIdToken()`, `probeSession()`, `resume()`, `sendActivity()`, `settleTerms()`, `setSignInWaiting()`
 - **Bindings**: Updates the `auth` and `usage` context at each change of the account
 - **`signIn()` and `signOut()`** mean the whole app on every target ([below](#sign-in-and-sign-out-by-one-name))
-- **`sessionUser()`**: the Firebase user, once Firebase has restored the saved session, or `null` with nobody signed in. Its account may not have been read yet, so code that asks about the person takes [`getUser()`](#getuser-the-person-once). Right after a page load it takes a moment, so `getIdToken()`, `probeSession()`, `reload()` and `omega.request()` all ask it
-- **`getIdToken(forceRefresh)`**: the token of the person signed in, or `null` when nobody is. It rejects only when Firebase could make none
+- **`sessionUser(uid)`**: the Firebase user, once Firebase has restored the saved session, or `null` with nobody signed in. Its account may not have been read yet, so code that asks about the person takes [`getUser()`](#getuser-the-person-once). Right after a page load it takes a moment, so `getIdToken()`, `probeSession()`, `reload()` and `omega.request()` all ask it
+  - With a `uid` it rejects when somebody else is signed in, with the code `person-changed` ([whom a call goes out as](#whom-a-call-goes-out-as)). With none it compares nobody
+- **`getIdToken(forceRefresh, uid)`**: the token of the person the page holds, or `null` when nobody is signed in. It rejects with `person-changed` when somebody else is signed in, and with Firebase's error when it could make none
+  - `uid` names the person who pressed, for a call after a wait: the page can hold somebody else by then. A page that holds nobody gets the token of whoever is signed in
 - **`probeSession()`** ([#798](https://github.com/omegajs-dev/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
 - **Listener state**: `callback({ user, denied, stale, saved, termsRequired }, last)`, `last` the state this listener heard before
   - `saved` is true for the copy this browser keeps, before the server has answered ([below](#the-saved-account-first))
@@ -112,7 +114,7 @@ const { user } = omega.auth;
 
 #### `getUser()`: the person, once
 
-- `await omega.auth.getUser()` answers the `User`, the signed-out one with nobody signed in. It is for one question, such as before a request. Whatever is drawn listens
+- `await omega.auth.getUser()` answers the `User`, the signed-out one with nobody signed in. It is for one question, such as before a request that loads something of theirs. Whatever is drawn listens, and a press takes `omega.auth.user` ([why](#whom-a-call-goes-out-as))
 - It waits while a sign-in is on its way to land, one that begins meanwhile included. So right after a sign-in it answers the new person, and between two people never "nobody"
 - It never rejects. On a page whose start failed it never answers; `omega.ready` rejects and says why
 - `omega.auth.settled` waits for the first landed state alone, and `omega.auth.user` waits for nothing. So after an `await` ask `(await omega.auth.getUser()).uid` whether the person is still the same, never `omega.auth.user`
@@ -271,6 +273,7 @@ const { user } = omega.auth;
   - Words typed after somebody signed out go too when another person signs in: the page cannot tell whose they are
   - A form that a gate holds, or that waits for its data, stays held. One that is being sent ends ready for the next person, and its answer marks no field
   - Emptying a form fires its `reset` event. A page that draws something beside its fields clears that there. A page that edits a record in the form loads it again there, or closes its dialog and lets go of the record's id
+  - The `reset` can come with [the saved account](#the-saved-account-first), so what loads a record on it asks `await omega.auth.getUser()` first
 - **`reset()`** does the same by hand. It also opens a form again that had ended "submitted", its button in its own words
   - It opens one that is being sent, too. The answer to that submit still shows its notice, and changes nothing of the form any more
 - **`destroy()`** ends all of it, for a form that leaves the page for good
@@ -284,6 +287,27 @@ const { user } = omega.auth;
   - on a form that takes no second submit (`allowResubmit: false`), to a line with its `submittedText` that is not drawn.
   - A `submit` handler that hides the form, or takes it off the page, calls `formManager.moveFocus($element)` with what took its place
   - A focus the person has moved since stays where it is
+
+### What a field asks for
+
+- **Every field a person types or chooses in says what it asks for**, in its `autocomplete`, with a word of the [HTML standard](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill). With no word the browser guesses from the field's name and label. So it can offer an admin their own address on a form about somebody else
+
+| The field asks for | It says |
+|---|---|
+| the visitor's own name, address, company, birthday, phone | the standard's word: `given-name`, `email`, `organization`, `bday`, `tel-national` and the rest |
+| the account to sign in to | `username`, also where that is an email address |
+| the password of that account | `current-password` |
+| a new password, for oneself or for somebody else | `new-password` |
+| somebody else's data, a search, a discount code, any other date or choice, free words | `off` |
+
+- **A form whose fields all ask for nothing says `off` once**, on the `<form>`. The standard gives each field in it that word
+- **A password field says one of its two words itself.** `off`, its own or its form's, is only a request, and a browser may still offer a saved password on it
+  - A key that no browser should keep says `off` all the same, as on the page that asks for the backend's admin key
+- `on` says nothing: it leaves the guess to the browser
+- A street in one line is `address-line1`. `street-address` is for a `textarea`, a `select` or a hidden field
+- **An id, a path or a list of addresses also says `autocapitalize="none" spellcheck="false"`**, so a phone gives it no capital letter and the browser no red line. A discount code says `autocapitalize="characters" spellcheck="false"`. On the `<form>` both reach every field in it
+- A checkbox, a radio button, a slider, a color, a file, a hidden and a read-only field need no word
+- A test holds the html of omega's own pages to these words (`packages/web/test/pages/forms-guard.test.js`). It reads no page of a brand, and sees no field that a script draws: give such a field's form the `off`
 
 ## Bindings (`bindings.js`)
 
@@ -303,6 +327,7 @@ const { user } = omega.auth;
 | `method` | GET unless given, POST when there is a `body` |
 | `body` | An object is sent as JSON; a string, form data and other raw bodies go as they are |
 | `auth: false` | Sends no Bearer token, for a public route |
+| `uid` | Names the person the call is for, on a press that waits before it calls ([below](#whom-a-call-goes-out-as)) |
 | `freshToken: false` | Sends the token at hand, where a call otherwise gets a fresh one. It saves a round trip to the Auth server |
 | `output: 'complete'` | Answers `{ status, ok, headers, data, properties }` in place of the body alone |
 | `tries` | How many attempts a lost connection or a 5xx gets, 1 unless given |
@@ -319,6 +344,7 @@ const { user } = omega.auth;
 | the HTTP status (a number) | The backend refused the call | `data` (the parsed body) and `properties` |
 | `'timeout'` | The last attempt had no whole answer within `timeout` | the browser's own error as `cause` |
 | `'network'` | No server was reached, or the answer stopped halfway | the browser's own error as `cause` |
+| `'person-changed'` | Somebody else is signed in now than the one the call is for, so nothing was sent and nothing is tried again ([below](#whom-a-call-goes-out-as)) | nothing |
 
 - An answer that is cut off in the middle fails; it never counts as an empty one
 - The caller's own stop (its `signal`) keeps its error, and so does a mistake in the call: a bad address, header, method or option throws the browser's error at once, with no `code` and no second try
@@ -326,7 +352,41 @@ const { user } = omega.auth;
 - **Standalone**: a context with no browser instance builds its own with `createRequest({ getApiUrl, getIdToken, hasBackend, onProperties, onUnauthorized })` from `@omega.js/client/modules/request.js`.
   - The extension background and desktop main each build their `omega.request()` on their own session this way, once per instance, and their token sync fetches through it.
   - Only `getApiUrl` and `getIdToken` are required. `hasBackend()` answers whether the brand runs a backend, which decides whether a wakeup is sent.
+  - `getIdToken(force, uid)` gets the call's own `uid`. When it rejects with the code `person-changed` the call is not sent. With any other error it goes out with no token.
 - **401 probes the session** ([#798](https://github.com/omegajs-dev/omega/issues/798)): a 401 on a request that asked for auth calls the optional `onUnauthorized` dep (the instance passes `omega.auth.probeSession()`) without awaiting it and swallowing its rejection, then throws the caller's error unchanged. `auth: false` requests and every other status never call it.
+
+### Whom a call goes out as
+
+- **A page sends a call as the person whose account it holds, or it sends nothing.** Somebody else can sign in while the page is open, in another tab say. Firebase tells the page at once, and their account lands a moment later. In between the page still shows the one before, so a press must not act for the next
+
+| The page holds | Signed in now | The call |
+|---|---|---|
+| nothing yet, since it is starting | anybody, or nobody | goes out, once the saved session is back |
+| nobody | Bob | goes out as Bob |
+| Ada | Ada | goes out as Ada |
+| Ada | Bob | is refused with `person-changed`, and nothing is sent |
+| Ada | nobody | goes out with no token |
+| anybody | anybody | goes out with `auth: false` or `wakeup: true`, since it carries nobody |
+
+- **Whom the page holds is `omega.auth.user`**, the last account the server told of. A [saved account](#the-saved-account-first) that is on screen already does not count
+- The error reads "Somebody else is signed in now, so nothing was sent. Check who is signed in and try again." A page can show it as it is. The next person's account then lands by itself
+  - Code that asks for this error takes its code from the module: `import { PERSON_CHANGED } from '@omega.js/client/modules/request.js'`
+- **A press that waits before its call names the person who pressed.** The next person can land during a dialog or a captcha, and the page holds them by then. So the handler takes the `uid` first, before any wait:
+
+```javascript
+form.on('submit', async ({ data }) => {
+  // Who pressed: somebody else can sign in while the dialog stands
+  const { uid } = omega.auth.user;
+  const size = await askForSize();
+
+  await omega.request('/orders', { method: 'POST', uid, body: { ...data, size } });
+});
+```
+
+- A press that calls at once needs no `uid`: the page's own person is taken at the call
+- **A press never asks `getUser()` first.** That waits for the next person, and the call would go out as them. One that must know whether anybody is signed in takes the `uid`, asks then, and hands the `uid` to the call. `getUser()` comes first for a load alone, which is for whoever is here: the saved account of the next person comes before the server's, and a load that starts then is refused
+- **Code that talks to Firebase itself takes the session from `await omega.auth.sessionUser(uid)`**, never from `omega.firebaseAuth.currentUser`, and asks for it again after a long wait such as a popup
+- **Desktop's main process and the extension's background show nobody**, so they compare only a `uid` that a call names. A window or a page that has them call for it sends its person's `uid` along ([desktop](../desktop/auth.md#a-window-that-has-main-call-for-it), [extension](../extension/auth.md#a-page-that-has-the-background-call-for-it))
 
 ## Device (`device.js`) — local device stats
 
@@ -437,8 +497,8 @@ const { user } = omega.auth;
   variant's slug, `demo` when the label slugs to nothing), @omega.js/manager's
   devlog (`src/devlog/lib/generate-post.js`, a generated post's slug), and
   @omega.js/backend's `omega.utilities.slugify`
-  (`packages/backend/src/omega/services/utilities.js`, admin/post's URL and image
-  filenames, the newsletter's article CTA), so a slug the editor fills in and one
+  (`packages/backend/src/omega/services/utilities.js`, the URL and the image
+  filenames of `/admin/posts`, the newsletter's article CTA), so a slug the editor fills in and one
   a build renders agree.
 
 ## Text case (`text-case.js`)
@@ -570,12 +630,26 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 - **`resolveFeature(id, { catalog, product, account, now })`** returns everything a surface needs to speak about one feature: `{ id, name, icon, definition, counted, paced, mirror, value, limit, planLimit, override, used, left, total, day: { limit, used, left } }`. `-1` is the unlimited sentinel wherever a limit or a remainder can appear
 - **Callers**: @omega.js/web's `payment-config.js` (`getProductLimits` is the catalog-aware read) and the account page's billing panel (plan bullets and usage cards); `auth.js`'s `_resolveUsage` reaches the same functions directly
 
+## Subscription (`subscription.js`)
+
+- **Exports**: `resolveSubscription(account)`, what a stored account's plan comes to: `{ plan, active, trialing, cancelling, everPaid }`. And `FREE_PLAN`, the free plan as a subscription's `product` holds it: `{ id: 'basic', name: 'Basic' }`.
+- `plan` is the plan that counts: `basic` for one that has ended, whatever plan the record names.
+- The signed-in person's own is on [`omega.auth.user`](#authuser). This is for a record of somebody else, such as the one an admin's page has read:
+
+  ```js
+  import { resolveSubscription } from '@omega.js/client/modules/subscription.js';
+
+  const { plan } = resolveSubscription(record);
+  ```
+
+- **Read by** the edit form of the admin's users page, and `FREE_PLAN` by the account page's billing. Both live once, in `@omega.js/account`: `omega.auth.user` goes by the rule too, and the backend writes that plan.
+
 ## Stamp (`stamp.js`)
 
 - **Shape**: a plain re-export of `@omega.js/account`'s `stamp`, reached as `import { stamp } from '@omega.js/client/modules/stamp.js'`, the same door as [features.js](#features-featuresjs--the-features-contract-in-the-browser).
 - **`stamp(moment)`** returns the pair every stored date is, `{ timestamp, timestampUNIX }`: an ISO text and a UNIX second, both naming one whole second, rounded down.
 - **`moment`** is a UNIX second (a number), a Date or an ISO text: a date alone (midnight UTC) or a date and time with its offset. `stamp()` with no argument is now.
-- **Anything else throws** ``stamp: unreadable moment <value>``, `null` and an explicit `undefined` included, so a missing field is never stored as now.
+- **Anything else throws** ``stamp: unreadable moment <value>``, a day that does not exist (`2027-02-31`), `null` and an explicit `undefined` included, so a missing field is never stored as now.
 - **Callers**: every place omega stores a date, on the website, in the client and in the backend. The manager imports it from `@omega.js/account/stamp`.
 
 ## Merge (`merge.js`)

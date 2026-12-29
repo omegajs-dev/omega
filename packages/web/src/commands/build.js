@@ -14,7 +14,7 @@ const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
-const { readPortsFile, pagesHost, targetNameFromDir } = require('@omega.js/config');
+const { readRunningPorts, pagesHost, targetNameFromDir } = require('@omega.js/config');
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { buildSite } = require('../build.js');
@@ -55,12 +55,13 @@ function catalogWarning(payment) {
  * sibling tools and retracts it on shutdown, so that file already IS the dev
  * run's lock — no second one to invent or keep in sync. Only the dev server
  * writes one in a website target, and the reader ignores a file whose pid is
- * gone, so a crash leftover can never wedge a build.
+ * gone, so a crash leftover can never wedge a build. A test run's dev server
+ * serves the same `dist/`, so it counts too.
  * @param {string} root - the target root
  * @returns {number|null} The live dev server's port, or null when none runs.
  */
 function liveDevPort(root) {
-  const ports = readPortsFile(root);
+  const ports = readRunningPorts(root);
   return (ports && ports.website) || null;
 }
 

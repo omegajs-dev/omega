@@ -7,6 +7,7 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
+import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 
 const FORM = '#signin-method-address-form';
 const STATUS = 'address-email';
@@ -24,16 +25,22 @@ export function init() {
   });
 
   formManager.on('submit', async () => {
-    const { email } = omega.auth.user;
+    const { uid, email } = omega.auth.user;
     const { sent } = await omega.request('/omega/user/confirm-address', {
       method: 'POST',
       timeout: 60000,
     });
 
+    // Somebody else can have come to the page since: the address is not theirs to see
+    if (!await isStillHere(uid)) {
+      return;
+    }
+
     // Nothing to send: it was confirmed since this page loaded, on another device say. The
     // session here hears so too, and the row is drawn from it, now and at each later change
     if (!sent) {
-      await omega.firebaseAuth.currentUser.reload();
+      // Null when the session has just ended and the page has not heard so yet
+      await (await omega.auth.sessionUser(uid))?.reload();
       await omega.auth.reload();
 
       // The button that had the focus is gone

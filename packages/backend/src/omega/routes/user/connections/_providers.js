@@ -150,10 +150,10 @@ function loadProvider(providerName, omega) {
 }
 
 /**
- * The 400 `authorize`, `tokenize` and `refresh` answer when the resolved config
+ * The 400 a connect and a refresh answer when the resolved config
  * turns the provider off: `connections.<name>` is false or null, its `enabled` is
  * false, or the whole `connections` section is null.
- * `status` and `delete` never ask: a user can still see and remove a connection
+ * A read and a delete never ask: a user can still see and remove a connection
  * to a provider the brand later turned off.
  *
  * @param {string} providerName - The provider key
@@ -176,7 +176,7 @@ function disabledProviderError(providerName, omega) {
 }
 
 /**
- * The 400 `tokenize` answers when the user already holds `max` accounts of the
+ * The 400 POST /user/connections answers when the user already holds `max` accounts of the
  * provider and the identity is a NEW one. The same identity reconnecting
  * replaces its own record, so it is never counted against the limit.
  *

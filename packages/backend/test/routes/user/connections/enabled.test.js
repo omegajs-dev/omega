@@ -2,8 +2,8 @@
  * Test: routes/user/connections, a provider the brand turned off.
  *
  * With `connections.<provider>.enabled` false, the whole entry `false` or `null`, or
- * the whole section `null`, `authorize`, `tokenize` and `refresh` answer one 400
- * naming that key and run no grant step, while `status` and `delete` still answer,
+ * the whole section `null`, starting a connect, making it and refreshing it answer one
+ * 400 naming that key and run no grant step, while the read and the delete still answer,
  * so a user can remove the connection.
  *
  * The routes are called directly in a lane of the case's own (_connections-lane.js),
@@ -11,7 +11,9 @@
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const getRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/get.js'));
+const authorizeRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/authorize/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
+const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
@@ -103,7 +105,6 @@ function tokenizeInput() {
   return {
     docs: { [`usage/${USER_UID}`]: { connections: { [PROVIDER_ID]: { csrf: 'csrf-1071', verifier: null, createdAt: Date.now() } } } },
     data: {
-      action: 'tokenize',
       code: 'auth-code-1071',
       encryptedState: encryptState({ provider: PROVIDER_ID, uid: USER_UID, csrf: 'csrf-1071', ts: Date.now() }),
     },
@@ -120,14 +121,14 @@ function assertRefused(response) {
   return message;
 }
 
-/** Each refused action run once with the section `connections`, answering its last response. */
+/** Each route that refuses run once with the section `connections`, answering its last response. */
 async function refusedResponses(connections) {
   const authorizeLane = await lane(connections);
 
-  await getRoute({
+  await authorizeRoute({
     ctx: authorizeLane.ctx,
     user: userFor(false),
-    data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+    data: { provider: PROVIDER_ID, redirect: false },
   });
 
   const { docs, data } = tokenizeInput();
@@ -137,10 +138,10 @@ async function refusedResponses(connections) {
 
   const refreshLane = await lane(connections, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
-  await postRoute({
+  await refreshRoute({
     ctx: refreshLane.ctx,
     user: userFor(true),
-    data: { provider: PROVIDER_ID, action: 'refresh' },
+    data: { provider: PROVIDER_ID },
   });
 
   return [authorizeLane, tokenizeLane, refreshLane].map((entry) => entry.answered());
@@ -155,10 +156,10 @@ describe('Connections: a provider the brand turned off', () => {
     for (const connections of OFF) {
       const { ctx, answered, redirects } = await lane(connections);
 
-      await getRoute({
+      await authorizeRoute({
         ctx,
         user: userFor(false),
-        data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+        data: { provider: PROVIDER_ID, redirect: false },
       });
 
       const response = answered();
@@ -187,10 +188,10 @@ describe('Connections: a provider the brand turned off', () => {
     for (const connections of OFF) {
       const { ctx, changed, answered } = await lane(connections, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
-      await postRoute({
+      await refreshRoute({
         ctx,
         user: userFor(true),
-        data: { provider: PROVIDER_ID, action: 'refresh' },
+        data: { provider: PROVIDER_ID },
       });
 
       assertRefused(answered());
@@ -213,11 +214,7 @@ describe('Connections: a provider the brand turned off', () => {
     for (const connections of OFF) {
       const { ctx, answered } = await lane(connections);
 
-      await getRoute({
-        ctx,
-        user: userFor(true),
-        data: { provider: PROVIDER_ID, action: 'status' },
-      });
+      await getRoute({ ctx, user: userFor(true), data: { provider: PROVIDER_ID } });
 
       const response = answered();
 
@@ -248,13 +245,21 @@ describe('Connections: a provider the brand turned off', () => {
     }
   });
 
+  test('authorize-sends-a-browser-on-to-the-provider-unless-it-asks-for-the-address-alone', async () => {
+    const { ctx, redirects } = await lane(ON);
+
+    await authorizeRoute({ ctx, user: userFor(false), data: { provider: PROVIDER_ID, redirect: true } });
+
+    assert.deepStrictEqual(redirects, ['https://provider.test/a?state=x']);
+  });
+
   test('authorize-tokenize-and-refresh-run-when-the-provider-is-on', async () => {
     const authorizeLane = await lane(ON);
 
-    await getRoute({
+    await authorizeRoute({
       ctx: authorizeLane.ctx,
       user: userFor(false),
-      data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+      data: { provider: PROVIDER_ID, redirect: false },
     });
 
     const authorized = authorizeLane.answered();
@@ -274,10 +279,10 @@ describe('Connections: a provider the brand turned off', () => {
 
     const refreshLane = await lane(ON, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
-    await postRoute({
+    await refreshRoute({
       ctx: refreshLane.ctx,
       user: userFor(true),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const refreshed = refreshLane.answered();

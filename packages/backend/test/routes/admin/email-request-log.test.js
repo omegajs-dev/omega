@@ -1,5 +1,5 @@
 /**
- * Test: POST /admin/email: the request log line carries metadata only
+ * Test: POST /admin/emails: the request log line carries metadata only
  *
  * The line carries non-content metadata (recipient count, template id), never a
  * recipient address, the subject or the body, matching the rejection line beside it,
@@ -9,7 +9,7 @@
  * would hit SendGrid. The last case is a whole request (_request-lines.js), its mail captured.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
-const handler = loadHandler(require.resolve('../../../dist/omega/routes/admin/email/post.js'));
+const handler = loadHandler(require.resolve('../../../dist/omega/routes/admin/emails/post.js'));
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
@@ -69,7 +69,7 @@ describe('Admin send email — the request log carries no addresses and no body'
     const { ask } = await ownBackend(t, { docs: SENDER.docs });
 
     const { status, text, lines } = await ask({
-      path: '/omega/admin/email',
+      path: '/omega/admin/emails',
       method: 'POST',
       key: SENDER.key,
       body: {

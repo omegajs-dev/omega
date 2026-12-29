@@ -12,8 +12,13 @@
  */
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
+const { googleApiIsOff } = require('@omega.js/config');
+const { ARTIFACT_REGISTRY_API, IMAGE_STORE, IMAGE_POLICIES, imageStoresUrl, imageStoreUrl } = require('@omega.js/config/image-store');
+
 const { GoogleOAuth2Client } = require('../../../lib/google-auth.js');
 const { isRefused } = require('../../../lib/refused.js');
+const { finishWith, NOT_READY } = require('../../../lib/run-gates.js');
+const { writeWhenReady, GOOGLE_LIMIT_MS } = require('../../../lib/write-when-ready.js');
 
 // The code of an error a long-running operation itself reported, told from a look that failed
 const OPERATION_FAILED = 'OPERATION_FAILED';
@@ -29,12 +34,20 @@ const RESOURCE_MANAGER_V3 = 'https://cloudresourcemanager.googleapis.com/v3';
 const FIRESTORE_API_BASE = 'https://firestore.googleapis.com/v1';
 const CLOUD_BILLING_API_BASE = 'https://cloudbilling.googleapis.com/v1';
 
+// How many APIs Google turns on in one request: it refuses a longer list whole
+const ENABLE_LIMIT = 20;
+
 // Poll budget for a hosting domain claim (see settleDomainClaim)
 const DOMAIN_CLAIM_POLL = { maxAttempts: 3, delayMs: 1000, pendingOk: true };
 
 class FirebaseAPI {
   constructor(options = {}) {
-    const { env = process.env } = options;
+    const { env = process.env, run } = options;
+    // The run's own options, which say whether a call may wait
+    this.run = { ...run, env };
+    // The APIs this run turned on, and those of them it has waited for in vain
+    this._turnedOn = new Set();
+    this._waitedOut = new Set();
     this.auth = new GoogleOAuth2Client({
       service: 'cloud',
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
@@ -51,6 +64,36 @@ class FirebaseAPI {
   }
 
   /**
+   * A request every method makes: one to an API this very run turned on is asked again while
+   * Google still refuses it as off, once in a run up to the limit, and any other refusal is
+   * thrown at once.
+   *
+   * @param {string} url
+   * @param {object} [options] - As request() takes them
+   * @returns {Promise<object>} Google's answer
+   * @throws {Error} Google's refusal, or NOT_READY for an API it is still turning on once nobody waits any longer
+   */
+  async _ask(url, options) {
+    const { host } = new URL(url);
+    // Google names the API that is off, which is not always the one that was called
+    const serviceOf = (error) => error.details.find(({ reason }) => reason).metadata?.service || host;
+    const isComing = (error) => googleApiIsOff(error.details) && this._turnedOn.has(serviceOf(error));
+
+    try {
+      return await writeWhenReady(() => this.request(url, options), {
+        options: this.run,
+        waits: (error) => isComing(error) && !this._waitedOut.has(serviceOf(error)),
+        message: `Waiting for Google to finish turning on an API (${host})`,
+        limitMs: GOOGLE_LIMIT_MS,
+      });
+    } catch (error) {
+      if (!isComing(error)) throw error;
+      this._waitedOut.add(serviceOf(error));
+      throw errorWithCode(`Google is still turning on ${serviceOf(error)}; ${finishWith('cloud')}`, NOT_READY);
+    }
+  }
+
+  /**
    * Read a thing that may not be there. A refusal (a 404, a 403) says it is not. A read that
    * failed says nothing, and neither does a sign-in that lacks the permission: taken for "not
    * there", the caller would make the thing again.
@@ -62,7 +105,7 @@ class FirebaseAPI {
    */
   async _readOrNull(url, options) {
     try {
-      return await this.request(url, options);
+      return await this._ask(url, options);
     } catch (error) {
       if (isRefused(error.httpStatus) && !error.refused) return null;
       throw error;
@@ -85,7 +128,7 @@ class FirebaseAPI {
     const delayMs = options.delayMs ?? 2000;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const operation = await this.request(`${apiBase}/${operationName}`);
+      const operation = await this._ask(`${apiBase}/${operationName}`);
 
       if (operation.done) {
         if (operation.error) {
@@ -122,12 +165,12 @@ class FirebaseAPI {
    * Firebase-added.
    */
   probeProjectAccess(projectId) {
-    return this.request(`${RESOURCE_MANAGER_V1}/projects/${projectId}`);
+    return this._ask(`${RESOURCE_MANAGER_V1}/projects/${projectId}`);
   }
 
   /** All Firebase projects visible to the authed user */
   async listProjects() {
-    const response = await this.request(`${FIREBASE_API_BASE}/projects`);
+    const response = await this._ask(`${FIREBASE_API_BASE}/projects`);
     return response.results || [];
   }
 
@@ -155,7 +198,7 @@ class FirebaseAPI {
       payload.parent = { type: 'organization', id: organizationId };
     }
 
-    const response = await this.request(`${RESOURCE_MANAGER_V1}/projects`, {
+    const response = await this._ask(`${RESOURCE_MANAGER_V1}/projects`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -166,7 +209,7 @@ class FirebaseAPI {
 
   /** Add Firebase to a GCP project; waits for the operation */
   async addFirebase(projectId) {
-    const response = await this.request(`${FIREBASE_API_BASE}/projects/${projectId}:addFirebase`, {
+    const response = await this._ask(`${FIREBASE_API_BASE}/projects/${projectId}:addFirebase`, {
       method: 'POST',
     });
     if (response.name) {
@@ -175,13 +218,13 @@ class FirebaseAPI {
   }
 
   async listWebApps(projectId) {
-    const response = await this.request(`${FIREBASE_API_BASE}/projects/${projectId}/webApps`);
+    const response = await this._ask(`${FIREBASE_API_BASE}/projects/${projectId}/webApps`);
     return response.apps || [];
   }
 
   /** Create a web app; waits for the operation and returns the appId */
   async createWebApp(projectId, displayName) {
-    const response = await this.request(`${FIREBASE_API_BASE}/projects/${projectId}/webApps`, {
+    const response = await this._ask(`${FIREBASE_API_BASE}/projects/${projectId}/webApps`, {
       method: 'POST',
       body: JSON.stringify({ displayName }),
     });
@@ -195,7 +238,7 @@ class FirebaseAPI {
   }
 
   async updateWebAppDisplayName(projectId, appId, displayName) {
-    return this.request(`${FIREBASE_API_BASE}/projects/${projectId}/webApps/${appId}?updateMask=displayName`, {
+    return this._ask(`${FIREBASE_API_BASE}/projects/${projectId}/webApps/${appId}?updateMask=displayName`, {
       method: 'PATCH',
       body: JSON.stringify({ displayName }),
     });
@@ -203,7 +246,7 @@ class FirebaseAPI {
 
   /** SDK config for an existing web app */
   async getWebAppConfig(projectId, appId) {
-    return this.request(`${FIREBASE_API_BASE}/projects/${projectId}/webApps/${appId}/config`);
+    return this._ask(`${FIREBASE_API_BASE}/projects/${projectId}/webApps/${appId}/config`);
   }
 
   // ===========================================================================
@@ -216,7 +259,7 @@ class FirebaseAPI {
   }
 
   async updateProjectName(projectId, displayName) {
-    return this.request(`${RESOURCE_MANAGER_V3}/projects/${projectId}?updateMask=displayName`, {
+    return this._ask(`${RESOURCE_MANAGER_V3}/projects/${projectId}?updateMask=displayName`, {
       method: 'PATCH',
       body: JSON.stringify({ displayName }),
     });
@@ -227,7 +270,7 @@ class FirebaseAPI {
     if (this._projectNumbers?.[projectId]) {
       return this._projectNumbers[projectId];
     }
-    const response = await this.request(`${RESOURCE_MANAGER_V1}/projects/${projectId}`);
+    const response = await this._ask(`${RESOURCE_MANAGER_V1}/projects/${projectId}`);
     this._projectNumbers = this._projectNumbers || {};
     this._projectNumbers[projectId] = response.projectNumber;
     return response.projectNumber;
@@ -242,7 +285,7 @@ class FirebaseAPI {
    * @throws {Error} Google's own, for an answer with a folder and no organization, or for an empty one
    */
   async getProjectOrganization(projectId) {
-    const { ancestor } = await this.request(`${RESOURCE_MANAGER_V1}/projects/${projectId}:getAncestry`, {
+    const { ancestor } = await this._ask(`${RESOURCE_MANAGER_V1}/projects/${projectId}:getAncestry`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -269,7 +312,7 @@ class FirebaseAPI {
    * @throws {Error} Google's own, for a move it refused
    */
   async moveProject(projectId, organizationId) {
-    const response = await this.request(`${RESOURCE_MANAGER_V3}/projects/${projectId}:move`, {
+    const response = await this._ask(`${RESOURCE_MANAGER_V3}/projects/${projectId}:move`, {
       method: 'POST',
       body: JSON.stringify({ destinationParent: `organizations/${organizationId}` }),
     });
@@ -283,14 +326,14 @@ class FirebaseAPI {
   }
 
   async getIamPolicy(projectId) {
-    return this.request(`${RESOURCE_MANAGER_V1}/projects/${projectId}:getIamPolicy`, {
+    return this._ask(`${RESOURCE_MANAGER_V1}/projects/${projectId}:getIamPolicy`, {
       method: 'POST',
       body: JSON.stringify({ options: { requestedPolicyVersion: 3 } }),
     });
   }
 
   async setIamPolicy(projectId, policy) {
-    return this.request(`${RESOURCE_MANAGER_V1}/projects/${projectId}:setIamPolicy`, {
+    return this._ask(`${RESOURCE_MANAGER_V1}/projects/${projectId}:setIamPolicy`, {
       method: 'POST',
       body: JSON.stringify({ policy }),
     });
@@ -308,7 +351,7 @@ class FirebaseAPI {
 
     do {
       const url = `${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services?filter=state:ENABLED&pageSize=200${pageToken ? `&pageToken=${pageToken}` : ''}`;
-      const response = await this.request(url);
+      const response = await this._ask(url);
       for (const service of response.services || []) {
         // name is 'projects/{n}/services/{serviceName}'
         enabled.push(service.name.split('/').pop());
@@ -327,7 +370,7 @@ class FirebaseAPI {
 
   async enableService(projectId, serviceName) {
     const projectNumber = await this.getProjectNumber(projectId);
-    const response = await this.request(`${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services/${serviceName}:enable`, {
+    const response = await this._ask(`${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services/${serviceName}:enable`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -335,19 +378,25 @@ class FirebaseAPI {
     if (response.name) {
       await this.waitForOperation(response.name, SERVICE_USAGE_API_BASE);
     }
+    this._turnedOn.add(serviceName);
 
     return { enabled: true, service: serviceName };
   }
 
   async enableServices(projectId, serviceNames) {
     const projectNumber = await this.getProjectNumber(projectId);
-    const response = await this.request(`${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services:batchEnable`, {
-      method: 'POST',
-      body: JSON.stringify({ serviceIds: serviceNames }),
-    });
 
-    if (response.name) {
-      await this.waitForOperation(response.name, SERVICE_USAGE_API_BASE);
+    for (let at = 0; at < serviceNames.length; at += ENABLE_LIMIT) {
+      const serviceIds = serviceNames.slice(at, at + ENABLE_LIMIT);
+      const response = await this._ask(`${SERVICE_USAGE_API_BASE}/projects/${projectNumber}/services:batchEnable`, {
+        method: 'POST',
+        body: JSON.stringify({ serviceIds }),
+      });
+
+      if (response.name) {
+        await this.waitForOperation(response.name, SERVICE_USAGE_API_BASE);
+      }
+      serviceIds.forEach((service) => this._turnedOn.add(service));
     }
 
     return { enabled: true, services: serviceNames };
@@ -359,7 +408,7 @@ class FirebaseAPI {
    */
   async generateServiceIdentity(projectId, service) {
     const projectNumber = await this.getProjectNumber(projectId);
-    const response = await this.request(`${SERVICE_IDENTITY_API_BASE}/projects/${projectNumber}/services/${service}:generateServiceIdentity`, {
+    const response = await this._ask(`${SERVICE_IDENTITY_API_BASE}/projects/${projectNumber}/services/${service}:generateServiceIdentity`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -388,20 +437,20 @@ class FirebaseAPI {
    * IAM resource declares no request body and takes it on the query string.
    */
   async getServiceAccountIamPolicy(projectId, serviceAccountEmail) {
-    return this.request(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts/${serviceAccountEmail}:getIamPolicy?options.requestedPolicyVersion=3`, {
+    return this._ask(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts/${serviceAccountEmail}:getIamPolicy?options.requestedPolicyVersion=3`, {
       method: 'POST',
     });
   }
 
   async setServiceAccountIamPolicy(projectId, serviceAccountEmail, policy) {
-    return this.request(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts/${serviceAccountEmail}:setIamPolicy`, {
+    return this._ask(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts/${serviceAccountEmail}:setIamPolicy`, {
       method: 'POST',
       body: JSON.stringify({ policy }),
     });
   }
 
   async createServiceAccount(projectId, accountId, displayName) {
-    return this.request(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts`, {
+    return this._ask(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts`, {
       method: 'POST',
       body: JSON.stringify({
         accountId,
@@ -415,7 +464,7 @@ class FirebaseAPI {
    * only shows keys ONCE at creation; they cannot be re-downloaded)
    */
   async createServiceAccountKey(projectId, serviceAccountEmail) {
-    const response = await this.request(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts/${serviceAccountEmail}/keys`, {
+    const response = await this._ask(`https://iam.googleapis.com/v1/projects/${projectId}/serviceAccounts/${serviceAccountEmail}/keys`, {
       method: 'POST',
       body: JSON.stringify({ privateKeyType: 'TYPE_GOOGLE_CREDENTIALS_FILE' }),
     });
@@ -437,12 +486,12 @@ class FirebaseAPI {
 
   /** Billing accounts visible to the authed user (open + closed; callers mark closed) */
   async listBillingAccounts() {
-    const response = await this.request(`${CLOUD_BILLING_API_BASE}/billingAccounts`);
+    const response = await this._ask(`${CLOUD_BILLING_API_BASE}/billingAccounts`);
     return response.billingAccounts || [];
   }
 
   async linkBillingAccount(projectId, billingAccountName) {
-    return this.request(`${CLOUD_BILLING_API_BASE}/projects/${projectId}/billingInfo`, {
+    return this._ask(`${CLOUD_BILLING_API_BASE}/projects/${projectId}/billingInfo`, {
       method: 'PUT',
       body: JSON.stringify({ billingAccountName }),
     });
@@ -467,7 +516,7 @@ class FirebaseAPI {
    * returned brand through the audience stopper.
    */
   async createBrand(projectId, applicationTitle, supportEmail) {
-    return this.request(`https://iap.googleapis.com/v1/projects/${projectId}/brands`, {
+    return this._ask(`https://iap.googleapis.com/v1/projects/${projectId}/brands`, {
       method: 'POST',
       body: JSON.stringify({ applicationTitle, supportEmail }),
     });
@@ -488,7 +537,7 @@ class FirebaseAPI {
 
   /** Upgrade Firebase Auth to Identity Platform (requires Blaze) */
   async initializeIdentityPlatform(projectId) {
-    return this.request(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/identityPlatform:initializeAuth`, {
+    return this._ask(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/identityPlatform:initializeAuth`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -500,7 +549,7 @@ class FirebaseAPI {
 
   async updateIdentityConfig(projectId, config) {
     const updateMask = Object.keys(config).join(',');
-    return this.request(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/config?updateMask=${updateMask}`, {
+    return this._ask(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/config?updateMask=${updateMask}`, {
       method: 'PATCH',
       body: JSON.stringify(config),
     });
@@ -519,7 +568,7 @@ class FirebaseAPI {
   }
 
   async createFirestoreDatabase(projectId, locationId = 'nam5') {
-    const response = await this.request(`${FIRESTORE_API_BASE}/projects/${projectId}/databases?databaseId=(default)`, {
+    const response = await this._ask(`${FIRESTORE_API_BASE}/projects/${projectId}/databases?databaseId=(default)`, {
       method: 'POST',
       body: JSON.stringify({
         type: 'FIRESTORE_NATIVE',
@@ -536,7 +585,7 @@ class FirebaseAPI {
 
   /** Enable Point-in-Time Recovery (7-day disaster recovery) */
   async enableFirestorePITR(projectId, databaseId = '(default)') {
-    const response = await this.request(`${FIRESTORE_API_BASE}/projects/${projectId}/databases/${databaseId}?updateMask=pointInTimeRecoveryEnablement`, {
+    const response = await this._ask(`${FIRESTORE_API_BASE}/projects/${projectId}/databases/${databaseId}?updateMask=pointInTimeRecoveryEnablement`, {
       method: 'PATCH',
       body: JSON.stringify({
         pointInTimeRecoveryEnablement: 'POINT_IN_TIME_RECOVERY_ENABLED',
@@ -568,7 +617,7 @@ class FirebaseAPI {
   /** The default instance must be named {projectId}-default-rtdb */
   async createRealtimeDatabase(projectId, locationId = 'us-central1') {
     const databaseId = `${projectId}-default-rtdb`;
-    return this.request(`https://firebasedatabase.googleapis.com/v1beta/projects/${projectId}/locations/${locationId}/instances?databaseId=${databaseId}`, {
+    return this._ask(`https://firebasedatabase.googleapis.com/v1beta/projects/${projectId}/locations/${locationId}/instances?databaseId=${databaseId}`, {
       method: 'POST',
       body: JSON.stringify({ type: 'DEFAULT_DATABASE' }),
     });
@@ -593,7 +642,7 @@ class FirebaseAPI {
       return { alreadyLinked: true, bucket: existing.name };
     }
 
-    const response = await this.request(`https://firebasestorage.googleapis.com/v1beta/projects/${projectId}/defaultBucket`, {
+    const response = await this._ask(`https://firebasestorage.googleapis.com/v1beta/projects/${projectId}/defaultBucket`, {
       method: 'POST',
       body: JSON.stringify({
         location,
@@ -606,16 +655,44 @@ class FirebaseAPI {
   }
 
   // ===========================================================================
+  // ARTIFACT REGISTRY: the images of the functions (@omega.js/config/image-store)
+  // ===========================================================================
+
+  /** The store with its rules, null when there is none */
+  async getImageStore(projectId) {
+    return this._readOrNull(imageStoreUrl(projectId));
+  }
+
+  /** Make the store with the rule on it; waits for the operation */
+  async createImageStore(projectId) {
+    const response = await this._ask(`${imageStoresUrl(projectId)}?repositoryId=${IMAGE_STORE}`, {
+      method: 'POST',
+      body: JSON.stringify({ format: 'DOCKER', cleanupPolicies: IMAGE_POLICIES }),
+    });
+    if (!response.done && response.name) {
+      await this.waitForOperation(response.name, ARTIFACT_REGISTRY_API);
+    }
+  }
+
+  /** Put the rule on a store that has none */
+  async setImageRule(projectId) {
+    return this._ask(`${imageStoreUrl(projectId)}?updateMask=cleanupPolicies,cleanupPolicyDryRun`, {
+      method: 'PATCH',
+      body: JSON.stringify({ cleanupPolicies: IMAGE_POLICIES, cleanupPolicyDryRun: false }),
+    });
+  }
+
+  // ===========================================================================
   // HOSTING — sites + custom domains
   // ===========================================================================
 
   async listHostingSites(projectId) {
-    const response = await this.request(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites`);
+    const response = await this._ask(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites`);
     return response.sites || [];
   }
 
   async createHostingSite(projectId, siteId) {
-    return this.request(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites?siteId=${siteId}`, {
+    return this._ask(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites?siteId=${siteId}`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -628,7 +705,7 @@ class FirebaseAPI {
 
   async createCustomDomain(projectId, siteId, domainName) {
     const encodedDomain = encodeURIComponent(domainName);
-    const response = await this.request(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites/${siteId}/customDomains?customDomainId=${encodedDomain}`, {
+    const response = await this._ask(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites/${siteId}/customDomains?customDomainId=${encodedDomain}`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -638,7 +715,7 @@ class FirebaseAPI {
 
   async undeleteCustomDomain(projectId, siteId, domainName) {
     const encodedDomain = encodeURIComponent(domainName);
-    const response = await this.request(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites/${siteId}/customDomains/${encodedDomain}:undelete`, {
+    const response = await this._ask(`${FIREBASE_HOSTING_API_BASE}/projects/${projectId}/sites/${siteId}/customDomains/${encodedDomain}:undelete`, {
       method: 'POST',
       body: JSON.stringify({}),
     });

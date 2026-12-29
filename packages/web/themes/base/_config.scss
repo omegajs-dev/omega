@@ -1,0 +1,3 @@
+// Base ships structure, not look. This file exists so `@use 'config'` finds the default skin's
+// variables and mixins under a theme that inherits it and has no _config.scss of its own.
+@forward '../classy/config';

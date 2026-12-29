@@ -9,7 +9,7 @@ const chalk = require('chalk').default;
 const { select } = require('@omega.js/devkit/prompt');
 const { change, firstLine } = require('../../../lib/change.js');
 const { landValue } = require('../../../lib/config-flow.js');
-const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../../../lib/run-gates.js');
+const { canPrompt, dryRunPlan, finishWith, needsInteractiveSkip } = require('../../../lib/run-gates.js');
 
 const CONFIG_PATH = 'cloud.organizationId';
 
@@ -55,7 +55,7 @@ async function move(context, organizationId, named) {
   if (!moved) return { output: { organization: { id: null } } };
 
   if (moved.answer?.pending) {
-    return warn(`Google is still moving ${projectId} into ${named}: the next run reads where it sits`, { id: null, moving: organizationId });
+    return warn(`Google is still moving ${projectId} into ${named}; ${finishWith('cloud')}`, { id: null, moving: organizationId });
   }
   return { output: { organization: { id: organizationId } } };
 }

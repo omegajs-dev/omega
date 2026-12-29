@@ -1,5 +1,5 @@
 /**
- * Test: POST /admin/backup outside production. The export runs through
+ * Test: POST /admin/backups outside production. The export runs through
  * Google's Firestore admin client, which reads no emulator variable, so a local
  * call would have the live project export into its live bucket. The handler runs
  * in this process over that real client, its one sending method replaced by one
@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 
-const ROUTE = path.join(__dirname, '..', '..', '..', 'dist', 'omega', 'routes', 'admin', 'backup', 'post.js');
+const ROUTE = path.join(__dirname, '..', '..', '..', 'dist', 'omega', 'routes', 'admin', 'backups', 'post.js');
 
 describe('Admin backup outside production', () => {
   test('exports nothing and says so in its answer', async () => {
@@ -42,7 +42,7 @@ describe('Admin backup outside production', () => {
   });
 
   test('the running emulator\'s own route answers the same', async () => {
-    const response = await (await emulator()).http.as('admin').post('omega/admin/backup', {});
+    const response = await (await emulator()).http.as('admin').post('omega/admin/backups', {});
 
     assertSuccess(response);
     assert.strictEqual(response.data.skipped, true);

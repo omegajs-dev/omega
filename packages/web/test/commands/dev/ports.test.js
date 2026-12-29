@@ -2,8 +2,9 @@
  * Web-side port resolution: `omega dev`'s website-port allocator (pin via
  * --port or config ports.website, bump when taken, env-derived wanted) and
  * the sibling ports-file reader that composes the injected dev.ports map.
- * Real execution — real sockets hold ports, real temp-dir brands with real
- * ports files. High port numbers (428xx) avoid anything a dev machine runs.
+ * Real execution: real sockets hold ports, real temp-dir brands with real
+ * ports files. A case that opens a port has one of its own. One case is about
+ * the target's own folder: a run over an earlier one's `dist/` does not write it.
  */
 const fs = require('node:fs');
 const http = require('node:http');
@@ -11,13 +12,23 @@ const net = require('node:net');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, ownEnv,
+  describe, test, mkTmp, ownEnv, applyEnv, start, freePorts, SPAWN_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/web/test');
 
 const { resolveWebsitePort, websiteWantedPort, devPortsOption, devWebsiteOrigin } = require('../../../dist/commands/dev.js');
 const { writePortsFile, readPortsFile } = require('../../../dist/vendor/config/index.js');
 const { EleventyDevServer, wrapResponse, DEV_SERVER_SKIP } = require('../../lib/_dev-server.js');
 const { buildWith, readBuildJson, runBuildJs, miniData } = require('../../lib/build.js');
+const { startDevRun } = require('../../lib/dev-run.js');
+
+// The ports files here are the ones of an `omega dev` a person started, and so is this process.
+applyEnv(['OMEGA_TEST_PORTS']);
+
+// A parent of a dev server: it picks a website's port from the number it was given, prints it, and keeps it until it is ended.
+const PARENT = `require(process.argv[1]).resolvePorts({ wanted: { website: Number(process.argv[2]) } }).then(({ ports }) => {
+  console.log(ports.website);
+  setInterval(() => {}, 60000);
+});`;
 
 function occupy(port) {
   return new Promise((resolve) => {
@@ -96,33 +107,50 @@ describe('dev-ports', () => {
   // ---- resolveWebsitePort
 
   test('free wanted port resolves unbumped (env-derived wanted)', async () => {
-    const env = ownEnv({ OMEGA_WEBSITE_PORT: '42800' });
+    const { wanted } = await freePorts(['wanted']);
+    const env = ownEnv({ OMEGA_WEBSITE_PORT: String(wanted) });
     const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), null, { env });
-    assert.strictEqual(port, 42800);
+    assert.strictEqual(port, wanted);
     assert.strictEqual(bumped, false);
   });
 
-  test('taken wanted port bumps +1', async () => {
-    const env = ownEnv({ OMEGA_WEBSITE_PORT: '42810' });
-    const squatter = await occupy(42810);
+  test('taken wanted port bumps to a later one', async () => {
+    const { wanted } = await freePorts(['wanted']);
+    const env = ownEnv({ OMEGA_WEBSITE_PORT: String(wanted) });
+    const squatter = await occupy(wanted);
     try {
       const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), null, { env });
-      assert.strictEqual(port, 42811);
+      assert.ok(port > wanted, `${port} should be past the held ${wanted}`);
       assert.strictEqual(bumped, true);
     } finally {
       squatter.close();
     }
   });
 
+  test('a port its parent keeps for it is used unbumped, by the --port of that number too', async (t) => {
+    const { wanted } = await freePorts(['wanted']);
+    const parent = start(process.execPath, ['-e', PARENT, require.resolve('../../../dist/vendor/config/index.js'), String(wanted)]);
+    t.after(() => parent.end('SIGKILL'));
+    await t.waitFor(() => assert.match(parent.stdout(), /^\d+\n/, parent.output()), { timeout: SPAWN_TIMEOUT });
+    const named = Number(parent.stdout());
+    const env = ownEnv({ OMEGA_WEBSITE_PORT: String(named) });
+
+    for (const flag of [null, named]) {
+      const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), flag, { env });
+      assert.deepStrictEqual({ port, bumped }, { port: named, bumped: false }, `--port ${flag}`);
+    }
+  });
+
   test('--port pins: free uses it verbatim, busy is a hard error', async () => {
     const bare = mkTmp('dev-ports-bare-');
-    const { port, bumped } = await resolveWebsitePort(bare, 42820);
-    assert.strictEqual(port, 42820);
+    const { pin } = await freePorts(['pin']);
+    const { port, bumped } = await resolveWebsitePort(bare, pin);
+    assert.strictEqual(port, pin);
     assert.strictEqual(bumped, false);
 
-    const squatter = await occupy(42821);
+    const squatter = await occupy(pin);
     try {
-      await assert.rejects(resolveWebsitePort(bare, 42821), { message: /pinned via --port/ });
+      await assert.rejects(resolveWebsitePort(bare, pin), { message: /pinned via --port/ });
     } finally {
       squatter.close();
     }
@@ -130,10 +158,11 @@ describe('dev-ports', () => {
 
   test('config ports.website pins', async () => {
     const root = mkTmp('dev-ports-pin-');
+    const { pin } = await freePorts(['pin']);
     fs.mkdirSync(path.join(root, 'config'));
-    fs.writeFileSync(path.join(root, 'config', 'omega.json5'), '{ ports: { website: 42830 } }');
+    fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{ ports: { website: ${pin} } }`);
     const { port, bumped } = await resolveWebsitePort(root, null);
-    assert.strictEqual(port, 42830);
+    assert.strictEqual(port, pin);
     assert.strictEqual(bumped, false);
   });
 
@@ -239,7 +268,7 @@ describe('dev-ports', () => {
   test('boot order website-then-backend: the SERVED /build.js carries the backend map, no rebuild in between', { skip: DEV_SERVER_SKIP }, async (t) => {
     const { CLASSIC_PORTS } = require('../../../dist/vendor/config/index.js');
     const { website, publish } = bumpedBrand(null);
-    const port = 42850;
+    const { website: port } = await freePorts(['website']);
     const dev = devPortsOption(website, port);
 
     // The website build finishes in under a second while the backend seeds for
@@ -280,7 +309,7 @@ describe('dev-ports', () => {
 
   test('the serve-time rewrite is /build.js only: no asset, no page', { skip: DEV_SERVER_SKIP }, async (t) => {
     const { website } = bumpedBrand({ auth: 9100 });
-    const port = 42860;
+    const { website: port } = await freePorts(['website']);
     const dev = devPortsOption(website, port);
     const out = mkTmp('dev-ports-untouched-');
 
@@ -466,6 +495,19 @@ describe('dev-ports', () => {
     };
     middleware(req, {}, () => { fellThrough = true; });
     assert.strictEqual(fellThrough, true, 'a LAN client falls through, the emulator stays loopback-only');
+  });
+
+  test('a run over the dist/ of an earlier one leaves the folder of the target as it was', { timeout: VERB_CASE_TIMEOUT }, async (t) => {
+    const { dir, dev } = await startDevRun(t, {});
+    dev.child.kill('SIGTERM');
+    await dev.done;
+    // Moves when anything in the folder is made, renamed or removed
+    const changedAt = () => fs.statSync(dir, { bigint: true }).ctimeNs;
+    const before = changedAt();
+
+    await startDevRun(t, {}, { dir });
+
+    assert.strictEqual(changedAt(), before);
   });
 
   test('applyDevSiteUrl: dev builds link to the local origin, never the live site', () => {

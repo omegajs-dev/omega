@@ -1,12 +1,10 @@
-// Newsflash Theme — Typography
-// Optical-sized serif headlines over a clean grotesk body — the editorial
-// voice of the theme. Fonts are loaded via the theme's `head` block in
-// base.html (Google Fonts), NOT @import-ed here, to avoid render-blocking
-// duplicate loads.
+// Newsflash Theme: Typography
+// Optical-sized serif headlines over a clean grotesk body, the editorial
+// voice of the theme. The fonts ship with the theme (_fonts.scss).
 
 // NOTE: families, weights and line-heights ship as Bootstrap vars in _config.scss ($headings-*,
-// $display-*, $lead-font-weight, $line-height-base), NOT element rules: page bundles re-emit Bootstrap
-// AFTER the main bundle, so an element rule on a Bootstrap-owned prop loses on any page with page CSS
+// $display-*, $lead-font-weight, $line-height-base), NOT element rules: a page's sheet that loads a whole
+// theme repeats Bootstrap AFTER the main bundle, and an element rule on a Bootstrap-owned prop loses there
 // (the stock 300 display/lead weights come back). Only non-Bootstrap props live below.
 
 body {

@@ -363,11 +363,11 @@ await email.send({
 Built-in marketing system with multi-provider support (SendGrid + Beehiiv + FCM push).
 
 - **Contact management** — add, sync, remove contacts across providers with custom field syncing
-- **Campaign CRUD** — `POST/GET/PUT/DELETE /marketing/campaign` with calendar-backed scheduling
+- **Campaign CRUD** — `POST/GET/PUT/DELETE /marketing/campaigns` with calendar-backed scheduling
 - **Two lists, two switches each**: a brand's SendGrid and Beehiiv lists are collected until it says `enabled: false`. omega's own monthly sales and weekly AI newsletter go out only with `recurring: { enabled: true }`
 - **Recurring campaigns**: a campaign of yours can repeat, each next date set by itself
 - **Newsletter generator** — AI-assembled newsletters from parent server content sources
-- **Newsletter-driven blog articles** — `content.article.enabled` expands the newsletter's lead section into a full blog post (via Ghostii → `admin/post`) and links to it with a "Read the full article" CTA
+- **Newsletter-driven blog articles** — `content.article.enabled` expands the newsletter's lead section into a full blog post (via Ghostii → `POST /admin/posts`) and links to it with a "Read the full article" CTA
 - **Segment SSOT**: one list of segment definitions, resolved to provider IDs at runtime
 - **UTM auto-tagging**: every link of every email gets `utm_` values, which [`marketing.utm`](../../docs/backend/email-system.md#utm-auto-tagging) changes or turns off, for all emails or one kind
 - **Contact pruning** — monthly 2-stage re-engagement + deletion of inactive contacts
@@ -761,10 +761,11 @@ npx omega test
 
 **The ports find their own place** ([docs/shared/config.md](../../docs/shared/config.md#port-auto-allocation-n7)):
 
-- Each emulator takes its port from `firebase.json`, or the next free one, so two brands run side by side. The committed `firebase.json` never changes: such a run starts from a generated, gitignored `firebase.resolved.json`.
+- Each emulator takes its port from `firebase.json`, or the next free one, so two brands run side by side. The committed `firebase.json` never changes: every run starts from a generated, gitignored `firebase.resolved.json`, which stays and has the text of `firebase.json` again once the stack has ended.
+- A test run searches 20,000 above the usual ports, with files of its own: `firebase.resolved-test.json` and `.temp/ports-test.json`.
 - `omega serve` and `omega emulator` do the same. `--port`, or the config's `ports` section, pins one: a pin never moves, and a busy one is an error.
-- The ports in use are written to `.temp/ports.json`, which `omega test` reads, and to the `OMEGA_<NAME>_PORT` variables. Stripe's webhooks are sent to the plain `http` one.
-- A port another program takes while the stack comes up is named at once. `omega emulator` and `omega test` start once more on a free one, and `omega serve` ends with exit code 1.
+- The ports in use are written to `.temp/ports.json`, by which `omega test` joins a running emulator, and to the `OMEGA_<NAME>_PORT` variables. Stripe's webhooks are sent to the plain `http` one.
+- A port another program takes while the stack comes up is named at once. `omega emulator` and `omega test` start again without it, up to three boots in all, and `omega serve` ends with exit code 1.
 - Hosting never takes port 5001, which Firebase does not serve it on: the search passes over it, and a pin is refused.
 - The public port speaks https through a local proxy, and plain `http://localhost:5002` is sent there. With `--no-https`, or with no mkcert on the computer, it speaks plain http. The emulator an `omega test` run starts by itself always does.
 
@@ -805,7 +806,7 @@ The **verb** tees its own run to `<projectDir>/logs/`, the lane every OMEGA fram
 - **`logs/build.log`** — `npx omega build`
 - **`logs/test.log`**: `npx omega test` (setup lines, port summary, emulator boot, and the test runner's own output)
 
-The firebase **children** write to `<projectDir>/dist/`, alongside firebase-tools' own `*-debug.log` files so everything is grep-able from one place:
+The firebase **children** write to `<projectDir>/dist/` (firebase-tools' own debug logs: [docs/backend/logging.md](../../docs/backend/logging.md#the-debug-logs-of-firebase-tools)):
 - **`dist/dev.log`** — the `firebase serve` child
 - **`dist/emulator.log`** — full emulator + Cloud Functions output
 - **`dist/deploy.log`** — `npx omega deploy`

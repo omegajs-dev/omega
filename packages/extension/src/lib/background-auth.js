@@ -113,10 +113,12 @@ class BackgroundAuth extends AccountHolder {
 
   /**
    * Who this worker's session is of, once Firebase has restored it.
+   * @param {string|null} [uid] - whom it is asked for, as a page's message names its person: with
+   *   somebody else signed in it rejects with the code `person-changed`. None compares nobody.
    * @returns {Promise<object|null>} the Firebase user, or null: nobody, or no Firebase.
    */
-  sessionUser() {
-    return sessionUser(this._firebaseAuth);
+  sessionUser(uid) {
+    return sessionUser(this._firebaseAuth, uid);
   }
 
   /**
@@ -182,10 +184,11 @@ class BackgroundAuth extends AccountHolder {
    * calling authenticated backend routes (`Authorization: Bearer <token>`);
    * `omega.request()` attaches it on its own.
    * @param {boolean} [force] - refresh the token even when the cached one is still valid.
+   * @param {string|null} [uid] - whom it is for: rejects as sessionUser() does.
    * @returns {Promise<string|null>} the token, or null when signed out or Firebase is absent.
    */
-  async getIdToken(force) {
-    const user = await this.sessionUser();
+  async getIdToken(force, uid) {
+    const user = await this.sessionUser(uid);
     return user ? user.getIdToken(force) : null;
   }
 

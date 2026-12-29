@@ -4,7 +4,7 @@ const { unknownPersona } = require('./unknown-persona.js');
 /**
  * HTTP Client wrapper for making API calls during tests
  * Supports:
- *   - RESTful API: http.post('general/uuid', body), http.get(...), http.delete(...)
+ *   - RESTful API: http.post('omega/uuids', body), http.get(...), http.delete(...)
  *   - Auth contexts: http.as('admin').post(...), http.as('basic').get(...)
  */
 class HttpClient {
@@ -132,8 +132,8 @@ class HttpClient {
   /**
    * Create a request helper bound to a specific auth context
    * Usage:
-   *   - http.as('admin').post('marketing/contact', data)
-   *   - http.as('none').get('general/uuid', {version: '4'})
+   *   - http.as('admin').post('omega/marketing/contacts', data)
+   *   - http.as('none').get('omega/verts/serve', {width: '300'})
    * @param {string} accountType - 'admin', 'user' (the basic account), any seeded account id, or 'none'; an unseeded id throws
    * @returns {object} - Object with get(), post(), put(), delete() methods
    */

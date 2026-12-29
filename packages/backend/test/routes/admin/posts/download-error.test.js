@@ -1,13 +1,13 @@
 /**
- * Test: routes/admin/post/images.formatImageDownloadError, the readable
- * image-download error messages of the admin/post route.
+ * Test: routes/admin/posts/images.formatImageDownloadError, the readable
+ * image-download error messages of the admin/posts route.
  * * Contract:
  *   - Raw HTML error bodies (CDN 404 pages) are stripped to their text, so
  *     consumers surface "Could not download image (<url>): 404", not markup.
  *   - The failing image URL is always included, naming WHICH image broke.
  *   - Long reasons are truncated; empty reasons fall back to "unknown error".
  */
-const images = require('../../../../dist/omega/routes/admin/post/images.js');
+const images = require('../../../../dist/omega/routes/admin/posts/images.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -15,7 +15,7 @@ const { formatImageDownloadError } = images;
 
 const SRC = 'https://images.unsplash.com/photos/ux-prism-qv5lQ4DwOS8';
 
-describe('routes/admin/post/images.formatImageDownloadError', () => {
+describe('routes/admin/posts/images.formatImageDownloadError', () => {
   test('strips-html-404-body', async () => {
     // The exact CDN response body from a real failed sponsorship publish
     const err = new Error('<html><body>404</body></html>');

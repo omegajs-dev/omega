@@ -29,8 +29,7 @@ describe('Emulator port preflight and the gated port sweep', () => {
     const command = makeCommand();
     const lookedUp = [];
 
-    await command.terminateOrphanedEmulatorProcesses({ functions: 5001, firestore: 8080, https: 5002 }, {
-      sweepShared: true,
+    await command.terminateOrphanedEmulatorProcesses({ functions: 5001, firestore: 8080, hub: 4400, https: 5002 }, { pids: [], projectId: null }, {
       isFree: async (port) => port !== 4400,
       listPids: (port) => {
         lookedUp.push(port);
@@ -38,7 +37,7 @@ describe('Emulator port preflight and the gated port sweep', () => {
       },
     });
 
-    assert.deepStrictEqual(lookedUp, [4400], 'the shared hub port was the only one held, so it was the only lookup');
+    assert.deepStrictEqual(lookedUp, [4400], 'the hub port was the only one held, so it was the only lookup');
   });
 
   test('held-ports-are-the-only-ones-the-probe-reports', async () => {
@@ -50,14 +49,14 @@ describe('Emulator port preflight and the gated port sweep', () => {
 
   test('the-plan-is-every-port-the-child-will-bind-with-the-resolved-values-winning', async () => {
     const planned = EmulatorCommand.plannedEmulatorPorts(
-      { auth: 9099, functions: 5001, eventarc: 9299, ui: 4050 },
+      { auth: 9099, functions: 5001, dataconnect: 9399, ui: 4050 },
       { auth: 9100, functions: 5001, https: 5002 },
     );
 
     assert.deepStrictEqual(planned, [
       { name: 'auth', port: 9100 },
       { name: 'functions', port: 5001 },
-      { name: 'eventarc', port: 9299 },
+      { name: 'dataconnect', port: 9399 },
       { name: 'ui', port: 4050 },
     ], 'a bumped port replaces its declared value, an unmanaged declared port stays, and https (this process own proxy) is out');
   });

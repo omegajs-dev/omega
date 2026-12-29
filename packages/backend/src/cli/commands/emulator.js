@@ -5,9 +5,9 @@ const { spawnShell } = require('../utils/spawn-shell');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const WatchCommand = require('./watch');
-const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
+const { loadEmulatorPorts, setEmulatorPorts } = require('./setup-tests/emulator-config');
 const { loadJSON } = require('./setup-tests/helpers');
-const { resolvePorts, writePortsFile, clearPortsFile, portsToEnv, isPortFree, CLASSIC_PORTS } = require('@omega.js/config');
+const { resolvePorts, movedPortsLine, onTestPorts, writePortsFile, clearPortsFile, portsToEnv, isPortFree, isPortQuiet } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { EXTENDED_MODE_WARNING } = require('../../test/extended-mode-lines.js');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
@@ -108,10 +108,9 @@ function resolveReadyTimeout(raw) {
 /**
  * The subset of `ports` something is actually listening on, the only ones a sweep
  * looks a holder up for: `lsof`, the one tool that maps a port to a pid, stats every
- * mounted filesystem first, seconds a call on a machine with a network mount. The
- * probe is the allocator's own bind primitive, in-process.
+ * mounted filesystem first, seconds a call on a machine with a network mount.
  * @param {number[]} ports - The ports a sweep is about to consider.
- * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable).
+ * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable): a bind, for ports this run has the sign of.
  * @returns {Promise<number[]>} The held subset, deduped.
  */
 async function heldPorts(ports, isFree = isPortFree) {
@@ -142,7 +141,7 @@ function listListeningPids(port, options) {
  * Every port the firebase config tells the emulator child to bind.
  *
  * Read from the config, never hard-coded: a brand may declare emulators this
- * CLI's allocator knows nothing about (eventarc, tasks), and those are exactly
+ * CLI's allocator knows nothing about (dataconnect), and those are exactly
  * the ones a boot cannot relocate.
  * @param {object} firebaseConfig - The parsed firebase config the child reads.
  * @returns {object} name to port, for every emulator that names a port.
@@ -163,7 +162,7 @@ function declaredEmulatorPorts(firebaseConfig) {
  * The boot's port plan: what the emulator child is about to bind.
  *
  * The resolved map wins over the declared value, because a bumped port is what
- * the child actually receives (via firebase.resolved.json). `https` is left
+ * the child actually receives (via the resolved config). `https` is left
  * out: that is THIS process's TLS proxy, not the child's listener.
  * @param {object} declared - name to port, from the firebase config.
  * @param {object} resolved - This run's allocated map (already bumped).
@@ -207,10 +206,10 @@ function formatPortPreflightFailure(blocked) {
  * to firebase, that boot never prints its ready marker and the run burns the
  * whole ready timeout before anything says why.
  * @param {Array<{name: string, port: number}>} planned - What the child will bind.
- * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable).
+ * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable): a connection, since this run has no sign of a port the config alone names.
  * @returns {Promise<void>} Rejects with the report when a planned port is held.
  */
-async function assertPlannedPortsFree(planned, isFree = isPortFree) {
+async function assertPlannedPortsFree(planned, isFree = isPortQuiet) {
   const held = await heldPorts(planned.map(({ port }) => port), isFree);
 
   if (held.length === 0) {
@@ -222,8 +221,8 @@ async function assertPlannedPortsFree(planned, isFree = isPortFree) {
 
 /**
  * Can this process be PROVEN to be an emulator process of THIS project? Holding
- * a port is not ownership: another project's live emulator may share the hub and
- * storage ports. Two proofs count, and anything else is left running: the pid
+ * a port is not ownership: a stranger may have taken it since this run let it
+ * go. Two proofs count, and anything else is left running: the pid
  * record this run wrote while the stack was attached (a java emulator names no
  * project reliably), or a command line that is emulator machinery AND names this
  * project id, which covers a leftover no live record mentions.
@@ -604,6 +603,7 @@ class EmulatorCommand extends BaseCommand {
       // hands out into it, so carrying one over would bump the whole map. The
       // only thing an attempt inherits is what the last one proved is taken.
       claimed: new Set(taken),
+      env: this.env,
     });
 
     // The allocator has relocated around every busy port it owns, so one still
@@ -631,26 +631,21 @@ class EmulatorCommand extends BaseCommand {
       throw error.lostPort ? tagLostPort(error, emulatorPorts, error.lostPort) : error;
     }
 
-    // A resolved port firebase.json does not carry (a bump or a config pin) needs a
-    // patched copy NEXT TO it (same dir, so relative paths keep resolving), booted
-    // with --config; so does the https flip (hosting moves to the internal port).
-    let configFlag = '';
-    const firebaseConfig = loadJSON(path.join(projectDir, 'firebase.json'));
-    if (httpsCerts || Object.entries(emulatorPorts).some(([name, port]) => firebaseConfig.emulators?.[name] && firebaseConfig.emulators[name].port !== port)) {
-      const resolvedName = 'firebase.resolved.json';
-      for (const [name, port] of Object.entries(emulatorPorts)) {
-        if (firebaseConfig.emulators?.[name]) {
-          firebaseConfig.emulators[name].port = port;
-        }
-      }
-      writeJson(path.join(projectDir, resolvedName), firebaseConfig);
-      configFlag = ` --config ${resolvedName}`;
-      if (bumped.length > 0) {
-        this.log(chalk.yellow(`  Ports in use — bumped: ${bumped.map((name) => `${name}→${emulatorPorts[name]}`).join(', ')} (booting via ${resolvedName})`));
-      }
-      if (httpsCerts) {
-        this.log(chalk.gray(`  Hosting moves to internal :${emulatorPorts.hosting} under the HTTPS proxy on :${emulatorPorts.https} (booting via ${resolvedName})`));
-      }
+    // What firebase-tools reads its ports from: a copy of firebase.json NEXT TO it (same dir, so
+    // relative paths keep resolving) that names every one, so it picks none of them by itself.
+    // A second hosting site has no name there: firebase-tools serves it on hosting's port + 5, or past that.
+    // A run on test ports has a file of its own, as it has a ports file. It stays when the stack has ended.
+    const resolvedConfig = path.join(projectDir, onTestPorts(this.env) ? 'firebase.resolved-test.json' : 'firebase.resolved.json');
+    writeJson(resolvedConfig, setEmulatorPorts(loadJSON(path.join(projectDir, 'firebase.json')), emulatorPorts));
+
+    if (onTestPorts(this.env)) {
+      const taken = Object.entries(emulatorPorts).map(([name, port]) => `${name} ${port}`).join(', ');
+      this.log(chalk.gray(`  Test ports: ${taken} (npm start keeps the usual ones)`));
+    } else if (bumped.length > 0) {
+      this.log(chalk.yellow(`  ${movedPortsLine(bumped, emulatorPorts)}`));
+    }
+    if (httpsCerts) {
+      this.log(chalk.gray(`  Hosting moves to internal :${emulatorPorts.hosting} under the HTTPS proxy on :${emulatorPorts.https}`));
     }
 
     // Publish the resolved map: the command's env for its own children (functions
@@ -658,14 +653,14 @@ class EmulatorCommand extends BaseCommand {
     // and the ports file for sibling processes of this brand (`omega test`
     // against a running emulator, `omega dev`, the e2e harness).
     Object.assign(this.env, portsToEnv(emulatorPorts));
-    writePortsFile(projectDir, emulatorPorts);
+    writePortsFile(projectDir, emulatorPorts, {}, { env: this.env });
 
     // Wipe stale firebase-tools debug logs + any leftover @omega.js/backend logs from older versions.
     this.sweepStaleLogs();
 
-    // The emulator child's own log, beside firebase-tools' *-debug.log files.
-    // The reset sentinel lets `omega test` ask this long-lived log for a fresh
-    // slate mid-run; the poll + roll live in the shared child-log sink.
+    // The emulator child's own output, in dist/. The reset sentinel lets `omega test`
+    // ask this long-lived log for a fresh slate mid-run; the poll + roll live in the
+    // shared child-log sink.
     const logPath = this.getLogsPath('emulator.log');
     const childLog = createChildLog({
       logPath,
@@ -681,13 +676,13 @@ class EmulatorCommand extends BaseCommand {
     this.log(chalk.gray(`  Logs saving to: ${logPath}`));
 
     const { env, removeTemp } = stackEnv(emulatorPorts, { https: Boolean(httpsCerts), warn: (line) => this.logWarning(`  ${line}`), env: this.env });
-    const readCrash = crashReader(projectDir, emulatorPorts);
+    const readCrash = crashReader(projectDir, emulatorPorts, { env });
     const readUnbound = unboundJarPort(projectDir, emulatorPorts);
 
     // Through the host's own shell, so its PATH resolves `firebase` the way the interactive shell does.
     // A group of its own is what shutdown() signals whole (sh, firebase and its direct children), and a
     // stop runs that shutdown: a Ctrl+C beside its SIGTERM is two to firebase-tools, which then leaves its jars.
-    const { child, closed } = spawnShell(`firebase emulators:start ${EMULATOR_FLAGS}${configFlag}`, {
+    const { child, closed } = spawnShell(`firebase emulators:start ${EMULATOR_FLAGS} --config ${path.basename(resolvedConfig)}`, {
       cwd: projectDir,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -749,12 +744,12 @@ class EmulatorCommand extends BaseCommand {
         httpsProxy.closeAllConnections?.();
       }
       // Only the attempt still in charge retracts the port map and the resolved
-      // config: there is one of each per project, and a retried boot has replaced
-      // both by the time a late first attempt closes. Retracting them then would
-      // unpublish the stack that is up.
+      // config: a retried boot has replaced both by the time a late first attempt
+      // closes. The config gets firebase.json's text back, so nobody reads the ports of a
+      // stack that is gone, and is never removed, which would write the target's folder.
       if (this.activeAttempt === attempt) {
-        clearPortsFile(projectDir);
-        try { fs.unlinkSync(path.join(projectDir, 'firebase.resolved.json')); } catch (e) { /* not a bumped run */ }
+        clearPortsFile(projectDir, { env: this.env });
+        try { fs.copyFileSync(path.join(projectDir, 'firebase.json'), resolvedConfig); } catch (error) { this.logWarning(`Could not write ${path.basename(resolvedConfig)} back (${error.message})`); }
       }
       removeTemp();
       exitPromiseResolve({ code, signal });
@@ -785,12 +780,17 @@ class EmulatorCommand extends BaseCommand {
       }
     };
 
+    // What this stack last recorded. Its stop goes by this and never by the file, which is one for
+    // the target: another stack that comes up meanwhile writes its own pids there.
+    const ownership = { pids: [], projectId: this.loadProjectId(projectDir) };
+    const recordPids = () => { ownership.pids = this.writeEmulatorPidRecord(child.pid, ownership.projectId, emulatorPorts); };
+
     const takeStackDown = async () => {
       // 0. Re-record the pid set, the last moment ownership is readable: the boot
       // snapshot misses every worker spawned since, and once the parent is gone
       // the descendants reparent to PID 1.
       try {
-        this.writeEmulatorPidRecord(child.pid, this.loadProjectId(projectDir), emulatorPorts);
+        recordPids();
       } catch (error) { this.logWarning(`Could not re-record emulator pids (${error.message}): the boot record stands, so a process started since may be left running`); }
 
       // 1. Signal the process group (sh + firebase + direct children)
@@ -811,9 +811,8 @@ class EmulatorCommand extends BaseCommand {
         if (left > 0) this.log(chalk.gray(`  Stopped ${left} process${left > 1 ? 'es' : ''} its firebase left behind.`));
       } catch (error) { this.logWarning(`  What firebase left behind is taken by its pid record alone: ${error.message}`); }
 
-      // 3. What the record names besides, the watcher say, and the ports, proved to have come back.
-      // The shared hub/storage ports belong to this run only when nothing bumped.
-      return this.terminateRecordedEmulatorProcesses(emulatorPorts, { sweepShared: bumped.length === 0 });
+      // 3. What the record names besides, the watcher say, and this run's ports, proved to have come back.
+      return this.terminateRecordedEmulatorProcesses(emulatorPorts, ownership);
     };
     // One teardown per stack: every caller waits on the same run of it
     let shutdownRun = null;
@@ -838,7 +837,7 @@ class EmulatorCommand extends BaseCommand {
     // shutdown proves its own orphans by them. Non-fatal: without a record it
     // falls back to command-line proof and spares anything it cannot place.
     try {
-      this.writeEmulatorPidRecord(child.pid, this.loadProjectId(projectDir), emulatorPorts);
+      recordPids();
     } catch (error) {
       this.logWarning(`Could not record emulator pids (${error.message}) — the orphan sweep will only spare, never over-reach`);
     }
@@ -848,15 +847,15 @@ class EmulatorCommand extends BaseCommand {
 
   /**
    * Sweep the ports this boot is about to bind and fail fast when one is held.
-   * The config's own `emulators` block adds what the allocator does not own (an
-   * eventarc or tasks port a brand declared), the half that cannot bump. An
+   * The config's own `emulators` block adds what the allocator does not own (a
+   * dataconnect port a brand declared), the half that cannot bump. An
    * unreadable config means no extra ports, never a boot failure on its own.
    * @param {string} projectDir - The firebase project directory.
    * @param {object} emulatorPorts - This run's resolved port map.
    * @param {Function} [isFree] - Port probe (injectable).
    * @returns {Promise<Array<{name: string, port: number}>>} The plan that cleared.
    */
-  async preflightEmulatorPorts(projectDir, emulatorPorts, isFree = isPortFree) {
+  async preflightEmulatorPorts(projectDir, emulatorPorts, isFree = isPortQuiet) {
     let declared = {};
 
     try {
@@ -918,9 +917,9 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * The ownership evidence this run can offer the sweep: the pids it recorded
-   * when its stack came up, and the project it belongs to. Recorded pids age
-   * out — see ownershipFromRecord().
+   * What the target's pid record says: the pids of the stack that wrote it last, and
+   * its project. Recorded pids age out: ownershipFromRecord(). No stop signals by it,
+   * since another stack of the target may have written it since.
    * @returns {{pids: number[], projectId: string|null, rootPid: number|null}}
    */
   readEmulatorOwnership() {
@@ -968,13 +967,11 @@ class EmulatorCommand extends BaseCommand {
    * it and the pid record is the link left. The owned-orphan sweep runs BEFORE
    * the port check, since it can still free a port; the check only REPORTS, and
    * nothing is signaled for holding one.
-   * @param {object} emulatorPorts - This run's resolved port map.
-   * @param {object} [options]
-   * @param {boolean} [options.sweepShared] - The shared hub/storage ports too (a bumped run does not own them).
+   * @param {object} emulatorPorts - This run's resolved port map, the only ports it looks at.
+   * @param {{pids: number[], projectId: string|null}} ownership - What this run recorded of its own stack.
    * @returns {Promise<number[]>} The ports still held, none of them by a process this run could prove its own.
    */
-  async terminateRecordedEmulatorProcesses(emulatorPorts, { sweepShared = true } = {}) {
-    const ownership = this.readEmulatorOwnership();
+  async terminateRecordedEmulatorProcesses(emulatorPorts, ownership) {
     const read = this.sweepReader();
     // Each pid's row as the latest read answered it, so the force proves identity without one more `ps`.
     const rows = new Map();
@@ -995,7 +992,7 @@ class EmulatorCommand extends BaseCommand {
 
     // Anything of ours the record could not name is the sweep's to take, and
     // it runs while the ports still matter — before the verdict below.
-    await this.terminateOrphanedEmulatorProcesses(emulatorPorts, { sweepShared: sweepShared });
+    await this.terminateOrphanedEmulatorProcesses(emulatorPorts, ownership);
 
     // The ports are the only proof that matters to the NEXT boot.
     const { https: _httpsPort, ...checkable } = emulatorPorts || {};
@@ -1010,15 +1007,15 @@ class EmulatorCommand extends BaseCommand {
   /**
    * Terminate what still listens on THIS RUN's ports once the main child is gone:
    * java emulators often survive it. A port only decides where to LOOK, and
-   * isOwnedEmulatorProcess() decides what to signal, since another project's live
-   * emulator may hold the shared hub/storage ports.
+   * isOwnedEmulatorProcess() decides what to signal, since a stranger may sit on
+   * a port this run lost or let go.
    * @param {object} emulatorPorts - This run's resolved port map; none, no sweep.
+   * @param {{pids: number[], projectId: string|null}} ownership - What this run recorded of its own stack.
    * @param {object} [options]
-   * @param {boolean} [options.sweepShared] - The shared hub/storage ports too; a bumped run passes false.
    * @param {Function} [options.isFree] - Port probe (injectable).
    * @param {Function} [options.listPids] - Port to pid lookup (injectable).
    */
-  async terminateOrphanedEmulatorProcesses(emulatorPorts, { sweepShared = true, isFree = isPortFree, listPids = (port) => listListeningPids(port, { env: this.env }) } = {}) {
+  async terminateOrphanedEmulatorProcesses(emulatorPorts, ownership, { isFree = isPortFree, listPids = (port) => listListeningPids(port, { env: this.env }) } = {}) {
     if (!emulatorPorts) {
       return;
     }
@@ -1027,12 +1024,6 @@ class EmulatorCommand extends BaseCommand {
     // orphaned java emulator — sweeping it would signal this very process
     // on a close-timing race.
     const { https: _httpsPort, ...sweepable } = emulatorPorts;
-    const ports = Object.values(sweepable);
-    if (sweepShared) {
-      ports.push(CLASSIC_PORTS.hub, CLASSIC_PORTS.storage);
-    }
-
-    const ownership = this.readEmulatorOwnership();
 
     // The probe is the only await, and it runs before a single signal is sent.
     // The kill loop itself stays synchronous, so Ctrl+C spam cannot land
@@ -1041,7 +1032,7 @@ class EmulatorCommand extends BaseCommand {
     let terminated = 0;
     let spared = 0;
 
-    for (const port of await heldPorts(ports, isFree)) {
+    for (const port of await heldPorts(Object.values(sweepable), isFree)) {
       for (const pid of listPids(port)) {
         const live = read(pid);
 
@@ -1092,9 +1083,9 @@ class EmulatorCommand extends BaseCommand {
    * @param {object} [seams]
    * @param {Function} [seams.readProcess] - The one-process read (injectable), sweepReader's own unless given.
    * @param {Function} [seams.kill] - The signal (injectable).
-   * @param {Function} [seams.isFree] - Port probe for the settle wait (injectable).
+   * @param {Function} [seams.isFree] - Port probe for the settle wait (injectable): a connection, since this boot has no sign yet.
    */
-  async reapStaleRecordedProcesses(ownership, { readProcess, kill = process.kill, isFree = isPortFree } = {}) {
+  async reapStaleRecordedProcesses(ownership, { readProcess, kill = process.kill, isFree = isPortQuiet } = {}) {
     const rootPid = Number(ownership?.rootPid);
 
     // Staleness is proved BY the root, so a record that names no usable one is no

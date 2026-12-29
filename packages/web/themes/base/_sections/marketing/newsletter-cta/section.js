@@ -1,8 +1,8 @@
 /**
- * Newsletter capture behavior — binds this section's form to the client
+ * Newsletter capture behavior: binds this section's form to the client
  * FormManager (managed states, validation, success/error alerts) and posts
  * the address to the backend's public subscribe endpoint
- * (`POST /omega/marketing/contact` — email validation, reCAPTCHA, rate
+ * (`POST /omega/marketing/contacts`: email validation, reCAPTCHA, rate
  * limiting, provider add server-side). The presence init calls this once
  * per rendered instance with the section's root element, so the binding
  * works on ANY page that composes the band. reCAPTCHA loads on the first
@@ -30,7 +30,7 @@ export default (el, { omega }) => {
   // The backend warms on that same first interaction, and not on load: this
   // band rides most pages, so a passive visitor would ping a function they are
   // never going to POST to. A focus IS the intent, and the submit behind it is
-  // `/omega/marketing/contact`.
+  // `/omega/marketing/contacts`.
   $form.addEventListener('focusin', () => {
     omega.request(WAKEUP_ROUTE, { wakeup: true });
     warmup();
@@ -52,7 +52,7 @@ export default (el, { omega }) => {
     // failed submit. Single attempt on purpose: a reCAPTCHA token is single-use,
     // so the restored form IS the retry path.
     try {
-      await omega.request('/omega/marketing/contact', {
+      await omega.request('/omega/marketing/contacts', {
         method: 'POST',
         auth: false,
         timeout: 15000,

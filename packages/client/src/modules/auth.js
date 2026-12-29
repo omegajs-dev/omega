@@ -60,10 +60,12 @@ class Auth extends AccountHolder {
 
   /**
    * Who is signed in, once Firebase has restored the saved session.
+   * @param {string|null} [uid] - whom it is asked for: with somebody else signed in it rejects
+   *   with the code PERSON_CHANGED (modules/request.js). None compares nobody
    * @returns {Promise<object|null>} the Firebase user, or null: nobody, or no Firebase
    */
-  sessionUser() {
-    return sessionUser(this.omega.firebaseAuth);
+  sessionUser(uid) {
+    return sessionUser(this.omega.firebaseAuth, uid);
   }
 
   // Called by the Omega instance when Firebase auth state changes, and with null as a page with
@@ -337,13 +339,15 @@ class Auth extends AccountHolder {
   }
 
   /**
-   * The ID token of the person signed in.
+   * The ID token of the person signed in, never of somebody else than it is asked for.
    * @param {boolean} [forceRefresh] - a fresh one even when the one at hand is still valid
-   * @returns {Promise<string|null>} null when nobody is signed in; rejects with Firebase's
-   *   error when it could make none
+   * @param {string|null} [uid] - whom it is for, taken before any wait of the caller's own; the
+   *   person the page holds unless given. A page that holds nobody asks for whoever is signed in
+   * @returns {Promise<string|null>} null when nobody is signed in; rejects as sessionUser() does,
+   *   and with Firebase's error when it could make none
    */
-  async getIdToken(forceRefresh = false) {
-    const user = await this.sessionUser();
+  async getIdToken(forceRefresh = false, uid = this.user.uid) {
+    const user = await this.sessionUser(uid);
 
     if (!user) {
       return null;

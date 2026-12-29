@@ -33,6 +33,19 @@ async function seedUser(env) {
   return env.authenticatedContext(UID, { email: `${UID}@test.com` }).firestore();
 }
 
+/**
+ * Seed an admin the same way, then hand back their signed-in client.
+ * @param {object} env
+ * @returns {Promise<object>}
+ */
+async function seedAdmin(env) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc('users/brand-merge-admin').set({ roles: { admin: true } });
+  });
+
+  return env.authenticatedContext('brand-merge-admin').firestore();
+}
+
 describe('Firestore rules: a brand match block merges into the framework block it names', () => {
   // The file every brand starts from: writing nothing changes nothing.
   test('the-shipped-seed-keeps-todays-behavior', async () => {
@@ -147,6 +160,45 @@ describe('Firestore rules: a brand match block merges into the framework block i
       await assertSucceeds(db.doc(`users/${UID}`).delete());
       // …and the ops the framework DOES declare are untouched by it
       await assertFails(db.doc('users/somebody-else').set({ streak: {} }, { merge: true }));
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  // The line an older brand's rules open with. A `write` that stood alone on this
+  // path would give an admin's browser back what the block beside it refuses.
+  test('an-admins-write-on-every-document-opens-no-field-the-framework-keeps', async () => {
+    const env = await environment('demo-merge-every-doc-admin', compiledWith([
+      '    match /{document=**} {',
+      '      allow read, write: if isAdmin();',
+      '    }',
+    ].join('\n')));
+
+    try {
+      await seedUser(env);
+      const db = await seedAdmin(env);
+
+      await assertFails(db.doc(`users/${UID}`).set({ subscription: { product: { id: 'max' } } }, { merge: true }));
+      await assertFails(db.doc(`users/${UID}`).set({ roles: { admin: true } }, { merge: true }));
+      await assertSucceeds(db.doc('leaderboards/weekly').set({ top: 1 }));
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  test('a-write-for-whoever-is-signed-in-on-every-document-opens-none', async () => {
+    const env = await environment('demo-merge-every-doc-person', compiledWith([
+      '    match /{document=**} {',
+      '      allow write: if isAuthenticated();',
+      '    }',
+    ].join('\n')));
+
+    try {
+      const db = await seedUser(env);
+
+      await assertFails(db.doc(`users/${UID}`).set({ roles: { admin: true } }, { merge: true }));
+      await assertFails(db.doc('users/somebody-else').set({ streak: { days: 1 } }));
+      await assertFails(db.doc('leaderboards/weekly').set({ top: 1 }));
     } finally {
       await env.cleanup();
     }

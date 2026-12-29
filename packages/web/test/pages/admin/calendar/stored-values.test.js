@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { calendarPage } = require('../../../lib/calendar-page.js');
 
-const SAVE = 'PUT /omega/marketing/campaign';
+const SAVE = 'PUT /omega/marketing/campaigns';
 
 /** A pending email campaign with these settings and fields. */
 const campaign = (id, settings, fields = {}) => ({

@@ -40,6 +40,12 @@ const BRAND_RULES_SEED = path.join(TEMPLATES_DIR, BRAND_RULES_FILE);
 // tighten it — Firestore ORs the two. That case is reported, never silent.
 const OP_ALIASES = { read: ['get', 'list'], write: ['create', 'update', 'delete'] };
 
+// A write op the framework itself closes, alone or already joined to a brand's condition
+const CLOSED = /^false( &&|$)/;
+
+// What a build says of a brand's write op on such a path: an admin's writes are allowed on another
+const CLOSES_NOTHING = 'closes nothing here: an admin\'s browser writes through `match /{collection}/{document=**}`. Meant to tighten? Write `allow create, update, delete` there.';
+
 function defaultWarn(message) {
   console.warn(chalk.yellow(message));
 }
@@ -347,7 +353,7 @@ function reindent(text, from, to) {
  * @param {object} frameworkNode - A parsed framework `match` node, carrying the
  *   `markers` and `label` any earlier merge into it left behind.
  * @param {object} brandNode - The parsed brand `match` node merging into it.
- * @param {string[]} warnings - Collector for ops that widen instead of tighten.
+ * @param {string[]} warnings - Collector for ops that widen, or close nothing, instead of tightening.
  * @returns {{ raw: string, inner: string, markers: string[] }}
  */
 function mergeMatchBlock(frameworkNode, brandNode, warnings) {
@@ -375,6 +381,13 @@ function mergeMatchBlock(frameworkNode, brandNode, warnings) {
     }
   }
 
+  // The write ops, in primitive terms, the framework allows nobody here, so a brand has none to tighten
+  const closedWrites = frameworkChildren
+    .filter((node) => node.type === 'allow' && CLOSED.test(node.condition))
+    .flatMap((node) => node.ops.flatMap(primitiveOps))
+    .filter((op) => OP_ALIASES.write.includes(op));
+  const isClosedWrite = (op) => primitiveOps(op).every((primitive) => closedWrites.includes(primitive));
+
   const childIndent = frameworkChildren.find((node) => node.type === 'allow')?.indent || `${frameworkNode.indent}  `;
   let inner = '';
 
@@ -389,6 +402,11 @@ function mergeMatchBlock(frameworkNode, brandNode, warnings) {
     const groups = [];
     for (const op of node.ops) {
       const condition = brandConditions.get(op) || null;
+      // `isAdmin()` is what the framework asks of an admin's writes anyway, so it loses nothing
+      if (condition && condition !== 'isAdmin()' && CLOSED.test(node.condition) && isClosedWrite(op)) {
+        warnings.push(`${BRAND_RULES_FILE}: in \`match ${brandNode.path}\`, your \`allow ${op}\` opens nothing and ${CLOSES_NOTHING}`);
+      }
+
       const group = groups.find((entry) => entry.condition === condition);
       if (group) {
         group.ops.push(op);
@@ -411,6 +429,11 @@ function mergeMatchBlock(frameworkNode, brandNode, warnings) {
         continue;
       }
       for (const op of ops) {
+        if (isClosedWrite(op)) {
+          warnings.push(`${BRAND_RULES_FILE}: in \`match ${brandNode.path}\`, your \`allow ${op}\` GRANTS ${op} on top of the framework's rules, and ${CLOSES_NOTHING}`);
+          continue;
+        }
+
         // EVERY framework op the brand op covers, in the framework's own
         // order: `write` beside `allow create, update` overlaps both, and a
         // remedy naming only the first would tighten half the rule.

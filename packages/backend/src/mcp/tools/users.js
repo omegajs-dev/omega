@@ -1,5 +1,5 @@
 /**
- * The built-in MCP tools for users: the caller's account and subscription, and the admin's user list, sync and disable.
+ * The built-in MCP tools for users: the caller's account and subscription, and the admin's user list, sync and update.
  */
 module.exports = [
   {
@@ -35,11 +35,11 @@ module.exports = [
     annotations: { title: 'List users with auth records', readOnlyHint: true },
   },
   {
-    name: 'set_user_disabled',
-    description: 'Disable or re-enable a user account at the Firebase Auth level. Disabling blocks sign-in and revokes refresh tokens (live sessions end at their next token refresh); disabled: false re-enables. Read the flag back via list_users.',
+    name: 'update_user',
+    description: 'Change a user\'s plan, the day it ends or their roles, or turn their sign-in off and on. Only the fields sent change. A plan given here counts at once, a cancelled one too, and charges nothing: somebody who pays goes on paying for the old plan, and the payment service\'s next event sets it back. disabled works at the Firebase Auth level: true blocks sign-in and revokes refresh tokens (live sessions end at their next token refresh), false re-enables.',
     role: 'admin',
-    method: 'POST',
-    path: '/omega/admin/users/disable',
-    annotations: { title: 'Disable or re-enable a user', readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    method: 'PUT',
+    path: '/omega/admin/users',
+    annotations: { title: 'Change a user\'s plan, roles or sign-in', readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
 ];

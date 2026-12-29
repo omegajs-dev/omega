@@ -54,13 +54,16 @@ omega.initialize()
     };
 
     const create = async (text) => {
+      // Who presses, before any wait: with somebody else signed in by then nothing is sent. With
+      // nobody here yet the note is for whoever is still signing in
+      const { uid } = omega.auth.user;
       const { authenticated } = await omega.auth.getUser();
 
       if (!authenticated) {
         throw new Error('Sign in to save notes.');
       }
 
-      await omega.request(NOTES_ROUTE, { method: 'POST', body: { text } });
+      await omega.request(NOTES_ROUTE, { method: 'POST', uid, body: { text } });
       // The note is stored: a list that cannot be read now is no failed save
       await load().catch(tell);
     };

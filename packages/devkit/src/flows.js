@@ -1,8 +1,8 @@
 /**
  * Interactive terminal flows: browser-open and wait/poll loops, TTY-safe like
  * prompt.js. Without a TTY nothing prompts and nothing draws: openBrowserAndPoll
- * prints the URL and skips, pollWithSpinner polls quietly (or skips when
- * manualOnly), withSpinner prints one line.
+ * prints the URL and skips, pollWithSpinner says once what it waits for and polls
+ * quietly (or skips when manualOnly), withSpinner prints one line.
  *
  * Streams ride prompt.js's setPromptStreams, and the browser opens through
  * prompt.js's openOrPrint. Each flow takes `env` (default `process.env`) in its options.
@@ -56,8 +56,8 @@ async function withSpinner(message, fn, options = {}) {
  * @param {Object} options
  * @param {Function} options.check - Async () => { done: boolean, result?: any, error?: string }
  * @param {number} [options.intervalMs] - Interval between checks (default: 10000)
- * @param {string} [options.message] - Message to display while waiting
- * @param {string} [options.indent] - Indentation prefix
+ * @param {number} [options.limitMs] - How long to go on checking (default: until it is met, or skipped)
+ * @param {string} [options.message] - Message to display while waiting, after `options.indent`
  * @param {boolean} [options.manualOnly] - No API check available; just wait for ENTER
  * @param {Object} [options.env] - What isInteractive reads (default: process.env)
  * @returns {Promise<{ success: boolean, result?: any, error?: string, skipped?: boolean }>}
@@ -69,10 +69,18 @@ async function pollWithSpinner(options) {
     message = 'Waiting',
     indent = '        ',
     manualOnly = false,
+    limitMs = Infinity,
     env,
   } = options;
 
   const { input, output } = getPromptStreams();
+
+  const deadline = Date.now() + limitMs;
+  const minutes = Math.round(limitMs / 60000);
+  // The last look falls on the limit itself, however long the interval is
+  const untilNextLook = () => Math.min(intervalMs, deadline - Date.now());
+  const isOver = () => Date.now() >= deadline;
+  const notReady = () => ({ success: false, error: `not ready after ${minutes} minutes` });
 
   // Non-interactive: no keys, no spinner
   if (!isInteractive({ env })) {
@@ -81,7 +89,8 @@ async function pollWithSpinner(options) {
       return { success: false, skipped: true };
     }
 
-    output.write(`${indent}${message}... ${chalk.dim(`(checking every ${Math.round(intervalMs / 1000)}s)`)}\n`);
+    const until = limitMs === Infinity ? '' : `, for up to ${minutes} minutes`;
+    output.write(`${indent}${message}... ${chalk.dim(`(checking every ${Math.round(intervalMs / 1000)}s${until})`)}\n`);
     while (true) {
       try {
         const result = await check();
@@ -94,7 +103,8 @@ async function pollWithSpinner(options) {
       } catch (error) {
         return { success: false, error: error.message };
       }
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      if (isOver()) return notReady();
+      await new Promise((resolve) => setTimeout(resolve, untilNextLook()));
     }
   }
 
@@ -174,7 +184,12 @@ async function pollWithSpinner(options) {
         }
       }
 
-      // Wait for the next interval — or until a key cuts it short
+      if (isOver()) {
+        cleanup();
+        return notReady();
+      }
+
+      // Wait for the next interval, or until a key cuts it short
       lastCheck = Date.now();
       checkNow = false;
 
@@ -192,7 +207,7 @@ async function pollWithSpinner(options) {
           timer = setTimeout(() => {
             clearInterval(keyPoll);
             resolve();
-          }, intervalMs);
+          }, untilNextLook());
         }
       });
     }

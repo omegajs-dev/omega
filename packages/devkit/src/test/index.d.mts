@@ -53,6 +53,7 @@ export declare function captureWrites(t: TestContext): CapturedWrites;
 export declare function silentWatch(t: TestContext): { tell(file: string, event?: string): void; breakOff(): void };
 
 export declare function freePort(): Promise<number>;
+export declare function freePorts<Name extends string>(names: readonly Name[], options?: { apart?: number }): Promise<Record<Name, number>>;
 export declare function parentPid(pid: number): number;
 
 export declare function describeRun(result: {

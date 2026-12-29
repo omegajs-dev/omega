@@ -21,8 +21,8 @@ async function initFirebase({ firebaseProjectPath, emulator, env = process.env }
   if (emulator) {
     // A running emulator's published map wins (it may have bumped);
     // otherwise firebase.json/classic values.
-    const { readPortsFile } = require('@omega.js/config');
-    const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readPortsFile(firebaseProjectPath) || {}) };
+    const { readRunningPorts } = require('@omega.js/config');
+    const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readRunningPorts(firebaseProjectPath) || {}) };
     const projectId = resolveProjectId(firebaseProjectPath, { env });
 
     // An app of emulatorAdmin's own: one already open in this process may be bound to the live project

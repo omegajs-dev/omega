@@ -1,4 +1,5 @@
 import pushid from 'pushid';
+import { isPlainObject } from '@omega.js/config/merge';
 import { requireAdmin } from '../../../helpers/guards.js';
 import { keyNames } from '../../../helpers/log-redaction.js';
 
@@ -25,11 +26,13 @@ export default async ({ ctx, omega, user, data }) => {
     path = path.replace(/\{nanoId\}/gi, omega.utilities.randomId());
   }
 
-  // Prepare document
-  const document = {
-    ...data.document,
-    metadata: ctx.metadata({ tag: data.metadataTag }),
-  };
+  // Prepare document: dated, with whatever else was sent under its `metadata`. One that is no
+  // object is a field of the brand's own, with no place for a date
+  const document = { ...data.document };
+
+  if (isPlainObject(document.metadata || {})) {
+    ctx.metadata({ tag: data.metadataTag }, document);
+  }
 
   // Build options
   const options = {

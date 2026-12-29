@@ -7,7 +7,7 @@
 // ============================================
 // Keyboard focus
 // ============================================
-// Themes switch Bootstrap's ring shadow off here. Doubled to beat a page sheet's repeat.
+// Themes switch Bootstrap's ring shadow off here. Doubled for a page whose sheet loads a whole theme again.
 .accordion-button.accordion-button:focus-visible {
   outline: 2px solid var(--omega-accent-ring);
   outline-offset: -2px;

@@ -94,7 +94,7 @@ config:
 
 <!-- Mobile Navigation Dropdown (signing out lives in the topbar avatar menu) -->
 <div class="d-lg-none mb-4">
-  <select class="form-select" id="mobile-nav-select" aria-label="Select account section">
+  <select class="form-select" id="mobile-nav-select" autocomplete="off" aria-label="Select account section">
     {% for section in resolved.sections %}
       {% unless hidden_sections contains section.id %}
         <option value="{{ section.id }}" {% if forloop.first %}selected{% endif %}>
@@ -459,7 +459,7 @@ config:
               <div class="row g-3 mb-3">
                 <div class="col-md-8">
                   <label for="street-input" class="form-label small text-muted">Street</label>
-                  <input type="text" class="form-control" id="street-input" name="personal.location.street" autocomplete="street-address" placeholder="Street address">
+                  <input type="text" class="form-control" id="street-input" name="personal.location.street" autocomplete="address-line1" placeholder="Street address">
                 </div>
                 <div class="col-md-4">
                   <label for="postal-code-input" class="form-label small text-muted">Postal code</label>
@@ -853,7 +853,7 @@ config:
                   <p class="mb-2">Type the following phrase exactly to confirm you understand the risks:</p>
                   <p class="mb-2"><code id="signin-link-confirm-phrase">I will not share this link</code></p>
 
-                  <input type="text" class="form-control" id="signin-link-confirm-input" name="phrase" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type the phrase above" aria-label="Type the phrase above">
+                  <input type="text" class="form-control" id="signin-link-confirm-input" name="phrase" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Type the phrase above" aria-label="Type the phrase above">
                 </div>
                 <div class="modal-footer">
                   <button type="submit" class="btn btn-adaptive" id="signin-link-generate-btn">
@@ -1058,7 +1058,7 @@ config:
                 If you cancel, your free trial ends immediately and you'll be downgraded to the free plan right away; there is no remaining period to use up. You won't be charged, and you can resubscribe at any time.
               </p>
 
-              <form id="cancel-subscription-form" novalidate data-form-state="initializing" onsubmit="return false">
+              <form id="cancel-subscription-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
                 <!-- Cancellation Reasons (randomized by JS) -->
                 <div class="mb-3">
                   <label class="form-label">Why are you cancelling?</label>
@@ -1798,7 +1798,7 @@ config:
                 <h6 class="mb-0 d-inline-flex align-items-center"><i class="fa-solid fa-file-export fa-md me-2"></i> Confirm data request</h6>
               </div>
               <div class="card-body">
-                <form id="data-request-form" novalidate data-form-state="initializing" onsubmit="return false">
+                <form id="data-request-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
                   <div class="mb-3">
                     <div class="form-check">
                       <input class="form-check-input" type="checkbox" id="data-request-confirm-checkbox" name="confirm_processing_time" required>
@@ -1898,7 +1898,7 @@ config:
               <h6 class="mb-0 d-inline-flex align-items-center text-danger"><i class="fa-solid fa-trash fa-md me-2"></i> Confirm account deletion</h6>
             </div>
             <div class="card-body">
-              <form id="delete-account-form" novalidate data-form-state="initializing" onsubmit="return false">
+              <form id="delete-account-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
                 <div class="mb-3">
                   <label for="delete-reason" class="form-label">Reason for leaving</label>
                   <textarea class="form-control" id="delete-reason" name="reason" rows="3" placeholder="Help us improve by sharing why you're leaving..."></textarea>
@@ -2023,7 +2023,7 @@ config:
               <h6 class="mb-0 d-inline-flex align-items-center"><i class="fa-solid fa-rotate-left fa-md me-2"></i> Confirm refund request</h6>
             </div>
             <div class="card-body">
-              <form id="refund-form" novalidate data-form-state="initializing" onsubmit="return false">
+              <form id="refund-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
                 <!-- What is being refunded. One endpoint, two subjects: an empty
                      value is the subscription, an order id is a one-time
                      purchase. The picker only appears when there is a

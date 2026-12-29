@@ -376,22 +376,22 @@ async function buildAssets(options) {
     // the theme sheets are rewritten. 'mixed-decls' is standard Dart Sass
     // behavior, so silencing it WARNS.
     silenceDeprecations: ['import', 'global-builtin', 'color-functions', 'legacy-js-api'],
-  }).css;
+  });
 
   const mainScss = collectLayered(cssDirs, /^main\.scss$/).get('main.scss');
   // Held past the block: the font lane below reads the SHEET for its preloads.
   let mainCss = null;
   if (mainScss) {
-    const ownerRoot = path.dirname(path.dirname(mainScss));
+    const { css, loadedUrls } = compileScss(mainScss, path.dirname(path.dirname(mainScss)));
     // The metric-matched fallback faces go in HERE, on the compiled
     // sheet, before the emit and before the critical extractor, so the
     // inlined block and the deferred sheet carry the same faces and the same
     // stacks, and a swap moves nothing.
-    mainCss = injectFallbackFonts(compileScss(mainScss, ownerRoot), options);
+    mainCss = injectFallbackFonts(css, options);
     manifest.css.main = emitCss(mainCss, 'main');
-    // The compiled bundle is the only honest place to ask whether the
-    // active theme reached the shared fall-through vocabulary at all.
-    checkThemeVocabulary({ css: mainCss, themeRoots, warn: options.warn });
+    // The compiled bundle, with the files Sass loaded for it, is the only honest place to
+    // ask whether the active theme has Bootstrap's rules and the shared vocabulary at all.
+    checkThemeVocabulary({ css: mainCss, loadedUrls, themeRoots, warn: options.warn });
     // The first-paint subset the head inlines, so the sheet above can
     // stop render-blocking. Dev is exempt: it never purges either, and a
     // stable blocking link is what keeps a watch rebuild flash-free.
@@ -419,7 +419,7 @@ async function buildAssets(options) {
   for (const [bucket, lanes] of cssLanes) {
     for (const [key, entries] of lanes) {
       const sheets = entries
-        .map(({ file, ownerRoot, suffix }) => ({ css: compileScss(file, ownerRoot), rel: path.join(bucket, `${key}${suffix}`) }))
+        .map(({ file, ownerRoot, suffix }) => ({ css: compileScss(file, ownerRoot).css, rel: path.join(bucket, `${key}${suffix}`) }))
         .filter(({ css }) => css.trim() !== '')
         .map(({ css, rel }) => inlineOrEmitCss(css, rel));
       if (sheets.length) manifest.css[bucket][key] = sheets;

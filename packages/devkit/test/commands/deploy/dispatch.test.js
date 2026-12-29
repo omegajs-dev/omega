@@ -107,11 +107,13 @@ describe('deploy-dispatch', () => {
     assert.strictEqual(lines[said + 1], `Watch: ${RUNS_PAGE}`);
   });
 
-  test('a run that ends red throws naming the run, and the deploy stays recorded', async () => {
+  test('a run that ends red throws naming the run, and no deploy is recorded until one ends green', async () => {
     const dir = path.join(brandRoot(), 'targets', 'web');
 
     await assert.rejects(deploy(dir, scriptedGitHub({ conclusion: 'failure' })).done, (error) => error.message.includes(RUN_PAGE));
+    assert.strictEqual(readDeployRecord({ dir, target: 'web' }), null, 'GitHub took it, and nothing is live');
 
+    await deploy(dir, scriptedGitHub()).done;
     assert.strictEqual(readDeployRecord({ dir, target: 'web' }).method, 'dispatch');
   });
 

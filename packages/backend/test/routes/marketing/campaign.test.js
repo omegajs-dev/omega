@@ -1,5 +1,5 @@
 /**
- * Test: POST /marketing/campaign: Send a marketing campaign (Single Send)
+ * Test: POST /marketing/campaigns: Send a marketing campaign (Single Send)
  *
  * Over HTTP: creates campaign doc in Firestore, verifies structure
  * In-process: the real handler on an instance of the case's own, its Firestore the case's
@@ -16,8 +16,8 @@ const { recordLines, assertNoneHolds } = require('../../lib/_request-lines.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
 
 const ROUTES = Object.fromEntries(['get', 'post', 'put'].map((method) => [method.toUpperCase(), {
-  route: loadHandler(require.resolve(`../../../dist/omega/routes/marketing/campaign/${method}.js`)),
-  schema: loadHandler(require.resolve(`../../../dist/omega/schemas/marketing/campaign/${method}.js`)),
+  route: loadHandler(require.resolve(`../../../dist/omega/routes/marketing/campaigns/${method}.js`)),
+  schema: loadHandler(require.resolve(`../../../dist/omega/schemas/marketing/campaigns/${method}.js`)),
 }]));
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
 
@@ -26,7 +26,7 @@ applyEnv(PROVIDER_KEYS);
 const ADMIN = { auth: { uid: '_test-campaign-route-admin', email: 'admin@acme.test' }, roles: { admin: true } };
 
 /**
- * /marketing/campaign served in-process: the real schema resolves the input and the
+ * /marketing/campaigns served in-process: the real schema resolves the input and the
  * real handler answers it, a refusal answered 400 and a throw with its own code, as the
  * pipeline answers them.
  * @param {object} omega - The instance
@@ -63,7 +63,7 @@ describe('Marketing campaign (POST create + send)', () => {
     // Future sendAt → campaign is saved as 'pending' for cron pickup, not sent immediately
     const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const response = await http.post('omega/marketing/campaign', {
+    const response = await http.post('omega/marketing/campaigns', {
       name: 'Future Campaign',
       subject: 'Future Subject',
       content: 'Future content',
@@ -92,7 +92,7 @@ describe('Marketing campaign (POST create + send)', () => {
       await firestore.set(`notifications/${token}`, { token, owner, tags: [] });
     }
 
-    const response = await http.as('admin').post('omega/marketing/campaign', {
+    const response = await http.as('admin').post('omega/marketing/campaigns', {
       name: 'Captured Push Campaign',
       subject: 'The emulator captures it',
       type: 'push',
@@ -110,7 +110,7 @@ describe('Marketing campaign (POST create + send)', () => {
 
   test('push-campaign-that-reached-nobody-is-failed', async () => {
     const { firestore, http } = await emulator();
-    const response = await http.as('admin').post('omega/marketing/campaign', {
+    const response = await http.as('admin').post('omega/marketing/campaigns', {
       name: 'Push Campaign To Nobody',
       subject: 'Its owner has no token',
       type: 'push',
@@ -130,7 +130,7 @@ describe('Marketing campaign (POST create + send)', () => {
     const http = (await emulator()).http.as('admin');
     // The raw-HTML passthrough is internal-caller only: an admin (or the MCP
     // create_campaign tool it fronts) must not bypass the escaped lane.
-    const response = await http.post('omega/marketing/campaign', {
+    const response = await http.post('omega/marketing/campaigns', {
       name: 'Raw HTML Campaign',
       subject: 'Should fail',
       test: true,
@@ -149,7 +149,7 @@ describe('Marketing campaign (POST create + send)', () => {
     // internalOnlyFieldFault() rejects data.content.html outright.
     const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const response = await http.post('omega/marketing/campaign', {
+    const response = await http.post('omega/marketing/campaigns', {
       name: 'Raw HTML Persistence Probe',
       subject: 'Probe',
       contentHtml: '<img src=x onerror=alert(1)>',
@@ -168,7 +168,7 @@ describe('Marketing campaign (POST create + send)', () => {
 
   test('campaign-requires-admin', async () => {
     const http = (await emulator()).http.as('user');
-    const response = await http.post('omega/marketing/campaign', {
+    const response = await http.post('omega/marketing/campaigns', {
       name: 'Unauthorized Campaign',
       subject: 'Should fail',
       content: 'Should fail',
@@ -179,7 +179,7 @@ describe('Marketing campaign (POST create + send)', () => {
 
   test('campaign-requires-auth', async () => {
     const { http } = await emulator();
-    const response = await http.post('omega/marketing/campaign', {
+    const response = await http.post('omega/marketing/campaigns', {
       name: 'Unauthenticated Campaign',
       subject: 'Should fail',
       content: 'Should fail',
@@ -290,7 +290,7 @@ describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
     assert.deepStrictEqual(answered.body.providers, results);
     assert.deepStrictEqual(campaign.results, results);
     assertNoneHolds(lines, [quoted]);
-    assert.ok(lines.some((line) => line.includes('marketing/campaign sent:') && line.includes('The address *** is not verified.')), lines.join('\n'));
+    assert.ok(lines.some((line) => line.includes(' sent:') && line.includes('The address *** is not verified.')), lines.join('\n'));
   });
 
   test('an immediate push campaign on a brand with no url is stored failed and answered 400', async () => {

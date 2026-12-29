@@ -1,7 +1,7 @@
 /**
- * Test: GET /content/post answers the one post an address names, INSIDE one web target.
+ * Test: GET /content/posts answers the one post an address names, INSIDE one web target.
  *
- * The read is what the editor loads and what PUT /admin/post writes back over, so any
+ * The read is what the editor loads and what PUT /admin/posts writes back over, so any
  * other article it answers is one an edit lands on. A post is the file of
  * `targets/<name>/src/_posts` whose name, without its date and ending, is the last part
  * of the address.
@@ -44,7 +44,7 @@ function assertAnswers(run, filePath) {
   assert.strictEqual(run.sent.body.path, filePath);
 }
 
-describe('GET /content/post: the post is the file whose name the address ends on', () => {
+describe('GET /content/posts: the post is the file whose name the address ends on', () => {
   test('a longer name that starts the same is another post, though it comes first', async () => {
     const filePath = `${POSTS}/2026/guest/2026-01-03-seo-tips.md`;
     const github = githubDouble({ contents: postsAt(`${POSTS}/2026/guest/2026-01-02-seo-tips-2.md`, filePath) });
@@ -112,7 +112,7 @@ describe('GET /content/post: the post is the file whose name the address ends on
   }
 });
 
-describe('GET /content/post: what the answer says of the post', () => {
+describe('GET /content/posts: what the answer says of the post', () => {
   const filePath = `${POSTS}/2026/guest/2026-01-03-seo-tips.md`;
   const read = (contents) => readAgainst(ONE_WEBSITE, { url: 'https://acme.com/blog/seo-tips' }, githubDouble({ contents }));
 
@@ -154,7 +154,7 @@ describe('GET /content/post: what the answer says of the post', () => {
   }
 });
 
-describe('GET /content/post: only the posts folder of one web target is read', () => {
+describe('GET /content/posts: only the posts folder of one web target is read', () => {
   test('a post of the other website is missing from this one, whose folder alone is listed', async () => {
     const github = githubDouble({ contents: postsAt(`${POSTS}/2026/guest/2026-01-02-a-post.md`, `${COMMUNITY_POSTS}/2026/guest/2026-01-03-seo-tips.md`) });
     const run = await readAgainst(TWO_WEBSITES, { url: 'https://acme.com/blog/seo-tips', target: 'web' }, github);
@@ -186,7 +186,7 @@ describe('GET /content/post: only the posts folder of one web target is read', (
   });
 });
 
-describe('GET /content/post: a list GitHub did not give whole is never a miss', () => {
+describe('GET /content/posts: a list GitHub did not give whole is never a miss', () => {
   const filePath = `${POSTS}/2026/guest/2026-01-03-seo-tips.md`;
 
   test('a list cut short with no match in it is a 500', async () => {

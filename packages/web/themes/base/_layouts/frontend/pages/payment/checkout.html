@@ -354,7 +354,7 @@ config:
                      It keeps the group's show binding so the two appear and hide together. -->
                 <label for="discount-code" class="visually-hidden" data-omega-bind="@show checkout" hidden>Discount code</label>
                 <div class="input-group omega-checkout__discount" data-omega-bind="@show checkout" hidden>
-                  <input type="text" class="form-control" id="discount-code" name="discount" placeholder="Discount code" autocomplete="off">
+                  <input type="text" class="form-control" id="discount-code" name="discount" placeholder="Discount code" autocomplete="off" autocapitalize="characters" spellcheck="false">
                   <button class="btn btn-outline-adaptive px-3" type="button" id="apply-discount" data-action="apply-discount">Apply</button>
                 </div>
 

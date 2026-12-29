@@ -15,11 +15,13 @@
   --omega-accent-ring: #{rgba($primary, 0.35)};
 }
 
+// A color of Bootstrap's you set here needs its -rgb twin: .text-body and .bg-body-* are painted from it.
 :root,
 [data-bs-theme="light"] {
   --bs-body-bg: #{$theme-bg-light};
   --bs-body-bg-rgb: #{red($theme-bg-light)}, #{green($theme-bg-light)}, #{blue($theme-bg-light)};
   --bs-secondary-bg: #{$theme-surface-light};
+  --bs-secondary-bg-rgb: #{red($theme-surface-light)}, #{green($theme-surface-light)}, #{blue($theme-surface-light)};
   // Add your own tokens, e.g.:
   // --theme-card-bg: #{$theme-surface-light};
 }
@@ -28,5 +30,6 @@
   --bs-body-bg: #{$theme-bg-dark};
   --bs-body-bg-rgb: #{red($theme-bg-dark)}, #{green($theme-bg-dark)}, #{blue($theme-bg-dark)};
   --bs-secondary-bg: #{$theme-surface-dark};
+  --bs-secondary-bg-rgb: #{red($theme-surface-dark)}, #{green($theme-surface-dark)}, #{blue($theme-surface-dark)};
   // --theme-card-bg: #{$theme-surface-dark};
 }

@@ -58,13 +58,15 @@ export async function otherSessions(uid) {
  * End every session of this person, on each device. The backend alone reaches the others, and
  * gives an open app a few seconds to hear it: a brand with none has no others to end.
  *
+ * @param {string} uid - whose, as they pressed: with somebody else signed in by now none ends
  * @returns {Promise<void>} rejects with the request's error, and then some may have ended
  */
-export async function endSessions() {
+export async function endSessions(uid) {
   try {
     if (omega.config.backend) {
       await omega.request('/omega/user/sessions', {
         method: 'DELETE',
+        uid,
         timeout: 60000,
         tries: 2,
       });
@@ -77,6 +79,10 @@ export async function endSessions() {
 
 // The server alone knows the other sessions: a brand with no backend lists none
 async function fetchRows() {
+  // The section can be drawn from a saved account while the page still holds the person before,
+  // and a call made then is refused
+  await omega.auth.getUser();
+
   const sessions = omega.config.backend && await omega.request('/omega/user/sessions', {
     method: 'GET',
     timeout: 60000,

@@ -15,13 +15,13 @@ const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
 const format = require('../../dist/omega/libraries/ai/providers/anthropic-format.js');
 const AI = require('../../dist/omega/libraries/ai/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/backend/test');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 const { normalizePrompt, loadContent, formatHistory, VALID_PROMPT_ROLES } = OpenAI._internals;
 const { normalizeOptions, SYSTEM_PROMPT_INJECTIONS } = AI._internals;
 
 function noopLog() {}
 
-const FIXTURES_DIR = path.join(__dirname, '..', 'fixtures', 'ai-prompt');
+const FIXTURES_DIR = mkTmp('omega-ai-prompt-');
 const HOUSE_STYLE_PATH = path.join(FIXTURES_DIR, 'house-style.md');
 const OPERATOR_PATH = path.join(FIXTURES_DIR, 'operator.md');
 
@@ -42,10 +42,6 @@ function baseOptions(overrides = {}) {
 }
 
 describe('AI request payload shape (system/developer/user roles)', () => {
-  after(async () => {
-    jetpack.remove(FIXTURES_DIR);
-  });
-
   // ─── normalizePrompt ───
   test('normalize-undefined-returns-empty-array', async () => {
     assert.deepStrictEqual(normalizePrompt(undefined), [], 'undefined → []');

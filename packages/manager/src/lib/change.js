@@ -7,7 +7,7 @@
  */
 const chalk = require('chalk').default;
 
-const { dryRunPlan } = require('./run-gates.js');
+const { dryRunPlan, NOT_READY } = require('./run-gates.js');
 const { CONSENT_REQUIRED } = require('./google-auth.js');
 
 // Every word a failure has: a connection that failed can carry its code alone
@@ -42,7 +42,7 @@ function tellFailure(error, doing) {
  * @param {object} spec
  * @param {string} spec.what - The words after "would", never a secret: they are kept in the run file
  * @param {Function} spec.write - The call, or the few calls that only make sense together
- * @param {Function} [spec.known] - (error) => true: it is there already; a text: what must happen first
+ * @param {Function} [spec.known] - (error) => true: it is there already; a text: what must happen first, as NOT_READY says itself
  * @param {string} [spec.help] - What to do by hand, printed under a refusal and under a wait
  * @returns {Promise<{ answer: * }|null>} What `write` gave, or null: planned, waiting or failed
  * @throws {Error} A stop of the run, and Google's "sign in first"
@@ -65,7 +65,7 @@ async function change(context, { what, write, known, help }) {
   } catch (error) {
     if (error?.stopped || error?.code === CONSENT_REQUIRED) throw error;
 
-    const word = known?.(error);
+    const word = error?.code === NOT_READY ? firstLine(error) : known?.(error);
     if (word !== true) {
       if (word) {
         console.log(`      ${chalk.yellow('⚠')} Waiting to ${what}${chalk.dim(`: ${word}`)}`);

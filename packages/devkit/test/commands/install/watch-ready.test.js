@@ -65,6 +65,14 @@ function answeredAtOnce(root) {
   ]);
 }
 
+/** A monorepo root whose `npm start` is a watch that finds another one running, says so and ends. */
+function rootWithWatch() {
+  return writeTree({
+    'package.json': JSON.stringify({ name: 'fixture-monorepo', private: true, scripts: { start: 'node start.js' } }),
+    'start.js': 'console.log("Watch already running: nothing to do");\n',
+  }, 'omega-watch-ready-');
+}
+
 // The timeout a propagation pass has to raise or clear its marker.
 const PASS_TIMEOUT = 2000;
 
@@ -244,14 +252,16 @@ describe('watch-ready', () => {
   test('a watch child that exits before reporting settles the wait at once', async () => {
     // Not one ready line printed: a watch that loses the lock race says so and
     // exits 0. The boot must not park on the 120s timeout.
-    const root = writeTree({
-      'package.json': JSON.stringify({ name: 'fixture-monorepo', private: true, scripts: { start: 'node start.js' } }),
-      'start.js': 'console.log("Watch already running: nothing to do");\n',
-    }, 'omega-watch-ready-');
-
-    const watch = local.startMonorepoWatch({ monorepoRoot: root, env: ownEnv() });
+    const watch = local.startMonorepoWatch({ monorepoRoot: rootWithWatch(), env: ownEnv() });
 
     assert.strictEqual(watch.alreadyRunning, false, 'the watch was started');
     assert.strictEqual(await watch.ready, 'exit');
+  });
+
+  test('OMEGA_SKIP_WATCH=1 starts no watch, and nothing is waited for', async () => {
+    const watch = local.startMonorepoWatch({ monorepoRoot: rootWithWatch(), env: ownEnv({ OMEGA_SKIP_WATCH: '1' }) });
+
+    assert.strictEqual(await watch.ready, 'skipped');
+    assert.deepStrictEqual([watch.alreadyRunning, watch.pid, watch.child], [false, null, null]);
   });
 });

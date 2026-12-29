@@ -51,9 +51,9 @@ namespaces you keep, or override the layouts whose markup you replace.
 
 ## Consumer themes: sibling resolution, and the lighter partial route
 
-This template is a **full sibling theme** — its `_config.scss` forwards
-`../bootstrap/config` (its own Bootstrap, with the accent tokens in it) and its `_theme.scss`
-imports classy's token-pure floor partials and `../bootstrap/overrides`. Copied
+This template is a **full sibling theme**. Its `_config.scss` forwards `../bootstrap/config`:
+Bootstrap's variables and mixins, with the accent tokens in them. Its `_theme.scss` loads
+Bootstrap's rules (`../bootstrap/rules`), classy's token-pure floor partials and `../bootstrap/overrides`. Copied
 verbatim into `src/themes/my-theme/`, **it compiles**. A relative `@use`/
 `@import` is tried against the importing file first — `src/themes/bootstrap/`,
 `src/themes/classy/`, which don't exist — and then against the build's sass
@@ -62,6 +62,9 @@ verbatim into `src/themes/my-theme/`, **it compiles**. A relative `@use`/
 sits *inside* the packaged themes root — so `themes/base/../bootstrap/…` and
 `themes/base/../classy/…` land on the real files. Your copy builds with its own
 Bootstrap, the classy floor, and your own rules last.
+
+- **Keep the line `@use '../bootstrap/rules';`**, right under `@use 'config' as *;`. Without it the site has no Bootstrap, and the build warns of it.
+- A page's own sheet reads your tokens with `@use 'config' as *;`, and no rule comes along: `docs/shared/theming.md` § "What a page's own sheet can read".
 
 **The one thing that breaks it: shipping your own `base/`, at any of those
 places.** The theme chain takes the strongest level for *every* id, base
@@ -82,9 +85,9 @@ make it one —
    ```
 2. Drop the `@forward '../bootstrap/config' with (…)` clause from
    `_config.scss` (keep the file for your own sass variables), and drop the
-   `../classy/*` and `../bootstrap/overrides` imports from `_theme.scss` — the
-   hatch emits that whole configured chain, and your rules land after it so
-   they win the cascade.
+   `../bootstrap/rules`, `../classy/*` and `../bootstrap/overrides` lines from
+   `_theme.scss`. The hatch emits that whole configured chain, and your rules
+   land after it so they win the cascade.
 3. Drop `@forward 'config';` from `_theme.scss` too — keep the
    `@use 'config' as *;` beneath it. The hatch already re-exports `$primary`,
    `$font-family-sans-serif` and friends; re-forwarding your own `!default`
@@ -93,6 +96,7 @@ make it one —
    `_config.scss` stays a plain sass-variable module for your own partials
    (`_root.scss` reads it); anything you want **Bootstrap** to see goes in the
    hatch's `with (…)` clause instead.
+   - What you pass there does not reach a page's own sheet. How to have it there too: `docs/shared/theming.md` § "What a page's own sheet can read".
 
 Both lanes, and which one a theme is on: `docs/shared/theming.md`
 § "CSS fall-through — the two lanes".
@@ -101,8 +105,8 @@ Both lanes, and which one a theme is on: `docs/shared/theming.md`
 
 ```
 _template/
-├── _config.scss              ← design tokens (!default) + Bootstrap forward
-├── _theme.scss               ← SCSS entry (config → root → styles → bootstrap overrides)
+├── _config.scss              ← design tokens (!default) + Bootstrap's variables and mixins
+├── _theme.scss               ← SCSS entry (config → Bootstrap's rules → root → styles → bootstrap overrides)
 ├── _theme.js                 ← JS entry (Bootstrap UMD + DOM-ready behaviors)
 ├── README.md                 ← this file
 └── css/
@@ -115,6 +119,7 @@ _template/
 - **Tokens are `!default`** so consumers can override without forking your theme.
 - **Bridge to CSS variables** in `_root.scss` — the `--omega-*` token names are
   the stable API; light + dark ship together.
+- **A body color of Bootstrap's needs its `-rgb` twin for the same modes**, such as `--bs-body-bg-rgb` beside `--bs-body-bg`: `.text-body` and `.bg-body-*` are painted from it.
 - **Don't duplicate the shared layers** — core tokens/shell/motion CSS and
   `bootstrap/overrides` are in every build already.
 - **Namespace your own components** (`.mytheme-*`) to avoid collisions;

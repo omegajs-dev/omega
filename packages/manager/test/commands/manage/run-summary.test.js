@@ -164,12 +164,12 @@ describe('run-summary', () => {
     summary.add('brand-a', 'Brand A', 'edge', {
       status: 'error',
       failed: [{ operation: 'zone-settings', reason: 'Authentication error' }],
-      warned: [{ operation: 'email-routing', reason: 'the inbox is not confirmed yet' }],
+      warned: [{ operation: 'dns-records', reason: 'the branded link is not validated yet' }],
     });
 
     const text = captureSummary(t, summary);
 
-    for (const said of ['zone-settings', 'Authentication error', 'email-routing', 'the inbox is not confirmed yet']) assert.ok(text.includes(said), text);
+    for (const said of ['zone-settings', 'Authentication error', 'dns-records', 'the branded link is not validated yet']) assert.ok(text.includes(said), text);
   });
 
   /** <count> changes of one step that ended as <status>. */

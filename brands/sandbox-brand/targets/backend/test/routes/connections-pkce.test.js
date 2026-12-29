@@ -80,9 +80,8 @@ describe('Connections: the brand-defined sandbox-pkce provider, authorize → to
 
   test('authorize-carries-the-challenge-and-stores-the-verifier', step(async () => {
     const { http: request, firestore, accounts } = await emulator();
-    const response = await request.as('basic').get('omega/user/connections', {
+    const response = await request.as('basic').get('omega/user/connections/authorize', {
       provider: PROVIDER_ID,
-      action: 'authorize',
       redirect: false,
     });
 
@@ -110,7 +109,6 @@ describe('Connections: the brand-defined sandbox-pkce provider, authorize → to
   test('tokenize-sends-the-verifier-and-lands-the-record', step(async () => {
     const { http: request, firestore, accounts } = await emulator();
     const response = await request.as('basic').post('omega/user/connections', {
-      action: 'tokenize',
       code: 'sandbox-authorization-code',
       encryptedState: state.encryptedState,
     });

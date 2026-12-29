@@ -14,7 +14,7 @@ const chalk = require('chalk').default;
 const { targetViews } = require('@omega.js/config/env-when');
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { change, firstLine } = require('../../../lib/change.js');
-const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { canPrompt, dryRunPlan, finishWith } = require('../../../lib/run-gates.js');
 const { confirmSetup, readTriState } = require('../../../lib/config-flow.js');
 const { googleTokenStorePath } = require('../../../lib/google-auth.js');
 const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
@@ -26,7 +26,7 @@ const { alreadyThere } = require('../lib/refusals.js');
 const AUDIENCE_PATH = 'cloud.consentAudience';
 
 // The step-aside reason the run summary's warned breakdown reads
-const INTERNAL_REASON = 'consent audience is Internal: Google sign-in fails outside the org';
+const INTERNAL_REASON = `consent audience is Internal: Google sign-in fails outside the org; once it is External, ${finishWith('cloud')}`;
 
 // The console flip is a handful of clicks — poll faster than the 10s default
 const AUDIENCE_POLL_MS = 5000;
@@ -131,6 +131,7 @@ async function ensureExternalAudience(context, brand) {
 
   console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(projectId)}'s consent audience is Internal: Google sign-in fails outside the org`);
   console.log(`      ${chalk.dim('→')} Switch it to External: ${chalk.cyan(url)}`);
+  console.log(`      ${chalk.dim('→')} Then ${finishWith('cloud')}`);
   return { audience: 'Internal', status: 'warned', reason: INTERNAL_REASON };
 }
 

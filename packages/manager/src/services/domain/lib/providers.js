@@ -7,7 +7,7 @@
  * `nameserverUrl` the dashboard page the zone flow opens (the credentials
  * each registrar needs are the env schema's `askedWhen`). mailbox: `mx` its records, `mxDomain` the domain
  * any MX of its points into, `spf` its SPF include, `label` its MX comment,
- * `routing` whether the edge service's Email Routing forwards its mail.
+ * `routing` whether Cloudflare's Email Routing forwards its mail.
  * Presence picks a provider (chosenProvider); no entry means nothing chosen.
  */
 const { chosenProvider } = require('@omega.js/config');

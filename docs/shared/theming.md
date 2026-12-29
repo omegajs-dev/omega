@@ -102,7 +102,7 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
     - `.bg-primary-soft` is `--omega-accent-subtle` (`overrides/_soft-colors.scss`).
     - A theme's own color for `.bg-primary` needs two classes to win, such as `.card.bg-primary`.
   - `_config.scss` hands Bootstrap the tokens where it would bake `$primary`: the fill for active items, and the accent for checked and half-checked boxes, progress bars, sliders and focus rings.
-    - A theme with a Bootstrap of its own forwards that file, not `scss/bootstrap.scss`. A value in a theme's or a brand's own `with (...)` still wins.
+    - It holds Bootstrap's variables and mixins and writes no rule: those are in `_rules.scss` beside it ([what each is for](#what-a-pages-own-sheet-can-read)). A theme with a Bootstrap of its own takes both, and never `scss/bootstrap.scss`. A value in a theme's or a brand's own `with (...)` still wins.
     - A theme that passes `$component-active-bg` also passes `$form-check-input-checked-bg-color` and `$form-check-input-indeterminate-bg-color`, or its checked boxes keep the other shade.
 - **What `$primary` still colors**: the shades Sass mixes from it (`.bg-primary-subtle`, `.border-primary-subtle`, `.text-primary-emphasis`, `.table-primary`, `.link-primary` on hover) and, in newsflash and neobrutalism, `.btn-primary` and `.btn-outline-primary`. The other themes import `overrides/_buttons-primary.scss`, which fills those two from the tokens.
   - Neobrutalism and the starter theme (`_template`) also take their accent tokens from it, and newsflash its dark ones, until `brand.color` fills them.
@@ -114,7 +114,7 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
   - An outline button that is off keeps the color of its words, only paler: the accent on the primary one.
 - **A theme that paints outline words in its own ink leaves `_buttons-outline.scss` out**, as newsflash and neobrutalism do. Their word is `--omega-ink`, so it follows an ink panel.
   - Such a theme also covers a toggle's label under the mouse, which Bootstrap paints from `--bs-btn-color`: neobrutalism sets that variable, and newsflash names the label in its hover rule.
-- **`$card-bg` in classy is a token**, `var(--omega-surface)`. So a page's own sheet, which can repeat Bootstrap's rules, keeps a card dark in dark mode.
+- **`$card-bg` in classy is a token**, `var(--omega-surface)`. So it is right in both modes, also on a page whose sheet loads the whole theme again.
 - **A theme or a sheet that re-values `--omega-accent` re-values `--omega-accent-rgb` with it**, in each mode. The twin holds the same color as plain channels (`37, 99, 235`), which is what Bootstrap paints an accent with an opacity from. The three status hues have [the same rule](#one-status-hue-site-wide).
   - Where a `brand.color` is set the fill is a color of its own, so filled shapes follow `--omega-accent-fill` and its own `-rgb` twin.
   - A sheet that sets `--omega-accent` on an element, not on `:root`, sets `--omega-accent-fill` and its `-rgb` twin there too, or the filled shapes inside it keep the page's color.
@@ -147,6 +147,16 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
 - **Every `.btn` shows a ring when the keyboard is on it**, in the accent. Newsflash adds an outline in volt, alone on its outline buttons, and neobrutalism one in ink. Bootstrap paints the accent one from `--bs-btn-focus-shadow-rgb`, which `overrides/_buttons-adaptive.scss` sets once for all of them. A variant with a value of its own keeps it.
   - A button whose look takes its `box-shadow` away has no ring left. It gets an `outline` in `--omega-accent-ring`, as the segments of the billing toggle do.
 
+## Fields and gray words
+
+- **`--omega-ink-muted` is the gray for words.** The token sheet's own reads at 4.5 to 1 or better on the page, on a card and on the well, in both modes.
+  - In classy the part beside a field, such as `https://`, takes it. So do the hints of the two search boxes, the top bar's and the blog's.
+- **The hint in an empty field is the field's own words, at 72%**, in every theme. Its one home is `$input-placeholder-color` in `themes/bootstrap/_config.scss`. So it is read wherever the field stands, in both modes.
+  - A theme or a brand that wants another one passes it in its own `with (...)`.
+  - Never give the hint `--omega-ink-muted`. On an ink panel that token is a light gray, and a theme can keep its fields white there, as neobrutalism does.
+- **A field that is switched off is read on an ink panel too.** In classy its ground is a token (`$input-disabled-bg`), as its words are, since the panel sets both anew.
+- **A theme that sets one of Bootstrap's body colors sets its `-rgb` twin for the same modes**, such as `--bs-body-color-rgb` beside `--bs-body-color`. `.text-body`, `.bg-body-secondary` and `.bg-body-tertiary` are painted from the twin, so without it they keep Bootstrap's own color.
+
 ## Consumer customization (tier 1 — main.scss)
 
 - **Discovery**: `omega customize --list` prints the layered override map —
@@ -155,8 +165,13 @@ still lighter than `--omega-line`. Its Bootstrap twins move with it:
   - Each file's path is spelled from the folder the command runs in (`src/assets/css/main.scss`). `omega customize <path>` takes exactly that string and writes the file there with a provenance header, so nobody reads the theme source tree to guess a path.
   - The css lane lists `main.scss` alone, the one sheet sass resolves by layer: a page sheet loads from every layer, so a copy would double its rules, and a partial resolves against the file importing it, so a copy would never load.
 - **Recolor**: set `brand.color` in omega.json5. No CSS, and no `$primary`, which [colors little](#brandcolor--the-accent-ramps).
-- **Sass knobs**: every variable in `themes/classy/_config.scss` is `!default`: `@use 'omega:main' with ($font-family-sans-serif: …, $border-radius: …)` from the consumer main.scss.
-- **Token overrides**: redefine any `--omega-*` property in `:root` / `[data-bs-theme='dark']` for surgical re-vibing (grays, radii, speeds, shadows, type), a color's `-rgb` twin with it.
+- **Sass knobs**: every variable in `themes/classy/_config.scss` is `!default`: `@use 'omega:main' with ($headings-font-weight: …, $border-radius: …)` from the consumer main.scss.
+  - A name that neither the theme nor Bootstrap has stops the build: "This variable was not declared with !default in the @used module".
+  - Classy's backgrounds, its gray and dark words, its lines and its fonts are tokens. A variable such as `$body-bg`, `$classy-ground-light` or `$font-family-sans-serif` changes nothing a page shows.
+- **Token overrides**: redefine any `--omega-*` property in plain CSS, below the `@use`, a color's `-rgb` twin with it.
+  - A gray or a shadow has a value for each mode, so write it under `:root[data-bs-theme='light']` and under `:root[data-bs-theme='dark']`. A plain `:root`, or `[data-bs-theme='dark']` alone, is weaker than the token sheet and changes nothing.
+  - A radius, a speed and a font are the same in both modes: write those under `:root`.
+  - Bootstrap paints `.bg-body`, `.text-body` and their kind from channels of its own. So set the same color there too, as `15, 15, 26`: `--bs-body-bg-rgb` with `--omega-ground`, `--bs-tertiary-bg-rgb` with `--omega-surface`, `--bs-secondary-bg-rgb` with `--omega-surface-2`, `--bs-body-color-rgb` with `--omega-ink`.
 - **Type presets**: stamp `data-omega-type="sans|serif|mono"` on `<html>`
   (via `theme.html.attributes`) or re-point `--omega-font-marketing`
   / `--omega-font-display` directly. Default is the mix pairing — serif
@@ -218,6 +233,57 @@ resolves — layout, include, the scss entry, a section's html, its own section
 js, and a lane left to the chain with `inherit: ['js']` — is read back out of
 `dist/` ([testing.md](testing.md)).
 
+### What you can set in classy
+
+| Name | What it is | Where you write it |
+|---|---|---|
+| `$secondary`, `$success`, `$info`, `$warning`, `$danger`, `$light`, `$dark` | Bootstrap's colors beside the brand's own | the `with (...)` of the `@use` |
+| `$headings-font-weight`, `$headings-line-height`, `$h1-font-size` to `$h6-font-size` | the headings | the same |
+| `$font-size-base` | the base size of the words | the same |
+| `$border-radius`, `$border-radius-sm`, `$border-radius-lg`, `$border-radius-xl` | the corners | the same |
+| `$btn-border-radius`, `$input-border-radius`, `$card-border-radius` | the corners of the buttons, the fields or the cards alone | the same |
+| `--omega-ground` | the page | `:root[data-bs-theme='light']` and `:root[data-bs-theme='dark']` |
+| `--omega-surface`, `--omega-surface-2` | a card, and a box in one | the same two |
+| `--omega-ink`, `--omega-ink-muted` | the words, and the gray ones | the same two |
+| `--omega-line` | the lines | the same two |
+| `--omega-font-ui`, `--omega-font-mono` | the font of the words, and of code | `:root` |
+| `--omega-font-display`, `--omega-font-marketing` | the font of the headings, and of a website's big ones | `:root` |
+
+- The brand's color is none of these: it is `brand.color` in the config.
+- The other variables, for paddings and shadows say, are in classy's `_config.scss`. The other tokens are in `packages/web/core/css/tokens/_index.scss`.
+- Classy has no gradients to set.
+
+### What a page's own sheet can read
+
+- **`@use 'config' as *;` gives a sheet the variables and the mixins of the theme and of Bootstrap, and no rule.** So the sheet of a page, a layout or a section holds its own rules alone. One that only reads variables is empty once it is built.
+  - The same holds for [a window of a desktop app](../desktop/themes.md#per-page-css) and [a view of an extension](../extension/css.md#per-component-styles).
+- **A page's sheet never loads `theme`, `omega:theme` or `omega:main`.** Each brings every rule of the theme a second time, after the main sheet, and the page loses what the brand set in its `main.scss`.
+- `$primary` in a page's sheet is the theme's stock color. The brand's own is `var(--omega-accent)`.
+- **A page's sheet is built alone, so it does not see what `main.scss` sets.** Put the brand's values into one small file that both read, under any name but `config`:
+
+```scss
+// src/assets/css/_knobs.scss
+@forward 'config' with ($border-radius: 1rem);
+
+// src/assets/css/main.scss
+@use 'knobs';
+@use 'omega:main';
+
+// src/assets/css/pages/pricing/index.scss
+@use '../../knobs' as *;
+.my-card { border-radius: $border-radius; }
+```
+
+- All of the brand's values then stand in that file. A `main.scss` that loads it and sets one itself stops the build: "This module was already loaded, so it can't be configured".
+- In an app and an extension `main.scss` loads `omega-desktop` or `omega-extension` in place of `omega:main`. There the file takes the brand's color too: `@use 'brand';` above the `@forward`, and `$primary: brand.$primary` in it.
+- The page sheets that newsflash and neobrutalism ship take the theme's own values, also where a brand has set another one.
+- **What a theme of a brand's own passes with `@forward 'omega:theme' with (...)` does not reach a page's sheet.** To have it there too:
+  - write the values in the theme's `_config.scss`, as `@forward '../classy/config' with (...)`;
+  - load that file first in its `_theme.scss`: `@use 'config' as *;`, then a plain `@forward 'omega:theme';`.
+- **A sheet that extends a class of Bootstrap, or uses its mixins `btn-close-white` or `carousel-dark`, needs Bootstrap's rules**: `@use '../bootstrap/rules' as *;`.
+  - A section's sheet adds that line. It is built into the main sheet, so Bootstrap stays in there once.
+  - A page's sheet does not, since Bootstrap would stand twice on the page. Move the rule to `main.scss`. An `@extend` works there as it is, and the two mixins need the line.
+
 ### CSS fall-through — the two lanes (cp190, closes the audit's asymmetry)
 
 Layouts/includes fall through per-file, but a theme's `_theme.scss` never
@@ -264,6 +330,9 @@ naming the theme, the missing piece (hatch vs floor — decided by whether the
 bundle defines `--bs-body-bg`, i.e. whether the theme ships its own Bootstrap),
 and the exact line to add. `packages/web/src/theme-vocabulary.js`; every bundled
 theme is silent, pinned in `test/themes/tiers.test.js` ("fall-through guard").
+
+- **A theme with a Bootstrap of its own loads the rules itself**: `@use '../bootstrap/rules';` in its `_theme.scss`, right under `@use 'config' as *;`. Nothing loads them for it, since a theme may have no Bootstrap at all.
+- A theme that reads Bootstrap's variables and lacks that line has no grid, no buttons and no forms. The build warns of that alone, and names the line.
 
 Rule for classy authors: app/auth vocabulary partials MUST stay token-pure
 — a Sass config dependency there breaks every sibling theme's floor.
@@ -640,7 +709,7 @@ small signals. Marketing display voice is the serif `--omega-font-marketing`
 `.omega-shell` with the content area drawn as one big rounded surface card
 (matching margins/radii on topbar + main — the markup contract is untouched).
 
-Structure: `_config.scss` (consumer knobs + Bootstrap forward) → `css/base`
+Structure: `_config.scss` (consumer knobs + Bootstrap's variables) → Bootstrap's rules → `css/base`
 (root bridge, typography, utilities) → `css/components`
 (buttons/cards/forms/badges/dropdowns) → `css/layout`
 (general/nav/footer/shell) → `css/marketing` (hero/bento/sections) →

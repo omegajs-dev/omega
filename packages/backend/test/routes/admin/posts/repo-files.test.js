@@ -45,16 +45,13 @@ function assertHolds(repo, files, branches = BRANCHES) {
 }
 
 describe('GET /admin/repo/content: one file of a website', () => {
-  test('its content is what stands in the repo, letter for letter, on a backend of any environment', async () => {
+  test('its content is what stands in the repo, letter for letter', async () => {
     const repo = githubRepo({ main: FILES, [SNAPSHOT_REF]: { ...FILES, [REPO_FILE]: 'What an older deploy sent' } });
 
-    // No env of its own is the run's, a testing one
-    for (const env of [DEPLOYED, undefined]) {
-      assert.deepStrictEqual(answerOf(await readFile(repo, FILE, { env })), {
-        code: 200,
-        body: { success: true, file: { path: FILE, repoPath: REPO_FILE, target: 'web', sha: repo.shaOf('main', REPO_FILE), size: Buffer.byteLength(TEXT), content: TEXT } },
-      });
-    }
+    assert.deepStrictEqual(answerOf(await readFile(repo, FILE)), {
+      code: 200,
+      body: { success: true, file: { path: FILE, repoPath: REPO_FILE, target: 'web', sha: repo.shaOf('main', REPO_FILE), size: Buffer.byteLength(TEXT), content: TEXT } },
+    });
   });
 
   test('a file that is not there is a 404', async () => {
@@ -146,10 +143,11 @@ describe('DELETE /admin/repo/content: one file leaves the repo', () => {
     'a testing run': { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: undefined },
     'a development one': { OMEGA_ENVIRONMENT: 'development' },
   })) {
+    // What it deletes in a brand's folder is local.test.js's: this backend has none above it
     test(`${named} deletes nothing: a 500, and GitHub is never asked`, async () => {
       const run = await deleteFile(onBoth(FILES), FILE, { env: { ...env, GCLOUD_PROJECT: undefined } });
 
-      assert.deepStrictEqual(answerOf(run), { code: 500, body: 'Not deleted: only a deployed backend changes a website\'s repo' });
+      assert.deepStrictEqual(answerOf(run), { code: 500, body: 'No brand folder above this backend: a local run keeps a website\'s files in it' });
       assert.deepStrictEqual(run.calls, []);
     });
   }
@@ -173,7 +171,7 @@ describe('The path of the three file routes', () => {
   }
 });
 
-describe('GET and DELETE /admin/repo/content: who may ask, and what a failure says', () => {
+describe('/admin/repo/content: who may ask, and what a failure says', () => {
   const BOTH = { GET: readFile, DELETE: deleteFile };
 
   for (const [method, run] of Object.entries(BOTH)) {
@@ -191,7 +189,9 @@ describe('GET and DELETE /admin/repo/content: who may ask, and what a failure sa
       assertError(await http.as('none')[verb]('omega/admin/repo/content', { path: FILE }), 401, 'nobody');
       assertError(await http.as('basic')[verb]('omega/admin/repo/content', { path: FILE }), 403, 'a user');
     });
+  }
 
+  for (const [method, run] of Object.entries({ ...BOTH, POST: writeFile })) {
     test(`${method}: whatever GitHub refuses to read is a 500 with its reason, never a file that is not there`, async () => {
       for (const status of [401, 403, 500]) {
         const repo = onBoth(FILES);

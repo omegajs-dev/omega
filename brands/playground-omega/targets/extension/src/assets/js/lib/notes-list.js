@@ -45,10 +45,13 @@ export function mountNotes({ omega }) {
       return;
     }
 
+    // Background calls on a session of its own, so each change names the person of this page
+    const { uid } = omega.auth.user;
+
     $button.disabled = true;
 
     try {
-      await askBackground(omega, 'notes:delete', { id: $button.dataset.noteDelete });
+      await askBackground(omega, 'notes:delete', { id: $button.dataset.noteDelete, uid });
       await load().catch(tell);
     } catch (error) {
       $button.disabled = false;
@@ -60,7 +63,7 @@ export function mountNotes({ omega }) {
   const form = new FormManager(omega, $form, { resetOnSuccess: true });
 
   form.on('submit', async ({ data }) => {
-    await askBackground(omega, 'notes:create', { text: data.text });
+    await askBackground(omega, 'notes:create', { text: data.text, uid: omega.auth.user.uid });
     // The note is stored: a list that cannot be read now is no failed save
     await load().catch(tell);
   });

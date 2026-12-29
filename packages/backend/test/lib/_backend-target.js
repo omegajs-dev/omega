@@ -11,7 +11,6 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const JSON5 = require('json5');
 const { writeLinkedTree, verbEnv, startTestVerb, runTestVerb } = require('@omega.js/backend/test');
-const { resolvePorts } = require('@omega.js/backend/config');
 const { emulatorHostsEnv } = require('../../dist/cli/utils/emulator-hosts.js');
 
 // The backend package, the monorepo it sits in, the fixture project whose brand a target takes, and the verb's CLI file.
@@ -23,8 +22,8 @@ const CLI_RUN = path.join(BACKEND, 'dist', 'cli', 'run.js');
 // The emulators a config `ports` section pins.
 const EMULATORS = ['auth', 'functions', 'firestore', 'database', 'hosting', 'storage', 'pubsub', 'ui'];
 
-// What a backend verb child must not inherit besides verbEnv's drops: an outer run's emulator.
-const DROPPED_ENV = [...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'FIREBASE_CONFIG'];
+// What a backend verb child must not inherit besides verbEnv's drops: an outer run's emulator, and where its firebase logs.
+const DROPPED_ENV = [...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'FIREBASE_CONFIG', 'FIREBASE_DEBUG_PATH'];
 
 // An OMEGA_<NAME>_PORT var, the block a boot publishes into its process.
 const PORT_VAR = /^OMEGA_[A-Z0-9]+_PORT$/;
@@ -55,17 +54,6 @@ function targetConfig(projectId, backend, ports) {
 }
 
 /**
- * Emulator port pins nothing holds, wanted from a random base under every OS's
- * ephemeral range, so no outgoing connection takes one before the boot.
- * @returns {Promise<object>} Emulator name to port
- */
-async function freePins() {
-  const base = 20000 + crypto.randomInt(0, 1200) * 10;
-  const { ports } = await resolvePorts({ wanted: Object.fromEntries(EMULATORS.map((name, at) => [name, base + at])) });
-  return ports;
-}
-
-/**
  * Hold 127.0.0.1:`port` as another program would.
  * @param {number} port - The port
  * @returns {Promise<function(): Promise<void>>} Lets the port go; a second call is harmless
@@ -78,11 +66,13 @@ async function holdPort(port) {
 
 /**
  * A port map as firebase.json's `emulators` declares it.
- * @param {object} ports - Emulator name to port
+ * @param {object} ports - Emulator name to port, `websocket` being the second one of Firestore
  * @returns {object} Emulator name to `{ port }`
  */
-function emulatorsOn(ports) {
-  return Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, { port }]));
+function emulatorsOn({ websocket, ...ports }) {
+  const emulators = Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, { port }]));
+  if (websocket) emulators.firestore.websocketPort = websocket;
+  return emulators;
 }
 
 /**
@@ -149,4 +139,4 @@ function runVerb(dir, args, { env = {}, timeout, cli = CLI_RUN }) {
   return runTestVerb(cli, dir, args, { env: childEnv(env), timeout });
 }
 
-module.exports = { backendTarget, freePins, holdPort, emulatorsOn, startVerb, runVerb, childEnv, MARK_SUITE };
+module.exports = { EMULATORS, backendTarget, holdPort, emulatorsOn, startVerb, runVerb, childEnv, MARK_SUITE };

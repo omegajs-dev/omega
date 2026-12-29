@@ -50,7 +50,7 @@ function shipPlan(config, target) {
  *
  * @param {Array<{ text, label }>} missing - @omega.js/config's missingEnvKeys
  *   rows for `publish`: each names its key, the format that needs it, its label.
- * @returns {string} The message (callers throw it, or return it as an error).
+ * @returns {string} The message: a publish throws it, and the manage walk warns with it.
  */
 function shipKeyRefusal(missing) {
   const lines = missing.map(({ text, label }) => `  ${text}: `

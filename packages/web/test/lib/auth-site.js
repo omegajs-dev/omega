@@ -99,7 +99,7 @@ function served(html, { script, config, prefix }) {
 // Every page's answer, by route key.
 function pageRoutes({ rendered, pages, prefix, environment, worker }) {
   // What the site's own build says of the brand
-  const { backend, payment, client: site } = readBuildJson(rendered).config;
+  const { backend, payment, captcha, client: site } = readBuildJson(rendered).config;
   const page = (html, { auth, pushNotifications, script = PAGE_SCRIPT }) => ({
     body: served(html, {
       script,
@@ -112,6 +112,7 @@ function pageRoutes({ rendered, pages, prefix, environment, worker }) {
         auth,
         backend,
         payment,
+        captcha,
         pushNotifications,
         serviceWorker: { enabled: worker },
         ...(environment === 'development' ? { dev: { ports: DEV_PORTS } } : {}),
@@ -168,8 +169,8 @@ function record() {
   });
 }
 
-/** One tab of the site, and what a person does in it. */
-async function tabOf(t, page, prefix) {
+/** One tab of the site, and what a person does in it. `records` is the site's: who waits for theirs, and how often it was asked for. */
+async function tabOf(t, page, prefix, records) {
   await page.evaluateOnNewDocument(record);
   const wait = { timeout: SPAWN_TIMEOUT };
 
@@ -243,6 +244,23 @@ async function tabOf(t, page, prefix) {
         await omega.auth.settled;
         return omega.firebaseAuth.currentUser?.email ?? null;
       });
+    },
+    /**
+     * Have somebody else sign in over the person on the open page, as a sign-in in another tab does, up to the moment
+     * the page holds them. With `isHeld` their record stays on its way: Firebase has them, and the page still the last person.
+     * @returns {Promise<() => void>} Lets that record come.
+     */
+    async signInOver(email, { isHeld = false } = {}) {
+      const { promise, resolve: arrive } = Promise.withResolvers();
+      t.after(arrive);
+      if (isHeld) records.awaited.set(email, promise);
+      const before = records.asked(email);
+      await page.evaluate((next) => { window.__omega.auth.signInWithEmailAndPassword(next, 'a-password'); }, email);
+      await t.waitFor(async () => {
+        if (isHeld) assert.ok(records.asked(email) > before, 'their record is asked for');
+        else assert.strictEqual(await page.evaluate(() => window.__omega.auth.user.email), email);
+      }, wait);
+      return arrive;
     },
     /** Have the open page hear that the account's document changed, as the case answers it now: the plan it holds after that. */
     accountChanged: () => callPage(page, async () => {
@@ -336,6 +354,9 @@ async function authSite(t, {
   const rendered = await brandSite({ ...SITE, ...brand }, { company });
   const scripts = await Promise.all(Object.entries(ENTRIES).map(async ([at, entry]) => [at, { body: (await (isShipped ? shipped : bundled)({ entry }, {})).code }]));
 
+  // Whose record is on its way until the case lets it come (`tab.signInOver`), by uid
+  const awaited = new Map();
+
   const { page, requests, clock } = await casePage({
     url: `${ORIGIN}/start`,
     timeZone,
@@ -354,7 +375,10 @@ async function authSite(t, {
         return { json: { token: tokenFor(email) } };
       },
       '/omega/health': { json: {} },
-      [ACCOUNT]: ({ query }) => ({ json: account(query.uid) }),
+      [ACCOUNT]: async ({ query }) => {
+        await awaited.get(query.uid);
+        return { json: account(query.uid) };
+      },
       [ACTIVITY]: ({ headers }) => {
         const { consent } = settledDoc(account(claimsOf(headers.authorization).email) ?? { consent: null });
         return { json: { agreed: consent?.legal?.status === 'granted' } };
@@ -369,15 +393,16 @@ async function authSite(t, {
     },
   });
   const context = page.browserContext();
+  const records = { awaited, asked: (uid) => requests(ACCOUNT).filter(({ query }) => query.uid === uid).length };
 
   return {
-    tab: await tabOf(t, page, prefix),
-    newTab: async () => tabOf(t, await context.newPage(), prefix),
+    tab: await tabOf(t, page, prefix, records),
+    newTab: async () => tabOf(t, await context.newPage(), prefix, records),
     /** The tab a press opens beside the one it was made in. */
     async tabOpenedBy(press) {
       const opens = new Promise((resolve) => { context.once('targetcreated', resolve); });
       await press();
-      return tabOf(t, await (await opens).page(), prefix);
+      return tabOf(t, await (await opens).page(), prefix, records);
     },
     requests,
     /** The clock of the first tab's page. */
@@ -406,4 +431,4 @@ async function signedIn(t, { email = PERSON, at, askedAgo, ...options } = {}) {
   return site;
 }
 
-module.exports = { authSite, signedIn, signinWith, addressOf, tokenFor, TOKEN, ACTIVITY, ORIGIN, SHORT_LINKS, SITE };
+module.exports = { authSite, signedIn, signinWith, addressOf, tokenFor, TOKEN, ACTIVITY, ACCOUNT, ORIGIN, SHORT_LINKS, SITE };

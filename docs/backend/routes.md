@@ -53,16 +53,31 @@ The argument's keys:
 
 Every key is also on `ctx` (`ctx.user`, `ctx.data`, `ctx.usage`, `ctx.analytics`, `ctx.omega`); the argument is the convenience view. A route never constructs a service: it reads it off `ctx` or `omega`.
 
-### CRUD method files
+### How a route is named
 
-Every resource endpoint follows proper CRUD with **method-specific files** (plural-noun route names — `items`, not `item`):
+- One rule names every route, omega's and a brand's own.
 
-| Method | File | Purpose | Path |
+1. **A path names a thing, and the method says what happens to it.** The path is lowercase words with hyphens. omega's own routes have no `PATCH`.
+2. **A thing there are many of is plural**, for one and for many alike: `/marketing/campaigns` lists them, `/marketing/campaigns?id=<id>` is one.
+3. **A thing there is one of is singular**, one for the brand or one for the caller: `/brand`, `/user`, `/user/subscription`. So is a word with no plural, such as `feedback`.
+4. **A thing of a thing is a sub-path**: `/user/sessions`. The first part is the area: `admin`, `user` (the caller), `payments`, `marketing`, `content`.
+5. **A verb is right only for an action that is none of the four below on one record.** It stands last: `/admin/users/sync`. It names its object where the path does not: `/user/confirm-address`.
+6. **An action is a `POST`.** One that only reads may be a `GET`: `/verts/serve`.
+7. **One method on one path does one thing.** No field such as `action` picks what runs.
+
+- Each method has its own file in the route's folder:
+
+| Method | File | What it does | Path |
 |--------|------|---------|------|
-| GET | `get.js` | List all or fetch one | `/items` or `/items/{id}` |
-| POST | `post.js` | Create new | `/items` |
-| PUT | `put.js` | Update existing | `/items/{id}` |
-| DELETE | `delete.js` | Delete existing | `/items/{id}` |
+| GET | `get.js` | Lists many, or reads one | `/items` or `/items/{id}` |
+| POST | `post.js` | Makes one | `/items` |
+| PUT | `put.js` | Changes the fields it is sent | `/items/{id}` |
+| DELETE | `delete.js` | Removes one | `/items/{id}` |
+
+- A method the folder has no file for is a 405. A folder with no such file at all is no route, and a 404.
+- An `index.js` answers every method, a `DELETE` too. omega has two: `/`, which sends a visitor to the website, and `/test`.
+- A test holds omega's own routes to the rule ([route-names.test.js](../../packages/backend/test/routes/route-names.test.js)). It lists the seven that keep another name, each with its reason.
+- `POST /marketing/email-preferences` alone takes an `action`. It is the unsubscribe of every mail.
 
 **GET routes exist for external API consumers.** The dashboard/frontend reads data directly from Firestore (faster, cheaper, no cold starts). POST/PUT/DELETE still go through Cloud Functions for server-side validation, usage tracking, and analytics.
 
@@ -166,14 +181,14 @@ export default async ({ ctx, omega, user, data }) => {
   ```
 
 - Its log lines then hold the names of the body's fields and the event's id and type, never a value.
-- omega's own webhooks, `POST /admin/email`, `POST /user/feedback` and the admin's Firestore query say it already. A webhook of your own needs the line.
+- omega's own webhooks, `POST /admin/emails`, `POST /user/feedback` and the admin's Firestore query say it already. A webhook of your own needs the line.
 - A route that does not exist, or does not load, is logged the same way.
 
 ### The `test/` route folder is development-only
 
 `routes/test/*` (the framework's own routes AND any a consumer adds under that folder) answers **404 in production**. The guard lives once, as the request pipeline's `guardDevOnly` step (`src/omega/pipeline.js`, `isDevOnlyRouteBlocked()`), the single place every request path converges (the deployed `omega_api` function, a consumer's own function through `omega.routes.run()`, and the custom server), so a NEW test route is gated the day it lands. Under the emulator (`isDevelopment()`/`isTesting()`) every one of them serves normally.
 
-**Zero carve-outs.** The one route that used to need one — the liveness probe — is a real route now: see below.
+- **The folder has no exception.** The liveness probe answers in production, so it lives outside it: see below.
 
 Put debug/echo/reset routes in `test/` and they are safe by default. A route that must answer in production does NOT belong there.
 
@@ -197,11 +212,12 @@ Both the gate and the module loader read the route path **normalized** (`path.po
 
 - **An admin's answer has one field more**, `edgeKey`: how the backend and this request stand to the brand's [edge key](../manager/edge.md#the-edge-key), as `none`, `missing` or `valid`. `omega manage` asks for it.
 
-`omega manage`'s live API check reads it on a real host (`@omega.js/manager`'s testing service) and the test runner reads it to confirm the emulator's project and mode. `test/health` still serves the same handler in dev/testing for anything that has not moved yet, but it is a `test/` route — **404 in production** like the rest of the folder. Point liveness checks at `/omega/health`.
+- `omega manage`'s live API check reads it on a real host (`@omega.js/manager`'s testing service), and the test runner reads it to confirm the emulator's project and mode.
 
 ### `POST /restart` ends every request on that instance
 
 - `POST /omega/restart` is an admin's way to end one running copy of `omega_api`. One copy serves many requests at once, so the others running on it end with it.
+- It answers a `POST` alone, so no link and no crawler ends anything: a `GET` is a 405.
 
 ### Functions entry point (`src/index.js`)
 
@@ -273,7 +289,7 @@ The third argument of `omega.routes.run()` tunes the pipeline for that function.
 | `routesDir` | `<cwd>/routes` | Where the route module is loaded from |
 | `schemasDir` | `<cwd>/schemas` | Where the schema module is loaded from |
 
-For operations that don't fit CRUD (e.g. `/items/:itemId/export`), add an **action sub-path** handled within the same Cloud Function (parsed from the request path) or as a separate function if resource needs differ significantly.
+- An action that none of the four methods says (`/items/:itemId/export`) is a sub-path that ends on its verb. The same Cloud Function handles it, read from the request path, or one of its own where its needs differ much.
 
 ### firebase.json routing
 
@@ -315,37 +331,38 @@ Order: most specific → least specific → catch-all.
 
 | Record, and where it is kept | Create | Read one | List | Change | Delete | Why not, or how |
 |---|---|---|---|---|---|---|
-| Blog post, the repo | `POST /admin/post` | `GET /content/post` by address, `GET /admin/post` by path | `GET /admin/post` | `PUT /admin/post` | `DELETE /admin/post` | [admin-post-route.md](admin-post-route.md) |
+| Blog post, the repo | `POST /admin/posts` | `GET /content/posts` by address, `GET /admin/posts` by path | `GET /admin/posts` | `PUT /admin/posts` | `DELETE /admin/posts` | [admin-post-route.md](admin-post-route.md) |
 | File of a website, the repo | `POST /admin/repo/content` | `GET /admin/repo/content` | - | the same `POST` writes over it | `DELETE /admin/repo/content` | Whoever wrote a file knows its path |
 | Vert, `verts` | `POST /verts` | `GET /verts` | `GET /verts` | `PUT /verts` | `DELETE /verts` | [verts.md](verts.md) |
-| Campaign, `marketing-campaigns` | `POST /marketing/campaign` | `GET` | `GET` | `PUT` | `DELETE` | [marketing-campaigns.md](marketing-campaigns.md) |
-| Marketing contact, SendGrid and Beehiiv | `POST /marketing/contact` | `GET` | - | the same `POST`; `PUT` sends an account's fields again | `DELETE` | SendGrid gives its 50 newest or an export file, never pages |
-| Account, `users` and Firebase Auth | `POST /admin/users` | `GET /admin/users` | `GET /admin/users` | - | `DELETE /user` with `uid` | Its fields: db. On or off: `POST /admin/users/disable`. omega changes an address nowhere, since the lists and the payment service hold it too |
-| Subscription, in the account | the checkout | `GET /user/subscription` | - | `payments/plan`, `cancel`, `uncancel`, `winback` | - | It is money: only these routes and the payment service change it |
+| Campaign, `marketing-campaigns` | `POST /marketing/campaigns` | `GET` | `GET` | `PUT` | `DELETE` | [marketing-campaigns.md](marketing-campaigns.md) |
+| Marketing contact, SendGrid and Beehiiv | `POST /marketing/contacts` | `GET` | - | the same `POST`; `PUT` sends an account's fields again | `DELETE` | SendGrid gives its 50 newest or an export file, never pages |
+| Account, `users` and Firebase Auth | `POST /admin/users` | `GET /admin/users` | `GET /admin/users` | `PUT /admin/users` | `DELETE /user` with `uid` | [Sign-in, plan, end date and roles](common-operations.md#change-an-account). Its other fields: db. omega changes an address nowhere, since the lists and the payment service hold it too |
+| Subscription, in the account | the checkout | `GET /user/subscription` | - | `payments/plan`, `cancel`, `uncancel`, `winback` | - | It is money: these routes and the payment service change it. An admin gives a plan with `PUT /admin/users`, and no money moves |
 | Order, `payments-orders` | - | `GET /payments/orders` | `GET /payments/orders`; the buyer's own: `GET /user/orders` | - | - | The payment service's events write it. A refund and the check for a free trial read it |
 | Checkout, payment event, dispute, cart: `payments-intents`, `-webhooks`, `-disputes`, `-carts` | the checkout | db | db | - | db | omega's own books of a payment |
 | Push subscriber, `notifications` | the browser | db | db | the browser | db | A list would answer push tokens, and a token reaches a device |
 | Feedback, `feedback` | `POST /user/feedback` | db | db | - | db | A person's own words are not edited |
-| Data request, `data-requests` | `POST /user/data-request` | `GET` | db | - | `DELETE`, while it waits | The daily job finishes it |
+| Data request, `data-requests` | `POST /user/data-request` | `GET` | db | - | `DELETE`, while it waits | The daily job finishes it, and `GET /user/data-request/download` answers the data |
 | Session, Realtime Database | the app | - | `GET /user/sessions` | - | `DELETE /user/sessions`, all at once | One alone is of no use to anybody |
-| Connected account, in the account | `POST /user/connections` | `GET` | `GET` | `POST`, a refresh | `DELETE` | [connections.md](connections.md) |
+| Connected account, in the account | `POST /user/connections` | `GET` | `GET` | `POST /user/connections/refresh` | `DELETE` | [connections.md](connections.md) |
 | API key, in the account | with the account | `GET /user`, the person's own | - | `POST /user/api-keys` | - | A new key takes the place of the old |
-| Yes or no to mails, in the account | `POST /user/activity` | `GET /marketing/contact` | - | `POST /marketing/email-preferences` | - | A "no" is kept for good |
+| Yes or no to mails, in the account | `POST /user/activity` | `GET /marketing/contacts` | - | `POST /marketing/email-preferences` | - | A "no" is kept for good |
 | Use counters, `usage` | omega counts | db | db | db | db | [usage-rate-limiting.md](usage-rate-limiting.md) |
 | Statistics, `meta/stats` | - | `GET /admin/stats` | - | the same, with `update` | - | One document that omega counts |
-| Mail sent or waiting, `emails`, `emails-queue` | `POST /admin/email` | db | db | - | db | Deleting a waiting one stops it |
+| Mail sent or waiting, `emails`, `emails-queue` | `POST /admin/emails` | db | db | - | db | Deleting a waiting one stops it |
 | omega's own notes: `content-sources`, `users-signups`, `marketing-prune-logs` | omega | db | db | - | db | |
 | Brand of a company, `brands` | `omega manage` | db | db | `omega manage` | db | |
-| Backup, Google's storage | `POST /admin/backup` | - | - | - | - | Google's console lists and restores them |
+| Backup, Google's storage | `POST /admin/backups` | - | - | - | - | Google's console lists and restores them |
 | Newsletter picture, the public assets repo | with the newsletter | - | - | - | - | A sent mail shows it for good |
 | Settings and discount codes, the config file | - | `GET /brand`, `GET /payments/discount` | - | - | - | The file is the record |
 | Path in the Realtime Database | `POST /admin/database` | `GET` | - | the same `POST` | the same `POST`, with `document: null` | omega keeps only sessions there |
 | A record of a brand's own | its own files under `src/routes/` | | | | | [The shape](#the-shape-of-a-records-routes). db reaches it too |
 
 - **No record, so one call each**:
-  - an admin's cron, hook, mail, push, sync, disable, backup and restart routes;
+  - an admin's cron, hook, mail, push, sync, backup and restart routes;
   - every payment action and webhook;
-  - `user/token`, `user/confirm-address`, `user/activity`, `user/settings/validate`, `general/*`, `handler/post`, `special/electron-client`, `verts/serve`, `verts/redirect`, `health` and `test/*`.
+  - `user/token`, `user/confirm-address`, `user/activity`, `user/settings/validate`, `user/connections/authorize`, `emails` and `uuids`;
+  - `handler/post`, `special/electron-client`, `verts/serve`, `verts/redirect`, `health` and `test/*`.
 
 ## New Event Handler
 

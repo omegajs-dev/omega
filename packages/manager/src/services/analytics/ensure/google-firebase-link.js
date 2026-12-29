@@ -1,16 +1,20 @@
 /**
  * Ensure the GA4 property is linked to the brand's Firebase project, and rename
- * the stream Firebase auto-creates on linking.
+ * the stream Firebase auto-creates on linking, whose id a run that links saves.
  *
  * A property holds at most one link and a project links to at most one property,
  * so a project linked to the WRONG property is unlinked there and linked here.
- * GA holds a just-deleted link for a moment, so a terminal run waits for the
- * property and any other warns. A link may store the project NUMBER rather than
- * the ID, and cloud.config.messagingSenderId IS that number.
+ * GA holds a just-deleted link for a moment, so the run waits for the property.
+ * A link may store the project NUMBER rather than the ID, and
+ * cloud.config.messagingSenderId IS that number.
  */
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
-const { writeWhenReady } = require('../../../lib/write-when-ready.js');
+const { writeBrandConfig } = require('../../../lib/config-write.js');
+const { finishWith } = require('../../../lib/run-gates.js');
+const { writeWhenReady, GOOGLE_LIMIT_MS } = require('../../../lib/write-when-ready.js');
+
+const MEASUREMENT_ID_PATH = 'cloud.config.measurementId';
 
 module.exports = async function ensureGoogleFirebaseLink(context) {
   const { analyticsApi: api, propertyId, brandConfig } = context;
@@ -48,11 +52,19 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
     }
 
     console.log(`      ${chalk.green('✓')} GA property linked to this Firebase project`);
-  } else if (!await linkProperty(context, projectId, isOurProject)) {
-    return;
+    await normalizeFirebaseStream(context, projectId);
+  } else {
+    if (!await linkProperty(context, projectId, isOurProject)) return;
+
+    // The Firebase app has this id only now, and the cloud service has saved its settings
+    // already. On every other run that service reads the id from Firebase itself
+    const stream = await normalizeFirebaseStream(context, projectId);
+    const measurementId = stream?.webStreamData?.measurementId;
+    if (measurementId && measurementId !== brandConfig.cloud.config.measurementId) {
+      writeBrandConfig(context, { [MEASUREMENT_ID_PATH]: measurementId });
+    }
   }
 
-  await normalizeFirebaseStream(context, projectId);
   return { output: { firebaseLink: { propertyId, linked: true } } };
 };
 
@@ -89,8 +101,9 @@ async function linkProperty(context, projectId, isOurProject) {
       options,
       waits: isLinkNotReady,
       message: 'Waiting for GA to release the previous Firebase link',
+      limitMs: GOOGLE_LIMIT_MS,
     }),
-    known: (error) => (isLinkNotReady(error) ? 'Google still holds the old Firebase link: rerun in a minute' : undefined),
+    known: (error) => (isLinkNotReady(error) ? `Google still holds the old Firebase link; ${finishWith('analytics')}` : undefined),
   });
   return Boolean(linked);
 }
@@ -129,6 +142,8 @@ async function findExistingLink(api, isOurProject, targetPropertyId) {
  * Normalize the stream Firebase auto-creates when linking: rename "Web App"
  * to "{Brand} - Firebase" and set the URI when missing. Diff-gated; a
  * correct stream is untouched.
+ *
+ * @returns {Promise<Object|undefined>} The stream as GA listed it, nothing when there is none
  */
 async function normalizeFirebaseStream(context, projectId) {
   const { analyticsApi: api, propertyId, brandConfig } = context;
@@ -154,10 +169,12 @@ async function normalizeFirebaseStream(context, projectId) {
     updates.webStreamData = { defaultUri: `https://${projectId}.firebaseapp.com` };
     updateMaskFields.push('webStreamData.defaultUri');
   }
-  if (updateMaskFields.length === 0) return;
+  if (updateMaskFields.length > 0) {
+    await change(context, {
+      what: `set the ${updateMaskFields.join(' and ')} of the stream Firebase made ("${expectedName}")`,
+      write: () => api.updateDataStream(propertyId, stream.name.split('/').pop(), updates, updateMaskFields),
+    });
+  }
 
-  await change(context, {
-    what: `set the ${updateMaskFields.join(' and ')} of the stream Firebase made ("${expectedName}")`,
-    write: () => api.updateDataStream(propertyId, stream.name.split('/').pop(), updates, updateMaskFields),
-  });
+  return stream;
 }

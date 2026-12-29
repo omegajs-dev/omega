@@ -49,7 +49,7 @@ How the rows are reached:
 
 ### Whether an address is on the lists
 
-- `GET /omega/marketing/contact` with an `email` answers an admin `{ success: true, contact: { email, uid, consent, campaigns, newsletter } }`. In code it is `ctx.email.find(email, { uid })`, which answers the two roles.
+- `GET /omega/marketing/contacts` with an `email` answers an admin `{ success: true, contact: { email, uid, consent, campaigns, newsletter } }`. In code it is `ctx.email.find(email, { uid })`, which answers the two roles.
 
 | Field | What it says |
 |---|---|
@@ -91,7 +91,7 @@ Nothing in the email path carries a built-in human or company identity. Every na
 | The brand's own address | `brand.contact.email` | Every send throws 400, `Missing brand.contact.email in config/omega.json5`, and a campaign ends `failed` |
 | Audit BCCs, on every send that does not say `copy: false` | `brand.contact.carbonCopy` (`[{ email, name }]`) | No BCCs. A listed entry missing `email` throws 400 |
 
-- A send is copied unless it says `copy: false`, whether it comes from `ctx.email.send()`, `POST /admin/email` or the `send_email` tool.
+- A send is copied unless it says `copy: false`, whether it comes from `ctx.email.send()`, `POST /admin/emails` or the `send_email` tool.
 - A copied send also CCs the brand's own `brand.contact.email`: that is the brand copying itself and needs no extra config.
 
 No config names a person. Every send signs off as the brand's team ("The {Brand} Team") unless its caller passes its own `data.signoff`: a `personal` one carries its own `name`, `image`, `url` and `urlText`, and passes through untouched. The signup welcome, discount-nudge and checkup emails speak as the brand's team and sign off as it.
@@ -130,14 +130,14 @@ Four send/campaign fields hand the renderer raw HTML, or the trust to render it.
 | Lane | All four fields |
 |---|---|
 | Internal callers (generators, transition handlers, cron, auth hooks) | Accepted — unchanged |
-| `POST /admin/email` (the surface behind the MCP `send_email` tool) | **Blocked** — the route schema strips them (belt); the guard 400s any that slip past (braces) |
-| `POST` / `PUT /marketing/campaign` (the MCP `create_campaign` / `update_campaign` tools) | **Blocked** — same belt-and-braces pair |
+| `POST /admin/emails` (the surface behind the MCP `send_email` tool) | **Blocked** — the route schema strips them (belt); the guard 400s any that slip past (braces) |
+| `POST` / `PUT /marketing/campaigns` (the MCP `create_campaign` / `update_campaign` tools) | **Blocked** — same belt-and-braces pair |
 
 The check is one shared helper over one field table: `prepare.internalOnlyFieldFault(settings)` returns a coded-400 permanent fault (naming the offending field and the rule) when the caller's settings carry any of them, else null. In practice the route schemas strip these keys first, so over HTTP the guard is the braces behind that belt — it fires only for a lane whose schema misses a field. Every caller-facing email lane runs its resolved settings through it BEFORE handing them to the library — and, on the campaign routes, before `buildCampaignDoc()`, which blacklists doc-level fields rather than allowlisting and would otherwise persist whatever the caller sent. An external lane added later must do the same. Rejection is on the FIELD's presence, not its contents: an external caller has no legitimate reason to send any of these keys at all, and the rejection is logged by field name (never the payload).
 
 Three of the four (`html`, `contentHtml`, `trustedContent`) are also undeclared on the route schemas, and a zod object strips unknown keys — that strip is the belt, this guard the braces, and it is the guard that holds the moment a schema gains the field or a consumer route forwards raw settings. `data.content.html` has no belt: `data` is a schema passthrough, so the guard is its only stop.
 
-`html` was a declared field on the `POST /admin/email` schema and a documented MCP `send_email` parameter until [#125](https://github.com/omegajs-dev/omega/issues/125); Ian ruled the admin/MCP lane matches the API lane exactly, so both the schema field and the tool parameter are gone and the guard covers it like the rest.
+`html` was a declared field on the `POST /admin/emails` schema and a documented MCP `send_email` parameter until [#125](https://github.com/omegajs-dev/omega/issues/125); Ian ruled the admin/MCP lane matches the API lane exactly, so both the schema field and the tool parameter are gone and the guard covers it like the rest.
 
 Markdown in `data.content.message` is the external caller's lane, and it renders through the untrusted (escaped) renderer.
 
@@ -433,7 +433,7 @@ marketing: {
 For each value on its own, the first of these places that has one:
 
 1. the link itself;
-2. the campaign's own `settings.utm`, or the `utm` a call to `ctx.email.send()` passes. `POST /admin/email` takes none;
+2. the campaign's own `settings.utm`, or the `utm` a call to `ctx.email.send()` passes. `POST /admin/emails` takes none;
 3. the config for that kind of mail;
 4. the config for every mail;
 5. omega's default.
@@ -546,7 +546,7 @@ above — and nothing else; the id of each lives in the brand's own config at
 
 ### The testing-mode capture (the SendGrid stand-in)
 
-Outside extended mode, `Transactional.send()` **records** the email instead of delivering it and returns `{ status: 'captured' }` ([#774](https://github.com/omegajs-dev/omega/issues/774)). The seam sits past `build()` (after the brand, the recipients, the template data and the MJML render, before SendGrid is even required), so a broken template or a config hole fails a test rather than reaching production, and the audit trail and the `admin/email` analytics event (both facts about a DELIVERY) are not written.
+Outside extended mode, `Transactional.send()` **records** the email instead of delivering it and returns `{ status: 'captured' }` ([#774](https://github.com/omegajs-dev/omega/issues/774)). The seam sits past `build()` (after the brand, the recipients, the template data and the MJML render, before SendGrid is even required), so a broken template or a config hole fails a test rather than reaching production, and the audit trail and the `admin/emails` analytics event (both facts about a DELIVERY) are not written.
 
 **The gate is the library's, not the caller's.** `isCapturing(ctx)` (`src/omega/libraries/capture-gate.js`) is the one gate, true on a testing run without `--extended`, read from the instance's [env object](index.md#the-env-object):
 

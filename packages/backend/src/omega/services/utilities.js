@@ -581,7 +581,7 @@ class Utilities {
   /**
    * Convert a string into a URL-safe slug with @omega.js/client's one slugifier,
    * so a backend-built post URL matches the one the web editor and the manager
-   * devlog build. admin/post and the newsletter's article CTA read it.
+   * devlog build. admin/posts and the newsletter's article CTA read it.
    *
    * @param {*} input - The text to slug (stringified)
    * @returns {string} URL-safe slug

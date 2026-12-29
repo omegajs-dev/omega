@@ -14,7 +14,9 @@ const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
 const { change } = require('../../../lib/change.js');
 const { isRefused } = require('../../../lib/refused.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, canWait, finishWith } = require('../../../lib/run-gates.js');
+const { DNS_LIMIT_MS } = require('../../../lib/write-when-ready.js');
+const { runZone, isActive } = require('../../edge/lib/run-zone.js');
 const { alreadyThere } = require('../lib/refusals.js');
 
 module.exports = async function ensureHosting(context) {
@@ -26,7 +28,7 @@ module.exports = async function ensureHosting(context) {
   }
 
   // Cloudflare zone for DNS writes (apex zone covers subdomain projects)
-  const zone = cloudflareApi ? await cloudflareApi.getZoneByName(apexDomain) : null;
+  const zone = cloudflareApi ? await runZone(context, apexDomain) : null;
   if (cloudflareApi && !zone) {
     console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone found for ${chalk.cyan(apexDomain)}`);
     return { status: 'warned', reason: 'no Cloudflare zone for the apex domain', output: { hosting: { note: 'no Cloudflare zone' } } };
@@ -67,7 +69,7 @@ module.exports = async function ensureHosting(context) {
 
   const pending = results.filter((r) => r.status === 'pending');
   return {
-    ...(pending.length > 0 ? { status: 'warned', reason: `${pending.length} API domain(s) not verified yet` } : {}),
+    ...(pending.length > 0 ? { status: 'warned', reason: `${pending.length} API domain(s) not verified yet; ${finishWith('cloud')}` } : {}),
     state: { hosting: { siteId: projectId, domains: results } },
   };
 };
@@ -199,8 +201,9 @@ async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
   await ensureFirebaseDnsRecords(context, zone, status.requiredDnsUpdates);
   await ensureCname(context, zone, recordName, { proxied: false, tlsCovered: tls.covered });
 
-  // Interactive runs wait for Firebase to verify (DNS propagation)
-  if (canPrompt(options) && !recordRefused(context)) {
+  // Wait for Firebase to verify: for the DNS of an active zone, since nobody sees a record of
+  // any other, or for the person who has to type the records where omega has no zone to write them in
+  if ((zone ? isActive(zone) && canWait(options) : canPrompt(options)) && !recordRefused(context)) {
     const verified = await waitForVerification(context, zone, fullDomain, status);
     if (verified) {
       console.log(`      ${chalk.green('✓')} Domain verified: ${chalk.cyan(fullDomain)}`);
@@ -209,7 +212,7 @@ async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
     }
   }
 
-  console.log(`      ${chalk.dim('→')} Rerun after DNS propagates: verification converges on a later pass`);
+  console.log(`      ${chalk.dim('→')} Firebase verifies the domain once its DNS records have spread: ${finishWith('cloud')}`);
   return { domain: fullDomain, status: 'pending' };
 }
 
@@ -256,6 +259,7 @@ async function waitForVerification(context, zone, fullDomain, initialStatus) {
       return { done: false };
     },
     intervalMs: 5000,
+    limitMs: zone ? DNS_LIMIT_MS : undefined,
     message: 'Waiting for DNS propagation',
     indent: '        ',
     env: options.env,

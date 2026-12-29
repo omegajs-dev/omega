@@ -13,7 +13,7 @@ const { describe, test } = require('@omega.js/backend/test');
 const { loadTemplate } = loadProvider;
 
 const PROVIDERS_DIR = path.join(__dirname, '../../dist/omega/routes/payments/webhook/providers');
-const TEMPLATES_DIR = path.join(__dirname, '../../dist/omega/routes/general/email/templates');
+const TEMPLATES_DIR = path.join(__dirname, '../../dist/omega/routes/emails/templates');
 
 describe('safeCompare + loadProvider security primitives', () => {
   test('safe-compare-equality', async () => {

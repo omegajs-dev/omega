@@ -64,7 +64,7 @@ describe('Where a newsletter\'s files are uploaded', () => {
       const { pathname } = new URL(address);
 
       if (pathname.endsWith('/write/article')) return Response.json({ title: 'An article', body: 'Its text.' });
-      if (pathname.endsWith('/omega/admin/post')) return new Response(words, { status: 500 });
+      if (pathname.endsWith('/omega/admin/posts')) return new Response(words, { status: 500 });
       return answer(address, init);
     };
 

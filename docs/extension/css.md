@@ -21,6 +21,25 @@ Each component can have framework defaults in `src/assets/css/components/<name>/
 
 Consumer extensions add their OWN per-component overrides in `src/assets/css/components/<name>/index.scss` (in the consumer project, not the framework).
 
+- **A view's sheet reads the theme's variables and mixins with `@use 'config' as *;`**, and its bundle holds its own rules alone. Never load `omega-extension` or `theme` there: each brings every rule of the theme a second time, after the main sheet, without what your `main.scss` set.
+- What the sheet reads is the theme's own values. To read yours there, put them into one small file that both sheets load ([the rule](../shared/theming.md#what-a-pages-own-sheet-can-read)):
+
+```scss
+// src/assets/css/_knobs.scss
+@use 'brand';
+@forward 'config' with ($primary: brand.$primary, $border-radius: 1rem);
+
+// src/assets/css/main.scss
+@use 'brand';
+@use 'knobs';
+@use 'omega-extension';
+@include brand.ramp;
+
+// src/assets/css/components/popup/index.scss
+@use '../../knobs' as *;
+.my-card { border-radius: $border-radius; }
+```
+
 ## Load-path resolution
 
 The SCSS load path is set up by [src/gulp/tasks/sass.js](../../packages/extension/src/gulp/tasks/sass.js) with this search order:
@@ -41,17 +60,18 @@ So this just works in a consumer's `src/assets/css/main.scss`:
   $primary: brand.$primary,
 );
 
-// The runtime --omega-accent ramp, after the framework import so it wins the cascade
-@include brand.ramp;
-
 // 2. Resolves to the active theme's _theme.scss
 @use 'theme' as *;
 
-// 3. Resolves to @omega.js/extension's bundled popup defaults
+// 3. Resolves to your own components/popup sheet, which sits beside this file, else to
+//    @omega.js/extension's bundled popup defaults
 @use 'components/popup' as *;
 
-// 4. Resolves to npm-installed CSS package
-@use 'pkg:bootstrap-icons' as *;
+// 4. Resolves to an npm-installed package, by its path inside node_modules
+@use 'bootstrap-icons/font/bootstrap-icons' as *;
+
+// The runtime --omega-accent ramp, below the last @use so it wins the cascade
+@include brand.ramp;
 
 // Consumer-authored overrides come last
 .my-custom-rule { color: $primary; }

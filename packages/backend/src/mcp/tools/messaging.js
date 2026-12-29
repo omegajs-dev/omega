@@ -7,7 +7,7 @@ module.exports = [
     description: 'Send a transactional email via SendGrid. Recipients can be email strings, UIDs (auto-resolves from Firestore), or {email, name} objects.',
     role: 'admin',
     method: 'POST',
-    path: '/omega/admin/email',
+    path: '/omega/admin/emails',
     annotations: { title: 'Send a transactional email', readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   {
@@ -15,7 +15,7 @@ module.exports = [
     description: 'Send a push notification via FCM to users or topics',
     role: 'admin',
     method: 'POST',
-    path: '/omega/admin/notification',
+    path: '/omega/admin/notifications',
     annotations: { title: 'Send a push notification', readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
 ];

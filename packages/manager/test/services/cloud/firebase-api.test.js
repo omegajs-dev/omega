@@ -2,19 +2,21 @@
  * FirebaseAPI tests: the poller's two endings, a terminal failure (the
  * operation reported an error, or the caller has no notion of "still running")
  * and a KNOWN-PENDING state (a hosting custom-domain claim runs until DNS
- * verification lands, which is normal), then what each read takes for "not
- * there", then the two organization calls: where a project sits, and the move
- * into another organization.
+ * verification lands, which is normal), what a call says whose API Google never
+ * finishes turning on, then what each read takes for "not there", then the two
+ * organization calls: where a project sits, and the move into another organization.
  *
  * Every test drives the real class with a stubbed `request` (the one seam
  * that would touch the network).
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 
 const { refusedCall } = require('@omega.js/config');
+const { change } = require('../../../src/lib/change.js');
+const { GOOGLE_LIMIT_MS } = require('../../../src/lib/write-when-ready.js');
 const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
-const { googleError } = require('../../lib/cloud-fixture.js');
+const { googleError, serviceOff, throughWaits } = require('../../lib/cloud-fixture.js');
 
 const OP_NAME = 'projects/fixture-proj/sites/fixture-proj/operations/op-1';
 
@@ -47,6 +49,7 @@ const READS = {
   getFirestoreDatabase: { absent: null },
   listRealtimeDatabases: { absent: [] },
   getStorageBucket: { absent: null },
+  getImageStore: { absent: null },
   getCustomDomain: { absent: null, asked: ['fixture-proj', 'api.fixture.test'] },
 };
 
@@ -65,6 +68,21 @@ const NO_ANSWER = [
     key: 'GOOGLE_SIGN_IN', call: 'GET https://firebase.googleapis.com/v1beta1/projects/fixture-proj', said: 'Request had insufficient authentication scopes.', env: {},
   }),
 ];
+
+// What a call says whose API Google has not finished turning on: which one, and the command that does the rest
+const STILL_TURNING_ON = /^Google is still turning on firestore\.googleapis\.com; finish it with npx omega manage --service=cloud$/;
+
+/** A client that has just turned Firestore's and the sign-in's API on, which Google then refuses as off for good. */
+async function neverReadyApi() {
+  const services = ['firestore.googleapis.com', 'identitytoolkit.googleapis.com'];
+  const api = stubbedApi((url) => {
+    const { host } = new URL(url);
+    if (services.includes(host)) serviceOff(host);
+    return { projectNumber: '1' };
+  });
+  await api.enableServices('fixture-proj', services);
+  return api;
+}
 
 /** getAncestry's answer: the project first, then each `[type, id]` above it, nearest first. */
 const ancestry = (...above) => ({ ancestor: [['project', 'fixture-proj'], ...above].map(([type, id]) => ({ resourceId: { type, id } })) });
@@ -200,6 +218,57 @@ describe('firebase-api', () => {
 
     const [, refused] = REFUSED;
     await assert.rejects(google(() => { throw refused; }).generateServiceIdentity('fixture-proj', 'pubsub.googleapis.com'), { message: refused.message });
+  });
+
+  // ─── The APIs of a project ───────────────────────────────────────────────────
+  test('enableServices: a list of 21 APIs goes out in two requests, each API once, since Google takes 20 in one', async () => {
+    const services = Array.from({ length: 21 }, (_, index) => `api-${index}.googleapis.com`);
+    const api = stubbedApi(() => ({ projectNumber: '1' }));
+
+    await api.enableServices('fixture-proj', services);
+
+    const lists = api.calls.filter(({ url }) => url.endsWith('/services:batchEnable')).map(({ body }) => body.serviceIds);
+    assert.deepStrictEqual(lists.map((list) => list.length), [20, 1]);
+    assert.deepStrictEqual(lists.flat(), services);
+  });
+
+  test('an API this run turned on that Google never finishes: the change waits, and its reason ends with the command', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const api = await neverReadyApi();
+    const context = { options: {}, changes: [] };
+
+    // What a step knows of a refusal of its own says nothing of an API that is not ready
+    const made = await throughWaits(t, () => change(context, {
+      what: 'create the Firestore database', write: () => api.createFirestoreDatabase('fixture-proj'), known: () => 'the plan is the free one',
+    }));
+
+    assert.strictEqual(made, null);
+    assert.deepStrictEqual(context.changes.map(({ status }) => status), ['waiting']);
+    assert.match(context.changes[0].reason, STILL_TURNING_ON);
+  });
+
+  test('an API this run turned on that Google never finishes: a read of what may not be there throws it too, and never says "not there"', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const api = await neverReadyApi();
+
+    await assert.rejects(throughWaits(t, () => api.getFirestoreDatabase('fixture-proj')), { message: STILL_TURNING_ON });
+  });
+
+  test('an API Google never finishes is waited for once by a client: each later call says the same at once, and another API has a wait of its own', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const api = await neverReadyApi();
+    const waited = async (call) => {
+      const waits = [];
+      await throughWaits(t, () => assert.rejects(call(), { message: /^Google is still turning on / }), waits);
+      return waits.reduce((sum, ms) => sum + ms, 0);
+    };
+
+    assert.strictEqual(await waited(() => api.getFirestoreDatabase('fixture-proj')), GOOGLE_LIMIT_MS);
+    assert.strictEqual(await waited(() => api.createFirestoreDatabase('fixture-proj')), 0);
+    assert.strictEqual(await waited(() => api.getIdentityConfig('fixture-proj')), GOOGLE_LIMIT_MS);
+    // Another run has a client of its own, so it waits again
+    const nextRun = await neverReadyApi();
+    assert.strictEqual(await waited(() => nextRun.getFirestoreDatabase('fixture-proj')), GOOGLE_LIMIT_MS);
   });
 
   // ─── A read of what may not be there ─────────────────────────────────────────

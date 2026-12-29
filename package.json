@@ -13,8 +13,9 @@
   },
   "scripts": {
     "start": "node scripts/watch-all.js",
+    "pretest": "node packages/devkit/tools/fresh-dist.js",
     "test": "workkit test --pool=1",
-    "release:check": "node scripts/release-check.js"
+    "release:check": "npm run prepare --workspaces --if-present && node scripts/release-check.js"
   },
   "devDependencies": {
     "@omega.js/devkit": "*",

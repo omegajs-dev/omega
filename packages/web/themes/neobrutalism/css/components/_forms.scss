@@ -14,7 +14,6 @@
   transition: $nb-transition;
 
   &::placeholder {
-    color: rgba(var(--bs-body-color-rgb, 17, 17, 17), 0.45);
     font-weight: 400;
   }
 

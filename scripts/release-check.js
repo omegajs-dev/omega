@@ -1,10 +1,9 @@
 /**
- * Publish rehearsal, `npm run release:check`, and in root `npm test` through
- * scripts/release-check.serial.test.js: the one pack smoke. Per publishable: `npm pack` (the real
- * prepare, vendoring included), install the tarball into a scratch project with
- * `overrides` pinning client, backend and mcp-router to their local tarballs,
- * `require.resolve` it, and scan the installed tree with scripts/private-refs.js.
- * Then every manifest carries the one family version.
+ * Publish rehearsal, the one pack smoke: `npm run release:check` prepares every package for real first, and root
+ * `npm test` (scripts/release-check.serial.test.js) packs each as it is built, or builds it when it is behind.
+ * Per publishable: `npm pack`, install the tarball into a scratch project with `overrides` pinning client,
+ * backend and mcp-router to their local tarballs, `require.resolve` it, and scan the installed tree with
+ * scripts/private-refs.js. Then every manifest carries the one family version.
  *
  * Flags:
  *   --only=web,manager   check a subset (the override packages still pack)
@@ -15,8 +14,10 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { packLocalPackage } = require('@omega.js/devkit/pack-local');
 const { installWords } = require('@omega.js/devkit/safe-install');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+const { syncDocs, HOST_PACKAGE } = require('../packages/devkit/tools/vendor-docs');
 const { scanTree } = require('./private-refs');
 
 // Constants
@@ -41,19 +42,27 @@ function run(command, args, options = {}) {
 }
 
 /**
- * Pack one workspace package into its own destination dir and return the
- * tarball path. Reads the .tgz from disk — npm's stdout is unusable here
+ * Pack one workspace package into its own destination dir, as devkit's packLocalPackage does it,
+ * and return the tarball path. Reads the .tgz from disk: npm's stdout is unusable here
  * (prepare logs and shell wrappers interleave with it).
  * @param {string} name - Short package name (e.g. 'web').
- * @param {string} destRoot - Parent dir for per-package tarball dirs.
- * @returns {{ tarball: string|null, output: string }}
+ * @param {string} destination - Parent dir for per-package tarball dirs.
+ * @returns {Promise<{ tarball: string|null, output: string }>} `output` is what npm printed, or what a failed pack said.
  */
-function packPackage(name, destRoot) {
-  const dest = path.join(destRoot, name);
+async function packPackage(name, destination) {
+  const packageDir = path.join(ROOT, 'packages', name);
+  const dest = path.join(destination, name);
   fs.mkdirSync(dest, { recursive: true });
-  const result = run('npm', ['pack', `--workspace=packages/${name}`, '--pack-destination', dest], { cwd: ROOT });
-  const tgz = fs.existsSync(dest) ? fs.readdirSync(dest).find((f) => f.endsWith('.tgz')) : null;
-  return { tarball: tgz ? path.join(dest, tgz) : null, output: result.output };
+
+  // The docs are no part of what the pack's own check of the dist compares
+  if (name === HOST_PACKAGE) syncDocs({ monorepoRoot: ROOT, packageDir });
+  const output = await packLocalPackage({ name: `@omega.js/${name}`, from: packageDir }, dest, { log: console.log }).catch((error) => {
+    // A stop ends the whole rehearsal, never this one pack
+    if (error.stopped) throw error;
+    return error.message;
+  });
+  const tgz = fs.readdirSync(dest).find((f) => f.endsWith('.tgz'));
+  return { tarball: tgz ? path.join(dest, tgz) : null, output };
 }
 
 /**
@@ -84,9 +93,9 @@ function checkLockstepVersions(root = ROOT) {
  * The whole rehearsal: pack, install, resolve and scan each publishable, then
  * the lockstep check, printing a summary.
  * @param {string[]} args - The script's flags (`--only=a,b`, `--keep`)
- * @returns {number} the exit code, 0 when every check passed
+ * @returns {Promise<number>} the exit code, 0 when every check passed
  */
-function releaseCheck(args) {
+async function releaseCheck(args) {
   const keep = args.includes('--keep');
   const onlyArg = args.find((a) => a.startsWith('--only='));
   const only = onlyArg ? onlyArg.slice('--only='.length).split(',').map((s) => s.trim()) : null;
@@ -106,15 +115,15 @@ function releaseCheck(args) {
   // 1. Pack — everything being checked, plus the override tarballs
   const packList = [...new Set([...OVERRIDE_PACKAGES, ...checkList])];
   const tarballs = {};
-  packList.forEach((name, i) => {
+  for (const [i, name] of packList.entries()) {
     process.stdout.write(`[${i + 1}/${packList.length}] pack ${name}… `);
-    const { tarball, output } = packPackage(name, tarballRoot);
+    const { tarball, output } = await packPackage(name, tarballRoot);
     tarballs[name] = tarball;
     console.log(tarball ? path.basename(tarball) : 'FAILED');
     if (!tarball) {
       console.error(output.trim().split('\n').slice(-15).join('\n'));
     }
-  });
+  }
 
   // 2–4. Install each into a scratch project, resolve, scan
   const results = [];
@@ -207,8 +216,12 @@ function releaseCheck(args) {
 }
 
 if (require.main === module) {
-  process.exit(releaseCheck(process.argv.slice(2)));
+  releaseCheck(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => {
+    // A stop during a pack: its code is the whole answer
+    if (error.stopped) process.exit(error.exitCode);
+    throw error;
+  });
 }
 
 // PUBLISHABLES is the one home of what publishes; the lockstep test reads it.
-module.exports = { PUBLISHABLES, checkLockstepVersions, releaseCheck };
+module.exports = { PUBLISHABLES, packPackage, checkLockstepVersions, releaseCheck };

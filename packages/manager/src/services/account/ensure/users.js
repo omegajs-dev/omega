@@ -8,21 +8,27 @@
  * alone only syncs the contact, and skips quietly when no auth user exists.
  */
 const chalk = require('chalk').default;
+const { givenPlan } = require('@omega.js/account/subscription');
+const { targetsOfType } = require('@omega.js/config');
+const { readDeployRecord } = require('@omega.js/devkit/deploy-record');
 const { change } = require('../../../lib/change.js');
 const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
+const { writeWhenReady, GOOGLE_LIMIT_MS } = require('../../../lib/write-when-ready.js');
 
 const NO_KEY = 'there is no Firebase key in the config yet (cloud.config.apiKey, which the cloud service saves)';
 
 module.exports = async function ensureUsers(context) {
   const { authAdmin, admins } = context;
   const unchecked = [];
+  // One backend makes them all: once it was waited for in vain, nobody waits for it again
+  const backend = { isSilent: false };
 
   for (const [index, entry] of admins.entries()) {
     const { email } = entry;
     const label = `[${index + 1}/${admins.length}]`;
 
     if (entry.account) {
-      const reason = await ensureAccount(context, entry, label);
+      const reason = await ensureAccount({ ...context, backend }, entry, label);
       if (reason) unchecked.push(reason);
       continue;
     }
@@ -126,16 +132,37 @@ async function checkPassword({ accountBackend, apiKey }, email, password) {
   }
 }
 
+/** Whether this computer holds a record of a deploy of the brand's backend. */
+function hasDeployed({ brandRoot, brandConfig }) {
+  return targetsOfType(brandConfig, 'backend').some(({ name }) => readDeployRecord({ dir: brandRoot, target: name }));
+}
+
 /**
  * Make a new account through the brand's backend, a person's like any other, then give it its
  * role and plan. A refused step loses nothing: the next run finds what is missing and makes it.
+ *
+ * A backend this computer has deployed gets some minutes for its first answer. One it never
+ * did is nothing to wait for: its first deploy runs this service again.
  */
 async function createAccount(context, { email, password }) {
-  const { accountBackend, options } = context;
+  const { accountBackend, backend, options } = context;
 
   const made = await change(context, {
     what: `create the account ${email}`,
-    write: () => accountBackend.createAccount({ email, password }),
+    write: async () => {
+      try {
+        return await writeWhenReady(() => accountBackend.createAccount({ email, password }), {
+          options,
+          waits: (error) => error.notUp === true && !backend.isSilent && hasDeployed(context),
+          message: 'Waiting for the first answer of the backend',
+          limitMs: GOOGLE_LIMIT_MS,
+        });
+      } catch (error) {
+        backend.isSilent ||= error.notUp === true;
+        throw error;
+      }
+    },
+    known: (error) => (error.notUp && !hasDeployed(context) ? 'the first omega deploy makes it' : undefined),
   });
   if (!made && !options?.dryRun) {
     return;
@@ -185,10 +212,7 @@ async function ensureAdmin(context, { email, uid, doc }) {
   }
   if (!hasPlan) {
     gives.push(`the plan ${maxProduct.id}`);
-    data.subscription = {
-      product: { id: maxProduct.id, name: maxProduct.name },
-      status: 'active',
-    };
+    data.subscription = givenPlan(maxProduct);
     fieldPaths.push('subscription.product.id', 'subscription.product.name', 'subscription.status');
   }
 

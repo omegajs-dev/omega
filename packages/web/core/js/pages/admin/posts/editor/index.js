@@ -2,9 +2,9 @@
  * Admin Post Editor Page JavaScript
  *
  * One editor, two modes. Create (default): the full frontmatter form, then
- * POST /admin/post. Edit (?post=<url>): title and body only, then PUT
- * /admin/post, which keeps the frontmatter. Saving dispatches a site build
- * unless the deploy switch is off.
+ * POST /admin/posts. Edit (?post=<url>): title and body only, then PUT
+ * /admin/posts, which keeps the frontmatter. Saving dispatches a site build
+ * unless the deploy switch is off. A local backend saves on this computer alone.
  *
  * Every CMS call names THIS website's target, since one backend serves every
  * website a brand runs.
@@ -120,8 +120,12 @@ async function loadPost() {
 
   showPart('editor-loading');
 
+  // The form is emptied for a saved account too, while the page still holds the admin before,
+  // and a call made then is refused
+  await omega.auth.getUser();
+
   try {
-    const url = new URL(`${omega.getApiUrl()}/omega/content/post`);
+    const url = new URL(`${omega.getApiUrl()}/omega/content/posts`);
     url.searchParams.set('url', editUrl);
     if (targetName()) {
       url.searchParams.set('target', targetName());
@@ -209,7 +213,7 @@ function initForm() {
     const { uid } = omega.auth.user;
 
     // A refusal goes to FormManager: it says so, and the post stays in the form, not yet saved
-    const response = await omega.request(`/omega/admin/post`, {
+    const response = await omega.request(`/omega/admin/posts`, {
       method: editUrl ? 'PUT' : 'POST',
       timeout: 190000,
       tries: 1,
@@ -245,12 +249,17 @@ function showSuccess(response, payload) {
   const $detail = document.getElementById('editor-success-detail');
   const $view = document.getElementById('btn-view-post');
 
+  // A local backend keeps the post on this computer: no commit, and no build
+  const isLocal = response?.local === true;
+
   if ($title) {
-    $title.textContent = editUrl ? 'Changes committed' : 'Post committed';
+    $title.textContent = isLocal ? 'Saved on this computer' : editUrl ? 'Changes committed' : 'Post committed';
   }
 
   if ($detail) {
-    if (response?.deployDispatched === true) {
+    if (isLocal) {
+      $detail.textContent = 'Only your local website shows it. Nothing was sent to GitHub.';
+    } else if (response?.deployDispatched === true) {
       $detail.textContent = 'A site build was dispatched. It goes live when the build finishes.';
     } else if (payload.deploy === false) {
       $detail.textContent = 'Deploy skipped. The commit rides the next site build.';

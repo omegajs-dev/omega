@@ -10,7 +10,15 @@ const { loadJSON } = require('./helpers');
 // firebase.json knows nothing about); the numbers have ONE home, that map, which
 // the port allocator reads too.
 const EMULATOR_NAMES = ['auth', 'functions', 'firestore', 'database', 'hosting', 'storage', 'pubsub', 'ui'];
-const DEFAULT_EMULATOR_PORTS = Object.fromEntries(EMULATOR_NAMES.map((name) => [name, CLASSIC_PORTS[name]]));
+// The servers firebase-tools starts beside them, with a port it picks by itself where none is named.
+// A brand declares none; `websocket` is Firestore's, and so no emulator of its own.
+const FIREBASE_SERVERS = ['hub', 'logging', 'eventarc', 'tasks'];
+const DEFAULT_EMULATOR_PORTS = Object.fromEntries([...EMULATOR_NAMES, ...FIREBASE_SERVERS, 'websocket'].map((name) => [name, CLASSIC_PORTS[name]]));
+
+/** Where a firebase config names a port, as a lodash path. */
+function portPath(name) {
+  return name === 'websocket' ? ['emulators', 'firestore', 'websocketPort'] : ['emulators', name, 'port'];
+}
 
 /**
  * Load a project's emulator ports from firebase.json, falling back to the
@@ -24,16 +32,29 @@ function loadEmulatorPorts(projectDir) {
 
   try {
     const firebaseConfig = loadJSON(path.join(projectDir, 'firebase.json'));
-    if (firebaseConfig.emulators) {
-      for (const name of Object.keys(DEFAULT_EMULATOR_PORTS)) {
-        emulatorPorts[name] = firebaseConfig.emulators[name]?.port || DEFAULT_EMULATOR_PORTS[name];
-      }
+    for (const name of Object.keys(DEFAULT_EMULATOR_PORTS)) {
+      emulatorPorts[name] = _.get(firebaseConfig, portPath(name)) || DEFAULT_EMULATOR_PORTS[name];
     }
   } catch (error) {
     console.warn(`Warning: Could not parse firebase.json: ${error.message}`);
   }
 
   return emulatorPorts;
+}
+
+/**
+ * Put a run's ports in a firebase config: the twin of loadEmulatorPorts. An emulator the config does not
+ * declare stays out, since a port alone would start it.
+ * @param {object} firebaseConfig - The parsed firebase.json, changed in place.
+ * @param {object} emulatorPorts - The run's resolved name to port map; a name firebase knows nothing of is passed over.
+ * @returns {object} The same config.
+ */
+function setEmulatorPorts(firebaseConfig, emulatorPorts) {
+  for (const [name, port] of Object.entries(emulatorPorts)) {
+    const place = portPath(name);
+    if (FIREBASE_SERVERS.includes(name) || _.has(firebaseConfig, place.slice(0, -1))) _.set(firebaseConfig, place, port);
+  }
+  return firebaseConfig;
 }
 
 const REQUIRED_EMULATORS = {
@@ -100,3 +121,4 @@ class EmulatorConfigTest extends BaseTest {
 module.exports = EmulatorConfigTest;
 module.exports.DEFAULT_EMULATOR_PORTS = DEFAULT_EMULATOR_PORTS;
 module.exports.loadEmulatorPorts = loadEmulatorPorts;
+module.exports.setEmulatorPorts = setEmulatorPorts;

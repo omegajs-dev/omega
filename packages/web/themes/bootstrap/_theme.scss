@@ -4,8 +4,11 @@
 // Base Bootstrap theme with universal overrides.
 // All omega themes that extend Bootstrap inherit these utilities.
 
-// Forward the configuration, which loads Bootstrap (a consuming project can override it)
+// Forward the configuration (a consuming project can override it)
 @forward './config';
+
+// Bootstrap's rules, with the configuration in them
+@use './rules';
 
 // Import the omega universal overrides
 @use './overrides' as *;

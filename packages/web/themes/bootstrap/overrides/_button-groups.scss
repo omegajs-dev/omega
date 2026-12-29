@@ -3,7 +3,8 @@
 // =============================================================================
 // The motion engine's thumb is a gliding group's first child, so Bootstrap joins the first button
 // to it. This gives that button its own start back. A theme whose grouped buttons have a radius of
-// their own names it in --omega-group-radius. Doubled to beat a page sheet's repeat of Bootstrap.
+// their own names it in --omega-group-radius. Doubled to beat the Bootstrap that a page's sheet
+// repeats after this one when it loads a whole theme.
 
 .btn-group.btn-group > .omega-segmented__thumb {
   + .btn.btn,

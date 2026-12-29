@@ -7,8 +7,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, start, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { backendTarget, freePins, childEnv } = require('../../lib/_backend-target.js');
+const { describe, test, start, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { EMULATORS, backendTarget, childEnv } = require('../../lib/_backend-target.js');
 
 const CLI_RUN = require.resolve('../../../dist/cli/run.js');
 
@@ -27,7 +27,7 @@ module.exports = omega.functions;
 
 describe('the env of a boot\'s functions', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, () => {
   test('with no Storage in firebase.json a Storage client still stands at a local address, and the stack\'s temp folder is its own and goes with it', { timeout: SPAWN_TIMEOUT * 5 }, async (t) => {
-    const ports = await freePins();
+    const ports = await freePorts(EMULATORS);
     const dir = backendTarget({ 'src/index.js': ENTRY }, { ports });
     const firebaseFile = path.join(dir, 'firebase.json');
     const { storage, emulators: { storage: declared, ...emulators }, ...firebase } = JSON.parse(fs.readFileSync(firebaseFile, 'utf8'));

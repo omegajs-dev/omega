@@ -3,9 +3,9 @@
 // per-listing ids. The ask list is DERIVED from the brand's own declaration
 // through @omega.js/config's format table, never typed.
 //
-// The three outcomes: an interactive run pastes, a run that CANNOT ask fails
-// loudly naming the key, and a listing id only a human can create is warned about
-// with the manual step.
+// The three outcomes: an interactive run pastes, a run that CANNOT ask warns
+// naming the key, and a listing id only a human can create is warned about with
+// the manual step.
 
 const assert = require('node:assert/strict');
 const { describe, test, mock, mkTmp, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -19,7 +19,7 @@ const opener = require('@omega.js/devkit/open');
 const { missingEnvKeys } = require('@omega.js/config');
 const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputs, serviceInputSpec } = require('../../../src/config.js');
 const { run } = require('../../../src/services/publishing/index.js');
-const { ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { companyMachine } = require('../../lib/company-machine.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
@@ -158,6 +158,13 @@ async function runSnapBrand(t, world, { brandConfig = snapBrand(), dryRun = fals
 }
 
 const registers = (world) => world.calls.filter((words) => words[0] === 'register');
+
+/** A result that fails nothing, so the run ends with 0: the steps that warned are these, in order. */
+function assertOnlyWarned(result, steps) {
+  assert.strictEqual(result.failed, undefined);
+  assert.strictEqual(result.status, 'warned');
+  assert.deepStrictEqual(operationsOf(result.warned), steps);
+}
 
 /** A brand whose only target is an extension shipping just the Edge store. */
 function edgeOnlyBrand() {
@@ -504,17 +511,32 @@ describe('publishing', () => {
   });
 
   // ─── the runs that cannot ask ────────────────────────────────────────────────
-  test('publishing: a headless run FAILS on a missing developer key, naming the key and the walk', async () => {
+  test('publishing: a run with no terminal WARNS on a missing developer key, naming the key and the walk', async (t) => {
+    const lines = captureConsole(t);
     const { brandRoot, brandConfig } = edgeOnlyBrand();
 
-    const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
+    const result = await run(context(brandRoot, brandConfig));
 
-    assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
-    assert.match(result.error, /EDGE_API_KEY/);
-    assert.match(result.error, /omega manage --service publishing/);
+    assertOnlyWarned(result, ['keys', 'listings']);
+    const { reason } = result.warned[0];
+    assert.match(reason, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
+    assert.match(reason, /EDGE_API_KEY/);
+    assert.match(reason, /omega manage --service publishing/);
+    assert.match(lines.join('\n'), /EDGE_CLIENT_ID/, 'the step says it where it stands');
     // Nothing was asked and nothing was written
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
+  });
+
+  test('publishing: a run with no terminal WARNS on a missing login of the Snap Store, naming the store and the snap', async (t) => {
+    captureConsole(t);
+    const brandRoot = makeBrandRoot(`{ brand: { id: '${SNAP_ID}' } }`);
+    const env = ownEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() });
+
+    const result = await run({ ...context(brandRoot, snapBrand(), { execFn: snapcraftWorld(null), env }), brandId: SNAP_ID });
+
+    assertOnlyWarned(result, ['snap-name']);
+    assert.match(result.warned[0].reason, /not logged in to the Snap Store/);
+    assert.ok(result.warned[0].reason.includes(SNAP_ID), result.warned[0].reason);
   });
 
   test('publishing: a headless run with the keys present WARNS on the missing listing id', async (t) => {
@@ -532,17 +554,18 @@ describe('publishing', () => {
     assert.match(printed, /targets\.extension\.listings\.edge\.id/);
   });
 
-  test('publishing: a headless run FAILS on a desktop target\'s default formats, naming the snap\'s path', async () => {
+  test('publishing: a headless run WARNS on a desktop target\'s default formats, naming the snap\'s path', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop' } } };
 
     const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
-    assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
-    assert.match(result.error, /on by default/);
-    assert.match(result.error, /WIN_EV_TOKEN_PATH/);
-    assert.match(result.error, /WIN_CSC_KEY_PASSWORD/);
+    assertOnlyWarned(result, ['keys']);
+    const { reason } = result.warned[0];
+    assert.match(reason, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
+    assert.match(reason, /on by default/);
+    assert.match(reason, /WIN_EV_TOKEN_PATH/);
+    assert.match(reason, /WIN_CSC_KEY_PASSWORD/);
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
   });
 
@@ -602,15 +625,15 @@ describe('publishing', () => {
     assert.deepStrictEqual(unsaid(result, lines), []);
   });
 
-  test('publishing: snapcraft missing or logged out opens the login page behind Enter, prints the manual step and fails', async (t) => {
+  test('publishing: snapcraft missing or logged out opens the login page behind Enter, prints the manual step and warns', async (t) => {
     const worlds = { 'logged out': snapcraftWorld(null), missing: snapcraftWorld({ names: [] }, { missing: true }) };
 
     for (const [label, world] of Object.entries(worlds)) {
       const { result, printed, opened } = await runSnapBrand(t, world);
 
-      assert.strictEqual(result.status, 'error', label);
+      assertOnlyWarned(result, ['snap-name']);
       assert.deepStrictEqual(opened, ['https://snapcraft.io/account'], `${label}: the Snap Store login page, once`);
-      assert.ok(`${printed}\n${result.error}`.includes(SNAP_ID), `${label}: the manual step names the snap`);
+      for (const said of [printed, result.warned[0].reason]) assert.ok(said.includes(SNAP_ID), `${label}: the manual step names the snap`);
       assert.deepStrictEqual(registers(world), [], label);
     }
   });

@@ -13,6 +13,7 @@ const { buildServiceWorker, writeBuildMeta } = require('./service-worker.js');
 const { copyStaticAssets, hasFaviconSet, brandmarkSvgUrl } = require('./static-assets.js');
 const { processImages } = require('./imagemin.js');
 const { configureOmega } = require('./engine.js');
+const { cleanDirs } = require('@omega.js/devkit/clean-dirs');
 const { emitIcons } = require('@omega.js/devkit/icons');
 const { emitLanguageFlags } = require('./language-flags.js');
 const { activeThemeOf, assetLayers, frameworkDirs } = require('./layers.js');
@@ -56,7 +57,7 @@ async function buildSite(options) {
     return result;
   };
 
-  fs.rmSync(options.outDir, { recursive: true, force: true });
+  cleanDirs([options.outDir]);
 
   // ---- assets first: the manifest feeds the head/foot includes
   const manifest = await phase('assets', () =>

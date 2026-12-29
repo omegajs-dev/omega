@@ -208,14 +208,14 @@ function refusedKeys(call) {
 }
 
 /**
- * The publishing service's keys step: the ship keys it refuses on.
+ * The publishing service's keys step: the ship keys it warns about.
  * @param {object} config - The manager's brand config.
  * @param {object} env - The env it reads.
  * @returns {string[]} Sorted key names.
  */
 function publishingKeysAnswer(config, env) {
   const result = publishingKeys({ brandConfig: config, shipping: shipTargets(config), options: { env } });
-  return sortedUnique(result.status === 'error' ? result.output.keys.missing : []);
+  return sortedUnique(result.status === 'warned' ? result.output.keys.missing : []);
 }
 
 /**

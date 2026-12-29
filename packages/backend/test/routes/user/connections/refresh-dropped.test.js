@@ -1,5 +1,5 @@
 /**
- * Test: routes/user/connections: a refresh stores its token only while the
+ * Test: routes/user/connections/refresh stores its token only while the
  * record is still the one it took its lease on. A disconnect, a reconnect or a
  * deleted account while the provider is out makes the refresh drop the token
  * and answer 409, and nothing it writes brings a record or a document back.
@@ -9,7 +9,7 @@
  * while it is out.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
-const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
+const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const assert = require('node:assert/strict');
 const { describe, test, after, applyEnv, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
@@ -95,7 +95,7 @@ async function owner(own) {
 async function refresh(own, id, user) {
   const request = laneRequest(own.omega);
 
-  await postRoute({ ctx: request.ctx, user: user || await owner(own), data: { provider: PROVIDER_ID, action: 'refresh', id } });
+  await refreshRoute({ ctx: request.ctx, user: user || await owner(own), data: { provider: PROVIDER_ID, id } });
 
   return request.answered();
 }

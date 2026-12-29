@@ -27,9 +27,9 @@
   }
 
   // Hover goes through the RADIO on purpose: Bootstrap's segment neutraliser (`.btn-check +
-  // .btn:hover`, resting colours) is (0,3,0) and every theme PAGE sheet re-emits Bootstrap after
-  // the main bundle, so a plain `.omega-billing-toggle .btn:hover` ties and loses on /pricing (dead
-  // segments). Through `.btn-check` this is (0,4,0) and wins on every surface the toggle renders on.
+  // .btn:hover`, resting colours) is (0,3,0), as a plain `.omega-billing-toggle .btn:hover` is, which
+  // loses where a page's sheet that loads a whole theme repeats Bootstrap (dead segments). Through
+  // `.btn-check` this is (0,4,0) and wins on every surface the toggle renders on.
   .btn-check + .btn:hover {
     background: var(--omega-surface-2);
     transform: none;

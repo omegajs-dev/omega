@@ -16,14 +16,9 @@
   // $secondary: #6C757D,
 
   // ============================================
-  // Backgrounds
-  // $classy-bg-light: #FFFFFF,
-  // $classy-bg-dark: #212529,
-
-  // ============================================
   // Typography (uncomment to customize)
   // ============================================
-  // $font-family-sans-serif: -apple-system, sans-serif,
+  // $headings-font-weight: 700,
 
   // ============================================
   // Borders (uncomment to customize)
@@ -40,3 +35,8 @@
 // Custom Global Styles
 // ============================================
 // Add your project-specific styles below, applied on every page.
+
+// The font and the background are tokens, the background one for each mode (uncomment to customize)
+// :root { --omega-font-ui: 'Avenir Next', sans-serif; }
+// :root[data-bs-theme='light'] { --omega-ground: #FFFFFF; --bs-body-bg-rgb: 255, 255, 255; }
+// :root[data-bs-theme='dark'] { --omega-ground: #212529; --bs-body-bg-rgb: 33, 37, 41; }

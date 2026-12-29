@@ -5,7 +5,9 @@
  * an unloadable brand config (secret-shaped keys).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, changedEnvNames, captureConsole, escapeRegex, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, changedEnvNames, captureConsole, escapeRegex, stubModule, withOrigin, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
+const opener = require('@omega.js/devkit/open');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,6 +26,7 @@ const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
 const manageCommand = require('../../../src/commands/manage.js');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
+const { throughWaits } = require('../../lib/cloud-fixture.js');
 const { companyMachine } = require('../../lib/company-machine.js');
 const {
   ZONE, RUM_SITES, fakeApi, cloudflareFetch, convergedResponses, forbidden, serverError,
@@ -145,18 +148,83 @@ async function stageZone(t, { responses = {}, refuse } = {}) {
   return { root, api, env: ownEnv({ CLOUDFLARE_TOKEN: 'cf-made-up' }) };
 }
 
-/** `omega manage` from inside the brand, as the CLI runs it: what it answers is the exit code. */
-async function manageFrom(root, options) {
+/** A command run from inside the brand, as the CLI runs it: what it answers is the exit code. */
+async function commandFrom(root, run) {
   // The command finds its brand from the process's folder and tees the process's output, and neither has a seam
   const cwd = process.cwd();
   const restoreTee = attachLogFile.mark();
   try {
     process.chdir(root);
-    return await manageCommand(options);
+    return await run();
   } finally {
     restoreTee();
     process.chdir(cwd);
   }
+}
+
+const manageFrom = (root, options) => commandFrom(root, () => manageCommand(options));
+
+/**
+ * What `omega dev --full` hands the walk it starts with. The walk stands in and reports an error,
+ * which ends the command there, ahead of every server it would start.
+ */
+async function devWalkOptions(root, env) {
+  const devPath = require.resolve('../../../src/commands/dev.js');
+  let asked;
+  const unstub = stubModule(require.resolve('../../../src/manage.js'), {
+    runManage: async (startDir, options) => {
+      asked = { ...options, env: { ...options.env } };
+      return { hasErrors: true };
+    },
+  });
+  delete require.cache[devPath];
+  try {
+    const devCommand = require(devPath);
+    await assert.rejects(commandFrom(root, () => devCommand({ full: true, env })), { message: /the manage cycle reported errors/ });
+  } finally {
+    unstub();
+    delete require.cache[devPath];
+  }
+  return asked;
+}
+
+// ─── A brand on GitHub ───────────────────────────────────────────────────────
+
+const SOURCE = 'fixture-org/fixture-brand-omega';
+
+/** The fixture brand with a repo on GitHub and one target, whose `config` lines are its config's own. */
+function stageRepoBrand(target, config = '') {
+  const root = stageBrand({
+    targets: false,
+    config: `{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test', description: 'A fixture brand' },
+  repo: { provider: 'github', owner: 'fixture-org' },
+  targets: { ${target}: { type: '${target}' } },
+  ${config}
+}`,
+  });
+  const dir = path.join(root, 'targets', target);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), WEBSITE_PKG.replace('fixture-website', `fixture-${target}`));
+  fs.writeFileSync(path.join(dir, 'build.js'), WEBSITE_BUILD);
+  return withOrigin(root, `https://github.com/${SOURCE}.git`);
+}
+
+/** A signed-in `gh` that shows the source repo of stageRepoBrand() as it should be, and takes each secret. */
+function signedInGh() {
+  const signedIn = { stdout: 'HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n\r\n{"login":"fixture-user"}\n' };
+  const repo = { full_name: SOURCE, private: true, homepage: '', description: 'A fixture brand' };
+
+  return recordTools({
+    gh: {
+      'api user': signedIn,
+      'api -i': signedIn,
+      'api --include': signedIn,
+      [`api repos/${SOURCE}`]: { stdout: `${JSON.stringify(repo)}\n` },
+      // It reads the value it is sent, or a sender still writing would fail
+      'secret set': { stdin: true },
+    },
+  });
 }
 
 /** The services of the brand's one run file. */
@@ -612,7 +680,7 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
   });
 
   test('config: the boot lane is the local slice — file work only, and every entry is a real service', () => {
-    assert.deepStrictEqual([...BOOT_SERVICES], ['workspace', 'assets', 'disperse'], 'network/rebuild services stay out — a dev boot waits on this list');
+    assert.deepStrictEqual([...BOOT_SERVICES], ['workspace', 'assets'], 'network/rebuild services stay out: a dev boot waits on this list');
     for (const service of BOOT_SERVICES) {
       assert.ok(SERVICE_ORDER.includes(service), `${service} is not in SERVICE_ORDER — a rename orphaned the lane list`);
     }
@@ -623,8 +691,99 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
 
     const report = await runManage(root, { lane: 'boot' });
 
-    assert.deepStrictEqual(Object.keys(report.results), ['workspace', 'assets', 'disperse'], 'the slow lane (cloud, campaigns, update, account…) never runs at boot');
+    assert.deepStrictEqual(Object.keys(report.results), ['workspace', 'assets'], 'the slow lane (cloud, disperse, update, account and the rest) never runs at boot');
     assert.strictEqual(report.hasErrors, false);
+  });
+
+  /** The fixture brand with a manual registrar, over a zone Cloudflare gives its nameservers at look `assignedAtLook`: never, by default. */
+  async function stageBareZone(t, { assignedAtLook = Infinity } = {}) {
+    const asked = `GET /zones?name=${ZONE.name}`;
+    let looks = 0;
+    const stage = await stageZone(t, {
+      responses: {
+        [asked]: () => {
+          looks += 1;
+          return [looks < assignedAtLook ? { ...ZONE, status: 'initializing', name_servers: [] } : { ...ZONE, name_servers: ['abe.ns.cloudflare.com'] }];
+        },
+      },
+    });
+    fs.writeFileSync(path.join(stage.root, 'config', 'omega.json5'), BRAND_CONFIG.replace('targets:', 'domain: { providers: { squarespace: {} } },\n  targets:'));
+
+    return { ...stage, looks: () => looks };
+  }
+
+  for (const [what, optionsOf] of [
+    ['a dry run', async (root, env) => ({ dryRun: true, env })],
+    ['the whole walk inside `omega dev --full`', devWalkOptions],
+  ]) {
+    test(`runManage: ${what} waits for nothing: it looks once, warns and goes on`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const { root, env, looks } = await stageBareZone(t);
+      const options = await optionsOf(root, env);
+
+      const report = await throughWaits(t, () => runManage(root, { ...options, service: 'domain' }));
+
+      assert.strictEqual(report.results.domain.status, 'warned');
+      assert.strictEqual(report.hasErrors, false);
+      assert.strictEqual(looks(), 1);
+    });
+  }
+
+  test('runManage: the headless switch alone, as `omega pipeline` sets it, stops no wait', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const { root, env, looks } = await stageBareZone(t, { assignedAtLook: 3 });
+
+    const report = await throughWaits(t, () => runManage(root, { service: 'domain', env: { ...env, OMEGA_NON_INTERACTIVE: '1' } }));
+
+    assert.strictEqual(report.results.domain.status, 'success', JSON.stringify(report.results.domain.warned));
+    assert.strictEqual(looks(), 3);
+  });
+
+  // ─── The keys go to GitHub after the last step that makes one ─────────
+  test('omega manage: a new brand with a desktop target and no signing key is walked to its end and ends well, and publishing and disperse name each key it owes', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const root = stageRepoBrand('desktop');
+    const { env, ran } = signedInGh();
+
+    const report = await runManage(root, { fetch: await liveSite(t, LIVE), env: { ...env, OMEGA_NON_INTERACTIVE: '1' }, execFn: toolProbe() });
+
+    assert.strictEqual(report.results.repo.status, 'success');
+    const [last, { error }] = Object.entries(report.results).at(-1);
+    assert.strictEqual(last, 'testing', `it stopped at ${last}: ${error}`);
+    assert.strictEqual(report.hasErrors, false, 'so the command ends with 0');
+    for (const { status, warned } of [report.results.publishing, report.results.disperse]) {
+      assert.strictEqual(status, 'warned');
+      const reasons = warned.map(({ reason }) => reason).join('\n');
+      for (const key of ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SNAPCRAFT_STORE_CREDENTIALS']) assert.ok(reasons.includes(key), reasons);
+    }
+    assert.deepStrictEqual(ran().filter((command) => command.startsWith('gh secret set')), []);
+  });
+
+  test('omega manage: a captcha secret typed in this run is among the keys it sends to GitHub', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const root = stageRepoBrand('backend', "captcha: { providers: { recaptcha: { siteKey: 'made-up-site-key', domainsConfirmed: ['fixture-brand.test'] } } },");
+    // What a backend's keys are not sent without
+    fs.writeFileSync(path.join(root, '.env'), ['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY'].map((key) => `${key}="made-up"\n`).join(''));
+    // The other services would each ask for keys of their own: the order of the walk is what this is about
+    for (const name of SERVICE_ORDER.filter((service) => !['repo', 'captcha', 'disperse'].includes(service))) {
+      t.after(stubModule(require.resolve(`../../../src/services/${name}/index.js`), { run: async () => ({ status: 'success' }) }));
+    }
+    // Google's answer to a check of a good secret with a token that is none
+    t.mock.method(global, 'fetch', async () => Response.json({ success: false, 'error-codes': ['invalid-input-response'] }));
+    t.mock.method(opener, 'openExternal', async () => true);
+    const { env, ran } = signedInGh();
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runManage(root, { env, execFn: toolProbe() });
+    await tty.answer('Set up now?', '\r', SPAWN_TIMEOUT);
+    await tty.answer('Press Enter to open', '\r');
+    await tty.answer('Paste RECAPTCHA_SECRET_KEY:', 'typed-in-this-run\r');
+    const report = await run;
+
+    assert.strictEqual(report.hasErrors, false);
+    assert.strictEqual(report.results.disperse.status, 'success');
+    assert.ok(ran().some((command) => command.startsWith(`gh secret set RECAPTCHA_SECRET_KEY --repo ${SOURCE}`)), ran().map((command) => command.split(' ').slice(0, 4).join(' ')).join('\n'));
   });
 
   test('runManage: an unknown lane throws instead of silently walking everything', async () => {

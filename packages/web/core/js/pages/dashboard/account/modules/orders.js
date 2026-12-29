@@ -47,6 +47,10 @@ export async function fetchOrders(uid, { refresh = false } = {}) {
 
 // A brand with no backend sells nothing: there are none, and nobody is asked
 async function fetchRows() {
+  // A section can be drawn from a saved account while the page still holds the person before,
+  // and a call made then is refused
+  await omega.auth.getUser();
+
   const response = omega.config.backend && await omega.request(`${omega.getApiUrl()}/omega/user/orders`, {
     method: 'GET',
     timeout: 30000,

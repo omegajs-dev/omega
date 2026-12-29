@@ -11,6 +11,8 @@
  *   the generators, see engine.js; an absent one resolves to null)
  */
 
+const { FREE_PLAN } = require('./subscription.js');
+
 /**
  * One attribution TOUCH — a single visit's campaign context, shared by
  * `attribution.first` and `attribution.last`. `tags` holds the
@@ -36,8 +38,8 @@ const USER_SCHEMA = {
   },
   subscription: {
     product: {
-      id: { type: 'string', default: 'basic' },
-      name: { type: 'string', default: 'Basic' },
+      id: { type: 'string', default: FREE_PLAN.id },
+      name: { type: 'string', default: FREE_PLAN.name },
     },
     status: { type: 'string', default: 'active' },
     expires: '$timestamp',

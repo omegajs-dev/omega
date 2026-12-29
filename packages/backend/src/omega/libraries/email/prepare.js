@@ -6,7 +6,7 @@
  * This module builds that envelope once so the callers just do their path-specific work
  * (transactional: recipients + SendGrid Mail Send; marketing: audience targeting + Single Send).
  *
- * Used by: transactional/index.js, marketing/index.js, routes/marketing/campaign/utils.js
+ * Used by: transactional/index.js, marketing/index.js, routes/marketing/campaigns/utils.js
  */
 const crypto = require('crypto');
 const _ = require('lodash');

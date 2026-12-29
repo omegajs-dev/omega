@@ -1,8 +1,8 @@
 /**
- * Test: /user/data-request. A new request stamps its record with one whole second, so its
- * `created` never reads later than its `updated`. Each of the three requests answers once
- * its mail is out, a mail that fails refuses none of them, and no text the person wrote is
- * a link in it: the mail goes to an address nobody has proved to be theirs.
+ * Test: /user/data-request and its download. A new request stamps its record with one whole
+ * second, so its `created` never reads later than its `updated`. Each of the three calls that
+ * mail answers once its mail is out, a mail that fails refuses none of them, and no text the
+ * person wrote is a link in it: the mail goes to an address nobody has proved to be theirs.
  *
  * The real routes on a real instance, over a project of the case's own on the emulator.
  * Each mail runs the real mailer up to the capture every testing send ends at.
@@ -11,7 +11,7 @@ const cheerio = require('cheerio');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
-const [post, get, remove] = ['post', 'get', 'delete'].map((method) => loadHandler(require.resolve(`../../../dist/omega/routes/user/data-request/${method}.js`)));
+const [post, get, remove, download] = ['post', 'get', 'delete', 'download/get'].map((file) => loadHandler(require.resolve(`../../../dist/omega/routes/user/data-request/${file}.js`)));
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownMailer } = require('../../lib/_own-omega.js');
@@ -22,13 +22,13 @@ const UID = '_test-data-request';
 /** The person, with this first name on their record. */
 const person = (first = null) => ({ auth: { uid: UID, email: 'data-request@test.dev' }, personal: { name: { first, last: null } } });
 
-/** A request of theirs, as it is stored. */
-const stored = (status) => ({ [`data-requests/${status}`]: { status, reason: '', downloads: 0, owner: UID, metadata: { created: stamp(), updated: stamp(), completed: { timestamp: null, timestampUNIX: 0 } } } });
+/** A request of theirs, as it is stored, made now unless the case names a time. */
+const stored = (status, created = stamp()) => ({ [`data-requests/${status}`]: { status, reason: '', downloads: 0, owner: UID, metadata: { created, updated: created, completed: { timestamp: null, timestampUNIX: 0 } } } });
 
 // Each request that mails: what it is asked, over which records
 const REQUESTS = {
   'a new request': { handler: post, data: { confirmed: true }, docs: {} },
-  'a download': { handler: get, data: { action: 'download' }, docs: stored('completed') },
+  'a download': { handler: download, data: {}, docs: stored('completed') },
   'a cancelled request': { handler: remove, data: {}, docs: stored('pending') },
 };
 
@@ -92,14 +92,47 @@ describe('POST /user/data-request', () => {
 });
 
 describe('GET /user/data-request', () => {
-  test('a download answers the person\'s whole export, and no line holds it, a debug one either', async () => {
+  test('a finished request is answered alone, without the data, and reading it counts no download', async () => {
+    const docs = stored('completed');
+
+    const { own, sent, out } = await ask({ handler: get, data: {}, docs });
+
+    assert.deepStrictEqual([sent.code, sent.body], [200, { request: { ...docs['data-requests/completed'], id: 'completed' } }]);
+    assert.deepStrictEqual([await own.changed(), out], [[], []]);
+  });
+
+  test('with no request it says so', async () => {
+    const { sent } = await ask({ handler: get, data: {}, docs: {} });
+
+    assert.deepStrictEqual([sent.code, sent.body], [200, { request: null }]);
+  });
+});
+
+describe('GET /user/data-request/download', () => {
+  test('it answers the person\'s whole export and counts itself, and no line holds it, a debug one either', async () => {
     const order = { 'payments-orders/order-1': { owner: UID, note: 'words-of-an-order' } };
 
-    const { sent, calls } = await ask({ ...REQUESTS['a download'], docs: { ...stored('completed'), ...order } });
+    const { own, sent, calls } = await ask({ ...REQUESTS['a download'], docs: { ...stored('completed'), ...order } });
 
     assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
     assert.strictEqual(sent.body.data['payments-orders'][0].note, 'words-of-an-order');
     assert.deepStrictEqual(calls.filter(({ line }) => line.includes('words-of-an-order')).map(({ line }) => line), []);
+    assert.deepStrictEqual([sent.body.request.downloads, (await own.read('data-requests/completed')).downloads], [1, 1]);
+  });
+
+  test('the newest request decides: one that waits is a 400, though an older one is finished', async () => {
+    const docs = { ...stored('completed', stamp('2026-01-05')), ...stored('pending', stamp('2026-03-05')) };
+
+    const { own, sent } = await ask({ handler: download, data: {}, docs });
+
+    assert.strictEqual(sent.code, 400, JSON.stringify(sent.body));
+    assert.deepStrictEqual(await own.changed(), []);
+  });
+
+  test('with no request there is nothing to download, and it says so', async () => {
+    const { sent } = await ask({ handler: download, data: {}, docs: {} });
+
+    assert.deepStrictEqual([sent.code, sent.body], [200, { request: null }]);
   });
 
   test('a download holds the person\'s record, with neither their API key nor a token of a connected service, one in the old one-level shape included', async () => {

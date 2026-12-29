@@ -217,17 +217,17 @@ function collectTargets({ dir, manifests, around, inherited }) {
 }
 
 /**
- * `npm pack` one local package into the staging folder. One of omega's own is packed under its heal
- * lock, and its `prepare` runs only when its dist is behind its source: a rebuild empties that dist
- * for a moment, under whatever runs from it.
+ * `npm pack` one local package into a folder, the one way a deploy and the publish rehearsal both do it. One of
+ * omega's own is packed under its heal lock, and its `prepare` runs only when its dist is behind its source: a
+ * rebuild empties that dist for a moment, under whatever runs from it.
  * @param {{ name: string, from: string }} source - The package, and the folder it is packed from.
- * @param {string} stagingPath - Where the tarball goes.
+ * @param {string} destination - Where the tarball goes.
  * @param {object} options - `log`, `stop` and `env`, as stageLocalPackages takes them.
  * @returns {Promise<string>} What npm printed, its last line the tarball's name.
  */
-function packInto({ name, from }, stagingPath, { log, stop, env }) {
+function packLocalPackage({ name, from }, destination, { log, stop, env }) {
   const pack = (flags = '') => runProgram(
-    `npm pack --pack-destination "${stagingPath}" --foreground-scripts=false${flags}`,
+    `npm pack --pack-destination "${destination}" --foreground-scripts=false${flags}`,
     { cwd: from, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop, env },
   );
   if (!name.startsWith(SCOPE)) return pack();
@@ -366,7 +366,7 @@ async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env
 
       log(`  ${chalk.dim('→')} Packing local package ${chalk.cyan(source.name)}...`);
 
-      const output = await packInto(source, stagingPath, { log, stop, env });
+      const output = await packLocalPackage(source, stagingPath, { log, stop, env });
 
       const filename = String(output).trim().split('\n').pop().trim();
       if (!filename.endsWith('.tgz') || !jetpack.exists(path.join(stagingPath, filename))) {
@@ -447,4 +447,4 @@ async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env
   return { staged: sources.map((source) => source.name), restore: async () => restore() };
 }
 
-module.exports = { stageLocalPackages, recoverStaged, STAGING_DIR, LOCKFILE };
+module.exports = { stageLocalPackages, recoverStaged, packLocalPackage, STAGING_DIR, LOCKFILE };

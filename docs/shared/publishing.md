@@ -76,8 +76,8 @@ ships two payloads: the private packages' MODULES into `dist/vendor/`
 that leave it retargeted. No package carries the Claude plugin: a machine
 fetches it from GitHub. The manager's one-line `AGENTS.md` is tracked and ships
 beside the docs. All of the vendored output is generated and gitignored;
-`npm test -- scripts/vendor-docs.test.js` packs every publishable for real and
-asserts the tarball listings, docs in the manager and nowhere else. A vendor
+`npm test -- scripts/vendor-docs.test.js` packs every publishable as it is built,
+one that is behind its source after a prepare, and asserts the tarball listings, docs in the manager and nowhere else. A vendor
 failure ABORTS the prepare: every publishable sets `preparePackage.hooks.afterBlocking: true`
 (prepare-package 2.2.0, [#38](https://github.com/omegajs-dev/omega/issues/38)),
 so a tarball can never build missing its vendored internals. Contract:
@@ -151,7 +151,8 @@ circumventing license-key functionality and removing notices.
 1. `npm run release:check` — packs all seven through their real prepare (vendoring
    included), scratch-installs each tarball with local-tarball overrides, resolves,
    and scans the shipped trees for raw private references. **Must be 7/7 green.**
-   It is also a root lane, so every root `npm test` and every CI run takes it.
+   - Every root `npm test`, and so every CI run, takes the same check on each package [as it is built](testing.md#the-publish-rehearsal).
+   - Only the command proves the build itself. A change of `packages/devkit/tools/vendor.js`, or of a manifest's `preparePackage`, makes no `dist/` look old, so a root run packs the build from before it.
 2. Full battery green: root `npm test` (packages → release check → corpus → sandbox e2e → journey).
 3. npm auth sanity: `npm whoami` (expected `itwcw2000`). Known parked mystery: `npm org ls omega.js`
    403s on the empty org — the first real publish is the definitive test. If IT 403s,

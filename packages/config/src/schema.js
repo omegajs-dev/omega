@@ -911,7 +911,7 @@ const SHARED_SCHEMA = [
     path:        'ports',
     type:        'object',
     required:    false,
-    description: 'Explicit dev-port pins. Unset ports auto-allocate (classic defaults, bump-if-taken); a pinned port never bumps, and a busy pin is a hard error. Keys: auth, functions, firestore, database, hosting, storage, pubsub, ui, website, livereload, cdp. Dev/emulator only; production never reads this.',
+    description: 'Explicit dev-port pins. Unset ports auto-allocate (classic defaults, bump-if-taken); a pinned port never bumps, and a busy pin is a hard error. Keys: auth, functions, firestore, database, hosting, storage, pubsub, ui, hub, logging, eventarc, tasks, websocket, website, livereload, cdp. Dev/emulator only; production never reads this.',
   },
 
   // ── node (the toolchain major every target runs on) ──────────────────────

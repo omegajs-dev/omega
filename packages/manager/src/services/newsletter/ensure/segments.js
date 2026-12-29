@@ -18,7 +18,7 @@ const { change } = require('../../../lib/change.js');
 const { AutomationClient } = require('../../../lib/automation-client.js');
 const { segmentsToWrite } = require('../../../lib/ensure-fields.js');
 const { formatCondition, automateCreateSegment, MANUAL_CONDITION } = require('../lib/segment-automation.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, finishWith } = require('../../../lib/run-gates.js');
 
 const BEEHIIV_SEGMENTS = segmentsFor(emailProviderForRole('newsletter').id);
 const SEGMENTS_URL = 'https://app.beehiiv.com/segments';
@@ -66,7 +66,7 @@ async function automateMissing(context, missing) {
   const client = new AutomationClient({ env: context.options?.env });
 
   try {
-    const unreached = await client.connect().then(() => undefined, (error) => error.message);
+    const unreached = await client.connect().then(() => undefined, (error) => `${error.message.replace(/\.$/, '')}; ${finishWith('newsletter')}`);
     if (unreached) {
       console.log(`      ${chalk.yellow('⚠')} ${unreached}`);
       return unreached;
@@ -178,7 +178,7 @@ module.exports = async function ensureSegments(context) {
     return;
   }
 
-  const reason = `${remaining.length} segment(s) still missing: ${remaining.map((s) => s.name).join(', ')}`;
+  const reason = `${remaining.length} segment(s) still missing: ${remaining.map((s) => s.name).join(', ')}; ${finishWith('newsletter')}`;
   console.log(`      ${chalk.yellow('⚠')} ${reason}`);
   return warnMissing(remaining, reason);
 };

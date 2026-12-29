@@ -1,6 +1,6 @@
 /**
- * Test: routes/admin/post/images.resizeImage, the in-place image resize of
- * the admin/post route.
+ * Test: routes/admin/posts/images.resizeImage, the in-place image resize of
+ * the admin/posts route.
  *
  * Contract:
  *   - Images with both dimensions <= IMAGE_MAX_DIMENSION pass through untouched.
@@ -13,7 +13,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const sharp = require('sharp');
 
-const images = require('../../../../dist/omega/routes/admin/post/images.js');
+const images = require('../../../../dist/omega/routes/admin/posts/images.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
@@ -41,7 +41,7 @@ async function makeJpeg(width, height) {
 
 const { ctx } = ownContext(ownOmega());
 
-describe('routes/admin/post/images.resizeImage', () => {
+describe('routes/admin/posts/images.resizeImage', () => {
   // ─── Constants exposed ───
   test('exports-constants', async () => {
     assert.strictEqual(IMAGE_MAX_DIMENSION, 2048, 'IMAGE_MAX_DIMENSION should be 2048');

@@ -71,8 +71,8 @@ const guardBrand = () => {
   install(dir, 'backend', {
     'templates/firestore.framework.rules': '// the framework half\n',
     'templates/firestore.rules': '// the seed a brand owns after setup\n',
-    'dist/omega/routes/general/email/post.js': 'module.exports = {};\n',
-    'dist/omega/schemas/general/email/post.js': 'module.exports = {};\n',
+    'dist/omega/routes/emails/post.js': 'module.exports = {};\n',
+    'dist/omega/schemas/emails/post.js': 'module.exports = {};\n',
     'dist/omega/index.js': '// the Omega class\n',
     'dist/omega/libraries/email/index.js': '// framework internals\n',
   });
@@ -153,8 +153,8 @@ describe('agent-plugins-guard', () => {
       ['targets/web/src/assets/css/pages/404/index.scss', '@omega.js/web/core/css/pages/404/index.scss'],
       ['targets/web/src/assets/css/base/_type.scss', '@omega.js/web/themes/classy/css/base/_type.scss'],
       ['targets/backend/firestore.framework.rules', '@omega.js/backend/templates/firestore.framework.rules'],
-      ['targets/backend/src/routes/general/email/post.js', '@omega.js/backend/dist/omega/routes/general/email/post.js'],
-      ['targets/backend/src/schemas/general/email/post.js', '@omega.js/backend/dist/omega/schemas/general/email/post.js'],
+      ['targets/backend/src/routes/emails/post.js', '@omega.js/backend/dist/omega/routes/emails/post.js'],
+      ['targets/backend/src/schemas/emails/post.js', '@omega.js/backend/dist/omega/schemas/emails/post.js'],
     ];
 
     for (const [rel, mirrored] of table) {
@@ -328,7 +328,7 @@ describe('agent-plugins-guard', () => {
       'targets/web/src/_layouts/blueprint/index.html',
       'targets/web/src/assets/css/base/_type.scss',
       'targets/backend/firestore.framework.rules',
-      'targets/backend/src/routes/general/email/post.js',
+      'targets/backend/src/routes/emails/post.js',
     ]) {
       const result = guard(write(dir, rel, 'a hand-written file\n'));
       assert.strictEqual(result.status, 0, `${rel} was refused on a layout the guard cannot read: ${describeRun(result)}`);

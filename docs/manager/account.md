@@ -2,7 +2,7 @@
 
 The `account` service makes sure the configured admin accounts exist in the brand's Firebase
 Auth with the resolved passwords, carry the admin role and the highest plan on their Firestore
-user doc — and that NO ONE ELSE holds the admin role. It runs AFTER the update/deploy pass,
+user doc, and that NO ONE ELSE holds the admin role. It runs near the end of the walk,
 because the calls it makes, for a new account and for marketing, reach the live brand backend.
 
 ## What it reconciles
@@ -11,7 +11,9 @@ One operation, `users`. Per configured entry:
 
 - **`account: true`, no account yet**: the brand's deployed backend makes it, asked with the admin key (`POST /omega/admin/users`), then `roles.admin` and the highest plan are set on its user doc.
   - It is a person's account like any other: they agree to the terms at their first visit, and get the welcome mail then.
-  - When the backend does not answer, no account is made, the step fails and says to deploy the backend first, and `omega manage` exits 1. The next run makes it.
+  - **Before the first deploy there is no backend to ask.** The step says `Waiting to create the account <email>: the first omega deploy makes it`, and the run ends with 0. That deploy runs this service again at its end ([deploys.md](../shared/deploys.md#the-brand-root-fan-out-omega-deploy-at-a-brand-root-cp251)).
+  - **A backend this computer has deployed gets up to 10 minutes for its first answer**, once in a run. When it gives none the step fails, says to deploy it first and names the command, and the run exits 1.
+  - A backend that turns the admin key down is live, so nobody waits for it: it was deployed with another key. Deploy it again.
   - A refused role loses nothing either: the next run finds it missing and gives it.
 - **`account: true`, an account there**: the password is converged, `roles.admin` and the highest plan are set on the user doc, and the contact is synced to marketing when flagged.
   - The password is written only when Google says the one in place is wrong, since a write signs the admin out everywhere. With no Firebase key in the config it is not checked. A check Google refuses warns, and no answer ends the step.

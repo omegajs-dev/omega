@@ -9,6 +9,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { adminMarkup } = require('../../lib/admin-markup.js');
 const { brandPage } = require('../../lib/brand-page.js');
 const { googleAuth, claimsOf, CLOUD } = require('../../lib/google-auth.js');
@@ -16,8 +18,8 @@ const { CORE_DIR } = require('../../lib/web-target.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
 
-const LOAD = 'GET /omega/content/post';
-const SAVE = 'PUT /omega/admin/post';
+const LOAD = 'GET /omega/content/posts';
+const SAVE = 'PUT /omega/admin/posts';
 const LIVE = '?post=https%3A%2F%2Fbrand.test%2Fblog%2Fmy-post';
 const [ADA, BOB] = ['ada@brand.test', 'bob@brand.test'];
 
@@ -46,6 +48,7 @@ async function editorPage(query = '', answers = {}) {
     modules: {
       editor: path.join(CORE_DIR, 'js', 'pages', 'admin', 'posts', 'editor', 'index.js'),
       visit: path.join(__dirname, '..', '..', 'lib', 'page', 'auth.js'),
+      recorders: path.join(__dirname, '..', '..', 'lib', 'page', 'recorders.js'),
     },
   });
   const { call, page } = opened;
@@ -82,6 +85,27 @@ describe('admin-post-editor', () => {
     await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(BOB)), wait);
   });
 
+  // The form is emptied as his saved account is drawn, while the page still holds the admin before
+  test('a live post is loaded for another admin whose account the browser has saved once his record has been read, and no error is left', async (t) => {
+    const { call, requests, shows } = await editorPage(LIVE, { [LOAD]: postFor });
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(ADA)), wait);
+
+    await call(async ({ omega, recorders }, email, saved) => {
+      const { promise, resolve } = Promise.withResolvers();
+      window.arrive = resolve;
+      recorders.answerAccount(async () => { await promise; return {}; });
+      // Another tab of this browser had him signed in
+      omega.storage.set('auth', saved);
+      await omega.auth.signInWithEmailAndPassword(email, 'a-password');
+    }, BOB, savedAccount(new User(settledDoc(), { uid: BOB, email: BOB })));
+    const people = () => call(({ omega }) => ({ drawn: omega.bindings.getContext().auth.user.email, held: omega.auth.user.email }));
+    await t.waitFor(async () => assert.deepStrictEqual(await people(), { drawn: BOB, held: ADA }), wait);
+    await call(() => { window.arrive(); });
+
+    await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(BOB)), wait);
+    assert.deepStrictEqual(requests(LOAD).map(({ headers }) => claimsOf(headers.authorization).email), [ADA, BOB]);
+  });
+
   for (const [what, answer] of [['answer', postFor(ADA)], ['refusal', { status: 500, body: 'Internal error' }]]) {
     test(`a slow ${what} to the first admin leaves the next one's post as it is`, async (t) => {
       const { promise: arrived, resolve: arrive } = Promise.withResolvers();
@@ -115,6 +139,21 @@ describe('admin-post-editor', () => {
 
     await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(BOB)), wait);
   });
+
+  for (const [what, answer, says] of [
+    ['a save that stayed on this computer', { deploy: true, local: true }, ['Saved on this computer', 'Only your local website shows it. Nothing was sent to GitHub.']],
+    ['a save whose build has started', { deploy: true, deployDispatched: true }, ['Changes committed', 'A site build was dispatched. It goes live when the build finishes.']],
+  ]) {
+    test(`${what} is told as such on the last page`, async (t) => {
+      const { call, shows } = await editorPage(LIVE, { [LOAD]: postFor, [SAVE]: () => ({ json: answer }) });
+      await t.waitFor(async () => assert.deepStrictEqual(await shows(), loadedFor(ADA)), wait);
+
+      await call(() => { document.getElementById('post-editor-form').requestSubmit(); });
+      await t.waitFor(async () => assert.deepStrictEqual((await shows()).shown, ['editor-success']), wait);
+
+      assert.deepStrictEqual(await call(() => ['editor-success-title', 'editor-success-detail'].map((id) => document.getElementById(id).textContent)), says);
+    });
+  }
 
   test('a save that fails says so once and leaves the words in the form, and the page asks before it is left', async (t) => {
     const { call, page, shows } = await editorPage(LIVE, {

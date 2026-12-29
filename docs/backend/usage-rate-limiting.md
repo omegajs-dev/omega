@@ -96,7 +96,7 @@ Pacing by day is the **default**. `usage: { pace: false }` on the catalog entry 
 | `getProduct(id?)` | The account's resolved product |
 | `addWhitelistKeys(keys)` | API keys that never get refused (they still count) |
 
-`options.limit` is for the counters that are **not plan features**: a signup gate per network address is a security control with its own declared config key (`targets.backend.auth.signup.maxPerIpPerDay`), not a tier anybody buys. An explicit limit supplies the definition the catalog would have, so the catalog lookup and the product read are skipped and the counter is a plain period counter with no day share. The framework's own anti-abuse gates use it: signup-by-IP, `marketing/contact`, `marketing/email-preferences`, `user/confirm-address`.
+`options.limit` is for the counters that are **not plan features**: a signup gate per network address is a security control with its own declared config key (`targets.backend.auth.signup.maxPerIpPerDay`), not a tier anybody buys. An explicit limit supplies the definition the catalog would have, so the catalog lookup and the product read are skipped and the counter is a plain period counter with no day share. The framework's own anti-abuse gates use it: signup-by-IP, `marketing/contacts`, `marketing/email-preferences`, `user/confirm-address`.
 
 - On an account such a limit is for a month, and starts anew on the UTC 1st for everybody. Nothing has to be listed or declared for it.
 - **A negative `amount` gives uses back**, and is never refused.

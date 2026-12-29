@@ -6,7 +6,7 @@
  *   await notification.send(ctx, { title, body, icon, clickAction, filters });
  *
  * Used by:
- * - POST /admin/notification route
+ * - POST /admin/notifications route
  * - POST /handler/post route
  * - marketing-campaigns cron job (type: 'push')
  */

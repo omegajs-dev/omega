@@ -50,6 +50,9 @@ export function trialForPayload(state) {
 
 // Create payment intent and return { url }
 export async function createPaymentIntent({ state, provider, formData }) {
+  // Who pressed, before the wait for Google's answer: the next person can sign in during it
+  const { uid } = omega.auth.user;
+
   // Get reCAPTCHA token
   const recaptchaToken = await getRecaptchaToken('payment_intent');
 
@@ -105,6 +108,7 @@ export async function createPaymentIntent({ state, provider, formData }) {
   // POST to backend (authorized — attaches Firebase ID token)
   const response = await omega.request(`/omega/payments/intent`, {
     method: 'POST',
+    uid,
     tries: 1,
     body: payload,
   });

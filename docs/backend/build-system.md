@@ -55,7 +55,7 @@ targets/<brand>/targets/backend/
 >
 > **Credentials at runtime.** The key itself is for LOCAL scripts that talk to the real project. On any managed runtime (deployed Cloud Functions / Cloud Run (`K_SERVICE`/`FUNCTION_TARGET`), the emulator, or an explicit `GOOGLE_APPLICATION_CREDENTIALS`), `initialize()` calls `admin.initializeApp()` with NO arguments and authenticates as the runtime's own service identity. When it does fall back to the staged cert, a `project_id` that doesn't match the resolved Firebase `projectId` **throws at boot** rather than warning: a mismatched key authenticates every Firestore call as the wrong identity and surfaces far away as gRPC `UNAUTHENTICATED (16)` on the first read.
 - `node_modules/` preserved across stages (runtime artifacts, never authored)
-- `*.log` preserved (co-located with firebase-tools logs)
+- `*.log` preserved
 
 ## prepare-package (framework-side)
 
@@ -67,7 +67,7 @@ At publish time, a `prepublishOnly` script first removes the self-test fixture's
 
 ## Log files
 
-CLI commands tee output to `dist/*.log` (`dev.log`, `emulator.log`, `production.log`), co-located with firebase-tools' own debug logs. Full reference: [logging.md](logging.md).
+CLI commands tee output to `dist/*.log` (`dev.log`, `emulator.log`, `production.log`). firebase-tools keeps [debug logs of its own](logging.md#the-debug-logs-of-firebase-tools). Full reference: [logging.md](logging.md).
 
 ## See also
 

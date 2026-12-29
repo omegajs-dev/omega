@@ -1,15 +1,17 @@
 /**
  * Cloud service fixtures shared by the cloud test files: real brand roots,
  * the brand config, a method-level recording fake of the FirebaseAPI surface,
- * a Cloudflare fake for hosting, the service runner, and the answers a fully
- * converged project gives.
+ * a Cloudflare fake for hosting, the answers a fully converged project gives, and
+ * the runs over them. `throughWaits`, the clock of a case about a wait, serves
+ * every service's suite.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { mkTmp } = require('@omega.js/devkit/test');
+const { mkTmp, ownEnv } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/cloud/index.js');
+const { FirebaseAPI } = require('../../src/services/cloud/lib/firebase-api.js');
 const { apiError } = require('./edge-fixture.js');
 
 const DOMAIN = 'fixture-brand.test';
@@ -17,21 +19,25 @@ const PROJECT = 'fixture-proj';
 const PROJECT_NUMBER = '123456789';
 const SA_EMAIL = `firebase-adminsdk-x1@${PROJECT}.iam.gserviceaccount.com`;
 const ZONE = { id: 'zone-1', name: DOMAIN, status: 'active' };
-// The two default runtime accounts of a project, and the one Pub/Sub works as
+// The two default runtime accounts of a project, and the ones Pub/Sub and Eventarc work as
 const APPSPOT_SA = `${PROJECT}@appspot.gserviceaccount.com`;
 const COMPUTE_SA = `${PROJECT_NUMBER}-compute@developer.gserviceaccount.com`;
 const PUBSUB_SA = `service-${PROJECT_NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com`;
+const EVENTARC_SA = `service-${PROJECT_NUMBER}@gcp-sa-eventarc.iam.gserviceaccount.com`;
 // The role that lets the deploy account act as an account, and the one that lets a caller sign tokens as one
 const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
 const SIGN_ROLE = 'roles/iam.serviceAccountTokenCreator';
 
-// What a v2 function needs of the project past the rest: the APIs of its events and
-// schedules and of signed tokens, and the rights the Firebase CLI asks for
-const V2_SERVICES = ['eventarc.googleapis.com', 'pubsub.googleapis.com', 'cloudscheduler.googleapis.com', 'iamcredentials.googleapis.com'];
-const V2_RIGHTS = [
+// The rights a functions deploy needs of Google's own accounts, on the project
+const DEPLOY_RIGHTS = [
+  { role: 'roles/eventarc.serviceAgent', email: EVENTARC_SA },
+  { role: SIGN_ROLE, email: PUBSUB_SA },
+  { role: 'roles/pubsub.serviceAgent', email: PUBSUB_SA },
   { role: 'roles/run.invoker', email: COMPUTE_SA },
   { role: 'roles/eventarc.eventReceiver', email: COMPUTE_SA },
-  { role: SIGN_ROLE, email: PUBSUB_SA },
+  { role: 'roles/cloudbuild.builds.builder', email: COMPUTE_SA },
+  { role: 'roles/artifactregistry.writer', email: COMPUTE_SA },
+  { role: 'roles/storage.objectAdmin', email: COMPUTE_SA },
 ];
 
 // The handler's REQUIRED_SERVICES list, pinned (drift here should fail loudly)
@@ -40,8 +46,18 @@ const ALL_SERVICES = [
   'firebasestorage.googleapis.com', 'firebasehosting.googleapis.com', 'firebasedatabase.googleapis.com',
   'identitytoolkit.googleapis.com', 'cloudfunctions.googleapis.com', 'cloudbuild.googleapis.com',
   'run.googleapis.com', 'artifactregistry.googleapis.com', 'iap.googleapis.com',
-  'recaptchaenterprise.googleapis.com', 'fcm.googleapis.com', ...V2_SERVICES,
+  'recaptchaenterprise.googleapis.com', 'fcm.googleapis.com',
+  'eventarc.googleapis.com', 'pubsub.googleapis.com', 'cloudscheduler.googleapis.com', 'iamcredentials.googleapis.com',
+  'compute.googleapis.com', 'cloudbilling.googleapis.com', 'firebaseextensions.googleapis.com',
 ];
+
+// The rule Firebase's own deploy sets on the store of its images: one older than a day is deleted
+const IMAGE_RULE = 'firebase-functions-cleanup';
+const IMAGE_STORE = {
+  name: `projects/${PROJECT}/locations/us-central1/repositories/gcf-artifacts`,
+  format: 'DOCKER',
+  cleanupPolicies: { [IMAGE_RULE]: { id: IMAGE_RULE, action: 'DELETE', condition: { tagState: 'ANY', olderThan: '86400s' } } },
+};
 
 const DEFAULT_ROOT_CONFIG = `{\n  brand: { id: 'fixture-brand' },\n}\n`;
 
@@ -78,6 +94,7 @@ const MUTATING_METHODS = new Set([
   'createCustomDomain', 'undeleteCustomDomain', 'createFirestoreDatabase',
   'enableFirestorePITR', 'createRealtimeDatabase', 'createDefaultStorageBucket',
   'initializeIdentityPlatform', 'updateIdentityConfig', 'moveProject', 'generateServiceIdentity',
+  'createImageStore', 'setImageRule',
 ]);
 
 const API_METHODS = [
@@ -87,6 +104,7 @@ const API_METHODS = [
   'listHostingSites', 'checkDomainStatus', 'getFirestoreDatabase', 'listRealtimeDatabases',
   'getIdentityConfig', 'getIdpConfig', 'getStorageBucket', 'isServiceEnabled', 'getServiceAccountIamPolicy',
   'getAuthenticatedEmail', 'listBillingAccounts', 'listOrganizations', 'getProjectOrganization',
+  'getImageStore',
 ];
 
 /**
@@ -163,7 +181,7 @@ const convergedCf = () => fakeCf({
 
 // The HTTP status Google answers each of its own words with
 const HTTP_STATUS = {
-  INVALID_ARGUMENT: 400, FAILED_PRECONDITION: 400, PERMISSION_DENIED: 403, NOT_FOUND: 404, ALREADY_EXISTS: 409,
+  INVALID_ARGUMENT: 400, FAILED_PRECONDITION: 400, PERMISSION_DENIED: 403, NOT_FOUND: 404, ALREADY_EXISTS: 409, ABORTED: 409,
   RESOURCE_EXHAUSTED: 429, INTERNAL: 500, UNAVAILABLE: 503,
 };
 
@@ -187,6 +205,105 @@ function needsBilling() {
     'PERMISSION_DENIED',
     [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'BILLING_DISABLED', domain: 'googleapis.com' }],
   );
+}
+
+// Google's answer on an API that is off, and for a while on one just turned on: it names the API it means
+function serviceOff(service) {
+  throw googleError(
+    `${service} has not been used in project ${PROJECT_NUMBER} before or it is disabled. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.`,
+    'PERMISSION_DENIED',
+    [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', domain: 'googleapis.com', metadata: { service, consumer: `projects/${PROJECT_NUMBER}` } }],
+  );
+}
+
+/** An answer Google gives from the third look on: `refuse` throws its refusal of the first two. */
+function atThirdLook(refuse, answer = () => ({})) {
+  let looks = 0;
+  return (...args) => {
+    looks += 1;
+    if (looks < 3) refuse(...args);
+    return answer(...args);
+  };
+}
+
+/**
+ * The store of a project's images, as Artifact Registry keeps it in us-central1.
+ *
+ * @param {object|null} repository - What the project holds at the start, null for none
+ * @returns {{ answer: Function, held: function(): object|null }} `answer(url, options)`, what Google
+ *   answers a request, and the store as it stands
+ */
+function imageRegistry(repository) {
+  const [, list] = IMAGE_STORE.name.match(/^(.*)\/[^/]+$/);
+  let store = structuredClone(repository);
+
+  const answer = (url, { method = 'GET', body } = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.includes('/operations/')) return { done: true, response: {} };
+
+    const named = pathname.endsWith(`/${IMAGE_STORE.name}`) || (pathname.endsWith(`/${list}`) && searchParams.get('repositoryId') === 'gcf-artifacts');
+    if (!named || (!store && method !== 'POST')) throw googleError('Requested entity was not found.', 'NOT_FOUND');
+    if (method === 'GET') return structuredClone(store);
+
+    if (store && method === 'POST') throw googleError('the repository already exists', 'ALREADY_EXISTS');
+    store = { ...store, name: IMAGE_STORE.name, ...JSON.parse(body) };
+    return method === 'POST' ? { name: `${list.replace('/repositories', '')}/operations/op-1` } : structuredClone(store);
+  };
+
+  return { answer, held: () => structuredClone(store) };
+}
+
+/** The real client over `makeRequest`, the one place it asks Google: what it does with an answer is its own. */
+const clientAsking = (makeRequest) => Object.assign(new FirebaseAPI({ clientId: 'x', clientSecret: 'y' }), { auth: { makeRequest: async (url, options) => makeRequest(url, options) } });
+
+/**
+ * The image store of a project behind the real client's three calls on it.
+ *
+ * @param {object|null} repository - What the project holds at the start, null for none
+ * @returns {{ responses: object, held: function(): object|null }} `fakeFirebase`'s answers, and the store as it stands
+ */
+function imageStore(repository) {
+  const { answer, held } = imageRegistry(repository);
+  const client = clientAsking(answer);
+
+  return {
+    held,
+    responses: Object.fromEntries(['getImageStore', 'createImageStore', 'setImageRule'].map((name) => [name, (...args) => client[name](...args)])),
+  };
+}
+
+// The shortest time between two looks of a wait. Shorter timers are the ones `fetch` keeps its connections by
+const LOOK_MS = 2000;
+
+// Past every limit of a wait, so a run still going then waits for good
+const NO_END_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * A run on a clock of the case's own: each wait between two looks ends at once and moves the
+ * clock on by its length, so ten minutes take no time, and a wait with no end fails.
+ *
+ * @param {import('node:test').TestContext} t - The case
+ * @param {function(): Promise<*>} start - Starts the run, once the clock is the case's
+ * @param {number[]} [waits] - Takes the length of each wait, for a case about how long a run waited
+ * @returns {Promise<*>} What the run gave
+ */
+async function throughWaits(t, start, waits = []) {
+  const { setTimeout: realTimeout } = globalThis;
+  const started = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: started });
+  const { mock } = t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (!(ms >= LOOK_MS)) return realTimeout(fn, ms, ...args);
+    if (Date.now() - started > NO_END_MS) throw new Error('the run still waits after two hours');
+    t.mock.timers.setTime(Date.now() + ms);
+    waits.push(ms);
+    return realTimeout(fn, 0, ...args);
+  });
+  try {
+    return await start();
+  } finally {
+    mock.restore();
+    t.mock.timers.reset();
+  }
 }
 
 function runService(config, { firebase, cloudflare, options = {}, serviceData = {}, brandRoot, companyRoot = null, companyConfig = null, targetDirs = [], operations = OPERATIONS.cloud } = {}) {
@@ -237,9 +354,7 @@ function convergedResponses() {
     getProjectNumber: PROJECT_NUMBER,
     getIamPolicy: () => ({
       bindings: [
-        ...['roles/storage.objectAdmin', 'roles/cloudbuild.builds.builder', 'roles/artifactregistry.writer']
-          .map((role) => binding({ role, email: COMPUTE_SA })),
-        ...V2_RIGHTS.map(binding),
+        ...DEPLOY_RIGHTS.map(binding),
         ...[
           'roles/firebase.admin', 'roles/firebaseauth.admin', 'roles/datastore.owner', 'roles/serviceusage.serviceUsageAdmin',
           'roles/cloudscheduler.admin', 'roles/pubsub.editor', 'roles/cloudtasks.queueAdmin',
@@ -273,6 +388,7 @@ function convergedResponses() {
     getIdpConfig: { enabled: true, clientId: `${PROJECT_NUMBER}-abc.apps.googleusercontent.com`, clientSecret: 'fixture-secret' },
     getStorageBucket: { name: `${PROJECT}.firebasestorage.app` },
     isServiceEnabled: () => true,
+    ...imageStore(IMAGE_STORE).responses,
   };
 }
 
@@ -283,9 +399,46 @@ function stagedRoot(source) {
   return root;
 }
 
+/** The service with one step alone, over the answers of `firebase`: what a run reads of that step. */
+const runOnly = (step, firebase, { config = brandConfig(), ...run } = {}) => runService(config, {
+  firebase, operations: OPERATIONS.cloud.filter(({ name }) => name === step), ...run,
+});
+
+/** The whole service over a project converged in every way but what `drift` answers. */
+async function walkDrifted(drift, { cloud = {}, cloudflare = convergedCf(), brandRoot = stagedRoot() } = {}) {
+  const config = brandConfig({ cloud, sdkConfig: { ...EXPECTED_SDK } });
+  config.cloud.oauthRedirectsConfigured = true;
+  config.cloud.messaging = { vapidKey: 'B'.repeat(87) };
+  const firebase = fakeFirebase({ ...convergedResponses(), ...drift });
+
+  const result = await runService(config, { firebase, cloudflare, brandRoot, options: { env: ownEnv({ VAPID_PRIVATE_KEY: 'p'.repeat(43) }) } });
+
+  return { firebase, result };
+}
+
+/** Whether a policy gives an account a role. */
+const holds = ({ bindings }, { role, email }) => bindings.some((entry) => entry.role === role && entry.members.includes(`serviceAccount:${email}`));
+
+/** The converged project's policy with no binding for `role`, or for any role of the member `email`. */
+const policyWithout = ({ role, email }) => () => ({
+  bindings: convergedResponses().getIamPolicy().bindings
+    .filter((entry) => entry.role !== role && !entry.members.includes(`serviceAccount:${email}`)),
+});
+
+/** The act-as binding as the live policy carries it. */
+function actAsPolicy(members) {
+  return { bindings: [{ role: ACT_AS_ROLE, members }] };
+}
+
+/** Each account's own policy: a runtime account's as `read` answers for it, the Admin account's own being right. */
+const runtimePolicies = (read) => (projectId, email) => (
+  email === SA_EMAIL ? convergedResponses().getServiceAccountIamPolicy(projectId, email) : read(email)
+);
+
 module.exports = {
-  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, PUBSUB_SA, ACT_AS_ROLE, SIGN_ROLE,
-  ALL_SERVICES, V2_SERVICES, V2_RIGHTS, EXPECTED_SDK,
-  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
-  googleError, denied, unavailable, needsBilling,
+  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, PUBSUB_SA, EVENTARC_SA, ACT_AS_ROLE, SIGN_ROLE,
+  ALL_SERVICES, DEPLOY_RIGHTS, IMAGE_STORE, EXPECTED_SDK,
+  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses, imageRegistry, imageStore, clientAsking,
+  runOnly, walkDrifted, holds, policyWithout, actAsPolicy, runtimePolicies,
+  googleError, denied, unavailable, needsBilling, serviceOff, atThirdLook, throughWaits,
 };

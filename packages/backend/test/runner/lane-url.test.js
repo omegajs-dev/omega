@@ -6,11 +6,12 @@
  * whatever holds that port, which on a dev machine is a LIVE stack.
  *
  * The lane's resolved port lives in one place: the test context's `config.apiUrl`, built
- * from the same port map (`.temp/ports.json` → `firebase.json` → classic) the runner's
- * own http client uses.
+ * from the same port map (the run's published ports file → `firebase.json` → classic) the
+ * runner's own http client uses.
  */
 const fs = require('fs');
 const path = require('path');
+const { LOCAL_PORTS, TEST_PORT_OFFSET } = require('../../dist/vendor/config/ports.js');
 const { stripComments, stripStrings } = require('../../dist/vendor/devkit/load-forms.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
@@ -37,9 +38,9 @@ function fetchesOffTheLane(source) {
 // already carries apiUrl for everything else)
 const LIVE_LANE_DIRS = ['mcp', path.join('routes', 'verts')];
 
-// Every port the emulator stack allocates, plus the bumped neighbours a
-// relocated lane lands on — none of them may be named by a suite
-const LANE_PORTS = [4050, 4051, 5001, 5002, 5003, 5004, 8080, 8081, 9000, 9099, 9100, 9199];
+// Every port a lane starts from, a test's and an `npm start`'s, plus the two after it that a
+// moved one lands on: none of them may be named by a suite
+const LANE_PORTS = LOCAL_PORTS.flatMap((port) => [port, port + TEST_PORT_OFFSET]).flatMap((start) => [start, start + 1, start + 2]);
 
 const TEST_DIR = path.join(__dirname, '..');
 

@@ -36,7 +36,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   }
 
   // Track analytics
-  analytics.event('admin/users', { kind: data.kind });
+  analytics.event('admin/users', { action: 'create', kind: data.kind });
 
   return ctx.respond({ uid });
 };

@@ -103,7 +103,7 @@ async function stepWorld(t, { domain = DOMAIN, zone = requestRules(null), record
     asked: fetch.requests,
     envFile,
     key: () => envFileValues(envFile()).OMEGA_EDGE_KEY,
-    run: () => runService(config, api, { env: ownEnv(envFileValues(envFile())), fetch, dryRun }, root, operations, { foreignMx: [] }),
+    run: () => runService(config, api, { env: ownEnv(envFileValues(envFile())), fetch, dryRun }, root, operations),
   };
 }
 

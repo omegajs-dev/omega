@@ -396,7 +396,7 @@ function setupMobileEmailForms() {
   const $forms = document.querySelectorAll('.mobile-email-form');
 
   // Warm the backend where the form actually renders: this submit is a POST to
-  // `/omega/general/email`, and a visitor looking at the form is one click from
+  // `/omega/emails`, and a visitor looking at the form is one click from
   // it. A page showing no form pings nothing.
   if ($forms.length) {
     omega.request(WAKEUP_ROUTE, { wakeup: true });
@@ -413,7 +413,7 @@ function setupMobileEmailForms() {
       console.log('Mobile email form submitted');
 
       // Get API endpoint
-      const apiEndpoint = `${omega.getApiUrl()}/omega/general/email`;
+      const apiEndpoint = `${omega.getApiUrl()}/omega/emails`;
 
       // Send request using wonderful-fetch
       await fetch(apiEndpoint, {

@@ -5,6 +5,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { escapeMarkdown, mailName } from '../../../libraries/email/constants.js';
+import { latestRequest } from './_latest.js';
 
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -24,17 +25,9 @@ export default async ({ ctx, omega, user, data }) => {
   // Sanitize reason — strip HTML tags and trim
   const reason = (data.reason || '').replace(/<[^>]*>/g, '').trim().substring(0, 500);
 
-  // Get the most recent request
-  const mostRecentSnapshot = await admin.firestore()
-    .collection('data-requests')
-    .where('owner', '==', uid)
-    .orderBy('metadata.created.timestampUNIX', 'desc')
-    .limit(1)
-    .get();
+  const mostRecent = await latestRequest(omega, uid);
 
-  if (!mostRecentSnapshot.empty) {
-    const mostRecent = mostRecentSnapshot.docs[0].data();
-
+  if (mostRecent) {
     // Reject if there's already a pending request
     if (mostRecent.status === 'pending') {
       return ctx.respond('You already have a pending data request. Please wait for it to be processed.', { code: 409 });

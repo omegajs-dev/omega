@@ -102,7 +102,7 @@ $avatar-sizes: (
 ) !default;
 
 // ============================================
-// Forward Bootstrap with our configuration
+// Forward Bootstrap's variables and mixins with our values
 // ============================================
 @forward '../bootstrap/config' with (
   $primary: $primary,
@@ -117,8 +117,8 @@ $avatar-sizes: (
   $headings-font-family: $nf-font-display,
   $headings-font-weight: $headings-font-weight,
   $font-weight-bold: $font-weight-bold,
-  // Type metrics MUST live in Bootstrap vars (not element rules in the main
-  // bundle): page bundles re-emit Bootstrap AFTER main, so Bootstrap's own
+  // Type metrics live in Bootstrap vars, not in element rules of the main bundle: a
+  // page's sheet that loads a whole theme repeats Bootstrap AFTER main, and its own
   // .display-*/.lead/body rules would win there with the stock 300 weights.
   $headings-line-height: 1.1,
   $display-font-family: $nf-font-display,

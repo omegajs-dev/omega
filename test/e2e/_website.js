@@ -6,7 +6,6 @@
  */
 const path = require('path');
 const { createSignIn } = require('@omega.js/client/modules/sign-in.js');
-const { CLASSIC_PORTS, resolvePorts } = require('@omega.js/config');
 const { SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
 const { launchBrowser, closeChrome } = require('@omega.js/devkit/test/browser');
@@ -24,20 +23,20 @@ const BRAND_ID = 'playground';
 const LOCAL_ONLY = '--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE 127.0.0.1';
 
 /**
- * Boot the website's `omega dev` and resolve once it serves. The emulator runs already: the site reads its ports.
+ * Boot the website's `omega dev` on a test port and resolve once it serves. The emulator runs already: the site reads its ports.
  * @param {object} options
  * @param {string} options.logDir - The suite's log dir; the site tees to `dev.log` there.
- * @param {number} [options.port] - The site's port, for a suite that named it to the emulator (default: a free one).
+ * @param {number} [options.port] - The site's port, for a suite that picked it for the emulator, and names it in
+ *   `env` as OMEGA_WEBSITE_PORT (default: one the site picks itself).
  * @param {object} [options.env] - The child's environment (defaults to this process's).
  * @returns {Promise<{ child: object, siteUrl: string }>} The child, for `stopChild`, and the site's origin.
  */
-async function startPlaygroundWebsite({ logDir, port, env }) {
-  const website = port ?? (await resolvePorts({ wanted: { website: CLASSIC_PORTS.website } })).ports.website;
+async function startPlaygroundWebsite({ logDir, port, env = process.env }) {
   const { child, ready } = startChild({
     bin: OMEGA_BIN,
-    args: ['dev', `--port=${website}`],
+    args: port ? ['dev', `--port=${port}`] : ['dev'],
     cwd: PLAYGROUND_WEBSITE,
-    env,
+    env: { ...env, OMEGA_TEST_PORTS: 'true' },
     logFile: path.join(logDir, 'dev.log'),
     marker: DEV_READY_MARKER,
     timeout: DEV_READY_TIMEOUT,

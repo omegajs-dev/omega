@@ -13,12 +13,14 @@ const { change, firstLine } = require('../../../lib/change.js');
 const { listAll } = require('../lib/cloudflare-api.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { getZoneId, hasZone } = require('../lib/ruleset-helper.js');
-const { diffRecords, otherMailServers, placeOf } = require('../lib/dns-records-helpers.js');
+const { runZone, isActive } = require('../lib/run-zone.js');
+const { diffRecords, placeOf } = require('../lib/dns-records-helpers.js');
 const { resolveEmailProvider } = require('../../domain/lib/providers.js');
 const { SendGridAPI } = require('../../campaigns/lib/sendgrid-api.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, canWait, finishWith } = require('../../../lib/run-gates.js');
+const { DNS_LIMIT_MS } = require('../../../lib/write-when-ready.js');
 
-const LINK_BRANDING_PENDING_REASON = 'SendGrid has not validated the branded link: the emailurl CNAME stays unproxied';
+const LINK_BRANDING_PENDING_REASON = `SendGrid has not validated the branded link, so the emailurl CNAME stays unproxied; ${finishWith('edge')}`;
 
 // A record as a change names it: several MX share one name, so theirs gives the server too
 const valued = ({ type, name, content }) => `${type} ${name} (${content})`;
@@ -112,27 +114,18 @@ module.exports = async function ensureDnsRecords(context) {
     });
   }
 
-  const gone = new Set();
   for (const record of toDelete) {
     if (unmade.has(placeOf(record))) {
       console.log(`      ${chalk.dim(`⊘ ${valued(record)} stays until its new record is made`)}`);
       continue;
     }
-    const deleted = await change(context, {
+    await change(context, {
       what: `delete ${valued(record)}`,
       write: () => api.makeRequest(`/zones/${zoneId}/dns_records/${record.id}`, { method: 'DELETE' }),
     });
-    if (deleted || options.dryRun) gone.add(record);
   }
 
-  // The email-routing step reads it: Cloudflare turns no routing on beside another mail server.
-  // An empty list says there is none, and no list that the records were never read
-  const foreignMx = otherMailServers(records.filter((r) => !gone.has(r)), { brandConfig, domain }).map(named);
-
-  return {
-    ...(warnings.length > 0 ? { status: 'warned', reason: warnings.join('; ') } : {}),
-    state: { foreignMx },
-  };
+  if (warnings.length > 0) return { status: 'warned', reason: warnings.join('; ') };
 };
 
 /**
@@ -193,7 +186,7 @@ async function resolveDomainAuth({ domain, isSubdomainProject }, api, warnings) 
  * @returns {Promise<boolean>} Whether the record belongs on the proxy
  */
 async function resolveLinkBranding(context, api, { sendgrid, records, warnings }) {
-  const { domain, options = {} } = context;
+  const { domain, zoneDomain, options = {} } = context;
 
   // No SendGrid records to gate: the domain-auth read found none (and already
   // said why), or a subdomain project, whose record set stops at the GitHub
@@ -214,20 +207,26 @@ async function resolveLinkBranding(context, api, { sendgrid, records, warnings }
     return false;
   }
 
+  if (read.link?.valid === true) return true;
+
   if (read.failed) {
     console.log(`      ${chalk.yellow('⚠')} Could not read SendGrid link branding${chalk.dim(`: ${read.failed}`)}`);
   }
 
-  // Wait it out: SendGrid validates minutes after the CNAME lands, and the
-  // proxy flip belongs to THIS walk. Ticks stay quiet: the first read
-  // already reported an unreachable API.
-  if (read.link?.valid !== true && canPrompt(options)) {
+  // Wait it out: a record takes minutes to spread, and the proxy flip belongs to THIS walk.
+  // Nobody sees a record of a zone that is not active, nor one the zone lacks, so then nobody
+  // waits. An unreachable API is no DNS that spreads, so only a person waits for it.
+  const inZone = Boolean(read.failed) || holdsLink(records, read.link);
+  const mayWait = inZone && (read.failed ? canPrompt(options) : canWait(options));
+  if (mayWait && isActive(await runZone(context, zoneDomain))) {
     await pollWithSpinner({
+      // Ticks stay quiet: the first read already reported it
       check: async () => {
-        read = await readBrandedLink(api, host);
-        return { done: read.link?.valid === true };
+        read = read.link ? await checkBrandedLink(api, read.link) : await readBrandedLink(api, host);
+        return { done: read.link?.valid === true || Boolean(read.refused) };
       },
       intervalMs: 10000,
+      limitMs: DNS_LIMIT_MS,
       message: `Waiting for SendGrid to validate ${host}`,
       indent: '      ',
       env: options.env,
@@ -240,14 +239,31 @@ async function resolveLinkBranding(context, api, { sendgrid, records, warnings }
   if (read.failed) {
     const proxied = records.some((record) => record.type === 'CNAME' && record.name === host && record.proxied);
     const state = proxied ? 'stays proxied' : 'is unproxied until it can be read';
-    warnings.push(`could not read the link branding at SendGrid: ${read.failed}. The emailurl CNAME ${state}`);
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} ${state}. Rerun ${chalk.cyan('omega manage')} once SendGrid answers.`);
+    warnings.push(`could not read the link branding at SendGrid: ${read.failed}. The emailurl CNAME ${state}; ${finishWith('edge')}`);
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} ${state}. Once SendGrid answers, ${finishWith('edge')}`);
     return proxied;
   }
 
   warnings.push(LINK_BRANDING_PENDING_REASON);
-  console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has not validated the branded link. Rerun ${chalk.cyan('omega manage')} once it has, and the record flips to proxied so emailed links land on HTTPS.`);
+  const why = inZone
+    ? 'SendGrid has not validated the branded link. Once it has'
+    : 'the zone does not hold the records SendGrid looks for yet, and this step writes them. Once they have spread';
+  console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: ${why}, ${finishWith('edge')}: the record flips to proxied, so emailed links land on HTTPS.`);
   return false;
+}
+
+/**
+ * Whether the zone holds what SendGrid looks for behind a branded link. A proxied record is
+ * none: it answers with Cloudflare's own addresses.
+ *
+ * @param {object[]} records - The zone as it stands
+ * @param {object} link - The link's entry at SendGrid, whose `dns` names its records
+ * @returns {boolean}
+ */
+function holdsLink(records, link) {
+  return Object.values(link.dns).every(({ host, data }) => records.some((record) => (
+    record.type === 'CNAME' && record.name === host && record.content === data && !record.proxied
+  )));
 }
 
 /**
@@ -266,5 +282,23 @@ async function readBrandedLink(api, host) {
     return { link: (links || []).find((link) => `${link.subdomain}.${link.domain}`.toLowerCase() === host.toLowerCase()) || null };
   } catch (error) {
     return { failed: firstLine(error) };
+  }
+}
+
+/**
+ * Ask SendGrid to look at a branded link's records now: nothing else confirms a link, and the
+ * list tells only what the last such look found.
+ *
+ * @param {object} api - The SendGrid client
+ * @param {object} link - The link's entry
+ * @returns {Promise<{ link?: object, failed?: string, refused?: boolean }>} As readBrandedLink
+ *   answers; `refused` is true when the key may not ask, which no wait changes
+ */
+async function checkBrandedLink(api, link) {
+  try {
+    const { valid } = await api.validateBrandedLink(link.id);
+    return { link: { ...link, valid } };
+  } catch (error) {
+    return { failed: firstLine(error), refused: Boolean(error.refused) };
   }
 }

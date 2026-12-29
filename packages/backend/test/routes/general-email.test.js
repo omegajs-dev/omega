@@ -1,5 +1,5 @@
 /**
- * Test: POST /general/email counts its callers by network: two addresses of one network are
+ * Test: POST /emails counts its callers by network: two addresses of one network are
  * one caller to its filter, which sends the first two mails of a caller and no more. The
  * lines of a request are contact-form.test.js's.
  *
@@ -15,7 +15,7 @@ describe('the filter of the contact form', () => {
     const { ask, omega } = await ownBackend(t);
     // Each for another person, since the filter counts whom a mail goes to as well
     const askFrom = (address, to) => ask({
-      path: '/omega/general/email',
+      path: '/omega/emails',
       method: 'POST',
       headers: { 'x-forwarded-for': address },
       body: { id: 'general:download-app-link', email: to },

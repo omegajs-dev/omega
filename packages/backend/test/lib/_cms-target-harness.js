@@ -8,7 +8,7 @@
  * GitHub is doubled at `globalThis.fetch`, the seam Octokit resolves per call, and the
  * double RECORDS every call, so the request Octokit would have sent is the assertion.
  * A live case hands the same helpers the real GitHub and the live brand (_live-repo.js).
- * `_`-prefixed, so the runner never discovers it as a suite.
+ * Each runs a DEPLOYED backend unless a case names another env: no other asks GitHub.
  */
 const path = require('node:path');
 const { mkTmp, writeTree, applyEnv, emulator } = require('@omega.js/backend/test');
@@ -19,9 +19,9 @@ const { ownContext } = require('./_own-omega.js');
 const { recordingResponse } = require('./_route-harness.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { validate } = require('../../dist/omega/helpers/schema.js');
-const createPost = loadHandler(require.resolve('../../dist/omega/routes/admin/post/post.js'));
-const editPost = loadHandler(require.resolve('../../dist/omega/routes/admin/post/put.js'));
-const readPost = loadHandler(require.resolve('../../dist/omega/routes/content/post/get.js'));
+const createPost = loadHandler(require.resolve('../../dist/omega/routes/admin/posts/post.js'));
+const editPost = loadHandler(require.resolve('../../dist/omega/routes/admin/posts/put.js'));
+const readPost = loadHandler(require.resolve('../../dist/omega/routes/content/posts/get.js'));
 const writeContent = loadHandler(require.resolve('../../dist/omega/routes/admin/repo/content/post.js'));
 
 /** The token of a process that has none: every CMS route asks for one. */
@@ -32,6 +32,9 @@ if (!process.env.GH_TOKEN) applyEnv({ GH_TOKEN: STAND_IN_TOKEN });
 
 /** The brand a case runs on unless it names another. */
 const ACME = { id: 'acme', name: 'Acme', owner: 'Acme-Org' };
+
+/** The env of a deployed backend. With a GCLOUD_PROJECT it would point the process's own console elsewhere. */
+const DEPLOYED = { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined };
 
 /**
  * A real brand config on disk, composed through the real backend loader.
@@ -56,16 +59,16 @@ function brandConfig(targets) {
  * deployed backend of that brand boots.
  *
  * @param {object} targets - The `targets` map, as brandConfig() takes it.
- * @param {object} [brand] - `{ id, owner }`, whose repo is `<owner>/<id>-omega`, and a `name`, its id unless given (default ACME).
- * @param {Object<string, string|undefined>} [env] - Vars set on its own env, as stagedOmegaWith() takes them.
+ * @param {object} [brand] - `{ id, owner }`, whose repo is `<owner>/<id>-omega`, and a `name`, its id unless given (default ACME). With no `owner` it declares no `repo`.
+ * @param {Object<string, string|undefined>} [env] - Vars set on its own env, as stagedOmegaWith() takes them (default DEPLOYED).
  * @returns {Promise<object>} The instance.
  */
-async function cmsOmega(targets, { id, owner, name = id } = ACME, env) {
+async function cmsOmega(targets, { id, owner, name = id } = ACME, env = DEPLOYED) {
   const { config } = await emulator();
 
   return stagedOmegaWith(config, (staged) => {
     staged.brand = { ...staged.brand, id, name };
-    staged.repo = { provider: 'github', owner };
+    staged.repo = owner && { provider: 'github', owner };
     staged.targets = targets;
     // A production instance reports its boot to the brand's own Google Analytics
     staged.analytics = {};
@@ -194,26 +197,30 @@ async function imageResponse() {
  * RECORDED. It answers the picture host too, which is no call of the log.
  *
  * @param {object} [options] - `{ contents }` a path -> file-body map the contents API and the folder list serve, `{ truncated }` whether GitHub says it cut the list short, `{ listRefusal }` the reason it refuses the list with a 403.
- * @returns {{ fetch: Function, calls: Array<object> }} The fetch seam and the call log.
+ * @returns {{ fetch: Function, calls: Array<object>, pictures: string[] }} The fetch seam, the call log, and the address of each picture downloaded.
  */
 function githubDouble(options) {
   const settings = options || {};
   const calls = [];
+  const pictures = [];
   let blobs = 0;
 
   const fetchDouble = async (url, init) => {
     const call = callOf(url, init);
     const { method, url: target } = call;
 
-    if (target.startsWith(PICTURE_HOST)) return imageResponse();
+    if (target.startsWith(PICTURE_HOST)) {
+      pictures.push(target);
+      return imageResponse();
+    }
 
     calls.push(call);
 
-    // The posts folder's list behind GET /content/post
+    // The posts folder's list behind GET /content/posts
     if (target.includes('/git/trees/')) return folderList(target, settings);
 
     // The single-file read/write behind POST /admin/repo/content and the post
-    // body behind GET /content/post
+    // body behind GET /content/posts
     if (target.includes('/contents/')) {
       const filePath = decodeURIComponent(target.split('/contents/')[1]);
 
@@ -233,9 +240,9 @@ function githubDouble(options) {
       return jsonResponse(200, { content: { path: filePath } });
     }
 
-    // The Git Trees commit behind POST /admin/post
-    if (target.includes('/git/ref/')) return jsonResponse(200, { ref: 'refs/heads/master', object: { sha: 'base-commit-sha' } });
-    if (target.includes('/git/commits/')) return jsonResponse(200, { tree: { sha: 'base-tree-sha' } });
+    // The Git Trees commit behind POST /admin/posts, on the head each branch has of its own
+    if (target.includes('/git/ref/')) return jsonResponse(200, { object: { sha: `head-of-${decodeURIComponent(target).split('/git/ref/heads/')[1]}` } });
+    if (target.includes('/git/commits/')) return jsonResponse(200, { tree: { sha: `tree-of-${target.split('/git/commits/')[1]}` } });
     if (target.endsWith('/git/blobs')) return jsonResponse(201, { sha: `blob-sha-${++blobs}` });
     if (target.endsWith('/git/trees')) return jsonResponse(201, { sha: 'new-tree-sha' });
     if (target.endsWith('/git/commits')) return jsonResponse(201, { sha: 'new-commit-sha' });
@@ -248,7 +255,29 @@ function githubDouble(options) {
     return jsonResponse(404, { message: `No double for ${method} ${target}` });
   };
 
-  return { fetch: fetchDouble, calls: calls };
+  return { fetch: fetchDouble, calls: calls, pictures };
+}
+
+/**
+ * A GitHub that answers one kind of call the case's way, and every other one as before. The log
+ * holds them all.
+ *
+ * @param {object} github - A githubDouble() result.
+ * @param {function(object): boolean} matches - A question about one entry of the log, as _github-repo.js names them.
+ * @param {function(): Response} answer - The reply, as its refuse() makes one.
+ * @returns {{ fetch: Function, calls: Array<object> }} The fetch seam and the same call log.
+ */
+function answeredAs(github, matches, answer) {
+  const fetch = async (url, init) => {
+    const call = callOf(url, init);
+    if (!matches(call)) return github.fetch(url, init);
+
+    github.calls.push(call);
+
+    return answer();
+  };
+
+  return { fetch, calls: github.calls };
 }
 
 /**
@@ -336,12 +365,41 @@ function postsAt(...filePaths) {
  * @returns {Promise<{ sent: object, calls: Array<object> }>} What it sent and what GitHub saw.
  */
 async function readAgainst(targets, settings, github, brand) {
-  const omega = await cmsOmega(targets, brand);
+  return { sent: await readOn(await cmsOmega(targets, brand), settings, github), calls: github.calls };
+}
+
+/** Run the read route on an instance, and answer what it sent. */
+async function readOn(omega, settings, github) {
   const { ctx, sent } = routeContext(omega);
 
   await withGithub(github, () => readPost({ ctx, omega, data: settings, analytics: { event() {} } }));
 
-  return { sent, calls: github.calls };
+  return sent;
+}
+
+/**
+ * A GitHub with the backend's own content route in front of it: an edit reads the post there, a
+ * server of its own, so its answer here is the real read's, on the same instance.
+ *
+ * @param {object} omega - The instance.
+ * @param {object} github - A githubDouble().
+ * @returns {{ fetch: Function, asked: string[] }} The fetch seam, and each address the read was asked for.
+ */
+function withOwnRead(omega, github) {
+  const asked = [];
+
+  const fetch = async (url, init) => {
+    if (!String(url).includes('/omega/content/posts')) return github.fetch(url, init);
+
+    const query = Object.fromEntries(new URL(url).searchParams);
+    asked.push(query.url);
+
+    const { code, body } = await readOn(omega, query, github);
+
+    return typeof body === 'string' ? new Response(body, { status: code }) : jsonResponse(code, body);
+  };
+
+  return { fetch, asked };
 }
 
 /**
@@ -373,24 +431,11 @@ async function createAgainst(targets, overrides, { now = NOW, user = ADMIN_USER,
 async function editAgainst(existing, overrides, { user = ADMIN_USER, brand, github = githubDouble({ contents: postsAt(existing) }) } = {}) {
   const omega = await cmsOmega(ONE_WEBSITE, brand);
   const { ctx, sent } = routeContext(omega);
-  let asked;
-
-  // The route reads the post through the backend's own content route, a server of its own:
-  // its answer here is the real read's, over the same GitHub
-  const fetch = async (url, init) => {
-    if (!String(url).includes('/omega/content/post')) return github.fetch(url, init);
-
-    const query = Object.fromEntries(new URL(url).searchParams);
-    asked = query.url;
-
-    const { sent: read } = await readAgainst(ONE_WEBSITE, query, github, brand);
-
-    return typeof read.body === 'string' ? new Response(read.body, { status: read.code }) : jsonResponse(read.code, read.body);
-  };
+  const { fetch, asked } = withOwnRead(omega, github);
 
   await withGithub({ fetch }, () => editPost({ ctx, omega, user, data: { url: 'https://acme.com/blog/a-post', body: 'The edited body.', ...overrides }, analytics: { event() {} } }));
 
-  return { sent, calls: github.calls, asked };
+  return { sent, calls: github.calls, asked: asked.at(-1) };
 }
 
 /**
@@ -409,25 +454,21 @@ async function writeAgainst(omega, settings, { user = ADMIN_USER, github = githu
   return { sent, calls: github.calls, settings: settings };
 }
 
-/** The env of a deployed backend. With a GCLOUD_PROJECT it would point the process's own console elsewhere. */
-const DEPLOYED = { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined };
-
 /**
- * Run one CMS route for a brand with these targets, as the request pipeline does: its schema
- * reads the request first, and what the schema or the route refuses is answered with its own
- * code. A field no schema declares still reaches the route, so a case can hand it one.
+ * Run one CMS route on an instance, as the request pipeline does: its schema reads the request
+ * first, and what the schema or the route refuses is answered with its own code. A field no
+ * schema declares still reaches the route, so a case can hand it one.
  *
- * @param {string} file - The route's file, as `admin/post/get.js`, which is its schema's too.
- * @param {object} targets - The `targets` map, as brandConfig() takes it.
+ * @param {object} omega - The instance.
+ * @param {string} file - The route's file, as `admin/posts/get.js`, which is its schema's too.
  * @param {object} data - The request data.
- * @param {object} options - `{ github }` the repo behind it (_github-repo.js), `{ user }` the caller, `{ brand, env }` as cmsOmega() takes them.
+ * @param {object} options - `{ github }` the repo behind it (_github-repo.js), `{ user }` the caller.
  * @returns {Promise<{ sent: object, calls: Array<object>, events: Array<Array>, logs: string[] }>} What it sent, what GitHub saw of this run alone, each analytics event, and each line it logged.
  */
-async function runAgainst(file, targets, data, { github, user = ADMIN_USER, brand, env }) {
+async function runOn(omega, file, data, { github, user = ADMIN_USER }) {
   // Loaded here, so a suite loads no route it does not run
   const [route, schema] = ['routes', 'schemas'].map((folder) => loadHandler(require.resolve(`../../dist/omega/${folder}/${file}`)));
-  const omega = await cmsOmega(targets, brand, env);
-  const { ctx, sent, logs } = routeContext(omega);
+  const { ctx, sent, logs } = routeContext(omega, { now: NOW });
   const earlier = github.calls.length;
   const events = [];
   const { data: declared, error } = validate(schema(), data);
@@ -435,16 +476,21 @@ async function runAgainst(file, targets, data, { github, user = ADMIN_USER, bran
   if (error) {
     ctx.respond(error, { code: 400 });
   } else {
-    await withGithub(github, () => route({ ctx, omega, user, data: { ...data, ...declared }, analytics: { event: (...event) => events.push(event) } }))
+    await withGithub(withOwnRead(omega, github), () => route({ ctx, omega, user, data: { ...data, ...declared }, analytics: { event: (...event) => events.push(event) } }))
       .catch((e) => ctx.respond(e, { code: e.code }));
   }
 
   return { sent, calls: github.calls.slice(earlier), events, logs };
 }
 
-/** `runAgainst()` for the delete of a post, on a deployed backend unless a case names another env: it deletes on no other. */
+/** `runOn()` for a brand with these targets, `{ brand, env }` among the options as cmsOmega() takes them. */
+async function runAgainst(file, targets, data, { brand, env, ...options }) {
+  return runOn(await cmsOmega(targets, brand, env), file, data, options);
+}
+
+/** `runAgainst()` for the delete of a post. */
 function deleteAgainst(targets, data, options) {
-  return runAgainst('admin/post/delete.js', targets, data, { env: DEPLOYED, ...options });
+  return runAgainst('admin/posts/delete.js', targets, data, options);
 }
 
 module.exports = {
@@ -453,14 +499,18 @@ module.exports = {
   BLOGGER_USER,
   ONE_WEBSITE,
   TWO_WEBSITES,
+  POST_SETTINGS,
   EXISTING_POST,
   brandConfig,
   cmsOmega,
+  routeContext,
   answerOf,
   jsonResponse,
   folderReply,
   callOf,
   githubDouble,
+  answeredAs,
+  withGithub,
   postFile,
   postsAt,
   readAgainst,
@@ -468,6 +518,7 @@ module.exports = {
   editAgainst,
   writeAgainst,
   DEPLOYED,
+  runOn,
   runAgainst,
   deleteAgainst,
 };

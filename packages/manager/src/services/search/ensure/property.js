@@ -6,14 +6,16 @@
  * Google returns the same token until it's used), add the TXT record via
  * Cloudflare (other google-site-verification records at the same name stay,
  * since each proves the domain to some account), verify, then add the property,
- * each only when the one before was made. A terminal run waits until DNS
- * propagates; any other asks Google ONCE and warns, and the rerun converges.
+ * each only when the one before was made. In an active zone the run waits until DNS
+ * propagates, up to a limit; nobody sees a record of any other zone, so there it warns.
  */
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
-const { writeWhenReady } = require('../../../lib/write-when-ready.js');
+const { finishWith } = require('../../../lib/run-gates.js');
+const { writeWhenReady, DNS_LIMIT_MS } = require('../../../lib/write-when-ready.js');
 const { alreadyThere } = require('../../cloud/lib/refusals.js');
 const { listAll } = require('../../edge/lib/cloudflare-api.js');
+const { runZone, isActive } = require('../../edge/lib/run-zone.js');
 
 // Google answers this when the domain was verified by an earlier attempt
 const isAlreadyVerified = (error) => error.message.includes('already verified')
@@ -43,7 +45,7 @@ module.exports = async function ensureProperty(context) {
     throw new Error('No verification token received from Google Site Verification');
   }
 
-  const { warning, stands } = await ensureTokenRecord(context, token);
+  const { warning, stands, zone } = await ensureTokenRecord(context, token);
   if (warning) return warning;
   if (!stands && !options.dryRun) return;
 
@@ -51,11 +53,12 @@ module.exports = async function ensureProperty(context) {
     what: `verify ${domain} at Google`,
     write: () => writeWhenReady(() => api.verifySite(domain, 'DNS_TXT', 'INET_DOMAIN'), {
       options,
-      waits: isSpreading,
+      waits: (error) => isActive(zone) && isSpreading(error),
       message: 'Waiting for DNS propagation',
+      limitMs: DNS_LIMIT_MS,
     }),
     known: (error) => isAlreadyVerified(error)
-      || (isSpreading(error) ? 'the verification record is likely still spreading: rerun in a few minutes' : undefined),
+      || (isSpreading(error) ? `the verification record is likely still spreading; ${finishWith('search')}` : undefined),
   });
   if (!verified && !options.dryRun) return;
 
@@ -76,8 +79,8 @@ module.exports = async function ensureProperty(context) {
  *
  * @param {object} context - Handler context
  * @param {string} token - Google's verification token
- * @returns {Promise<{ stands: boolean, warning?: object }>} Whether the record is there, or
- *   the step's warned return when there is no zone to write it in
+ * @returns {Promise<{ stands: boolean, zone?: object, warning?: object }>} Whether the record is
+ *   there and the zone it is for, or the step's warned return when there is no zone to write it in
  */
 async function ensureTokenRecord(context, token) {
   const { cloudflareApi, domain, apexDomain } = context;
@@ -88,10 +91,10 @@ async function ensureTokenRecord(context, token) {
     return { stands: false, warning: { status: 'warned', reason: 'no CLOUDFLARE_TOKEN: add the verification TXT record by hand', output: { property: { manualRecord: { name: domain, type: 'TXT', content: token } } } } };
   }
 
-  const zone = await cloudflareApi.getZoneByName(apexDomain);
+  const zone = await runZone(context, apexDomain);
   if (!zone) {
-    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)}: rerun once the cloudflare service creates it`);
-    return { stands: false, warning: { status: 'warned', reason: 'no Cloudflare zone yet', output: { property: { note: 'no Cloudflare zone yet' } } } };
+    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)}: the edge service makes it, then ${finishWith('search')}`);
+    return { stands: false, warning: { status: 'warned', reason: `no Cloudflare zone yet: the edge service makes it, then ${finishWith('search')}`, output: { property: { note: 'no Cloudflare zone yet' } } } };
   }
 
   const records = await listAll(cloudflareApi, `/zones/${zone.id}/dns_records?type=TXT&per_page=100`);
@@ -100,7 +103,7 @@ async function ensureTokenRecord(context, token) {
 
   if (held) {
     console.log(`      ${chalk.dim('→')} Verification TXT record already in place`);
-    return { stands: true };
+    return { stands: true, zone };
   }
 
   const added = await change(context, {
@@ -116,5 +119,5 @@ async function ensureTokenRecord(context, token) {
       }),
     }),
   });
-  return { stands: Boolean(added) };
+  return { stands: Boolean(added), zone };
 }

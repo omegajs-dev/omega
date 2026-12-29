@@ -107,7 +107,7 @@ class Omega {
     // omega-properties processed on every response (server usage → bindings)
     this._request = createRequest({
       getApiUrl: () => this.getApiUrl(),
-      getIdToken: (force) => this.auth.getIdToken(force),
+      getIdToken: (force, uid) => this.auth.getIdToken(force, uid),
       hasBackend: () => this.config.backend,
       onProperties: (properties) => mergeUsageIntoBindings(this.bindings, properties),
       // A 401 is the third moment of doubt: the backend refused this

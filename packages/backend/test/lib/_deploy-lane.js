@@ -1,13 +1,16 @@
 /**
  * A backend target to deploy, and the deploy run on it as on a laptop, over stand-in
- * cloud tools that note how they were run and a registry on this machine for the real
- * npm that locks an upload, so nothing leaves this machine.
+ * cloud tools that note how they were run, a stand-in for Google's answer about the
+ * project's images, and a registry on this machine for the real npm that locks an
+ * upload, so nothing leaves this machine. Loading this file puts that answer in place, for
+ * the suite's own process and for each verb it starts.
  * `_`-prefixed: a helper, never a suite.
  */
+const { generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { mkTmp, ownEnv, captureConsole } = require('@omega.js/backend/test');
+const { mkTmp, ownEnv, applyEnv, captureConsole } = require('@omega.js/backend/test');
 const { FIREBASE_VERSION, firebaseScript } = require('./_firebase-stand-in.js');
 const frameworkPackage = require('../../package.json');
 const DeployCommand = require('../../dist/cli/commands/deploy.js');
@@ -22,8 +25,44 @@ const PROJECT = 'demo-fixture';
 // Each framework peer to the lowest version its range takes, the one `lockBrand` locks
 const LOCKED_PEERS = Object.fromEntries(Object.entries(frameworkPackage.peerDependencies).map(([name, range]) => [name, range.replace('^', '')]));
 
-// The Admin account's key as the target holds it, with no key in it
-const SERVICE_ACCOUNT = JSON.stringify({ type: 'service_account', project_id: PROJECT, client_email: `firebase-adminsdk-fixture@${PROJECT}.iam.gserviceaccount.com` });
+// The Admin account's key as the target holds it, made up here
+const DEPLOY_ACCOUNT = `firebase-adminsdk-fixture@${PROJECT}.iam.gserviceaccount.com`;
+const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+const SERVICE_ACCOUNT = JSON.stringify({ type: 'service_account', project_id: PROJECT, client_email: DEPLOY_ACCOUNT, private_key: privateKey });
+
+// The project's store of images, with the rule that clears old ones, which a deploy stops without
+const IMAGE_STORE = { format: 'DOCKER', cleanupPolicies: { 'firebase-functions-cleanup': { id: 'firebase-functions-cleanup', action: 'DELETE', condition: { tagState: 'ANY', olderThan: '86400s' } } } };
+
+/**
+ * A `fetch` that answers what a deploy asks Google itself: a token for the account that signed the ask, and
+ * the project's store of images. It closes over nothing, so a verb in a process of its own takes it as text.
+ * @param {{ store: object|null, asked: object[] }} google - The store, null for none, and each look at it, added
+ *   here as `{ by, path }`: the account that asked, and the path
+ * @param {typeof fetch} passOn - What takes every other address
+ * @returns {typeof fetch}
+ */
+function googleFetch(google, passOn) {
+  return async (input, init = {}) => {
+    const { host, pathname } = new URL(input.url ?? input);
+    if (host === 'oauth2.googleapis.com') {
+      const [, claims] = new URLSearchParams(init.body).get('assertion').split('.');
+      return Response.json({ access_token: JSON.parse(Buffer.from(claims, 'base64url')).iss, expires_in: 3600 });
+    }
+    if (host !== 'artifactregistry.googleapis.com') return passOn(input, init);
+
+    google.asked.push({ by: new Headers(init.headers).get('authorization').replace('Bearer ', ''), path: pathname });
+    return google.store
+      ? Response.json({ name: pathname.replace(/^\/v\w+\//, ''), ...google.store })
+      : Response.json({ error: { code: 404, status: 'NOT_FOUND', message: 'Requested entity was not found.' } }, { status: 404 });
+  };
+}
+
+// The deploy takes no `fetch`, so only the process can hold this one, and a verb in its own is started with it
+const google = { store: IMAGE_STORE, asked: [] };
+globalThis.fetch = googleFetch(google, globalThis.fetch);
+const preload = path.join(mkTmp('omega-deploy-google-'), 'google.js');
+fs.writeFileSync(preload, `globalThis.fetch = (${googleFetch})(${JSON.stringify(google)}, globalThis.fetch);\n`);
+applyEnv({ NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require ${preload}`].filter(Boolean).join(' ') });
 
 /**
  * What `firebase functions:list --json` answers for a project.
@@ -144,12 +183,14 @@ function targetDir({ brandRoot, version = '0.0.0', shared, refused, project, ind
  * @param {object} t - The case
  * @param {string} dir - The target
  * @param {object} argv - The verb's flags
- * @param {{ list?: object, tools?: object, upload?: string }} [options] - `list` and `tools` as `cloudTools` takes
- *   them, and `upload` as `firebaseUploading` does; `shell` then holds no `firebase` command
- * @returns {Promise<{ output: string, shell: string[], exitCode: number|undefined }>} A run that throws rejects with
- *   its own error, which carries `shell` too
+ * @param {{ list?: object, tools?: object, upload?: string, store?: object|null }} [options] - `list` and `tools` as
+ *   `cloudTools` takes them, and `upload` as `firebaseUploading` does; `shell` then holds no `firebase` command.
+ *   `store` is the project's store of images, null for none (one with its rule by default)
+ * @returns {Promise<{ output: string, shell: string[], asked: object[], exitCode: number|undefined }>} `asked` is each look
+ *   at the store, as `googleFetch` notes it. A run that throws rejects with its own error, which carries `shell` and `asked` too
  */
-async function runDeploy(t, dir, argv, { list, tools, upload } = {}) {
+async function runDeploy(t, dir, argv, { list, tools, upload, store = IMAGE_STORE } = {}) {
+  Object.assign(google, { store, asked: [] });
   const settings = npmSettings(await targetRegistry(t));
   const lines = captureConsole(t, ['log', 'warn', 'error']);
   const { PATH, ran } = cloudTools(list, tools);
@@ -166,10 +207,10 @@ async function runDeploy(t, dir, argv, { list, tools, upload } = {}) {
 
   try {
     const exitCode = await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {}, env }).execute();
-    return { output: lines.slice(start).join('\n'), shell: ran(), exitCode };
+    return { output: lines.slice(start).join('\n'), shell: ran(), asked: google.asked, exitCode };
   } catch (error) {
-    throw Object.assign(error, { shell: ran() });
+    throw Object.assign(error, { shell: ran(), asked: google.asked });
   }
 }
 
-module.exports = { PROJECT, SERVICE_ACCOUNT, LOCKED_PEERS, listing, cloudTools, firebaseUploading, targetRegistry, npmSettings, lockBrand, targetDir, runDeploy };
+module.exports = { PROJECT, DEPLOY_ACCOUNT, SERVICE_ACCOUNT, IMAGE_STORE, LOCKED_PEERS, listing, cloudTools, firebaseUploading, targetRegistry, npmSettings, lockBrand, targetDir, runDeploy };

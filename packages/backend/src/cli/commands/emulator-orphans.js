@@ -12,7 +12,7 @@
 
 // Libraries
 const powertools = require('node-powertools');
-const { isPortFree } = require('@omega.js/config');
+const { isPortFree, isPortQuiet } = require('@omega.js/config');
 // ONE snapshot of every process on the machine, read once: two `ps` calls describe
 // two moments. STOP_GRACE_MS lives in devkit's process-tree, where the emulator command reads it too,
 // so both grant SIGTERM the same grace.
@@ -34,9 +34,9 @@ const HUB_VERB = /\bemulators:(start|exec)\b/;
 // came from a node v22 install beside a v24 one.
 const FUNCTIONS_WORKER = /firebase-tools\/lib\/emulator\/functionsEmulatorRuntime\b/;
 
-// The functions DISCOVERY server: a hub that dies while it reads the manifest
-// leaves this one holding a random port. Only a node RUNNING one of its two
-// entry paths matches. A space may precede the path as well as a slash: a hub
+// The functions DISCOVERY server: a firebase started by hand reads the manifest over a
+// port, and leaves this one holding it when it dies meanwhile. Only a node RUNNING one of
+// its two entry paths matches. A space may precede the path as well as a slash: a firebase
 // started inside the functions source spawns it with a bare relative path.
 const NODE_BIN = /(^|\/)node\s/;
 const FUNCTIONS_DISCOVERY_BIN = /(^|[\s/])node_modules\/\.bin\/firebase-functions(\s|$)/;
@@ -274,7 +274,8 @@ async function reapMachineOrphans({
   readTable = () => readProcessTableText({ env }),
   readProcess = (pid) => readProcessRow(pid, { env }),
   kill = process.kill,
-  isFree = isPortFree,
+  // Asked ahead of the allocation, so another run may have picked the port by now
+  isFree = isPortQuiet,
   log = () => {},
   graceMs = STOP_GRACE_MS,
 } = {}) {

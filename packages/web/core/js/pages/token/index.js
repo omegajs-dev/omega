@@ -5,7 +5,7 @@
 import omega from '@omega.js/web/runtime';
 import { replaceChildren } from '@omega.js/client/modules/dom.js';
 import { isLoopback } from '@omega.js/client/modules/loopback.js';
-import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
+import { PERSON_CHANGED, WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { shownLink } from '@omega.js/client/modules/shown-link.js';
 import { forgetSignIn } from '__main_assets__/js/libs/auth/arrival.js';
 import { followReturnUrl, readReturnUrl, switchAccount } from '__main_assets__/js/libs/auth/return-url.js';
@@ -109,7 +109,8 @@ export default function () {
   const url = new URL(window.location.href);
   const params = url.searchParams;
 
-  // Set once the person has answered: the question never comes back on this page
+  // Set once the person has answered: the question never comes back on this page, unless
+  // their "Allow" was refused (askAgain)
   let answered = false;
 
   // The account on screen in the question, null while the question is not there
@@ -139,22 +140,25 @@ export default function () {
 
     // Every state, not the first alone: the account can change in another tab while
     // the question stands, and the one shown is the one "Allow" acts for. Never a saved one
-    omega.auth.listen({ saved: false }, async ({ user }) => {
-      if (answered) {
-        return;
-      }
-
-      // Should not happen since page requires auth, but just in case
-      if (!user.authenticated) {
-        showError(NOT_SIGNED_IN);
-        return;
-      }
-
-      if (await isClearedFor(user)) {
-        ask(user);
-      }
-    });
+    omega.auth.listen({ saved: false }, ({ user }) => follow(user));
   });
+
+  // Ask for this account, once the question may stand for it
+  async function follow(user) {
+    if (answered) {
+      return;
+    }
+
+    // Should not happen since page requires auth, but just in case
+    if (!user.authenticated) {
+      showError(NOT_SIGNED_IN);
+      return;
+    }
+
+    if (await isClearedFor(user)) {
+      ask(user);
+    }
+  }
 
   // Whether the question may stand for this account: every app and every program signs in
   // here, so the person agrees to the terms first. One who has not is on the way to /agree
@@ -248,9 +252,26 @@ export default function () {
     try {
       await (isOauth(params) ? sendCode() : sendToken());
     } catch (error) {
+      if (error.code === PERSON_CHANGED) {
+        await askAgain(error);
+        return;
+      }
+
       logger.error('Error generating token:', error);
       showError(error.message || 'Failed to generate token. Please try again.');
     }
+  }
+
+  // Somebody else signed in while the question stood, so its "Allow" gave nothing away. Whoever
+  // is here once no sign-in is on its way is asked anew, the same person come back included
+  async function askAgain(error) {
+    omega.utilities.showNotification(error.message, { type: 'warning', timeout: 8000 });
+    clearStatus();
+
+    const user = await omega.auth.getUser();
+
+    answered = false;
+    await follow(user);
   }
 
   // Nothing is given away. An OAuth program hears so the way OAuth says it.

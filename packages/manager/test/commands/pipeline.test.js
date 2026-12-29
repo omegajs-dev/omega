@@ -209,8 +209,8 @@ describe('pipeline', () => {
   }
 
   test("pipeline: a custom-mode backend's own `deploy` script starts with its target's keys, the production overlay over the base", () => {
-    // The one service with no operation: a walk of it reaches nothing
-    const { status, output, held } = runDeployLeg('--service=disperse');
+    // It steps aside without its flag, so the walk ahead of the deploy reaches nothing
+    const { status, output, held } = runDeployLeg('--service=migrations');
 
     assert.strictEqual(status, 0, output);
     assert.deepStrictEqual(held, { BRAND_PROBE: 'production', GOOGLE_ANALYTICS_SECRET: 'made-up' });

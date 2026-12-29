@@ -315,7 +315,7 @@ async function startLocalHttpsProxy({ port, targetPort, certs, log = NOOP }) {
   });
 
   // The check covers what the listen cannot show: on macOS a program on 127.0.0.1 alone and this server
-  // share a port with no error. TCP alone: a UDP socket on it may be this run's own hold
+  // share a port with no error. TCP alone, which is all this server needs
   if (!(await isTcpPortFree(port))) throw lostPortError(port, 'https');
   await new Promise((resolve, reject) => {
     front.once('error', () => reject(lostPortError(port, 'https')));

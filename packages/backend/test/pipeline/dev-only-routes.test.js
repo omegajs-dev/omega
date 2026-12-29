@@ -85,19 +85,10 @@ describe('Development-only route folder gate', () => {
     }
   });
 
-  test('test/health is no carve-out either — the folder gate has none', async () => {
-    // @omega.js/manager's live API check on a PRODUCTION host reads the REAL
-    // `routes/health` route (covered by test/routes/health.test.js), so the
-    // folder gate carries no exception list and no mechanism for one.
-    assert.strictEqual(pipeline.DEV_ONLY_ROUTE_EXCEPTIONS, undefined, 'the exception mechanism is gone, not just emptied');
-
-    assert.strictEqual(isDevOnlyRouteBlocked('test/health', await resolvedEnvironment('production')), true, 'the old probe path is refused in production like every other test route');
-  });
-
   test('routes outside the folder are never gated', async () => {
     const environment = await resolvedEnvironment('production');
 
-    for (const route of ['', 'user/sign-up', 'payments/intent', 'general/uuid', 'testing/thing', 'contest']) {
+    for (const route of ['', 'user/sign-up', 'payments/intent', 'uuids', 'testing/thing', 'contest']) {
       assert.strictEqual(isDevOnlyRouteBlocked(route, environment), false, `${route || '<root>'} is a real route and must answer in production`);
     }
   });
@@ -142,7 +133,7 @@ describe('Development-only route folder gate', () => {
   });
 
   test('ordinary route paths are not mistaken for an escape', async () => {
-    for (const route of ['', 'test/usage', './test/usage', 'x/../test/usage', 'user/sign-up', 'general/uuid', 'items/export']) {
+    for (const route of ['', 'test/usage', './test/usage', 'x/../test/usage', 'user/sign-up', 'uuids', 'items/export']) {
       assert.strictEqual(isRouteOutsideRoutesDir(route), false, `${route || '<root>'} stays inside the routes directory`);
     }
   });

@@ -72,12 +72,10 @@ describe('repo-signed-out', () => {
     assert.ok(String(result.error).includes(INSTALL_LINE), result.error);
   });
 
-  test('the journey lane allows no repo service error', () => {
-    const text = jetpack.read(JOURNEY);
-    const allowed = /allowedServiceErrors:\s*\[([^\]]*)\]/.exec(text);
+  test('the journey lane allows no service error, the repo one included', () => {
+    const allowed = /allowedServiceErrors:\s*\[([^\]]*)\]/.exec(jetpack.read(JOURNEY));
 
     assert.ok(allowed, 'the journey lane declares its allowed service errors');
-    const names = [...allowed[1].matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1]);
-    assert.ok(!names.includes('repo'), `allowed: ${names.join(', ')}`);
+    assert.strictEqual(allowed[1].trim(), '');
   });
 });

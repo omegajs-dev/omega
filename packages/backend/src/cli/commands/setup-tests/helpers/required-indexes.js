@@ -27,7 +27,7 @@ module.exports = [
     ],
   },
 
-  // POST /admin/notification — send to filtered users
+  // POST /admin/notifications: send to filtered users
   // Query: .where('tags', 'array-contains-any', tags).where('owner', '==', owner)
   {
     collectionGroup: 'notifications',
@@ -85,7 +85,7 @@ module.exports = [
     ],
   },
 
-  // GET /marketing/campaign — list by type + sendAt range
+  // GET /marketing/campaigns: list by type + sendAt range
   // Query: .where('type', '==', type).where('sendAt', '>=', start).where('sendAt', '<=', end)
   {
     collectionGroup: 'marketing-campaigns',

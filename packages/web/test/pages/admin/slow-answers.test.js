@@ -3,8 +3,8 @@
  * A record that filled the dialog or the view of another one would be stored in it by "Save".
  *
  * The real page modules over their layouts' markup, the admin signed in through the real client and
- * the real SDK. The database is a cloud, so its reads and writes are stood in for, and the case lets
- * each go when it wants.
+ * the real SDK. The database is a cloud, so its reads are stood in for, and the case lets each go
+ * when it wants, as it does the backend's answer to a save.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -23,7 +23,7 @@ const wait = { timeout: SPAWN_TIMEOUT };
  *   be read, and the documents of a collection by its name.
  * @param {object} [routes] - The backend's answers.
  * @returns {Promise<object>} The page, with `letGo(path)`: the database answers what was asked of it, and the page has heard
- *   it. `refuse(path)` is an answer that it could not. `saved()` is what the page sent there, each with its path.
+ *   it.
  */
 async function adminPage(name, answers, routes) {
   const opened = await brandPage({
@@ -49,7 +49,6 @@ async function adminPage(name, answers, routes) {
     await omega.firestore._ensureInitialized();
 
     window.asked = {};
-    window.saved = [];
     const ask = (at) => new Promise((resolve) => { window.asked[at] = resolve; });
     const snapshotOf = (id, data) => ({ id, exists: () => data !== undefined, data: () => data });
     Object.assign(omega.firestore._firestoreMethods, {
@@ -64,10 +63,6 @@ async function adminPage(name, answers, routes) {
         await ask(at);
         return { empty: false, docs: Object.entries(held[at]).map(([id, data]) => snapshotOf(id, data)) };
       },
-      async setDoc(ref, data) {
-        window.saved.push({ at: ref.path, data });
-        await ask(ref.path);
-      },
     });
     await admin.default();
   }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD }, answers);
@@ -75,8 +70,6 @@ async function adminPage(name, answers, routes) {
   return {
     ...opened,
     letGo: (at) => call((loaded, given) => { window.asked[given](); }, at),
-    refuse: (at) => call((loaded, given) => { window.asked[given](Promise.reject(new Error('The database is down'))); }, at),
-    saved: () => call(() => window.saved),
   };
 }
 
@@ -84,6 +77,7 @@ describe('admin-slow-answers', () => {
   const [ADA, BOB] = ['u-ada', 'u-bob'];
   const USERS = [ADA, BOB].map((uid) => ({ uid, email: `${uid}@brand.test`, plan: 'basic' }));
   const TOKEN = 'POST /omega/user/token';
+  const CHANGE = 'PUT /omega/admin/users';
 
   // Each dialog of the users page: the button of a row that opens it
   const DIALOGS = {
@@ -97,17 +91,20 @@ describe('admin-slow-answers', () => {
    * @param {string} dialog - Its key in DIALOGS.
    * @param {Object<string, null>} [records] - The database's answers over the records of both.
    * @returns {Promise<object>} `open(uid)` and `close()`, which wait until the dialog has, `answer(uid)`, which lets go of
-   *   what was asked about a user, `answered()`, which waits until the page has heard every answer, and `holds()`, the
-   *   users whose record or link stands in the dialog.
+   *   what was asked about a user, `answered()`, which waits until the page has heard every answer, `holds()`, the users
+   *   whose record or link stands in the dialog, and `answerChange(answer)`, the backend's to every change of a user,
+   *   which waits until then.
    */
   async function dialogOf(dialog, records) {
+    const change = Promise.withResolvers();
     const links = Object.fromEntries([ADA, BOB].map((uid) => [uid, Promise.withResolvers()]));
     const opened = await adminPage('users', {
-      ...Object.fromEntries([ADA, BOB].map((uid) => [`users/${uid}`, { subscription: { product: { id: `record-of-${uid}` } } }])),
+      ...Object.fromEntries([ADA, BOB].map((uid) => [`users/${uid}`, { subscription: { product: { id: `record-of-${uid}` }, status: 'active' } }])),
       ...records,
     }, {
       'GET /omega/admin/users': { json: { users: USERS } },
       [TOKEN]: async ({ body }) => { await links[body.uid].promise; return { json: { token: `record-of-${body.uid}` } }; },
+      [CHANGE]: () => change.promise,
     });
     const { call, page, letGo } = opened;
     await page.waitForSelector(DIALOGS[dialog], wait);
@@ -129,6 +126,7 @@ describe('admin-slow-answers', () => {
         if (dialog !== 'signin-as-modal') await letGo(`users/${uid}`);
       },
       answered: () => call(({ visit }) => visit.answered()),
+      answerChange: change.resolve,
       holds: () => call((loaded, id, uids) => {
         const $dialog = document.getElementById(id);
         const held = [$dialog.textContent, ...[...$dialog.querySelectorAll('input')].map(({ value }) => value)].join('\n');
@@ -167,48 +165,54 @@ describe('admin-slow-answers', () => {
   /** Press what `selector` finds, `index` counting them. */
   const press = ({ call }, selector, index = 0) => call((loaded, found, at) => { document.querySelectorAll(found)[at].click(); }, selector, index);
 
-  const SAVE = '#user-edit-form button[type="submit"]';
-  const plansSaved = async ({ saved }) => (await saved()).map(({ at, data }) => [at, data.subscription.product.id]);
+  /** Type a plan over the one in the edit dialog, and press "Save". */
+  async function savePlan(opened, plan) {
+    await opened.call((loaded, typed) => { document.getElementById('edit-plan').value = typed; }, plan);
+    await press(opened, '#user-edit-form button[type="submit"]');
+  }
 
-  test('"Save" in the edit dialog of the users page sends nothing before the user\'s record is in', async () => {
+  /** That the page has asked the backend for these changes of a plan and for no other, an earlier one included. */
+  const assertAsked = (t, { requests }, ...plans) => t.waitFor(() => assert.deepStrictEqual(requests(CHANGE).map(({ body }) => [body.uid, body.plan]), plans), wait);
+
+  test('"Save" in the edit dialog of the users page sends nothing before the user\'s record is in', async (t) => {
     const opened = await dialogOf('user-edit-modal');
     await opened.open(ADA);
 
-    await press(opened, SAVE);
-    assert.deepStrictEqual(await plansSaved(opened), []);
+    await savePlan(opened, 'too early');
 
     await opened.answer(ADA);
-    await press(opened, SAVE);
-    assert.deepStrictEqual(await plansSaved(opened), [[`users/${ADA}`, `record-of-${ADA}`]]);
+    await savePlan(opened, 'premium');
+    await assertAsked(t, opened, [ADA, 'premium']);
   });
 
-  test('"Save" in the edit dialog of the users page sends nothing once the user\'s record could not be read, which the page says, and the next user can be saved', async () => {
+  test('"Save" in the edit dialog of the users page sends nothing once the user\'s record could not be read, which the page says, and the next user can be saved', async (t) => {
     const opened = await dialogOf('user-edit-modal', { [`users/${ADA}`]: null });
     await opened.open(ADA);
     await opened.answer(ADA);
 
-    await press(opened, SAVE);
-    assert.deepStrictEqual(await plansSaved(opened), []);
+    await savePlan(opened, 'for nobody');
     assert.deepStrictEqual(await opened.call(({ visit }) => visit.notifications()), [{ message: 'Failed to load user: The database is down', danger: true }]);
 
     await opened.close();
     await opened.open(BOB);
     await opened.answer(BOB);
-    await press(opened, SAVE);
-    assert.deepStrictEqual(await plansSaved(opened), [[`users/${BOB}`, `record-of-${BOB}`]]);
+    await savePlan(opened, 'premium');
+    await assertAsked(t, opened, [BOB, 'premium']);
   });
 
-  test('the edit dialog of the users page stays open on the next user, with what is typed there, once the save of the one before is answered', async () => {
+  test('the edit dialog of the users page stays open on the next user, with what is typed there, once the save of the one before is answered', async (t) => {
     const opened = await dialogOf('user-edit-modal');
     await opened.open(ADA);
     await opened.answer(ADA);
-    await press(opened, SAVE);
+    await savePlan(opened, 'premium');
+    await assertAsked(t, opened, [ADA, 'premium']);
     await opened.close();
     await opened.open(BOB);
     await opened.answer(BOB);
     await opened.call(() => { document.getElementById('edit-plan').value = 'typed for the next one'; });
 
-    await opened.letGo(`users/${ADA}`);
+    opened.answerChange({ json: { success: true, user: { uid: ADA, email: `${ADA}@brand.test`, plan: 'premium', roles: {} } } });
+    await opened.answered();
 
     assert.deepStrictEqual(await opened.call(() => ({
       isOpen: document.getElementById('user-edit-modal').classList.contains('show'), plan: document.getElementById('edit-plan').value,
@@ -268,6 +272,8 @@ describe('admin-slow-answers', () => {
     notifications: { 'doc-3': { of: 'notifications' } },
   };
 
+  const WRITE = 'POST /omega/admin/firestore';
+
   test('the explorer lists the collection that is open, however late the one before comes', async () => {
     const opened = await adminPage('firebase', COLLECTIONS);
     const { call, letGo } = opened;
@@ -281,7 +287,8 @@ describe('admin-slow-answers', () => {
   });
 
   test('the explorer keeps the document that is open as it is, however late the save of the one before is answered', async () => {
-    const opened = await adminPage('firebase', COLLECTIONS);
+    const write = Promise.withResolvers();
+    const opened = await adminPage('firebase', COLLECTIONS, { [WRITE]: () => write.promise });
     const { call, letGo } = opened;
     const shown = () => call(() => [document.getElementById('doc-detail-path').textContent, JSON.parse(document.getElementById('doc-json-content').textContent)]);
     await press(opened, '[data-collection="users"]');
@@ -293,7 +300,8 @@ describe('admin-slow-answers', () => {
     await press(opened, '#btn-back-to-list');
     await press(opened, '.btn-view-doc', 1);
 
-    await letGo('users/doc-1');
+    write.resolve({ json: { path: 'users/doc-1' } });
+    await call(({ visit }) => visit.answered());
 
     assert.deepStrictEqual(await shown(), ['users/doc-2', { of: 'users, too' }]);
     await press(opened, '#btn-back-to-list');
@@ -301,15 +309,27 @@ describe('admin-slow-answers', () => {
     assert.deepStrictEqual(await shown(), ['users/doc-1', { of: 'a save' }], 'and the list has what was saved');
   });
 
-  /** The explorer with a save of `users/doc-1` under way, its editor still open. */
+  /**
+   * The explorer with a save of `users/doc-1` under way, its editor still open.
+   * @returns {Promise<object>} The page, with `answerSave(answer)`, the backend's to every save, which waits until then; it
+   *   answers once the page has heard it.
+   */
   async function savingPage() {
-    const opened = await adminPage('firebase', COLLECTIONS);
+    const write = Promise.withResolvers();
+    const opened = await adminPage('firebase', COLLECTIONS, { [WRITE]: () => write.promise });
     await press(opened, '[data-collection="users"]');
     await opened.letGo('users');
     await press(opened, '.btn-view-doc', 0);
     await press(opened, '#btn-edit-doc');
     await press(opened, '#btn-save-doc');
-    return opened;
+
+    return {
+      ...opened,
+      async answerSave(answer) {
+        write.resolve(answer);
+        await opened.call(({ visit }) => visit.answered());
+      },
+    };
   }
 
   const anotherSignsIn = ({ call }) => call(({ visit }) => visit.signIn('bob@brand.test'));
@@ -338,7 +358,7 @@ describe('admin-slow-answers', () => {
     await press(opened, '#btn-edit-doc');
     await opened.call(() => { document.getElementById('doc-json-editor').value = 'typed since'; });
 
-    await opened.letGo('users/doc-1');
+    await opened.answerSave({ json: { path: 'users/doc-1' } });
 
     assert.deepStrictEqual(await opened.call(() => ({
       isOpen: !document.getElementById('doc-editor-wrapper').classList.contains('d-none'), holds: document.getElementById('doc-json-editor').value,
@@ -351,10 +371,10 @@ describe('admin-slow-answers', () => {
   ]) {
     test(`the explorer names the document of a save that fails once ${meanwhile}, in a notice`, async (t) => {
       const opened = await savingPage();
-      const { call, refuse } = opened;
+      const { call, answerSave } = opened;
       await goOn(opened);
 
-      await refuse('users/doc-1');
+      await answerSave({ status: 500, body: 'The database is down' });
 
       await t.waitFor(async () => assert.deepStrictEqual(await call(({ visit }) => visit.notifications()), [
         { message: 'Failed to save users/doc-1: The database is down', danger: true },

@@ -59,11 +59,13 @@ export function registerNotes({ omega, parse }) {
       return { notes: await list() };
     },
 
-    'notes:create': async ({ text }) => {
+    // `uid` is the person of the page that asks: with somebody else signed in here nothing is
+    // sent. A content script knows no person, and names none
+    'notes:create': async ({ text, uid }) => {
       requireUser();
       requireString(text, 'text');
 
-      const { note } = await omega.request(NOTES_ROUTE, { method: 'POST', body: { text: await parse(text) } });
+      const { note } = await omega.request(NOTES_ROUTE, { method: 'POST', uid, body: { text: await parse(text) } });
 
       if (count !== null) {
         setCount(count + 1);
@@ -72,11 +74,11 @@ export function registerNotes({ omega, parse }) {
       return { note };
     },
 
-    'notes:delete': async ({ id }) => {
+    'notes:delete': async ({ id, uid }) => {
       requireUser();
       requireString(id, 'id');
 
-      await omega.request(NOTES_ROUTE, { method: 'DELETE', body: { id } });
+      await omega.request(NOTES_ROUTE, { method: 'DELETE', uid, body: { id } });
 
       if (count !== null) {
         setCount(Math.max(0, count - 1));

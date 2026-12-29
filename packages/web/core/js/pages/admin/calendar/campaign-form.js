@@ -123,6 +123,8 @@ export function renderUtmFields() {
     $input.name = `campaign.utm.${key}`;
     $input.placeholder = key;
     $input.setAttribute('aria-label', key);
+    $input.setAttribute('autocapitalize', 'none');
+    $input.setAttribute('spellcheck', 'false');
     $column.append($input);
     return $column;
   }));

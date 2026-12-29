@@ -257,7 +257,7 @@ omega.icons;          // Font Awesome auto-render
 omega.motion;         // Motion engine behind the data-omega-* attributes
 
 // Helper methods
-omega.request('/omega/user/token', { method: 'POST' }); // API fetch with a fresh Bearer token
+omega.request('/omega/user/token', { method: 'POST' }); // API fetch with a fresh Bearer token, sent as the person the page shows or not at all
 omega.getEnvironment();                         // 'development' | 'testing' | 'production'
 omega.isDevelopment();                          // Also isProduction(), isTesting()
 omega.getFunctionsUrl();                        // Get Firebase Functions URL
@@ -347,7 +347,7 @@ await auth.signInWithEmailAndPassword('user@example.com', 'password');
 // Sign in with custom token (from backend)
 await auth.signInWithCustomToken('custom-jwt-token');
 
-// Get ID token for API calls
+// Get the ID token of the person the page shows, for API calls. With somebody else signed in it rejects
 const idToken = await auth.getIdToken();
 const freshToken = await auth.getIdToken(true); // Force refresh
 
@@ -446,6 +446,9 @@ if ((await auth.getUser()).active) { startExport(); }
 // ✅ Waits by itself. null with nobody signed in
 const token = await auth.getIdToken();
 ```
+
+- **A call goes out as the person the page shows, or not at all.** When somebody else has signed in, `omega.request()` and `auth.getIdToken()` reject with the code `person-changed`, and nothing is sent. The error's message can be shown as it is.
+- A press that waits before its call names who pressed: take `auth.user.uid` first, then `omega.request(path, { uid })`. All of it: [docs/client/modules.md](../../docs/client/modules.md#whom-a-call-goes-out-as).
 
 ### Data Binding System
 

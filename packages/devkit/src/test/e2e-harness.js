@@ -3,8 +3,8 @@
  * the backend emulator (personas seeded) and the website's real `omega dev`.
  * Nothing is built: `omega build` is always a PRODUCTION build, which never
  * connects to the emulator, while dev mode connects with zero flags.
- * Every CLASSIC port is HELD for the run, so both children bump onto fresh
- * ones and a live stack (or a port somebody else holds) is left alone.
+ * Both children run on TEST ports, 20,000 above the classic ones, so a live
+ * stack keeps its own and one that starts meanwhile finds them free.
  * An end-to-end suite skips by `e2eSkipReason`, awaits `boot()` in its `before`
  * and `teardown()` in its `after`; `launchBrowser()` and `preparePage(page)` wire
  * each page, and a case awaits a promise made in the page through `callPage(page, fn, ...args)`.
@@ -15,7 +15,6 @@ const { readPortsFile, resolvePorts, CLASSIC_PORTS } = require('@omega.js/config
 const { CI_FLAGS, isCI } = require('../ci.js');
 const { findTarget } = require('../omega-bin.js');
 const { startChild, stopChild } = require('./boot-child.js');
-const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('./port-hold.js');
 const { launchBrowser, closeChrome } = require('./browser.js');
 const { targetOfType } = require('./target-of-type.js');
 const { callPage } = require('./page-call.js');
@@ -143,7 +142,6 @@ class E2eHarness {
     this.targets = discoverTargets(brandRoot);
     this.logDir = options.logDir || path.join(brandRoot, 'test', 'e2e', '.logs');
 
-    this.hold = null;
     this.emulator = null;
     this.emulatorPorts = {};
     this.dev = null;
@@ -154,21 +152,19 @@ class E2eHarness {
   }
 
   /**
-   * Boot the full stack: hold the classic ports, start the emulator (with
-   * persona seeding), then the website's real dev server. Ports self-allocate
-   * past the held classics, and the emulator CLI publishes its resolved
-   * map through the ports file. Rejects naming the leg that failed.
+   * Boot the full stack: pick the website's port, start the emulator (with
+   * persona seeding), then the website's real dev server. The emulator CLI
+   * picks its own ports and publishes the resolved map through the ports file.
+   * Rejects naming the leg that failed.
    */
   async boot() {
-    await bootLeg('the classic ports are held so the stack boots beside a live dev', async () => {
-      this.hold = await holdClassicPorts();
+    await bootLeg('the website port is this run\'s own', async () => {
       // The website port is allocated HERE because the emulator needs it at
       // BOOT time: the backend builds its checkout confirmation URLs from
       // OMEGA_WEBSITE_PORT, and it starts first.
-      const { ports } = await resolvePorts({ wanted: { website: CLASSIC_PORTS.website } });
+      const { ports } = await resolvePorts({ wanted: { website: CLASSIC_PORTS.website }, env: this.childEnv });
       this.sitePort = ports.website;
-      const busy = this.hold.busy.length ? ` (busy, left alone: ${this.hold.busy.join(', ')})` : '';
-      return `held ${this.hold.held.length}/${CLASSIC_HOLD_PORTS.length}${busy}; website :${this.sitePort}`;
+      return `website :${this.sitePort}`;
     });
 
     // Boot the emulator (persona seeding happens inside `mgr emulator` by
@@ -188,7 +184,7 @@ class E2eHarness {
         await this.emulator.ready;
         // The CLI published where the emulators ACTUALLY landed — preparePage()
         // forwards this map to the browser so pages connect to THIS stack.
-        this.emulatorPorts = readPortsFile(this.targets.backend) || {};
+        this.emulatorPorts = readPortsFile(this.targets.backend, { env: this.childEnv }) || {};
         const hosting = this.emulatorPorts.hosting ? `, hosting :${this.emulatorPorts.hosting}` : '';
         return `auth :${this.emulatorPorts.auth}${hosting}`;
       });
@@ -215,11 +211,11 @@ class E2eHarness {
   }
 
   /**
-   * The environment both children inherit. The website port is resolved before
-   * either boots, because the backend builds URLs from it and starts first.
+   * The environment both children inherit: on test ports, and with the website's,
+   * resolved before either boots, because the backend builds URLs from it and starts first.
    */
   get childEnv() {
-    return { ...process.env, ...(this.sitePort ? { OMEGA_WEBSITE_PORT: String(this.sitePort) } : {}) };
+    return { ...process.env, OMEGA_TEST_PORTS: 'true', ...(this.sitePort ? { OMEGA_WEBSITE_PORT: String(this.sitePort) } : {}) };
   }
 
   /**
@@ -261,7 +257,7 @@ class E2eHarness {
 
   /**
    * Tear down everything boot() started, newest first: the browser, the dev
-   * server, the emulator, then the held ports.
+   * server, then the emulator.
    */
   async teardown() {
     // Write page console log unconditionally — an EMPTY page.log is itself
@@ -282,11 +278,6 @@ class E2eHarness {
     if (this.emulator) {
       await stopChild(this.emulator.child);
       this.emulator = null;
-    }
-
-    if (this.hold) {
-      releasePorts(this.hold.servers);
-      this.hold = null;
     }
   }
 

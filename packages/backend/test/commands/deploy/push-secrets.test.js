@@ -40,7 +40,9 @@ const REQUIRED_ENV = 'OMEGA_WEBHOOK_KEY="fixture-webhook"\n'
  * `answers` is what that `gh` answers. The runner's own first step, the look for a newer omega, finds no registry.
  */
 function laptopTools(answers = {}) {
-  const { env, ran } = recordTools({ firebase: {}, gcloud: {}, gh: answers, ...INSTALL_TOOLS });
+  // It reads the value it is sent, or a sender still writing would fail. The first answer that fits is given
+  const gh = { ...answers, 'secret set': { stdin: true } };
+  const { env, ran } = recordTools({ firebase: {}, gcloud: {}, gh, ...INSTALL_TOOLS });
 
   for (const flag of CI_FLAGS) delete env[flag];
   return { env: { ...env, ...NO_REGISTRY }, ran };
@@ -209,7 +211,7 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
   test('one-refused-secret-stops-the-deploy-naming-the-key-and-ghs-reason', { skip: NO_RECORDED_TOOLS }, async () => {
     const { root, targetDir } = seedBrand({ owner: 'acme', brandEnv: `OMEGA_ADMIN_KEY="brand-admin"\n${REQUIRED_ENV}` });
     checkOut(targetDir);
-    const { env } = laptopTools({ 'secret set OMEGA_ADMIN_KEY': { status: 1, stderr: 'HTTP 403: no access' } });
+    const { env } = laptopTools({ 'secret set OMEGA_ADMIN_KEY': { stdin: true, status: 1, stderr: 'HTTP 403: no access' } });
 
     try {
       await assert.rejects(deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env }), { message: 'push-secrets failed during the deploy precheck: OMEGA_ADMIN_KEY: HTTP 403: no access' });

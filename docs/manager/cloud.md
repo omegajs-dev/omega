@@ -12,7 +12,7 @@ everything that depends on a backend.
 | Operation | What it does |
 |---|---|
 | `billing` | The Blaze plan. `cloud.billingAccount` set → linked; `false` → the user chose Spark, silently; missing → an interactive run picks from the accounts the authed user can see (or creates one) and saves the answer for every brand of the company ([company.md](company.md#where-an-answer-is-saved)). |
-| `services` | The required Google Cloud APIs (`REQUIRED_SERVICES` in `ensure/services.js`; serviceusage first, since the Firebase CLI's preflight needs it) and the rights of Google's compute and Pub/Sub accounts ([below](#the-rights-a-functions-deploy-needs)). Reads the enabled set first, so a converged project is written nothing. |
+| `services` | The required Google Cloud APIs (`REQUIRED_SERVICES` in `ensure/services.js`; serviceusage first, for the Firebase CLI), the rights of Google's compute, Pub/Sub and Eventarc accounts ([below](#the-rights-a-functions-deploy-needs)), and [the store of the functions' images](#the-store-of-the-functions-images). It reads first, so a converged project is written nothing. |
 | `project-settings` | The GCP display name matches `brand.name`, and a web app named "Web App" exists. Diffed before writing. |
 | `organization` | Where the project sits, compared with the organization `cloud.organizationId` names, on every run. A project in none moves only on a person's yes ([below](#the-organization-a-project-sits-in)). |
 | `oauth-consent` | The OAuth consent screen (IAP brand): application title, support email, and the AUDIENCE (below). |
@@ -22,7 +22,7 @@ everything that depends on a backend.
 | `database` | The default Realtime Database instance (`{projectId}-default-rtdb`, us-central1). |
 | `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy and the authorized domains, all diffed via Identity Toolkit, plus [the sign-in providers](#the-sign-in-providers). |
 | `storage` | The default storage bucket, created and linked. |
-| `functions` | A read-only readiness check on cloudfunctions/cloudbuild/run. |
+| `functions` | A read-only check that every API of the `services` step's one list is on. |
 | `cloud-messaging` | The FCM API plus a VAPID key pair — the PUBLIC half to `cloud.messaging.vapidKey`, the private half to `VAPID_PRIVATE_KEY` in the brand `.env`. |
 | `sdk-config` | The live web SDK config, diffed against `cloud.config` in omega.json5, written back key by key. |
 
@@ -89,16 +89,30 @@ everything that depends on a backend.
 | the same | itself | `iam.serviceAccountTokenCreator` | To sign the sign-in tokens of `POST /user/token` |
 | Google's compute account | the project | `storage.objectAdmin`, `cloudbuild.builds.builder`, `artifactregistry.writer`, `run.invoker`, `eventarc.eventReceiver` | To build the functions and carry their events |
 | Pub/Sub's own account | the project | `iam.serviceAccountTokenCreator` | The Firebase CLI asks for it before the first function |
+| the same | the project | `pubsub.serviceAgent` | Its own work. An account made on request gets no role by itself |
+| Eventarc's own account | the project | `eventarc.serviceAgent` | To carry the events of sign-ups, payments and the like to the functions |
 
 - The accounts a deploy acts as are one list, `deployActsAs()` in `@omega.js/config/runtime-accounts`. This step grants the right on each, and the backend deploy's precheck looks for it on the same ones.
-- Pub/Sub's account is made first, since Google refuses a role for an account that is not there.
+- **Google's own three accounts are not there from the start.** The step asks Google for Pub/Sub's and Eventarc's, and the compute one comes with the Compute Engine API, which the step turns on.
+  - All three get their roles in one write. Google refuses a role for an account that is not there, so the write is tried again for up to 10 minutes, with a terminal and without one.
+  - One that is still not there warns with its name and the command that finishes it, and no later step waits for it again.
+- **A new role takes some minutes to spread.** A first deploy of functions that meets it goes on by itself ([backend/index.md](../backend/index.md#a-first-deploy-that-google-is-not-ready-for)).
 - **The functions run as the Firebase Admin account.** Code of a brand's own that calls another Google API runs as it too, and may need a right granted there by hand.
-- An account Google has not made yet warns with its name: run it again once it has.
+- **A function of your own that reacts to a file in Storage needs one more**, by hand: `pubsub.publisher` on the project, for Storage's own account. omega has no such function, and the deploy account may not give the role.
+
+## The store of the functions' images
+
+- Google keeps the images of the functions in a store of Artifact Registry, `gcf-artifacts` in `us-central1`. `omega manage` makes it, with a rule that deletes images older than one day.
+- **A backend deploy stops before it builds when no rule clears old images there**, and names `npx omega manage --service=cloud`. The Firebase CLI would end such a deploy in failure, with the functions live already.
+- A store that has a rule is left alone, one of the brand's own too, and so is one whose owner told the Firebase CLI to keep every image. A store with no rule gets the rule alone.
+- **Functions of your own in another region have a store of their own there**, which omega does not look at. Give it a rule by hand: `firebase functions:artifacts:setpolicy --location <region>`.
+- The name and the rule stand once, in `@omega.js/config/image-store`.
 
 ## The sign-in providers
 
 - Which ones a brand has on is `auth.providers` in its config ([config.md](../shared/config.md#sign-in-providers-authproviders)). One Firebase project serves every website of the brand, so a provider counts as on when any of them has it on.
-- **Google** is on by default. omega checks that it is enabled with an OAuth client of this very project, and saves that client's id and secret in the brand's `.omega/`. Where it is not enabled, the run warns and names the console page, since Google has no API for it.
+- **Google** is on by default. omega checks that it is enabled with an OAuth client of this very project. That client's secret stays at Google, and omega saves no copy.
+  - Where it is not enabled a person turns it on, since Google has no API for it. A run in a terminal opens the console page and waits until it is on or somebody skips, then asks for the redirect addresses in the same run. Any other run warns and names the page.
   - A project number that cannot be read stops the step.
 - **With Google off**, one line says so, `⊘ Google sign-in is off (auth.providers.google)`, and nothing is asked, checked or switched off in the project, which another brand may share.
 - **Facebook, X and GitHub** are set up by hand in the Firebase console, since each needs an app at the provider. One line names each that is on, with the page. Until it is set up, a press on its button ends in an error.
@@ -120,7 +134,7 @@ everything that depends on a backend.
 - **Nothing set, or `false` with nothing at the company**: nothing is read and nothing is said. A `cloud.shared: true` project skips the step.
 - **A read Google refuses or does not answer costs one warning, and asks nothing.**
 - **A move Google refuses fails the step, and the run goes on.** The line gives Google's reason and what the account needs: Project IAM Admin on the project and Project Creator on the organization.
-- A move Google has not finished says so, and the next run reads where the project sits. A connection lost while Google moves it reads the same way, never as a refusal.
+- A move Google has not finished ends as a warning that names `npx omega manage --service=cloud`: that run reads where the project sits. A connection lost while Google moves it reads the same way, never as a refusal.
 
 ## The consent screen's audience — a manage-time STOPPER
 
@@ -169,7 +183,8 @@ named step, not a warning — the run's status never changes for it.
   into the staged `dist/` tree.
 - **On the free plan some parts wait.** Google refuses them for want of billing: an API, the Firestore database and its recovery, the Realtime Database, sign-in, the storage bucket.
   - Each one warns and names the Blaze plan (`cloud.billingAccount`), so a brand that chose Spark keeps a run that exits 0.
-  - The deploy roles of the compute service account wait too: Google makes that account with the APIs of the paid plan.
+  - The deploy roles of the compute service account wait too: Google makes that account with the APIs of the paid plan. Eventarc's account and the image store are passed over, since their APIs are off.
+  - Nobody waits for what the paid plan alone brings.
 - **Google says no in two ways, and its reason tells which.**
   - `ACCESS_TOKEN_SCOPE_INSUFFICIENT`: the sign-in was never given that permission. The run names it ([how](index.md#when-a-key-or-a-sign-in-lacks-a-permission)) and gives no role, since a role does not help there.
   - `IAM_PERMISSION_DENIED`, or no reason: this person has no role on the project. The run names the account and how to give it one.
@@ -178,20 +193,24 @@ named step, not a warning — the run's status never changes for it.
   - Owner is tried first, then editor + firebase.admin, since a project outside an organization takes a new owner only by a console invitation.
   - It is one change, under `setup`: `✓ Done: give <account> a role on the project <id>`. A dry run only names it.
   - When no account can give the role, the service fails with Google's refusal, and the run goes on.
-- **The deploy role needs the runtime accounts.** One Google has not made yet warns: rerun once it has. A read of them that fails ends the step.
+- **A new Firebase Admin account does not show at once.** Its rights and its key are asked for again for up to 10 minutes. When it does not show in time the step warns with its command, and asks for no other right and no key.
+- **A read of an account's rights that fails ends the step.** That Google does not show the account is no failure.
 - **An organization can forbid service-account keys.** The key then waits: the step warns and names the page to download one by hand.
-- **A refused DNS record ends the wait for its API domain**, since the domain cannot verify without it.
+- **The wait for the API domain** goes on until Firebase has seen its DNS records, up to 30 minutes, with a terminal and without one, in an active zone alone. In any other zone the step warns with its command.
+  - Where omega has no zone to write the records in, a run in a terminal waits for the person who types them.
+  - A refused DNS record ends the wait, since the domain cannot verify without it.
 - **One failed look does not end a wait.** While the run waits for DNS or for the consent screen, the next look asks again.
 - **`supportEmail` must be an address the AUTHORIZING USER owns** (their own, or a Google Group
   they manage) — anything else is "Request contains an invalid argument". The default is the
   authenticated user's own email.
 - **Google sign-in's OAuth client cannot be created programmatically**, and its redirect URIs
   have no API either: instructions plus an interactive confirm, stamped in config.
-  - The client's credentials stay at Google. omega saves no copy of them.
 - **`authDomain` is the BRAND host** (Ian's ruling 2026-07-23): a first-party authDomain keeps
   `signInWithRedirect` working under storage partitioning, and the site self-hosts Firebase's
   `/__/auth/*` helper files at build time.
-- **API enablement is eventually consistent.** The `functions` readiness check reads three APIs
-  once; a Service Usage lag can report a freshly enabled API as off, and the next run agrees.
+- **An API that was just turned on can refuse the next call for a while.** A call refused for an API
+  this very run turned on is asked again, for up to 10 minutes. An API that nobody turned on is refused at once.
+  - After those 10 minutes, or in a run that does not wait, the step ends as a warning that names its command. A later step that needs the same API does not wait for it again.
+  - The `functions` check reads the list of APIs once. One that is still missing there warns, with the command.
 - **The API-domain TLS gate** — why a subdomain project's `api.` host stays DNS-only, and what
   the paid Cloudflare add-on changes — is documented in [edge.md](edge.md).

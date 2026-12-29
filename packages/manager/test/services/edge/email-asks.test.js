@@ -1,9 +1,8 @@
 /**
- * The edge service's email asks: the mailbox provider when none is picked,
- * asked in the service's setup before any operation, then the forwarding
- * addresses in the email-routing op when the list is empty and the picked
- * provider routes mail. Driven through real prompts on a fake terminal;
- * every answer lands in a real config/omega.json5.
+ * The edge service's email ask: the mailbox provider when none is picked,
+ * asked in the service's setup before any operation, so the MX records follow
+ * the pick on that walk. Driven through real prompts on a fake terminal; every
+ * answer lands in a real config/omega.json5.
  */
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -13,13 +12,11 @@ const JSON5 = require('json5');
 
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const { makeStreams, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
-const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
 const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const {
-  DOMAIN, ZONE, brandConfig, fakeApi, mailRouting, handlerContext, runService, convergedResponses,
+  DOMAIN, ZONE, brandConfig, fakeApi, handlerContext, runService, convergedResponses,
 } = require('../../lib/edge-fixture.js');
-const { openTtyPrompt } = require('../../lib/interactive.js');
 
 // Tests must never see a real token from the shell environment
 applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
@@ -89,23 +86,6 @@ function promptSequence(t) {
       setPromptStreams(null);
     },
   };
-}
-
-/** The reads (and the writes) a fresh Email Routing setup makes, on a zone that never had it. */
-function routingApi() {
-  return fakeApi({
-    responses: {
-      ...mailRouting(),
-      'GET /zones/zone-1/email/routing/rules': [],
-      'POST /zones/zone-1/email/routing/rules': {},
-      'GET /zones/zone-1/email/routing/rules/catch_all': { enabled: false },
-    },
-  });
-}
-
-/** A handler context whose writeback lands in `brandRoot`. */
-function askContext(config, api, brandRoot) {
-  return handlerContext(config, api, { brandId: 'fixture-brand', brandRoot });
 }
 
 /** A converged zone for the whole walk, plus `mx` at the apex and the record writes. */
@@ -308,56 +288,6 @@ describe('edge-email-asks', () => {
       await terminal.noPromptDuring(runService(config, api, {}, makeBrandRoot(EMAIL_ASK_CONFIG)));
     } finally {
       terminal.close();
-    }
-  });
-
-  // ─── The forwarding ask, in the email-routing op ─────────────────────────────
-  test('email-routing: a routing provider with an empty forwarding list asks, and the two entries land one rule', async (t) => {
-    const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
-    const config = brandConfig();
-    config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [];
-    const api = routingApi();
-    const terminal = promptSequence(t);
-
-    try {
-      const run = ensureEmailRouting(askContext(config, api, brandRoot));
-      await terminal.answerNext('\r'); // Set up now? Yes
-      await terminal.answerNext('support\r'); // the address to forward
-      await terminal.answerNext('inbox@example.com\r'); // the inbox it goes to
-      await run;
-
-      assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding, [{ from: 'support', to: 'inbox@example.com' }]);
-      assert.ok(api.call('POST', '/zones/zone-1/email/routing/rules'), 'the pass went on to write the rule it just landed');
-    } finally {
-      terminal.close();
-    }
-  });
-
-  test('email-routing: Disable at the forwarding ask lands domain.email.forwarding: false; a second run writes no rule and never asks', async () => {
-    const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
-    const config = brandConfig();
-    config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [];
-    const tty = openTtyPrompt(); // interactive: a second-run prompt here would hang
-
-    try {
-      const run = ensureEmailRouting(askContext(config, routingApi(), brandRoot));
-      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
-      await run;
-
-      assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding, false);
-
-      const again = brandConfig();
-      again.domain.email.providers = { cloudflare: {} };
-      again.domain.email.forwarding = false;
-      const api = routingApi();
-      const result = await ensureEmailRouting(askContext(again, api, brandRoot));
-
-      assert.notStrictEqual(result?.status, 'failed');
-      assert.strictEqual(api.call('POST', '/zones/zone-1/email/routing/rules'), undefined, 'false is "no forwarding rules"');
-    } finally {
-      tty.close();
     }
   });
 

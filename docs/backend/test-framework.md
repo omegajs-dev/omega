@@ -63,7 +63,8 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
 
 - `githubRepo({ main: files, 'omega-deploy': files })` ([test/lib/_github-repo.js](../../packages/backend/test/lib/_github-repo.js)) is a GitHub repo in memory, for a route that takes files away. A commit moves its branch, so a second call reads what the first one left.
   - It refuses what GitHub refuses: a commit that deletes a file that is not there, and a move of a branch somebody else moved. `repo.on(matches, act)` makes one call fail.
-- `deleteAgainst(targets, data, { github })` ([test/lib/_cms-target-harness.js](../../packages/backend/test/lib/_cms-target-harness.js)) runs the delete of a post over it, on a production instance, since the route deletes on no other.
+- `runAgainst(file, targets, data, { github })` ([test/lib/_cms-target-harness.js](../../packages/backend/test/lib/_cms-target-harness.js)) runs one route of a post or a file over it, and `deleteAgainst(targets, data, { github })` the delete of a post.
+  - The helpers there run a deployed backend unless a case names another environment, since [no other asks GitHub](admin-post-route.md#on-your-own-computer).
 
 ### A payment provider's answers
 
@@ -205,16 +206,24 @@ The decision (`decideEmulatorAdoption` in [src/cli/utils/emulator-adoption.js](.
 
 | Evidence | Outcome |
 |---|---|
-| This project's own live `.temp/ports.json` publishes that functions port | adopt (`ports-file`) |
+| This project's own live `.temp/ports.json`, else its `.temp/ports-test.json` of another test run, publishes that functions port | adopt (`ports-file`) |
 | Locator project id **is** this project's | adopt (`project-match`) |
 | Locator project id is **another** project's | `project-mismatch` |
 | No locator, dead pid, or two live claims | `unidentified` |
 
-Nothing in the CLI's adoption decision aborts. An unadopted port means the run boots **its own** emulator on free ports (the N7 bump path), relocating around the incumbent exactly as a second brand's boot does. (Separately, the pre-flight's own project-mismatch check reads the health endpoint's `projectId` alone, and aborts a run pointed at the wrong project with "Stop the other emulator first".)
+- Nothing in the CLI's adoption decision aborts. An unadopted port means the run boots **its own** emulator, on [test ports](#the-ports-of-a-run).
+- Separately, the pre-flight's own project-mismatch check reads the health endpoint's `projectId` alone, and aborts a run pointed at the wrong project with "Stop the other emulator first".
 ```
   Port 5001 belongs to project "project-a", not "project-b" — booting this project's own emulator on free ports.
   Port 5001 is in use by a listener that does not identify itself — booting this project's own emulator on free ports.
 ```
+
+## The ports of a run
+
+- An emulator the run boots takes ports of its own, 20,000 above the usual ones ([#1663](https://github.com/omegajs-dev/omega/issues/1663)). So `npm start` keeps its ports while tests run, and two brands can run their tests at once ([config.md](../shared/config.md#port-auto-allocation-n7)).
+- The run prints them: `Test ports: auth 29099, functions 25001, hosting 25002 (npm start keeps the usual ones)`, with every port in it.
+- A port the config's `ports` section pins stays where it is pinned.
+- An emulator the run adopts keeps the ports it has, so a suite never types a port. It reads `config.emulatorPorts` from [`emulator()`](#the-emulator-helpers), or `OMEGA_<NAME>_PORT`.
 
 ## The stack a suite resolves
 
@@ -224,7 +233,7 @@ Unset, those getters fell back to the classic defaults, and `omega emulator` put
 
 ## Cross-project API calls (single-emulator limitation)
 
-Some routes fan out to **other @omega.js/backend backends** — e.g. a sponsorship submission on `itw-creative-works` publishes a guest post to `ultimate-jekyll`'s `POST /admin/post`. Only **one** Firebase emulator can run locally at a time, so these cross-project calls **always hit the live deployed target**, even in test/dev mode.
+Some routes fan out to **other @omega.js/backend backends** — e.g. a sponsorship submission on `itw-creative-works` publishes a guest post to `ultimate-jekyll`'s `POST /admin/posts`. Only **one** Firebase emulator can run locally at a time, so these cross-project calls **always hit the live deployed target**, even in test/dev mode.
 
 This means:
 - The target backend must be **deployed** with up-to-date code for extended tests to pass.
@@ -261,12 +270,13 @@ Under `omega test`, `omega dev` and `omega emulator` no backend code reads or wr
   - The boot hands its functions the same addresses (`stackEnv()`, [src/cli/utils/stack-env.js](../../packages/backend/src/cli/utils/stack-env.js)), so a service firebase.json leaves out, which firebase-tools never starts, answers nothing rather than going live.
   - **The npm of a stack gets no registry and does not retry** (`FIREBASE_NPM`, beside `stackEnv()`). firebase-tools asks npm for a newer `firebase-functions` on every load and stands still until it answers. A long wait loses the next Firestore event.
     - So a function that runs npm inside the emulator, or under `omega serve`, reaches no registry.
+  - **firebase-tools reads the functions through a file, never over a port** (`FIREBASE_DISCOVERY`, beside `FIREBASE_NPM`), under `omega emulator`, `omega serve` and `omega deploy` alike. Without it, each read takes a random port from 8000 to 9000.
   - Each stack has a temp folder of its own (`oemu-<random>`), gone when the stack ends: firebase-tools deletes the uploads in its temp folder as it stops, and one shared by two stacks would take the other's.
   - A stack ended by force leaves its folder, and the next boot removes it once the hub file in it names a process that is gone. One with no hub file yet, or a running one's, is never touched.
-- **The backup steps aside.** `POST /admin/backup` exports through a Google client that reads no emulator variable, so outside production it exports nothing and answers `{ skipped: true, reason }`.
+- **The backup steps aside.** `POST /admin/backups` exports through a Google client that reads no emulator variable, so outside production it exports nothing and answers `{ skipped: true, reason }`.
 - **What stays live.** `omega serve` runs no data emulator, so its functions reach the live project and its push notifications reach real devices; and a page that imports `firebase/storage` itself is not pointed at the emulator. FCM has no emulator, so the emulator [captures a push notification](#push-notifications-are-captured-too) in place of sending it.
 - **No live credential in a test process.** An instance booted in a `testing` process outside the emulator and a cloud runtime, without `runnerHost`, refuses its Firebase init (`A test run never opens the live project: ...`) rather than load the brand's service account or `GOOGLE_APPLICATION_CREDENTIALS`; [`emulator()`](#the-emulator-helpers) boots it as a runner host.
-- **The target checks are local-only.** They ride only `npx omega test` and `npx omega dev`, and no check ever reads or writes the live project: none opens a firebase-admin client, and the only commands they spawn are `firebase projects:list` and `gcloud --version`. A missing `firestore.indexes.json` takes the template, never the live set. Live work is `npx omega deploy` (it deploys the local `firestore.indexes.json` and sets the Artifact Registry cleanup policy) and `npx omega indexes` (it pulls the live indexes down).
+- **The target checks are local-only.** They ride only `npx omega test` and `npx omega dev`, and no check ever reads or writes the live project: none opens a firebase-admin client, and the only commands they spawn are `firebase projects:list` and `gcloud --version`. A missing `firestore.indexes.json` takes the template, never the live set. Live work is `npx omega deploy` (it deploys the local `firestore.indexes.json`; the image store's rule is made by `npx omega manage --service=cloud`) and `npx omega indexes` (it pulls the live indexes down).
 - **Each step checks its own clients.** Before a step deletes or writes, `assertEmulator()` reads the clients it is about to use, not only the env: the Firestore client must be bound to `FIRESTORE_EMULATOR_HOST`, Auth needs `FIREBASE_AUTH_EMULATOR_HOST`, the Realtime Database must sit on `FIREBASE_DATABASE_EMULATOR_HOST`, and the app must be one `emulatorAdmin()` made. A Firestore client made before the env was set stays bound to the real host, which is why the client is read.
 - **A miss throws before any call**: `Seed refused: <what>, so a write would reach the real "<project>"; nothing was written`. Under `npx omega test` it ends the run before any suite.
 
@@ -738,7 +748,7 @@ const response = await http.as('basic').post('payments/intent', { provider: 'tes
 const response = await http.as('journey-payments-intent-discount').post('payments/intent', { provider: 'test', ... });
 ```
 
-**When to create a journey account:** the test uses `provider: 'test'`, creates docs in `payments-orders` / `payments-intents` / `payments-webhooks`, modifies subscription state, sends webhooks that trigger Firestore onWrite handlers, or **writes `consent.marketing` (grant/revoke)**, e.g. marketing webhook revoke events, or `DELETE /marketing/contact` (which mirrors `revoked` to the user doc). Revoked consent persists for the rest of the run and trips the email library's consent gate (`{ blocked: 'consent' }`) on every later `sync()`/`add()` of that account. Existing examples: `journey-webhook-revoke` (webhook revoke events), `journey-marketing-sync` (extended-mode live-provider sync + cleanup; `_test.allow_*` prefix), `journey-email-preferences` (the account-page consent toggle); the marketing ones live in `src/test/marketing-accounts.js`, which the seed joins. Framework journey accounts live in one group module per concern under `src/test/` (`signup-accounts.js`, `payment-journey-accounts.js`, `payment-validation-accounts.js`, `machinery-accounts.js`, `marketing-accounts.js`, `flows-accounts.js`): add a new one to the group its suite belongs to. A new group is a new `<group>-accounts.js` exporting one object of accounts, spread into `JOURNEY_ACCOUNTS` in `src/test/account-table.js`, whose spread order is the seed order. Consumer tests add theirs to the project's `test/_init.js` `accounts` array.
+**When to create a journey account:** the test uses `provider: 'test'`, creates docs in `payments-orders` / `payments-intents` / `payments-webhooks`, modifies subscription state, sends webhooks that trigger Firestore onWrite handlers, or **writes `consent.marketing` (grant/revoke)**, e.g. marketing webhook revoke events, or `DELETE /marketing/contacts` (which mirrors `revoked` to the user doc). Revoked consent persists for the rest of the run and trips the email library's consent gate (`{ blocked: 'consent' }`) on every later `sync()`/`add()` of that account. Existing examples: `journey-webhook-revoke` (webhook revoke events), `journey-marketing-sync` (extended-mode live-provider sync + cleanup; `_test.allow_*` prefix), `journey-email-preferences` (the account-page consent toggle); the marketing ones live in `src/test/marketing-accounts.js`, which the seed joins. Framework journey accounts live in one group module per concern under `src/test/` (`signup-accounts.js`, `payment-journey-accounts.js`, `payment-validation-accounts.js`, `machinery-accounts.js`, `marketing-accounts.js`, `flows-accounts.js`): add a new one to the group its suite belongs to. A new group is a new `<group>-accounts.js` exporting one object of accounts, spread into `JOURNEY_ACCOUNTS` in `src/test/account-table.js`, whose spread order is the seed order. Consumer tests add theirs to the project's `test/_init.js` `accounts` array.
 
 **Shared accounts are safe for:** validation-only tests (missing fields, invalid input, auth rejection, unknown provider), read-only operations, and tests with no async side effects.
 

@@ -12,7 +12,7 @@ The **verb's whole run** lands in `<projectDir>/logs/<verb>.log`, the lane every
 | `logs/build.log` | `npx omega build` | Truncated each run |
 | `logs/test.log` | `npx omega test` — setup lines, the port summary, the emulator boot, **and** the runner/emulator child's stream | Truncated each run |
 
-The **firebase children's** output ALSO lands on its own in `<projectDir>/dist/`, not `logs/` — a deliberate exception so it sits inside the staged tree (which the stage step PRESERVES across re-stages) and can be grepped alongside the runtime it drove, beside firebase-tools' own `*-debug.log` files.
+The **firebase children's** output ALSO lands on its own in `<projectDir>/dist/`, not `logs/` — a deliberate exception so it sits inside the staged tree (which the stage step PRESERVES across re-stages) and can be grepped alongside the runtime it drove.
 
 ## Log files
 
@@ -26,6 +26,17 @@ The child-only files, all in `<projectDir>/dist/` — the same lines the verb lo
 | `production.log` | `npx omega logs:read` / `npx omega logs:tail`: production Cloud Function logs from Google Cloud Logging, one entry of raw JSON per line | Overwritten each run |
 
 The `dev`/`test` names match desktop, extension and web for cross-framework parity.
+
+## The debug logs of firebase-tools
+
+| File | What it holds | Lifetime |
+|---|---|---|
+| `logs/firebase-debug.log` | What the firebase CLI logs of itself, for every firebase a backend verb starts | firebase-tools takes it away when all went well |
+| `firestore-debug.log`, `database-debug.log`, `pubsub-debug.log`, `ui-debug.log`, at the target's root | What each emulator logs of itself | Written over when that emulator starts |
+
+- A verb names the first place in `FIREBASE_DEBUG_PATH`, firebase-tools' own setting. One you set in the shell wins. The emulators have no such setting.
+- No verb sweeps any of them, so they are there after a crash.
+- **The suites of an `omega test` do not get the variable**: a firebase that a suite starts logs in its own target. A suite of omega's that starts a verb takes its environment from `childEnv()` (`test/lib/_backend-target.js`), which leaves it out too.
 
 ## attach-log-file utility
 

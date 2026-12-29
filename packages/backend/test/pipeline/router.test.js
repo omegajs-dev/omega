@@ -28,7 +28,7 @@ describe('router resolveRoutePath() route path extraction', () => {
   // ─── The canonical prefix ───
   test('strips-the-omega-prefix', async () => {
     assert.strictEqual(resolve('/omega/user/sign-up'), 'user/sign-up');
-    assert.strictEqual(resolve('/omega/admin/post'), 'admin/post');
+    assert.strictEqual(resolve('/omega/admin/posts'), 'admin/posts');
   });
 
   // The direct Cloud Function URL. The prefix alternation is ordered
@@ -107,5 +107,17 @@ describe('router resolveRoutePath() route path extraction', () => {
     assert.strictEqual(answer.status, 404, 'the pipeline\'s missing-route answer');
     assert.match(answer.text, /only-in-consumer\): route does not exist/, 'looked up under the framework\'s routes/');
     assert.strictEqual(answer.text.includes('"from":"consumer"'), false, 'the consumer module never answered');
+  });
+
+  // `admin/cron/run` is a route, and `admin/cron` above it a folder with no method's file
+  test('a-folder-above-a-route-is-no-route-whatever-the-method', async () => {
+    const omega = bootOmega();
+
+    for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+      const answer = await serveOnce((req, res) => dispatch(omega, req, res), { path: '/omega/admin/cron', method });
+
+      assert.strictEqual(answer.status, 404, `${method}: ${answer.text}`);
+      assert.match(answer.text, /admin\/cron\): route does not exist/, method);
+    }
   });
 });

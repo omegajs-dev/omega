@@ -1,17 +1,19 @@
 /**
- * The admin dashboard's subscriber stat (`core/js/pages/admin/index.js`): every
+ * The admin dashboard (`core/js/pages/admin/index.js`). Its subscriber stat: every
  * active subscriber is counted, and revenue is what each one's own product prices
- * their cadence at.
+ * their cadence at. Its tools: what "Run daily" and "Run backup" ask the backend for.
  *
- * The REAL page module runs over the real client, on Firestore and Auth emulators of
- * the case's own under the framework's real Firestore rules: an admin signs in, and
- * the subscribers are users documents the case seeds.
+ * The REAL page module runs over the real client, on Firestore and Auth emulators
+ * under the framework's real Firestore rules: an admin signs in, and the subscribers
+ * are users documents the case seeds.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
-const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, before, after, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { clientConfig } = require('../../../dist/vendor/config/index.js');
+const { adminMarkup } = require('../../lib/admin-markup.js');
+const { adminPage } = require('../../lib/admin-page.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
 const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
@@ -100,6 +102,64 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
     assert.strictEqual(card.count, '2 subscribers', 'the weekly subscriber is counted');
     assert.strictEqual(card.mrr, '$10', 'and adds nothing: only the $10 monthly subscriber pays');
   });
+});
+
+describe('admin-dashboard-tools', { skip: RULES_SKIP || needs('firebase', 'java') }, () => {
+  let firebase;
+
+  before(async () => {
+    firebase = await startFirebase({ projectId: 'demo-omega-web-admin-dashboard-tools', prefix: 'omega-web-admin-dashboard-tools-', rules: frameworkRules() });
+  });
+  after(() => firebase?.stop());
+
+  /**
+   * Press a button of the dashboard as its layout draws it, for an admin who says yes to what it asks.
+   * @param {object} t - The case's context.
+   * @param {{ button: string, result: string, route: string }} tool - What it presses, where its line shows, and the route it asks.
+   * @param {object} answer - The route's.
+   * @returns {Promise<{ asked: object[], line: string }>} Each call the backend got, and the line the page shows.
+   */
+  async function press(t, { button, result, route }, answer) {
+    const { call, page, requests } = await adminPage(firebase, '', {
+      html: adminMarkup('dashboard/index'),
+      routes: { 'GET /feeds/posts.json': { json: { items: [] } }, [route]: answer },
+    });
+    page.on('dialog', (dialog) => { dialog.accept(); });
+
+    await call((loaded, selector) => { document.querySelector(selector).click(); }, button);
+
+    const line = await t.waitFor(async () => {
+      const shown = await call((loaded, selector) => {
+        const $result = document.querySelector(selector);
+        return $result.classList.contains('d-none') ? '' : $result.textContent;
+      }, result);
+      assert.notStrictEqual(shown, '', 'the page says how it went');
+      return shown;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    const asked = requests().filter(({ path: to }) => to.startsWith('/omega/')).map(({ method, path: to, body }) => ({ route: `${method} ${to}`, body }));
+
+    return { asked, line };
+  }
+
+  for (const { named, body, done, failed, ...tool } of [
+    {
+      named: '"Run daily"', button: '[data-cron-id="daily"]', result: '#cron-result', route: 'POST /omega/admin/cron/run', body: { id: 'daily' },
+      done: 'Cron daily completed successfully', failed: 'Cron daily failed: it broke',
+    },
+    {
+      named: '"Run backup"', button: '#btn-run-backup', result: '#backup-result', route: 'POST /omega/admin/backups', body: {},
+      done: 'Backup started successfully', failed: 'Backup failed: it broke',
+    },
+  ]) {
+    test(`${named} asks the backend for it once, and the page says that it went through`, async (t) => {
+      assert.deepStrictEqual(await press(t, tool, { json: { success: true } }), { asked: [{ route: tool.route, body }], line: done });
+    });
+
+    test(`${named} that fails says so, with the backend's words`, async (t) => {
+      assert.strictEqual((await press(t, tool, { status: 500, body: 'it broke' })).line, failed);
+    });
+  }
 });
 
 describe('admin-dashboard-signup-days', () => {

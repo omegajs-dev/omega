@@ -20,14 +20,14 @@ describe('Marketing lifecycle (add → sync → remove)', { skip: !process.env.T
     state.testEmail = testEmail;
 
     // Delete from all providers: handles "not found" gracefully
-    await http.delete('omega/marketing/contact', { email: testEmail }).catch(() => {});
+    await http.delete('omega/marketing/contacts', { email: testEmail }).catch(() => {});
   }));
 
-  // Step 1: Add a contact via POST /marketing/contact
+  // Step 1: Add a contact via POST /marketing/contacts
   test('add-contact', step(async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/marketing/contact', {
+    const response = await http.post('omega/marketing/contacts', {
       email: state.testEmail,
       firstName: 'Lifecycle',
       lastName: 'Test',
@@ -53,7 +53,7 @@ describe('Marketing lifecycle (add → sync → remove)', { skip: !process.env.T
     }
   }));
 
-  // Step 2: Sync by UID via PUT /marketing/contact
+  // Step 2: Sync by UID via PUT /marketing/contacts
   // Tests the full sync pipeline: UID resolution → buildFields → upsert with custom fields
   test('sync-contact-by-uid', step(async () => {
     const { accounts, omega, config } = await emulator();
@@ -67,7 +67,7 @@ describe('Marketing lifecycle (add → sync → remove)', { skip: !process.env.T
       consent: { marketing: { status: 'granted' } },
     }, { merge: true });
 
-    const response = await http.put('omega/marketing/contact', {
+    const response = await http.put('omega/marketing/contacts', {
       uid: grantedUid,
     });
 
@@ -85,11 +85,11 @@ describe('Marketing lifecycle (add → sync → remove)', { skip: !process.env.T
     }
   }));
 
-  // Step 3: Remove the contact via DELETE /marketing/contact
+  // Step 3: Remove the contact via DELETE /marketing/contacts
   test('remove-contact', step(async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.delete('omega/marketing/contact', {
+    const response = await http.delete('omega/marketing/contacts', {
       email: state.testEmail,
     });
 
@@ -114,7 +114,7 @@ describe('Marketing lifecycle (add → sync → remove)', { skip: !process.env.T
   test('cleanup-synced-contact', step(async () => {
     const { accounts } = await emulator();
     const http = (await emulator()).http.as('admin');
-    await http.delete('omega/marketing/contact', {
+    await http.delete('omega/marketing/contacts', {
       email: accounts['journey-marketing-sync'].email,
     }).catch(() => {});
   }));

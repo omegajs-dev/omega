@@ -1,5 +1,6 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import isAlreadyGone from '../../../libraries/payment/provider-errors.js';
@@ -97,7 +98,7 @@ export default async ({ ctx, user, data }) => {
       await admin.firestore().doc(`users/${uid}`).set({
         subscription: {
           status: 'cancelled',
-          product: { id: 'basic', name: 'Basic' },
+          product: account.FREE_PLAN,
           cancellation: { pending: false, date: stamp() },
         },
       }, { merge: true });

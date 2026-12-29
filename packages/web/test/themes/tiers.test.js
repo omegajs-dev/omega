@@ -13,7 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp } = require('@omega.js/web/test');
+const { describe, test, after, mkTmp, writeTree } = require('@omega.js/web/test');
 const sass = require('sass');
 
 const { activeThemeOf, collectLayered, layerRoots, resolveThemeLayers } = require('../../dist/layers.js');
@@ -33,16 +33,17 @@ const FONTS_OUT = path.join(WEB, '.omega', `themes-test-fonts-out-${process.pid}
 // ─── The fall-through guard: a theme that reached NEITHER lane warns ───
 
 // The compiled main bundle for a theme root of any provenance (fixture dirs
-// included — the shipped chain always sits under it).
+// included: the shipped chain always sits under it), and the files Sass read for it.
 function compileMain(themeRoot) {
   const layers = [themeRoot, BASE_THEME, CORE_DIR];
-  return sass.compile(path.join(CORE_DIR, 'css', 'main.scss'), {
+  const { css, loadedUrls } = sass.compile(path.join(CORE_DIR, 'css', 'main.scss'), {
     importers: [layeredFileImporter(layers), sectionsImporter([])],
     loadPaths: layers,
     quietDeps: true,
     silenceDeprecations: ['import', 'global-builtin', 'color-functions', 'legacy-js-api'],
     logger: { warn: () => {}, debug: () => {} },
-  }).css;
+  });
+  return { css, loadedUrls };
 }
 
 // ─── Font preloads: read off the compiled sheet's @font-face rules ──
@@ -71,6 +72,73 @@ function buildThemeCss(themeRoots, name, overrides = {}) {
 
 /** The packaged theme chain for a theme id. */
 const packagedChain = (id) => [path.join(THEMES_DIR, id), BASE_THEME];
+
+// ─── A page's own sheet, and the theme it reads ───
+
+// Every packaged theme, the starter, the floor and the bare one included.
+const THEMES = fs.readdirSync(THEMES_DIR).filter((id) => fs.existsSync(path.join(THEMES_DIR, id, '_theme.scss')));
+
+// A page's sheet that reads a value and a mixin of the theme, and what it holds once it is built, in classy.
+const PAGE_SHEET = `@use 'config' as *;
+.my-card {
+  border-radius: $border-radius;
+  @include media-breakpoint-up(md) { display: flex; }
+}
+`;
+const PAGE_RULES = '.my-card{border-radius:.625rem}@media(min-width:768px){.my-card{display:flex}}';
+
+// One rule of Bootstrap's from its start, its middle and its end, none of which a theme writes too.
+const BOOTSTRAP_RULES = ['abbr[title]', '.placeholder-wave', '.d-print-none'];
+
+/** A sheet with no white space, so its layout cannot matter. */
+const squeezed = (css) => css.replace(/\s+/g, '');
+
+/** A sheet holds these rules and nothing else. It is not printed whole: one that repeats Bootstrap has hundreds of thousands of characters. */
+function assertHolds(css, rules) {
+  assert.ok(squeezed(css) === rules, `the sheet has ${css.length} characters, and starts with ${css.slice(0, 200)}`);
+}
+
+/** A main sheet has each of those rules of Bootstrap's one time. */
+function assertBootstrapOnce(css) {
+  const times = Object.fromEntries(BOOTSTRAP_RULES.map((rule) => [rule, squeezed(css).split(`${rule}{`).length - 1]));
+
+  assert.deepStrictEqual(times, Object.fromEntries(BOOTSTRAP_RULES.map((rule) => [rule, 1])));
+}
+
+/**
+ * The css of a brand's site, as `omega build` writes it before the unused rules are taken out.
+ * @param {Object<string, string>} files - the files of the brand, by their path in `src/assets`, a section's in `_sections`
+ * @param {string[]} [themeRoots]
+ * @returns {Promise<{main: string, pages: Object<string, string>, warnings: string[]}>} the main sheet, all that a page's own
+ *   sheets hold, by page, and what the build warned of
+ */
+async function siteCss(files, themeRoots = packagedChain('classy')) {
+  const site = writeTree(files, 'omega-theme-site-');
+  const outDir = mkTmp('omega-theme-css-');
+  const warnings = [];
+  const { css } = await buildThemeCss(themeRoots, 'site', {
+    layers: [site, ...themeRoots, CORE_DIR], sectionRoots: [site, ...themeRoots], outDir, warn: (message) => warnings.push(message),
+  });
+  const textOf = ({ inline, href }) => inline ?? fs.readFileSync(path.join(outDir, href), 'utf8');
+
+  return {
+    main: textOf({ href: css.main }),
+    pages: Object.fromEntries(Object.entries(css.pages).map(([page, sheets]) => [page, sheets.map(textOf).join('\n')])),
+    warnings,
+  };
+}
+
+// The first lines of a brand's own theme that brings its own Bootstrap, the line that loads its rules,
+// and the parts of classy's that style the pages it does not cover.
+const OWN_CONFIG = "@forward '../bootstrap/config' with ($primary: #aa3355);\n";
+const READS_CONFIG = "@forward 'config';\n@use 'config' as *;\n";
+const RULES_LINE = "@use '../bootstrap/rules';";
+const FLOOR = ['pages/auth', 'app/panels', 'layout/footer'].map((part) => `@import '../classy/css/${part}';\n`).join('');
+
+/** The chain of a brand whose own theme, `mine`, holds these files. */
+const ownTheme = (files) => [path.join(writeTree(Object.fromEntries(
+  Object.entries(files).map(([file, text]) => [`mine/${file}`, text]),
+), 'omega-own-theme-'), 'mine'), BASE_THEME];
 
 describe('themes', () => {
   after(() => {
@@ -243,7 +311,7 @@ describe('themes', () => {
     const themeRoot = path.join(THEMING, 'hatchless-theme');
     const warnings = [];
     const result = checkThemeVocabulary({
-      css: compileMain(themeRoot),
+      ...compileMain(themeRoot),
       themeRoots: [themeRoot, BASE_THEME],
       warn: (message) => warnings.push(message),
     });
@@ -268,7 +336,7 @@ describe('themes', () => {
     const themeRoot = path.join(THEMING, 'floorless-theme');
     const warnings = [];
     const result = checkThemeVocabulary({
-      css: compileMain(themeRoot),
+      ...compileMain(themeRoot),
       themeRoots: [themeRoot, BASE_THEME],
       warn: (message) => warnings.push(message),
     });
@@ -288,7 +356,7 @@ describe('themes', () => {
       const themeRoots = resolveThemeLayers({ activeTheme: id, themesDir });
       const warnings = [];
       const result = checkThemeVocabulary({
-        css: compileMain(path.join(themesDir, id)),
+        ...compileMain(path.join(themesDir, id)),
         themeRoots,
         warn: (message) => warnings.push(message),
       });
@@ -315,6 +383,39 @@ describe('themes', () => {
     assert.strictEqual(warnings.length, 1, 'the css lane emitted the guard block once');
     assert.ok(warnings[0].includes('theme "hatchless-theme"'), 'the wired warning names the theme');
   });
+
+  for (const [parts, floor] of [['classy\'s floor parts', FLOOR], ['no floor parts', '']]) {
+    test(`fall-through guard: a brand's own theme with Bootstrap's variables, ${parts} and no line for Bootstrap's rules is told that line alone`, async () => {
+      const { main, warnings } = await siteCss({}, ownTheme({ '_config.scss': OWN_CONFIG, '_theme.scss': `${READS_CONFIG}${floor}` }));
+      assert.ok(!main.includes('--bs-body-bg:'), 'the site has no Bootstrap');
+
+      assert.strictEqual(warnings.length, 1, `one warning, not ${warnings.length}`);
+      for (const part of ['theme "mine"', `add \`${RULES_LINE}\``, 'themes/mine/_theme.scss']) assert.ok(warnings[0].includes(part), `it says ${part}: ${warnings[0]}`);
+      for (const advice of ['omega:theme', '../classy/css/']) assert.ok(!warnings[0].includes(advice), `and nothing of ${advice}: ${warnings[0]}`);
+    });
+  }
+
+  test('fall-through guard: the same theme with that line has Bootstrap once, and builds silent', async () => {
+    const { main, warnings } = await siteCss({}, ownTheme({ '_config.scss': OWN_CONFIG, '_theme.scss': `${READS_CONFIG}${RULES_LINE}\n${FLOOR}` }));
+
+    assertBootstrapOnce(main);
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  const NO_BOOTSTRAP = { '_theme.scss': ':root { --mine: 1; }\n' };
+  const SECTION = { '_sections/offer/section.html': '<b></b>\n', '_sections/offer/section.scss': "@use 'config' as *;\n.my-offer { border-radius: $border-radius; }\n" };
+  for (const [what, theme, files] of [
+    ['loads the rules and has no floor', { '_config.scss': OWN_CONFIG, '_theme.scss': `${READS_CONFIG}${RULES_LINE}\n` }, {}],
+    ['forwards omega\'s', { '_theme.scss': "@forward 'omega:theme';\n" }, {}],
+    ['has no Bootstrap at all', NO_BOOTSTRAP, {}],
+    ['has no Bootstrap at all, on a site whose section reads a variable', NO_BOOTSTRAP, SECTION],
+  ]) {
+    test(`fall-through guard: a brand's own theme that ${what} is not told the line for the rules`, async () => {
+      const { warnings } = await siteCss(files, ownTheme(theme));
+
+      assert.deepStrictEqual(warnings.filter((message) => message.includes('bootstrap/rules')), []);
+    });
+  }
 
   // ─── Tier 2: consumer-local full theme through the engine ────────────────────
   test('tier 2: consumer-local theme layouts win the farm; uncovered pages fall through to base', async () => {
@@ -578,6 +679,68 @@ describe('themes', () => {
     const home = pages.get('/');
 
     assert.ok(home.includes('<link rel="preload" href="/assets/fonts/preload-TEST.woff2" as="font" type="font/woff2" crossorigin/>'), 'the head reads assetManifest.fontPreloads and emits the crossorigin font preload');
+  });
+
+  // ─── A page's own sheet reads the theme, and repeats none of it ─────────────
+  for (const theme of THEMES) {
+    test(`a page's sheet that only reads the theme's variables builds to nothing (${theme})`, async () => {
+      const { pages } = await siteCss(
+        { 'css/pages/card/index.scss': "@use 'config' as *;\n" },
+        resolveThemeLayers({ activeTheme: theme, themesDir: THEMES_DIR }),
+      );
+
+      assertHolds(pages['card/index'] ?? '', '');
+    });
+
+    test(`Bootstrap's rules are in the main sheet once (${theme})`, () => {
+      assertBootstrapOnce(compileMain(path.join(THEMES_DIR, theme)).css);
+    });
+  }
+
+  test('a page\'s sheet that uses a value and a mixin of the theme holds its own rule alone', async () => {
+    const { pages } = await siteCss({ 'css/pages/card/index.scss': PAGE_SHEET });
+
+    assertHolds(pages['card/index'], PAGE_RULES);
+  });
+
+  test('the same sheet builds on a brand\'s own theme that forwards omega\'s and has no config of its own', async () => {
+    const { pages } = await siteCss({ 'css/pages/card/index.scss': PAGE_SHEET }, [path.join(THEMING, 'partial-theme'), BASE_THEME]);
+
+    assertHolds(pages['card/index'], PAGE_RULES);
+  });
+
+  for (const theme of ['newsflash', 'neobrutalism']) {
+    test(`no page sheet the theme ships repeats Bootstrap (${theme})`, async () => {
+      const { pages } = await siteCss({}, packagedChain(theme));
+      assert.ok(pages.index && pages['pricing/index'], 'the theme has a sheet for the home page and one for the prices');
+
+      const repeats = Object.keys(pages).filter((page) => pages[page].includes('--bs-body-bg:'));
+      assert.deepStrictEqual(repeats, []);
+    });
+  }
+
+  test('a brand\'s values in one small file reach its main sheet and a page\'s, and the main sheet is as with the values in main.scss', async () => {
+    const shared = await siteCss({
+      'css/_knobs.scss': "@forward 'config' with ($border-radius: 1rem);\n",
+      'css/main.scss': "@use 'knobs';\n@use 'omega:main';\n",
+      'css/pages/card/index.scss': "@use '../../knobs' as *;\n.my-card { border-radius: $border-radius; }\n",
+    });
+    const inMain = await siteCss({ 'css/main.scss': "@use 'omega:main' with ($border-radius: 1rem);\n" });
+
+    assertHolds(shared.pages['card/index'], '.my-card{border-radius:1rem}');
+    assert.ok(squeezed(shared.main).includes('--bs-border-radius:1rem'), 'the main sheet has the brand\'s value');
+    assert.ok(shared.main === inMain.main, `the main sheet has ${shared.main.length} characters, and ${inMain.main.length} with the value in main.scss`);
+  });
+
+  test('a section\'s rule is in the main sheet with the brand\'s value, and Bootstrap is in there once', async () => {
+    const { main } = await siteCss({
+      'css/main.scss': "@use 'omega:main' with ($border-radius: 1rem);\n",
+      '_sections/offer/section.html': '<section class="my-offer"></section>\n',
+      '_sections/offer/section.scss': "@use 'config' as *;\n.my-offer { border-radius: $border-radius; }\n",
+    });
+
+    assert.ok(squeezed(main).includes('.my-offer{border-radius:1rem}'), 'the section has the brand\'s corner radius');
+    assertBootstrapOnce(main);
   });
 
   // ─── App panels: the statgrid reflows to its CONTAINER ──────────────────────

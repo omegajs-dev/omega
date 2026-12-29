@@ -42,7 +42,7 @@ $classy-line-dark: #262628 !default;
 
 $body-bg: $classy-ground-light !default;
 $body-color: $classy-ink-light !default;
-$body-secondary-color: #6d6d6c !default;
+$body-secondary-color: #6a6a69 !default;
 $body-tertiary-color: #a1a19e !default;
 $body-secondary-bg: $classy-surface-2-light !default;
 $body-tertiary-bg: $classy-surface-light !default;
@@ -115,12 +115,12 @@ $btn-font-size-sm: 0.8125rem !default;
 
 $input-bg: $classy-surface-light !default;
 $input-border-color: #d8d8d5 !default;
-$input-placeholder-color: #a1a19e !default;
+$input-disabled-bg: var(--omega-surface-2) !default; // a token, as the field's words are: an ink panel sets both
 
 $card-border-color: $classy-line-light !default;
 $card-border-radius: $border-radius-lg !default;
 $card-cap-bg: transparent !default;
-$card-bg: var(--omega-surface) !default; // the sheet of a page repeats it in both modes
+$card-bg: var(--omega-surface) !default; // right in both modes, also where a sheet loads the whole theme again
 
 $dropdown-border-radius: $border-radius-lg !default;
 $dropdown-border-color: $classy-line-light !default;
@@ -153,8 +153,8 @@ $avatar-sizes: (
   5xl: 15rem
 ) !default;
 
-// Forward Bootstrap with our configuration. What follows the accent (focus, checks, active
-// items) has its values in ../bootstrap/_config.scss, and `with (...)` reaches those too.
+// Forward Bootstrap's variables and mixins with our values. What follows the accent (focus, checks,
+// active items) has its values in ../bootstrap/_config.scss, and `with (...)` reaches those too.
 @forward '../bootstrap/config' with (
   $primary: $primary,
   $secondary: $secondary,
@@ -213,7 +213,7 @@ $avatar-sizes: (
   $btn-font-size-sm: $btn-font-size-sm,
   $input-bg: $input-bg,
   $input-border-color: $input-border-color,
-  $input-placeholder-color: $input-placeholder-color,
+  $input-disabled-bg: $input-disabled-bg,
   $card-border-color: $card-border-color,
   $card-border-radius: $card-border-radius,
   $card-cap-bg: $card-cap-bg,

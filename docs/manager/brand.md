@@ -142,7 +142,7 @@ One flag set shapes the walk, the same `omega test [--target=<names>] [--scope=b
   - A custom target's own script is handed the kit's no-match file for the same answer ([testing.md](../shared/testing.md#brand-root-cp94b)).
   - The run fails when every target missed, since testing nothing is never a green ([#814](https://github.com/omegajs-dev/omega/issues/814)).
 
-The scripts are the named verbs (`omega manage`, `omega dev`, `omega deploy`); a bare `omega` prints help and runs nothing. `npm start`'s boot reconciles the LOCAL lane only (workspace, assets, disperse); `npm run manage` is the full setup. There is no per-target setup step to remember ([#675](https://github.com/omegajs-dev/omega/issues/675)): a target's verbs scaffold and heal its framework-owned files on first run, so a brand onboard wrote in a plain folder goes `npm install` → `npm start`. A clone of the [brand template](https://github.com/omegajs-dev/brand-template) goes straight to `npm start`: its first run installs, asks a short wizard, writes the brand over the template's two files and boots the stack ([index.md](index.md#onboarding)). A brand with no targets has nothing to boot, and `npm start` names the command that adds one.
+The scripts are the named verbs (`omega manage`, `omega dev`, `omega deploy`); a bare `omega` prints help and runs nothing. `npm start`'s boot reconciles the LOCAL lane only (workspace, assets); `npm run manage` is the full setup. There is no per-target setup step to remember ([#675](https://github.com/omegajs-dev/omega/issues/675)): a target's verbs scaffold and heal its framework-owned files on first run, so a brand onboard wrote in a plain folder goes `npm install` → `npm start`. A clone of the [brand template](https://github.com/omegajs-dev/brand-template) goes straight to `npm start`: its first run installs, asks a short wizard, writes the brand over the template's two files and boots the stack ([index.md](index.md#onboarding)). A brand with no targets has nothing to boot, and `npm start` names the command that adds one.
 
 `omega`, `omg`, and `mgr` are the same context-aware dispatcher: at the brand root it runs the manager, which runs each target's own `npm run <verb>`, and inside a target it runs that target's framework CLI for the verbs the framework owns.
 
@@ -222,7 +222,7 @@ Every verb tees its whole run to a file: truncated on each launch, ANSI-stripped
 |---|---|
 | brand root | one file per verb: `logs/manage.log` (the manage cycle) · `logs/dev.log` (`npm start`'s dev fan-out across every leg; consecutive duplicate lines collapse to one `  (repeated N×)` note) · `logs/build.log` · `logs/clean.log` · `logs/deploy.log` · `logs/update.log` · `logs/test.log` · `logs/pipeline.log` · `logs/snapshot.log`. A fan-out log holds the walk's OWN verdict; each target's output is in that target's own log |
 | any target | `targets/<target>/logs/dev.log`, `logs/build.log`, `logs/test.log` |
-| backend, extra | `targets/backend/dist/emulator.log` (the emulator's own traffic), `dist/dev.log`, beside firebase-tools' `*-debug.log` (the test runner's output is in `logs/test.log`) |
+| backend, extra | `targets/backend/dist/emulator.log` (the emulator's own traffic), `dist/dev.log`, `logs/firebase-debug.log`, and the emulators' `*-debug.log` at the target's root (the test runner's output is in `logs/test.log`) |
 | desktop, extra | `targets/desktop/logs/runtime.log` — the running app itself (packaged builds: the OS log dir) |
 
 ```bash

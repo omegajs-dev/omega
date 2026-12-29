@@ -12,11 +12,11 @@ const { isSitePath } = require('@omega.js/client/modules/site-path.js');
 const { loadProvider } = require('./_providers.js');
 
 /**
- * The 400 an action that does NOT take `uid` answers when one is passed.
+ * The 400 a route that does NOT take `uid` answers when one is passed.
  *
- * `authorize` and `tokenize` run in the connecting user's OWN browser, so an admin
- * cannot run them for somebody else. Ignoring the `uid` silently would answer for the
- * WRONG user.
+ * GET /user/connections/authorize and POST /user/connections run in the connecting user's
+ * OWN browser, so an admin cannot run them for somebody else. Ignoring the `uid` silently
+ * would answer for the WRONG user.
  *
  * @param {object} data - The resolved route input
  * @returns {object|null} The error, or null when no uid was passed
@@ -27,7 +27,7 @@ function droppedUidError(data) {
   }
 
   return {
-    message: 'The uid parameter is not accepted by this action: it acts on the authenticated user. Use `status`, `refresh` or `delete` to act on another user as an admin, or GET /admin/firestore to read their record.',
+    message: 'The uid parameter is not accepted here: this route acts on the authenticated user. An admin acts on somebody else with GET or DELETE /user/connections and with POST /user/connections/refresh.',
     code: 400,
   };
 }
@@ -36,7 +36,7 @@ function droppedUidError(data) {
 const RETURN_PATH_RULE = 'a path on this site: it starts with a single `/` and carries no scheme, no `//`, no backslash and no whitespace (a query and a hash are fine)';
 
 /**
- * The 400 `authorize` answers when its optional `returnUrl` is not a path.
+ * The 400 the authorize route answers when its optional `returnUrl` is not a path.
  *
  * The parameter is optional, so an absent one is no error. A value that is not a
  * path is refused rather than dropped: a caller that asked to be sent somewhere
@@ -63,9 +63,9 @@ function returnUrlError(data) {
 }
 
 /**
- * The 500 `authorize`, `tokenize` and `refresh` answer when the brand set no client
- * id for the provider, asked before the provider is called. A missing secret is no
- * error: a public client has none.
+ * The 500 a connect and a refresh answer when the brand set no client id for the
+ * provider, asked before the provider is called. A missing secret is no error: a public
+ * client has none.
  *
  * @param {string|undefined} clientId - The client id loadProvider() found
  * @param {string} provider - The provider key
@@ -80,7 +80,7 @@ function missingClientId(clientId, provider) {
 }
 
 /**
- * Which stored record a `refresh`, `status` or `delete` call names. A user may
+ * Which stored record a read, a refresh or a delete names. A user may
  * hold several accounts of one provider (`connections.<provider>.<identityId>`),
  * so `id` picks one; without it, the ONE record there is serves the call, and
  * several answer a 400 naming `id`. No record at all is `{ id: null, record: null }`.
@@ -132,7 +132,7 @@ function isAccount(entry) {
 }
 
 /**
- * Build the context the GET, POST and DELETE handlers share
+ * Build the context the read, authorize, refresh and delete routes share
  *
  * @param {object} options - `{ ctx, user }`, the route context and the authenticated caller, and the rest
  * @param {object} options.data - The resolved route input
@@ -180,7 +180,7 @@ async function buildContext({ ctx, user, data, requireProvider = true, honorUid 
   // Build redirect URI
   const redirectUri = `${omega.project.websiteUrl}/connections/callback`;
 
-  // If provider not required (e.g., tokenize gets it from encrypted state), skip loading
+  // If provider not required (e.g., it comes from the encrypted state), skip loading
   if (!requireProvider) {
     return {
       ctx,

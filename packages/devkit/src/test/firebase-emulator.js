@@ -1,5 +1,5 @@
 /**
- * The throwaway Firestore and Auth emulators a suite file boots: free ports, one
+ * The throwaway Firestore and Auth emulators a suite file boots: ports of its own, one
  * temp project dir, the suite's own calls as an owner, a teardown that lets node exit.
  * A suite drives its own calls on them (`startEmulator`), or a page's SDK (`startFirebase`).
  *
@@ -18,6 +18,7 @@ const http = require('node:http');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { mkTmp, run, endTree } = require('workkit-core/test');
+const { CLASSIC_PORTS, resolvePorts } = require('@omega.js/config');
 const { freePort } = require('./free-port.js');
 const { encodeFields, decodeFields } = require('../firestore-values.js');
 const { endProcesses } = require('../process-tree.js');
@@ -28,6 +29,9 @@ const READY_TIMEOUT_MS = Number(process.env.OMEGA_EMULATOR_READY_TIMEOUT || 1800
 const HARD_KILL_AFTER_MS = 15000;
 const COLLECT_LOOKUP_TIMEOUT_MS = 5000;
 const COLLECT_GRACE_MS = 2000;
+
+// The boots one start gets, the first included: no boot takes a port of an earlier one, so a second loss is one more race.
+const MAX_BOOTS = 3;
 
 // ─── Calls ───────────────────────────────────────────────────────────────────
 
@@ -361,7 +365,7 @@ async function stopProcessGroup(child, { hardKillAfterMs = HARD_KILL_AFTER_MS, c
   return collectStrayEmulators(collect);
 }
 
-// How a port that was free when `freePort` looked and taken by the boot's own bind is worded: by the
+// How a port that was free when it was picked and taken by the boot's own bind is worded: by the
 // CLI's look at it before the boot, and by a bind that failed.
 const LOST_PORT = /Port \d+ is not open|address already in use/i;
 
@@ -396,7 +400,7 @@ async function lostPort(printed, firestorePort) {
 
 /**
  * Boot Firestore and Auth emulators in a throwaway project dir of their own. A boot that
- * loses a port to another program is tried once more, on other ports.
+ * loses a port to another program is tried again on other ports, MAX_BOOTS boots in all.
  *
  * @param {object} options - Which emulators to boot.
  * @param {string} options.projectId - The demo-* project the emulators start on.
@@ -405,28 +409,34 @@ async function lostPort(printed, firestorePort) {
  *   `documentsUrl` is where one project's documents stand.
  */
 async function startEmulator(options) {
-  try {
-    return await boot(options);
-  } catch (error) {
-    if (!LOST_PORT.test(error.message)) throw error;
-    console.warn(`${LOG_TAG} ${options.projectId} lost a port while it booted; once more on others`);
-    return boot(options);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await boot(options);
+    } catch (error) {
+      if (attempt === MAX_BOOTS || !LOST_PORT.test(error.message)) throw error;
+      console.warn(`${LOG_TAG} ${options.projectId} lost a port while it booted; boot ${attempt + 1} of ${MAX_BOOTS} is on others`);
+    }
   }
 }
+
+// The ports every boot of this process took: none is given to a second one.
+const taken = new Set();
 
 /** One boot of `startEmulator`, as it documents. */
 async function boot({ projectId, prefix }) {
   const host = '127.0.0.1';
-  // Every port is named, asked for at once so no two match: the CLI's defaults are another run's
-  const [firestorePort, websocketPort, authPort, hubPort, loggingPort] = await Promise.all(Array.from({ length: 5 }, freePort));
+  const { firestore, websocket, auth, hub, logging } = CLASSIC_PORTS;
+  // Every port is named, so the CLI picks none by itself, and each is this suite's until its process ends
+  const { ports } = await resolvePorts({ wanted: { firestore, websocket, auth, hub, logging }, claimed: taken, env: { OMEGA_TEST_PORTS: 'true' } });
+  const { firestore: firestorePort, auth: authPort } = ports;
   const dir = mkTmp(prefix);
 
   jetpack.write(join(dir, 'firebase.json'), {
     emulators: {
-      firestore: { host, port: firestorePort, websocketPort },
+      firestore: { host, port: firestorePort, websocketPort: ports.websocket },
       auth: { host, port: authPort },
-      hub: { host, port: hubPort },
-      logging: { host, port: loggingPort },
+      hub: { host, port: ports.hub },
+      logging: { host, port: ports.logging },
       ui: { enabled: false },
       // A suite's cases each take a project of their own
       singleProjectMode: false,

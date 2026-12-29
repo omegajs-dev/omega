@@ -615,7 +615,7 @@ describe('analytics', () => {
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.failed, undefined);
     assert.deepStrictEqual(operationsOf(result.warned), ['google-streams']);
-    assert.match(result.warned[0].reason, /acknowledg|terms|data[- ]collection/i);
+    assert.match(result.warned[0].reason, /data terms.*finish it with npx omega manage --service=analytics$/);
     assert.strictEqual(readEnv(brandRoot), ''); // no secret resolved, nothing written
     assert.ok(!ended(result).includes('made'), 'none is said to be made');
   });
@@ -809,6 +809,41 @@ describe('analytics', () => {
     } finally {
       tty.close();
     }
+  });
+
+  // The app's id exists once the project is linked, which comes after the cloud service saved the app's settings
+  test('analytics: the id of the stream Firebase makes on linking is saved in this run, and a second run changes nothing', async (t) => {
+    captureConsole(t);
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    let made = null;
+    const api = fakeAnalytics({
+      ...convergedResponses(),
+      listFirebaseLinks: () => (made ? [OUR_LINK] : []),
+      listAccounts: [],
+      listProperties: [],
+      createFirebaseLink: () => { made = structuredClone(AUTO_STREAM); return OUR_LINK; },
+      listDataStreams: () => structuredClone([WEB_STREAM, BACKEND_STREAM, made].filter(Boolean)),
+      updateDataStream: (propertyId, streamId, { webStreamData, ...updates }) => {
+        Object.assign(made, updates, { webStreamData: { ...made.webStreamData, ...webStreamData } });
+        return {};
+      },
+    });
+    const config = brandConfig();
+    delete config.cloud.config.measurementId;
+
+    const result = await runService(config, { analytics: api, brandRoot });
+
+    assert.strictEqual(result.failed, undefined, JSON.stringify(result.failed));
+    const saved = readConfigSource(brandRoot);
+    assert.strictEqual(JSON5.parse(saved).cloud.config.measurementId, 'G-FIREBASE1');
+
+    const writes = api.mutations().length;
+    const next = brandConfig();
+    next.cloud.config.measurementId = JSON5.parse(saved).cloud.config.measurementId;
+    await runService(next, { analytics: api, brandRoot });
+
+    assert.strictEqual(api.mutations().length, writes);
+    assert.strictEqual(readConfigSource(brandRoot), saved);
   });
 
   test('analytics: a property linked to a DIFFERENT firebase project warns (not ours to break)', async () => {

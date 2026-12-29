@@ -3,9 +3,10 @@
 // Interactive tests drive REAL keypress loops and confirm prompts through
 // the fake-stream harness (setPromptStreams); devkit's one opener is replaced
 // for the case so nothing ever launches. Poll intervals are shrunk to keep
-// the suite fast.
+// the suite fast, and a wait with a limit runs on the case's own clock.
 
 const assert = require('node:assert/strict');
+const { setImmediate } = require('node:timers/promises');
 const { describe, test } = require('@omega.js/devkit/test');
 const prompt = require('../../src/prompt');
 const flows = require('../../src/flows');
@@ -88,6 +89,39 @@ describe('flows', () => {
     });
     assert.deepStrictEqual(result, { success: false, error: 'zone rejected' });
   });
+
+  // === pollWithSpinner with a limit ===
+  for (const tty of [true, false]) {
+    test(`pollWithSpinner ${tty ? 'in a terminal' : 'without a TTY'}: a wait with a limit looks until it is over, then says how long it waited`, async (t) => {
+      t.after(afterEachHook);
+      prompt.setPromptStreams(makeStreams({ tty }));
+      t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+      let looks = 0;
+      let ended = null;
+      flows.pollWithSpinner({
+        check: async () => { looks += 1; return { done: false }; },
+        intervalMs: 60_000,
+        limitMs: 600_000,
+        message: 'Waiting for Google',
+      }).then((result) => { ended = result; });
+      // The case moves the clock, the event loop turning once after each second
+      const pass = async (seconds) => {
+        for (let gone = 0; gone < seconds; gone += 1) {
+          await setImmediate();
+          t.mock.timers.tick(1000);
+        }
+        await setImmediate();
+      };
+
+      await pass(8 * 60);
+      assert.strictEqual(ended, null, 'the limit is not over yet');
+      assert.ok(looks > 2, `it looked again and again (${looks} times)`);
+
+      // Past the limit by one look, wherever between two looks it falls
+      await pass(4 * 60);
+      assert.deepStrictEqual(ended, { success: false, error: 'not ready after 10 minutes' });
+    });
+  }
 
   // === pollWithSpinner — interactive keypress controls ===
   test('pollWithSpinner: S skips the wait', async (t) => {

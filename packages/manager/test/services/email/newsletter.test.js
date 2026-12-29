@@ -677,6 +677,7 @@ describe('newsletter', () => {
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.failed, undefined);
     assert.deepStrictEqual(operationsOf(result.warned), ['segments']);
+    assert.match(result.warned[0].reason, /did not connect.*finish it with npx omega manage --service=newsletter$/);
     assert.ok(api.callsTo('listWebhooks').length > 0, 'the last step ran');
   });
 
@@ -695,6 +696,7 @@ describe('newsletter', () => {
 
       assert.strictEqual(result.status, 'warned');
       assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name]);
+      assert.match(result.warned[0].reason, /still missing.*finish it with npx omega manage --service=newsletter$/);
       assert.ok(!ended(result, 'segments').includes('made'), 'none is said to be made');
       assert.strictEqual(api.callsTo('getSegments').length, 2); // verified again after the manual window
     } finally {

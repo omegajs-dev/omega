@@ -6,7 +6,7 @@
  * with its own config key (`targets.backend.auth.signup.maxPerIpPerDay`).
  *
  * Used by:
- * - routes/marketing/contact/post.js (per-network subscribe gate)
+ * - routes/marketing/contacts/post.js (per-network subscribe gate)
  * - routes/marketing/email-preferences/post.js (per-user and per-network toggle gate)
  * - routes/user/confirm-address/post.js (per-user gate of the mailed confirm link)
  */

@@ -5,12 +5,11 @@
  *
  * With exactly ONE web target the name is optional and defaults to it; with several
  * it is REQUIRED, and a missing or unknown name fails with the declared list. The two
- * doors every CMS route opens the brand's repo through live here too.
+ * doors every CMS route opens a website through live here too.
  */
-const { Octokit } = require('@octokit/rest');
-const { targetsOfType, targetPath, sourceRepo, repoMissing } = require('@omega.js/config');
+const { targetsOfType, targetPath } = require('@omega.js/config');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
-const env = require('../libraries/env.js');
+const { siteFiles } = require('./site-files/index.js');
 
 /**
  * The web target a CMS request addresses, as a name and its folder.
@@ -51,10 +50,10 @@ function resolveWebTarget(config, requested) {
  * @param {{ path: string }} target - The web target, as resolveWebTarget() answers it.
  * @param {string} path - The file's path from the website's folder, e.g. `src/_data/authors.json`.
  * @returns {string} e.g. `targets/web/src/_data/authors.json`.
- * @throws {Error} A `code: 400` error for an empty path, one holding `..` or `//`, or one that starts with `/`.
+ * @throws {Error} A `code: 400` error for an empty path, one holding `..`, `//` or a part that is `.`, or one that starts with `/`.
  */
 function sitePath(target, path) {
-  if (!path || path.startsWith('/') || path.includes('..') || path.includes('//')) {
+  if (!path || path.startsWith('/') || path.includes('..') || path.includes('//') || path.split('/').includes('.')) {
     throw errorWithCode(`Invalid path: it must stay inside ${target.path}`, 400);
   }
 
@@ -62,47 +61,34 @@ function sitePath(target, path) {
 }
 
 /**
- * The public read's door to the brand's repo: the SOURCE repo, the web target inside it
- * the request addresses, and the client. A refusal is thrown with the `code` the pipeline
- * answers, before `data` is touched.
+ * The public read's door to a website: the web target the request addresses, and its files,
+ * the brand's repo on a deployed backend and this computer's on every other. A refusal is
+ * thrown with the `code` the pipeline answers, before `data` is touched.
  *
- * @param {object} config - The composed omega config (omega.config).
- * @param {object} data - The request's data. Its `target`, `githubUser` and `githubRepo` are set here.
- * @returns {{ octokit: object, source: { owner: string, name: string, slug: string }, target: { name: string, path: string } }}
- * @throws {Error} A `code: 500` error with no token or no repo, or a `code: 400` error from `resolveWebTarget`.
+ * @param {object} ctx - The request's context.
+ * @param {object} data - The request's data. Its `target` is set here, and on a deployed backend its `githubUser` and `githubRepo`.
+ * @returns {{ files: object, target: { name: string, path: string } }} `files` as helpers/site-files/index.js describes it.
+ * @throws {Error} A `code: 400` error from `resolveWebTarget`, or a `code: 500` one when the files' place is not set up.
  */
-function cmsContext(config, data) {
-  if (!env.has('GH_TOKEN')) {
-    throw errorWithCode('GitHub API key not configured.', 500);
-  }
+function cmsContext(ctx, data) {
+  const target = resolveWebTarget(ctx.omega.config, data.target);
+  const files = siteFiles(ctx, { target, data });
 
-  const source = sourceRepo(config);
-
-  if (!source) {
-    throw errorWithCode(`GitHub repo not configured. ${repoMissing('source')}`, 500);
-  }
-
-  const target = resolveWebTarget(config, data.target);
-
-  // Always the brand's own repo: a caller's value would let a blogger-role user
-  // point the shared GH_TOKEN at any repo it can write
   data.target = target.name;
-  data.githubUser = source.owner;
-  data.githubRepo = source.name;
 
-  return { octokit: new Octokit({ auth: env.get('GH_TOKEN') }), source, target };
+  return { files, target };
 }
 
 /**
  * The door of every CMS route but the public read, whether it writes or lists: the caller
  * first, then `cmsContext`.
  *
- * @param {object} config - The composed omega config (omega.config).
+ * @param {object} ctx - The request's context.
  * @param {object} request - `{ user, data }`, as the route received them.
- * @returns {{ octokit: object, source: object, target: object }} What `cmsContext` answers.
+ * @returns {{ files: object, target: object }} What `cmsContext` answers.
  * @throws {Error} A `code: 401` error for a signed-out caller, a `code: 403` one for a caller who is neither admin nor blogger, or what `cmsContext` throws.
  */
-function cmsWriteContext(config, { user, data }) {
+function cmsWriteContext(ctx, { user, data }) {
   if (!user.authenticated) {
     throw errorWithCode('Authentication required', 401);
   }
@@ -111,7 +97,7 @@ function cmsWriteContext(config, { user, data }) {
     throw errorWithCode('Admin required.', 403);
   }
 
-  return cmsContext(config, data);
+  return cmsContext(ctx, data);
 }
 
 module.exports = { resolveWebTarget, sitePath, cmsContext, cmsWriteContext };

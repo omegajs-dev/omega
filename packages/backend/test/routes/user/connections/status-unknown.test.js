@@ -1,5 +1,5 @@
 /**
- * Test: routes/user/connections status: only a provider's clear refusal removes
+ * Test: GET /user/connections: only a provider's clear refusal removes
  * a link. A `status` step answering `disconnected` removes the record, and only
  * while it still holds the token that was checked; a step that throws or answers
  * `error` leaves the record as it is, answers `error` and logs one line naming
@@ -91,7 +91,7 @@ async function lane({ accounts, checks, held = false }) {
 async function status(own, id) {
   const user = { authenticated: true, auth: { uid: USER_UID }, roles: { admin: false }, ...await own.read(USER_PATH) };
 
-  const data = validate(GET_DECLARATION, { provider: PROVIDER_ID, action: 'status', ...(id ? { id } : {}) }).data;
+  const data = validate(GET_DECLARATION, { provider: PROVIDER_ID, ...(id ? { id } : {}) }).data;
 
   await getRoute({ ctx: own.ctx, user, data });
 

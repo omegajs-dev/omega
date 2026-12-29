@@ -1,7 +1,7 @@
 # The edge service — the brand's Cloudflare zone
 
 The `edge` service reconciles the brand's zone to `edge.providers.cloudflare` in
-`config/omega.json5`: the zone itself, DNS records, email routing, zone settings, the six
+`config/omega.json5`: the zone itself, DNS records, zone settings, the six
 rulesets, scheduled speed tests, Web Analytics, and workers. It runs early — third in the walk — because
 every DNS-dependent service after it needs the zone to exist. Every handler follows
 read → diff → write (Cloudflare requires fetching current state before patching), and each
@@ -13,7 +13,6 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 |---|---|
 | `zone` | The zone exists; created when missing. A pending zone reports its nameservers, and an interactive run on a manual registrar opens the registrar's nameserver page and polls until the zone activates. The resolved id lands in `edge.providers.cloudflare.zone` ([#434](https://github.com/omegajs-dev/omega/issues/434)) — the id `omega purge` targets from a build, where no Cloudflare token is in play — and rides the run as state for every later operation. |
 | `dns-records` | The required platform record set (GitHub Pages, `www`, the email provider's MX/SPF, DMARC; BIMI and the SendGrid CNAMEs only when configured) plus `dns.records` custom entries, diff-synced: create, update, delete. What wins at a name, and which mail servers stay: [DNS records](#dns-records-what-wins-what-stays). |
-| `email-routing` | Cloudflare Email Routing, only when `domain.email.providers` names cloudflare; rules come from `domain.email.forwarding` (`[{ from: 'support' \| '*', to: 'inbox@…' }]`). When it stays off, and when a rule waits: [Email routing](#email-routing). |
 | `zone-settings` | A flat map matching Cloudflare's own setting IDs, diffed in one bulk read, each setting that differs a change of its own (Cloudflare has no bulk PATCH). Addon settings (`speed_brain`, `fonts`) need their own GET each. Read-only and absent settings are skipped. |
 | `cache-rules` | The `http_request_cache_settings` entrypoint ruleset, rules matched by description. The framework ships the whole default set (below), so a brand that declares nothing still gets both cache lifetimes. |
 | `rules-managed-transforms` | Cloudflare's managed request/response headers, enabled or disabled per config name, PATCHed in one call. |
@@ -22,7 +21,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | `rules-response-headers` | The `http_response_headers_transform` ruleset. |
 | `rules-request-headers` | One rule of omega's own in `http_request_late_transform`, which sends the brand's edge key and the visitor's address to `api.<domain>`. Every other rule of that phase stays: [The edge key](#the-edge-key). |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
-| `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
+| `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). Cloudflare takes none for a zone that is not active yet: the step then warns, with the command that finishes it. |
 | `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). |
 | `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names keys of the brand's or its company's `.env`, sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key the env schema does not know is a custom one, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
 
@@ -44,14 +43,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 - **What counts as there already:** a `CAA` or an `SRV` counts by its type and name, and its value is not compared. A last dot, or the long form of an IPv6 address, makes no other record.
 - **A wrong alias is corrected in place**, never deleted.
 
-### Email routing
-
-- **It is turned on whenever Cloudflare says it is off**, but never beside a mail server that is not Cloudflare's, one in `dns.records` included: Cloudflare refuses that.
-  - The step then warns and names the server. To keep it, set `domain.email.providers` to `false`; else delete it, in the zone and in `dns.records`.
-  - It is not turned on while the zone's DNS records cannot be read. The step warns and does nothing.
-  - Still off after it was turned on is a warning too: Cloudflare may need its DNS records first, so rerun.
-- **A rule to an inbox that has not confirmed waits.** Cloudflare sends that inbox an email, which is a change of its own. A run in a terminal opens the dashboard page and writes the rule again until Cloudflare takes it or a person skips; any other run warns.
-- What it removes, and what waits for a new rule: [What the edge steps delete](#what-the-edge-steps-delete).
+- The mail Cloudflare routes is turned on by the next service, once the zone is active: [domain.md](domain.md#email-routing).
 
 ### The edge key
 
@@ -88,7 +80,7 @@ npx omega deploy --target=backend
 ### What the edge steps delete
 
 - **Inside the brand's own zone, config is the whole list.** The zone matches config exactly, and whatever the zone holds that config does not name is removed, hand-made things included.
-  - The zone's things: worker routes; cache, redirect, configuration, security and response header rules; email forwarding rules and the catch-all.
+  - The zone's things: worker routes; cache, redirect, configuration, security and response header rules. The forwarding rules of its mail go by the same rule, in the [`domain`](domain.md#what-it-deletes) service.
   - Only an apex brand runs these steps, so the zone is always its own. A subdomain project runs `zone`, `dns-records` and `rules-request-headers` alone on its parent's zone ([below](#subdomain-projects-use-the-parent-zone)).
   - Request header rules are the exception: config names none, and one that is not omega's own stays ([The edge key](#the-edge-key)).
 - **What is shared beyond the zone is removed only when it carries this brand's mark.**
@@ -103,15 +95,8 @@ npx omega deploy --target=backend
   - A config list naming one rule twice fails the step before anything is written, in a dry run too: `config names the rule "<name>" twice: a rule is matched by its name, so each name appears once in the list`. Every list's refusal reads this way, through one helper, `refuseTwice` (`services/edge/lib/ruleset-helper.js`).
   - A rule an earlier run wrote with an `omega: ` reference (`ref`) keeps it, untouched.
   - These five steps write config's list whole, in config's order, with one write. So a hand-made rule beside matching ones, or another order, causes that one write.
-- **Email forwarding:** a rule stays only when it forwards an address config lists (`<from>@<domain>`) to the inbox config gives, and is on.
-  - Every other rule is deleted, whatever its name or action, on or off. A configured address with no such rule gets one, named `Forward <address>`.
-  - An old rule stays until the new rule of its address is made. One for an address config names no more stays while config's catch-all is not made.
-  - An address is kept once: the first such rule the zone lists stays, and a later one (a twin) is deleted, named on the removed line as `<address> → <inbox> (<tag>)`.
-  - A forwarding list naming one `from` twice, `*` included and to one inbox or two, fails the step before anything is written, in a dry run too: `config names the forwarding rule "<from>" twice: ...`.
-  - A catch-all that is on and that config does not ask for is turned off, whatever its name or action, once each new rule is made.
 - **An empty list is a list.** A step whose config list is empty or unset removes everything of its kind.
   - `[]` under `cacheRules` or a `rules` key, an unset `rules.configuration`, an unset or empty `workers`: every rule of that phase, or every route on the zone and every worker only this brand tagged, goes. A missing ruleset with an empty list is not created.
-  - `domain.email.forwarding: false` is none: every forwarding rule goes and the catch-all is turned off. An empty forwarding list is a question not yet answered: it is asked for ([the email asks](#config)), and a run that cannot ask removes nothing.
   - So the `workers` step reads the account's workers and the zone's routes on every apex brand's walk.
 - **What goes is said:** each step prints one dim `− Removing: <names>` line naming everything it removes, before it writes and in a dry run too, and nothing when nothing goes. The rules of one phase go with the one write of its list; every other removal is a change with a line of its own.
 - **The token reads both worker lists**, the account's workers and the zone's routes. One it may not read fails the `workers` step ([how a missing permission is told](index.md#when-a-key-or-a-sign-in-lacks-a-permission)).
@@ -152,17 +137,14 @@ No `brand.url` → the service skips. A `brand.url` on a default Pages host (`*.
 default address (<host>): no domain to manage`: an address the host owns is no zone to add.
 Both skip before the token ask.
 
-**The email asks.** The service's setup asks for the mailbox provider when none is picked
+**The mailbox ask.** The service's setup asks for the mailbox provider when none is picked
 (`domain.email.providers`, a choice from the registry's mailbox providers, landed as the
 presence pick), after the token gate and the `brand.url` check and before any operation, so
 `dns-records` reads the pick on the same walk, and its MX records land on that walk
 ([DNS records](#dns-records-what-wins-what-stays)). No provider is picked while the key is
-unset, `{}` or `false`. When the picked provider
-routes mail (cloudflare) and `domain.email.forwarding` is empty, `email-routing` asks for the
-first rule: the address to forward (`support`, or `*` for all) and the inbox it goes to,
-landed as one `{ from, to }` entry. Disable at either ask writes `false` at that key and stops
-that ask, and every reader takes `false` as none: no MX or SPF include and no rules. A headless or dry run never asks: it prints the one line naming the key and
-`config/omega.json5`. A subdomain project is never asked, since its parent brand owns the
+unset, `{}` or `false`. Disable writes `false` at that key and stops
+the ask, and every reader takes `false` as none: no MX or SPF include and no rules. A headless or dry run never asks: it prints the one line naming the key and
+`config/omega.json5`. The first forwarding rule is the [`domain`](domain.md#config) service's ask. A subdomain project is never asked, since its parent brand owns the
 apex mail records.
 
 ## Cache lifetimes: /assets and /build.js for a year, HTML for a minute
@@ -332,15 +314,14 @@ broken ([#646](https://github.com/omegajs-dev/omega/issues/646)). The handler th
 asks SendGrid first (`GET /v3/whitelabel/links`) and only proxies once that host reports
 `valid: true`.
 
-Since [#662](https://github.com/omegajs-dev/omega/issues/662) the walk WAITS for that
-answer instead of leaving the flip to a later run: `pollWithSpinner` re-asks SendGrid every
-10s (ENTER checks now, `s` skips) and the same pass proxies the CNAME. A skipped wait, or a
-run with no TTY, keeps the record grey and returns **warned** with the reason, "SendGrid has
-not validated the branded link: the emailurl CNAME stays unproxied", so the run summary
-names what is still owed. With no key or no authenticated domain, and on a subdomain project,
-the SendGrid records are skipped outright.
+- **The walk waits for that answer** once the zone holds the link's records, in an active zone, with a terminal and without one. Every 10 seconds, for up to 30 minutes, it asks SendGrid to check them, and the same pass proxies the CNAME.
+  - SendGrid checks a link only when it is asked to (`POST /v3/whitelabel/links/{id}/validate`), so each look asks for a check and reads its answer. A key that may not ask ends the wait at once.
+  - While the zone lacks one of them, or has it proxied, SendGrid has nothing to find. So nobody waits: the step writes them, warns and names its command.
+  - A wait that is skipped or runs out keeps the record grey and ends as **warned**: "SendGrid has not validated the branded link, so the emailurl CNAME stays unproxied; finish it with npx omega manage --service=edge".
+  - In a zone that is not active nobody waits, since nobody sees its records.
+- With no key or no authenticated domain, and on a subdomain project, the SendGrid records are skipped outright.
 
-- **A read SendGrid does not answer keeps what stands.** A proxied record stays proxied, since it was validated once, and a new one lands grey. The step ends as **warned** with SendGrid's own reason.
+- **A read SendGrid does not answer keeps what stands.** A proxied record stays proxied, since it was validated once, and a new one lands grey. The step ends as **warned** with SendGrid's own reason and its command.
 
 - **A host with NO link-branding entry is the one NO that never waits.** The `campaigns` service creates and validates the branding LATER IN THE SAME WALK ([#693](https://github.com/omegajs-dev/omega/issues/693)), so waiting on it here would never end.
   - That holds with marketing email off too: account email needs the branding, so the service [still makes it](campaigns.md#with-marketing-email-off).
@@ -350,8 +331,8 @@ the SendGrid records are skipped outright.
 
 ## Other gotchas
 
-- **The Speed API rejects a zone that is not active yet** (`speed.errors.zone_not_active`) —
-  the operation skips until activation instead of failing.
+- **The Speed API rejects a zone that is not active yet** (`speed.errors.zone_not_active`). With a
+  schedule in the config, which is the default, the step warns and names its command. With none it says nothing.
 - **A never-used ruleset phase** answers "could not find entrypoint ruleset"; that is detected,
   and the first write of any of the six rule steps POSTs a new ruleset. A ruleset the zone
   holds takes a PUT.

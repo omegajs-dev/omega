@@ -63,6 +63,16 @@ const VERBS = {
     targets: ['backend', 'web'],
     files: { ...frameworkTarget('backend', PROGRAM), ...frameworkTarget('web', NEXT) },
   },
+  'deploy, once its first backend is live': {
+    argv: ['deploy', '--direct'],
+    targets: ['backend', 'web'],
+    files: {
+      ...frameworkTarget('backend', `require(${JSON.stringify(require.resolve('@omega.js/devkit/deploy-record'))}).recordDeploy({ dir: process.cwd(), target: 'backend' });\n`),
+      ...frameworkTarget('web', PROGRAM),
+    },
+    // What the rest of the run would have done
+    left: 'npx omega manage --service=account',
+  },
 };
 
 /**
@@ -106,8 +116,8 @@ async function startVerb(t, verb) {
 }
 
 describe('a brand-root verb asked to stop', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, () => {
-  for (const verb of Object.keys(VERBS)) {
-    test(`omega ${verb}: a SIGTERM to it alone answers 143 with nothing it started still running, and starts nothing more`, { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+  for (const [verb, { left }] of Object.entries(VERBS)) {
+    test(`omega ${verb}: a SIGTERM to it alone answers 143 with nothing it started still running, and starts nothing more${left ? `, naming ${left}` : ''}`, { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
       const { at, run, pids } = await startVerb(t, verb);
 
       run.child.kill('SIGTERM');
@@ -116,6 +126,7 @@ describe('a brand-root verb asked to stop', { skip: process.platform === 'win32'
       assert.strictEqual(status, 143, run.output());
       assert.deepStrictEqual(pids.filter(alive), [], 'gone by the time the verb exits');
       assert.strictEqual(fs.existsSync(at('next-step')), false, 'nothing was started after the stop');
+      if (left) assert.ok(run.output().includes(left), run.output());
     });
   }
 });

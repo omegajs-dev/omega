@@ -9,8 +9,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, marked, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { backendTarget, freePins, runVerb } = require('../../lib/_backend-target.js');
+const { describe, test, before, marked, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { EMULATORS, backendTarget, runVerb } = require('../../lib/_backend-target.js');
 
 // An emulator boot, the seed, three suites and a second verb adopting the boot: several spawn timeouts.
 // The hook that awaits the run has one more, so the run's own limit ends first.
@@ -210,7 +210,7 @@ describe('omega test on a backend target, against a real emulator', () => {
 
   // One target with the hook, three recording suites and the adopting one, run once; its cases read the one run.
   before(async () => {
-    const pins = await freePins();
+    const pins = await freePorts(EMULATORS);
     const dir = backendTarget({
       'src/index.js': PINGED_INDEX,
       'test/_init.js': INIT_HOOK,

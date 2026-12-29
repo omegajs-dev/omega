@@ -1243,14 +1243,13 @@ step loads `config/hooks/account/password.js`; a future onboarding hook would li
 ## Port auto-allocation (N7)
 
 `src/ports.js` — classic defaults, probe at boot, per-port +1 bump only when taken, so
-multiple brands run dev stacks concurrently. Single-brand dev with free defaults is
-byte-identical to the pre-N7 behavior (no bumping, no artifacts).
+multiple brands run dev stacks concurrently. Single-brand dev with free defaults stays
+on them.
 
-- **`CLASSIC_PORTS`** — the historical defaults (functions 5001, hosting 5002, firestore
-  8080, auth 9099, database 9000, storage 9199, pubsub 8085, ui 4050, website 4000,
-  livereload 35729, cdp 9222), plus `hub: 4400`, firebase-tools' own emulator-hub
-  default, shared by every stack on the machine rather than allocated per run (the
-  backend's orphan sweep and its hub locator read it here). **This map is the ONLY source of those numbers**
+- **`CLASSIC_PORTS`**: functions 5001, hosting 5002, firestore 8080, auth 9099, database 9000, storage 9199, pubsub 8085, ui 4050, website 4000, livereload 35729, cdp 9222.
+  - It holds the five firebase-tools picks by itself unless its config names them: hub 4400, logging 4500, eventarc 9299, tasks 9499 and websocket 9150, Firestore's web socket.
+  - `LOCAL_PORTS` is every one of these numbers and the two inner ports behind the HTTPS servers, web's 4443 and the backend's 5443.
+- **This map is the ONLY source of those numbers**
   ([#834](https://github.com/omegajs-dev/omega/issues/834)): @omega.js/client
   carried four of them plus a classic dev origin, @omega.js/desktop's url-helpers
   and the desktop auth lib three more, and @omega.js/extension's url-helpers and
@@ -1265,11 +1264,12 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   anywhere assumes a port again. Nothing identity-checks what answers on a
   classic port, which is why an assumed one failed as an auth mystery or a silent
   connection refusal rather than as a port problem.
-- **`resolvePorts({ wanted, pins, claimed, hosting, hold })`**: each wanted port keeps its value when
+- **`resolvePorts({ wanted, pins, claimed, hosting, pairs, given, env })`**: each wanted port keeps its value when
   free, bumps +1 until free when taken (shared `claimed` set prevents two names landing
   on one port). `pins` (the config `ports` section) never bump: a busy pin throws.
-  `hold: true` keeps each answered port for the run that asked (below).
-  The free-check, `isPortFree(port)`, is a SIX-bind probe. Four are TCP (127.0.0.1, ::1 when the host has
+  - Each answered port is the run's own until it ends. `given` names the ports a parent keeps for this run, and `env` is read for the test ports (all of it below).
+  - A start that moved says so in one line, the same on every target, from `movedPortsLine(bumped, ports)`: `Ports in use, moved: auth to 9100`.
+- **The free-check**, `isPortFree(port)`, is a SIX-bind probe. Four are TCP (127.0.0.1, ::1 when the host has
   IPv6, the IPv4 wildcard 0.0.0.0, and the `::` wildcard): on macOS/BSD, wildcard and
   specific-address listeners COEXIST on one port, and the two wildcard FAMILIES
   coexist with each other, so any single-surface probe false-positives against a
@@ -1280,14 +1280,28 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   Two are UDP (the 0.0.0.0 wildcard, and the `::` wildcard when the host has IPv6):
   firebase-tools' macOS check runs `lsof -i :<port> -sTCP:LISTEN`, which still lists
   a UDP socket, so it reads a UDP-held port as taken and the probe must agree.
-  The two UDP looks go first, so a look at a held port stops there and never binds the
-  TCP port its run is about to serve on.
-- **A held port belongs to its run until the run ends** ([#1511](https://github.com/omegajs-dev/omega/issues/1511)).
-  With `hold`, `resolvePorts` opens a UDP socket on each number it answers and keeps it for as long as the process lives.
-  - Nothing is sent on it. Every other omega run reads the port as taken, and the run's own server still gets it, since TCP and UDP count their ports apart.
+  - It answers whether a program is on the port, and never counts a sign (next).
+  - `isTcpPortFree(port)` is the four TCP looks alone, for a server about to start on its port.
+- **A port belongs to one omega run from the moment it is picked until that run ends** ([#1663](https://github.com/omegajs-dev/omega/issues/1663)).
+  - Every other omega run on the computer steps past it, and no run waits for another.
+  - The "taken" sign is a UDP socket `resolvePorts` opens for each port it answers, on a number of its own: 10,000 above the port, or 5,000 below it for a port above 55,535 (`signOf(port)`). Nothing is sent on it.
+  - No usual port, no test port and no sign of either share a number: live reload's 35729 has its sign on 45729, its test port 55729 on 50729.
+  - firebase-tools' macOS check looks at the port alone, so a backend's ports have a sign too.
   - The system gives such a socket to one program only, so two runs that ask at the same moment get two ports. It closes the socket with the process, a crash or a `kill -9` included, so there is no file and nothing to clean up.
-  - `isTcpPortFree(port)` is the four TCP looks alone, for a run about to serve on a port it holds itself.
-  - Only a website's public port is held. The backend's cannot be: on macOS firebase-tools would read the socket as a taken port.
+  - The sign is asked for before the port is looked at, so no run ever binds a port another one is about to serve on. A port with a program on it is given back at once.
+  - A run that has no sign of a port asks about it with `isPortQuiet(port)`, a connection that takes nothing: `omega test` looking for a running emulator, the wait after a boot has ended an earlier run's leftovers, and the last look before firebase starts.
+    - It asks 127.0.0.1 and ::1, a second each at most (four on Windows, which tries a refused connection over).
+    - A refusal is quiet; an answer, or none in time, is a port in use.
+  - A port this process has the sign of already counts as its own, so a second start in one run gets the same numbers, and so do two calls at once.
+  - A name in `pairs` takes the next port too, and both move when either is taken. `omega serve` needs it: `firebase serve` puts the functions on the port after hosting's.
+  - A sign that cannot be opened, since some other program has a UDP socket on that number, makes the port count as taken: the search goes on, and a pin on it is refused.
+  - A program that is no omega run knows no sign, and neither does an omega older than this one. Either can still take a port in between (the lost port, below).
+- **A parent that picks for its child** keeps the sign and names the port in the child's environment, as `OMEGA_WEBSITE_PORT`. The child hands that number to `resolvePorts` in `given`, and gets it though the sign is up. It still looks whether a program is on it. A child that is named no port picks one itself.
+- **Tests have ports of their own**, `TEST_PORT_OFFSET` (20,000) above the usual ones. So `npm start` gets its usual ports while tests run, and no test run moves it.
+  - `OMEGA_TEST_PORTS=true` in a command's environment moves where the search for each port of `LOCAL_PORTS` starts: 9099 is 29099, 4000 is 24000 (`searchStart(port, { env })`). Any other number stays, and so do a pin, a typed `--port` and an `OMEGA_WEBSITE_PORT`.
+  - `omega test` sets it for the emulator it starts. The end-to-end harness, the monorepo's end-to-end files, the journey run and the test door's `verbEnv` set it for the commands they start.
+  - `onTestPorts(env)` is the one read of it, for where a run looks for its ports and for its ports file (next).
+  - A second website of a brand starts at 24001 there, as it starts at 4001 beside `npm start`.
 - **Ports file** — `writePortsFile(projectDir, ports, facts)` /
   `readPortsFile/clearPortsFile(projectDir)`: `<projectDir>/.temp/ports.json`
   (pid-stamped; readers ignore a file whose writer is gone, one from before the last
@@ -1299,6 +1313,9 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   A consumer process targets `https`, the PUBLIC origin under the local certificate,
   and never `hosting`, the internal plain-http port the mkcert proxy forwards to; every
   `omega dev` leg trusts that certificate through `NODE_EXTRA_CA_CERTS` ([#795](https://github.com/omegajs-dev/omega/issues/795)).
+  - A run on test ports has a file of its own, `<projectDir>/.temp/ports-test.json`, so it never writes, reads or removes the one of `npm start`. `OMEGA_TEST_PORTS` in the environment of whoever writes or reads says which: every function here, the two sibling reads included, takes it as `{ env }`, `process.env` unless given.
+  - `clearPortsFile` removes only a file its own process wrote.
+  - `readRunningPorts(projectDir)` answers the map of whatever stack runs in the target, the one of `npm start` first: `omega test` joins it, and a website's `omega build` stays out of its way.
 - **Sibling map** — `readSiblingPorts(targetDir)` merges every OTHER target's live ports file
   in the same brand (a running backend's emulator map) for the target that asks;
   `readSiblingOrigin(targetDir)` reads the published dev website origin the same way. Read
@@ -1364,8 +1381,8 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   **4000** (pre-N7 it defaulted to 8080, colliding with the SAME brand's firestore
   emulator), bump when taken, `--port` flag or config `ports.website` pins; publishes
   its own ports file in the website target dir.
-  - It holds the port from the moment it picks it (above), so two websites started at once each get their own, also when their usual ports are taken. A second website pinned to the same port is refused at once, before it builds.
-  - The line that says a port was taken names the one this website wanted: `Port 4001 was taken, bumped to 4002`.
+  - The port is its own from the moment it picks it (above), so two websites started at once each get their own, also when their usual ports are taken. A second website pinned to the same port is refused at once, before it builds.
+  - A website that moved says where to, once it serves: `Ports in use, moved: website to 4002`.
   - It publishes the file, and prints its `Dev server:` line, only once its servers listen on that port. One lost in between ends the command (the lost port, below).
   - With HTTPS on, the inner port Eleventy sits on is picked right before Eleventy starts and never lands on the public port. Nobody else is told it, so it cannot be lost: the HTTPS server forwards to the port Eleventy really took.
 - **Serve + per-target ports (cp90)**: `omega serve` allocates through the same model
@@ -1389,8 +1406,8 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   extension/desktop artifacts keep BUILD-TIME-BAKED ports by design (a shipped
   extension can't probe); the extension manifest's dev-website origin documents that
   inline.
-- **A lost port is named, never published.** A port is picked first and served on seconds later, so another program can take it in between. A website's port is held against other omega runs, but a program that never looks at UDP can still take it.
-  - `omega emulator` and `omega test` print `Port <n> (<name>) was taken while the stack came up`, and start once more on a free port. A second loss ends the run, naming the port and who holds it ([backend/index.md](../backend/index.md#cli)).
+- **A lost port is named, never published.** A port is picked first and served on seconds later. No other omega run takes it in between, but a program that is none, and knows no sign, still can.
+  - `omega emulator` and `omega test` print `Port <n> (<name>) was taken while the stack came up`, leave that port out and start again, up to three boots in all. After the third the run ends, naming every port it lost and who holds the last one ([backend/index.md](../backend/index.md#cli)).
   - `omega serve` and a website's `omega dev` have no second start. They take down what they started, end with exit code 1 and leave no ports file of their own: `Port <n> (<name>) was taken while the server started, so nothing here answers on it. Run the command again.`
   - That error is `lostPortError(port, name)`, for `website`, `https` or `hosting`. It carries the port as `lostPort` and prints as its message alone.
   - A pinned port never moves. Lost, it is an error that says so.
@@ -1401,10 +1418,14 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   - So `omega serve --port=5001` works behind the HTTPS server alone. With `--no-https`, or no certificate, it is refused the same way, naming `--port`.
 - **Config `ports` section** (schema, optional object) — explicit pins for any port name;
   unset = auto-allocate.
-- When a boot bumps emulator ports, the backend CLI materializes
+- Every emulator boot of the backend CLI materializes
   `firebase.resolved.json` next to firebase.json (same dir, so relative paths keep
   resolving) and boots firebase-tools with `--config`; the committed firebase.json never
-  changes. Gitignored; removed on shutdown.
+  changes. It names every port of the run's map, firebase-tools' own five included, so
+  firebase-tools picks none of them by itself. Gitignored. A run on
+  test ports has `firebase.resolved-test.json` instead, so neither run touches the other's.
+  - It stays on disk when the stack has ended, with the text of `firebase.json` again, so nobody reads the ports of a stack that is gone.
+  - A second hosting site is in no map: firebase-tools serves it on a number it picks itself, hosting's + 5, or the next free one from there. It has no sign.
 
 ## Validation
 
@@ -1625,8 +1646,8 @@ nothing here is required, and these are the keys an entry may carry:
 
 | Key | What it does |
 |---|---|
-| `enabled` | Whether the connection is offered on the account page; the backend also refuses `authorize`, `tokenize` and `refresh` for a provider that is off. `connections.<name>: false` is the short form, and `null` takes the provider out the same way. The five PACKAGED providers are off in the framework defaults, since a card with no `CONNECTIONS_<PROVIDER>_CLIENT_ID` could connect nothing. A brand's OWN provider is on by default |
-| `max` | The most accounts of this provider one user may link, a positive whole number (default `1`, which a brand's own provider reads too). A NEW account past it is refused at `tokenize` with a 400 naming the key; the same account reconnecting replaces its own record. The validator refuses `0` and a fraction, naming the key |
+| `enabled` | Whether the connection is offered on the account page; the backend also refuses to start, store or refresh one of a provider that is off. `connections.<name>: false` is the short form, and `null` takes the provider out the same way. The five PACKAGED providers are off in the framework defaults, since a card with no `CONNECTIONS_<PROVIDER>_CLIENT_ID` could connect nothing. A brand's OWN provider is on by default |
+| `max` | The most accounts of this provider one user may link, a positive whole number (default `1`, which a brand's own provider reads too). A NEW account past it is a 400 of `POST /user/connections` that names the key; the same account reconnecting replaces its own record. The validator refuses `0` and a fraction, naming the key |
 | `scope` | An array that WINS over the provider module's default scope |
 | `name` | The card's title on the account page |
 | `logo` | What the card draws: the NAME of a mark `@omega.js/web` ships (`core/logos/brandmarks/original/<name>.svg`, drawn inline), or a full URL (drawn as an `<img>`). A value carrying a `/` or a `:` is a URL; anything else is a mark name |

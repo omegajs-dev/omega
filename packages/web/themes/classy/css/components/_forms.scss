@@ -13,10 +13,6 @@
     border-color var(--omega-speed) var(--omega-ease),
     box-shadow var(--omega-speed) var(--omega-ease);
 
-  &::placeholder {
-    color: var(--omega-ink-faint);
-  }
-
   &:focus {
     color: var(--omega-ink);
     background-color: var(--omega-surface);

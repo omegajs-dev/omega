@@ -14,7 +14,7 @@ $_outline-tokens: (
 );
 
 @each $name, $token in $_outline-tokens {
-  // Doubled: the sheet of a page repeats Bootstrap's own rule after the main one
+  // Doubled: a page's sheet that loads a whole theme repeats Bootstrap's own rule after the main one
   .btn.btn-outline-#{$name} {
     --bs-btn-color: color-mix(in srgb, var(#{$token}) 75%, var(--omega-ink));
     --bs-btn-border-color: var(--bs-btn-color);

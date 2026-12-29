@@ -4,6 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { PERSON_CHANGED } from '@omega.js/client/modules/request.js';
 import omega from '@omega.js/web/runtime';
 import { isSomebodyElse } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
@@ -13,8 +14,8 @@ const logger = createLogger('auth:delete');
 
 const QUESTION = `Are you absolutely sure you want to delete your account?\n\nThis action CANNOT be undone.\n\nType "DELETE" to confirm:`;
 
-/** Ask, then have the backend delete the account. A refusal, theirs or its own, is thrown. */
-async function deleteAccount(reason) {
+/** Ask, then have the backend delete the account of whoever pressed. A refusal, theirs or its own, is thrown. */
+async function deleteAccount(uid, reason) {
   // 1ms wait for the button to show its spinner before the dialog holds the page
   await new Promise((resolve) => setTimeout(resolve, 1));
 
@@ -24,6 +25,7 @@ async function deleteAccount(reason) {
 
   const response = await omega.request('/omega/user', {
     method: 'DELETE',
+    uid,
     // The farewell mail goes out before the answer, and its service gets a minute: a second
     // try would find the account gone
     timeout: 90000,
@@ -46,7 +48,7 @@ async function deleteAccount(reason) {
  * @param {string} selector - the form; its field `reason`, if it has one, goes along
  * @param {object} [options]
  * @param {function(Error): void} [options.onRefused] - hears why nothing was deleted, beside the
- *   form's own notice, unless somebody else has signed in by then
+ *   form's own notice, unless the page holds somebody else by then
  * @returns {FormManager} the form, for a page that holds it back
  */
 export function setupDeleteForm(selector, { onRefused } = {}) {
@@ -61,9 +63,12 @@ export function setupDeleteForm(selector, { onRefused } = {}) {
     const { uid } = omega.auth.user;
 
     try {
-      await deleteAccount(data.reason);
+      await deleteAccount(uid, data.reason);
     } catch (error) {
-      if (!await isSomebodyElse(uid)) {
+      // Not sent, since somebody else is on the way here: said at once, and not to them
+      const isTheirs = error.code === PERSON_CHANGED ? omega.auth.user.uid === uid : !await isSomebodyElse(uid);
+
+      if (isTheirs) {
         onRefused?.(error);
       }
 

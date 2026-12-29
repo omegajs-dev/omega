@@ -3,7 +3,8 @@
  * recording fakes for both APIs (Cloudflare zone lookup + Namecheap DNS).
  * Proves skip semantics, the converged zero-mutation no-op, drift updates,
  * the psl SLD/TLD split (multi-part TLDs), manual-registrar handling, the
- * IP-whitelist walkthrough, a write the registrar refuses, and the dry-run guarantee.
+ * IP-whitelist walkthrough, a write the registrar refuses, the wait for the zone,
+ * and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -14,8 +15,11 @@ const opener = require('@omega.js/devkit/open');
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/domain/index.js');
 const { NamecheapAPI, API_ACCESS_URL, isWhitelistError } = require('../../../src/services/domain/lib/namecheap-api.js');
+const { CloudflareAPI } = require('../../../src/services/edge/lib/cloudflare-api.js');
 const { brandRun } = require('../../lib/brand-run.js');
-const { ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { throughWaits } = require('../../lib/cloud-fixture.js');
+const { forbidden } = require('../../lib/edge-fixture.js');
 const { companyMachine } = require('../../lib/company-machine.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -28,6 +32,8 @@ const DOMAIN = 'fixture-brand.test';
 // Cloudflare returns these unsorted — handlers must sort before comparing
 const CF_NS = ['rita.ns.cloudflare.com', 'abe.ns.cloudflare.com'];
 const CF_NS_SORTED = [...CF_NS].sort();
+// A zone Cloudflare made a moment ago and has given no nameservers yet
+const BARE_ZONE = { id: 'zone-1', name: DOMAIN, status: 'initializing', name_servers: [] };
 // The caller IP Namecheap refuses until it is whitelisted (TEST-NET-3)
 const CLIENT_IP = '203.0.113.7';
 
@@ -44,18 +50,28 @@ function brandConfig({ url = `https://${DOMAIN}`, provider = 'namecheap' } = {})
 }
 
 /**
- * Fake CloudflareAPI — only the zone lookup the domain service uses. Pass an
- * ARRAY to answer a sequence of lookups (the last entry repeats), which is how
- * a zone that fills in its nameservers mid-wait is fixtured.
+ * Fake CloudflareAPI: the zone lookup the `nameservers` step uses, and the check it
+ * asks for once they are set, after which the zone is active. Pass an ARRAY to
+ * answer a sequence of lookups (the last entry repeats), which is how a zone that
+ * fills in its nameservers mid-wait is fixtured. `check` answers that ask instead,
+ * and then the zone stays as it is given.
  */
-function fakeCloudflare(zone) {
-  const answers = Array.isArray(zone) ? zone : null;
+function fakeCloudflare(zone, { check } = {}) {
+  const answers = [zone].flat();
+  let isActive = false;
   const api = {
     lookups: [],
+    asked: [],
     getZoneByName: async (name) => {
       api.lookups.push(name);
-      const answer = answers ? answers[Math.min(api.lookups.length - 1, answers.length - 1)] : zone;
-      return answer || null;
+      const answer = answers[Math.min(api.lookups.length - 1, answers.length - 1)];
+      return answer && isActive ? { ...answer, status: 'active' } : answer;
+    },
+    checkActivation: async (zoneId) => {
+      api.asked.push(zoneId);
+      if (check) return check();
+      isActive = true;
+      return { success: true, result: { id: zoneId } };
     },
   };
   return api;
@@ -279,7 +295,7 @@ describe('domain', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(cloudflare.lookups, [DOMAIN]); // parent zone queried, not app.DOMAIN
+    assert.deepStrictEqual([...new Set(cloudflare.lookups)], [DOMAIN]); // parent zone queried, not app.DOMAIN
     const set = namecheap.mutations();
     assert.strictEqual(set.length, 1);
     assert.strictEqual(`${set[0].sld}.${set[0].tld}`, DOMAIN); // registrar write hits the parent
@@ -464,7 +480,8 @@ describe('domain', () => {
     const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
 
     assert.strictEqual(result.status, 'warned');
-    assert.deepStrictEqual(result.warned, [{ operation: 'nameservers', reason: 'could not read the nameservers at Namecheap' }]);
+    assert.deepStrictEqual(operationsOf(result.warned), ['nameservers']);
+    assert.match(result.warned[0].reason, /could not read the nameservers at Namecheap.*finish it with npx omega manage --service=domain$/);
     assert.match(result.output.nameservers.error, /API access has not been enabled/);
     assert.deepStrictEqual(opened, [], 'no browser, no poll, so the run warns and continues');
     assert.strictEqual(namecheap.calls.length, 1, 'the refused read is never retried without a TTY');
@@ -542,6 +559,7 @@ describe('domain', () => {
 
     assert.strictEqual(result.status, 'warned');
     assert.match(result.output.nameservers.note, /no Cloudflare zone/);
+    assert.match(result.warned[0].reason, /no Cloudflare zone.*finish it with npx omega manage --service=domain$/);
     assert.strictEqual(namecheap.calls.length, 0);
   });
 
@@ -549,9 +567,8 @@ describe('domain', () => {
   // zone here is seconds-old — the registrar write waits for Cloudflare to
   // assign the nameservers instead of leaving it to a second run.
   test('domain: a zone still assigning nameservers is waited out and set in the SAME walk', async () => {
-    const bare = { id: 'zone-1', name: DOMAIN, status: 'initializing', name_servers: [] };
     const assigned = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
-    const cloudflare = fakeCloudflare([bare, bare, assigned]);
+    const cloudflare = fakeCloudflare([BARE_ZONE, BARE_ZONE, assigned]);
     const namecheap = fakeNamecheap({ current: ['dns1.registrar-servers.com'] });
 
     const tty = openTtyPrompt();
@@ -569,37 +586,91 @@ describe('domain', () => {
     }
   });
 
-  test('domain: skipping the nameserver wait warns with the reason the summary prints', async () => {
-    const bare = { id: 'zone-1', name: DOMAIN, status: 'initializing', name_servers: [] };
-    const cloudflare = fakeCloudflare(bare);
-    const namecheap = fakeNamecheap();
+  test('domain: with no terminal, a zone that has its nameservers at the third look is set in the same run', async (t) => {
+    const cloudflare = fakeCloudflare([BARE_ZONE, BARE_ZONE, { ...BARE_ZONE, status: 'pending', name_servers: CF_NS }]);
+    const namecheap = fakeNamecheap({ current: ['dns1.registrar-servers.com'] });
 
-    const tty = openTtyPrompt();
-    try {
-      const run = runService(brandConfig(), { cloudflare, namecheap });
+    const result = await throughWaits(t, () => runService(brandConfig(), { cloudflare, namecheap }));
 
-      await tty.answer('(enter)=check now, (s)=skip', 's');
-      const result = await run;
-
-      assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(result.warned, [{ operation: 'nameservers', reason: 'the zone has no assigned nameservers yet' }]);
-      assert.strictEqual(namecheap.calls.length, 0);
-    } finally {
-      tty.close();
-    }
+    assert.strictEqual(result.status, 'success', JSON.stringify(result.warned));
+    assert.deepStrictEqual(namecheap.mutations().map(({ nameservers }) => nameservers), [CF_NS_SORTED]);
   });
 
-  test('domain: zone without assigned nameservers warns and touches nothing', async () => {
-    const zone = { id: 'zone-1', name: DOMAIN, status: 'initializing', name_servers: [] };
-    const namecheap = fakeNamecheap();
-
-    const result = await runService(brandConfig(), {
-      cloudflare: fakeCloudflare(zone),
-      namecheap,
-    });
-
+  /** A run that ended with no nameservers to set: it warns with what is missing and the command that finishes it. */
+  function assertUnassigned(result, namecheap) {
     assert.strictEqual(result.status, 'warned');
-    assert.match(result.output.nameservers.note, /no assigned nameservers/);
+    assert.deepStrictEqual(operationsOf(result.warned), ['nameservers']);
+    assert.match(result.warned[0].reason, /nameservers.*finish it with npx omega manage --service=domain$/);
     assert.strictEqual(namecheap.calls.length, 0);
+  }
+
+  test('domain: skipping the nameserver wait warns with the command that finishes it', async (t) => {
+    const namecheap = fakeNamecheap();
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runService(brandConfig(), { cloudflare: fakeCloudflare(BARE_ZONE), namecheap });
+    await tty.answer('(enter)=check now, (s)=skip', 's');
+
+    assertUnassigned(await run, namecheap);
+  });
+
+  test('domain: a zone that never gets its nameservers ends the wait, warns and touches nothing', async (t) => {
+    const namecheap = fakeNamecheap();
+    const cloudflare = fakeCloudflare(BARE_ZONE);
+
+    assertUnassigned(await throughWaits(t, () => runService(brandConfig(), { cloudflare, namecheap })), namecheap);
+
+    assert.ok(cloudflare.lookups.length > 2, 'Cloudflare was asked again and again');
+  });
+
+  // ─── The wait for the zone ───────────────────────────────────────────────────
+  const PENDING = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
+  const ACTIVE = { ...PENDING, status: 'active' };
+
+  for (const [what, current, writes] of [['this run set', ['dns1.registrar-servers.com'], 1], ['an earlier run set', CF_NS, 0]]) {
+    test(`nameservers: with those ${what}, a zone Cloudflare calls active at the third look ends the step well, and its check is asked for once`, async (t) => {
+      captureConsole(t);
+      const cloudflare = fakeCloudflare([PENDING, PENDING, PENDING, ACTIVE], { check: async () => ({}) });
+      const namecheap = fakeNamecheap({ current });
+
+      const result = await throughWaits(t, () => runService(brandConfig(), { cloudflare, namecheap }));
+
+      assert.strictEqual(result.status, 'success', JSON.stringify(result.warned));
+      assert.strictEqual(namecheap.mutations().length, writes);
+      assert.strictEqual(cloudflare.lookups.length, 4);
+      assert.deepStrictEqual(cloudflare.asked, ['zone-1']);
+    });
+  }
+
+  test('the Cloudflare client asks for that check of the one zone, under its own address', async (t) => {
+    const { mock } = t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: { id: 'zone-1' } }));
+
+    await new CloudflareAPI({ apiToken: 'cf-made-up' }).checkActivation('zone-1');
+
+    assert.deepStrictEqual(mock.calls.map(({ arguments: [url, { method }] }) => `${method} ${url}`), ['PUT https://api.cloudflare.com/client/v4/zones/zone-1/activation_check']);
+  });
+
+  test('nameservers: a check Cloudflare refuses, as a free zone\'s second one in an hour, is no failure', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+    const cloudflare = fakeCloudflare([PENDING, PENDING, ACTIVE], { check: async () => forbidden() });
+
+    const result = await throughWaits(t, () => runService(brandConfig(), { cloudflare, namecheap: fakeNamecheap() }));
+
+    assert.strictEqual(result.status, 'success', JSON.stringify(result.failed ?? result.warned));
+  });
+
+  test('nameservers: `s` at the wait for the zone ends it at once, in a warning with the command that finishes it', async (t) => {
+    captureConsole(t);
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runService(brandConfig(), { cloudflare: fakeCloudflare(PENDING, { check: async () => ({}) }), namecheap: fakeNamecheap() });
+    await tty.answer('(enter)=check now, (s)=skip', 's');
+    const result = await run;
+
+    assert.deepStrictEqual(ended(result), ['made'], 'the nameservers are set');
+    assert.deepStrictEqual(operationsOf(result.warned), ['nameservers']);
+    assert.match(result.warned[0].reason, /finish it with npx omega manage --service=domain$/);
   });
 });

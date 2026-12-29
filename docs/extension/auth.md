@@ -37,6 +37,7 @@ omega.auth.state;                                 // { user, denied, stale, save
 const off = omega.auth.listen(({ user, stale, saved }, last) => { });   // the saved account first, then the backend's
 omega.auth.listen({ saved: false }, ({ user }) => { });          // the backend's alone, for a listener that acts
 await omega.auth.getIdToken();                    // the restored session's ID token, null with nobody signed in
+await omega.auth.getIdToken(false, uid);          // the same for this person alone: rejects when somebody else is signed in
 await omega.auth.signIn();                        // the website opens in a new tab; answers the address it opened
 await omega.auth.finishSignIn(url);               // whether an address that came in signed somebody in, never rejects
 await omega.auth.signInWithCustomToken(token);    // with a token your own code got; answers the Firebase user
@@ -46,6 +47,23 @@ await omega.auth.signOut();                       // background and every open p
 const { notes } = await omega.request('/notes?limit=20');
 await omega.request('/notes', { method: 'POST', body: { text } });
 ```
+
+### A page that has the background call for it
+
+- A page's own `omega.request()` goes out as the person it shows, or not at all ([client/modules.md](../client/modules.md#whom-a-call-goes-out-as)). The background shows nobody. It calls on its own session, which can be somebody else's by then.
+- So the page sends the `uid` of its person along, and the background hands it to its call. With somebody else signed in there, nothing is sent and that call rejects. Answer the page with the error's message, which can be shown as it is.
+
+```js
+// On the page, as the person presses
+const { uid } = omega.auth.user;
+await omega.messenger.send({ destination: 'background', command: 'notes:create', payload: { text, uid } });
+
+// In the background, where the message comes in
+await omega.request('/notes', { method: 'POST', uid, body: { text } });
+```
+
+- A content script knows no person, so it names none. Its call goes out as whoever is signed in to the extension.
+- omega's own messages need no `uid`.
 
 ## Sign-in flow
 

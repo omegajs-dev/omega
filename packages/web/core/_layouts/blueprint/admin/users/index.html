@@ -71,14 +71,14 @@ config:
 </div>
 
 <!-- Search Form -->
-<form id="user-search-form" data-form-state="initializing" onsubmit="return false">
+<form id="user-search-form" autocomplete="off" data-form-state="initializing" onsubmit="return false">
   <div class="row mb-3">
     <div class="col">
       <div class="input-group">
         <span class="input-group-text">
           <i class="fa-solid fa-magnifying-glass fa-sm"></i>
         </span>
-        <input type="text" class="form-control" name="search.query" placeholder="Filter by email prefix, or paste a UID..." aria-label="Filter users" autofocus>
+        <input type="search" class="form-control" name="search.query" autocapitalize="none" spellcheck="false" placeholder="Filter by email prefix, or paste a UID..." aria-label="Filter users" autofocus>
         <button type="submit" class="btn btn-adaptive">
           <span class="button-text">Search</span>
         </button>
@@ -222,7 +222,7 @@ config:
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
-        <form id="user-edit-form" data-form-state="initializing" onsubmit="return false">
+        <form id="user-edit-form" autocomplete="off" data-form-state="initializing" onsubmit="return false">
           <!-- UID (read-only) -->
           <div class="mb-3">
             <label class="form-label small text-muted">UID</label>
@@ -250,7 +250,7 @@ config:
           <h6 class="mb-3">Subscription</h6>
           <div class="mb-3">
             <label for="edit-plan" class="form-label small">Plan</label>
-            <input type="text" class="form-control form-control-sm" id="edit-plan" name="subscription.product.id" placeholder="e.g. basic, premium, max">
+            <input type="text" class="form-control form-control-sm" id="edit-plan" name="subscription.product.id" autocapitalize="none" spellcheck="false" placeholder="e.g. basic, premium, max">
           </div>
           <div class="mb-3">
             <label for="edit-expires" class="form-label small">Expires (date)</label>

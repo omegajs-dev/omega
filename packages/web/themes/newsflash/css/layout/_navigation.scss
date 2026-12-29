@@ -121,7 +121,7 @@
 // ============================================
 // Dropdown menus: framed paper panels
 // ============================================
-// Doubled: page bundles re-emit Bootstrap's `--bs-dropdown-padding-x: 0` late: pills go edge-to-edge.
+// Doubled for a page whose sheet loads a whole theme again: Bootstrap's own padding puts the pills edge-to-edge.
 .dropdown-menu.dropdown-menu {
   background: var(--bs-card-bg);
   border-radius: var(--bs-border-radius);

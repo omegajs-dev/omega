@@ -12,11 +12,6 @@
   padding: 0.6rem 1.1rem;
   transition: $nf-transition;
 
-  &::placeholder {
-    color: var(--bs-secondary-color);
-    opacity: 0.8;
-  }
-
   &:focus {
     background-color: var(--bs-body-bg);
     border-color: var(--omega-line-strong);

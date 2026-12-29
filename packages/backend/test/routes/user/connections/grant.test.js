@@ -507,7 +507,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
 
     const encryptedState = encryptState({ provider: providerName, uid, csrf: 'csrf-771', ts: Date.now() });
 
-    await postRoute({ ctx, user: {}, data: { action: 'tokenize', code: 'auth-code-771', encryptedState } });
+    await postRoute({ ctx, user: {}, data: { code: 'auth-code-771', encryptedState } });
 
     const response = answered();
 

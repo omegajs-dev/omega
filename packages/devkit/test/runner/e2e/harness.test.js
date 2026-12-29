@@ -3,9 +3,8 @@
 // Real-execution only (no mocks of our own code): target discovery, bin
 // resolution and the dev-target refusal run against temp-dir fixtures, and the
 // page cases in a real headless Chrome (skipped where none is installed). The
-// BOOT itself is left to the lanes: it holds every classic port and starts an
-// emulator, which a unit test must never do. The pieces it stands on are proven
-// in boot-child.test.js, port-hold.test.js and browser.test.js.
+// BOOT starts two stand-in commands, since a real stack is left to the lanes.
+// The pieces it stands on are proven in boot-child.test.js and browser.test.js.
 
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');
@@ -33,6 +32,16 @@ function makeTempBrand(files) {
 
 // How long a page's own event may take to reach the harness.
 const PAGE_EVENT_TIMEOUT = 10000;
+
+// A command of the stack: it notes at the brand's root which ports its environment names, says `ready`, and stays.
+const STAND_IN = (ready) => `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const { OMEGA_TEST_PORTS: testPorts, OMEGA_WEBSITE_PORT: website } = process.env;
+fs.writeFileSync(path.join(__dirname, '..', '..', path.basename(__filename) + '.json'), JSON.stringify({ testPorts, website }));
+console.log(${JSON.stringify(ready)});
+setInterval(() => {}, 60000);
+`;
 
 const running = (child) => child.exitCode === null && child.signalCode === null;
 
@@ -72,7 +81,7 @@ describe('e2e-harness', () => {
     const error = await bootLeg('the emulator', async () => { throw cause; }).then(() => null, (e) => e);
     assert.strictEqual(error.message, 'boot failed at "the emulator": port 9099 busy');
     assert.strictEqual(error.cause, cause);
-    assert.strictEqual(await bootLeg('the hold', async () => '5 ports'), undefined);
+    assert.strictEqual(await bootLeg('the website', async () => 'http://localhost:4001'), undefined);
   });
 
   // ---- discoverTargets
@@ -188,6 +197,30 @@ describe('e2e-harness', () => {
     assert.strictEqual(harness.childEnv.PATH, process.env.PATH, 'the rest of the environment rides along');
   });
 
+  // ---- boot
+  test('boot hands both commands the ports of tests, and itself opens no usual one', async (t) => {
+    const root = makeTempBrand(['targets/backend/package.json']);
+    jetpack.write(path.join(root, 'config', 'omega.json5'), "{ targets: { web: { type: 'web' }, backend: { type: 'backend' } } }\n");
+    jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web', devDependencies: { '@omega.js/web': '*' } }));
+    for (const [bin, ready] of [['mgr', 'Emulator ready. Press Ctrl+C to shut down...'], ['omega', 'Dev server: http://localhost:4001']]) {
+      jetpack.file(path.join(root, 'node_modules', '.bin', bin), { content: STAND_IN(ready), mode: '755' });
+    }
+    // Every port this process opens, for a short look too.
+    const { mock: listens } = t.mock.method(net.Server.prototype, 'listen');
+    const harness = new E2eHarness(root);
+    t.after(() => harness.teardown());
+
+    await harness.boot();
+
+    const [emulator, dev] = ['mgr', 'omega'].map((bin) => jetpack.read(path.join(root, `${bin}.json`), 'json'));
+    assert.deepStrictEqual([emulator.testPorts, dev.testPorts], ['true', 'true']);
+    assert.strictEqual(dev.website, emulator.website, 'both are told of one website');
+    const website = Number(emulator.website);
+    assert.ok(website >= 24000 && website < 24050, `a test looks for it from 24000 on: ${emulator.website}`);
+    const opened = listens.calls.map(({ arguments: [at] }) => at.port ?? at);
+    assert.deepStrictEqual(opened.filter((port) => port === 4000 || port === 9099), [], 'a run that starts beside it gets them');
+  });
+
   // ---- preparePage
   test('preparePage hands the page the resolved emulator map ahead of its own scripts, and captures what it prints and throws', { skip: chromeMissing(__dirname) }, async (t) => {
     const harness = new E2eHarness(makeTempBrand([]));
@@ -216,18 +249,6 @@ describe('e2e-harness', () => {
     assert.strictEqual(running(browser.process()), false, 'the Chrome process is gone');
     assert.strictEqual(harness.browser, null);
     assert.strictEqual(fs.readFileSync(path.join(harness.logDir, 'page.log'), 'utf8'), '[log] hello from the page\n');
-  });
-
-  test('teardown gives back every port it held', async () => {
-    const harness = new E2eHarness(makeTempBrand([]));
-    const server = net.createServer();
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    harness.hold = { servers: [server] };
-
-    await harness.teardown();
-
-    assert.strictEqual(server.listening, false);
-    assert.strictEqual(harness.hold, null);
   });
 
   test('teardown stops every child it started, the emulator and the dev server alike', { timeout: 60000 }, async (t) => {

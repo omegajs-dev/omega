@@ -22,7 +22,7 @@ export const ACCOUNT_STYLES = `
   gap: 0.5rem;
   padding: 0.5rem 0.625rem;
   font-size: 0.78125rem;
-  color: var(--omega-ink-muted, #6d6d6c);
+  color: var(--omega-ink-muted, #6a6a69);
   background: var(--omega-surface-2, #ececeb);
   border: 1px solid var(--omega-line, #e8e8e6);
   border-radius: 8px;
@@ -106,16 +106,16 @@ export function buildAccounts(omega, panel) {
     failure.textContent = `\n✕ ${error.message.replace(/\.$/, '')}. Is the backend emulator running? (npm start at the brand root)`;
   };
 
-  // Sign in as a seeded account, its reset first when asked. The pressed control stays
-  // busy until the page is gone, and is ready again after a failure.
-  const signInAs = async (control, email, { reset }) => {
+  // Sign in as a seeded account, reset first when `resetUid` names it. The pressed control
+  // stays busy until the page is gone, and is ready again after a failure.
+  const signInAs = async (control, email, { resetUid = null } = {}) => {
     control.dataset.busy = 'true';
 
     try {
       // The reset recreates the auth user, which kills this session: the same persona
       // signs straight back in
-      if (reset) {
-        await omega.request('/omega/test/reset-account', { method: 'POST' });
+      if (resetUid) {
+        await omega.request('/omega/test/reset-account', { method: 'POST', uid: resetUid });
       }
 
       await omega.auth.signInWithEmailAndPassword(email, TEST_PASSWORD);
@@ -146,7 +146,7 @@ export function buildAccounts(omega, panel) {
       return;
     }
 
-    signInAs(personaSelect, `${localpart}@${domain}`, { reset: false });
+    signInAs(personaSelect, `${localpart}@${domain}`);
   });
 
   // The roster the dropdown offers, as the backend handed it over. Held onto
@@ -155,11 +155,11 @@ export function buildAccounts(omega, panel) {
   // the roster lands.
   let personas = [];
 
-  // The address the panel shows, from the account it heard last
-  let shownEmail = null;
+  // The account the panel shows, as it heard it last
+  let shown = null;
 
   const syncSelection = () => {
-    const localpart = (shownEmail || '').split('@')[0];
+    const localpart = (shown?.email || '').split('@')[0];
     personaSelect.value = personas.some((persona) => persona.localpart === localpart) ? localpart : '';
   };
 
@@ -199,20 +199,13 @@ export function buildAccounts(omega, panel) {
     }
   };
 
-  // Reset to seed: ONE control on the account you are signed in as.
-  // A journey mutates its persona; this puts it back to the shape the backend
+  // Reset to seed: ONE control on the account on show as it is pressed, never on whoever
+  // signs in after. A journey mutates its persona; this puts it back to the shape the backend
   // seeded, user doc and purchase record alike, without an emulator reboot.
   // Only personas can be reset, so it stays hidden for anybody else.
   const resetButton = devButton(doc, 'Reset to seed');
   resetButton.hidden = true;
-  resetButton.addEventListener('click', async () => {
-    const { email } = await omega.auth.getUser();
-    if (!email) {
-      return;
-    }
-
-    signInAs(resetButton, email, { reset: true });
-  });
+  resetButton.addEventListener('click', () => signInAs(resetButton, shown.email, { resetUid: shown.uid }));
 
   // The dropdown fills in when the emulator answers, which is the only place the list exists
   loadPersonas();
@@ -221,8 +214,8 @@ export function buildAccounts(omega, panel) {
   // signed in as, and falls back to the placeholder for anybody else (a real account,
   // signed out, a persona the seed does not offer)
   omega.auth.listen(({ user }) => {
-    shownEmail = user.email;
-    resetButton.hidden = !isPersona(shownEmail);
+    shown = user;
+    resetButton.hidden = !isPersona(shown.email);
     syncSelection();
   });
 

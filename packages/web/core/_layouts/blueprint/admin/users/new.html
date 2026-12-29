@@ -39,17 +39,17 @@ config:
         <form id="create-user-form" novalidate data-form-state="initializing" onsubmit="return false">
           <div class="mb-3">
             <label for="email" class="form-label">Email address <span class="text-danger">*</span></label>
-            <input type="email" class="form-control" id="email" name="user.email" required autofocus>
+            <input type="email" class="form-control" id="email" name="user.email" autocomplete="off" required autofocus>
           </div>
           <div class="row">
             <div class="col-md-6 mb-3">
               <label for="password" class="form-label">Password <span class="text-danger">*</span></label>
-              <input type="password" class="form-control" id="password" name="user.password" required minlength="6">
+              <input type="password" class="form-control" id="password" name="user.password" autocomplete="new-password" required minlength="6">
               <div class="form-text">Must be at least 6 characters</div>
             </div>
             <div class="col-md-6 mb-3">
               <label for="confirmPassword" class="form-label">Confirm password <span class="text-danger">*</span></label>
-              <input type="password" class="form-control" id="confirmPassword" name="user.confirmPassword" required minlength="6">
+              <input type="password" class="form-control" id="confirmPassword" name="user.confirmPassword" autocomplete="new-password" required minlength="6">
             </div>
           </div>
 

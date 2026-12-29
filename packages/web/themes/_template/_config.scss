@@ -40,7 +40,7 @@ $avatar-sizes: (
 ) !default;
 
 // ============================================
-// Forward Bootstrap with our configuration
+// Forward Bootstrap's variables and mixins with our values
 // ============================================
 // Your tokens reach Bootstrap here; adjust the list to fit. The accent goes through css/base/_root.scss.
 @forward '../bootstrap/config' with (

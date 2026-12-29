@@ -203,13 +203,13 @@ meta:
         <div class="card p-4 h-100">
           <div class="mb-3 text-start">
             <label for="sg-email" class="form-label">Email</label>
-            <input type="email" class="form-control" id="sg-email" placeholder="you@example.com"/>
+            <input type="email" class="form-control" id="sg-email" placeholder="you@example.com" autocomplete="email"/>
             <div class="form-text">Help text rides under the control.</div>
           </div>
           <div class="mb-3 text-start">
             <label for="sg-password" class="form-label">Password (input group)</label>
             <div class="input-group">
-              <input type="password" class="form-control" id="sg-password" placeholder="Enter your password"/>
+              <input type="password" class="form-control" id="sg-password" placeholder="Enter your password" autocomplete="current-password"/>
               <button class="btn omega-password-toggle px-3" type="button" aria-label="Toggle password visibility">
                 <span class="omega-password-show"><i class="fa-solid fa-eye fa-fw"></i></span>
                 <span class="omega-password-hide d-none"><i class="fa-solid fa-eye-slash fa-fw"></i></span>
@@ -218,7 +218,7 @@ meta:
           </div>
           <div class="mb-3 text-start">
             <label for="sg-select" class="form-label">Select</label>
-            <select class="form-select" id="sg-select">
+            <select class="form-select" id="sg-select" autocomplete="off">
               <option selected>Choose an option</option>
               <option>Option two</option>
               <option>Option three</option>
@@ -269,8 +269,8 @@ meta:
 
           <span class="omega-micro d-block mt-4 mb-3">Validation</span>
           <div class="text-start">
-            <input type="text" class="form-control is-valid mb-2" value="Looks good"/>
-            <input type="text" class="form-control is-invalid" value="Not quite"/>
+            <input type="text" class="form-control is-valid mb-2" value="Looks good" autocomplete="off"/>
+            <input type="text" class="form-control is-invalid" value="Not quite" autocomplete="off"/>
             <div class="invalid-feedback d-block">This field needs attention.</div>
           </div>
         </div>

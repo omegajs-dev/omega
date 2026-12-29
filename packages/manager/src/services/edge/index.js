@@ -1,8 +1,9 @@
 /**
  * Edge service: reconciles the brand's zone to `edge.providers.cloudflare`
- * in omega.json5: zone, DNS records, email routing, zone settings, rulesets
+ * in omega.json5: zone, DNS records, zone settings, rulesets
  * (cache/redirect/configuration/response-headers/security/managed-transforms), the rule
- * of the brand's edge key, speed tests, Web Analytics, and workers. Every handler follows
+ * of the brand's edge key, speed tests, Web Analytics, and workers. The mail Cloudflare
+ * routes is the domain service's, once the zone is active. Every handler follows
  * read → diff → write (Cloudflare requires current state before patching) and caches its
  * read step to .omega/cache/cloudflare/{op}.json.
  * Auth: CLOUDFLARE_TOKEN in the `.env` cascade. No token → the service skips.
@@ -16,6 +17,7 @@ const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { CloudflareAPI } = require('./lib/cloudflare-api.js');
+const { runZone } = require('./lib/run-zone.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { askEmailProvider } = require('./lib/email-asks.js');
 
@@ -53,7 +55,7 @@ module.exports.run = createServiceRunner({
       await askEmailProvider(context);
     }
 
-    const zone = await api.getZoneByName(zoneDomain);
+    const zone = await runZone({ ...context, cloudflareApi: api }, zoneDomain);
 
     if (isSubdomainProject) {
       console.log(`    Subdomain project detected: ${chalk.cyan(domain)}`);

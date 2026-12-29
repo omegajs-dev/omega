@@ -155,10 +155,10 @@ Each provider's `handleEvent` does the same shape of work:
 
 ### 5. Admin contact removal
 
-[src/omega/routes/marketing/contact/delete.js](../../packages/backend/src/omega/routes/marketing/contact/delete.js): admin-only endpoint.
+[src/omega/routes/marketing/contacts/delete.js](../../packages/backend/src/omega/routes/marketing/contacts/delete.js): admin-only endpoint.
 
 ```
-DELETE /omega/marketing/contact
+DELETE /omega/marketing/contacts
 Body: { email }
 ```
 
@@ -210,7 +210,7 @@ The parent @omega.js/backend has its own brand (e.g. `itw-creative-works`) with 
 
 [src/omega/libraries/email/marketing/index.js](../../packages/backend/src/omega/libraries/email/marketing/index.js)
 
-`email.add()` and `email.sync()` check the user's `consent.marketing.status` IN THE LIBRARY, before validation and provider calls. Because the gate lives in the library rather than at call sites, every caller is covered: the sign-up's job, the email-preferences toggle, payment-event syncs ([events/firestore/payments-webhooks/on-write.js](../../packages/backend/src/omega/events/firestore/payments-webhooks/on-write.js)), the admin PUT re-sync (`routes/marketing/contact/put.js`), the public newsletter form (`routes/marketing/contact/post.js`).
+`email.add()` and `email.sync()` check the user's `consent.marketing.status` IN THE LIBRARY, before validation and provider calls. Because the gate lives in the library rather than at call sites, every caller is covered: the sign-up's job, the email-preferences toggle, payment-event syncs ([events/firestore/payments-webhooks/on-write.js](../../packages/backend/src/omega/events/firestore/payments-webhooks/on-write.js)), the admin PUT re-sync (`routes/marketing/contacts/put.js`), the public newsletter form (`routes/marketing/contacts/post.js`).
 
 **Semantics:**
 
@@ -240,7 +240,7 @@ SENDGRID_API_KEY="<account-wide>"
 
 The webhook key is shared because it has to be the same value the parent forwards to each child. Rotate by updating every brand's env in lockstep.
 
-`UNSUBSCRIBE_HMAC_KEY` has no dashboard behind it: `omega manage` mints it into the brand `.env` when the cascade serves none and disperse composes it into the backend's own ([#569](https://github.com/omegajs-dev/omega/issues/569)). A brand's backend **refuses to boot without it, in every environment** ([#581](https://github.com/omegajs-dev/omega/issues/581) — the boot guard validates every required key of the env schema at once and names them all) — signing an email with nothing, and only finding out at a real customer's first receipt, is the failure that bought this guard. There is ONE reader of the key, `libraries/env.js`, on both the signing and the verifying side.
+`UNSUBSCRIBE_HMAC_KEY` has no dashboard behind it: `omega manage` mints it into the brand `.env` when the cascade serves none, and each verb composes it into the backend's staged `dist/.env` as it starts ([#569](https://github.com/omegajs-dev/omega/issues/569)). A brand's backend **refuses to boot without it, in every environment** ([#581](https://github.com/omegajs-dev/omega/issues/581) — the boot guard validates every required key of the env schema at once and names them all) — signing an email with nothing, and only finding out at a real customer's first receipt, is the failure that bought this guard. There is ONE reader of the key, `libraries/env.js`, on both the signing and the verifying side.
 
 ### Provider dashboard setup
 

@@ -60,6 +60,8 @@ const ONE_LEVEL = {
     'devkit/src/deploy-snapshot.js {entry}',
   ],
   'a write to the one level it is for: an answer, new files, a post, the art drawn for a brand': [
+    'backend/src/omega/helpers/site-files/local.js {path}',
+    'backend/src/omega/helpers/site-files/local.js {repoPath}',
     'manager/src/company-init.js {COMPANY_DIR}',
     'manager/src/company-init.js {relative}',
     'manager/src/devlog/lib/publish-website.js {relativePath}',
@@ -69,6 +71,7 @@ const ONE_LEVEL = {
     'manager/src/services/assets/index.js {BRANDMARK_SOURCE}',
   ],
   'a record, cache or lock of one folder\'s own runs': [
+    'config/src/local-content.js .omega/local-content',
     'config/src/mint-bridge.js .omega/assets',
     'devkit/src/deploy-record.js .omega/state.json',
     'devkit/src/local.js .omega/dev-watch.lock',
@@ -101,7 +104,8 @@ const ONE_LEVEL = {
     'devkit/src/deploy.js .github/workflows',
     'manager/src/services/edge/ensure/workers.js workers/{script}',
   ],
-  'the folder\'s name, for git or a build\'s fingerprint to pass over': [
+  'the folder\'s name, for git, a build\'s fingerprint or a local read to pass over': [
+    'backend/src/omega/helpers/site-files/local.js .omega',
     'manager/src/lib/gitignore.js .omega/',
     'manager/src/services/update/lib/fingerprint.js .omega',
   ],

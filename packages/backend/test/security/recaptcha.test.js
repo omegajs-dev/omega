@@ -1,7 +1,7 @@
 /**
  * Test: recaptcha.verify() owns the whole subscribe-verification decision:
  * no RECAPTCHA_SECRET_KEY configured means PASS, even for a missing/empty
- * token. Keys are optional and per-brand, and the marketing/contact route
+ * token. Keys are optional and per-brand, and the marketing/contacts route
  * does not pre-reject empty tokens, so this leniency is what keeps an unkeyed
  * brand's public newsletter forms working.
  *

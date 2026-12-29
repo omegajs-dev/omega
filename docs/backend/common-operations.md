@@ -73,6 +73,32 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
   - A sign-in with no record, an anonymous visitor's, has `record: null`. With neither it is a 404, `User not found`.
 - When Firebase cannot be read, one account is a [503](#when-the-caller-cannot-be-looked-up). When Firebase Auth alone does not answer, the list stands without it: `auth` is `null` in each row, and one warning is in the log.
 
+## Change an account
+
+- `PUT /omega/admin/users` changes one account: its `uid`, and at least one of these. What is not sent stays as it is.
+
+| Field | What it takes | What changes |
+|---|---|---|
+| `disabled` | `true` or `false` | The sign-in, at Firebase Auth. `true` ends the person's sessions too |
+| `plan` | The id of a plan the brand sells by subscription, or `basic` | The plan. It counts at once, whatever ended the one before |
+| `expires` | A date with its time and offset, such as `2027-01-31T23:59:59Z` | The end date of the plan |
+| `roles` | Each role that changes, `true` or `false`: `{ blogger: true }`. The roles are `admin`, `betaTester`, `developer` and `blogger` | Those roles alone |
+
+- An admin alone may call it, by the admin key or an account with `roles.admin`, in development too.
+- **Everything is checked before anything is written.** One fault is a 400 that names it, and nothing changes.
+- The answer is the account, as [a read of one](#read-an-account-or-list-them) gives it, its secrets `null`.
+- `disabled` needs a sign-in, the other three a record. An account without it is a 404, `User not found`.
+- Nobody disables their own account, or takes the admin role from it.
+- **The record is written first, then the sign-in.** A record that cannot be written leaves the sign-in as it was.
+  - A sign-in that then cannot be switched is a 500, and the record stays changed. Send the same call again: it does no harm.
+- Each of the two is one line in the log, under the id of the changed account: `Changed by <uid>: plan basic to premium`, `Changed by <uid>: disabled false to true`.
+  - The admin key has no uid, so its line reads `Changed by the admin key`.
+  - A plan that had ended and is given back names its status too: `status cancelled to active`.
+- **No money moves.** A person who pays goes on paying for the plan they bought, and the payment service's next event sets it back.
+- **The end date ends nothing by itself.** A plan counts by its status, so take a given plan back with `plan: 'basic'`.
+- The users page of the admin pages and the tool [`update_user`](mcp.md) change an account through it. On the page, an end date that is emptied changes nothing.
+- A role of a brand's own, and every other field, goes through [`POST /omega/admin/firestore`](firestore.md#the-raw-database-routes).
+
 ## Read/Write Firestore
 
 ```javascript

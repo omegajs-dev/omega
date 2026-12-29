@@ -1,24 +1,16 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
-import { buildContext, connectionRecords, resolveConnection, returnUrlError, missingClientId } from './_context.js';
-import { disabledProviderError } from './_providers.js';
-import { generateCsrfToken, generatePkcePair, encryptState } from './_state.js';
+import { buildContext, connectionRecords, resolveConnection } from './_context.js';
 import { buildGrantContext, runStep } from './_grant.js';
 import { leaseIsFresh, writeHeldConnection } from './_lease.js';
 
 /**
- * GET /user/connections - Read operations
- *
- * Actions:
- *   - authorize (default): Get authorization URL
- *   - status: Check connection status (one account, or every one of the provider)
+ * GET /user/connections - Read the state of one connected account, or of every one of the provider
  */
 export default async ({ ctx, user, data }) => {
-  // `status` takes an admin's `uid` — it checks the connection AT THE PROVIDER
-  // (and may delete a dead one), which a trusted server may do on a user's
-  // behalf. `authorize` does not: the URL it answers is opened by the
-  // connecting user's OWN browser
-  const context = await buildContext({ ctx, user, data, honorUid: data.action === 'status' });
+  // An admin may pass `uid`: this checks the connection AT THE PROVIDER (and may delete a
+  // dead one), which a trusted server may do on a user's behalf
+  const context = await buildContext({ ctx, user, data, honorUid: true });
 
   // It names the account the call acts on
   ctx = context.ctx;
@@ -27,120 +19,14 @@ export default async ({ ctx, user, data }) => {
     return ctx.respond(context.error.message, { code: context.error.code });
   }
 
-  ctx.log('Connections GET request', { action: data.action, provider: data.provider });
+  const { targetUser } = context;
 
-  switch (data.action) {
-    case 'status':
-      return processStatus(context);
+  ctx.log('Connections GET request', { provider: data.provider });
 
-    case 'authorize':
-    default:
-      return processAuthorize(context);
-  }
-};
-
-// ============================================================================
-// Handlers
-// ============================================================================
-
-async function processAuthorize(context) {
-  const { ctx, omega, admin, connectionProvider, data, targetUid, clientId, clientSecret, redirectUri } = context;
-
-  const disabled = disabledProviderError(data.provider, omega);
-
-  if (disabled) {
-    return ctx.respond(disabled.message, { code: disabled.code });
-  }
-
-  // The optional destination this connect comes back to: a caller's
-  // value, refused here — before anything is minted — when it is not a path
-  const invalidReturn = returnUrlError(data);
-
-  if (invalidReturn) {
-    return ctx.respond(invalidReturn.message, { code: invalidReturn.code });
-  }
-
-  const noClientId = missingClientId(clientId, data.provider);
-
-  if (noClientId) {
-    return ctx.respond(noClientId.message, { code: noClientId.code });
-  }
-
-  // Generate CSRF token
-  const csrfToken = generateCsrfToken();
-
-  // PKCE, when the provider declares it: the verifier is minted here and rides
-  // the SAME usage entry as the CSRF token, read back (and deleted) at tokenize
-  const pkce = connectionProvider.pkce ? generatePkcePair() : null;
-
-  // Store CSRF token in user's usage document (auto-cleaned daily)
-  await admin.firestore().doc(`usage/${targetUid}`).set({
-    connections: {
-      [data.provider]: {
-        csrf: csrfToken,
-        // A verifier is a one-time secret, never a log line and never the state
-        verifier: pkce ? pkce.verifier : null,
-        createdAt: Date.now(),
-      },
-    },
-  }, { merge: true });
-
-  // Build minimal state (no unnecessary data)
-  const stateData = {
-    provider: data.provider,
-    uid: targetUid,
-    csrf: csrfToken,
-    ts: Date.now(),
-    // Where the callback page lands when this connect comes back. It rides the ENCRYPTED
-    // state because only that survives the trip to the provider and back; absent, the
-    // page's own default answers
-    ...(data.returnUrl ? { returnUrl: data.returnUrl } : {}),
-  };
-
-  // Encrypt state
-  let encryptedState;
-
-  try {
-    encryptedState = encryptState(stateData);
-  } catch (e) {
-    return ctx.respond(e.message, { code: 500 });
-  }
-
-  // Set scopes from app config, fall back to provider defaults
-  const appScopes = omega.config?.connections?.[data.provider]?.scope || [];
-  const finalScopes = appScopes.length > 0 ? appScopes : (connectionProvider.scope || []);
-
-  // Build authorization URL — the provider's own step when it declares one
-  const urlString = await runStep(connectionProvider, 'authorize', buildGrantContext({
-    provider: connectionProvider,
-    providerName: data.provider,
-    omega,
-    ctx,
-    uid: targetUid,
-    clientId,
-    clientSecret,
-    redirectUri,
-    scope: finalScopes,
-    state: encryptedState,
-    pkce,
-  }));
-
-  ctx.log('Connections authorize URL generated');
-
-  if (data.redirect) {
-    return ctx.redirect(urlString);
-  }
-
-  return ctx.respond({ url: urlString });
-}
-
-async function processStatus(context) {
-  const { ctx, data, targetUser } = context;
-
-  // `returnUrl` belongs to `authorize` alone; a caller passing it here fails
+  // `returnUrl` belongs to the authorize route alone; a caller passing it here fails
   // loudly rather than being silently landed nowhere (the rule a dropped `uid` follows)
   if (data.returnUrl) {
-    return ctx.respond('The returnUrl parameter is only accepted by action=authorize.', { code: 400 });
+    return ctx.respond('The returnUrl parameter is only accepted by GET /user/connections/authorize.', { code: 400 });
   }
 
   // With no `id` and several accounts linked, every one is checked and listed,
@@ -160,7 +46,7 @@ async function processStatus(context) {
   const { id, record } = resolveConnection(targetUser, data);
 
   return ctx.respond({ status: await checkConnection(context, id, record) });
-}
+};
 
 /**
  * One stored account's status: `disconnected` with no refresh token, else the

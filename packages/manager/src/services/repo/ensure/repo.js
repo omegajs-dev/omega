@@ -19,7 +19,7 @@ const { ensureOwnRepo } = require('../lib/own-repo.js');
  * @param {object} context - The service context: githubApi, sourceRepoInfo,
  *   brandVisibility, brandConfig, options.
  * @returns {Promise<object>} A handler return: `{ status?, reason?, state }`. `state.repo` is null
- *   when GitHub refused to make the repo, which the `secrets` step reads.
+ *   when GitHub refused to make the repo.
  */
 module.exports = async function ensureSourceRepo(context) {
   const { brandConfig, sourceRepoInfo: source, brandVisibility: visibility } = context;

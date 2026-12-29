@@ -89,7 +89,7 @@ describe('connections-return', () => {
       answer: { json: { success: false, message: 'Token exchange failed' } },
     });
 
-    assert.deepStrictEqual(sent, [{ action: 'tokenize', code: 'auth-code-784', encryptedState: 'encrypted-state' }]);
+    assert.deepStrictEqual(sent, [{ code: 'auth-code-784', encryptedState: 'encrypted-state' }]);
     assert.strictEqual(address, 'https://brand.test/connections/callback?scope=mail');
   });
 

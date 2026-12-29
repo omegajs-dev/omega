@@ -1,6 +1,6 @@
 /**
  * Ghostii article engine: the ONE home of the Ghostii request shape and the
- * admin/post payload, shared by the daily blog-auto-publisher cron and the
+ * admin/posts payload, shared by the daily blog-auto-publisher cron and the
  * newsletter's linked article. Both call writeArticle(), then publishArticle().
  *
  * Ghostii (api.ghostii.ai) answers a generic article, NOT shaped to the post
@@ -73,7 +73,7 @@ async function writeArticle({ brand, description, links, sourceContent, override
 /**
  * Transform Ghostii's generic JSON block array into @omega.js/backend's post shape.
  *
- * admin/post adds the title and header image itself from SEPARATE fields, so the
+ * admin/posts adds the title and header image itself from SEPARATE fields, so the
  * first heading-1 and the first image leave the body, which is every block left.
  *
  * @param {Array} json - Ghostii's block array: [{ name, content }], name one of
@@ -104,20 +104,20 @@ function blocksToPost(json) {
 }
 
 /**
- * Publish a Ghostii article to the brand's website repo via the admin/post route,
+ * Publish a Ghostii article to the brand's website repo via the admin/posts route,
  * which derives the target repo from ITS OWN brand config, so none is sent.
  * @param {object} ctx - @omega.js/backend ctx instance
  * @param {object} args
  * @param {object} args.brand - Public brand config ({ brand: { url, ... } })
  * @param {object} args.article - The article from writeArticle()
  * @param {number} args.id - Post ID (unix timestamp)
- * @param {string} [args.author] - Author slug (admin/post picks a default if unset)
+ * @param {string} [args.author] - Author slug (admin/posts picks a default if unset)
  * @param {string} [args.postPath='ghostii'] - Sub-folder under _posts/{year}/
  * @returns {Promise<object>} { post, url, slug, path }: `url` is the public blog URL, `path` null when nothing was published
  */
 async function publishArticle(ctx, { brand, article, id, author, postPath, source }) {
-  // Stricter than isCapturing(): extended mode still writes the article for real, but no
-  // testing run may commit to a website's repo, where the next deploy would ship it
+  // Stricter than isCapturing(): extended mode still writes the article for real, but a
+  // testing run publishes none, on this computer either
   if (ctx.isTesting()) {
     ctx.log('publishArticle(): Article not published (testing mode, extended included)');
 
@@ -151,7 +151,7 @@ async function publishArticle(ctx, { brand, article, id, author, postPath, sourc
 
   console.log(`[@omega.js/backend:ghostii] publishArticle() source=${postBody.source}`);
 
-  const result = await fetch(`${apiUrl}/omega/admin/post`, {
+  const result = await fetch(`${apiUrl}/omega/admin/posts`, {
     method: 'POST',
     timeout: 90000,
     tries: 1,
@@ -162,7 +162,7 @@ async function publishArticle(ctx, { brand, article, id, author, postPath, sourc
     body: postBody,
   });
 
-  // admin/post returns the resolved `settings` (incl. the slugified `url` and repo `path`).
+  // admin/posts returns the resolved `settings` (incl. the slugified `url` and repo `path`).
   // The post template sets no permalink, so the public URL follows the
   // blog convention: {brand.url}/blog/{slug}.
   const slug = result?.url || '';

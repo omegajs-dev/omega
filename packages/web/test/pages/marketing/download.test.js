@@ -27,7 +27,7 @@ const PIXELS = path.join(__dirname, '..', '..', 'lib', 'page', 'pixels.js');
 const RECORDERS = path.join(__dirname, '..', '..', 'lib', 'page', 'recorders.js');
 
 // Where the form of the unshipped stores sends an address
-const NOTIFY = 'POST /omega/general/email';
+const NOTIFY = 'POST /omega/emails';
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'download-test');
 

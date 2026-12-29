@@ -19,7 +19,7 @@ const { isPlainObject } = require('@omega.js/config/merge');
 const TYPES = ['string', 'number', 'boolean', 'array', 'object', 'any'];
 
 // Every key a field may carry; anything else is a typo and throws
-const FIELD_KEYS = ['type', 'required', 'default', 'min', 'max', 'enum', 'pattern', 'clean', 'of', 'fields', 'path', 'value', 'sanitize', 'description'];
+const FIELD_KEYS = ['type', 'required', 'default', 'min', 'max', 'enum', 'pattern', 'clean', 'of', 'fields', 'path', 'value', 'trim', 'sanitize', 'description'];
 
 // JSON Schema's name for `min` on the types the route refuses below it: a number
 // clamps and `max` cuts, so neither is a bound the route refuses past
@@ -58,7 +58,7 @@ function toZod(declaration) {
 /**
  * Turn a declaration into JSON Schema: the inputs an MCP tool offers for its
  * route. A field the caller cannot set through the body (`value`, `path`) is
- * left out, and so are `clean`, `sanitize` and a function default.
+ * left out, and so are `clean`, `trim`, `sanitize` and a function default.
  * @param {object} declaration - Map of input key to field.
  * @returns {{type: 'object', properties: object, required?: string[]}}
  * @throws {Error} When a field is malformed, as toZod() throws, or its

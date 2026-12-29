@@ -2,9 +2,10 @@
  * Admin Posts Index Page JavaScript
  *
  * The CMS list view: reads the site's own JSON feed (/feeds/posts.json,
- * generated at build time) so it lists exactly what's LIVE — newest first,
+ * generated at build time), so it lists what THIS site shows: the published posts
+ * on the live one, the local ones too under `omega dev`. Newest first, with an
  * instant client-side filter. Create/edit hand off to /admin/posts/editor,
- * which rides the backend admin/post routes.
+ * which rides the backend admin/posts routes.
  */
 
 // Libraries

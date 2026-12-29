@@ -4,7 +4,8 @@
  * writes). Proves skip/shared semantics, the converged-project zero-mutation
  * no-op, per-operation drift writes, what a write Google refuses does to the
  * run, warned manual flows (Google sign-in, VAPID), the omega.json5
- * cloud.config drift check, and the dry-run guarantee.
+ * cloud.config drift check, and the dry-run guarantee. What a new project needs
+ * and has to wait for is new-project.test.js's.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
@@ -17,12 +18,11 @@ const { openTtyPrompt } = require('../../lib/interactive.js');
 const { DOWN_ARROW, waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const {
-  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, PUBSUB_SA, ACT_AS_ROLE, SIGN_ROLE,
-  ALL_SERVICES, V2_SERVICES, V2_RIGHTS, EXPECTED_SDK,
-  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses,
-  googleError, denied, unavailable, needsBilling,
+  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, EVENTARC_SA, ACT_AS_ROLE, SIGN_ROLE, ALL_SERVICES, EXPECTED_SDK,
+  tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses, imageStore, clientAsking,
+  runOnly, walkDrifted, holds, policyWithout, actAsPolicy, runtimePolicies,
+  googleError, denied, unavailable, needsBilling, serviceOff, throughWaits,
 } = require('../../lib/cloud-fixture.js');
-const { OPERATIONS } = require('../../../src/config.js');
 const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { apiError, forbidden } = require('../../lib/edge-fixture.js');
 const { snapshot } = require('../../lib/tree-snapshot.js');
@@ -46,6 +46,54 @@ const FIREBASE_WRITEBACK_CONFIG = `// Fixture Brand — hand-edited writeback ta
 }
 `;
 
+// A right somebody else gives in the project while a run is at it
+const THEIR_BINDING = { role: 'roles/viewer', members: ['user:somebody@example.com'] };
+
+/**
+ * A policy that somebody else changes once, between a run's read and its write: Google refuses
+ * the write of a policy that is older than the one it holds.
+ *
+ * @param {object} start - The policy at the start
+ * @returns {{ held: function(): object, write: Function }} The policy as it stands, and what
+ *   Google answers a call that writes one, whose last argument it is
+ */
+function contestedPolicy(start) {
+  let held = { ...start, etag: 'first' };
+
+  return {
+    held: () => structuredClone(held),
+    write: (...args) => {
+      const policy = args.at(-1);
+      if (held.etag === 'first') held = { ...held, bindings: [...held.bindings, THEIR_BINDING], etag: 'second' };
+      if (policy.etag !== held.etag) throw googleError('There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.', 'ABORTED');
+      held = policy;
+      return policy;
+    },
+  };
+}
+
+/** Each policy a run writes a right in: the right, the policy without it, and the answers that hold it. */
+const CONTESTED = {
+  'services: the project\'s': {
+    right: { role: 'roles/eventarc.serviceAgent', email: EVENTARC_SA },
+    start: policyWithout({ role: 'roles/eventarc.serviceAgent' }),
+    answers: ({ held, write }) => ({ getIamPolicy: held, setIamPolicy: write, generateServiceIdentity: {} }),
+  },
+  'service-account: the project\'s': {
+    right: { role: SCHEDULER_ROLE, email: SA_EMAIL },
+    start: policyWithout({ role: SCHEDULER_ROLE }),
+    answers: ({ held, write }) => ({ getIamPolicy: held, setIamPolicy: write }),
+  },
+  'service-account: the compute account\'s own': {
+    right: { role: ACT_AS_ROLE, email: SA_EMAIL },
+    start: () => ({ bindings: [] }),
+    answers: ({ held, write }) => ({
+      getServiceAccountIamPolicy: runtimePolicies((email) => (email === COMPUTE_SA ? held() : actAsPolicy([`serviceAccount:${SA_EMAIL}`]))),
+      setServiceAccountIamPolicy: write,
+    }),
+  },
+};
+
 function handlerContext(config, firebase, extra = {}) {
   return {
     firebaseApi: firebase,
@@ -53,6 +101,8 @@ function handlerContext(config, firebase, extra = {}) {
     brandId: 'fixture-brand',
     brandRoot: tmpRoot(),
     brandConfig: config,
+    // The run's, which holds the zone it has looked up
+    brand: {},
     projectId: PROJECT,
     domain: DOMAIN,
     apexDomain: DOMAIN,
@@ -66,31 +116,13 @@ function handlerContext(config, firebase, extra = {}) {
   };
 }
 
-/** The service with one step alone, over the answers of `firebase`: what a run reads of that step. */
-const runOnly = (step, firebase, { config = brandConfig(), ...run } = {}) => runService(config, {
-  firebase, operations: OPERATIONS.cloud.filter(({ name }) => name === step), ...run,
-});
-
-/** The whole service over a project converged in every way but what `drift` answers. */
-async function walkDrifted(drift, { cloud = {}, cloudflare = convergedCf(), brandRoot = stagedRoot() } = {}) {
-  const config = brandConfig({ cloud, sdkConfig: { ...EXPECTED_SDK } });
-  config.cloud.oauthRedirectsConfigured = true;
-  config.cloud.messaging = { vapidKey: 'B'.repeat(87) };
-  const firebase = fakeFirebase({ ...convergedResponses(), ...drift });
-
-  const result = await runService(config, { firebase, cloudflare, brandRoot, options: { env: ownEnv({ VAPID_PRIVATE_KEY: 'p'.repeat(43) }) } });
-
-  return { firebase, result };
-}
-
-/** The converged project's policy with no binding for `role`, or for any role of the member `email`. */
-const policyWithout = ({ role, email }) => () => ({
-  bindings: convergedResponses().getIamPolicy().bindings
-    .filter((binding) => binding.role !== role && !binding.members.includes(`serviceAccount:${email}`)),
-});
-
 const NO_RECOVERY = { locationId: 'nam5', pointInTimeRecoveryEnablement: 'POINT_IN_TIME_RECOVERY_DISABLED' };
 const WITHOUT_FCM = ALL_SERVICES.filter((name) => name !== 'fcm.googleapis.com');
+// What Google turns on for a project with billing alone
+const PAID_SERVICES = [
+  'compute.googleapis.com', 'cloudfunctions.googleapis.com', 'cloudbuild.googleapis.com', 'run.googleapis.com',
+  'eventarc.googleapis.com', 'cloudscheduler.googleapis.com', 'artifactregistry.googleapis.com',
+];
 const NO_EMAIL_SIGN_IN = { ...convergedResponses().getIdentityConfig, signIn: { email: { enabled: false, passwordRequired: true } } };
 
 /**
@@ -100,7 +132,7 @@ const NO_EMAIL_SIGN_IN = { ...convergedResponses().getIdentityConfig, signIn: { 
 const REFUSALS = {
   'the project\'s name': { step: 'project-settings', drift: { getGcpProject: { displayName: 'Old Name' }, updateProjectName: denied } },
   'an API': { step: 'services', drift: { listEnabledServices: WITHOUT_FCM, enableServices: denied, enableService: denied } },
-  'a role of the compute account': { step: 'services', drift: { getIamPolicy: policyWithout({ email: COMPUTE_SA }), setIamPolicy: denied } },
+  'a role of the compute account': { step: 'services', drift: { getIamPolicy: policyWithout({ email: COMPUTE_SA }), generateServiceIdentity: {}, setIamPolicy: denied } },
   'a role of the deploy account': { step: 'service-account', drift: { getIamPolicy: policyWithout({ role: SCHEDULER_ROLE }), setIamPolicy: denied } },
   'a sign-in setting': { step: 'authentication', drift: { getIdentityConfig: NO_EMAIL_SIGN_IN, updateIdentityConfig: denied } },
   'the recovery of the database': { step: 'firestore', drift: { getFirestoreDatabase: NO_RECOVERY, enableFirestorePITR: denied } },
@@ -137,6 +169,7 @@ function deepProjectContext(firebase, cloudflare) {
     firebaseApi: firebase,
     cloudflareApi: cloudflare,
     brandConfig: {},
+    brand: {},
     projectId: PROJECT,
     domain: `play.${DOMAIN}`,
     apexDomain: DOMAIN,
@@ -155,18 +188,6 @@ function verifiedDomainFirebase() {
   });
 }
 
-// ─── The deploy grant: actAs on the two default runtime accounts ──────
-
-/** The act-as binding as the live policy carries it. */
-function actAsPolicy(members) {
-  return { bindings: [{ role: ACT_AS_ROLE, members }] };
-}
-
-/** Each account's own policy: a runtime account's as `read` answers for it, the Admin account's own being right. */
-const runtimePolicies = (read) => (projectId, email) => (
-  email === SA_EMAIL ? convergedResponses().getServiceAccountIamPolicy(projectId, email) : read(email)
-);
-
 /** Whether a planned change is of the rights the Admin account gets on itself: it signs, or acts as no runtime account. */
 const isOnItself = (what) => what.includes(SIGN_ROLE)
   || (what.includes(ACT_AS_ROLE) && ![APPSPOT_SA, COMPUTE_SA].some((account) => what.includes(account)));
@@ -177,9 +198,6 @@ const ensureOAuthConsent = require('../../../src/services/cloud/ensure/oauth-con
 const cloudService = require('../../../src/services/cloud/index.js');
 const { FirebaseAPI } = require('../../../src/services/cloud/lib/firebase-api.js');
 const { googleScopes } = require('@omega.js/config');
-
-/** The real Google client, the one that reads Google's answers: only its requests stand in. */
-const clientOver = (request) => Object.assign(new FirebaseAPI({ clientId: 'x', clientSecret: 'y' }), { request });
 
 // ─── OAuth consent: an Internal audience is a manage-time STOPPER ─────
 
@@ -670,47 +688,6 @@ describe('cloud', () => {
     assert.strictEqual(api.callsTo('setIamPolicy').length, 0); // compute roles already present
   });
 
-  test('services: a project without the APIs and rights of v2 functions gets them, Pub/Sub\'s account made before its right, in one write of the policy', async () => {
-    const handler = require('../../../src/services/cloud/ensure/services.js');
-    const holds = ({ bindings }, { role, email }) => bindings.some((entry) => entry.role === role && entry.members.includes(`serviceAccount:${email}`));
-    const converged = convergedResponses().getIamPolicy().bindings;
-    const api = fakeFirebase({
-      ...convergedResponses(),
-      listEnabledServices: ALL_SERVICES.filter((name) => !V2_SERVICES.includes(name)),
-      getIamPolicy: () => ({ bindings: converged.filter((entry) => !V2_RIGHTS.some((right) => holds({ bindings: [entry] }, right))) }),
-      enableServices: {},
-      generateServiceIdentity: { email: PUBSUB_SA },
-      setIamPolicy: {},
-    });
-
-    const result = await handler(handlerContext(brandConfig(), api));
-
-    assert.notStrictEqual(result?.status, 'warned');
-    assert.deepStrictEqual(api.mutations().map(({ method }) => method), ['enableServices', 'generateServiceIdentity', 'setIamPolicy']);
-    const [[, enabled], [, service], [, policy]] = api.mutations().map(({ args }) => args);
-    assert.deepStrictEqual([...enabled].sort(), [...V2_SERVICES].sort());
-    assert.strictEqual(service, 'pubsub.googleapis.com');
-    assert.deepStrictEqual(V2_RIGHTS.filter((right) => !holds(policy, right)), [], 'every right is in the one write');
-  });
-
-  for (const [absent, other] of [[COMPUTE_SA, PUBSUB_SA], [PUBSUB_SA, COMPUTE_SA]]) {
-    test(`services: deploy roles refused because ${absent} does not exist are a warning that names that account alone`, async () => {
-      const api = fakeFirebase({
-        ...convergedResponses(),
-        getIamPolicy: { bindings: [] },
-        generateServiceIdentity: {},
-        setIamPolicy: () => { throw googleError(`Service account ${absent} does not exist.`, 'INVALID_ARGUMENT'); },
-      });
-
-      const result = await runOnly('services', api);
-
-      assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(operationsOf(result.warned), ['services']);
-      const [{ reason }] = result.warned;
-      assert.deepStrictEqual([absent, other].map((account) => reason.includes(account)), [true, false], reason);
-    });
-  }
-
   test('project-settings: drifted name is patched, matching web app untouched', async () => {
     const handler = require('../../../src/services/cloud/ensure/project-settings.js');
     const api = fakeFirebase({
@@ -752,7 +729,7 @@ describe('cloud', () => {
 
   test('service-account: a list of accounts Google does not answer stops the step, and no account, role or key is made', async () => {
     const sent = [];
-    const firebase = clientOver(async (url, { method = 'GET' } = {}) => {
+    const firebase = clientAsking(async (url, { method = 'GET' } = {}) => {
       if (method !== 'GET') sent.push(url);
       return url.endsWith('/serviceAccounts') && method === 'GET' ? unavailable() : {};
     });
@@ -787,6 +764,20 @@ describe('cloud', () => {
     assert.deepStrictEqual(MAKER_ROLES.filter((role) => !held.includes(role)), [], 'the deploy account carries each');
     assert.notStrictEqual(result.status, 'warned');
   });
+
+  for (const [whose, { right, start, answers }] of Object.entries(CONTESTED)) {
+    test(`${whose} policy, changed by somebody else meanwhile, is read again, and the missing right lands beside theirs`, async (t) => {
+      captureConsole(t, ['log', 'warn', 'error']);
+      const policy = contestedPolicy(start());
+
+      const { result } = await throughWaits(t, () => walkDrifted(answers(policy)));
+
+      assert.strictEqual(result.status, 'success', JSON.stringify(result.failed ?? result.warned));
+      assert.deepStrictEqual(ended(result), ['made']);
+      assert.ok(holds(policy.held(), right));
+      assert.deepStrictEqual(policy.held().bindings.filter(({ role }) => role === THEIR_BINDING.role), [THEIR_BINDING]);
+    });
+  }
 
   test('service-account: a missing actAs binding is granted on BOTH default runtime accounts', async () => {
     const handler = require('../../../src/services/cloud/ensure/service-account.js');
@@ -915,18 +906,14 @@ describe('cloud', () => {
     assert.doesNotMatch(lines.join('\n'), /add-iam-policy-binding/, 'no by-hand command, because there is no account to paste into one');
   });
 
-  /** The step over a project whose policy on `account` is read as `read` answers, every other account's being right. */
-  async function readingAccount(account, read) {
-    const api = fakeFirebase({
-      ...convergedResponses(),
-      getServiceAccountIamPolicy: runtimePolicies((email) => (email === account ? read() : actAsPolicy([`serviceAccount:${SA_EMAIL}`]))),
-    });
-    return { api, result: await runOnly('service-account', api, { brandRoot: stagedRoot() }) };
-  }
-
   for (const account of [APPSPOT_SA, COMPUTE_SA]) {
     test(`service-account: who may act as ${account} not readable stops the step, and nothing is granted`, async () => {
-      const { api, result } = await readingAccount(account, denied);
+      const api = fakeFirebase({
+        ...convergedResponses(),
+        getServiceAccountIamPolicy: runtimePolicies((email) => (email === account ? denied() : actAsPolicy([`serviceAccount:${SA_EMAIL}`]))),
+      });
+
+      const result = await runOnly('service-account', api, { brandRoot: stagedRoot() });
 
       assert.strictEqual(result.status, 'error');
       assert.deepStrictEqual(operationsOf(result.failed), ['service-account']);
@@ -935,15 +922,6 @@ describe('cloud', () => {
       assert.deepStrictEqual(api.mutations(), []);
     });
   }
-
-  test('service-account: the compute account not made by Google yet is a warning, and nothing is granted', async () => {
-    const { api, result } = await readingAccount(COMPUTE_SA, () => { throw googleError('Unknown service account', 'NOT_FOUND'); });
-
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.failed, undefined);
-    assert.deepStrictEqual(operationsOf(result.warned), ['service-account']);
-    assert.deepStrictEqual(api.mutations(), []);
-  });
 
   // ─── Authentication (manual flows → warned, config diffs → PATCH) ────────────
   test('authentication: disabled email sign-in is enabled; missing Google sign-in warns', async () => {
@@ -1158,7 +1136,7 @@ describe('cloud', () => {
   });
 
   // ─── Hosting (one-pass converge) ─────────────────────────────────────────────
-  test('hosting: missing domain is created, ownership TXT + unproxied CNAME written, warned pending', async () => {
+  test('hosting: missing domain is created, ownership TXT + unproxied CNAME written, warned pending once the wait is over', async (t) => {
     let created = false;
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -1181,9 +1159,10 @@ describe('cloud', () => {
     });
     const cf = fakeCf();
 
-    const result = await runOnly('hosting', api, { cloudflare: cf });
+    const result = await throughWaits(t, () => runOnly('hosting', api, { cloudflare: cf }));
 
     assert.strictEqual(result.status, 'warned');
+    assert.match(result.warned[0].reason, /finish it with npx omega manage --service=cloud$/);
     assert.strictEqual(result.state.hosting.domains[0].status, 'pending');
     assert.strictEqual(api.callsTo('createCustomDomain').length, 1);
 
@@ -1262,18 +1241,24 @@ describe('cloud', () => {
     });
   }
 
-  test('cloud: a brand on the free plan gets a warning that names the plan for each part Google refuses it for want of billing, and no failure', async () => {
+  test('cloud: a brand on the free plan with no image store gets a warning that names the plan for each part Google refuses it for want of billing, and no failure', async () => {
     const { firebase, result } = await walkDrifted({
       getProjectBillingInfo: { billingEnabled: false },
-      listEnabledServices: WITHOUT_FCM,
+      listEnabledServices: ALL_SERVICES.filter((name) => !PAID_SERVICES.includes(name)),
       enableServices: () => {
         throw googleError(
-          `Billing account for project '${PROJECT_NUMBER}' is not found. Billing must be enabled for activation of service(s) 'fcm.googleapis.com' to proceed.`,
+          `Billing account for project '${PROJECT_NUMBER}' is not found. Billing must be enabled for activation of service(s) '${PAID_SERVICES.join(',')}' to proceed.`,
           'FAILED_PRECONDITION',
           [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_PROJECT_BILLING_NOT_FOUND', domain: 'serviceusage.googleapis.com' }],
         );
       },
       enableService: needsBilling,
+      // Eventarc's API is one of them, so it has no account in the project
+      getIamPolicy: policyWithout({ email: EVENTARC_SA }),
+      generateServiceIdentity: () => serviceOff('eventarc.googleapis.com'),
+      // And so is the store's own, so nothing about a store can be asked or made
+      getImageStore: null,
+      createImageStore: () => serviceOff('artifactregistry.googleapis.com'),
       getFirestoreDatabase: NO_RECOVERY,
       enableFirestorePITR: needsBilling,
       getIdentityConfig: null,
@@ -1282,16 +1267,19 @@ describe('cloud', () => {
       createDefaultStorageBucket: needsBilling,
     }, { cloud: { billingAccount: false } });
 
-    assert.strictEqual(result.status, 'warned', 'so the command ends with 0');
     assert.strictEqual(result.failed, undefined);
-    assert.deepStrictEqual(operationsOf(result.warned), ['services', 'firestore', 'authentication', 'storage']);
+    assert.strictEqual(result.status, 'warned', 'so the command ends with 0');
+    assert.deepStrictEqual(firebase.callsTo('createImageStore'), [], 'the store waits for the plan too');
+    assert.deepStrictEqual(operationsOf(result.warned), ['services', 'firestore', 'authentication', 'storage', 'functions']);
+    const { reason: functionsNeed } = result.warned.pop();
+    assert.deepStrictEqual(PAID_SERVICES.filter((name) => !functionsNeed.includes(name)), []);
     for (const { operation, reason } of result.warned) assert.match(reason, /Blaze/, operation);
     assert.deepStrictEqual(firebase.callsTo('updateIdentityConfig'), [], 'a setting builds on the sign-in setup');
   });
 
   test('storage: a refused bucket fails the step on a project whose id holds 409, the number Google answers for a thing there already', async () => {
     const projectId = 'fixture-409';
-    const firebase = clientOver(async (url, { method = 'GET' } = {}) => {
+    const firebase = clientAsking(async (url, { method = 'GET' } = {}) => {
       if (!url.endsWith('/defaultBucket')) return {};
       if (method === 'GET') throw googleError('Requested entity was not found.', 'NOT_FOUND');
       throw googleError(`Permission 'firebasestorage.defaultBucket.create' denied on resource '//firebasestorage.googleapis.com/projects/${projectId}' (or it may not exist).`, 'PERMISSION_DENIED');
@@ -1340,6 +1328,7 @@ describe('cloud', () => {
       getIdentityConfig: null,
       getStorageBucket: null,
       isServiceEnabled: () => false,
+      ...imageStore(null).responses,
     });
     const cf = fakeCf();
     const brandRoot = tmpRoot();
@@ -1468,7 +1457,7 @@ describe('cloud', () => {
 
   test('oauth-consent: a look at the audience Google does not answer never ends the wait, and the next one sees the flip', async (t) => {
     let looks = 0;
-    const firebase = clientOver(async () => {
+    const firebase = clientAsking(async () => {
       looks += 1;
       if (looks === 2) unavailable();
       return { brands: [{ ...INTERNAL_BRAND, orgInternalOnly: looks === 1 }] };
@@ -1503,7 +1492,7 @@ describe('cloud', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'warned');
-      assert.match(result.reason, /consent audience is Internal/);
+      assert.match(result.reason, /consent audience is Internal.*finish it with npx omega manage --service=cloud$/);
       assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
     } finally {
       tty.close();

@@ -2,8 +2,8 @@
  * Test: routes/user/connections, several accounts of one provider.
  *
  * Accounts sit at `connections.<provider>.<identityId>`, capped by
- * `connections.<provider>.max` (default 1); `refresh`, `status` and
- * `disconnect` take `provider` plus `id`, and `id` may be left out when the
+ * `connections.<provider>.max` (default 1); the read, the refresh and the
+ * disconnect take `provider` plus `id`, and `id` may be left out when the
  * user holds exactly one account of that provider.
  *
  * The routes are called directly in a lane of the case's own (_connections-lane.js),
@@ -13,6 +13,7 @@
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const getRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
+const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
@@ -125,7 +126,6 @@ async function tokenize(wired, code) {
     ctx: wired.ctx,
     user: {},
     data: {
-      action: 'tokenize',
       code,
       encryptedState: encryptState({ provider: PROVIDER_ID, uid: USER_UID, csrf: 'csrf-max', ts: Date.now() }),
     },
@@ -215,7 +215,7 @@ describe('Connections: several accounts of one provider', () => {
   test('refresh-with-only-provider-serves-the-one-account-a-user-holds', async () => {
     const wired = await lane({ accounts: [ALPHA()] });
 
-    await postRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'refresh' } });
+    await refreshRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID } });
 
     assertServed(wired.answered(), 'a refresh naming no id');
     assert.deepStrictEqual(stepsRun(), ['refresh:refresh-old-sub-alpha'], 'the one account refreshed');
@@ -231,7 +231,7 @@ describe('Connections: several accounts of one provider', () => {
     const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
     const before = await storedAccounts(wired);
 
-    await postRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'refresh' } });
+    await refreshRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID } });
 
     const response = wired.answered();
 
@@ -244,7 +244,7 @@ describe('Connections: several accounts of one provider', () => {
   test('refresh-with-id-refreshes-only-that-account', async () => {
     const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
 
-    await postRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, id: 'sub-beta', action: 'refresh' } });
+    await refreshRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, id: 'sub-beta' } });
 
     assertServed(wired.answered(), 'a refresh naming its id');
     assert.deepStrictEqual(stepsRun(), ['refresh:refresh-old-sub-beta'], 'the named account, and only it, refreshed');
@@ -273,7 +273,7 @@ describe('Connections: several accounts of one provider', () => {
   test('status-with-only-provider-lists-every-account-with-its-display-name', async () => {
     const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
 
-    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'status' } });
+    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID } });
 
     const response = wired.answered();
 
@@ -291,7 +291,7 @@ describe('Connections: several accounts of one provider', () => {
     // itself: its keys (`type`, `token`, `identity`, `updated`) are not accounts
     const wired = await lane({ docs: { [`users/${USER_UID}`]: { auth: { uid: USER_UID }, metadata: { created: CREATED }, connections: { [PROVIDER_ID]: ALPHA() } } } });
 
-    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'status' } });
+    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID } });
 
     const status = wired.answered();
 
@@ -308,7 +308,7 @@ describe('Connections: several accounts of one provider', () => {
 
     assertServed(await tokenize(wired, 'sub-alpha'), 'a tokenize at the default max of 1 beside a ghost');
 
-    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'status' } });
+    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID } });
 
     const status = wired.answered();
 

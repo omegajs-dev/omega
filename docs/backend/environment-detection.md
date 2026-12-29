@@ -47,13 +47,15 @@ if (isDevelopment() || isTesting()) { /* localhost URL, console logging, etc. */
 
 **Avoid** `if (!isDevelopment())` or `if (env !== 'development')` to gate production behavior — those wrongly include `testing` as production and leak real side effects (emails, analytics, Sentry) during test runs. This is the bug class that motivated the 3-value model.
 
+- A website's posts and files go by `isProduction()`: only a deployed backend reads and writes them on GitHub, and every other one [on this computer](admin-post-route.md#on-your-own-computer). A check for `testing` alone would let `omega serve` write to the real repo.
+
 ## URL helpers
 
 ```javascript
 omega.getApiUrl()  // this brand's API URL, the SSOT for calling the @omega.js/backend API
 ```
 
-**`omega.getApiUrl()` is the one and only way to get the API URL.** It resolves to the **local** hosting emulator (`http://localhost:5002`) in development OR testing, and to production otherwise: `apiAddress(brand.url, project.projectId)` from `@omega.js/config`, `https://api.{domain}` on an owned host and the project's `omega_api` functions url (`https://us-central1-{projectId}.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). Always call `getApiUrl()` directly; do NOT read the cached `omega.project.apiUrl` property (it's a boot-time snapshot kept only for internal env-var export; the getter is the SSOT and always fresh). Build full endpoints by appending the path: `` `${omega.getApiUrl()}/omega/admin/post` ``.
+**`omega.getApiUrl()` is the one and only way to get the API URL.** It resolves to the **local** hosting emulator (`http://localhost:5002`) in development OR testing, and to production otherwise: `apiAddress(brand.url, project.projectId)` from `@omega.js/config`, `https://api.{domain}` on an owned host and the project's `omega_api` functions url (`https://us-central1-{projectId}.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). Always call `getApiUrl()` directly; do NOT read the cached `omega.project.apiUrl` property (it's a boot-time snapshot kept only for internal env-var export; the getter is the SSOT and always fresh). Build full endpoints by appending the path: `` `${omega.getApiUrl()}/omega/admin/posts` ``.
 
 Resolving local in test mode is required because tests hit the local emulator — without it, internal @omega.js/backend→@omega.js/backend calls (and tests calling `getApiUrl()`) would leak to the live production server. The three getters take one argument, `environment`, an environment's name: pass it (`getApiUrl('production')`) only to force a specific environment regardless of the current one — rarely needed, and mainly used by tests to pin a specific environment's mapping.
 

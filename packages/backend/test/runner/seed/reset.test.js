@@ -7,8 +7,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { backendTarget, freePins, runVerb } = require('../../lib/_backend-target.js');
+const { describe, test, before, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { EMULATORS, backendTarget, runVerb } = require('../../lib/_backend-target.js');
 const { TEST_ACCOUNTS, GOOGLE_ACCOUNTS } = require('../../../dist/test/test-accounts.js');
 
 // An emulator boot, a seed over late functions, two seeds more and two resets: several spawn timeouts.
@@ -28,7 +28,7 @@ describe('the seed resets the emulator before it creates an account', () => {
       'src/index.js': fixture('index.js'),
       'test/_init.js': fixture('init.mjs'),
       'test/seed/reset.test.js': fixture('suite.js'),
-    }, { ports: await freePins() });
+    }, { ports: await freePorts(EMULATORS) });
     result = await runVerb(dir, [], { timeout: RUN_TIMEOUT });
   }, { timeout: RUN_TIMEOUT + SPAWN_TIMEOUT });
 

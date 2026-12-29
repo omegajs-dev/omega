@@ -4,7 +4,7 @@
  * recording fake, proves the resolved `edge.providers.cloudflare.webAnalytics
  * .enabled` reaches the zone (create, update, no write), and that a token which may
  * not read the sites, or not write one, fails the operation without stopping the walk.
- * A source guard holds the edge service to one account id resolver.
+ * A source guard holds the services of the zone, edge and domain, to one account id resolver.
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -19,7 +19,7 @@ const { assertRefusedAlone } = require('../../lib/changes.js');
 // Tests must never see a real token from the shell environment
 applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
 
-const EDGE_DIR = join(__dirname, '..', '..', '..', 'src', 'services', 'edge');
+const SERVICES_DIR = join(__dirname, '..', '..', '..', 'src', 'services');
 const ANSI = /\x1b\[[0-9;]*m/g;
 
 // A site the account holds for a zone that is not this brand's
@@ -161,10 +161,10 @@ describe('edge-web-analytics', () => {
   });
 
   // ─── One account id resolver ─────────────────────────────────────────────────
-  test('edge source: exactly one function resolves the account id, and every caller uses it', () => {
+  test('zone source: exactly one function resolves the account id, and every caller uses it', () => {
     const sources = Object.fromEntries(
-      jetpack.find(EDGE_DIR, { matching: '**/*.js' })
-        .map((file) => [relative(EDGE_DIR, file), jetpack.read(file)]),
+      jetpack.find(SERVICES_DIR, { matching: ['edge/**/*.js', 'domain/**/*.js'] })
+        .map((file) => [relative(SERVICES_DIR, file), jetpack.read(file)]),
     );
     const filesMatching = (pattern) => Object.keys(sources).filter((file) => pattern.test(sources[file])).sort();
 
@@ -177,7 +177,7 @@ describe('edge-web-analytics', () => {
     assert.deepStrictEqual(lookups, definers, 'only the helper reads the account id from the API');
 
     // A caller may bind the helper under another name (`{ accountId: resolve }`)
-    for (const caller of ['ensure/zone.js', 'ensure/email-routing.js', 'ensure/workers.js', 'ensure/web-analytics.js']) {
+    for (const caller of ['edge/ensure/zone.js', 'domain/ensure/email-routing.js', 'edge/ensure/workers.js', 'edge/ensure/web-analytics.js']) {
       const source = sources[caller];
       assert.ok(source, `${caller} exists`);
       const imported = source.match(/\{[^}]*\baccountId\b(?:\s*:\s*(\w+))?[^}]*\}\s*=\s*require\(/);

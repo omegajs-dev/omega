@@ -4,21 +4,19 @@
  * own over a staged target. Its site holds its first build, which starts once
  * the assets are built, until the case lets it go on.
  */
-const { randomInt } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, needs, start, verbEnv, freePort, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
+  describe, test, needs, start, verbEnv, freePorts, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/web/test');
-const { isPortFree, resolvePorts } = require('../../../dist/vendor/config/index.js');
+const { resolvePorts } = require('../../../dist/vendor/config/index.js');
 const { webTarget, CLI_RUN } = require('../../lib/web-target.js');
 
-// Where the port behind the HTTPS server is picked from, and how many from there on a case takes.
-const INNER_BASE = 4443;
-const INNER_TAKEN = 3;
+// Where a test looks first for the port behind the HTTPS server.
+const INNER_START = 24443;
 
 // How a run stands once it ended or serves.
 const LOST = { status: 1, serves: false, published: false };
@@ -92,7 +90,7 @@ async function heldDev(t, dir, flags, env = {}) {
     await t.waitFor(() => assert.ok(ended() || serves(), dev.output()), { timeout: SPAWN_TIMEOUT, interval: 50 });
     // Its output is whole only once its streams have closed
     if (ended()) await dev.done;
-    return { output: dev.output(), end: { status: dev.child.exitCode, serves: serves(), published: fs.existsSync(at('.temp/ports.json')) } };
+    return { output: dev.output(), end: { status: dev.child.exitCode, serves: serves(), published: fs.existsSync(at('.temp/ports-test.json')) } };
   };
   return { builds: builds(), output: dev.output, goOn };
 }
@@ -105,7 +103,7 @@ async function heldDev(t, dir, flags, env = {}) {
  * @returns {Promise<{port: number, output: string, end: object}>} `output` and `end` as `heldDev`'s `goOn` answers them.
  */
 async function devPast(t, flags, takePorts) {
-  const port = await freePort();
+  const { website: port } = await freePorts(['website']);
   const run = await heldDev(t, webTarget(heldSite('the site under test'), 'omega-dev-lost-port-'), [`--port=${port}`, ...flags]);
   await takePorts(port);
   return { port, ...await run.goOn() };
@@ -144,12 +142,8 @@ describe('omega dev on a port another program takes while it builds', () => {
 
   test('serves the site on its HTTPS port, whatever takes the ports behind it', { timeout: VERB_CASE_TIMEOUT, skip: needs('mkcert') }, async (t) => {
     const { port, output, end } = await devPast(t, [], async () => {
-      for (let inner = INNER_BASE, taken = 0; taken < INNER_TAKEN; inner += 1) {
-        // One held already is another server's own, which the pick steps past as this does
-        if (!await isPortFree(inner)) continue;
-        await take(t, inner);
-        taken += 1;
-      }
+      const { ports } = await resolvePorts({ wanted: { first: INNER_START, second: INNER_START, third: INNER_START } });
+      for (const inner of Object.values(ports)) await take(t, inner);
     });
 
     assert.deepStrictEqual(end, UP, output);
@@ -162,8 +156,7 @@ describe('omega dev of two websites, both started before either serves', () => {
 
   for (const [lane, flags, skip] of [['plain http', PLAIN, false], ['HTTPS', [], needs('mkcert')]]) {
     test(`gives each a port of its own over ${lane} while the first one's is taken, and both serve their site`, { timeout: VERB_CASE_TIMEOUT, skip }, async (t) => {
-      // From below the ports a system hands out by itself, where any outbound socket may hold the next ones.
-      const { ports: { website: taken } } = await resolvePorts({ wanted: { website: randomInt(20000, 32000) } });
+      const { taken } = await freePorts(['taken']);
       await take(t, taken);
       const { web, admin } = twoWebsites();
       const env = { OMEGA_WEBSITE_PORT: String(taken) };
@@ -182,7 +175,7 @@ describe('omega dev of two websites, both started before either serves', () => {
   }
 
   test('refuses the second one pinned to the first one\'s port, before it builds', { timeout: VERB_CASE_TIMEOUT }, async (t) => {
-    const port = await freePort();
+    const { website: port } = await freePorts(['website']);
     const { web, admin } = twoWebsites();
     const pinned = [...PLAIN, `--port=${port}`];
 
@@ -195,14 +188,16 @@ describe('omega dev of two websites, both started before either serves', () => {
     assert.match(output, new RegExp(`Port ${port} \\(pinned via --port\\) is already in use`));
   });
 
-  test('names the port the second one wanted when that one is taken', { timeout: VERB_CASE_TIMEOUT }, async (t) => {
-    const wanted = await freePort();
+  test('says which port the second one moved to when the one it wants is taken', { timeout: VERB_CASE_TIMEOUT }, async (t) => {
+    const { wanted } = await freePorts(['base', 'wanted']);
     await take(t, wanted);
 
     const run = await heldDev(t, twoWebsites().admin, PLAIN, { OMEGA_WEBSITE_PORT: String(wanted - 1) });
     // The line comes with the server's address, once the first build is done
     const { output } = await run.goOn();
 
-    assert.strictEqual(output.match(/Port (\d+) was taken/)?.[1], String(wanted), output);
+    const [, served] = output.match(/Dev server: http:\/\/localhost:(\d+)/) ?? assert.fail(output);
+    assert.ok(Number(served) > wanted, output);
+    assert.ok(output.includes(`Ports in use, moved: website to ${served}`), output);
   });
 });

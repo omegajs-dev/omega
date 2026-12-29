@@ -214,7 +214,7 @@ If no signing runner is available, CI uploads the unsigned `.exe` and a develope
 
 `omega deploy`'s precheck pushes the target's **composed env** to the repo's GitHub Actions secrets over the same shared `gh` transport the other three frameworks use (`gh secret set`, which seals each value with the repo's public key locally): values travel on **stdin**, never in argv, and are never logged. For `CSC_LINK`, `CSC_INSTALLER_LINK` and `APPLE_API_KEY` the secret is the **base64 of the file they name**: the workflow decodes the certificate and the notarization key back to a temp file at job start.
 
-There is no standalone `omega push-secrets` verb ([#891](https://github.com/omegajs-dev/omega/issues/891)): the push happens where it matters, and the manage walk's `repo` service runs the same function when you want a brand brought current without deploying.
+There is no standalone `omega push-secrets` verb ([#891](https://github.com/omegajs-dev/omega/issues/891)): the push happens where it matters, and the manage walk's [`disperse`](../manager/disperse.md) service runs the same function when you want a brand brought current without deploying.
 
 ```bash
 # Make sure the company's or the brand's .env holds CSC_KEY_PASSWORD + the APPLE_* three, and `gh auth login` has run

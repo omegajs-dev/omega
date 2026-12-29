@@ -29,10 +29,10 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 
 // Pure functions with no I/O, so they are asserted directly: a declaration's keys are the fields it accepts
 const SCHEMAS = {
-  'admin/post (create)': 'admin/post/post.js',
-  'admin/post (edit)': 'admin/post/put.js',
-  'admin/post (delete)': 'admin/post/delete.js',
-  'admin/post (list and read)': 'admin/post/get.js',
+  'admin/posts (create)': 'admin/posts/post.js',
+  'admin/posts (edit)': 'admin/posts/put.js',
+  'admin/posts (delete)': 'admin/posts/delete.js',
+  'admin/posts (list and read)': 'admin/posts/get.js',
   'admin/repo/content': 'admin/repo/content/post.js',
   'admin/repo/content (read)': 'admin/repo/content/get.js',
   'admin/repo/content (delete)': 'admin/repo/content/delete.js',
@@ -74,13 +74,13 @@ describe('Admin repo targets come from brand config, never the caller', () => {
     // unique URL is never-created, so both calls fetch-404 before any push.
     const url = `https://example.com/blog/never-created-${Date.now()}`;
 
-    const withKeys = await http.put('omega/admin/post', {
+    const withKeys = await http.put('omega/admin/posts', {
       url,
       body: 'Test content',
       githubUser: 'nonexistent-user-12345',
       githubRepo: 'nonexistent-repo-12345',
     });
-    const withoutKeys = await http.put('omega/admin/post', {
+    const withoutKeys = await http.put('omega/admin/posts', {
       url,
       body: 'Test content',
     });
@@ -143,8 +143,8 @@ describe('A route handed another repo still asks the brand\'s own', () => {
   const DATA_FILE = 'src/assets/data/authors.json';
 
   for (const [named, file, data] of [
-    ['the list of the posts, their texts included', 'admin/post/get.js', {}],
-    ['the read of one post', 'admin/post/get.js', { path: EXISTING_POST }],
+    ['the list of the posts, their texts included', 'admin/posts/get.js', {}],
+    ['the read of one post', 'admin/posts/get.js', { path: EXISTING_POST }],
     ['the read of a file', 'admin/repo/content/get.js', { path: DATA_FILE }],
     ['the delete of a file', 'admin/repo/content/delete.js', { path: DATA_FILE }],
   ]) {
@@ -159,7 +159,7 @@ describe('A route handed another repo still asks the brand\'s own', () => {
   }
 });
 
-test('no route file loads a GitHub client of its own: the pinned one comes from helpers/web-target.js', () => {
+test('no route file loads a GitHub client of its own: the pinned one comes from helpers/site-files', () => {
   for (const file of fs.readdirSync(ROUTES_DIR, { recursive: true })) {
     if (file.endsWith('.js')) require(path.join(ROUTES_DIR, file));
   }

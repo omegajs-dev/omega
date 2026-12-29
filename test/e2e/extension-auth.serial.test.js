@@ -80,9 +80,9 @@ function buildExtension() {
   const gulpBin = path.join(ROOT, 'node_modules', '.bin', 'gulp');
   const child = spawn(gulpBin, ['build'], {
     cwd: EXTENSION_APP,
-    // The one environment input, named the way `omega test` names it for its
-    // own children: a bare gulp boot would otherwise bake `development`.
-    env: { ...process.env, OMEGA_ENVIRONMENT: 'testing' },
+    // The one environment input and the test ports, named the way `omega test` names them for its
+    // own children: a bare gulp boot would otherwise bake `development` and the ports of `npm start`.
+    env: { ...process.env, OMEGA_ENVIRONMENT: 'testing', OMEGA_TEST_PORTS: 'true' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });

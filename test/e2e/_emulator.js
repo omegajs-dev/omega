@@ -1,13 +1,13 @@
 /**
  * The ONE playground emulator boot the root end-to-end suites share: the playground
  * backend's `mgr emulator`, teed to `<logDir>/emulator.log`, ready on the
- * CLI's post-seed marker, stopped as a process group. It stands on devkit's
- * `boot-child`, and it never clobbers a live playground stack: a taken
+ * CLI's post-seed marker, on test ports, stopped as a process group. It stands on
+ * devkit's `boot-child`, and it never clobbers a live playground stack: a taken
  * hosting port from the playground's ports file is someone's dev session.
  */
 const path = require('path');
 const fs = require('fs');
-const { readPortsFile, isPortFree } = require('@omega.js/config');
+const { readPortsFile, readRunningPorts, isPortQuiet } = require('@omega.js/config');
 const { SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
 const { EMULATOR_READY_MARKER, EMULATOR_READY_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
@@ -28,12 +28,13 @@ function playgroundProjectId() {
 }
 
 /**
- * Refuse, by name, when a playground emulator stack is already running.
+ * Refuse, by name, when a playground emulator stack is already running, a developer's or a test
+ * run's: ports are its own, the target's `dist/` is not.
  * @returns {Promise<void>}
  */
 async function assertNoLivePlayground() {
-  const incumbent = readPortsFile(PLAYGROUND_BACKEND);
-  if (incumbent?.hosting && !(await isPortFree(incumbent.hosting))) {
+  const incumbent = readRunningPorts(PLAYGROUND_BACKEND);
+  if (incumbent?.hosting && !(await isPortQuiet(incumbent.hosting))) {
     throw new Error(`a playground emulator stack is already running (hosting :${incumbent.hosting}): stop it and re-run`);
   }
 }
@@ -46,14 +47,15 @@ async function assertNoLivePlayground() {
  * @param {object} [options.env] - The child's environment (defaults to this process's).
  * @returns {Promise<{ child: object, ports: object }>} The child and the ports file it published.
  */
-async function startPlaygroundEmulator({ logDir, args = [], env }) {
+async function startPlaygroundEmulator({ logDir, args = [], env = process.env }) {
   await assertNoLivePlayground();
 
+  const childEnv = { ...env, OMEGA_TEST_PORTS: 'true' };
   const { child, ready } = startChild({
     bin: MGR_BIN,
     args: ['emulator', ...args],
     cwd: PLAYGROUND_BACKEND,
-    env,
+    env: childEnv,
     logFile: path.join(logDir, 'emulator.log'),
     marker: EMULATOR_READY_MARKER,
     timeout: EMULATOR_READY_TIMEOUT,
@@ -67,7 +69,7 @@ async function startPlaygroundEmulator({ logDir, args = [], env }) {
     throw error;
   }
 
-  const ports = readPortsFile(PLAYGROUND_BACKEND);
+  const ports = readPortsFile(PLAYGROUND_BACKEND, { env: childEnv });
   if (!ports?.hosting || !ports?.auth || !ports?.firestore || !ports?.functions) {
     await stopChild(child);
     throw new Error(`resolved port map incomplete: ${JSON.stringify(ports)}`);

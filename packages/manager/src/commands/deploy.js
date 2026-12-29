@@ -5,14 +5,14 @@
  * brand inputs reach the targets, every target scaffolds its workflow, ONE
  * snapshot carries them all, the backend deploys alone, then the rest together.
  * A failing backend stops the run unless --continue-on-error; a failing sibling
- * stops nobody, and the run exits 1.
- *
- * The flags and each target's lane: docs/shared/deploys.md § The brand-root
- * fan-out.
+ * stops nobody, and the run exits 1. A backend's first deploy ends with the admin
+ * accounts, which the live backend alone can make. The flags and each target's
+ * lane: docs/shared/deploys.md § The brand-root fan-out.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
+const { readDeployRecord } = require('@omega.js/devkit/deploy-record');
 const { resolveDeployLane, dispatchRepo, resolveToken, deliverLane } = require('@omega.js/devkit/deploy');
 const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { shortSha } = require('@omega.js/devkit/github-api');
@@ -23,6 +23,7 @@ const { runManage } = require('../manage.js');
 const { resolveBrandRoot, discoverTargets, loadBrand } = require('../lib/brand.js');
 const { resolveTargetRun, resolveTargetScaffold } = require('../lib/framework-bin.js');
 const { runCommand } = require('../lib/run-command.js');
+const { finishWith } = require('../lib/run-gates.js');
 const { targetEnv } = require('../lib/target-env.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('../lib/target-selection.js');
 
@@ -211,6 +212,18 @@ module.exports = async (options = {}) => {
     targetFlags.push(`--snapshot=${runDelivery.sha}`);
   }
 
+  // Read before a deploy writes one: the backends this computer never deployed. A deploy is
+  // recorded once it has ended well, so one with a record afterwards is live since this run
+  const hasRecord = (entry) => Boolean(readDeployRecord({ dir: brandRoot, target: entry.name }));
+  const undeployed = dryRun ? [] : selected.filter((entry) => entry.target === 'backend' && !hasRecord(entry));
+  const isFirstDeploy = () => undeployed.some(hasRecord);
+
+  // The exit code of a stopped run, which never reaches the admin accounts below
+  const endOnStop = () => {
+    if (isFirstDeploy()) console.log(chalk.yellow(`\n⚠ The admin accounts are not made yet: ${finishWith('account')}`));
+    return stopCode();
+  };
+
   // ─── Execute: backend alone, then the rest together ────────────────────
   const summary = [];
   let failed = false;
@@ -261,7 +274,7 @@ module.exports = async (options = {}) => {
   try {
     for (const entry of gate) {
       const record = await runTarget(entry, false);
-      if (stopCode() !== null) return stopCode();
+      if (stopCode() !== null) return endOnStop();
       summary.push(record);
       if (!record.ok) {
         failed = true;
@@ -280,7 +293,7 @@ module.exports = async (options = {}) => {
     if (!stopped && group.length > 0) {
       console.log(chalk.cyan(`\n─── ${group.length > 1 ? `${group.map((entry) => entry.name).join(', ')} deploy together` : `${group[0].name} deploys`} ───`));
       const records = await Promise.all(group.map((entry) => runTarget(entry, true)));
-      if (stopCode() !== null) return stopCode();
+      if (stopCode() !== null) return endOnStop();
 
       for (const record of records) {
         summary.push(record);
@@ -294,6 +307,18 @@ module.exports = async (options = {}) => {
     }
   } finally {
     stop.unhear();
+  }
+
+  // ─── The admin accounts, once the first backend is live ────────────────────
+  // The `omega manage` before it could not make them, and nobody has to run it again. A
+  // backend that failed, or stepped aside, has left no record.
+  if (isFirstDeploy()) {
+    console.log(chalk.cyan(`\n─── admin accounts ${chalk.dim('(the first deploy of the backend)')} ───`));
+    const accounts = await runManage(brandRoot, { service: 'account', env });
+    if (accounts.hasErrors) {
+      failed = true;
+      summary.push({ name: 'admin accounts', ok: false, detail: finishWith('account') });
+    }
   }
 
   // ─── Summary + aggregate exit ──────────────────────────────────────────────

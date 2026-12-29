@@ -9,6 +9,7 @@
  * route run a file inside their own folders alone. Every handler is a real file,
  * in scratch or the framework's own, run by the real loader at its call site.
  */
+const fs = require('node:fs');
 const path = require('node:path');
 const pipeline = require('../../../dist/omega/pipeline.js');
 const events = require('../../../dist/omega/events.js');
@@ -27,11 +28,11 @@ const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT, writeTree, escapeRegex, captureWrites } = require('@omega.js/backend/test');
 
 const TRANSITIONS_DIR = path.dirname(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/index.js'));
-const CRON_ROUTE = require.resolve('../../../dist/omega/routes/admin/cron/post.js');
-const HOOK_ROUTE = require.resolve('../../../dist/omega/routes/admin/hook/post.js');
+const CRON_ROUTE = require.resolve('../../../dist/omega/routes/admin/cron/run/post.js');
+const HOOK_ROUTE = require.resolve('../../../dist/omega/routes/admin/hooks/run/post.js');
 
 // The folder the admin cron route reads `<id>.js` under
-const CRON_DIR = path.resolve(path.dirname(CRON_ROUTE), '../../../events/cron');
+const CRON_DIR = path.resolve(path.dirname(CRON_ROUTE), '../../../../events/cron');
 
 // One of the framework's jobs there
 const SWEEP_JOB = 'frequent/sweep-jobs';
@@ -220,6 +221,8 @@ describe('The handler loaders: an ES module runs, a module.exports handler is re
 
   test('admin-cron-route-answers-400-for-an-id-that-climbs-or-is-absolute-and-runs-nothing', async () => {
     const job = path.join(scratch({ 'job.js': 'export default async ({ omega }) => { omega.ranOutside = true; };\n' }), 'job');
+    // An id that climbs from another folder points at no file, so it would run nothing anyway
+    assert.ok(fs.existsSync(path.join(CRON_DIR, `${SWEEP_JOB}.js`)), `the route's jobs are under ${CRON_DIR}`);
 
     for (const id of [path.relative(CRON_DIR, job), job]) {
       const omega = makeOmega();

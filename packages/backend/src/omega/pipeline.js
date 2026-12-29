@@ -27,6 +27,9 @@ const cors = require('cors')({ origin: true });
 // exceptions: a production host is probed through a real route, `routes/health`.
 const DEV_ONLY_ROUTE_FOLDER = 'test';
 
+// The HTTP method files a route directory may carry (index.js serves every method)
+const METHOD_FILES = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'];
+
 /**
  * The route path's segments, normalized the SAME way the loader's
  * path.resolve() below will read it. The router takes this straight off the
@@ -202,7 +205,8 @@ function wakeup({ ctx }) {
 }
 
 // Take the handler of the route's file. A route DIR with no file for this method
-// answers an honest 405 instead of a 500.
+// answers an honest 405 instead of a 500. One that holds no method's file at all, such
+// as `admin/cron` above `admin/cron/run`, is no route.
 function loadHandler(state) {
   const { ctx, routePath } = state;
   const method = ctx.request.method.toLowerCase();
@@ -214,7 +218,7 @@ function loadHandler(state) {
     return true;
   }
 
-  if (!file && fs.existsSync(dir)) {
+  if (!file && METHOD_FILES.some((name) => fs.existsSync(path.join(dir, `${name}.js`)))) {
     ctx.respond(new Error(`Method not allowed: ${method.toUpperCase()} is not supported by ${routePath}`), {code: 405});
 
     return true;
@@ -266,7 +270,7 @@ function attachAnalytics({ ctx, options }) {
 }
 
 // Validate the input against the route's schema into ctx.data (the instance is
-// held: the sanitize pass reads the declaration it validated with)
+// held: the trim and sanitize passes read the declaration it validated with)
 function resolveData(state) {
   const { ctx, routePath, options } = state;
   const data = ctx.request.data;
@@ -298,9 +302,10 @@ function resolveData(state) {
   }
 }
 
-// Trim whitespace on every string of the input (always on: harmless and useful)
-function trim({ omega, ctx }) {
-  ctx.data = omega.utilities.trim(ctx.data);
+// Trim whitespace on every string of the input (always on); respects `trim: false` on a
+// schema field, for one that holds somebody's text or file and is stored as it was sent
+function trim({ omega, ctx, settings }) {
+  ctx.data = runPass(ctx.data, settings ? settings.declaration : null, 'trim', (value) => omega.utilities.trim(value));
 }
 
 // Optional HTML strip (off by default, opt in with `{ sanitize: true }`); respects
@@ -308,7 +313,7 @@ function trim({ omega, ctx }) {
 // site instead unless you need a belt-and-suspenders pass here.
 function sanitize({ omega, ctx, options, settings, route }) {
   if (options.sanitize) {
-    ctx.data = sanitizeWithSchema(omega.utilities, ctx.data, settings ? settings.declaration : null);
+    ctx.data = runPass(ctx.data, settings ? settings.declaration : null, 'sanitize', (value) => omega.utilities.sanitize(value));
   }
 
   ctx.log(`Middleware.process(): Resolved settings with schema=${options.schema}`, JSON.stringify(route.privateBody ? describeBodyForLog(ctx.data) : redactDataForLog(ctx.data)));
@@ -419,19 +424,19 @@ function run(omega, routePath, req, res, options) {
   });
 }
 
+// Run `change` on every value of the input but a field that opts out with `<key>: false`.
 // `fields` is the declaration level that describes obj (a nested object's `fields`)
-function sanitizeWithSchema(utilities, obj, fields) {
-  // No object of fields (an array's items have no schema, a Date is one value): sanitize directly
+function runPass(obj, fields, key, change) {
+  // No object of fields (an array's items have no schema, a Date is one value): change it directly
   if (!isPlainObject(obj)) {
-    return utilities.sanitize(obj);
+    return change(obj);
   }
 
-  // Objects: walk keys, skip fields declared sanitize: false. Built from entries, so a key
-  // named `__proto__` stays an ordinary key
-  return Object.fromEntries(Object.entries(obj).map(([key, value]) => {
-    const field = fields && Object.hasOwn(fields, key) ? fields[key] : null;
+  // Built from entries, so a name of `__proto__` stays an ordinary one
+  return Object.fromEntries(Object.entries(obj).map(([name, value]) => {
+    const field = fields && Object.hasOwn(fields, name) ? fields[name] : null;
 
-    return [key, field?.sanitize === false ? value : sanitizeWithSchema(utilities, value, field ? field.fields : null)];
+    return [name, field?.[key] === false ? value : runPass(value, field ? field.fields : null, key, change)];
   }));
 }
 
@@ -448,4 +453,5 @@ module.exports = {
   isDevOnlyRouteBlocked,
   isRouteOutsideRoutesDir,
   DEV_ONLY_ROUTE_FOLDER,
+  METHOD_FILES,
 };

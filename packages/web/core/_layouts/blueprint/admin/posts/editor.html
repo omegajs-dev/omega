@@ -68,7 +68,7 @@ config:
 <!-- Editor Form -->
 <div class="card" id="editor-form-card">
   <div class="card-body">
-    <form id="post-editor-form" data-form-state="initializing" onsubmit="return false">
+    <form id="post-editor-form" autocomplete="off" data-form-state="initializing" onsubmit="return false">
       <div class="row">
         <!-- Title -->
         <div class="col-md-8 mb-3">
@@ -79,7 +79,7 @@ config:
         <!-- Author (create only) -->
         <div class="col-md-4 mb-3 create-only">
           <label for="editor-author" class="form-label small">Author</label>
-          <input type="text" class="form-control" id="editor-author" name="post.author" placeholder="Defaults to the brand">
+          <input type="text" class="form-control" id="editor-author" name="post.author" autocapitalize="none" spellcheck="false" placeholder="Defaults to the brand">
         </div>
       </div>
 
@@ -88,7 +88,7 @@ config:
         <label for="editor-slug" class="form-label small">URL slug</label>
         <div class="input-group">
           <span class="input-group-text">/blog/</span>
-          <input type="text" class="form-control font-monospace" id="editor-slug" name="post.url" placeholder="my-post" required>
+          <input type="text" class="form-control font-monospace" id="editor-slug" name="post.url" autocapitalize="none" spellcheck="false" placeholder="my-post" required>
         </div>
         <small class="text-muted">Follows the title. Edit to override</small>
       </div>

@@ -1,5 +1,5 @@
 /**
- * Test: POST /admin/email: the `data.content.html` boundary
+ * Test: POST /admin/emails: the `data.content.html` boundary
  *
  * The raw-HTML passthrough is internal-caller only: this route is the API lane (and the
  * surface behind the MCP `send_email` tool), so an admin caller, human or AI, must be
@@ -17,7 +17,7 @@ describe('Admin send email — data.content.html boundary (route)', () => {
   test('content-html-rejected', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: 'Raw HTML probe',
       to: [{ email: `_test-receiver@${config.domain}` }],
       copy: false,
@@ -30,7 +30,7 @@ describe('Admin send email — data.content.html boundary (route)', () => {
   test('content-html-rejection-names-the-field', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: 'Raw HTML probe',
       to: [{ email: `_test-receiver@${config.domain}` }],
       copy: false,

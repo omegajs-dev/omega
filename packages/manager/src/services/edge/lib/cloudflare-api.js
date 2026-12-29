@@ -97,6 +97,14 @@ class CloudflareAPI {
   }
 
   /**
+   * Have Cloudflare look now whether the registrar points at a pending zone. It changes nothing,
+   * since Cloudflare looks by itself too. A free zone may ask for it once an hour.
+   */
+  async checkActivation(zoneId) {
+    return this.makeRequest(`/zones/${zoneId}/activation_check`, { method: 'PUT' });
+  }
+
+  /**
    * List every zone on the account
    */
   async getAllZones() {

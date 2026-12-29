@@ -3,20 +3,51 @@
  * Identity Toolkit API, plus Google sign-in while a website of the brand has it on.
  * The other sign-in providers are set up by hand: one line names each that is on.
  *
- * Google sign-in's OAuth client CANNOT be created programmatically, so a missing
- * one prints the console steps and warns. Its redirect URIs have no API either:
- * a one-time confirm lands at `cloud.oauthRedirectsConfigured`, since nothing
- * can re-check it. The client's credentials stay at Google: nothing here saves them.
+ * Google sign-in's OAuth client CANNOT be created programmatically, so a run in a
+ * terminal waits while a person turns it on in the console, and any other warns. Its
+ * redirect URIs have no API either: a one-time confirm lands at
+ * `cloud.oauthRedirectsConfigured`, since nothing can re-check it. The client's
+ * credentials stay at Google: nothing here saves them.
  */
 const chalk = require('chalk').default;
+const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { confirm, pressEnterToOpen } = require('@omega.js/devkit/prompt');
 const { change } = require('../../../lib/change.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, finishWith } = require('../../../lib/run-gates.js');
 const { projectSignInProviders } = require('../../../lib/sign-in-providers.js');
 const { alreadyThere, needsBlaze } = require('../lib/refusals.js');
 
 const OAUTH_REDIRECTS_PATH = 'cloud.oauthRedirectsConfigured';
+
+/** Whether Google sign-in is on with an OAuth client of its own. */
+const isSetUp = (config) => Boolean(config?.enabled && config.clientId && config.clientSecret);
+
+/**
+ * Open the console page Google sign-in is turned on at, and wait for the person who does.
+ *
+ * @param {object} context - Handler context
+ * @param {string} url - The console page
+ * @returns {Promise<object|null>} The sign-in's config once it is on, null when the wait was skipped
+ */
+async function waitForGoogleSignIn({ firebaseApi: api, projectId, options = {} }, url) {
+  const { result = null } = await openBrowserAndPoll({
+    url,
+    label: 'the sign-in providers page',
+    promptMessage: 'Google sign-in needs a one-time setup by hand: enable "Google", pick a support email, Save.',
+    waitMessage: 'Waiting for Google sign-in to be turned on',
+    check: async () => {
+      // A look that failed says nothing of the sign-in: ask again
+      const config = await api.getIdpConfig(projectId, 'google.com').catch(() => null);
+      return isSetUp(config) ? { done: true, result: config } : { done: false };
+    },
+    intervalMs: 5000,
+    indent: '      ',
+    env: options.env,
+  });
+
+  return result;
+}
 
 module.exports = async function ensureAuthentication(context) {
   const { firebaseApi: api, brandConfig, projectId, domain, options = {} } = context;
@@ -109,7 +140,10 @@ module.exports = async function ensureAuthentication(context) {
   // === Google sign-in: a brand with it off leaves the project's alone, since another brand may share it ===
   const { google, ...others } = projectSignInProviders(brandConfig);
   const googleOn = google.enabled;
-  const googleConfig = googleOn && !planned ? await api.getIdpConfig(projectId, 'google.com') : null;
+  let googleConfig = googleOn && !planned ? await api.getIdpConfig(projectId, 'google.com') : null;
+  if (googleOn && !googleConfig?.enabled && canPrompt(options)) {
+    googleConfig = await waitForGoogleSignIn(context, firebaseAuthUrl);
+  }
   let googleClientId = null;
 
   // OAuth client IDs start with the project number: a mismatch means the
@@ -118,7 +152,7 @@ module.exports = async function ensureAuthentication(context) {
 
   if (!googleOn) {
     console.log(`      ${chalk.dim('⊘ Google sign-in is off (auth.providers.google)')}`);
-  } else if (googleConfig?.enabled && googleConfig.clientId && googleConfig.clientSecret) {
+  } else if (isSetUp(googleConfig)) {
     const clientProjectNumber = googleConfig.clientId.split('-')[0];
 
     if (clientProjectNumber !== projectNumber) {
@@ -135,15 +169,11 @@ module.exports = async function ensureAuthentication(context) {
     console.log(`      ${chalk.dim('→')} Delete Google sign-in and re-enable it: ${chalk.cyan(firebaseAuthUrl)}`);
     warnings.push('Google sign-in is missing its OAuth credentials');
   } else {
-    // No API to create the OAuth client — manual enable in the console
+    // No API to create the OAuth client: a person enables it in the console
     console.log(`      ${chalk.yellow('⚠')} Google sign-in not enabled: requires one-time manual setup`);
-    console.log(`      ${chalk.dim('→')} Enable "Google", pick a support email, Save, then rerun`);
-    if (canPrompt(options)) {
-      await pressEnterToOpen(firebaseAuthUrl, 'the sign-in providers page', { env: options.env });
-    } else {
-      console.log(`      ${chalk.dim('→')} ${chalk.cyan(firebaseAuthUrl)}`);
-    }
-    warnings.push('Google sign-in not enabled: one-time manual setup');
+    console.log(`      ${chalk.dim('→')} Enable "Google", pick a support email, Save: ${chalk.cyan(firebaseAuthUrl)}`);
+    console.log(`      ${chalk.dim('→')} Then ${finishWith('cloud')}`);
+    warnings.push(`Google sign-in not enabled: one-time manual setup; ${finishWith('cloud')}`);
   }
 
   // === The other providers: each needs an app at the provider, so a page can show one nobody has set up ===

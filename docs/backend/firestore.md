@@ -126,6 +126,8 @@ data.accessCode = '[REDACTED]';
 | `POST /omega/admin/firestore` | Creates the document at `path`, or changes it. `merge: false` writes over it whole |
 | `DELETE /omega/admin/firestore` | Deletes the document at `path`: `{ success: true, deleted: '<path>' }`, or a 404 |
 
+- **A write dates the document**: it sets `updated` and `tag` under `metadata`, and keeps whatever else was sent there. A `metadata` that is no object is a field of the brand's own: it is saved as sent, with no date.
+- **It checks nothing of what it writes.** A person's plan, its end and their roles go through [`PUT /omega/admin/users`](common-operations.md#change-an-account), which does.
 - A delete of a path that names no document, such as `feedback`, is a 400.
 - **An account is never deleted here.** `users/<uid>` is a 400 that names `DELETE /omega/user`, which ends the sign-in too.
 - Deleting a document leaves its subcollections.
@@ -136,12 +138,14 @@ data.accessCode = '[REDACTED]';
 ## User-doc keys the framework owns
 
 - `isWritingFrameworkField()` in `templates/firestore.framework.rules` lists the top-level `users/{uid}` keys only the server writes, and the framework's `match /users/{uid}` denies a client write that touches one.
+- **An admin's browser writes none of them either.** An admin changes a plan or a role with [`PUT /omega/admin/users`](common-operations.md#change-an-account), and another field with [`POST /omega/admin/firestore`](#the-raw-database-routes). The log then holds each change.
+- An admin's browser deletes nothing at or below `users/<uid>`: a person's record would go and their sign-in stay. `DELETE /omega/user` ends both.
 - A brand protects keys of its own by tightening that block in its own `firestore.rules` (`allow create, update: if !isWritingAny(['xp']);`).
 - Why the less obvious keys are on the list:
   - `verifications` is a RESERVED name: nothing writes it, and a client planting one must never look like server truth.
   - `consent`, `trackingConsent` and `attribution` reach the user doc through `POST /omega/user/activity` ONLY (the client sends them in the payload, the server writes them), so a direct client write could only be a forged consent answer or a rewritten campaign credit, the two records nobody may edit after the fact.
   - `usage` covers `usage.overrides` too (the admin-granted extra credits a counted feature's limit resolves against), and `owns` names the documents a feature's counters mirror onto: a client writing either would grant itself quota or aim another account's counters.
-  - `connections` is a CREDENTIAL STORE, not a record: the account page renders whatever sits there as a live connection, and the status route hands `connections.<provider>.<id>.token.refresh_token` straight to the provider, so a client write forges a connection AND plants a token the server then spends.
+  - `connections` is a CREDENTIAL STORE, not a record: the account page renders whatever sits there as a live connection, and `GET /user/connections` hands `connections.<provider>.<id>.token.refresh_token` straight to the provider, so a client write forges a connection AND plants a token the server then spends.
   - `activity` is where and on what the person was last seen (IP, user agent, locale), written by the same route; a client writing it would edit its own audit record.
   - The names `User` derives or defines on itself (`authenticated` through `profile`, `agreed` among them): a stored key named like one makes `User` throw on every request for that account.
 

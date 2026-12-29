@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { calendarPage } = require('../../../lib/calendar-page.js');
 
-const SAVE = 'POST /omega/marketing/campaign';
+const SAVE = 'POST /omega/marketing/campaigns';
 
 const FILLED = {
   date: '2026-12-01',

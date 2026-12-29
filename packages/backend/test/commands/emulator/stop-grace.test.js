@@ -26,24 +26,14 @@ const FIRESTORE_JAR = `java -jar cloud-firestore-emulator-v1.21.0.jar --host 127
 // line, so the process table reads its command line as one row.
 const DEAF_JAR = "const fs = require('fs'); process.on('SIGTERM', () => fs.appendFileSync(process.argv[1], 'term ')); fs.writeFileSync(process.argv[1], 'ready '); setInterval(() => {}, 60000);";
 
-const NO_SHARED_SWEEP = { sweepShared: false };
-
-/** An emulator command on a throwaway project whose pid record names `pids`. */
-function commandWithRecord(projectDir, pids) {
+/** An emulator command on a throwaway project, quiet. */
+function quietCommand(projectDir) {
   const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
-  const lines = [];
 
-  command.log = (message) => lines.push(String(message));
-  command.logWarning = (message) => lines.push(String(message));
+  command.log = () => {};
+  command.logWarning = () => {};
 
-  jetpack.write(command.getTempPath('emulator-pids.json'), {
-    pids: pids,
-    projectId: OURS,
-    rootPid: pids[0],
-    startedAt: new Date().toISOString(),
-  });
-
-  return { command, lines };
+  return command;
 }
 
 describe('emulator stop path: the second grace after a force', () => {
@@ -61,7 +51,7 @@ describe('emulator stop path: the second grace after a force', () => {
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       const port = server.address().port;
 
-      const { command } = commandWithRecord(projectDir, [jar.pid]);
+      const command = quietCommand(projectDir);
       const atSweep = [];
 
       // The sweep stands in as the step that frees the held port; what is under
@@ -74,7 +64,7 @@ describe('emulator stop path: the second grace after a force', () => {
         server.close();
       };
 
-      await command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP);
+      await command.terminateRecordedEmulatorProcesses({ hosting: port }, { pids: [jar.pid], projectId: OURS });
 
       assert.strictEqual(atSweep.length > 0, true, 'the stop path reached its orphan sweep');
       assert.strictEqual(atSweep[0].asked, true, 'the jar was asked before the sweep');

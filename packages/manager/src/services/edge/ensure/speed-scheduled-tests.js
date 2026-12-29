@@ -7,6 +7,7 @@
  */
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
+const { finishWith } = require('../../../lib/run-gates.js');
 const { isNotFound } = require('../lib/cloudflare-api.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { getZoneId, hasZone } = require('../lib/ruleset-helper.js');
@@ -16,17 +17,21 @@ module.exports = async function ensureSpeedScheduledTests(context) {
 
   const { cloudflareApi: api, brandRoot, brandConfig, domain } = context;
   const zoneId = getZoneId(context);
+  const wanted = brandConfig?.edge?.providers?.cloudflare?.speedTest;
 
   // === READ ===
   // The Speed API rejects a zone that is not active yet (nameservers pending)
-  // with 401 speed.errors.zone_not_active: skip until the zone activates
+  // with 401 speed.errors.zone_not_active
   let pagesData;
   try {
     pagesData = await api.makeRequest(`/zones/${zoneId}/speed_api/pages`);
   } catch (error) {
     if (error.message.includes('zone_not_active')) {
-      console.log(`      ${chalk.dim('⊘ Zone not active yet (nameservers pending): skipping until activation')}`);
-      return { status: 'skipped' };
+      if (!wanted) return { status: 'skipped' };
+
+      const reason = `Cloudflare tests the homepage once the zone is active; ${finishWith('edge')}`;
+      console.log(`      ${chalk.yellow('⚠')} ${reason}`);
+      return { status: 'warned', reason };
     }
     throw error;
   }
@@ -49,7 +54,6 @@ module.exports = async function ensureSpeedScheduledTests(context) {
   cacheRead(brandRoot, 'speed-scheduled-tests', { schedules });
 
   // === COMPARE ===
-  const wanted = brandConfig?.edge?.providers?.cloudflare?.speedTest;
   const homepageUrl = `https://${domain}`;
   const normalizeUrl = (url) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
   const current = schedules.find((s) => normalizeUrl(s.url) === normalizeUrl(homepageUrl))?.schedule;

@@ -17,6 +17,121 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-28: a test run changes no file of the code ([#1696](https://github.com/omegajs-dev/omega/issues/1696))
+
+- **`firebase-debug.log` of a backend is in `targets/backend/logs/`**, where it was at the target's root ([which log is where](../backend/logging.md#the-debug-logs-of-firebase-tools)). By hand, for a script of your own that reads it: take `logs/firebase-debug.log`. The emulators' own logs, `firestore-debug.log` say, stay at the root.
+- **`firebase.resolved.json` stays when the emulator has ended**, with the text of `firebase.json`. It was removed. By hand, for a script of your own that takes the file for a running emulator, or reads its ports: read `.temp/ports.json`, or `.temp/ports-test.json` for a test run.
+- A backend target's `.gitignore` names `firebase.resolved*.json`, the file of a test run too. The next omega command writes it. By hand: commit it.
+
+## 2026-12-28: a post made on a local website stays on this computer ([#1664](https://github.com/omegajs-dev/omega/issues/1664))
+
+- **A backend on your own computer never asks the brand's repo on GitHub for anything** ([what it does](../backend/admin-post-route.md#on-your-own-computer)). A post or a file saved there is kept in the website's ignored `.omega/local-content/`, and no build starts. By hand, for a brand with no code of its own for posts: nothing.
+- **By hand, for code of your own that publishes through a local backend**, with `/omega/admin/posts` or `/omega/admin/repo/content`: call the deployed backend. The same goes for an assistant connected to a local one.
+- Its answer says `local: true`, and has no `deployBranch` and no `deployDispatched`. By hand, for code of your own that reads one of the two: read `local` first.
+- A local list of posts holds what is on this computer. By hand, for a post that is only on GitHub: pull it.
+- **A `postPath` that holds `..` or `//`, has a part that is `.`, or has a slash at either end is a 400, on a deployed backend too.** By hand, for one in a call of your own or under `blog.content` in the config: write `guest`, not `guest/`.
+- `/omega/admin/repo/content` refuses a path with a part that is `.`. By hand: write `src/_data/authors.json`, not `./src/_data/authors.json`.
+- An edit of a post and a write of a file answer a failure of GitHub's with a 500 and its reason, as every other post route does, where they answered with GitHub's own code. By hand, for code of your own that reads that code: read the reason.
+
+## 2026-12-28: every route is named by one rule ([#1662](https://github.com/omegajs-dev/omega/issues/1662))
+
+- **26 of omega's routes have another address** ([the rule](../backend/routes.md#how-a-route-is-named)), and an old address is a 404. Each path stands under `/omega`. What a route takes and answers is the same, but for what the table says.
+
+| Before | After |
+|---|---|
+| `/admin/post` | `/admin/posts` |
+| `/content/post` | `/content/posts` |
+| `/marketing/campaign` | `/marketing/campaigns` |
+| `/marketing/contact` | `/marketing/contacts` |
+| `/admin/backup` | `/admin/backups` |
+| `/admin/email` | `/admin/emails` |
+| `/admin/notification` | `/admin/notifications` |
+| `/general/email` | `/emails` |
+| `/general/uuid` | `/uuids` |
+| `/admin/cron` | `/admin/cron/run` |
+| `/admin/hook` | `/admin/hooks/run` |
+| `POST /admin/users/disable` | `PUT /admin/users`. `disabled` must be sent, `true` or `false`, and the answer is `{ success, user }` |
+| `GET /user/connections` with `action=status` | `GET /user/connections` |
+| `GET /user/connections` with `action=authorize`, or with none | `GET /user/connections/authorize` |
+| `POST /user/connections` with `action: 'tokenize'`, or with none | `POST /user/connections` |
+| `POST /user/connections` with `action: 'refresh'` | `POST /user/connections/refresh` |
+| `GET /user/data-request` with `action=download` | `GET /user/data-request/download` |
+| Any method on `/restart` | `POST /restart` alone. A `GET` is a 405 |
+| `/test/health` | `/health` |
+
+- **By hand, for every brand with a backend: deploy the backend and the website together, then run `npx omega manage`.** An old website, or an old `omega manage`, asks a new backend for addresses it does not have.
+- By hand, for code of your own: search the brand's folder for `/omega/`, and write the new address.
+- By hand, for a program outside the brand that calls your backend, such as one that publishes posts: change its addresses on the day of the deploy.
+- By hand, for instructions of your own that name the tool `set_user_disabled`: write `update_user`, with `disabled`. The other tools keep their names.
+- The backend's analytics events go by the new names, `admin/posts` for `admin/post`. By hand, for a report of your own that counts one: add the new name.
+- A page that was open before the deploy asks for the old addresses until it is loaded again. By hand: nothing.
+- Installed apps, the payment and mail services, the links in sent mails and the sites a person connects an account at call what they called. By hand: nothing.
+
+## 2026-12-28: an admin changes a plan or a role through the backend ([#1665](https://github.com/omegajs-dev/omega/issues/1665))
+
+- **No browser writes a person's plan, roles or another field omega keeps, an admin's neither** ([the fields](../backend/firestore.md#user-doc-keys-the-framework-owns)). omega's admin pages send each change to the backend, which checks it and logs who made it ([what it takes](../backend/common-operations.md#change-an-account)).
+- **By hand, for every brand with a backend: deploy it before the website, or with it.** The new users page asks for a route that an old backend does not have.
+- By hand, for a page of your own that writes such a field from an admin's browser: send the plan, its end or a role to `PUT /omega/admin/users`, and any other field to `POST /omega/admin/firestore`.
+- By hand, for a page of your own that deletes something at or below `users/<uid>` from an admin's browser: send it to `DELETE /omega/user` for the whole account, or to `DELETE /omega/admin/firestore` for a document below it.
+- **By hand, for a brand whose `firestore.rules` closes or narrows writes on `match /{document=**}`**: name `match /{collection}/{document=**}` there, with `allow create, update, delete: if <your condition>;`, or `if false;` to close them all.
+  - A `write` on the first path closes and opens nothing, and the build says so ([the two blocks](../backend/index.md#firestore-rules-compiled-not-managed)).
+- A plan given on the users page counts at once. By hand, for a person whose plan was given before and still reads as Basic: give it again.
+- `POST /omega/admin/firestore` keeps what is sent under `metadata`, where it wrote over it. By hand: nothing.
+- `POST` on `/omega/admin/firestore`, `/omega/admin/database` and `/omega/admin/repo/content` keeps each text as it was sent, where it cut the spaces and line ends around it. By hand, for a route of your own whose text must stay as typed: declare that field with `trim: false` ([how](../backend/sanitization.md#a-field-whose-text-stays-as-it-was-sent)).
+- `POST /omega/admin/repo/content` writes a file that holds only spaces or line ends, where it answered 400. An empty `content` is still a 400. By hand: nothing.
+
+## 2026-12-28: a new brand takes one manage and one deploy ([#1666](https://github.com/omegajs-dev/omega/issues/1666))
+
+- **By hand, for a brand with a backend: run `npx omega manage --service=cloud` once, before its next backend deploy.** That deploy stops while nothing clears the project's old images ([the store of the images](../manager/cloud.md#the-store-of-the-functions-images)).
+- `.github/workflows/backend-deploy.yml` allows 60 minutes for a deploy. The next omega command writes it. By hand, for that file: commit it.
+- **`omega manage` waits for Google, DNS and Cloudflare with no terminal too**, for up to 10 minutes on Google and 30 on DNS. By hand, for a script or an agent that ends it sooner: give it that time.
+- The keys go to GitHub from the `disperse` service. By hand, for a script of your own that sends the keys with `--service=repo`: write `--service=disperse`.
+- Email routing is a step of the `domain` service. By hand, for a script of your own that sets up email routing with `--service=edge`: write `--service=domain`.
+  - By hand, for a brand whose domain is at Namecheap: add its two keys to the `.env`. Without them the whole `domain` service is skipped, email routing too.
+- A key that only a target or a store needs is a warning, and `omega manage` ends well. The deploy or the publish that needs it still refuses. By hand: nothing.
+- A deploy that runs on GitHub is recorded once its run ended well. The first one of a backend makes the admin accounts. By hand: nothing.
+
+## 2026-12-28: a page sends a call as the person it shows, or not at all ([#1668](https://github.com/omegajs-dev/omega/issues/1668))
+
+- **When somebody else signs in over an open page, `omega.request()` and `omega.auth.getIdToken()` send nothing until their account is there** ([which call goes out](../client/modules.md#whom-a-call-goes-out-as)). They reject with the code `person-changed`, where the call went out as the new person. By hand, for a brand whose own pages do none of what follows: nothing.
+- By hand, for code of your own that calls the backend from a listener that hears the saved account, or on a form's `reset`: ask `await omega.auth.getUser()` first ([the example](../web/page-contract.md#what-a-page-draws-in-code)).
+- By hand, for a button of your own that waits before it calls, for a dialog say: take `omega.auth.user.uid` first, and call `omega.request(path, { uid })`.
+- By hand, for a button of your own that asks `getUser()` before it calls: take `omega.auth.user.uid` first, wait for `getUser()` then, and hand the `uid` to the call. `getUser()` waits for the next person, and with no `uid` the call goes out as them.
+- By hand, for code of your own that hands Firebase `omega.firebaseAuth.currentUser`: hand it `await omega.auth.sessionUser(uid)`.
+- By hand, for a desktop window that has main call the backend, or an extension's page that has the background do it: send the person's `uid` along, and hand it to that call ([desktop](../desktop/auth.md#a-window-that-has-main-call-for-it), [extension](../extension/auth.md#a-page-that-has-the-background-call-for-it)).
+- By hand, for code that writes words of its own for each `error.code`: show this error's message.
+
+## 2026-12-28: the sheet of a page reads the theme and repeats none of it ([#1667](https://github.com/omegajs-dev/omega/issues/1667))
+
+- **`@use 'config' as *;` brings the theme's variables and mixins, and no rule** ([what a sheet can read](theming.md#what-a-pages-own-sheet-can-read)). It brought all of Bootstrap, after the theme. By hand, for a sheet of a page, a window or a view that only reads them: nothing. That page looks like your others from the next build on.
+- **By hand, for a theme of your own that forwards `../bootstrap/config`, one copied from `_template` too**: add `@use '../bootstrap/rules';` to its `_theme.scss`, right under `@use 'config' as *;`. Without it the site has no Bootstrap, and the build warns.
+- By hand, for a page's sheet that extends a class of Bootstrap, or uses its mixins `btn-close-white` or `carousel-dark`: move that rule to `main.scss`. In a page's sheet it stops the build.
+  - The two mixins need `@use '../bootstrap/rules' as *;` there, below the line that loads `omega:main`.
+- By hand, for a section's sheet that does the same: add `@use '../bootstrap/rules' as *;` to it.
+- By hand, for a window's or a view's sheet that loads `omega-desktop`, `omega-extension` or `theme` to read a variable: load `config`.
+- By hand, for a page that needs a value your `main.scss` sets: put your values into [one small file](theming.md#what-a-pages-own-sheet-can-read) that both sheets load.
+- In classy, newsflash and neobrutalism the hint in an empty field is darker in light mode and lighter in dark mode. The gray for words is a step darker in light mode ([which is which](theming.md#fields-and-gray-words)). By hand: nothing.
+  - In newsflash and neobrutalism a `$input-placeholder-color` of your own counts too. By hand, for one you do not want: delete it.
+- In neobrutalism `.text-body`, `.bg-body-secondary` and `.bg-body-tertiary` have the theme's own colors. By hand, for the same in a theme copied from `_template`: copy the two `--bs-secondary-bg-rgb` lines of its `css/base/_root.scss`.
+
+## 2026-12-28: every field of omega's forms says what it asks for ([#1661](https://github.com/omegajs-dev/omega/issues/1661))
+
+- Each field on omega's own pages tells the browser what belongs in it, or that nothing does ([the words](../client/modules.md#what-a-field-asks-for)). By hand, for a brand with no form and no hero demo of its own: nothing.
+- **A field of the hero's demo that names no word says `off`**, unless its type is `email`, `tel` or `url`. So a browser offers no name or company there by itself. By hand, for a field that asks for one: write its word, such as `organization`, as `demo.options.autocomplete`, or as `autocomplete` on its entry of `demo.options.fields`.
+- By hand, for a form of your own, or a page of your own copied from omega's: give each field its word. On the account page the street is `address-line1`.
+
+## 2026-12-27: a test run has ports of its own ([#1663](https://github.com/omegajs-dev/omega/issues/1663))
+
+- **`omega test` starts its emulator 20,000 above the usual ports**: hosting on 25002, sign-in on 29099 ([how ports are picked](config.md#port-auto-allocation-n7)). `npm start` keeps the usual ones. By hand, for a suite of your own that types a port, `5002` say: read it from the run, as [`config.emulatorPorts.hosting`](../backend/test-framework.md#the-emulator-helpers).
+- By hand, for an end-to-end suite of your own that opens the website at `https://localhost:4000`: take the harness's `siteUrl`.
+- By hand, for a script of your own that starts omega for a test: set `OMEGA_TEST_PORTS=true` in its environment.
+- By hand, for a script of your own that waits until ports are free before a run: delete it. Two runs at once each get their own.
+- By hand, for a script of your own that reads `.temp/ports.json` of a stack a test started: read `.temp/ports-test.json`. The first is the one of `npm start` alone.
+- By hand, for a build of your own against a stack a test started, an extension's say: set `OMEGA_TEST_PORTS=true` in its environment, or it bakes the usual ports.
+- `omega serve` takes the port after hosting's too, for the functions. By hand, for a program of yours on that one: move it, or pick another `--port`.
+- A port your config's `ports` section pins stays there in a test too. By hand: nothing.
+- Update every brand on the computer. One on an older omega can still take a port in the seconds before another run opens it.
+
 ## 2026-12-27: every form runs on the form manager, and a desktop window asks before it goes ([#1598](https://github.com/omegajs-dev/omega/issues/1598))
 
 - **A desktop app and an extension build with omega's own copy of the client**, as a website does ([how to import it](../client/modules.md#forms-form-managerjs-field-errorjs-form-focusjs-file-acceptjs-form-secretsjs-form-fieldsjs)). By hand, for a brand that lists `@omega.js/client` to make such an import build: take it out.
@@ -237,7 +352,7 @@ input, not its implementation. The legacy repos stay read-only reference
   1. `npx omega manage --service=cloud`, which turns on what v2 needs and grants [the rights](../manager/cloud.md#the-rights-a-functions-deploy-needs).
   2. `npx omega deploy --target=backend`. It stops, names each old function and prints the command that deletes them. Run that command.
   3. `npx omega deploy --target=backend` once more, whole and never with `--only functions`: hosting points at the old function until its own part is sent.
-- From the delete until that deploy ends the project has no API and no sign-up. The first deploy can fail once while Google's new accounts settle. Run it again before you look further.
+- From the delete until that deploy ends the project has no API and no sign-up. While Google's new accounts settle, the first deploy waits and tries again by itself, up to ten times.
 - By hand, for each function your own `src/index.js` declares, take the form on the right ([how a brand writes one](../backend/routes.md#functions-entry-point-srcindexjs)):
 
 | v1 | v2 |
@@ -647,7 +762,7 @@ input, not its implementation. The legacy repos stay read-only reference
 - Links, checked boxes, active items, progress bars, sliders, focus rings, `bg-primary`, `text-primary` and `border-primary` read the `--omega-accent` tokens in every theme, and so do the primary buttons in all but newsflash and neobrutalism, and `brand.color` fills those ([theming.md](theming.md#brandcolor--the-accent-ramps)). Some took `$primary`.
 - By hand, for a color set as `$primary` in a `main.scss`, or in the `_config.scss` of a theme of your own: write it at `brand.color`, or at `targets.<name>.brand.color` for one target alone. Without either, those controls show the theme's stock accent.
   - A theme copied from `_template` can keep its `$primary` as its own accent: copy the `--omega-accent` block of `_template/css/base/_root.scss`, and the `buttons-primary` import of its `_theme.scss`.
-- By hand, for a theme of your own with its own Bootstrap: forward `../bootstrap/config` in its `_config.scss`, where it forwarded `../bootstrap/scss/bootstrap.scss`. Until then its checked boxes, active items and slider handles keep `$primary`.
+- By hand, for a theme of your own with its own Bootstrap: forward `../bootstrap/config` in its `_config.scss`, where it forwarded `../bootstrap/scss/bootstrap.scss`, and add `@use '../bootstrap/rules';` to its `_theme.scss`, under `@use 'config' as *;`. Until then its checked boxes, active items and slider handles keep `$primary`.
 - By hand, for a sheet that re-values `--omega-accent`: set `--omega-accent-rgb` beside it, in each mode, to the same color as plain channels (`37, 99, 235`).
 - The class `omega-platform-rail` is gone. By hand, for a page of your own that uses it: write a `.btn-group` of `btn btn-outline-adaptive` buttons, which has [that look](theming.md#sliders-and-button-groups) in classy.
 

@@ -152,22 +152,22 @@ function findObsoleteMxRecords(existingRecords, domain, emailProvider = null) {
     return toDelete;
   }
 
-  const obsoleteServers = Object.entries(DOMAIN_PROVIDERS.mailbox)
-    .filter(([provider]) => provider !== emailProvider)
-    .map(([, mailbox]) => mailbox.mxDomain);
-
   for (const record of existingRecords) {
     if (record.type !== 'MX') continue;
     if (record.name.toLowerCase() !== domain.toLowerCase()) continue;
 
-    const content = record.content.toLowerCase();
-    if (obsoleteServers.some((server) => content.includes(server))) {
+    if (isOfOtherProvider(record, emailProvider)) {
       console.log(`      ${chalk.yellow('⚠')} Obsolete: MX ${chalk.cyan(record.name)} -> ${chalk.dim(record.content)} (wrong provider)`);
       toDelete.push(record);
     }
   }
 
   return toDelete;
+}
+
+// Whether a mail server is one of a provider in the registry that is not the picked one
+function isOfOtherProvider(record, picked) {
+  return Object.keys(DOMAIN_PROVIDERS.mailbox).some((provider) => provider !== picked && isOfProvider(record, provider));
 }
 
 // =============================================================================
@@ -558,14 +558,16 @@ function isOfProvider(record, provider) {
  * and those the brand writes in dns.records, whether the zone holds them yet or not.
  *
  * @param {object[]} records - The zone's records
- * @param {object} brand - `brandConfig` and the brand's `domain`
+ * @param {object} brand - `brandConfig` and the brand's `domain`, and `dryRun`: the `dns-records`
+ *   step then only planned to delete the servers of an earlier provider, so they do not count
  * @returns {object[]} Each server once, none while no provider is picked
  */
-function otherMailServers(records, { brandConfig, domain }) {
+function otherMailServers(records, { brandConfig, domain, dryRun = false }) {
   const provider = resolveEmailProvider(brandConfig);
   if (!provider) return [];
 
-  const servers = [...records, ...buildCustomRecords(domain, brandConfig?.edge?.providers?.cloudflare?.dns)]
+  const held = dryRun ? records.filter((r) => !isOfOtherProvider(r, provider)) : records;
+  const servers = [...held, ...buildCustomRecords(domain, brandConfig?.edge?.providers?.cloudflare?.dns)]
     .filter((r) => r.type === 'MX' && bare(r.name) === bare(domain) && !isOfProvider(r, provider));
 
   return servers.filter((r, index) => servers.findIndex((other) => sameRecord(other, r)) === index);

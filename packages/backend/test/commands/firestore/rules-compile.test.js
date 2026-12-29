@@ -191,6 +191,46 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
     assert.match(aliasWarnings[0], /Meant to tighten\? Write `allow create, update`\./, 'the remedy must name every overlapping op, or obeying it half-tightens');
   });
 
+  // The block over every document allows no write, so a brand's op there tightens nothing,
+  // whatever its name: an admin's writes are allowed on a path of their own.
+  const everyDocument = (...rules) => compileRules({
+    brandSource: brandSourceWith(['    match /{doc=**} {', ...rules.map((rule) => `      ${rule}`), '    }'].join('\n')),
+  }).warnings;
+  const closesNothing = 'closes nothing here: an admin\'s browser writes through `match /{collection}/{document=**}`. Meant to tighten? Write `allow create, update, delete` there.';
+
+  test('a-write-that-opens-and-closes-nothing-on-every-document-is-said-with-the-path-that-does', async () => {
+    const said = [`firestore.rules: in \`match /{doc=**}\`, your \`allow write\` opens nothing and ${closesNothing}`];
+
+    assert.deepStrictEqual(everyDocument('allow write: if false;'), said);
+    assert.deepStrictEqual(everyDocument('allow read, write: if isAdmin() && isEmailVerified();'), said, 'the read beside it tightens, and is not named');
+
+    // The second block meets a condition the first one was joined to
+    const { warnings } = compileRules({
+      brandSource: brandSourceWith(['write: if isAdmin()', 'write: if false'].map((rule) => `    match /{doc=**} {\n      allow ${rule};\n    }`).join('\n\n')),
+    });
+    assert.deepStrictEqual(warnings, said);
+  });
+
+  for (const op of ['create', 'update', 'delete']) {
+    test(`a-lone-${op}-on-every-document-is-said-to-grant-and-to-close-nothing`, async () => {
+      assert.deepStrictEqual(everyDocument(`allow ${op}: if isAdmin() && isEmailVerified();`), [
+        `firestore.rules: in \`match /{doc=**}\`, your \`allow ${op}\` GRANTS ${op} on top of the framework's rules, and ${closesNothing}`,
+      ]);
+    });
+  }
+
+  test('a-write-for-every-admin-loses-nothing-and-the-path-that-tightens-is-taken-with-no-word', async () => {
+    assert.deepStrictEqual(everyDocument('allow read, write: if isAdmin();'), []);
+
+    const { compiled, warnings } = compileRules({
+      brandSource: brandSourceWith('    match /{collection}/{document=**} {\n      allow create, update, delete: if false;\n    }'),
+    });
+    const block = compiled.split('match /{collection}/{document=**} {')[1].split('\n    }')[0];
+
+    assert.deepStrictEqual(warnings, []);
+    assert.deepStrictEqual(block.match(/allow [^:]+(?=:)|&& \(false\);/g), ['allow create, update', '&& (false);', 'allow delete', '&& (false);']);
+  });
+
   // A framework statement covering several ops splits only as far as it must.
   test('a-multi-op-framework-statement-splits-only-for-the-tightened-op', async () => {
     const { compiled } = compileRules({

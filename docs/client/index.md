@@ -178,8 +178,8 @@ omega.request(WAKEUP_ROUTE, { wakeup: true });
 | @omega.js/web | `/connections/callback` | `/omega/user/connections` |
 | @omega.js/web | `/feedback` | `/omega/user/feedback` |
 | @omega.js/web | `/portal/email-preferences` | `/omega/marketing/email-preferences` |
-| @omega.js/web | `/download`, only where the notify-me form renders | `/omega/general/email` |
-| @omega.js/web | the `newsletter-cta` band — on first FOCUS, not on load | `/omega/marketing/contact` |
+| @omega.js/web | `/download`, only where the notify-me form renders | `/omega/emails` |
+| @omega.js/web | the `newsletter-cta` band — on first FOCUS, not on load | `/omega/marketing/contacts` |
 | @omega.js/desktop | the renderer's auth bridge (`_wireAuthBridge`) | `/omega/user/token`, via main's sync-request |
 | @omega.js/extension | every surface's `syncWithBackground()` | `/omega/user/token`, via background's sync |
 
@@ -205,6 +205,7 @@ One forced token refresh at a moment of doubt, and nothing else ([#798](https://
 **Three moments, no timer.** The tab coming back into view (`visibilitychange` to visible) and the network coming back (`online`) are wired once per instance beside the auth state listener, guarded for a host with no `document` (the extension's background service worker). The third is a 401 on an authenticated `omega.request()`: the request layer calls its optional `onUnauthorized` dep WITHOUT awaiting it and throws the caller's error unchanged, so nothing waits on a token refresh and a failed probe is never the request's failure. Probes coalesce, one in flight per Auth instance, because focus, online and a 401 arrive together all the time and are all asking the same question. A periodic ping would be a request per open tab for nothing; page load and the hourly refresh stay Firebase's own.
 
 - The first two moments also start the listener on the account again, when an error of Firestore's has ended it (`omega.auth.resume()`, which both of them call).
+- When somebody else has signed in and their account has not landed yet, a probe answers `unknown` and signs nobody out. The next moment asks again ([whom a call goes out as](modules.md#whom-a-call-goes-out-as)).
 
 Web, desktop and extension get every bit of this from the client, with no framework code of their own. Web's page auth policy is what redirects on the resulting signed-out state ([docs/web/page-contract.md](../web/page-contract.md)).
 

@@ -1,46 +1,20 @@
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
-import { buildContext, connectionRecords, resolveConnection, droppedUidError, missingClientId } from './_context.js';
+import { connectionRecords, droppedUidError, missingClientId } from './_context.js';
 import { loadProvider, disabledProviderError, connectionLimitError } from './_providers.js';
 import { decryptState, pkceChallenge, STATE_TTL_MINUTES } from './_state.js';
 import { buildGrantContext, runStep } from './_grant.js';
-import {
-  acquireRefreshLease,
-  awaitRefreshedToken,
-  clearRefreshLease,
-  holdsLease,
-  writeHeldConnection,
-  LEASE_WAIT_MS,
-} from './_lease.js';
 
 /**
- * POST /user/connections - Write operations
+ * POST /user/connections - Store a connected account
  *
- * Actions:
- *   - tokenize (default): Exchange authorization code for tokens
- *   - refresh: Refresh access token
+ * It exchanges the `code` the provider sent back, with the encrypted state that
+ * GET /user/connections/authorize put on the way, for the account's tokens.
  */
-export default async ({ ctx, user, data }) => {
-  ctx.log('Connections POST request', { action: data.action });
-
-  switch (data.action) {
-    case 'refresh':
-      return processRefresh({ ctx, user, data });
-
-    case 'tokenize':
-    default:
-      return processTokenize({ ctx, data });
-  }
-};
-
-// ============================================================================
-// Handlers
-// ============================================================================
-
-async function processTokenize({ ctx, data }) {
+export default async ({ ctx, data }) => {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
 
-  // Tokenize builds no context (its provider and its user come from the
+  // This route builds no context (its provider and its user come from the
   // encrypted state), so it runs the same dropped-`uid` check itself: the code
   // belongs to the browser that carried it, and no admin can spend it for
   // somebody else
@@ -50,7 +24,7 @@ async function processTokenize({ ctx, data }) {
     return ctx.respond(dropped.message, { code: dropped.code });
   }
 
-  ctx.log('processTokenize settings', {
+  ctx.log('Connections POST request', {
     hasCode: !!data.code,
     codeType: typeof data.code,
     codeLength: data.code?.length,
@@ -142,10 +116,9 @@ async function processTokenize({ ctx, data }) {
     [`connections.${stateData.provider}`]: FieldValue.delete(),
   });
 
-  // PKCE: the verifier the authorize leg stored beside the CSRF token. A
-  // provider that declares pkce and has no verifier stored started its flow
-  // before the declaration existed — the exchange would be refused by the
-  // provider anyway, so it is refused here, naming the fix
+  // PKCE: the verifier the authorize leg stored beside the CSRF token. A provider that
+  // declares pkce and has no verifier stored started its flow before the declaration
+  // existed: the provider would refuse the exchange anyway, so it is refused here, naming the fix
   const verifier = storedSession?.verifier;
 
   if (connectionProvider.pkce && !verifier) {
@@ -168,7 +141,7 @@ async function processTokenize({ ctx, data }) {
     pkce,
   });
 
-  // Exchange code for tokens — the provider's own step when it declares one.
+  // Exchange code for tokens: the provider's own step when it declares one.
   // The step runs inside a promise chain because an OVERRIDE is consumer code:
   // it may return a value rather than a promise, or throw synchronously, and
   // either shape has to land on the same `instanceof Error` branch below
@@ -190,7 +163,7 @@ async function processTokenize({ ctx, data }) {
   // without one is a PROGRAMMER error, not a caller's: it throws naming the
   // file, the way a missing url does at load
   if (typeof identity?.id !== 'string' || !identity.id) {
-    throw new Error(`Connection provider ${stateData.provider}.js answered an identity with no string id — that is what a connection is matched on`);
+    throw new Error(`Connection provider ${stateData.provider}.js answered an identity with no string id: that is what a connection is matched on`);
   }
 
   // ONE account per provider identity, checked HERE and never in a provider. The
@@ -239,7 +212,7 @@ async function processTokenize({ ctx, data }) {
     return ctx.respond(overLimit.message, { code: overLimit.code });
   }
 
-  ctx.log('Connections tokenize complete');
+  ctx.log('Connections POST complete');
 
   // The destination the authorize leg was asked for, back out of the state: the callback
   // page has no other way of knowing it. It was validated as a path when accepted, and the
@@ -248,7 +221,7 @@ async function processTokenize({ ctx, data }) {
     success: true,
     ...(stateData.returnUrl ? { returnUrl: stateData.returnUrl } : {}),
   });
-}
+};
 
 /**
  * Store one account's record at `connections.<provider>.<identityId>`, counted
@@ -288,165 +261,4 @@ async function storeConnection({ ctx, omega, admin, uid, provider, record }) {
 
     return null;
   });
-}
-
-async function processRefresh({ ctx, user, data }) {
-  // An admin may pass `uid`: a refresh happens AT THE PROVIDER, on the user's
-  // behalf, and needs no browser
-  const context = await buildContext({ ctx, user, data, honorUid: true });
-
-  // It names the account the call acts on
-  ctx = context.ctx;
-
-  if (context.error) {
-    return ctx.respond(context.error.message, { code: context.error.code });
-  }
-
-  const { omega, admin, connectionProvider, targetUid, targetUser, clientId, clientSecret } = context;
-
-  const disabled = disabledProviderError(data.provider, omega);
-
-  if (disabled) {
-    return ctx.respond(disabled.message, { code: disabled.code });
-  }
-
-  const noClientId = missingClientId(clientId, data.provider);
-
-  if (noClientId) {
-    return ctx.respond(noClientId.message, { code: noClientId.code });
-  }
-
-  const connection = resolveConnection(targetUser, data);
-
-  if (connection.error) {
-    return ctx.respond(connection.error.message, { code: connection.error.code });
-  }
-
-  const { id } = connection;
-  const refreshToken = connection.record?.token?.refresh_token;
-
-  if (!refreshToken) {
-    return ctx.respond('No refresh token found', { code: 400 });
-  }
-
-  // The lease decides who talks to the provider: a refresh
-  // token is one-time at providers that rotate it (Twitch), so two instances
-  // refreshing at once spend it twice and the loser stores a dead token.
-  const { won, missing, lease, updatedUNIX, token: leasedToken } = await acquireRefreshLease({ admin, uid: targetUid, provider: data.provider, id });
-
-  // The record vanished between the read above and the lease: nothing to spend
-  if (missing) {
-    return ctx.respond('No refresh token found', { code: 400 });
-  }
-
-  // The LOSER touches the provider not at all — it waits for the winner's write
-  // and answers the token that landed
-  if (!won) {
-    ctx.log('Connections refresh already in flight', { provider: data.provider, instance: lease.instance });
-
-    const waited = await awaitRefreshedToken({
-      admin,
-      uid: targetUid,
-      provider: data.provider,
-      id,
-      since: updatedUNIX,
-    });
-
-    if (waited.outcome === 'refreshed') {
-      return ctx.respond({ success: true, token: waited.token });
-    }
-
-    // The winner's own call failed, so the stored token is the PRE-refresh one:
-    // answering it as a success would hand back a token the provider may already
-    // have invalidated. A conflict is the honest answer, and a retry wins the
-    // lease outright
-    if (waited.outcome === 'abandoned') {
-      return ctx.respond(
-        `The refresh of ${data.provider} started by another instance did not complete. Try again.`,
-        { code: 409 },
-      );
-    }
-
-    return ctx.respond(
-      `A refresh of ${data.provider} started by instance ${lease.instance} has not finished after ${LEASE_WAIT_MS / 1000} seconds. Try again.`,
-      { code: 409 },
-    );
-  }
-
-  // The lease is held from here: every exit below either writes it away with the
-  // token or clears it in the finally, so a failure never wedges the record
-  let released = false;
-
-  try {
-    // The provider is called with the token the TRANSACTION saw, never the
-    // pre-lease read: between buildContext() and the lease another instance may
-    // have rotated it, and spending a superseded refresh token is the whole bug.
-    // A record that vanished in that window has nothing to spend
-    if (!leasedToken?.refresh_token) {
-      return ctx.respond('No refresh token found', { code: 400 });
-    }
-
-    // Refresh — the provider's own step when it declares one (same promise chain
-    // as the exchange above: an override may return or throw synchronously)
-    const refreshResponse = await Promise.resolve().then(() => runStep(connectionProvider, 'refresh', buildGrantContext({
-      provider: connectionProvider,
-      providerName: data.provider,
-      omega,
-      ctx,
-      uid: targetUid,
-      clientId,
-      clientSecret,
-      token: leasedToken,
-    }))).catch(e => e);
-
-    if (refreshResponse instanceof Error) {
-      return ctx.respond(`Token refresh failed: ${refreshResponse.message}`, { code: 500 });
-    }
-
-    const token = {
-      access_token: refreshResponse.access_token,
-      refresh_token: refreshResponse.refresh_token || leasedToken.refresh_token, // Some providers don't return new refresh token
-      token_type: refreshResponse.token_type,
-      expires_in: refreshResponse.expires_in,
-      scope: refreshResponse.scope,
-    };
-
-    // Store the token and drop the lease in ONE write, and only while the record
-    // still carries this lease: a disconnect or a reconnect meanwhile wins, and
-    // the token is dropped unrevoked (revoking could end a new link)
-    const stored = await writeHeldConnection({
-      admin,
-      uid: targetUid,
-      provider: data.provider,
-      id,
-      holds: holdsLease(lease),
-      record: {
-        type: 'oauth2',
-        token,
-        updated: ctx.meta.startTime,
-        refreshing: FieldValue.delete(),
-      },
-      metadata: ctx.metadata({ tag: 'user/connections' }),
-    });
-
-    released = true;
-
-    if (!stored) {
-      return ctx.respond(
-        `The ${data.provider} connection changed while it was refreshing, so the new token was not stored. Try again.`,
-        { code: 409 },
-      );
-    }
-
-    // The token rides the answer, so a trusted service refreshes and reads in
-    // ONE call — and a loser answers the same shape
-    return ctx.respond({ success: true, token });
-  } finally {
-    if (!released) {
-      // The lease expires on its own in 30 seconds; a clear that fails on the
-      // way out of a failure must not replace the failure being reported
-      await clearRefreshLease({ admin, uid: targetUid, provider: data.provider, id, lease })
-        .catch((e) => ctx.log('Connections refresh lease clear failed', { provider: data.provider, message: e.message }));
-    }
-  }
 }

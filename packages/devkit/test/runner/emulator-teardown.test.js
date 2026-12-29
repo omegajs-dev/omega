@@ -10,7 +10,7 @@
  * tears it down with the helper, and EXITS.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, alive, groupLives, endTree, mkTmp, ownEnv, run } = require('@omega.js/devkit/test');
+const { describe, test, after, alive, groupLives, endTree, mkTmp, ownEnv, run, start, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -18,6 +18,7 @@ const { realpathSync, writeFileSync } = require('node:fs');
 const { delimiter, join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
+const { resolvePorts } = require('@omega.js/config');
 const { collectStrayEmulators, stopProcessGroup } = require('@omega.js/devkit/test/firebase-emulator');
 
 const HELPER = require.resolve('@omega.js/devkit/test/firebase-emulator');
@@ -96,13 +97,13 @@ process.stdout.write('group ' + process.pid + ' stray ' + stray.pid + '\\n');
 setTimeout(() => {}, 120000);
 `;
 
-// The `firebase` that loses a port on its first boot, as the real one words it: every boot
-// notes the ports it was handed, and only the second one reports ready.
+// The `firebase` that loses a port on each of its first OMEGA_TEST_LOSSES boots, as the real one words it:
+// every boot notes the port it was handed, and only one past those reports ready.
 const LOSES_A_PORT = `#!/usr/bin/env node
 const fs = require('node:fs');
 const { emulators } = JSON.parse(fs.readFileSync('firebase.json', 'utf8'));
 fs.appendFileSync(process.env.OMEGA_TEST_BOOTS, emulators.firestore.port + '\\n');
-if (fs.readFileSync(process.env.OMEGA_TEST_BOOTS, 'utf8').trim().split('\\n').length === 1) {
+if (fs.readFileSync(process.env.OMEGA_TEST_BOOTS, 'utf8').trim().split('\\n').length <= Number(process.env.OMEGA_TEST_LOSSES)) {
   console.log('Error: Could not start Firestore Emulator, port taken. Port ' + emulators.firestore.port + ' is not open on 127.0.0.1');
   process.exit(1);
 }
@@ -135,6 +136,28 @@ http.createServer((request, response) => response.writeHead(answer[0]).end(answe
 });
 `;
 
+// The `firebase` that comes up and opens none of its five ports, which it notes.
+const NOTES_ITS_PORTS = `#!/usr/bin/env node
+const fs = require('node:fs');
+const { firestore, auth, hub, logging } = JSON.parse(fs.readFileSync('firebase.json', 'utf8')).emulators;
+fs.writeFileSync(process.env.OMEGA_TEST_BOOTS, JSON.stringify([firestore.port, firestore.websocketPort, auth.port, hub.port, logging.port]));
+console.log('All emulators ready');
+setTimeout(() => {}, 120000);
+`;
+
+// A suite that has its emulators up until a line on its stdin.
+const SUITE = `
+const { startEmulator } = require(process.argv[2]);
+
+startEmulator({ projectId: 'demo-omega-two-suites', prefix: 'omega-two-suites-' }).then(({ stop }) => {
+  console.log('booted');
+  process.stdin.once('data', async () => {
+    await stop();
+    process.exit();
+  });
+});
+`;
+
 // A suite's `before`, in miniature: it has no emulator to stop once the boot
 // rejects, and node still has to exit. The error carries what `firebase` printed.
 const BOOT_DRIVER = `
@@ -150,14 +173,17 @@ scripts.write('driver.js', DRIVER);
 scripts.write('sleeper.js', SLEEPER);
 scripts.write('stray-stub.js', STRAY_STUB);
 scripts.write('boot-driver.js', BOOT_DRIVER);
+scripts.write('suite.js', SUITE);
 writeFileSync(join(scripts.dir('bin').cwd(), 'firebase'), NEVER_READY, { mode: 0o755 });
 writeFileSync(join(scripts.dir('bin-lost-port').cwd(), 'firebase'), LOSES_A_PORT, { mode: 0o755 });
 writeFileSync(join(scripts.dir('bin-ready-on-a-lost-port').cwd(), 'firebase'), READY_ON_A_LOST_PORT, { mode: 0o755 });
+writeFileSync(join(scripts.dir('bin-notes-its-ports').cwd(), 'firebase'), NOTES_ITS_PORTS, { mode: 0o755 });
 const STUB_PATH = join(scripts.cwd(), 'stub.js');
 const DRIVER_PATH = join(scripts.cwd(), 'driver.js');
 const SLEEPER_PATH = join(scripts.cwd(), 'sleeper.js');
 const STRAY_STUB_PATH = join(scripts.cwd(), 'stray-stub.js');
 const BOOT_DRIVER_PATH = join(scripts.cwd(), 'boot-driver.js');
+const SUITE_PATH = join(scripts.cwd(), 'suite.js');
 
 // Gone is the reaper's call, not the teardown's: an init that collects orphans
 // on a tick (a cloud container's) takes about two seconds, so the window
@@ -286,16 +312,31 @@ describe('emulator-teardown', () => {
     await processGone(t, stray, 'and so is the emulator it had started');
   });
 
-  test('boot: one that loses a port to another program is tried once more, on other ports', () => {
-    const boots = join(scripts.cwd(), 'boots.txt');
-    const env = ownEnv({ PATH: [join(scripts.cwd(), 'bin-lost-port'), process.env.PATH].join(delimiter), OMEGA_TEST_BOOTS: boots });
+  /** Boot a `firebase` that loses a port on its first `losses` boots: the port each boot was handed, and what the boot said. */
+  const bootLosing = (losses) => {
+    const boots = join(scripts.cwd(), `boots-losing-${losses}.txt`);
+    const env = ownEnv({ PATH: [join(scripts.cwd(), 'bin-lost-port'), process.env.PATH].join(delimiter), OMEGA_TEST_BOOTS: boots, OMEGA_TEST_LOSSES: String(losses) });
     const { status, stderr } = run(process.execPath, [BOOT_DRIVER_PATH, HELPER], { env });
 
-    const ports = jetpack.read(boots).trim().split('\n');
-    assert.strictEqual(ports.length, 2, `two boots:\n${stderr}`);
-    assert.notStrictEqual(ports[1], ports[0], 'the second on a port of its own');
-    assert.match(stderr, new RegExp(`booted ${ports[1]}`), 'and the caller gets the second');
-    assert.strictEqual(status, 0);
+    assert.strictEqual(status, 0, stderr);
+    return { ports: jetpack.read(boots).trim().split('\n'), stderr };
+  };
+
+  for (const [losses, label] of [[1, 'a port'], [2, 'one port, then another,']]) {
+    test(`boot: one that loses ${label} to another program is tried again, on other ports`, () => {
+      const { ports, stderr } = bootLosing(losses);
+
+      assert.strictEqual(ports.length, losses + 1, `one boot more than it lost:\n${stderr}`);
+      assert.strictEqual(new Set(ports).size, ports.length, 'each on a port of its own');
+      assert.match(stderr, new RegExp(`booted ${ports.at(-1)}`), 'and the caller gets the last');
+    });
+  }
+
+  test('boot: one that loses a port three times in a row is given up, naming the last', () => {
+    const { ports, stderr } = bootLosing(3);
+
+    assert.strictEqual(ports.length, 3, stderr);
+    assert.match(stderr, new RegExp(`Port ${ports[2]} is not open`));
   });
 
   for (const lost of ['auth', 'firestore']) {
@@ -310,6 +351,26 @@ describe('emulator-teardown', () => {
       assert.strictEqual(status, 0);
     });
   }
+
+  test('boot: two suites at once share no port, and no other run gets one of theirs before it is opened', async (t) => {
+    const suites = ['first', 'second'].map((name) => {
+      const noted = join(scripts.cwd(), `ports-${name}.json`);
+      const env = ownEnv({ PATH: [join(scripts.cwd(), 'bin-notes-its-ports'), process.env.PATH].join(delimiter), OMEGA_TEST_BOOTS: noted });
+      return { noted, suite: start(process.execPath, [SUITE_PATH, HELPER], { env, stdin: 'open' }) };
+    });
+    t.after(async () => {
+      for (const { suite } of suites) suite.child.stdin.write('stop\n');
+      await Promise.all(suites.map(({ suite }) => suite.done));
+    });
+    await t.waitFor(() => suites.forEach(({ suite }) => assert.match(suite.stdout(), /^booted\n/, suite.output())), { timeout: SPAWN_TIMEOUT });
+
+    const theirs = suites.flatMap(({ noted }) => jetpack.read(noted, 'json'));
+    assert.strictEqual(new Set(theirs).size, 10, `five each: ${theirs.join(', ')}`);
+
+    // This process is one more run, and it wants the very same ones.
+    const { ports } = await resolvePorts({ wanted: Object.fromEntries(theirs.map((port) => [`port${port}`, port])) });
+    assert.deepStrictEqual(Object.values(ports).filter((port) => theirs.includes(port)), []);
+  });
 
   test('collection: the detached emulator a dead CLI left behind is collected', async (t) => {
     const projectId = 'demo-omega-collect-test';

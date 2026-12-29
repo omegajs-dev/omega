@@ -920,23 +920,17 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
     assert.strictEqual(await happensWithin(t, async () => assert.notDeepStrictEqual(await seen(), his), { timeout: 750, interval: 50 }), false);
   });
 
-  for (const [what, { press, key, isIt = () => true, answer, ...options }] of Object.entries({
+  for (const [what, { press, key, answer, ...options }] of Object.entries({
     '"Manage billing"': { press: '#manage-billing-btn', key: 'POST /omega/payments/portal', answer: { json: { url: ELSEWHERE } }, adas: GOES_ON },
     '"Connect"': {
-      press: '#connection-form-twitch button[data-action="connect"]', key: 'GET /omega/user/connections', answer: { json: { url: ELSEWHERE } }, config: { connections: CONNECTIONS },
+      press: '#connection-form-twitch button[data-action="connect"]', key: 'GET /omega/user/connections/authorize', answer: { json: { url: ELSEWHERE } }, config: { connections: CONNECTIONS },
     },
-    '"Download"': {
-      press: '#data-request-download-btn', key: DATA_REQUEST, isIt: ({ query }) => query.action === 'download', answer: { json: { data: { name: 'Ada' } } },
-    },
+    '"Download"': { press: '#data-request-download-btn', key: `${DATA_REQUEST}/download`, answer: { json: { data: { name: 'Ada' } } } },
   })) {
     test(`the answer to ${what} that comes once another person has signed in opens no page and saves no file`, async (t) => {
       const { promise: arrived, resolve: arrive } = Promise.withResolvers();
       const { call, page, requests, bobSignsIn } = await adasPage(t, {
-        [key]: async (isBob, request) => {
-          if (!isIt(request)) return { json: { request: null } };
-          await arrived;
-          return answer;
-        },
+        [key]: async () => { await arrived; return answer; },
       }, options);
       // What the browser would do next, noted in its place: the page it would open and the file it would save
       await call(() => {
@@ -946,7 +940,7 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
       });
       await page.waitForSelector(`${press}:not([disabled])`, wait);
       await page.$eval(press, ($button) => $button.click());
-      await t.waitFor(() => assert.strictEqual(requests(key).filter(isIt).length, 1), wait);
+      await t.waitFor(() => assert.strictEqual(requests(key).length, 1), wait);
       await bobSignsIn();
 
       arrive();

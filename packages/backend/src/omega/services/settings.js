@@ -14,7 +14,7 @@ const LOADER = require.resolve('../libraries/load-handler.js');
  * `({ user, body, query, path, method, headers, geolocation })`, and returns a
  * plain field declaration; helpers/schema.js validates with it. The pipeline
  * runs this once per request and hands the result to the route as `data`;
- * `declaration` is kept for the sanitize pass (per-field `sanitize: false`).
+ * `declaration` is kept for the trim and sanitize passes (per-field `trim: false`, `sanitize: false`).
  */
 class Settings {
   /**

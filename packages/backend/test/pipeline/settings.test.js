@@ -393,15 +393,15 @@ describe('The schema adapter and the Settings service', () => {
       id: { type: 'string', path: true },
       total: { type: 'number', value: 0 },
       stamp: { type: 'number', default: () => 1 },
-      name: { type: 'string', clean: /[<>]/g, sanitize: false },
+      name: { type: 'string', clean: /[<>]/g, trim: false, sanitize: false },
     });
 
     assert.deepStrictEqual(schema, { type: 'object', properties: { stamp: { type: 'number' }, name: { type: 'string' } } });
   });
 
   test('to-json-schema-offers-null-on-the-campaign-routes-exactly-where-a-sent-null-is-kept', async () => {
-    const put = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'PUT' } }));
-    const post = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'POST' } }));
+    const put = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaigns', request: { method: 'PUT' } }));
+    const post = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaigns', request: { method: 'POST' } }));
 
     for (const key of ['data', 'filters', 'utm', 'recurrence']) {
       assert.deepStrictEqual(put.properties[key].type, ['object', 'null'], `${key}: a null clears it`);
@@ -414,8 +414,8 @@ describe('The schema adapter and the Settings service', () => {
   });
 
   test('to-json-schema-carries-the-campaign-segment-lists-as-lists-of-strings', async () => {
-    const put = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'PUT' } }));
-    const post = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'POST' } }));
+    const put = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaigns', request: { method: 'PUT' } }));
+    const post = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaigns', request: { method: 'POST' } }));
 
     for (const [method, schema] of [['POST', post], ['PUT', put]]) {
       assert.deepStrictEqual(schema.properties.segments.items, { type: 'string' }, `${method} segments`);
@@ -490,6 +490,24 @@ export default async ({ ctx, data }) => ctx.respond({ inner: seen(data.filter.in
 
       assert.deepStrictEqual(JSON.parse(answer.text), { since: '1970-01-01T00:00:00.000Z' }, `sanitize: ${sanitize}`);
     }
+  });
+
+  test('a-field-that-says-trim-false-reaches-the-route-as-it-was-sent-and-every-other-trimmed', async () => {
+    const schemasDir = schemaDir({ 'items/post.js': `export default () => ({
+      text: { type: 'string', trim: false },
+      document: { type: 'object', trim: false },
+      page: { type: 'object', fields: { source: { type: 'string', trim: false }, title: { type: 'string' } } },
+      name: { type: 'string' },
+      tags: { type: 'array' },
+    });` });
+    const routesDir = schemaDir({ 'items/post.js': 'export default async ({ ctx, data }) => ctx.respond(data);' });
+    const serve = (req, res) => omega.routes.run('items', { req, res }, { routesDir, schemasDir });
+    const kept = { text: '# Hello\n', document: { lines: [' a ', { note: 'b\n' }] } };
+
+    const answer = await serveOnce(serve, { path: '/items', method: 'POST', body: { ...kept, page: { source: '  x\n', title: ' Home ' }, name: ' Ada ', tags: [' a '] } });
+
+    assert.strictEqual(answer.status, 200, answer.text);
+    assert.deepStrictEqual(JSON.parse(answer.text), { ...kept, page: { source: '  x\n', title: 'Home' }, name: 'Ada', tags: ['a'] });
   });
 
   // ─── The service: schema file resolution ───

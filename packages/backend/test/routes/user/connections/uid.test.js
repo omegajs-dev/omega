@@ -1,8 +1,8 @@
 /**
- * Test: routes/user/connections: which actions honor an admin's `uid`.
- * `authorize` and `tokenize` serve the CONNECTING user's own browser, so a `uid`
- * there is a stale caller and the route answers 400 NAMING the argument.
- * `status`, `refresh` and `delete` keep it: each acts AT THE PROVIDER on a
+ * Test: routes/user/connections: which of its routes honor an admin's `uid`.
+ * Starting a connect and making one serve the CONNECTING user's own browser, so a
+ * `uid` there is a stale caller and the route answers 400 NAMING the argument.
+ * The read, the refresh and the delete keep it: each acts AT THE PROVIDER on a
  * user's behalf, which a trusted server does with no browser in the loop.
  * The doc case pins that the connections guide names the admin firestore route
  * as the way a trusted service reads a stored token.
@@ -13,7 +13,9 @@ const jetpack = require('fs-jetpack');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const getRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/get.js'));
+const authorizeRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/authorize/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
+const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const { validate } = require('../../../../dist/omega/helpers/schema.js');
@@ -27,6 +29,9 @@ const PROVIDER_ENV_KEY = 'UID_FIXTURE_782';
 const CALLER_UID = 'caller-782';
 const OTHER_UID = 'other-782';
 const DOC_PATH = frameworkDoc('backend', 'connections.md');
+
+// The refusal of a `uid`, which names the routes that do take one
+const REFUSAL = 'The uid parameter is not accepted here: this route acts on the authenticated user. An admin acts on somebody else with GET or DELETE /user/connections and with POST /user/connections/refresh.';
 
 // The credentials the lane resolves for the fixture provider.
 applyEnv({
@@ -90,22 +95,19 @@ function userFor(uid, isAdmin, connected) {
   };
 }
 
-describe('Connections: which actions honor an admin uid, and which refuse it', () => {
+describe('Connections: which routes honor an admin uid, and which refuse it', () => {
   test('authorize-with-a-passed-uid-answers-400-naming-it', async () => {
     const { ctx, changed, answered } = await lane();
 
-    await getRoute({
+    await authorizeRoute({
       ctx,
       user: userFor(CALLER_UID, true),
-      data: { provider: PROVIDER_ID, action: 'authorize', redirect: false, uid: OTHER_UID },
+      data: { provider: PROVIDER_ID, redirect: false, uid: OTHER_UID },
     });
 
     const response = answered();
 
-    assert.strictEqual(response.options.code, 400, `even an ADMIN gets the 400: ${response.message}`);
-    assert.match(response.message, /uid/, `and the message names the dropped argument: ${response.message}`);
-    assert.match(response.message, /`status`, `refresh` or `delete`/, `and names every action that DOES take one, so the 400 is a redirection: ${response.message}`);
-    assert.strictEqual(response.message.includes(OTHER_UID), false, "the caller's value is not echoed back");
+    assert.deepStrictEqual([response.options.code, response.message], [400, REFUSAL], 'even an ADMIN gets the 400');
     assert.deepStrictEqual(await changed(), [], 'nothing was written: no session was minted for anybody');
   });
 
@@ -118,7 +120,7 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
     await getRoute({
       ctx,
       user: userFor(CALLER_UID, true),
-      data: { provider: PROVIDER_ID, action: 'status', uid: OTHER_UID },
+      data: { provider: PROVIDER_ID, uid: OTHER_UID },
     });
 
     const response = answered();
@@ -134,7 +136,6 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       ctx,
       user: userFor(CALLER_UID, true),
       data: {
-        action: 'tokenize',
         code: 'auth-code-782',
         encryptedState: encryptState({ provider: PROVIDER_ID, uid: CALLER_UID, csrf: 'csrf-782', ts: Date.now() }),
         uid: OTHER_UID,
@@ -143,18 +144,17 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
 
     const response = answered();
 
-    assert.strictEqual(response.options.code, 400, `the code belongs to the browser that carried it: ${response.message}`);
-    assert.match(response.message, /uid/, `and the message names the dropped argument: ${response.message}`);
+    assert.deepStrictEqual([response.options.code, response.message], [400, REFUSAL], 'the code belongs to the browser that carried it');
     assert.deepStrictEqual(await changed(), [], 'the exchange never ran, so no record was written for either user');
   });
 
   test('refresh-with-a-uid-as-an-admin-acts-on-that-user', async () => {
     const wired = await lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
 
-    await postRoute({
+    await refreshRoute({
       ctx: wired.ctx,
       user: userFor(CALLER_UID, true),
-      data: { provider: PROVIDER_ID, action: 'refresh', uid: OTHER_UID },
+      data: { provider: PROVIDER_ID, uid: OTHER_UID },
     });
 
     const response = wired.answered();
@@ -194,7 +194,7 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
     await getRoute({
       ctx: statusLane.ctx,
       user: userFor(CALLER_UID, false),
-      data: { provider: PROVIDER_ID, action: 'status', uid: OTHER_UID },
+      data: { provider: PROVIDER_ID, uid: OTHER_UID },
     });
 
     assert.strictEqual(statusLane.answered().options.code, 403, "only an admin reads somebody else's connection status");
@@ -202,10 +202,10 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
 
     const refreshLane = await lane(docs);
 
-    await postRoute({
+    await refreshRoute({
       ctx: refreshLane.ctx,
       user: userFor(CALLER_UID, false),
-      data: { provider: PROVIDER_ID, action: 'refresh', uid: OTHER_UID },
+      data: { provider: PROVIDER_ID, uid: OTHER_UID },
     });
 
     assert.strictEqual(refreshLane.answered().options.code, 403, 'only an admin refreshes for somebody else');
@@ -226,10 +226,10 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
   test('the-self-path-of-authorize-and-status-is-unchanged', async () => {
     const authorizeLane = await lane();
 
-    await getRoute({
+    await authorizeRoute({
       ctx: authorizeLane.ctx,
       user: userFor(CALLER_UID, false),
-      data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+      data: { provider: PROVIDER_ID, redirect: false },
     });
 
     const authorized = authorizeLane.answered();
@@ -247,7 +247,7 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
     await getRoute({
       ctx: statusLane.ctx,
       user: userFor(CALLER_UID, false, true),
-      data: { provider: PROVIDER_ID, action: 'status' },
+      data: { provider: PROVIDER_ID },
     });
 
     const status = statusLane.answered();
@@ -265,7 +265,6 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       ctx: tokenizeLane.ctx,
       user: userFor(CALLER_UID, false),
       data: {
-        action: 'tokenize',
         code: 'auth-code-782',
         encryptedState: encryptState({ provider: PROVIDER_ID, uid: CALLER_UID, csrf: 'csrf-782', ts: Date.now() }),
       },
@@ -285,10 +284,10 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
     // own document is what it spends, seeded here like any other
     const refreshLane = await lane({ [`users/${CALLER_UID}`]: storedUser(CALLER_UID) });
 
-    await postRoute({
+    await refreshRoute({
       ctx: refreshLane.ctx,
       user: userFor(CALLER_UID, false, true),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     assert.strictEqual(refreshLane.answered().options.code, undefined, 'a user still refreshes their own token');
@@ -314,34 +313,20 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
   test('the-schemas-declare-uid-with-no-default', async () => {
     // Resolved the way services/settings.js does: the module is a function
     // of the request's raw parts answering a declaration, validated by
-    // helpers/schema.js. GET requires a provider, so every GET names one.
+    // helpers/schema.js. Every call names a provider, which some of them require.
     const context = { user: null, body: {}, query: {}, path: '', method: 'POST', headers: {}, geolocation: {} };
-    const getDeclaration = loadHandler(require.resolve('../../../../dist/omega/schemas/user/connections/get.js'))(context);
-    const postDeclaration = loadHandler(require.resolve('../../../../dist/omega/schemas/user/connections/post.js'))(context);
-    const get = (input) => validate(getDeclaration, { provider: 'google', ...input }).data;
-    const post = (input) => validate(postDeclaration, input).data;
 
-    // An absent optional string resolves to the empty value (the powertools
-    // parity the field pipeline keeps), which is what droppedUidError() reads
-    // as "no uid was passed". A DEFAULT here would be a real uid instead.
-    for (const [label, resolved] of [
-      ['GET', get({})],
-      ['GET authorize', get({ action: 'authorize' })],
-      ['POST', post({})],
-      ['POST tokenize', post({ action: 'tokenize' })],
-    ]) {
-      assert.strictEqual(resolved.uid, '', `${label} resolves uid to the empty value, never a uid of its own`);
-      assert.strictEqual(!!resolved.uid, false, `${label} reads as "no uid was passed", so the self path is not the 400`);
+    for (const file of ['get.js', 'authorize/get.js', 'post.js', 'refresh/post.js']) {
+      const declaration = loadHandler(require.resolve(`../../../../dist/omega/schemas/user/connections/${file}`))(context);
+      const uidOf = (input) => validate(declaration, { provider: 'google', ...input }).data.uid;
+
+      // An absent optional string resolves to the empty value, which is what
+      // droppedUidError() reads as "no uid was passed"
+      assert.strictEqual(uidOf({}), '', `${file} resolves uid to the empty value, never a uid of its own`);
+      // The field stays DECLARED, or a stale caller's value would be stripped
+      // as an unknown key and never reach the 400 that names it
+      assert.strictEqual(uidOf({ uid: OTHER_UID }), OTHER_UID, `${file} hands a passed uid to its route`);
     }
-
-    // The field stays DECLARED, or a stale caller's value would be stripped
-    // as an unknown key and never reach the 400 that names it
-    assert.strictEqual(post({ uid: OTHER_UID }).uid, OTHER_UID, 'a passed uid still reaches the handler');
-    assert.strictEqual(get({ uid: OTHER_UID }).uid, OTHER_UID, 'on both methods');
-
-    // The defaults that DO exist are untouched
-    assert.strictEqual(get({}).action, 'authorize', "GET's default action");
-    assert.strictEqual(post({}).action, 'tokenize', "and POST's");
   });
 
   // `GET /user` has no `uid` parameter, so the doc never sends a trusted service

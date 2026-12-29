@@ -3,10 +3,10 @@
  * the snap: the build pins it and the site links it, so the store must hold it
  * before the first upload. The names the account holds are read first, so a
  * second run registers nothing. snapcraft logs in with the env's
- * SNAPCRAFT_STORE_CREDENTIALS, which the `keys` step already refused without.
+ * SNAPCRAFT_STORE_CREDENTIALS, and with none the step waits for it.
  *
  * No snapcraft, or a login it rejects, gets the login page behind an Enter
- * prompt and the manual step, and the step FAILS until it is done. Every call
+ * prompt and the manual step, and the step WARNS until it is done. Every call
  * goes through `options.execFn` (execFileSync by default) and every prompt
  * through `options.prompt` (over devkit/prompt), so a test stands in for both.
  */
@@ -55,14 +55,14 @@ function heldNames(execFn, { env }) {
 }
 
 /**
- * The failed return a missing tool or login earns: the login page behind an
+ * The warned return a missing tool or login earns: the login page behind an
  * Enter prompt (a dry run only prints it), then the manual step.
  *
  * @param {object} options - The run options (`dryRun`, `env`)
  * @param {object} prompt - devkit/prompt, with the run's stand-ins over it
  * @param {string} name - The snap name
  * @param {string} problem - What is missing, one sentence
- * @returns {Promise<object>} A `{ status: 'error' }` handler return
+ * @returns {Promise<object>} A `{ status: 'warned' }` handler return
  */
 async function manualStep(options, prompt, name, problem) {
   if (!options.dryRun) {
@@ -71,9 +71,9 @@ async function manualStep(options, prompt, name, problem) {
 
   const step = `${problem} Log in at ${SNAP.console} (\`snapcraft export-login -\` mints SNAPCRAFT_STORE_CREDENTIALS), `
     + `then run \`snapcraft register ${name}\` or re-run \`${PUBLISHING_WALK}\`.`;
-  console.log(`      ${chalk.red('✗')} ${step}`);
+  console.log(`      ${chalk.yellow('⚠')} ${step}`);
 
-  return { status: 'error', error: step, output: { snapName: { name, registered: false } } };
+  return { status: 'warned', reason: step, output: { snapName: { name, registered: false } } };
 }
 
 module.exports = async (context) => {
@@ -91,6 +91,13 @@ module.exports = async (context) => {
   }
 
   const name = snapName(context.brandConfig);
+
+  // The `keys` step has said it is missing. A login of this machine's own may be another
+  // account's, so no name is registered with it
+  if (!env.SNAPCRAFT_STORE_CREDENTIALS) {
+    console.log(`      ${chalk.dim(`⊘ the snap name ${name} waits for SNAPCRAFT_STORE_CREDENTIALS`)}`);
+    return null;
+  }
 
   // snapcraft is this step's tool alone: no target needs it to run
   const missing = missingTool(SNAPCRAFT, snapTargets[0], { execFn, env });

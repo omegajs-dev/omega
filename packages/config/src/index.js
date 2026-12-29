@@ -25,7 +25,7 @@ const { loadEnv, loadEnvFile, reloadEnv, envEnvironment, resolveEnvChain, envLay
 const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
 const { WORKFLOW_OWNED_KEYS, deliveredName, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
-const { permissionNames, permissionIds, googleScopes, accessTitle, permissionById, permissionLine, noteMissing, refusedCall, missingPermissions, neededPermissions, cloudflareRefusal } = require('./env-permissions.js');
+const { permissionNames, permissionIds, googleScopes, accessTitle, permissionById, permissionLine, noteMissing, refusedCall, missingPermissions, neededPermissions, cloudflareRefusal, googleApiIsOff } = require('./env-permissions.js');
 const { resolveCompany, resolveCompanyRoot, companyBrandId, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
@@ -50,9 +50,10 @@ const { isDemoProject } = require('./demo.js');
 const { deriveBundleIdPrefix, composeBundleId, brandBundleId } = require('./bundle-id.js');
 const { APPLE_PUSH_ENVIRONMENTS, applePushSenders, applePlatforms, appleApps, appsSentFrom, pushEnvironments, appleAppErrors } = require('./apple-apps.js');
 const { DEV_FACT_CHANNEL, devFactMissing } = require('./dev-facts.js');
-const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, FAMILY_UNAVAILABLE, isPortFree, isTcpPortFree, lostPortError, NO_HOSTING_PORT, noHostingPortError, takenPortError, resolvePorts, writePortsFile, readPortsFile, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
+const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, LOCAL_PORTS, TEST_PORT_OFFSET, isPortFree, isTcpPortFree, isPortQuiet, signOf, lostPortError, NO_HOSTING_PORT, noHostingPortError, takenPortError, onTestPorts, searchStart, movedPortsLine, resolvePorts, writePortsFile, readPortsFile, readRunningPorts, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
 const { TARGET_NAME_PATTERN, TARGET_TYPES, targetEntries, targetsOfType, hasTargetOfType, targetPath, targetNameFromDir, targetUrl, targetPortOffset, brandHost } = require('./targets.js');
 const { TARGET_TYPE_ROWS, targetType } = require('./target-types.js');
+const { localContentDir } = require('./local-content.js');
 
 module.exports = {
   // Loading
@@ -172,6 +173,8 @@ module.exports = {
   neededPermissions,
   // The one judge of Cloudflare's refusal: omega manage and a website's cache purge
   cloudflareRefusal,
+  // And of Google's on an API that is off: omega manage and a backend deploy
+  googleApiIsOff,
 
   // The ONE cascade: the levels weakest first, and the lookups that answer which
   // level's file or folder wins (the readers: docs/manager/company.md)
@@ -433,16 +436,23 @@ module.exports = {
 
   CLASSIC_PORTS,
   CLASSIC_DEV_ORIGIN,
-  FAMILY_UNAVAILABLE,
+  LOCAL_PORTS,
+  TEST_PORT_OFFSET,
   isPortFree,
   isTcpPortFree,
+  isPortQuiet,
+  signOf,
   lostPortError,
   NO_HOSTING_PORT,
   noHostingPortError,
   takenPortError,
+  onTestPorts,
+  searchStart,
+  movedPortsLine,
   resolvePorts,
   writePortsFile,
   readPortsFile,
+  readRunningPorts,
   clearPortsFile,
   readSiblingPorts,
   readSiblingOrigin,
@@ -468,6 +478,10 @@ module.exports = {
   // One row per target type: every per-type rule, every reader derives from it
   TARGET_TYPE_ROWS,
   targetType,
+
+  // The ignored folder of a website a local backend writes its files to and
+  // `omega dev` shows posts from
+  localContentDir,
 
   // Schema (pure data)
   TARGETS,

@@ -7,7 +7,8 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
-const { authSite, signinWith, tokenFor, ACTIVITY } = require('../lib/auth-site.js');
+const { settledDoc } = require('../../dist/vendor/devkit/test/settled-doc.js');
+const { authSite, signinWith, tokenFor, ACTIVITY, ACCOUNT } = require('../lib/auth-site.js');
 const { notAgreed, askedToAgree, agree, NOT_AGREED, BUTTON } = require('../lib/terms.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
@@ -15,8 +16,6 @@ const wait = { timeout: SPAWN_TIMEOUT };
 const briefly = { timeout: 750, interval: 1 };
 
 const PERSON = 'p@brand.test';
-// Where a page of the site reads the record of whoever is signed in (lib/auth-site.js).
-const RECORD = 'GET /case/account';
 const DELETE = '#agree-delete-form button';
 
 // The pages a person may read before they have agreed.
@@ -123,17 +122,14 @@ describe('auth-agree', () => {
 
   const NEXT = 'next@brand.test';
 
-  /** Somebody else signs in over the person on the page, as a sign-in in another tab does. */
-  async function signsInOver(t, tab) {
-    await tab.page.evaluate((email) => { window.__omega.auth.signInWithEmailAndPassword(email, 'a-password'); }, NEXT);
-    await t.waitFor(async () => assert.strictEqual(await tab.page.evaluate(() => window.__omega.auth.user.email), NEXT), wait);
-  }
-
   // The boxes that are ticked, and what the page says is wrong.
   const left = (tab) => tab.page.evaluate(() => ({
     ticked: [...document.querySelectorAll('#auth-form input[type="checkbox"]')].filter(({ checked }) => checked).map(({ id }) => id),
     wrong: [...document.querySelectorAll('#agree-error, #consent-error, #consent-group.is-invalid')].filter(($one) => $one.checkVisibility()).length,
   }));
+
+  // The line that stays on the page, empty while it is not shown.
+  const reasonOf = (tab) => tab.page.$eval('#agree-error', ($error) => ($error.checkVisibility() ? $error.textContent : ''));
 
   for (const [named, ticks] of [
     ['a first box that was not ticked', ['#consent-marketing']],
@@ -148,7 +144,7 @@ describe('auth-agree', () => {
       await t.waitFor(async () => assert.notStrictEqual((await left(tab)).wrong, 0, 'the premise: an error stands'), wait);
       assert.strictEqual((await left(tab)).ticked.length, ticks.length);
 
-      await signsInOver(t, tab);
+      await tab.signInOver(NEXT);
 
       assert.deepStrictEqual(await left(tab), { ticked: [], wrong: 0 });
       assert.deepStrictEqual(await tab.counted('user_terms_action'), []);
@@ -160,7 +156,7 @@ describe('auth-agree', () => {
     await signInTo(tab, '/dashboard');
     await askedToAgree(t, tab, '/dashboard');
 
-    await signsInOver(t, tab);
+    await tab.signInOver(NEXT);
 
     await tab.lands('/dashboard');
     assert.deepStrictEqual(await tab.counted('user_terms_action'), []);
@@ -181,7 +177,7 @@ describe('auth-agree', () => {
       await askedToAgree(t, tab, '/dashboard');
       await tab.press(DELETE);
       await t.waitFor(() => assert.strictEqual(requests('DELETE /omega/user').length, 1), wait);
-      await signsInOver(t, tab);
+      await tab.signInOver(NEXT);
 
       arrive();
 
@@ -191,6 +187,64 @@ describe('auth-agree', () => {
       await askedToAgree(t, tab, '/dashboard');
     });
   }
+
+  // Between the sign-in of the next person and the arrival of their record both forms still stand for the last one.
+  for (const [named, { press, sent }] of Object.entries({
+    'an answer to the terms that is sent': { press: agree, sent: (requests) => requests(ACTIVITY).filter(({ body }) => body.consent) },
+    'a deletion that is confirmed': { press: deleteAccount, sent: (requests) => requests('DELETE /omega/user') },
+  })) {
+    test(`agree: ${named} once somebody else has signed in over the person never reaches the backend, the page says why at once and until the next one is there, and they stay signed in`, async (t) => {
+      const { tab, requests } = await authSite(t, { pages: PAGES, account: () => NOT_AGREED, routes: { 'DELETE /omega/user': { json: { success: true } } } });
+      tab.page.on('dialog', (dialog) => dialog.accept('DELETE'));
+      await signInTo(tab, '/dashboard');
+      await askedToAgree(t, tab, '/dashboard');
+      const arrive = await tab.signInOver(NEXT, { isHeld: true });
+
+      await press(tab);
+
+      await t.waitFor(async () => {
+        assert.deepStrictEqual(sent(requests), []);
+        assert.match(await reasonOf(tab), /nothing was sent/);
+      }, wait);
+      arrive();
+      await t.waitFor(async () => assert.deepStrictEqual(await left(tab), { ticked: [], wrong: 0 }), wait);
+      assert.strictEqual(await tab.who(), NEXT);
+      assert.deepStrictEqual(sent(requests), []);
+    });
+  }
+
+  // The form waits a moment before it asks once more, and the next person can be there by then
+  test('agree: a deletion pressed by one person and confirmed once the next one is there never reaches the backend, and leaves them no line of it', async (t) => {
+    const { tab, requests } = await authSite(t, { pages: PAGES, account: () => NOT_AGREED, routes: { 'DELETE /omega/user': { json: { success: true } } } });
+    tab.page.on('dialog', (dialog) => dialog.accept('DELETE'));
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+
+    // No timer runs between two steps of the press, so their record lands before the form's own wait is over
+    const premise = await tab.page.evaluate(async (email, record, button) => {
+      const { auth } = window.__omega;
+      const { promise: following, resolve } = Promise.withResolvers();
+      auth._followAccount = (uid, land) => {
+        resolve(() => land({ document: record }));
+        return () => {};
+      };
+      await auth.signInWithEmailAndPassword(email, 'a-password');
+      const arrive = await following;
+      const { form } = document.querySelector(button);
+      form.requestSubmit();
+      for (let step = 0; step < 100 && form.dataset.formState !== 'submitting'; step += 1) await null;
+      arrive();
+      return { form: form.dataset.formState, page: auth.user.email };
+    }, NEXT, settledDoc(NOT_AGREED), DELETE);
+    assert.deepStrictEqual(premise, { form: 'submitting', page: NEXT });
+
+    await t.waitFor(async () => {
+      assert.deepStrictEqual(requests('DELETE /omega/user'), []);
+      assert.ok((await tab.messages()).some((message) => message.includes('nothing was sent')), 'the notice says why');
+    }, wait);
+    assert.deepStrictEqual(await left(tab), { ticked: [], wrong: 0 });
+    assert.strictEqual(await tab.who(), NEXT);
+  });
 
   // ---- Who is led where -------------------------------------------------------
 
@@ -206,7 +260,7 @@ describe('auth-agree', () => {
 
   test('agree: nobody is led on by the account the browser saved, one that has agreed too, until the record has been read', async (t) => {
     let answer = Promise.resolve();
-    const { tab } = await authSite(t, { routes: { [RECORD]: async () => { await answer; return { json: {} }; } } });
+    const { tab } = await authSite(t, { routes: { [ACCOUNT]: async () => { await answer; return { json: {} }; } } });
     await signInTo(tab, '/blog');
     await tab.lands('/blog');
     assert.strictEqual(await tab.who(), PERSON);

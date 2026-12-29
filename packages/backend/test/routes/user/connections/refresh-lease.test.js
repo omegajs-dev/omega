@@ -1,5 +1,5 @@
 /**
- * Test: routes/user/connections: the refresh lease, taken in a Firestore
+ * Test: routes/user/connections/refresh: its lease, taken in a Firestore
  * transaction, so two instances never spend one one-time refresh token twice.
  * Pinned: an absent or 30s-stale lease is WON, a fresh one LOST with nothing
  * written; a winner (failing or not) removes the lease in its own write; a loser
@@ -14,7 +14,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
-const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
+const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const {
   acquireRefreshLease,
   clearRefreshLease,
@@ -255,10 +255,10 @@ describe('Connections refresh: the cross-instance lease', () => {
     const { ctx } = own;
     const writes = writesOf(t, own.admin);
 
-    await postRoute({
+    await refreshRoute({
       ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const response = own.answered();
@@ -292,10 +292,10 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const own = await lane({ user: rotated });
 
-    await postRoute({
+    await refreshRoute({
       ctx: own.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     assert.strictEqual(own.answered().options.code, undefined, 'the refresh succeeded');
@@ -312,10 +312,10 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const own = await lane();
 
-    await postRoute({
+    await refreshRoute({
       ctx: own.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const response = own.answered();
@@ -332,10 +332,10 @@ describe('Connections refresh: the cross-instance lease', () => {
     const own = await lane({ user: storedRecord(), provider: providerSource({ fail: true }) });
     const writes = writesOf(t, own.admin);
 
-    await postRoute({
+    await refreshRoute({
       ctx: own.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const response = own.answered();
@@ -361,10 +361,10 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     writeUnderTheLoser(own.admin, won);
 
-    await postRoute({
+    await refreshRoute({
       ctx: own.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const response = own.answered();
@@ -390,10 +390,10 @@ describe('Connections refresh: the cross-instance lease', () => {
     // The winner's failure path: the note goes, the stamp does not move
     writeUnderTheLoser(own.admin, { refreshing: own.admin.firestore.FieldValue.delete() });
 
-    await postRoute({
+    await refreshRoute({
       ctx: own.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const response = own.answered();
@@ -412,10 +412,10 @@ describe('Connections refresh: the cross-instance lease', () => {
     const callers = [own, laneRequest(own.omega)];
     const writes = writesOf(t, own.admin);
 
-    const call = (caller) => postRoute({
+    const call = (caller) => refreshRoute({
       ctx: caller.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const first = call(callers[0]);
@@ -453,10 +453,10 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     aroundReads(own.admin, { before: async () => { reads += 1; } });
 
-    await postRoute({
+    await refreshRoute({
       ctx: own.ctx,
       user: userWithConnection(),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
+      data: { provider: PROVIDER_ID },
     });
 
     const response = own.answered();

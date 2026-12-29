@@ -1,5 +1,5 @@
 /**
- * Test: POST /admin/email
+ * Test: POST /admin/emails
  * Route-level tests: auth, permissions, HTTP status codes, basic send/queue (sent
  * for real, TEST_EXTENDED_MODE), and the schema's refusals and defaults (normal mode)
  *
@@ -8,14 +8,14 @@
 
 const { validate } = require('../../../dist/omega/helpers/schema.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
-const schema = loadHandler(require.resolve('../../../dist/omega/schemas/admin/email/post.js'));
+const schema = loadHandler(require.resolve('../../../dist/omega/schemas/admin/emails/post.js'));
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set (skipping email tests)' : false }, () => {
   // --- Auth / Permissions ---
   test('unauthenticated-rejected', async () => {
     const { http, config } = await emulator();
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: 'Test Email',
       to: [{ email: `_test-receiver@${config.domain}` }],
     });
@@ -26,7 +26,7 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
   test('non-admin-rejected', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('basic');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: 'Test Email',
       to: [{ email: `_test-receiver@${config.domain}` }],
     });
@@ -38,7 +38,7 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
   test('missing-subject-rejected', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       to: [{ email: `_test-receiver@${config.domain}` }],
       copy: false,
     });
@@ -50,7 +50,7 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
   test('status-sent', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Status Sent',
       to: [{ email: `_test-receiver@${config.domain}`, name: 'Test Receiver' }],
       copy: false,
@@ -72,7 +72,7 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
     const http = (await emulator()).http.as('admin');
     const sendAt = Math.floor(Date.now() / 1000) + (72 * 60 * 60);
 
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '@omega.js/backend Test Email - Status Queued',
       to: [{ email: `_test-receiver@${config.domain}`, name: 'Test Receiver' }],
       copy: false,
@@ -95,7 +95,7 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
 describe('Admin send email (schema)', () => {
   test('missing-to-is-refused-naming-the-field', async () => {
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: 'No recipient',
       copy: false,
     });

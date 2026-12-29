@@ -29,7 +29,9 @@ src/
       log-redaction.js                # Hides credentials and people in a log line
       resolved-config.js              # config.resolved.*
       guards.js                       # requireAdmin(): the 401 and the 403 of an admin's route
-      post-files.js                   # A website's posts as the repo on GitHub holds them: lists, texts, front matter
+      web-target.js                   # Which website a request means, and the two calls that open it
+      site-files/                     # A website's files: the repo on GitHub, or the folder on this computer
+      post-files.js                   # What a post's file says: date, slug, front matter, body
     libraries/
       env.js                          # The one env reader
       look-up.js                      # lookUp(): who calls, a 503 when it fails. accountByEmail(): the account behind an address, which rejects
@@ -82,19 +84,20 @@ src/
       admin/
         users/get.js                  # GET /admin/users - list the accounts, or read one
         users/post.js                 # POST /admin/users - make an account for somebody
+        users/put.js                  # PUT /admin/users - change its sign-in, plan, end date or roles
         firestore/                    # The raw database routes: get, post, delete, query/post
         repo/content/                 # /admin/repo/content - read, write or delete one file of a website
-        post/                         # /admin/post - Blog posts via GitHub
-          get.js                      # GET /admin/post - List the posts, or read one by its path
+        posts/                        # /admin/posts - Blog posts via GitHub
+          get.js                      # GET /admin/posts - List the posts, or read one by its path
           post.js                     # Extracts images, uploads to GitHub, rewrites body to @post/ format
-          put.js                      # PUT /admin/post - Edit existing posts
-          delete.js                   # DELETE /admin/post - Delete a post and its pictures
+          put.js                      # PUT /admin/posts - Edit existing posts
+          delete.js                   # DELETE /admin/posts - Delete a post and its pictures
           remove-post.js              # removePost(): what the delete takes away on each branch
           render-post.js              # renderPost(): the one place that fills templates/post.html
           templates/
             post.html                 # Post frontmatter template
       marketing/
-        contact/                      # /marketing/contact - look an address up, add, sync or remove it
+        contacts/                     # /marketing/contacts - look an address up, add, sync or remove it
       payments/
         orders/get.js                 # GET /payments/orders - list every order, or read one, for an admin
         intent/                       # POST /payments/intent

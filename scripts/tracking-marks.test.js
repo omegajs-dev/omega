@@ -22,7 +22,7 @@ const SOURCE = [
 
 // Every file `omega` scaffolds, builds a page from, or copies on `omega customize`.
 const WRITTEN = [
-  ...['config', 'defaults', 'gulp/templates', 'omega/routes/admin/post/templates', 'services/seo/templates'].map((tree) => `:(glob)packages/*/src/${tree}/**`),
+  ...['config', 'defaults', 'gulp/templates', 'omega/routes/admin/posts/templates', 'services/seo/templates'].map((tree) => `:(glob)packages/*/src/${tree}/**`),
   ':(glob)packages/backend/templates/**',
   ...['defaults', 'scaffold', 'themes', 'core/_includes', 'core/_layouts'].map((tree) => `:(glob)packages/web/${tree}/**`),
   ':(glob)packages/web/core/css/main.scss',

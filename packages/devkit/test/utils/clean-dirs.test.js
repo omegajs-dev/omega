@@ -1,9 +1,9 @@
 /**
- * clean-dirs tests: dirs with content are emptied and recreated, missing
+ * clean-dirs tests: dirs with content are emptied where they stand, missing
  * dirs are created, and a space or an apostrophe in a path is part of its name.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 require('../lib/_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -36,5 +36,20 @@ describe('clean-dirs', () => {
       assert.strictEqual(fs.existsSync(dir), true, `${dir} should exist`);
       assert.deepStrictEqual(fs.readdirSync(dir), [], `${dir} should be empty`);
     }
+  });
+
+  test('clean-dirs: the folder around an emptied one is not written', () => {
+    const target = mkTmp('omega-clean-dirs-');
+    const dist = path.join(target, 'dist');
+    fs.mkdirSync(path.join(dist, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(dist, 'nested', 'artifact.js'), 'x');
+    // Moves when anything in the folder is made, renamed or removed
+    const changedAt = () => fs.statSync(target, { bigint: true }).ctimeNs;
+    const before = changedAt();
+
+    cleanDirs([dist]);
+
+    assert.deepStrictEqual(fs.readdirSync(dist), []);
+    assert.strictEqual(changedAt(), before);
   });
 });

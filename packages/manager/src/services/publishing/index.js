@@ -6,9 +6,9 @@
  * format needs (`.env`, lib/service-input.js) and the per-listing store
  * IDS (config, never `.env`, with a "not yet" skip), and it provisions the one
  * thing a store lets us create, the Snap Store name (ensure/snap-name.js).
- * `certificates` keeps the APPLE material. A run that cannot ask never prompts
- * and never quietly steps aside: a missing key FAILS naming it and this walk,
- * and a missing listing value is warned with the manual step the publish prints.
+ * `certificates` keeps the APPLE material. A run that cannot ask never quietly
+ * steps aside: a missing key, login or listing value is a warning that names it
+ * and how to fill it, and the publish itself refuses.
  */
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
@@ -29,8 +29,8 @@ module.exports.run = createServiceRunner({
     }
 
     // The gate runs only where it can COLLECT. A headless run falls through to
-    // the operations below on purpose: they are what turn a missing ship
-    // credential into the loud refusal, and stepping aside here would hide it.
+    // the operations below on purpose: they are what name a missing ship
+    // credential, and stepping aside here would hide it.
     if (canPrompt(context.options)) {
       const gate = await requestServiceInput(context, serviceInputSpec('publishing'));
       if (gate) {

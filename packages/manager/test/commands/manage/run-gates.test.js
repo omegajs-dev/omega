@@ -1,12 +1,13 @@
 // Tests for src/lib/run-gates.js, the standardized run-mode gates:
-// canPrompt (TTY + not-dry-run compound), dryRunPlan (canonical ⊘ line +
-// pass-through), needsInteractiveSkip (the warned step-aside).
+// canPrompt (TTY + not-dry-run compound), canWait (every run but a dry one and one
+// told not to), dryRunPlan (canonical ⊘ line + pass-through), needsInteractiveSkip
+// (the warned step-aside).
 
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
-const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../../../src/lib/run-gates.js');
+const { canPrompt, canWait, dryRunPlan, needsInteractiveSkip } = require('../../../src/lib/run-gates.js');
 
 describe('run-gates', () => {
   test('canPrompt: true on a TTY without dryRun, false with dryRun, false off-TTY', () => {
@@ -26,6 +27,17 @@ describe('run-gates', () => {
       assert.strictEqual(canPrompt({ env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }), false);
       assert.strictEqual(canPrompt({ env: ownEnv(['OMEGA_NON_INTERACTIVE']) }), true, 'TTY baseline');
     });
+  });
+
+  test('canWait: a dry run and a run told `wait: false` never wait, and any other does, headless or not', () => {
+    for (const terminal of [true, false]) {
+      withStreams(terminal, () => {
+        assert.strictEqual(canWait(undefined), true);
+        assert.strictEqual(canWait({ env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }), true);
+        assert.strictEqual(canWait({ dryRun: true }), false);
+        assert.strictEqual(canWait({ wait: false }), false);
+      });
+    }
   });
 
   test('dryRunPlan: prints the canonical line and passes the result through', (t) => {

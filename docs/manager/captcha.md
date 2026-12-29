@@ -12,12 +12,9 @@ One operation, `site-key`:
   `siteverify`, and it doubles as a validity check: verifying a throwaway token answers
   `invalid-input-response` for a good secret and `invalid-input-secret` for a bad one. The
   probe is a pure read — no assessment is created — so a dry run behaves identically.
-- **The domain list cannot be reconciled.** Classic reCAPTCHA has no key-management API, so
-  the key's allowed-domain list is manual: an interactive run opens the console deep-link and
-  confirms once, stamping `captcha.providers.recaptcha.domainsConfirmed`
-  ([#434](https://github.com/omegajs-dev/omega/issues/434) — a confirmation nothing can
-  re-check is the one kind of reconcile flag config keeps). Non-interactive runs keep the
-  printed guidance.
+- **The domain list cannot be reconciled.** Classic reCAPTCHA has no key-management API, so the key's allowed-domain list is manual.
+  - An interactive run opens the console deep-link and confirms once, stamping `captcha.providers.recaptcha.domainsConfirmed` ([#434](https://github.com/omegajs-dev/omega/issues/434)): a confirmation nothing can re-check is the one kind of reconcile flag config keeps.
+  - A confirmation that is skipped ends as a warning that names `npx omega manage --service=captcha`. A run with no terminal prints the guidance alone.
 
 ## Config and credentials
 

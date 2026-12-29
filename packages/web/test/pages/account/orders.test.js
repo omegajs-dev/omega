@@ -5,14 +5,21 @@
  *
  * Both REAL sections run over their own real markup in a page, the refund form
  * filled and sent like a person would. The one seam is the backend: its routes
- * answer whatever the case needs.
+ * answer whatever the case needs. The last case signs two people in for real, and
+ * has the list of sessions beside the orders, since one rule asks for both.
  */
 const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
+const path = require('node:path');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
+const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
 const { accountPage, sectionModule } = require('../../lib/account-page.js');
 const { accountSection, ACCOUNT_LAYOUT } = require('../../lib/account-markup.js');
+const { googleAuth, claimsOf, CLOUD } = require('../../lib/google-auth.js');
+
+const wait = { timeout: SPAWN_TIMEOUT };
 
 const DAY = 24 * 60 * 60;
 const ORDERS = 'GET /omega/user/orders';
@@ -252,5 +259,67 @@ describe('account-orders', () => {
     }, FREE_ACCOUNT);
 
     assert.strictEqual(requests(ORDERS).length, 1, 'the history is asked for once, through the read route');
+  });
+
+  test('a person whose saved account is drawn over another\'s finds their purchases and sessions once their record has landed, and neither list says meanwhile that it has none or could not be loaded', async (t) => {
+    const HELD = {
+      'ada@brand.test': { order: '1111-2222-3333', ip: '203.0.113.7' },
+      'bob@brand.test': { order: '4444-5555-6666', ip: '198.51.100.9' },
+    };
+    const [ADA, BOB] = Object.keys(HELD);
+    const heldBy = ({ headers }) => HELD[claimsOf(headers.authorization).email];
+    const { call } = await accountPage({
+      html: `${await accountSection('orders')}${await accountSection('security')}`,
+      modules: {
+        orders: sectionModule('orders'),
+        security: sectionModule('security'),
+        recorders: path.join(__dirname, '..', '..', 'lib', 'page', 'recorders.js'),
+      },
+      routes: {
+        ...googleAuth(),
+        [ORDERS]: (request) => ({ json: { orders: [orderSummary(heldBy(request).order)] } }),
+        'GET /omega/user/sessions': (request) => ({ json: { login: { platform: 'mac', ip: heldBy(request).ip, timestampUNIX: 1767312000 } } }),
+      },
+      config: { environment: 'production', brand: { id: 'test', url: 'https://brand.test' }, cloud: CLOUD },
+    });
+    await call(({ omega, orders, security, recorders }, late) => {
+      const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+      window.arrive = arrive;
+      recorders.answerAccount(async (uid) => { if (uid === late) await arrived; return {}; });
+
+      // Each time a list is drawn, all it says then
+      const wordsOf = (nodes) => [...nodes].map(({ textContent }) => textContent).join(' ').trim();
+      const $lists = ['orders-list', 'active-sessions-list'].map((id) => document.getElementById(id));
+      window.shown = () => $lists.map(({ childNodes }) => wordsOf(childNodes));
+      window.loading = window.shown();
+      window.said = [];
+      const drawn = new MutationObserver((changes) => window.said.push(...changes.map(({ addedNodes }) => wordsOf(addedNodes))));
+      $lists.forEach(($list) => drawn.observe($list, { childList: true }));
+
+      omega.auth.listen(({ user }, last) => [orders, security].forEach((section) => section.loadData(user, last)));
+    }, BOB);
+    const signIn = (email) => call(async ({ omega }, given) => { await omega.auth.signInWithEmailAndPassword(given, 'a-password'); }, email);
+    const lists = (email) => t.waitFor(async () => {
+      const [orders, sessions] = await call(() => window.shown());
+      assert.ok(orders.includes(HELD[email].order) && sessions.includes(HELD[email].ip), JSON.stringify([orders, sessions]));
+    }, wait);
+    await signIn(ADA);
+    await lists(ADA);
+    // Another tab of this browser had him signed in
+    await call(({ omega }, saved) => { omega.storage.set('auth', saved); }, savedAccount(new User(settledDoc(), { uid: BOB, email: BOB })));
+
+    await signIn(BOB);
+    await t.waitFor(async () => assert.deepStrictEqual(await call(({ omega }) => {
+      const { user, saved } = omega.bindings.getContext().auth;
+      return { drawn: user.uid, saved, page: omega.auth.user.uid };
+    }), { drawn: BOB, saved: true, page: ADA }, 'the premise'), wait);
+    await call(() => { window.arrive(); });
+    await lists(BOB);
+
+    // A list says that it loads, as the page's markup does, or holds what one of the two has. A session that
+    // could not be loaded is told by its absence: the current one stands there alone
+    const { said, loading } = await call(() => ({ said: window.said, loading: window.loading }));
+    const held = Object.values(HELD).flatMap(Object.values);
+    assert.deepStrictEqual(said.filter((words) => !loading.includes(words) && !held.some((one) => words.includes(one))), []);
   });
 });

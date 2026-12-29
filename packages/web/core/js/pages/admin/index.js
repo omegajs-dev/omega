@@ -472,7 +472,7 @@ async function runCron($btn) {
   if ($text) $text.textContent = 'Running...';
 
   try {
-    await omega.request(`/omega/admin/cron`, {
+    await omega.request(`/omega/admin/cron/run`, {
       method: 'POST',
       timeout: 5 * 60 * 1000,
       response: 'text',
@@ -510,7 +510,7 @@ async function runBackup() {
   if ($text) $text.textContent = 'Running...';
 
   try {
-    const answer = await omega.request(`/omega/admin/backup`, {
+    const answer = await omega.request(`/omega/admin/backups`, {
       method: 'POST',
       timeout: 5 * 60 * 1000,
       tries: 1,

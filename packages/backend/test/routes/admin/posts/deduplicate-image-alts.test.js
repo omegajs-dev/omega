@@ -1,6 +1,6 @@
 /**
- * Test: routes/admin/post/deduplicate-image-alts
- * Unit tests for the alt-text dedup helper used by the admin/post route.
+ * Test: routes/admin/posts/deduplicate-image-alts
+ * Unit tests for the alt-text dedup helper used by the admin/posts route.
  * * Contract:
  *   - Header images are never modified.
  *   - Two non-header images with the same alt AND different URLs:
@@ -10,11 +10,11 @@
  *     the second reuses the first's (possibly already-suffixed) alt — no change.
  *   - Images with distinct alts are untouched.
  */
-const deduplicateImageAlts = require('../../../../dist/omega/routes/admin/post/deduplicate-image-alts');
+const deduplicateImageAlts = require('../../../../dist/omega/routes/admin/posts/deduplicate-image-alts');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-describe('routes/admin/post/deduplicate-image-alts', () => {
+describe('routes/admin/posts/deduplicate-image-alts', () => {
   // ─── Happy path: no collisions ───
   test('distinct-alts-are-untouched', async () => {
     const images = [

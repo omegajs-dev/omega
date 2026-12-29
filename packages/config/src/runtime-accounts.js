@@ -1,7 +1,7 @@
 /**
  * Google's own service accounts a Cloud Functions deploy leans on: the App
  * Engine default account (the deploy's preflight checks it), the compute default
- * account (it builds the functions and carries their events) and Pub/Sub's.
+ * account (it builds the functions and carries their events), Pub/Sub's and Eventarc's.
  * Named here once, with the list a deploy acts as, so the manage walk that grants
  * the roles and the deploy that checks them can never read two lists.
  */
@@ -42,6 +42,17 @@ function pubsubServiceAgent(projectNumber) {
 }
 
 /**
+ * Eventarc's own account in the project, which makes the triggers that carry events to
+ * the functions. Google makes it as it makes Pub/Sub's, and gives it no role by itself.
+ *
+ * @param {string|number} projectNumber - The project's number.
+ * @returns {string} The account email.
+ */
+function eventarcServiceAgent(projectNumber) {
+  return `service-${projectNumber}@gcp-sa-eventarc.iam.gserviceaccount.com`;
+}
+
+/**
  * The accounts a functions deploy acts as, each of which has to carry ACT_AS_ROLE for the
  * deploy account: App Engine's, the compute one, and the deploy account itself, which the
  * functions run as.
@@ -61,4 +72,4 @@ function deployActsAs({ projectId, projectNumber, deployAccount }) {
   ];
 }
 
-module.exports = { ACT_AS_ROLE, computeDefaultAccount, pubsubServiceAgent, deployActsAs };
+module.exports = { ACT_AS_ROLE, computeDefaultAccount, pubsubServiceAgent, eventarcServiceAgent, deployActsAs };

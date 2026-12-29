@@ -13,6 +13,7 @@ import { event } from '__main_assets__/js/libs/analytics.js';
 import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures } from '@omega.js/client/modules/features.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { FREE_PLAN } from '@omega.js/client/modules/subscription.js';
 import { usageCard } from '../modules/usage-card.js';
 
 const logger = createLogger('account:billing');
@@ -1319,11 +1320,8 @@ function setupCancellationForm() {
     if (isTrialCancel) {
       // Trial cancellations are immediate: downgrade to basic
       currentSub.status = 'cancelled';
-      currentSub.product = { id: 'basic', name: 'Basic' };
-      currentSub.cancellation = {
-        pending: false,
-        date: stamp(),
-      };
+      currentSub.product = { ...FREE_PLAN };
+      currentSub.cancellation = { pending: false, date: stamp() };
     } else {
       // Non-trial cancellations are pending until end of billing period
       currentSub.cancellation = {

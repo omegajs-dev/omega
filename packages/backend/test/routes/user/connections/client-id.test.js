@@ -10,6 +10,7 @@
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
+const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
@@ -78,7 +79,7 @@ async function trade(provider) {
   const own = await lane(provider, { [`usage/${USER_UID}`]: { connections: { [provider]: { csrf: 'csrf-one', verifier: null, createdAt: Date.now() } } } });
   const encryptedState = encryptState({ provider, uid: USER_UID, csrf: 'csrf-one', ts: Date.now() });
 
-  await postRoute({ ctx: own.ctx, user: caller(), data: { action: 'tokenize', code: 'auth-code', encryptedState } });
+  await postRoute({ ctx: own.ctx, user: caller(), data: { code: 'auth-code', encryptedState } });
 
   return own;
 }
@@ -88,7 +89,7 @@ async function refresh(provider) {
   const connections = savedConnection(provider);
   const own = await lane(provider, { [USER_PATH]: { connections } });
 
-  await postRoute({ ctx: own.ctx, user: caller(connections), data: { provider, action: 'refresh' } });
+  await refreshRoute({ ctx: own.ctx, user: caller(connections), data: { provider } });
 
   return own;
 }

@@ -1,6 +1,6 @@
 /**
- * Test: routes/admin/post/images.convertToJpeg + applyImageCDNParams, the
- * non-JPG ingest conversion and CDN pre-scale params of the admin/post route.
+ * Test: routes/admin/posts/images.convertToJpeg + applyImageCDNParams, the
+ * non-JPG ingest conversion and CDN pre-scale params of the admin/posts route.
  *
  * Contract:
  *   - png/webp become progressive JPEG at IMAGE_JPEG_QUALITY in place (path,
@@ -12,7 +12,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const sharp = require('sharp');
 
-const images = require('../../../../dist/omega/routes/admin/post/images.js');
+const images = require('../../../../dist/omega/routes/admin/posts/images.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
@@ -40,7 +40,7 @@ async function makeImage(format, options) {
 
 const { ctx } = ownContext(ownOmega());
 
-describe('routes/admin/post/images.convertToJpeg + applyImageCDNParams', () => {
+describe('routes/admin/posts/images.convertToJpeg + applyImageCDNParams', () => {
   // ─── convertToJpeg ───
   test('png-converts-to-jpg', async () => {
     const filepath = await makeImage('png');

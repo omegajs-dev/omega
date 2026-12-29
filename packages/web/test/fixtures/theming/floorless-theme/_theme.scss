@@ -2,7 +2,8 @@
 // Bootstrap (so the whole-chain hatch would mean two), and imports none of
 // classy's token-pure floor partials, so fall-through surfaces render unstyled.
 // The fall-through guard's red fixture for the FLOOR lane.
-@forward '../../../../themes/bootstrap/scss/bootstrap.scss';
+@forward '../bootstrap/config';
+@use '../bootstrap/rules';
 
 :root {
   --floorless-marker: 1;

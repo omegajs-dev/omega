@@ -40,7 +40,7 @@ fills the `auth`, `usage`, `config` and `device` roots on every page, the saved
 account first (`packages/client/src/modules/auth.js`). Page code does not repeat that
 work.
 
-- Page code asks who is signed in for two reasons alone. One is a request that needs the person: `await omega.auth.getUser()`. The other is something of theirs that no binding can draw ([below](#what-a-page-draws-in-code)). It never holds static content back for it.
+- Page code asks who is signed in for two reasons alone. One is a request that loads something of the person: `await omega.auth.getUser()` first. The other is something of theirs that no binding can draw ([below](#what-a-page-draws-in-code)). It never holds static content back for it. A press waits for nobody ([below](#what-a-press-sends)).
 - The picture, the name and the email of the person this browser knows are there in the first frame, from the copy it keeps, and the bindings correct them in place ([the early script](../client/bindings.md#the-early-script)). The plan, the roles and the usage follow from the same copy, once Firebase has named the person.
 - The page follows the account, so the bindings fill again at each change of it: a sign-in, a sign-out, a switch to another person, a new plan.
 - A change never writes over what a person has typed. A form fills from the account while nobody has touched it, and for a new person; else its text stays until it is saved. The account page is the worked example (`core/js/pages/dashboard/account/sections/profile.js`).
@@ -52,7 +52,8 @@ work.
   1. Draw from the `user` the listener is handed, each time: the [saved account](../client/modules.md#the-saved-account-first) first, then the server's.
   2. `last?.user.uid !== user.uid` is another person, or nobody. What was kept for the last one goes, and their own is asked for.
   3. After an `await`, never compare with `omega.auth.user`. While another person signs in it is still the one before, and the page can show the new one's saved account already. Ask `(await omega.auth.getUser()).uid`.
-- Before such a listener acts for the person, it asks `await omega.auth.getUser()` who that is. To act is to send, pay, delete or lead away.
+- Before such a listener calls the backend, it asks `await omega.auth.getUser()` who is here, for a load as well. The saved account of the next person comes while the page still holds the last one, and a call made then is refused ([why](../client/modules.md#whom-a-call-goes-out-as)). The same goes for a load on a form's `reset`.
+- Before it acts for the person in another way, such as to pay or to lead away, it asks the same.
 - A listener that only acts is set with `omega.auth.listen({ saved: false }, callback)`, as the page guard, the checkout and `/token` do.
 - One person can follow another with nobody signed in between: a sign-in link opened in another tab does that.
 - A field outside a form is emptied in the same listener, when the person is another one: only the fields of a `FormManager` form are emptied by themselves.
@@ -73,12 +74,12 @@ omega.auth.listen(async ({ user }, last) => {
     return;
   }
 
+  // Whom the server says is here. The saved account comes before that, and a call made then is refused
+  const { uid } = await omega.auth.getUser();
   const { notes } = await omega.request('/notes');
 
-  // Whom the server says is here: somebody else can have signed in meanwhile
-  const { uid } = await omega.auth.getUser();
-
-  if (uid === user.uid) {
+  // Somebody else can have signed in meanwhile
+  if ((await omega.auth.getUser()).uid === uid) {
     drawNotes(notes);
   }
 });
@@ -88,6 +89,14 @@ omega.auth.listen(async ({ user }, last) => {
   - A section's `onShow()` runs once the server's account is there, and only while that section is on screen.
   - A section that fails as it starts or draws is reported by its name, and stops neither the others nor the page.
   - With no connection the sections open on the last known account, and the API key's field says "Loading..." until the record has been read.
+
+### What a press sends
+
+- A press goes out as the person the page shows, or not at all: with somebody else signed in by then, `omega.request()` sends nothing and says why ([the rule](../client/modules.md#whom-a-call-goes-out-as)).
+- A handler that waits before its call, for a dialog or a captcha, takes `omega.auth.user.uid` before that wait and hands it on as `uid`. It never asks `getUser()` first, which would make the press the next person's.
+- The refusal goes where the page shows its other errors. A form of the form manager says it by itself, and the next person's account then lands and draws as always.
+- A page with a line of its own for a failure shows it at once for the code `person-changed`, while `omega.auth.user.uid` is still the one who pressed. For every other failure it asks `isStillHere(uid)`, which waits for the next person.
+- A page that takes something down for good at the press, as `/token` takes its question, puts it back after such a refusal. It asks `await omega.auth.getUser()` who is here and asks them anew. The listener may stay silent, since the same person can have come back.
 
 ## 3. An answer the visitor acts on resolves ONCE
 

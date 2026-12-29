@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { deployActsAs, pubsubServiceAgent } = require('@omega.js/config/runtime-accounts');
+const { deployActsAs, pubsubServiceAgent, eventarcServiceAgent } = require('@omega.js/config/runtime-accounts');
 
 const DEPLOY_ACCOUNT = 'firebase-adminsdk-x1@acme-prod.iam.gserviceaccount.com';
 
@@ -20,5 +20,9 @@ describe('the Google accounts of a project', () => {
 
   test('pubsubServiceAgent: Pub/Sub\'s own account is named by the project\'s number', () => {
     assert.strictEqual(pubsubServiceAgent('123456789'), 'service-123456789@gcp-sa-pubsub.iam.gserviceaccount.com');
+  });
+
+  test('eventarcServiceAgent: Eventarc\'s own account is named by the project\'s number', () => {
+    assert.strictEqual(eventarcServiceAgent('123456789'), 'service-123456789@gcp-sa-eventarc.iam.gserviceaccount.com');
   });
 });

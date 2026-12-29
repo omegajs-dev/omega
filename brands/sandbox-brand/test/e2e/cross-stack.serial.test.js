@@ -2,13 +2,16 @@
  * Cross-stack e2e for the sandbox brand: the brand's own suite, run by the
  * brand-root `omega test` walk.
  *
- * Infrastructure is the shared harness from @omega.js/manager/test: the classic-port
- * hold, the backend emulator with its seeded personas, the web target's real dev
- * server, and the browser (resolved from this brand root, which is why nothing
+ * Infrastructure is the shared harness from @omega.js/manager/test: the backend
+ * emulator with its seeded personas and the web target's real dev server, both on
+ * test ports, and the browser (resolved from this brand root, which is why nothing
  * here installs puppeteer). This file is only the brand-specific cases.
  * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason).
  */
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
 const path = require('path');
 const {
   describe, test, before, after, steps, E2eHarness, callPage, e2eSkipReason, E2E_CASE_TIMEOUT,
@@ -19,6 +22,7 @@ const BRAND_ROOT = path.join(__dirname, '..', '..');
 const LANE_PATH = '/e2e';
 const DOC_CREATE_TIMEOUT = 90000;
 const WEBHOOK_TIMEOUT = 30000;
+const REBUILD_TIMEOUT = 120000;
 
 const EMAIL = `e2e-${Date.now()}@sandbox-brand.example.com`;
 const PASSWORD = 'sandbox-password-123';
@@ -28,6 +32,10 @@ const PASSWORD = 'sandbox-password-123';
 const PERSONA_EMAIL = '_test.basic@sandbox-brand.example.com';
 const PERSONA_UID = '_test-basic';
 const PERSONA_PASSWORD = 'omega-test-password';
+const ADMIN_EMAIL = '_test.admin@sandbox-brand.example.com';
+
+// The picture of the post an admin makes: a PNG of one pixel
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 // Poll authState() until check(state) holds, on the case's own `t.waitFor`.
 // The user is re-read from the user doc each call, which is how the driver
@@ -314,5 +322,61 @@ describe('Sandbox brand cross-stack e2e', { skip: e2eSkipReason(process.env) }, 
       throw new Error('signin succeeded for a deleted account');
     }
     console.log(`      signin rejected: ${signinError.slice(0, 60)}`);
+  });
+
+  // Last, since a post that is saved or gone reloads every page open on the website
+  flow('an admin\'s post is on the website with its picture, and off the list once it is deleted', async (t) => {
+    const { harness, page } = state;
+    const id = Date.now();
+    const title = `Cross stack post ${id}`;
+    const address = `/blog/cross-stack-post-${id}`;
+
+    // The backend downloads the picture, and a test run reaches no host but this computer
+    const pictures = http.createServer((request, response) => response.writeHead(200, { 'content-type': 'image/png' }).end(PICTURE));
+    t.after(() => {
+      pictures.closeAllConnections();
+      pictures.close();
+    });
+    await once(pictures.listen(0, '127.0.0.1'), 'listening');
+
+    // The admin signs in on the website, and Node makes the calls: the page may be reloading
+    await callPage(page, (email, password) => window.__omega.signIn(email, password), ADMIN_EMAIL, PERSONA_PASSWORD);
+    const token = await callPage(page, () => window.__omega.getIdToken());
+    const ask = async (method, { query = '', body } = {}) => {
+      const response = await fetch(`http://127.0.0.1:${harness.emulatorPorts.hosting}/omega/admin/posts${query}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body && JSON.stringify(body),
+      });
+      const text = await response.text();
+      assert.strictEqual(response.status, 200, `${method}: ${text}`);
+      return JSON.parse(text);
+    };
+    const listed = async () => (await ask('GET', { query: '?limit=100' })).posts.map((post) => post.path);
+
+    const made = await ask('POST', {
+      body: { title, url: address, description: 'Made by the cross-stack suite', headerImageURL: `http://127.0.0.1:${pictures.address().port}/photo.png`, body: 'The words of the post.', author: 'ada', id },
+    });
+    // Whatever goes wrong from here on, neither file stays in this brand
+    const kept = path.join(harness.targets.web, '.omega', 'local-content');
+    t.after(() => [path.relative('targets/web', made.path), `src/assets/images/blog/post-${id}`]
+      .forEach((file) => fs.rmSync(path.join(kept, file), { recursive: true, force: true })));
+    assert.strictEqual(made.local, true);
+    assert.ok((await listed()).includes(made.path));
+
+    await t.waitFor(async () => {
+      const response = await page.goto(`${harness.siteUrl}${address}`, { waitUntil: 'load' });
+      assert.strictEqual(response.status(), 200);
+      assert.ok((await response.text()).includes(title));
+    }, { timeout: REBUILD_TIMEOUT, interval: 1000 });
+    await page.waitForFunction(
+      (folder) => [...document.images].some((image) => image.currentSrc.includes(folder) && image.naturalWidth > 0),
+      { timeout: REBUILD_TIMEOUT },
+      `/assets/images/blog/post-${id}/`,
+    );
+
+    assert.strictEqual((await ask('DELETE', { body: { path: made.path } })).deleted, true);
+    assert.ok(!(await listed()).includes(made.path));
+    console.log(`      ${made.path}`);
   });
 });

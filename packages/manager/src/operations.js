@@ -29,13 +29,11 @@ const OPERATIONS = {
     { name: 'repo', ensure: true },       // The SOURCE repo `<brand.id>-omega` exists at the brand's visibility
     { name: 'website', ensure: true },    // One `<brand.id>-<name>` repo + Pages per GitHub-hosted web target
     { name: 'runners', ensure: true },    // Org runner group serves the public repo (desktop + self-hosted Windows signer)
-    { name: 'secrets', write: true },     // Each target's composed .env set published as the source repo's Actions secrets, LAST: the repos it writes to must exist
   ],
 
   edge: [
     { name: 'zone', ensure: true },                     // Zone exists (created when missing; nameservers reported when pending)
     { name: 'dns-records', ensure: true },              // Required + custom records diff-synced
-    { name: 'email-routing', ensure: true },            // Cloudflare Email Routing (only when domain.email.providers names cloudflare)
     { name: 'zone-settings', ensure: true },            // Generic — diffs all /zones/{id}/settings values + addons
     { name: 'cache-rules', ensure: true },
     { name: 'rules-managed-transforms', ensure: true },
@@ -50,12 +48,13 @@ const OPERATIONS = {
   ],
 
   domain: [
-    { name: 'nameservers', ensure: true }, // Registrar nameservers → Cloudflare (namecheap via API, manual registrars get instructions)
+    { name: 'nameservers', ensure: true },   // Registrar nameservers → Cloudflare (namecheap via API, manual registrars get instructions), then the one wait until the zone is active
+    { name: 'email-routing', ensure: true }, // Cloudflare Email Routing in the active zone (only when domain.email.providers names cloudflare)
   ],
 
   cloud: [
     { name: 'billing', ensure: true },          // Blaze plan (links cloud.billingAccount when configured)
-    { name: 'services', ensure: true },         // Required Google Cloud APIs + compute deploy roles
+    { name: 'services', ensure: true },         // Required Google Cloud APIs + the deploy roles of Google's own accounts + the store of the functions' images
     { name: 'project-settings', ensure: true }, // GCP display name + the 'Web App' web app
     { name: 'organization', ensure: true },     // The project sits in the organization cloud.organizationId names; one in none moves only on a yes
     { name: 'oauth-consent', ensure: true },    // OAuth consent screen (support email); Google makes one only in a project of an organization
@@ -180,10 +179,9 @@ const OPERATIONS = {
     { name: 'keys', ensure: true },  // The provider API keys, asked once through the shared setup contract
   ],
 
-  // Registered with NOTHING to do: signing material is read IN PLACE from
-  // the signing tree, and the service stays for the next thing that
-  // genuinely cannot ride the config hierarchy.
-  disperse: [],
+  disperse: [
+    { name: 'secrets', write: true }, // Each target's composed .env set published as the source repo's Actions secrets, after the last step that asks for a key or makes one
+  ],
 
   seo: [
     { name: 'github-repos', ensure: true }, // Parasite SEO repos exist + match their template

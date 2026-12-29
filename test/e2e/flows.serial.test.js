@@ -2,9 +2,9 @@
  * The crucial user flows in a REAL browser against the FULL local stack: provider picker,
  * the password forms, checkout, the vert ladder, the signed-in policy pages, and the billing
  * journeys (upgrade, cancel, a declined renewal, a trial converting), each on its OWN persona.
- * The suite HOLDS every classic port so both children bump onto fresh ones, boots
- * the playground backend's emulator with persona seeding, then the website's real
- * `omega dev` (the auth proxy lives only there), handing the site port to both as
+ * The suite picks the website's test port for itself, boots the playground
+ * backend's emulator with persona seeding, then the website's real `omega dev`
+ * (the auth proxy lives only there), both on test ports, handing the site port to both as
  * OMEGA_WEBSITE_PORT. Only the /signin persona comes through the roster; every
  * other persona is a seeded fixture named by personaEmail. Every case runs
  * whatever the one before it did, and a failed case screenshots its page.
@@ -16,9 +16,8 @@ const path = require('path');
 const fs = require('fs');
 const { createRequire } = require('module');
 
-const { CLASSIC_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@omega.js/config');
+const { CLASSIC_PORTS, LOCAL_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@omega.js/config');
 const { stopChild } = require('@omega.js/devkit/test/boot-child');
-const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('@omega.js/devkit/test/port-hold');
 const { resolvePuppeteer } = require('@omega.js/devkit/chrome');
 const { launchBrowser, closeChrome, chromeMissing } = require('@omega.js/devkit/test/browser');
 const { requestTrap, pageRequest, SENTRY_INGEST_HOST } = require('@omega.js/devkit/test/request-trap');
@@ -522,7 +521,6 @@ async function tearDown() {
   }
   await stopChild(state.dev?.child);
   await stopPlaygroundEmulator(state.emulator);
-  releasePorts(state.hold?.servers);
 
   fs.mkdirSync(LOG_DIR, { recursive: true });
   fs.writeFileSync(path.join(LOG_DIR, 'page.log'), `${state.consoleLog.join('\n')}\n`);
@@ -534,23 +532,21 @@ async function tearDown() {
  */
 function flowCases() {
   return [
-    bootCase('the classic ports are held so the stack boots beside a live dev', async () => {
-      state.hold = await holdClassicPorts();
-      // The website port is allocated HERE (past the held classics) because the
-      // emulator needs it at BOOT time: the backend builds the checkout
-      // confirmation URL from OMEGA_WEBSITE_PORT, and it starts first.
-      const { ports } = await resolvePorts({ wanted: { website: CLASSIC_PORTS.website } });
+    bootCase('the website port is this run\'s own', async () => {
+      // The website port is allocated HERE because the emulator needs it at BOOT
+      // time: the backend builds the checkout confirmation URL from
+      // OMEGA_WEBSITE_PORT, and it starts first.
+      const { ports } = await resolvePorts({ wanted: { website: CLASSIC_PORTS.website }, env: { OMEGA_TEST_PORTS: 'true' } });
       state.sitePort = ports.website;
       state.childEnv.OMEGA_WEBSITE_PORT = String(state.sitePort);
-      assert.ok(!state.hold.held.includes(state.sitePort), 'the website steps past a held port');
-      console.log(`    held ${state.hold.held.length}/${CLASSIC_HOLD_PORTS.length}${state.hold.busy.length ? ` (busy, left alone: ${state.hold.busy.join(', ')})` : ''}; website :${state.sitePort}`);
+      console.log(`    website :${state.sitePort}`);
     }),
 
     bootCase('the playground emulator boots + personas seed', async () => {
       const { child, ports } = await startPlaygroundEmulator({ logDir: LOG_DIR, env: state.childEnv });
       state.emulator = child;
-      // A port left busy at the hold can come free when its owner stops, and is then ours to take.
-      assert.ok(!state.hold.held.includes(ports.auth), 'the emulator steps past a held port');
+      const usual = Object.values({ ...ports, website: state.sitePort }).filter((port) => LOCAL_PORTS.includes(port));
+      assert.deepStrictEqual(usual, [], 'the stack takes no port a developer\'s own wants');
       // Hosting rewrites /omega/** at the api function: the origin the billing
       // journeys post their provider webhooks to.
       state.apiUrl = `http://127.0.0.1:${ports.hosting}`;

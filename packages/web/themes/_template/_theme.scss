@@ -1,10 +1,13 @@
 // <Theme Name> — SCSS entry point
-// Import order matters: config (loads Bootstrap with your tokens) → root vars →
+// Import order matters: config → Bootstrap's rules, with your tokens in them → root vars →
 // your styles → universal Bootstrap overrides (shared across all omega themes).
 
 // Forward config so consuming projects can override your !default tokens
 @forward 'config';
 @use 'config' as *;
+
+// Bootstrap itself. The config only holds its variables and mixins, so a page's sheet can read it.
+@use '../bootstrap/rules';
 
 // CSS custom properties (light/dark bridge)
 @import 'css/base/root';

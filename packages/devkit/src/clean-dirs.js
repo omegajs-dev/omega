@@ -1,29 +1,19 @@
 /**
- * Clean build-output directories: remove each one and recreate it empty.
+ * Clean build-output directories: each one is emptied and stays where it is, since
+ * one that is removed and made again counts as a write to the folder around it.
  *
- * `rm -rf` on Unix for speed; fs-jetpack on Windows (no rm there, and
- * jetpack.remove retries transient locks). Relative paths resolve against
- * process.cwd(), same as the framework clean commands that call this.
+ * Relative paths resolve against process.cwd(), same as the framework clean
+ * commands that call this.
  */
 
-const { execFileSync } = require('child_process');
 const jetpack = require('fs-jetpack');
 
 /**
- * Remove and recreate each directory, leaving them empty.
+ * Empty each directory; a missing one is created.
  * @param {string[]} dirs - Directories to clean (relative or absolute).
  */
 function cleanDirs(dirs) {
-  for (const dir of dirs) {
-    if (process.platform !== 'win32') {
-      // No shell: an apostrophe in the path would end its quotes
-      execFileSync('rm', ['-rf', '--', dir], { stdio: 'ignore' });
-    } else {
-      jetpack.remove(dir);
-    }
-
-    jetpack.dir(dir);
-  }
+  dirs.forEach((dir) => jetpack.dir(dir, { empty: true }));
 }
 
 module.exports = { cleanDirs };

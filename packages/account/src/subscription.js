@@ -3,6 +3,10 @@
  * surface. The raw data (product.id, status, trial, cancellation) is on the account itself.
  */
 
+// The free plan, as a subscription's `product` holds it: an account's first, and the one it
+// falls back to when a paid one is over
+const FREE_PLAN = { id: 'basic', name: 'Basic' };
+
 /** This moment, in the UNIX seconds a stored date holds. */
 function now() {
   return Math.floor(Date.now() / 1000);
@@ -50,4 +54,14 @@ function resolveSubscription(account, { stale = false } = {}) {
   };
 }
 
-module.exports = { resolveSubscription, renewalDate };
+/**
+ * What a plan given by hand writes into a subscription: the plan, with its name, and the
+ * status that makes it count at once, whatever ended the plan before it.
+ * @param {{ id: string, name?: string }} product - the plan, a product of the brand's config
+ * @returns {{ product: { id: string, name: string }, status: string }} a product with no name takes its id
+ */
+function givenPlan({ id, name }) {
+  return { product: { id, name: name || id }, status: 'active' };
+}
+
+module.exports = { FREE_PLAN, resolveSubscription, renewalDate, givenPlan };

@@ -165,6 +165,7 @@ function fakeApi({ zones = [], responses = {}, refuse = () => {} } = {}) {
 
   api.getZoneByName = async (name) => zones.find((z) => z.name === name) || null;
   api.getAllZones = async () => zones;
+  api.checkActivation = (zoneId) => api.makeRequest(`/zones/${zoneId}/activation_check`, { method: 'PUT' });
 
   api.mutations = () => api.calls.filter((c) => MUTATING.has(c.method));
   api.call = (method, endpoint) => api.calls.find((c) => c.method === method && [c.endpoint, listPath(c.endpoint)].includes(endpoint));
@@ -330,20 +331,19 @@ function stageZoneRun(t, { responses = {}, refuse } = {}) {
   return { root, api, env: ownEnv({ CLOUDFLARE_TOKEN: 'cfut_made-up', OMEGA_NON_INTERACTIVE: '1' }) };
 }
 
-// What the dns-records step hands on when it saw no other mail server, for a step that runs without it
-const RECORDS_READ = { foreignMx: [] };
-
 // Direct-handler context (bypasses setup, for focused per-operation tests)
 function handlerContext(config, api, extra = {}) {
   return {
     cloudflareApi: api,
     brandRoot: tmpRoot(),
     brandConfig: config,
+    // The run's, with the zone the setup has looked up
+    brand: { zone: ZONE },
     domain: DOMAIN,
     zoneDomain: DOMAIN,
     isSubdomainProject: false,
     zoneId: 'zone-1',
-    serviceData: RECORDS_READ,
+    serviceData: {},
     options: {},
     // The runner's list for the one step
     changes: [],
@@ -352,7 +352,7 @@ function handlerContext(config, api, extra = {}) {
 }
 
 /** The whole edge service, setup included, over every operation in order. */
-function runService(config, api, options = {}, brandRoot = tmpRoot(), operations = OPERATIONS.edge, serviceData = {}) {
+function runService(config, api, options = {}, brandRoot = tmpRoot(), operations = OPERATIONS.edge) {
   return service.run({
     brandId: config.brand?.id || 'fixture-brand',
     brandRoot,
@@ -361,17 +361,14 @@ function runService(config, api, options = {}, brandRoot = tmpRoot(), operations
     targets: [],
     operations,
     options,
-    serviceData,
+    serviceData: {},
     cloudflareApi: api,
   });
 }
 
-/** The service with one step alone, or a list of them, so its answer is what a run reads of that step. */
-function runOnly(steps, config, api, options = {}) {
-  const operations = OPERATIONS.edge.filter(({ name }) => [steps].flat().includes(name));
-  const readsRecords = operations.some(({ name }) => name === 'dns-records');
-
-  return runService(config, api, options, undefined, operations, readsRecords ? {} : RECORDS_READ);
+/** The service with one step alone, so its answer is what a run reads of that step. */
+function runOnly(step, config, api, options = {}) {
+  return runService(config, api, options, undefined, OPERATIONS.edge.filter(({ name }) => name === step));
 }
 
 /**

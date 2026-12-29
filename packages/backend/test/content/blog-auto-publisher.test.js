@@ -467,7 +467,7 @@ async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { 
       case '/omega/brand':
         return Response.json({ brand: { id: 'other', name: 'Other', url: 'https://other.test' } });
       // As the route answers a published post, so a post that did go out marks its source
-      case '/omega/admin/post':
+      case '/omega/admin/posts':
         posts += 1;
         return Response.json({ url: 'a-title', path: 'targets/web/src/_posts/2026/blog/2026-01-14-a-title.md' });
       default:
@@ -532,7 +532,7 @@ describe('The daily blog job, refused by a server whose words quote an address',
     ['a page the brand names', '/page', 'resolvePick(): Error fetching URL', { entries: [{ sources: [PAGE] }] }],
     ['the writer', '/writeGlobal/write/article', 'harvest(): Error requesting article'],
     // A testing run sends no post
-    ['the website', '/omega/admin/post', 'harvest(): Error uploading post', { env: { OMEGA_ENVIRONMENT: 'production', TEST_EXTENDED_MODE: undefined } }],
+    ['the website', '/omega/admin/posts', 'harvest(): Error uploading post', { env: { OMEGA_ENVIRONMENT: 'production', TEST_EXTENDED_MODE: undefined } }],
   ]) {
     test(`${what}: the refusal has its line, and no line holds the address`, async (t) => {
       const { logs } = await extendedRun(t, { stories: [HARBOUR], refused, ...options });

@@ -5,13 +5,14 @@
  * GET /admin/users, the backend route that joins Firebase Auth
  * records (providers, verification, disabled, last sign-in) the client
  * SDK can never read. Search = email prefix or exact UID; pagination
- * rides the route's uid cursor.
+ * rides the route's uid cursor. A plan, a role or a sign-in is changed by
+ * PUT /admin/users alone.
  */
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
-import { stamp } from '@omega.js/client/modules/stamp.js';
+import { resolveSubscription } from '@omega.js/client/modules/subscription.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
@@ -24,6 +25,8 @@ import { signInAsUser } from './modules/sign-in-as.js';
 let formManager = null;
 let editFormManager = null;
 let editingUid = null;
+// What the edit form was filled with, from that user's record
+let filledWith = null;
 let rows = [];
 let nextCursor = null;
 let currentSearch = '';
@@ -390,6 +393,22 @@ async function viewUser(uid, email) {
   }
 }
 
+/**
+ * Change an account on the backend, which checks the change and logs who made it.
+ * @param {string} uid
+ * @param {object} fields - what changes, and nothing else: `disabled`, `plan`, `expires`, `roles`
+ * @returns {Promise<{ user: object }>} the account as GET /admin/users answers it
+ */
+function changeUser(uid, fields) {
+  return omega.request(`/omega/admin/users`, {
+    method: 'PUT',
+    timeout: 30000,
+    tries: 1,
+    log: true,
+    body: { uid, ...fields },
+  });
+}
+
 async function toggleDisabled(row) {
   const disabled = !(row.auth?.disabled);
   const email = row.email || row.uid;
@@ -399,17 +418,10 @@ async function toggleDisabled(row) {
   }
 
   try {
-    const response = await omega.request(`/omega/admin/users/disable`, {
-      method: 'POST',
-      timeout: 30000,
-      tries: 1,
-      log: true,
-      body: { uid: row.uid, disabled: disabled },
-    });
+    const { user } = await changeUser(row.uid, { disabled });
 
     // Reflect the new state in the cached row
-    row.auth = row.auth || {};
-    row.auth.disabled = response?.disabled === true;
+    row.auth = user.auth;
 
     renderUsers();
   } catch (error) {
@@ -490,13 +502,18 @@ async function editUser(uid, email) {
       return;
     }
 
-    if ($admin) $admin.checked = !!userData?.roles?.admin;
-    if ($plan) $plan.value = userData?.subscription?.product?.id || 'basic';
+    const expiresUNIX = userData?.subscription?.expires?.timestampUNIX;
 
-    if ($expires) {
-      const expiresUNIX = userData?.subscription?.expires?.timestampUNIX;
-      $expires.value = expiresUNIX ? new Date(expiresUNIX * 1000).toISOString().split('T')[0] : '';
-    }
+    // The plan that counts: a cancelled one reads "basic", so typing it again is a change
+    filledWith = {
+      admin: !!userData?.roles?.admin,
+      plan: resolveSubscription(userData).plan,
+      expires: expiresUNIX ? new Date(expiresUNIX * 1000).toISOString().split('T')[0] : '',
+    };
+
+    if ($admin) $admin.checked = filledWith.admin;
+    if ($plan) $plan.value = filledWith.plan;
+    if ($expires) $expires.value = filledWith.expires;
 
     editFormManager.resolveGate('user');
   } catch (error) {
@@ -527,33 +544,22 @@ function initEditForm() {
     }
 
     const closeDialog = beginSave();
-    const firestore = omega.firestore;
+    const changes = changesOf(data);
 
-    // Build the update document
-    const update = {
-      roles: {
-        admin: !!data?.roles?.admin,
-      },
-      subscription: {
-        product: {
-          id: data?.subscription?.product?.id?.trim() || 'basic',
-        },
-      },
-    };
-
-    // Handle expiry date
-    const expiresDate = data?.subscription?.expires?.date;
-    if (expiresDate) {
-      update.subscription.expires = stamp(`${expiresDate}T23:59:59Z`);
+    if (!Object.keys(changes).length) {
+      closeDialog();
+      return;
     }
 
-    await firestore.doc(`users/${uid}`).set(update, { merge: true });
+    // A refusal goes to FormManager: it says so, and the dialog stays open
+    const { user } = await changeUser(uid, changes);
 
     // Update the cached directory row
     const row = rows.find((u) => u.uid === uid);
     if (row) {
-      row.plan = update.subscription.product.id;
-      row.roles = { ...row.roles, ...update.roles };
+      row.plan = user.plan;
+      row.subscriptionStatus = user.subscriptionStatus;
+      row.roles = user.roles;
     }
 
     // Close modal and re-render
@@ -562,6 +568,25 @@ function initEditForm() {
 
     editFormManager.showSuccess('User updated');
   });
+}
+
+/**
+ * What the admin changed, and nothing else: a plan that is sent counts at once, so the "basic" of
+ * a cancelled plan, sent along with a changed role, would take that plan off the record.
+ * @param {object} data - the edit form's data
+ * @returns {{ plan: string|undefined, expires: string|undefined, roles: object|undefined }} each only when it differs from the record
+ */
+function changesOf(data) {
+  const admin = !!data?.roles?.admin;
+  const plan = data?.subscription?.product?.id?.trim() || 'basic';
+  const expires = data?.subscription?.expires?.date;
+
+  return {
+    ...(plan !== filledWith.plan && { plan }),
+    // The end of that day in UTC, wherever the admin is. An emptied date changes nothing
+    ...(expires && expires !== filledWith.expires && { expires: `${expires}T23:59:59Z` }),
+    ...(admin !== filledWith.admin && { roles: { admin } }),
+  };
 }
 
 // UI state helpers

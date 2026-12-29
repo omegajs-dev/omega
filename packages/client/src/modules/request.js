@@ -1,16 +1,17 @@
 /**
  * request: the one API-fetch layer behind every surface's `omega.request()`. A
  * context builds its own with `createRequest(deps)`:
- *   getApiUrl()          -> base API url (required for route-relative paths)
- *   getIdToken(force)    -> Firebase ID token, a fresh one when forced, or null when signed out
- *   hasBackend()         -> optional; false for a brand with none, whose wakeups are not sent
- *   onProperties(props)  -> optional; the response's parsed omega-properties header
- *   onUnauthorized()     -> optional, never awaited; an authenticated request got a 401
+ *   getApiUrl()            -> base API url (required for route-relative paths)
+ *   getIdToken(force, uid) -> Firebase ID token, a fresh one when forced, or null when signed out
+ *   hasBackend()           -> optional; false for a brand with none, whose wakeups are not sent
+ *   onProperties(props)    -> optional; the response's parsed omega-properties header
+ *   onUnauthorized()       -> optional, never awaited; an authenticated request got a 401
  *
- * `wakeup: true` only warms a cold backend and answers nothing. A call with no whole answer throws
- * with `code` 'timeout' or 'network'; one the backend refused, with the answer's status.
+ * `uid` names whom a call is for, `wakeup: true` only warms a cold backend. A call with no whole answer throws with
+ * `code` 'timeout' or 'network', one the backend refused with its status, one not sent with PERSON_CHANGED.
  */
 
+import { PERSON_CHANGED } from '@omega.js/account/session-user';
 import { errorWithCode } from './error-with-code.js';
 import { createLogger } from './logger.js';
 
@@ -56,7 +57,14 @@ function createRequest(deps) {
     // Attach a fresh Bearer ID token unless the caller opted out (public routes), or the
     // one at hand with `freshToken: false`, which saves a round trip to the Auth server
     if (options.auth !== false) {
-      const idToken = await Promise.resolve(deps.getIdToken(options.freshToken !== false)).catch(() => null);
+      const idToken = await Promise.resolve(deps.getIdToken(options.freshToken !== false, options.uid)).catch((error) => {
+        // With somebody else's token the call would act for the wrong person, so it is not sent
+        if (error.code === PERSON_CHANGED) {
+          throw error;
+        }
+
+        return null;
+      });
 
       if (idToken) {
         headers['Authorization'] = `Bearer ${idToken}`;
@@ -270,5 +278,5 @@ function isRawBody(body) {
     || (typeof ArrayBuffer !== 'undefined' && body instanceof ArrayBuffer);
 }
 
-export { createRequest, mergeUsageIntoBindings, WAKEUP_ROUTE };
+export { createRequest, mergeUsageIntoBindings, PERSON_CHANGED, WAKEUP_ROUTE };
 export default createRequest;

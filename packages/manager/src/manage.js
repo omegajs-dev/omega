@@ -35,9 +35,8 @@ const RUN_TIMESTAMP = new Date().toISOString().replace(/[:.]/g, '-');
  * @returns {Object} - The service runner's result, or { status, error?, reason?, output? }
  */
 async function runService(serviceName, brand, options = {}, operations = OPERATIONS[serviceName] || []) {
-  // A service REGISTERED with nothing to do says so: disperse is
-  // held open for the next thing that cannot ride the config hierarchy, and a
-  // silent pass reads like a service that ran and found nothing.
+  // A service REGISTERED with nothing to do says so: a silent pass reads like
+  // a service that ran and found nothing.
   if (operations.length === 0) {
     console.log(`  ${chalk.dim('⊘ no operations')}`);
     return { status: 'skipped', reason: 'no operations' };
@@ -123,8 +122,8 @@ async function runWorkspace(brand, options) {
  * Run all services (in order) against the brand monorepo containing startDir.
  * @param {string} startDir - Any directory inside the brand monorepo
  * @param {Object} options - { service?, lane? ('boot' = the local slice a dev boot needs),
- *   continueOnError?, dryRun?, verbose?, strict? (a preflight failure fails hard),
- *   migration? (true = all, string = one; either walks the migrations service alone),
+ *   continueOnError?, dryRun?, verbose?, strict? (a preflight failure fails hard), wait? (false = no step
+ *   waits for a service), migration? (true = all, string = one; either walks the migrations service alone),
  *   execute? (without it the migrations only audit), limit?, ids? (migrations),
  *   resetAssets? (true = both kinds, or 'logos'/'templates'), force? (rebuild every target, ignoring
  *   the update cache), execFn? (the machine-tool probe), env? (the secrets source a minted key lands

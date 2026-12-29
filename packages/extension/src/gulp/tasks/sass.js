@@ -52,6 +52,9 @@ const watchInput = [
   // Watch the paths we're compiling
   ...input,
 
+  // The project's own partials, such as the values its sheets share
+  'src/assets/css/**/_*.scss',
+
   // Core CSS - watch for changes but don't compile as entry points
   `${rootPathPackage}/dist/assets/css/**/*.scss`,
 

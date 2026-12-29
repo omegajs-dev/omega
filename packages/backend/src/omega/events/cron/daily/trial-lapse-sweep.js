@@ -1,5 +1,6 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { deliverConversion, delivered } from '../../../libraries/analytics/conversions.js';
@@ -160,7 +161,7 @@ export default async ({ ctx: jobCtx, omega, context }) => {
         : {
           subscription: {
             status: 'cancelled',
-            product: { id: 'basic', name: 'Basic' },
+            product: account.FREE_PLAN,
             cancellation: { pending: false, date: now },
             trial: { outcome: 'lapsed' },
           },

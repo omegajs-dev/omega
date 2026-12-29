@@ -7,7 +7,7 @@
  * throwing.
  */
 const { signJwt } = require('@omega.js/devkit/jwt');
-const { createTokenProvider } = require('./google-token.js');
+const { createTokenProvider } = require('@omega.js/devkit/google-token');
 
 const IDENTITY_TOOLKIT_BASE = 'https://identitytoolkit.googleapis.com/v1';
 const SCOPE = 'https://www.googleapis.com/auth/identitytoolkit';

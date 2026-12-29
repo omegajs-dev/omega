@@ -38,14 +38,14 @@ page Enter-gated and takes the paste.
 
 | Operation | What it does |
 |---|---|
-| `keys` | Every developer key the declared formats need, asked through the shared setup contract and saved for every brand of the company (in the brand's own `.env` when that file already holds the key, or when it has no company) ([company.md](company.md#where-an-answer-is-saved)). What is still missing FAILS, naming the key, the declaration that requires it, and this walk |
+| `keys` | Every developer key the declared formats need, asked through the shared setup contract and saved for every brand of the company (in the brand's own `.env` when that file already holds the key, or when it has no company) ([company.md](company.md#where-an-answer-is-saved)). What is still missing is WARNED, naming the key, the declaration that requires it, and this walk |
 | `listings` | The per-listing store values, asked through the config flow: `targets.<name>.listings.<browser>.id` for Chrome and Edge, saved in the brand's config, and `targets.<name>.listings.chrome.publisher`, saved in the company's. One gate per store, then a paste per value. What is still missing is WARNED with the manual step |
-| `snap-name` | The Snap Store name `brand.id` (`@omega.js/config`'s `snapName`, the name the build pins and the site links), for a brand that ships the snap. It reads the names the account holds (`snapcraft names --format json`) first and registers (`snapcraft register <name> --yes`) only a name it does not hold. With `snapcraft` missing or logged out it opens the login page behind an Enter prompt, prints the manual step, and FAILS until that is done |
+| `snap-name` | The Snap Store name `brand.id` (`@omega.js/config`'s `snapName`, the name the build pins and the site links), for a brand that ships the snap. It reads the names the account holds (`snapcraft names --format json`) first and registers (`snapcraft register <name> --yes`) only a name it does not hold. With `snapcraft` missing or logged out it opens the login page behind an Enter prompt, prints the manual step, and WARNS until that is done |
 
 ## The Snap Store name
 
-`snapcraft` logs in with `SNAPCRAFT_STORE_CREDENTIALS`, the key the `keys` step
-already refused a brand without, so the name lands on the same account that publishes. No
+`snapcraft` logs in with `SNAPCRAFT_STORE_CREDENTIALS`, so the name lands on the same account
+that publishes. Without that key, which the `keys` step has named, no name is registered. No
 target needs `snapcraft` to run, so no target's machine-tool list carries it and `omega dev`,
 `omega manage` and `omega status` never name it: this step alone probes it (devkit's
 `missingTool` over the `SNAPCRAFT` row) and, when it is missing, prints the install line in
@@ -70,9 +70,9 @@ into `config/omega.json5` on its own.
   per key. "Skip for now" on a store's listing is the sanctioned "not yet": the listing does
   not exist until somebody makes one, so the walk asks for nothing more of that store.
 - **Headless** (CI, a dry run, a piped boot): nothing is ever asked. A missing developer key
-  for a shipped format is an ERROR naming the key and `omega manage --service publishing`,
-  because a store with half its credentials is a publish that dies on a runner. A missing
-  listing value is a WARNING carrying the same manual step the publish prints.
+  for a shipped format is a WARNING naming the key and `omega manage --service publishing`, and
+  the run ends with 0: the brand can be set up and go live without it, and the publish itself
+  refuses. A missing listing value is a WARNING carrying the same manual step the publish prints.
 - **Idempotent**: a key already in the `.env` cascade and a value already in config are never
   asked for again, and a converged brand's files are byte-identical after a run.
 
@@ -86,7 +86,7 @@ into `config/omega.json5` on its own.
 
 The keys themselves live in the company's `.env`, or in the brand's own, and are all OPTIONAL in the registry
 (`gates: false`): a brand mid-setup is never gated out of a whole manage run by a store it has
-not registered yet. The service is what refuses, at the moment a shipped format has nothing to
+not registered yet. What refuses is the publish, at the moment a shipped format has nothing to
 ship with.
 
 ## The other end of the same story

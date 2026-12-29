@@ -13,7 +13,7 @@ test('Push notification send', { skip: !process.env.TEST_EXTENDED_MODE
     : false }, async () => {
   const { config } = await emulator();
   const http = (await emulator()).http.as('admin');
-  const response = await http.post('omega/marketing/campaign', {
+  const response = await http.post('omega/marketing/campaigns', {
     name: '[TEST] Push notification',
     subject: 'This is a test push notification from @omega.js/backend',
     type: 'push',

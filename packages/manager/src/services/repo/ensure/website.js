@@ -6,8 +6,8 @@
  * so a private brand on a free org gets a PUBLIC site repo, which carries no
  * source, instead of having to publish the monorepo.
  *
- * Pages is configured once the branch exists, which the first deploy pushes: a
- * fresh repo reports pending and the next walk finishes the job.
+ * Pages is configured once the branch exists, which the first deploy pushes. That
+ * deploy turns Pages on by itself, so a fresh repo owes this walk nothing.
  */
 const chalk = require('chalk').default;
 const { targetsOfType, hostingProvider, websiteRepo, targetUrl, pagesHost } = require('@omega.js/config');
@@ -113,10 +113,10 @@ module.exports = async function ensureWebsiteRepos(context) {
 async function servePages(context, pages) {
   const { githubApi: github } = context;
 
-  const { planned, pending = false } = github.ensurePages(pages, {
-    dryRun: true,
-    logger: { log: (line) => console.log(`      ${chalk.dim(line)}`) },
-  });
+  const { planned, pending = false } = github.ensurePages(pages, { dryRun: true, logger: { log: () => {} } });
+  if (pending) {
+    console.log(`      ${chalk.dim(`${pages.owner}/${pages.name}: the website's own deploy turns Pages on, after its first push`)}`);
+  }
 
   if (planned.length > 0) {
     await change(context, {

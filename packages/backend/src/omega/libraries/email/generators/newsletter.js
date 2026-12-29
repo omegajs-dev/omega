@@ -386,7 +386,7 @@ async function generate(omega, ctx, settings, opts = {}) {
  * @param {object} args.config - marketing.newsletter.content (tone, instructions, article.author)
  * @param {object} args.structure - newsletter structure (sections[0] is the lead)
  * @param {object[]} [args.sources] - Their URLs become the article's `source` attribution
- * @param {boolean} [args.publish] - Commit the post to GitHub via admin/post. Default false.
+ * @param {boolean} [args.publish] - Commit the post to GitHub via admin/posts. Default false.
  * @returns {Promise<{url, slug, path, published}|null>}
  */
 async function buildLinkedArticle({ omega, ctx, brand, config, structure, sources, publish }) {
@@ -414,7 +414,7 @@ async function buildLinkedArticle({ omega, ctx, brand, config, structure, source
     description: briefLines,
   });
 
-  // Compute the public URL the post WOULD live at. admin/post slugifies the
+  // Compute the public URL the post WOULD live at. admin/posts slugifies the
   // title (after stripping a `blog/` prefix that titles never have), so we
   // mirror that here to derive the same slug without needing to publish.
   const slug = omega.utilities.slugify(article.title || '');

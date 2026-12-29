@@ -20,7 +20,7 @@ const jetpack = require('fs-jetpack');
 
 const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
 const orphans = require('../../../dist/cli/commands/emulator-orphans.js');
-const { CLASSIC_PORTS, isPortFree } = require('../../../dist/vendor/config/ports.js');
+const { isPortFree } = require('../../../dist/vendor/config/ports.js');
 const { writeJson } = require('../../../dist/vendor/devkit/write-json.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 const assert = require('node:assert/strict');
@@ -81,10 +81,10 @@ const PUPPETEER_CHROME = '/Users/ian/.cache/puppeteer/chrome/mac_arm-140.0.7339.
 // ─── REAL rows that must survive, even at PID 1 ───
 
 const USER_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-// BUILT. devkit's port-hold and boot-child are LIBRARY modules a lane requires
-// in-process — they are never a spawned argv, so a command line naming one is
-// always somebody else reading the file (an editor, a grep, a node -e).
-const EDITOR_ON_PORT_HOLD = '/Applications/Visual Studio Code.app/Contents/MacOS/Electron /Users/ian/Developer/Repositories/Omega/omega/packages/devkit/src/test/port-hold.js';
+// BUILT. devkit's boot-child is a LIBRARY module a lane requires in-process: it
+// is never a spawned argv, so a command line naming it is always somebody else
+// reading the file (an editor, a grep, a node -e).
+const EDITOR_ON_BOOT_CHILD = '/Applications/Visual Studio Code.app/Contents/MacOS/Electron /Users/ian/Developer/Repositories/Omega/omega/packages/devkit/src/test/boot-child.js';
 // BUILT. An editor sitting on the discovery server's own bin file, and one on a
 // source file of the same package: a command line that NAMES `firebase-functions`
 // is not a node running it.
@@ -285,7 +285,7 @@ describe('machine-wide reap of orphaned emulator-family processes', () => {
     assert.strictEqual(isOrphanedEmulatorFamily(row(60005, ORPHANED, USER_CHROME), UID), false);
     assert.strictEqual(isOrphanedEmulatorFamily(row(60006, ORPHANED, 'node /Users/ian/some-other-tool/server.js'), UID), false);
     assert.strictEqual(isOrphanedEmulatorFamily(row(60007, ORPHANED, 'java -jar /Users/ian/Developer/tools/some-app.jar'), UID), false, 'a jar outside the firebase emulator cache is somebody else\'s');
-    assert.strictEqual(isOrphanedEmulatorFamily(row(60008, ORPHANED, EDITOR_ON_PORT_HOLD), UID), false, "a devkit lane helper is a library module, so a process NAMING one is never running one");
+    assert.strictEqual(isOrphanedEmulatorFamily(row(60008, ORPHANED, EDITOR_ON_BOOT_CHILD), UID), false, "a devkit lane helper is a library module, so a process NAMING one is never running one");
   });
 
   test('init-itself-is-never-a-candidate', async () => {
@@ -308,7 +308,7 @@ describe('machine-wide reap of orphaned emulator-family processes', () => {
     assert.strictEqual(describeFamilyMember(UNKNOWN_JAR), 'emulator jar', 'a jar the cache grows tomorrow is still an emulator jar');
     assert.strictEqual(describeFamilyMember(PUPPETEER_CHROME), 'puppeteer chrome');
     assert.strictEqual(describeFamilyMember(USER_CHROME), null);
-    assert.strictEqual(describeFamilyMember(EDITOR_ON_PORT_HOLD), null);
+    assert.strictEqual(describeFamilyMember(EDITOR_ON_BOOT_CHILD), null);
   });
 
   // ─── the sweep ───
@@ -495,30 +495,6 @@ describe('machine-wide reap of orphaned emulator-family processes', () => {
     }
 
     assert.deepStrictEqual(calls, [[48152]], 'the reap waited on the freed port through the exported wait');
-  });
-
-  test('the-shutdown-sweep-looks-at-the-classic-hub-and-storage-ports', async () => {
-    // A defaults run owns the shared hub and storage ports, and their
-    // numbers have one home: @omega.js/config's CLASSIC_PORTS.
-    const projectDir = jetpack.tmpDir({ prefix: 'omega-orphan-sweep-' }).cwd();
-    const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
-    const probed = [];
-
-    command.log = () => {};
-    command.logWarning = () => {};
-
-    try {
-      await command.terminateOrphanedEmulatorProcesses({ functions: 45001 }, {
-        sweepShared: true,
-        isFree: async (port) => { probed.push(port); return true; },
-        listPids: () => [],
-      });
-    } finally {
-      jetpack.remove(projectDir);
-    }
-
-    assert.ok(probed.includes(CLASSIC_PORTS.hub), 'the hub port comes from CLASSIC_PORTS');
-    assert.ok(probed.includes(CLASSIC_PORTS.storage), 'the storage port comes from CLASSIC_PORTS');
   });
 
   test('the-sweep-never-signals-itself-or-its-parent', async () => {

@@ -274,9 +274,10 @@ class JourneyRun {
       failPatterns.seed = PERSONA_SEED_FAILED;
     }
 
+    // No watch: its first pass builds every package again, in the middle of the run that tests them
     this.devStack = this.startServer('dev', this.dispatcherBin(this.brandRoot), ['dev'], {
       cwd: this.brandRoot,
-      env: this.childEnv({ OMEGA_NON_INTERACTIVE: '1' }, { scrub: true }),
+      env: this.childEnv({ OMEGA_NON_INTERACTIVE: '1', OMEGA_SKIP_WATCH: '1' }, { scrub: true }),
       readyPatterns,
       failPatterns,
       timeout: TIMEOUTS.bootReady,
@@ -372,9 +373,8 @@ class JourneyRun {
   async manage() {
     const { spec } = this;
     // Exit code is judged via the run file: a designed testing-service error (live
-    // probe of a never-deployed brand) may flip the exit. A headless run cannot
-    // collect the ship credentials a declared store format needs, so the publishing
-    // service refuses by design; the walk keeps going and the allowed set names it.
+    // probe of a never-deployed brand) may flip the exit. A key or a login that a
+    // headless run cannot collect is a warning, so it is in no allowed set.
     await this.runToExit('manage', this.dispatcherBin(this.brandRoot), ['manage', '--continue-on-error'], {
       cwd: this.brandRoot,
       env: this.childEnv({ OMEGA_NON_INTERACTIVE: '1' }, { scrub: true }),
@@ -553,7 +553,7 @@ class JourneyRun {
     // brand list of onboard, `i local`, manage and dev never reach the developer's own.
     const claudeConfig = path.join(this.tempRoot, 'claude');
     const omegaHome = path.join(this.tempRoot, 'omega-home');
-    return { ...base, OMEGA_MONOREPO: this.monorepoRoot, CLAUDE_CONFIG_DIR: claudeConfig, OMEGA_HOME: omegaHome, ...extra };
+    return { ...base, OMEGA_MONOREPO: this.monorepoRoot, OMEGA_TEST_PORTS: 'true', CLAUDE_CONFIG_DIR: claudeConfig, OMEGA_HOME: omegaHome, ...extra };
   }
 }
 

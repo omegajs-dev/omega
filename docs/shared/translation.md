@@ -170,6 +170,7 @@ behind full language chrome.
 - And it carries no `<link rel="canonical">`: a canonical naming the source page beside `noindex` would be a second, conflicting signal, which a search engine may carry over to the source page itself ([#1350](https://github.com/omegajs-dev/omega/issues/1350)). Only a translated copy carries a canonical, its own URL.
 - A redirect page is the one exception: its head carries `noindex` and a canonical naming its DESTINATION, and its copy keeps that canonical as the source wrote it. Only the packaged redirect stubs get copies, always on the translated path; a brand's own redirect pages get none. Its `og:url` follows the copy's branch as on any page.
 - `omega translate` still runs the live pass standalone against an existing dist/ and exits 1 on failures. `OMEGA_TRANSLATE_ONLY=<route>` limits any of these to one page (canary/debug).
+  - Build first: right after `omega dev`, `dist/` holds what that built, [a post made on this computer](../backend/admin-post-route.md#on-your-own-computer) too. Where `translation.include` takes the blog, its text would go to the provider.
 
 Per page × language: text nodes/`<title>`/meta/attribute copy translate
 (cache-first), then the copy lands at `dist/{lang}/...` with `<html lang dir>`

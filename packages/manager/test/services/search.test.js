@@ -2,7 +2,7 @@
  * Search service tests — the Search Console domain property + DNS verification +
  * sitemaps against recording fakes for both APIs. Proves skip semantics,
  * the converged zero-mutation no-op, the one-pass verify flow (TXT via
- * Cloudflare, verify once, pending → warned + rerun converges), another
+ * Cloudflare, then the wait for Google to see it, with an end), another
  * account's verification record left standing, the no-API ga-link warn, missing-only sitemap
  * submission, what a refused write does, and the dry-run guarantee.
  */
@@ -15,7 +15,7 @@ const { googleScopes } = require('@omega.js/config');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/search/index.js');
 const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../lib/changes.js');
-const { denied, googleError } = require('../lib/cloud-fixture.js');
+const { denied, googleError, atThirdLook, throughWaits } = require('../lib/cloud-fixture.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
 const { forbidden, pageOf } = require('../lib/edge-fixture.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
@@ -91,7 +91,7 @@ function fakeGsc(responses = {}) {
 }
 
 /** Recording fake CloudflareAPI: zone lookup + raw dns_records requests, the list in pages. `refuse` is asked about each write, and refuses it by throwing. */
-function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, txtRecords = [], refuse = () => {} } = {}) {
+function fakeCf({ zone = { id: 'zone-1', name: DOMAIN, status: 'active' }, txtRecords = [], refuse = () => {} } = {}) {
   const api = { calls: [] };
 
   api.getZoneByName = async (name) => {
@@ -131,6 +131,9 @@ function runService(config, { gsc, cloudflare = null, options = {}, brandRoot, c
 
 /** What Search Console answers a brand that has no property yet, until every write went through. */
 const NO_PROPERTY = { listSites: [], getVerificationToken: { token: TOKEN }, verifySite: {}, addSite: {}, listSitemaps: [{ path: SITEMAP_URL }] };
+
+// How a wait that is over names the one command that does the rest
+const FINISH = /finish it with npx omega manage --service=search$/;
 
 /** What may be refused on the way to the property, who says why, and the calls that build on it, which are never sent. */
 const REFUSALS = {
@@ -330,24 +333,46 @@ describe('search', () => {
     assert.strictEqual(gsc.callsTo('listSitemaps').length, 1);
   });
 
-  test('search: verification still propagating warns and defers the add', async () => {
-    const gsc = fakeGsc({
-      listSites: [],
-      getVerificationToken: { token: TOKEN },
-      verifySite: notSpreadYet,
-    });
+  test('search: with no terminal, a record Google sees at the third look proves the domain in the same run', async (t) => {
+    const gsc = fakeGsc({ ...NO_PROPERTY, verifySite: atThirdLook(notSpreadYet) });
+
+    const result = await throughWaits(t, () => runService(brandConfig({ gaLinked: true }), { gsc, cloudflare: fakeCf() }));
+
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(gsc.callsTo('verifySite').length, 3);
+    assert.deepStrictEqual(gsc.callsTo('addSite').map(({ args }) => args), [[PROPERTY_URL]]);
+  });
+
+  test('search: a record that never spreads ends the wait in a warning with the command that finishes it, and defers the add', async (t) => {
+    const gsc = fakeGsc({ ...NO_PROPERTY, verifySite: notSpreadYet });
     const cf = fakeCf();
 
-    const result = await runService(brandConfig(), { gsc, cloudflare: cf });
+    const result = await throughWaits(t, () => runService(brandConfig({ gaLinked: true }), { gsc, cloudflare: cf }));
 
     assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.failed, undefined);
-    assert.ok(operationsOf(result.warned).includes('property'));
+    assert.deepStrictEqual(operationsOf(result.warned), ['property']);
+    assert.deepStrictEqual(ended(result, 'property'), ['made', 'waiting']);
+    assert.match(result.changes.at(-1).reason, FINISH);
+    assert.ok(gsc.callsTo('verifySite').length > 2, 'Google was asked again and again');
     assert.strictEqual(gsc.callsTo('addSite').length, 0);
-    // TXT was written — the rerun only needs to verify + add
+    // The record was written, so the command only has to verify and add
     assert.strictEqual(cf.mutations().filter((c) => c.httpMethod === 'POST').length, 1);
     // Downstream operations wait for the property (no listSitemaps either)
     assert.strictEqual(gsc.callsTo('listSitemaps').length, 0);
+  });
+
+  test('search: `s` at the wait for the record ends it at once, in the same warning', async (t) => {
+    const gsc = fakeGsc({ ...NO_PROPERTY, verifySite: notSpreadYet });
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const run = runService(brandConfig({ gaLinked: true }), { gsc, cloudflare: fakeCf() });
+    await tty.answer('(s)=skip', 's');
+    const result = await run;
+
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(ended(result, 'property'), ['made', 'waiting']);
+    assert.match(result.changes.at(-1).reason, FINISH);
   });
 
   test('search: an already-verified domain still gets the property added', async () => {

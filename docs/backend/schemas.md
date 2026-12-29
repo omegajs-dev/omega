@@ -106,6 +106,7 @@ export default ({ body }) => {
 | `fields` | The nested declaration of a `type: 'object'`. Without `fields`, an object passes through whole (an open object) |
 | `path` | `true` on a top-level field: filled from the request path (see below), never from the input |
 | `value` | A forced value: it wins over the input and the default, so the caller cannot set the field, and what the caller sends there is never judged |
+| `trim` | `false` keeps every text in the field as it was sent, spaces and line ends too (see [sanitization.md](sanitization.md#a-field-whose-text-stays-as-it-was-sent)) |
 | `sanitize` | `false` keeps the field's HTML when the route opts in to the pipeline's HTML strip (see [sanitization.md](sanitization.md)) |
 | `description` | A string saying what the field is. Validation ignores it; an MCP tool's inputs carry it (see below) |
 
@@ -211,7 +212,7 @@ const edits = sentFields(data, ctx.request.data);
   - A `pattern` with flags (`/^a/i`) throws naming the field: JSON Schema has no flags, and dropping them would offer a stricter rule than the route enforces.
   - A bound is stated only where the route refuses past it: `min` on a single-type `string` becomes `minLength`, on a single-type `array` `minItems`. `max`, and `min` on a number, are left out, since the route clamps or cuts there and never refuses.
   - `of` becomes `items`, and `fields` nested `properties`. A `required: true` field joins its level's `required`.
-  - A `value` or `path` field is left out, since the caller cannot set it through the body; so are `clean` and `sanitize`.
+  - A `value` or `path` field is left out, since the caller cannot set it through the body; so are `clean`, `trim` and `sanitize`.
 - `routeInputSchema(tool, { cwd })` in `src/mcp/utils.js` takes a tool's `method` (`GET`) and served `path` (`/omega/admin/firestore`), and names the schema with the router's own `resolveRoutePath()` (`framework-dirs.js`), unless the tool's `schema` names it.
   - `schemasDirOf(path, cwd)`, beside it, picks the folder: the framework's schemas under `/omega` or `/omega_api`, else the brand's `<cwd>/schemas`.
   - It reads the schema through `Settings.declarationOf()`, the loader `Settings.resolve()` uses (`<method>.js`, else `index.js`), with a signed-out user and empty request parts, and converts it.
@@ -230,7 +231,7 @@ The schema exercising every field option and a plan split: [`src/omega/schemas/t
 
 ## Field sanitization
 
-The pipeline always trims whitespace on string fields. HTML stripping is **opt-in per route** (`omega.routes.run('my-route', { req, res }, { sanitize: true })`), and a field opts back out with `sanitize: false`. See [sanitization.md](sanitization.md).
+The pipeline trims whitespace on string fields, but for one declared `trim: false`. HTML stripping is **opt-in per route** (`omega.routes.run('my-route', { req, res }, { sanitize: true })`), and a field opts back out with `sanitize: false`. See [sanitization.md](sanitization.md).
 
 ## See also
 

@@ -9,6 +9,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const cheerio = require('cheerio');
 const { Liquid } = require('liquidjs');
 
 const { registerSectionTags } = require('../../../dist/sections.js');
@@ -66,6 +67,18 @@ function videoTag(html) {
 function breadcrumbNav(html) {
   const match = html.match(/<nav [^>]*aria-label="Breadcrumb"[^>]*>[\s\S]*?<\/nav>/);
   return match ? match[0] : null;
+}
+
+// ─── The example form's fields ───────────────────────────────────────────────
+
+/** What each field of a hero's example form asks a browser for, by its name: `autocomplete`. */
+async function wordsOf(type, options) {
+  const { engine } = makeEngine();
+  const demo = JSON.stringify({ enabled: true, type, options });
+  const $ = cheerio.load(await engine.parseAndRender(`{% section "marketing/hero" %}\ndemo: ${demo}\n{% endsection %}`, SITE));
+  const fields = $('#hero-demo-form').find('input, select, textarea').toArray();
+
+  return Object.fromEntries(fields.map((field) => [field.attribs.name, field.attribs.autocomplete]));
 }
 
 // ─── The example form, sent ──────────────────────────────────────────────────
@@ -206,6 +219,36 @@ demo:
     assert.ok(page.includes('for="hero-demo-industry"') && page.includes('id="hero-demo-industry"'), 'select is labelled by a for/id pair');
     assert.ok(page.includes('for="hero-demo-message"') && page.includes('id="hero-demo-message"'), 'textarea is labelled by a for/id pair');
     assert.ok(/<button type="submit"[^>]*>[\s\S]*?Get quote/.test(page), 'submit button carries its accessible name');
+  });
+
+  // ─── What the example form's fields ask for ──────────────────────────────────
+  test('the brand names what each field asks for, in the one-field demo and in the form', async () => {
+    assert.deepStrictEqual(await wordsOf('input', { name: 'company', input_type: 'text', autocomplete: 'organization' }), { company: 'organization' });
+    assert.deepStrictEqual(await wordsOf('form', {
+      fields: [
+        { name: 'company', type: 'text', autocomplete: 'organization' },
+        { name: 'account', type: 'email', autocomplete: 'username' },
+        { name: 'where', type: 'select', autocomplete: 'country' },
+        { name: 'street', type: 'textarea', autocomplete: 'street-address' },
+      ],
+    }), { company: 'organization', account: 'username', where: 'country', street: 'street-address' });
+  });
+
+  test('where the brand names nothing, an email, a phone and a link say their type, and any other field says off', async () => {
+    for (const [type, word] of [['email', 'email'], ['tel', 'tel'], ['url', 'url'], ['text', 'off']]) {
+      assert.deepStrictEqual(await wordsOf('input', { name: 'answer', input_type: type }), { answer: word });
+    }
+    assert.deepStrictEqual(await wordsOf('form', {
+      fields: [
+        { name: 'mail', type: 'email' },
+        { name: 'phone', type: 'tel' },
+        { name: 'site', type: 'url' },
+        { name: 'company', type: 'text' },
+        { name: 'city' },
+        { name: 'industry', type: 'select' },
+        { name: 'message', type: 'textarea' },
+      ],
+    }), { mail: 'email', phone: 'tel', site: 'url', company: 'off', city: 'off', industry: 'off', message: 'off' });
   });
 
   // ─── demo.placement ──────────────────────────────────────────────────────────

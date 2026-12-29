@@ -13,7 +13,7 @@ const jetpack = require('fs-jetpack');
 // The machine registry is per-machine state: this file's runs write into a temp home
 require('../../lib/machine-floor.js');
 
-const { SERVICE_ORDER } = require('../../../src/config.js');
+const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
 const { runManage } = require('../../../src/manage.js');
 const { CloudflareAPI } = require('../../../src/services/edge/lib/cloudflare-api.js');
 const { SendGridAPI } = require('../../../src/services/campaigns/lib/sendgrid-api.js');
@@ -23,8 +23,8 @@ const { MetaMarketingAPI } = require('../../../src/services/analytics/lib/meta-a
 const { operationsOf, ended } = require('../../lib/changes.js');
 const { CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
 const {
-  DOMAIN, ZONE, ACCOUNT_ID, ROUTING, brandConfig, fakeApi, mailRouting, cloudflareFetch, stageZoneRun,
-  runService, convergedResponses, rumResponses, forbidden, missingRuleset, unconfirmedInbox, missingPermissionsSaid, missingPermissionsOf,
+  DOMAIN, ZONE, ACCOUNT_ID, ROUTING, tmpRoot, brandConfig, fakeApi, mailRouting, cloudflareFetch, stageZoneRun,
+  convergedResponses, rumResponses, forbidden, missingRuleset, unconfirmedInbox, missingPermissionsSaid, missingPermissionsOf,
 } = require('../../lib/edge-fixture.js');
 const { installedMachine } = require('../../lib/fake-claude.js');
 
@@ -206,9 +206,15 @@ describe('key-permissions', () => {
     const { mock } = t.mock.method(globalThis, 'fetch', cloudflareFetch(account));
     const env = ownEnv({ CLOUDFLARE_TOKEN: 'cfut_made-up', OMEGA_NON_INTERACTIVE: '1' });
 
-    // No client is handed in, so the service asks with its real one
-    const result = await runService(config, undefined, { env });
-    assert.deepStrictEqual([result.failed, ended(result).includes('failed')], [undefined, false], 'the account took every write');
+    // No client is handed in, so each service asks with its real one. One `brand` is what makes them one run
+    const run = {
+      brandId: 'fixture-brand', brandRoot: tmpRoot(), brandConfig: config, brand: { id: 'fixture-brand', config, targets: [] },
+      targets: [], options: { env }, serviceData: {},
+    };
+    for (const name of ['edge', 'domain']) {
+      const result = await require(`../../../src/services/${name}/index.js`).run({ ...run, operations: OPERATIONS[name] });
+      assert.deepStrictEqual([result.failed, ended(result).includes('failed')], [undefined, false], `the account took every write of ${name}`);
+    }
 
     // The same calls again, each refused
     mock.mockImplementation(cloudflareFetch(fakeApi({ responses: Object.fromEntries(account.calls.map(({ method, endpoint }) => [`${method} ${endpoint}`, forbidden])) })));

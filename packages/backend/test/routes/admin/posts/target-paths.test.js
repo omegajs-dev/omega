@@ -15,11 +15,12 @@ const jetpack = require('fs-jetpack');
 
 const { omegaOn } = require('../../../lib/_staged-omega.js');
 const {
+  DEPLOYED,
   ONE_WEBSITE,
   TWO_WEBSITES,
   EXISTING_POST,
   answerOf,
-  callOf,
+  answeredAs,
   cmsOmega,
   githubDouble,
   postFile,
@@ -98,6 +99,24 @@ describe('CMS routes: every commit lands inside the web target', () => {
     assert.strictEqual(github.calls.length, 0, 'nothing may reach GitHub before the target is known');
   });
 
+  // Its twin on a local backend is in local.test.js
+  for (const postPath of ['../../../../../.github/workflows', 'guest/../..', 'a//b', '/guest', 'guest/', './guest', 'a/./b']) {
+    test(`create refuses the postPath ${postPath} with a 400, before a picture is downloaded or GitHub is asked`, async () => {
+      const github = githubDouble();
+
+      await assert.rejects(createAgainst(ONE_WEBSITE, { postPath }, { github }), { code: 400, message: 'Invalid path: it must stay inside targets/web' });
+      assert.deepStrictEqual([github.pictures, github.calls], [[], []]);
+    });
+  }
+
+  test('create-with-an-empty-postPath-answers-the-path-the-list-and-the-delete-know-it-by', async () => {
+    const { sent, calls } = await createAgainst(ONE_WEBSITE, { postPath: '' });
+    const file = 'targets/web/src/_posts/2026/2026-01-14-a-post.md';
+
+    assert.strictEqual(sent.code, 200, `the create should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.deepStrictEqual([sent.body.path, committedTree(calls).at(-1).path], [file, file]);
+  });
+
   test('edit-writes-the-post-back-to-the-path-it-was-read-from', async () => {
     const { sent, calls } = await editAgainst(EXISTING_POST);
 
@@ -167,7 +186,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
 
     jetpack.write(path.join(sandbox, 'package.json'), { name: 'sandbox-backend', version: '1.0.0' });
 
-    const omega = omegaOn({ cwd: sandbox }, ownEnv({ OMEGA_HOME: mkTmp('cms-sandbox-home-') }));
+    const omega = omegaOn({ cwd: sandbox }, ownEnv({ ...DEPLOYED, OMEGA_HOME: mkTmp('cms-sandbox-home-') }));
     const run = await writeAgainst(omega, { path: 'src/_posts/2026/guest/2026-01-14-a-post.md', content: 'post' });
 
     assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
@@ -226,10 +245,8 @@ describe('CMS routes: the address names the one post that is written', () => {
 
 describe('CMS routes: a create commits to main only when there is no master', () => {
   test('a look for master that GitHub refuses is a 500 with the reason, and nothing is written, though there is a main', async () => {
-    const github = githubDouble();
-    const isMaster = headOf('master');
-    const fetch = async (url, init) => (isMaster(callOf(url, init)) ? refuse(401, 'Bad credentials')() : github.fetch(url, init));
-    const { sent, calls } = await createAgainst(ONE_WEBSITE, {}, { github: { ...github, fetch } });
+    const github = answeredAs(githubDouble(), headOf('master'), refuse(401, 'Bad credentials'));
+    const { sent, calls } = await createAgainst(ONE_WEBSITE, {}, { github });
 
     assert.strictEqual(sent.code, 500, JSON.stringify(sent.body));
     assert.ok(sent.body.includes('Bad credentials'), sent.body);

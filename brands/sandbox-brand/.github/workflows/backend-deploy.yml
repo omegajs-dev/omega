@@ -59,7 +59,8 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Room for the deploy's ten tries, a minute apart, on a project whose events Google still sets up
+    timeout-minutes: 60
     steps:
       # Shallow on purpose: nothing in a backend deploy reads git HISTORY.
       - name: Checkout

@@ -170,7 +170,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
 
           <div class="mb-3">
             <label for="subject" class="form-label fw-semibold">Subject <span class="text-danger">*</span></label>
-            <select class="form-select" id="subject" name="subject" required>
+            <select class="form-select" id="subject" name="subject" autocomplete="off" required>
               <option value="">Choose a topic...</option>
               <option value="general">General inquiry</option>
               <option value="support">Technical support</option>
@@ -185,6 +185,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
             <label for="message" class="form-label fw-semibold">Message <span class="text-danger">*</span></label>
             <textarea class="form-control" id="message" name="message" rows="5"
               placeholder="Tell us how we can help you..."
+              autocomplete="off"
               minlength="10"
               maxlength="5000"
               required></textarea>

@@ -31,12 +31,14 @@ Where this file and a comp disagree, this file wins (it encodes Ian's latest wor
 ## Token sheet (values from draft-2; token NAMES are the stable contract)
 
 Light (warm paper):
-`ground #f5f5f4 · surface #ffffff · surface-2 #f6f6f5 · ink #1a1a19 · muted #6d6d6c · faint #a1a19e · line #e8e8e6 · line-strong #d8d8d5`
+`ground #f5f5f4 · surface #ffffff · surface-2 #ececeb · ink #1a1a19 · muted #6a6a69 · faint #a1a19e · line #e8e8e6 · line-strong #d8d8d5`
 
 Dark (neutral charcoal, de-blued):
 `ground #0d0d0e · surface #151516 · surface-2 #1d1d1f · ink #ebebea · muted #9f9fa0 · faint #6c6c6e · line #262628 · line-strong #333336`
 
-Amendment (2026-07-31, [#152](https://github.com/omegajs-dev/omega/issues/152)): light `surface-2` re-valued `#f6f6f5` to `#ececeb` — the draft value was one point off the ground and invisible when painted on it; light elevation recesses, so the second tier goes darker. Reasoning and the twins that move with it: `docs/shared/theming.md` "The three surface tiers".
+- Two light values are not the draft's:
+  - `surface-2` is darker than the page, since light elevation recesses, so what is painted in it can be seen there. The tiers and the twins that move with it: `docs/shared/theming.md` "The three surface tiers".
+  - `muted` is the gray for words, and reads at 4.5 to 1 on `surface-2` too: `docs/shared/theming.md` "Fields and gray words".
 
 - Accent: a single hue, from `brand.color`, in a light and a dark variant. `composeBrandTokens` derives its hover, subtle and ring shades.
   - The default (playground) is `#2563eb` light and `#5484ef` dark, the "ocean" of draft 1.
@@ -82,8 +84,8 @@ Ink on paper. Glassy nav (transparent until scroll → blur + hairline; ink CTA)
 
 - **Tier 1 — customize classy from your target's `main.scss`** (most consumers stay here):
   - `omega.json5 → brand.color` recolors every accent surface at build time (zero CSS).
-  - Sass knobs: `@use 'omega:main' with ($font-family-sans-serif: …, $border-radius: …)`: every `_config.scss` var ships `!default`.
-  - Token overrides: redefine any `--omega-*` custom property in `:root` / `[data-bs-theme=dark]` for surgical re-vibing (grays, radii, speed, type presets, density).
+  - Sass knobs: `@use 'omega:main' with ($headings-font-weight: …, $border-radius: …)`: every `_config.scss` var ships `!default`.
+  - Token overrides: redefine any `--omega-*` custom property for surgical re-vibing (grays, radii, speed, fonts). Which selector each needs: `docs/shared/theming.md` "Consumer customization".
 - **Tier 2 — build your own theme**: fork `themes/_template`, same layer chain; classy remains the fall-through reference.
 - **Stable API line (don't churn once consumers exist):** token NAMES, `_config.scss` variable names, shell markup contract, `_includes` section names. Everything behind that line (partial internals, exact values) stays freely iterable.
 

@@ -1,7 +1,8 @@
-// Bootstrap, with the accent tokens where it would bake $primary. Every theme's _config.scss
-// forwards this file, and a value a theme or a brand passes in its own `with (...)` wins.
+// Bootstrap's variables and mixins, with the accent tokens where it would bake $primary. Every
+// theme's _config.scss forwards this file, and a value a theme or a brand passes in its own
+// `with (...)` wins. It writes no css, so any sheet can read it: the rules are _rules.scss.
 
-@forward './scss/bootstrap.scss' with (
+@forward './values' with (
   // Active items carry words, so they take the brand's own color
   $component-active-bg: var(--omega-accent-fill) !default,
   $component-active-color: var(--omega-accent-ink) !default,
@@ -18,6 +19,9 @@
   // Bootstrap mixes these two with a Sass color function, which stops on a token.
   $input-focus-border-color: var(--omega-accent) !default,
   $form-range-thumb-active-bg: #fff !default,
+
+  // The hint in an empty field: the field's own words, paler, so it is read wherever the field stands
+  $input-placeholder-color: color-mix(in srgb, currentcolor 72%, transparent) !default,
 
   // The slider's white handle, in every state (overrides/_form-range.scss)
   $form-range-thumb-bg: #fff !default,

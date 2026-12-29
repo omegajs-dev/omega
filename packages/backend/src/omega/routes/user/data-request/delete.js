@@ -1,4 +1,5 @@
 import { mailName } from '../../../libraries/email/constants.js';
+import { latestRequest } from './_latest.js';
 
 /**
  * DELETE /user/data-request - Cancel a pending data request
@@ -13,34 +14,24 @@ export default async ({ ctx, omega, user }) => {
   }
 
   const uid = user.auth.uid;
+  const request = await latestRequest(omega, uid);
 
-  // Get the most recent request
-  const mostRecentSnapshot = await admin.firestore()
-    .collection('data-requests')
-    .where('owner', '==', uid)
-    .orderBy('metadata.created.timestampUNIX', 'desc')
-    .limit(1)
-    .get();
-
-  if (mostRecentSnapshot.empty || mostRecentSnapshot.docs[0].data().status !== 'pending') {
+  if (request?.status !== 'pending') {
     return ctx.respond('No pending data request found.', { code: 404 });
   }
 
-  const requestDoc = mostRecentSnapshot.docs[0];
-  const request = requestDoc.data();
-
   // Delete the request document
-  await admin.firestore().doc(`data-requests/${requestDoc.id}`).delete();
+  await admin.firestore().doc(`data-requests/${request.id}`).delete();
 
-  ctx.log(`Data request cancelled: ${requestDoc.id} for user ${uid}`);
+  ctx.log(`Data request cancelled: ${request.id} for user ${uid}`);
 
   // Before the answer: a function that has answered may send nothing more
-  await sendCancellationEmail(ctx, user, requestDoc.id);
+  await sendCancellationEmail(ctx, user, request.id);
 
   // Never printed: it holds the person's own words
   return ctx.respond({
     message: 'Your data request has been cancelled.',
-    request: { ...request, id: requestDoc.id },
+    request,
   }, { log: false });
 };
 

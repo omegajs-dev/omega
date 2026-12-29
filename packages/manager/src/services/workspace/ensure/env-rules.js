@@ -8,7 +8,7 @@
  * config and every target view. OMEGA's own keys are the env-keys op's, so
  * only what the config adds is named. It WARNS and never fails, judges the
  * resolved cascade in the run's env, names the BRAND-LEVEL key, and asks the
- * signing tree first for a desktop target and a backend, as the repo service does.
+ * signing tree first for a desktop target and a backend, as the disperse service does.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -26,7 +26,7 @@ const TARGETLESS = new Set(ENV_SCHEMA.filter((entry) => entry.name && entry.targ
  * The env a target's rules are judged against. A desktop target's CSC_LINK and
  * APPLE_API_KEY and a backend's push keys come from the signing tree when nobody
  * typed them, so they are derived here too, or this op would call missing a key the
- * repo service publishes. Over a COPY: every later service reads the run's env.
+ * disperse service publishes. Over a COPY: every later service reads the run's env.
  *
  * @param {string} type - The target's framework type.
  * @param {string} targetDir - The target root, whose brand names the tree.

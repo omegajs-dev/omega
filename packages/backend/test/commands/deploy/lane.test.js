@@ -7,8 +7,8 @@
  * The bare verb dispatches and stages nothing; `--direct` is the firebase lane,
  * unchanged; a brand monorepo's target dispatches the composed
  * `backend-deploy.yml` at the brand root. Offline by construction: `--dry-run`
- * sends nothing, the `firebase` and `gcloud` on PATH are stand-ins that note how
- * they were run, and npm reads a registry on this machine.
+ * sends nothing, `firebase`, `gcloud` and Google's answer about the images are
+ * stand-ins that note how they were asked, and npm reads a registry of this machine.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,7 +16,7 @@ const path = require('node:path');
 const DEPLOY = require.resolve('../../../dist/cli/commands/deploy.js');
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, captureConsole, withOrigin, assertStubsLoaded } = require('@omega.js/backend/test');
-const { targetDir, runDeploy } = require('../../lib/_deploy-lane.js');
+const { DEPLOY_ACCOUNT, IMAGE_STORE, targetDir, runDeploy } = require('../../lib/_deploy-lane.js');
 const { omegaOut } = require('../../../dist/vendor/devkit/test/omega-out.js');
 const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
@@ -86,6 +86,18 @@ async function runDispatchedDeploy(t, dir, dispatch = endsGreen, argv = {}, vars
   }
 
   return { handed, prechecked, error, lines: lines.slice(start) };
+}
+
+/** A target of a brand on a domain of its own and a live project, which has an edge key, with `config` and an `.env` over it. */
+function liveTarget({ config = {}, env = '' } = {}) {
+  const { dir } = targetDir({ project: true });
+  const file = path.join(dir, 'config', 'omega.json5');
+  const cloud = { config: { projectId: 'fixture-live' } };
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), cloud, ...config }));
+  fs.writeFileSync(path.join(dir, '.firebaserc'), JSON.stringify({ projects: { default: cloud.config.projectId } }));
+  fs.writeFileSync(path.join(dir, '.env'), env);
+
+  return dir;
 }
 
 describe('deploy lane: the default is a CI dispatch, --direct is the firebase deploy', () => {
@@ -310,20 +322,37 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
   });
 });
 
+describe('--direct asks for the rule that clears old images before it builds', { skip: NO_RECORDED_TOOLS }, () => {
+  const { cleanupPolicies, ...NO_RULE } = IMAGE_STORE;
+  const deploys = ({ shell }) => shell.filter((command) => command.startsWith('firebase deploy')).length;
+
+  for (const [what, store] of [['an image store with no rule', NO_RULE], ['no image store', null]]) {
+    test(`a project with ${what} stops the deploy, which names the command that mends it`, async (t) => {
+      const dir = liveTarget();
+
+      // A stop is an exit code or an error of its own; either way the owner reads its text
+      const run = await runDeploy(t, dir, { direct: true }, { store }).catch(({ message, shell, asked }) => ({ output: message, shell, asked, exitCode: 1 }));
+
+      assert.strictEqual(run.exitCode, 1, run.output);
+      assert.ok(run.output.includes('No rule clears old images in this project, and Firebase would end the deploy in failure. Run npx omega manage --service=cloud at the brand root, then deploy again.'), run.output);
+      assert.strictEqual(deploys(run), 0);
+      assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'index.js')), false, 'nothing was built');
+      assert.strictEqual(run.asked.length, 1);
+      assert.strictEqual(run.asked[0].by, DEPLOY_ACCOUNT, 'Google was asked with the deploy account\'s own key');
+      assert.match(run.asked[0].path, /\/projects\/fixture-live\/locations\/us-central1\/repositories\/gcf-artifacts$/);
+    });
+  }
+
+  test('a rule of the brand\'s own is enough, and a deploy of hosting alone needs none', async (t) => {
+    const own = { ...NO_RULE, cleanupPolicies: { 'keep-ten': { id: 'keep-ten', action: 'KEEP', mostRecentVersions: { keepCount: 10 } } } };
+
+    assert.strictEqual(deploys(await runDeploy(t, liveTarget(), { direct: true }, { store: own })), 1);
+    assert.strictEqual(deploys(await runDeploy(t, liveTarget(), { direct: true, only: 'hosting' }, { store: null })), 1);
+  });
+});
+
 describe('a deploy says when the brand has no edge key yet', () => {
   const LINE = 'This brand has no OMEGA_EDGE_KEY yet. Run npx omega manage, then deploy again.';
-
-  /** A target of a brand on a domain of its own and a live project, which has an edge key, with `config` and an `.env` over it. */
-  function liveTarget({ config = {}, env = '' } = {}) {
-    const { dir } = targetDir({ project: true });
-    const file = path.join(dir, 'config', 'omega.json5');
-    const cloud = { config: { projectId: 'fixture-live' } };
-    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), cloud, ...config }));
-    fs.writeFileSync(path.join(dir, '.firebaserc'), JSON.stringify({ projects: { default: cloud.config.projectId } }));
-    fs.writeFileSync(path.join(dir, '.env'), env);
-
-    return dir;
-  }
 
   /** The lines about the key each lane printed for this brand, once each has gone on to its deploy. */
   async function saidByEachLane(t, brand) {

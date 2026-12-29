@@ -13,13 +13,19 @@
 @use 'omega-desktop' as * with (
   $primary: brand.$primary,
   $dark: #1a1a2e,
-  $classy-bg-dark: #0f0f1a,
-  $classy-bg-dark-secondary: #161628,
-  $classy-bg-dark-tertiary: #1e1e38,
+  $border-radius: 0.5rem,
 );
 
 // The runtime --omega-accent ramp, after the framework import.
 @include brand.ramp;
+
+// The page and a card in dark mode. Each -rgb line is the same color, for Bootstrap's own classes
+:root[data-bs-theme='dark'] {
+  --omega-ground: #0f0f1a;
+  --bs-body-bg-rgb: 15, 15, 26;
+  --omega-surface: #161628;
+  --bs-tertiary-bg-rgb: 22, 22, 40;
+}
 
 // Custom global styles below
 ```
@@ -30,9 +36,11 @@ Compiles to `dist/assets/css/main.bundle.css` (Bootstrap + classy theme + your g
 
 `src/assets/scss/pages/<window>.scss` → `dist/assets/css/components/<window>.bundle.css`, loaded ONLY on that window's page. One file per window (`main.scss`, `settings.scss`, …) — page-specific chrome lives here, shared styles live in the main entry.
 
+- A window's sheet reads the theme's variables with `@use 'config' as *;`, never with `omega-desktop`, which repeats the whole theme: [themes.md § Per-page CSS](themes.md#per-page-css).
+
 ## Theme integration
 
-The `@use 'omega-desktop'` entry pulls in Bootstrap 5 + @omega.js/desktop's classy theme. Appearance (`system`/`light`/`dark`) defaults from `config.theme.appearance` and is applied + kept live on `<html data-bs-theme>` by `omega.theme` (OS-following, runtime-switchable, persisted override, see [themes.md](themes.md)). Theme variables (`$primary`, `$dark`, `$classy-bg-*`, typography, borders) are overridable via the `with (...)` block, and the accent arrives from `brand.color` through the generated `dist/assets/scss/_brand.scss` ([#912](https://github.com/omegajs-dev/omega/issues/912)). See [themes.md](themes.md) for the full variable reference.
+The `@use 'omega-desktop'` entry pulls in Bootstrap 5 + @omega.js/desktop's classy theme. Appearance (`system`/`light`/`dark`) defaults from `config.theme.appearance` and is applied + kept live on `<html data-bs-theme>` by `omega.theme` (OS-following, runtime-switchable, persisted override, see [themes.md](themes.md)). Theme variables (`$dark`, headings, corners) are overridable via the `with (...)` block, the backgrounds and the fonts are tokens set in plain CSS, and the accent arrives from `brand.color` through the generated `dist/assets/scss/_brand.scss` ([#912](https://github.com/omegajs-dev/omega/issues/912)). Every name you can set: [shared/theming.md](../shared/theming.md#what-you-can-set-in-classy).
 
 ## Icon presentation
 

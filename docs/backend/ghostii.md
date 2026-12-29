@@ -2,7 +2,7 @@
 
 The blog system generates and publishes blog posts via the daily `omega_cronDaily` cron job. Two independent paths:
 
-1. **Standalone publisher** — `config.blog` with `enabled: true`: daily cron picks sources, calls the configured platform provider (default: Ghostii AI API), publishes via `admin/post`.
+1. **Standalone publisher** — `config.blog` with `enabled: true`: daily cron picks sources, calls the configured platform provider (default: Ghostii AI API), publishes via `POST /admin/posts`.
 2. **Newsletter-linked articles**, `marketing.newsletter.content.article.enabled`: the newsletter generator expands its lead section into a full blog post via Ghostii. It needs `marketing.newsletter.recurring.enabled: true` too, since no newsletter is generated without it.
 
 This doc covers the standalone publisher. For newsletter integration, see [marketing-campaigns.md](marketing-campaigns.md).
@@ -18,14 +18,14 @@ resolveSources({ count: 1 }) -- unified resolver: random pick + type fallback + 
   |
 provider.writeArticle() -- call provider API (e.g. Ghostii: api.ghostii.ai/write/article)
   |
-provider.publishArticle() -- POST to admin/post -> GitHub commit (passes source URL); nothing on a testing run
+provider.publishArticle() -- POST /admin/posts -> GitHub commit (passes source URL); nothing on a testing run
   |
 trackContentSource() -- Firestore, ONLY for an article that was published
 ```
 
 - **No testing run publishes an article, `--extended` included.** `publishArticle()` then sends nothing and answers `{ post: null, url: null, slug: '', path: null }`.
   - The article is still written for real under `--extended`, and its source stays unused.
-  - The emulator is a testing run too, so the job run by hand there (`POST /admin/hook`) publishes nothing either.
+  - The emulator is a testing run too, so the job run by hand there (`POST /admin/hooks/run`) publishes nothing either.
 
 ### Key files
 
@@ -35,7 +35,7 @@ trackContentSource() -- Firestore, ONLY for an article that was published
 | `src/omega/libraries/content/ghostii.js` | `writeArticle()`, `publishArticle()`, `blocksToPost()` -- Ghostii API client + post transform |
 | `src/omega/libraries/content/feed-parser.js` | `parseFeed()`, `extractArticleContent()` -- RSS/Atom/JSON parser + article extractor |
 | `src/omega/events/cron/daily/blog-auto-publisher.js` | Daily cron: imports from source-resolver, manages harvest loop + provider dispatch |
-| `src/omega/routes/admin/post/post.js` | Publishing endpoint: image download + resize, GitHub commit |
+| `src/omega/routes/admin/posts/post.js` | Publishing endpoint: image download + resize, GitHub commit |
 
 ## Source Types
 
@@ -137,8 +137,8 @@ blog: {
       categories: [],             // topic constraints + output tags
       keywords: [],               // SEO keywords to weave in
       chance: 1.0,                // probability of running (0-1)
-      author: null,               // author slug (null = admin/post default)
-      postPath: 'blog',           // sub-folder under _posts/{year}/
+      author: null,               // author slug (null = the default of /admin/posts)
+      postPath: 'blog',           // sub-folder under _posts/{year}/, no slash at either end
       overrides: {                // per-entry Ghostii API param overrides
         // keywords: ['AI'],
         // length: 'long',        // short | medium | long | comprehensive

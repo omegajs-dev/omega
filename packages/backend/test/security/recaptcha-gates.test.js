@@ -16,7 +16,7 @@ const { productionEnv } = require('../lib/_signal-env.js');
 const { omegaOn } = require('../lib/_staged-omega.js');
 
 const intentHandler = loadHandler(require.resolve('../../dist/omega/routes/payments/intent/post.js'));
-const contactHandler = loadHandler(require.resolve('../../dist/omega/routes/marketing/contact/post.js'));
+const contactHandler = loadHandler(require.resolve('../../dist/omega/routes/marketing/contacts/post.js'));
 
 // Empty, not absent: the boot's .env cascade fills an absent name.
 applyEnv({ RECAPTCHA_SECRET_KEY: '' });

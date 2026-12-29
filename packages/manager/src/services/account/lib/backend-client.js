@@ -6,6 +6,8 @@
  * (which needs the web apiKey). Both backend calls throw on failure, so the change that
  * makes the call is a refused one.
  */
+const { finishWith } = require('../../../lib/run-gates.js');
+
 const AUTH_API_BASE = 'https://identitytoolkit.googleapis.com/v1';
 
 // The answers of a backend that is up to date and will not make THIS account: what it was
@@ -112,14 +114,18 @@ function createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey }) {
      *
      * @param {{ email: string, password: string }} account
      * @returns {Promise<{ uid: string }>}
-     * @throws {Error} Its own words for an account it refuses; else that it has to be deployed first
+     * @throws {Error} Its own words for an account it refuses; else that it has to be deployed
+     *   first, with `notUp: true` when nothing says that a backend is live there at all
      */
     async createAccount({ email, password }) {
       if (!adminKey) {
         throw new Error('there is no OMEGA_ADMIN_KEY in the .env yet: `npx omega manage` makes it, and the backend is deployed with it');
       }
 
-      const deployFirst = (why) => new Error(`the backend at ${apiBaseUrl} made no account (${why}): deploy it first, then run this again`);
+      const deployFirst = (why, notUp = true) => Object.assign(
+        new Error(`the backend at ${apiBaseUrl} made no account (${why}): deploy it first, then ${finishWith('account')}`),
+        { notUp },
+      );
 
       const response = await fetch(`${apiBaseUrl}/omega/admin/users`, {
         method: 'POST',
@@ -137,7 +143,8 @@ function createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey }) {
         throw new Error(await response.text());
       }
       if (!response.ok) {
-        throw deployFirst(`HTTP ${response.status}`);
+        // A live backend alone turns the key down: the one it was deployed with is another
+        throw deployFirst(`HTTP ${response.status}`, response.status !== 401);
       }
 
       const { uid } = await response.json();
@@ -146,7 +153,7 @@ function createBackendClient({ authAdmin, apiKey, apiBaseUrl, adminKey }) {
 
     /** Push the user's contact data to all marketing providers. */
     syncMarketingContact(uid) {
-      return callBackend('PUT', '/omega/marketing/contact', uid);
+      return callBackend('PUT', '/omega/marketing/contacts', uid);
     },
   };
 }

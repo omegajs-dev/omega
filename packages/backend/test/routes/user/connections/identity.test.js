@@ -69,7 +69,7 @@ async function tokenize({ source = providerSource(), users = {} } = {}) {
   const thrown = await postRoute({
     ctx: lane.ctx,
     user: {},
-    data: { action: 'tokenize', code: 'auth-code-793', encryptedState },
+    data: { code: 'auth-code-793', encryptedState },
   }).catch((e) => e);
 
   return {

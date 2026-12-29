@@ -2,11 +2,11 @@
  * Test: Firestore Security Rules - User Documents
  *
  * Rules being tested:
- * - Users can read their own document
- * - Users can create/update their own document (non-protected fields only)
+ * - Users can read, create and update their own document (non-protected fields only)
  * - Users cannot read/write other users' documents
  * - Protected fields (auth, connections, roles, flags, subscription, affiliate, api, metadata, activity, usage, owns, consent, trackingConsent, attribution, verifications) cannot be written by users
  * - Neither can a key that would shadow one of User's derived members (plan, profile, ...)
+ * - An admin reads every document and changes a brand's own fields, but no protected field, and deletes no user document
  *
  * @see templates/firestore.framework.rules (compiled into dist/firestore.rules)
  */
@@ -363,65 +363,73 @@ describe('Firestore security rules for user documents', () => {
     );
   });
 
-  // Tests 15–18 write a DEDICATED throwaway doc, never a seeded account:
-  // every suite file shares the emulator's personas, and accounts.basic's
-  // keys and subscription are HTTP-auth fixtures for each file after this.
-  // Test 15: Admin can create a user document
-  test('admin-can-create-user-doc', async () => {
-    const { rules } = await emulator();
-    const db = rules.asAccount('admin');
-    const newUid = '_test-new-user-by-admin';
+  // Tests 15 to 19: an admin's browser. The fields omega keeps change on the backend
+  // alone, which checks the change and logs who made it. Each works on a record of
+  // its own, never a seeded account's: every file after this one signs in with those.
 
-    // Should succeed - admin can create any user doc. The _test. email
-    // prefix keeps this doc blocked at the marketing validation layer
-    // (never reaches SendGrid/Beehiiv) even though a raw rules-context
-    // Firestore write fires no auth events anyway.
-    await rules.expectSuccess(
-      db.doc(`users/${newUid}`).set({
-        auth: { uid: newUid, email: '_test.new-user-by-admin@example.com' },
-        roles: {},
-        subscription: { product: { id: 'basic' }, status: 'active' },
-      })
-    );
+  /** Somebody's record, written past the rules, and its path. */
+  async function recordOf(name) {
+    const { firestore } = await emulator();
+    const path = `users/_test-rules-admin-${name}`;
+
+    await firestore.set(path, {
+      auth: { uid: `_test-rules-admin-${name}`, email: `_test.rules-admin-${name}@example.com` },
+      roles: { betaTester: true },
+      subscription: { product: { id: 'basic' }, status: 'active' },
+      xp: { total: 1 },
+    });
+
+    return path;
+  }
+
+  // Test 15: an admin cannot write a field omega keeps, on any record
+  test('admin-cannot-write-a-field-omega-keeps', async () => {
+    const { accounts, rules } = await emulator();
+    const db = rules.asAccount('admin');
+
+    for (const path of [await recordOf('fields'), `users/${accounts.admin.uid}`]) {
+      for (const field of ['roles', 'subscription', 'usage']) {
+        await rules.expectFailure(db.doc(path).set({ [field]: { byTheRulesSuite: true } }, { merge: true }));
+      }
+    }
   });
 
-  // Test 16: Admin can write any user's document
-  test('admin-can-write-any-user-doc', async () => {
+  // Test 16: nor make a record that holds one
+  test('admin-cannot-make-a-record-with-a-field-omega-keeps', async () => {
     const { rules } = await emulator();
     const db = rules.asAccount('admin');
 
-    // Should succeed - admin can write any user doc
-    await rules.expectSuccess(
-      db.doc('users/_test-new-user-by-admin').set({
-        profile: { updatedByAdmin: true },
-      }, { merge: true })
-    );
+    await rules.expectFailure(db.doc('users/_test-rules-admin-made').set({ roles: { admin: true }, xp: { total: 1 } }));
   });
 
-  // Test 17: Admin can write protected fields
-  test('admin-can-write-protected-fields', async () => {
+  // Test 17: nor delete one, which would leave a sign-in with no record
+  test('admin-cannot-delete-a-record', async () => {
     const { rules } = await emulator();
     const db = rules.asAccount('admin');
 
-    // Should succeed - admin can write protected fields
-    await rules.expectSuccess(
-      db.doc('users/_test-new-user-by-admin').set({
-        roles: { premium: true },
-        subscription: { product: { id: 'pro' }, status: 'active' },
-      }, { merge: true })
-    );
+    await rules.expectFailure(db.doc(await recordOf('deleted')).delete());
   });
 
-  // Test 18: Admin can delete a user document
-  test('admin-can-delete-user-doc', async () => {
+  // Test 18: a field of the brand's own is theirs to change, the record sent along as it was
+  test('admin-can-write-a-field-of-the-brand', async () => {
+    const { rules, firestore } = await emulator();
+    const db = rules.asAccount('admin');
+    const path = await recordOf('brand');
+
+    await rules.expectSuccess(db.doc(path).set({ ...await firestore.get(path), xp: { total: 500 } }));
+
+    assert.deepStrictEqual((await firestore.get(path)).xp, { total: 500 });
+  });
+
+  // Test 19: and every other collection stays an admin's
+  test('admin-can-write-and-delete-in-another-collection', async () => {
     const { rules } = await emulator();
     const db = rules.asAccount('admin');
+    const doc = db.doc('rules-suite-notes/by-admin');
 
-    // Should succeed - admin can delete any user doc (the throwaway
-    // created in test 15, which also cleans it up)
-    await rules.expectSuccess(
-      db.doc('users/_test-new-user-by-admin').delete()
-    );
+    await rules.expectSuccess(doc.set({ roles: { admin: true }, text: 'A note' }));
+    await rules.expectSuccess(doc.get());
+    await rules.expectSuccess(doc.delete());
   });
 
   // The framework's users rule declares `create, update` and no delete (the

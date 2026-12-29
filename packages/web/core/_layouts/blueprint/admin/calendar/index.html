@@ -49,7 +49,7 @@ config:
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
-        <form id="campaign-editor-form" novalidate data-form-state="initializing" onsubmit="return false">
+        <form id="campaign-editor-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
 
           <!-- Campaign Type -->
           <h6 class="mb-3">
@@ -172,6 +172,8 @@ config:
                          class="form-control"
                          id="campaign-discount-code"
                          name="campaign.discountCode"
+                         autocapitalize="characters"
+                         spellcheck="false"
                          placeholder="e.g. UPGRADE15">
                 </div>
               </div>
@@ -216,6 +218,8 @@ config:
                      class="form-control"
                      id="campaign-push-tags"
                      name="campaign.filters.tags"
+                     autocapitalize="none"
+                     spellcheck="false"
                      placeholder="e.g. premium, active">
             </div>
 
@@ -228,6 +232,8 @@ config:
                      class="form-control"
                      id="campaign-push-owner"
                      name="campaign.filters.owner"
+                     autocapitalize="none"
+                     spellcheck="false"
                      placeholder="User UID for targeted test send">
             </div>
           </div>
@@ -454,6 +460,8 @@ config:
                    class="form-control"
                    id="campaign-lists"
                    name="campaign.lists"
+                   autocapitalize="none"
+                   spellcheck="false"
                    placeholder="Leave empty for default brand list">
           </div>
 
@@ -466,6 +474,8 @@ config:
                    class="form-control"
                    id="campaign-segments"
                    name="campaign.segments"
+                   autocapitalize="none"
+                   spellcheck="false"
                    placeholder="e.g. subscription_free, lifecycle_30d">
             <small class="form-text text-muted">SSOT keys: subscription_free, subscription_paid, subscription_trialing, subscription_cancelled, subscription_churned_trial, subscription_churned_paid, lifecycle_7d, lifecycle_30d, engagement_active_30d, engagement_inactive_90d, etc.</small>
           </div>
@@ -479,6 +489,8 @@ config:
                    class="form-control"
                    id="campaign-exclude-segments"
                    name="campaign.excludeSegments"
+                   autocapitalize="none"
+                   spellcheck="false"
                    placeholder="e.g. subscription_paid, subscription_trialing">
           </div>
 
@@ -499,6 +511,8 @@ config:
                        class="form-control"
                        id="campaign-group"
                        name="campaign.group"
+                       autocapitalize="none"
+                       spellcheck="false"
                        placeholder="e.g. marketing">
               </div>
               <div class="col-md-6">
@@ -510,6 +524,8 @@ config:
                        class="form-control"
                        id="campaign-categories"
                        name="campaign.categories"
+                       autocapitalize="none"
+                       spellcheck="false"
                        placeholder="e.g. marketing, q1-launch">
               </div>
             </div>

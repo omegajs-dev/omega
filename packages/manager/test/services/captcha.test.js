@@ -426,6 +426,22 @@ describe('captcha', () => {
     }
   });
 
+  test('site-key: (s) at the wait for the domains = later, so nothing is stamped and the step warns with the command', async (t) => {
+    t.mock.method(opener, 'openExternal', async () => true);
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+    const brandRoot = makeBrandRoot(fixtureConfigSource());
+
+    const run = runService(brandConfig(), { recaptcha: fakeRecaptcha(), brandRoot });
+    await tty.answer('Press Enter to open the reCAPTCHA console', '\r');
+    await tty.answer('(enter)=done, (s)=skip', 's');
+    const result = await run;
+
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.warned[0].reason, /finish it with npx omega manage --service=captcha$/);
+    assert.doesNotMatch(readConfigSource(brandRoot), /domainsConfirmed/);
+  });
+
   test('site-key: a stamp for a different domain still re-prompts', async (t) => {
     // The narrowing must not swallow a genuinely changed brand.url
     const api = fakeRecaptcha();

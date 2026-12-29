@@ -218,6 +218,43 @@ describe('auth (main, unit)', () => {
       return omega.auth.getIdToken();
     }), (token) => assert.strictEqual(token, null));
 
+    // A window hands main the uid of its person beside what it asks for: main can be somebody else's by then.
+    test('a call of main\'s that names another person than its session is of is refused, and nothing is sent; one that names its own, or nobody, goes out', async () => {
+      const { auth } = omega;
+      const own = auth._firebaseAuth;
+      const sentAs = [];
+      const server = require('node:http').createServer((request, response) => {
+        sentAs.push(request.headers.authorization ?? null);
+        response.setHeader('content-type', 'application/json');
+        response.end('{}');
+      });
+      await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+      const address = `http://127.0.0.1:${server.address().port}/notes`;
+      const said = (asking) => asking.then(() => null, ({ code, message }) => ({ code, message }));
+      auth._firebaseAuth = stagedSession({ uid: 'bob', getIdToken: async () => 'token-of-bob' });
+
+      try {
+        const refused = await Promise.all([
+          said(omega.request(address, { method: 'POST', body: {}, uid: 'ada' })),
+          said(auth.getIdToken(false, 'ada')),
+          said(auth.sessionUser('ada')),
+        ]);
+        const sentThen = sentAs.length;
+        await omega.request(address, { method: 'POST', body: {}, uid: 'bob' });
+        await omega.request(address, { method: 'POST', body: {} });
+        return { refused, sentThen, sentAs };
+      } finally {
+        auth._firebaseAuth = own;
+        server.closeAllConnections();
+        await new Promise((resolve) => { server.close(resolve); });
+      }
+    }, ({ refused, sentThen, sentAs }) => {
+      const changed = { code: 'person-changed', message: 'Somebody else is signed in now, so nothing was sent. Check who is signed in and try again.' };
+      assert.deepStrictEqual(refused, [changed, changed, changed]);
+      assert.strictEqual(sentThen, 0);
+      assert.deepStrictEqual(sentAs, ['Bearer token-of-bob', 'Bearer token-of-bob']);
+    });
+
     test('signInWithCustomToken hands every window the token it signed in with, and rejects with the Firebase error telling none', () => (
       withSignIn({ omega, waitFor }, async ({ refusal }) => {
         const { auth, ipc } = omega;

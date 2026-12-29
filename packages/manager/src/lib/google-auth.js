@@ -16,12 +16,12 @@ const fs = require('node:fs');
 const chalk = require('chalk').default;
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { googleScopes, heldFile, noteMissing, permissionById, refusedCall } = require('@omega.js/config');
+const { GOOGLE_TOKEN_URL } = require('@omega.js/devkit/google-token');
 const { replacePrivateJson } = require('@omega.js/devkit/write-json');
 const { isInteractive, getPromptStreams, openOrPrint } = require('@omega.js/devkit/prompt');
 
 const { callText } = require('./key-permissions.js');
 
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 
 // A headless consent gate is a PENDING HUMAN STEP, not a failure: the

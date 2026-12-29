@@ -8,16 +8,18 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const { refusedCall } = require('@omega.js/config');
 const { DEFAULTS } = require('../../../src/config.js');
 const { CloudflareAPI } = require('../../../src/services/edge/lib/cloudflare-api.js');
 const { buildRequiredRecords } = require('../../../src/services/edge/lib/dns-records-helpers.js');
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { operationsOf, ended, wordsOf, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
+const { throughWaits } = require('../../lib/cloud-fixture.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 const {
-  DOMAIN, ZONE, ROUTING, brandConfig, fakeApi, dnsZone, mailRouting, cloudflareFetch, handlerContext, runService, runOnly, convergedResponses, rumResponses,
-  apiError, forbidden, serverError, missingRuleset, unconfirmedInbox,
-} = require('../../lib/edge-fixture.js');
+  DOMAIN, ZONE, brandConfig, fakeApi, dnsZone, cloudflareFetch, handlerContext, runService, runOnly, convergedResponses, rumResponses,
+  apiError, forbidden, serverError, missingRuleset,
+} =require('../../lib/edge-fixture.js');
 const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 // Tests must never see a real token from the shell environment
@@ -41,11 +43,30 @@ const SENDGRID_DOMAINS = [{
   },
 }];
 
-/** Fake SendGrid client — the two reads dns-records makes. */
-function fakeSendgrid({ domains = SENDGRID_DOMAINS, links = [] } = {}) {
+/** The two aliases SendGrid looks for behind the brand's link address, as the zone holds them until it is confirmed. */
+const LINK_RECORDS = [
+  { id: 'rec-link', type: 'CNAME', name: `emailurl.${DOMAIN}`, content: 'sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid URL tracking' },
+  { id: 'rec-owner', type: 'CNAME', name: `123.${DOMAIN}`, content: 'sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid URL branding' },
+];
+
+/** The brand's entry in SendGrid's list of link addresses, confirmed or not: the list tells what the last check found. */
+const brandedLink = (valid) => ({
+  id: 333,
+  domain: DOMAIN,
+  subdomain: 'emailurl',
+  valid,
+  dns: {
+    domain_cname: { host: LINK_RECORDS[0].name, data: 'sendgrid.net', type: 'cname', valid },
+    owner_cname: { host: LINK_RECORDS[1].name, data: 'sendgrid.net', type: 'cname', valid },
+  },
+});
+
+/** Fake SendGrid client: the two reads dns-records makes, and `check`, what SendGrid answers when it is asked to look at a link's records. */
+function fakeSendgrid({ domains = SENDGRID_DOMAINS, links = [], check = (id) => ({ id, valid: false }) } = {}) {
   return {
     getAuthenticatedDomains: async () => (typeof domains === 'function' ? domains() : domains),
     getBrandedLinks: async () => (typeof links === 'function' ? links() : links),
+    validateBrandedLink: async (id) => check(id),
   };
 }
 
@@ -108,14 +129,6 @@ const zoneWithMail = (config, ...servers) => dnsZone([
   ...servers.map((content, index) => ({ id: `mail-${index}`, type: 'MX', name: DOMAIN, content, priority: 10, comment: 'Fixture mail' })),
 ]);
 
-/** The mail routing of a zone that never had it, and the rule a run may make there. */
-const neverHadMail = () => ({
-  ...mailRouting(),
-  [`GET ${ROUTING}/rules`]: [],
-  [`GET ${ROUTING}/rules/catch_all`]: { enabled: false },
-  [`POST ${ROUTING}/rules`]: {},
-});
-
 /** The brand's config with Cloudflare as the mailbox provider and one address to forward. */
 function mailConfig() {
   const config = brandConfig();
@@ -125,11 +138,10 @@ function mailConfig() {
 }
 
 /**
- * Three reads whose failure must not pass for "off" or "not set", by step: the read,
+ * Two reads whose failure must not pass for "off" or "not set", by step: the read,
  * and what the zone answers so that the step has something to write.
  */
 const READS = {
-  'email-routing': { read: `GET ${ROUTING}`, zone: () => neverHadMail() },
   'speed-scheduled-tests': {
     read: `GET /zones/zone-1/speed_api/schedule/${encodeURIComponent(`https://${DOMAIN}`)}`,
     zone: (responses) => DRIFTED['speed-scheduled-tests'](responses),
@@ -156,7 +168,6 @@ function emptyZoneResponses(config) {
     ...Object.fromEntries(phases.map((read) => [read, missingRuleset])),
     ...rumResponses({ sites: [] }),
     'GET /zones/zone-1/dns_records': [],
-    ...neverHadMail(),
   };
 }
 
@@ -364,7 +375,7 @@ describe('edge', () => {
     assert.deepStrictEqual(api.mutations(), []);
     assert.deepStrictEqual([...new Set(ended(result))], ['planned']);
     assert.deepStrictEqual([...new Set(operationsOf(result.changes))], [
-      'dns-records', 'email-routing', 'zone-settings', 'cache-rules', 'rules-managed-transforms', 'rules-redirect',
+      'dns-records', 'zone-settings', 'cache-rules', 'rules-managed-transforms', 'rules-redirect',
       'rules-configuration', 'rules-response-headers', 'rules-security', 'speed-scheduled-tests', 'web-analytics', 'workers',
     ]);
     assert.deepStrictEqual(unsaid(result, lines), []);
@@ -472,7 +483,7 @@ describe('edge', () => {
     assert.strictEqual(emailurl(dnsConfig()).proxied, false, 'and an unanswered read is a NO — a wrong proxy needs a hand edit to undo');
   });
 
-  test('dns-records: the emailurl record follows SendGrid\'s link-branding validity', async () => {
+  test('dns-records: the emailurl record follows SendGrid\'s link-branding validity', async (t) => {
     const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
 
     const run = async (links) => {
@@ -490,8 +501,8 @@ describe('edge', () => {
     const validated = await run([{ domain: DOMAIN, subdomain: 'emailurl', valid: true }]);
     assert.strictEqual(validated.body.proxied, true, 'SendGrid resolved the CNAME — the proxy is safe to turn on');
 
-    const pending = await run([{ domain: DOMAIN, subdomain: 'emailurl', valid: false }]);
-    assert.strictEqual(pending.body.proxied, false, 'still validating — a proxied record would answer with Cloudflare IPs');
+    const pending = await throughWaits(t, () => run([brandedLink(false)]));
+    assert.strictEqual(pending.body.proxied, false, 'not validated: a proxied record would answer with Cloudflare IPs');
 
     const absent = await run([{ domain: 'other-brand.test', subdomain: 'emailurl', valid: true }]);
     assert.strictEqual(absent.body.proxied, false, 'another brand\'s branding says nothing about this one');
@@ -586,10 +597,10 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureDns(handlerContext(brandConfig(), api, { sendgridApi: fakeSendgrid({ links: sendgridDown }) }));
+    const result = await throughWaits(t, () => ensureDns(handlerContext(brandConfig(), api, { sendgridApi: fakeSendgrid({ links: sendgridDown }) })));
 
     assert.strictEqual(result.status, 'warned');
-    assert.match(result.reason, /SendGrid.*503/);
+    assert.match(result.reason, /SendGrid.*503.*finish it with npx omega manage --service=edge$/);
     assert.doesNotMatch([result.reason, ...lines].join('\n'), /has not validated/);
     const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
     assert.strictEqual(created.body.proxied, false, 'nothing says the link is confirmed, so its record stays off the proxy');
@@ -606,7 +617,7 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureDns(handlerContext(brandConfig(), api, { sendgridApi: fakeSendgrid({ links: sendgridDown }) }));
+    const result = await throughWaits(t, () => ensureDns(handlerContext(brandConfig(), api, { sendgridApi: fakeSendgrid({ links: sendgridDown }) })));
 
     assert.strictEqual(result.status, 'warned');
     assert.match(result.reason, /SendGrid.*503/);
@@ -795,50 +806,6 @@ describe('edge', () => {
       assert.deepStrictEqual(operationsOf(result.warned), ['dns-records'], round);
       for (const server of held) assert.ok(result.warned[0].reason.includes(server), `${round}: ${result.warned[0].reason}`);
     }
-  });
-
-  test('email-routing: mail routing is not turned on beside a mail server omega does not know, and the step warns and names it', async () => {
-    const config = mailConfig();
-    const zone = zoneWithMail(config, 'mx.corp-mail.test');
-    const api = fakeApi({ zones: [ZONE], responses: Object.assign(zone.responses, neverHadMail()) });
-
-    const result = await runOnly(['dns-records', 'email-routing'], config, api);
-
-    assert.deepStrictEqual(api.mutations().filter(({ endpoint }) => endpoint.startsWith(ROUTING)), []);
-    assert.deepStrictEqual(mailServers(zone), ['mx.corp-mail.test']);
-    assert.strictEqual(result.failed, undefined);
-    assert.deepStrictEqual(operationsOf(result.warned), ['dns-records', 'email-routing']);
-    assert.match(result.warned[1].reason, /mx\.corp-mail\.test/);
-  });
-
-  for (const [label, held] of [['the zone holds', ['mx.corp-mail.test']], ['this run makes', []]]) {
-    test(`email-routing: mail routing is not turned on beside a mail server the brand writes in dns.records and ${label}, and the step warns and names it`, async () => {
-      const config = mailConfig();
-      config.edge.providers.cloudflare.dns.records = [{ type: 'MX', name: '@', content: 'mx.corp-mail.test', priority: 10, comment: 'Fixture mail' }];
-      const zone = zoneWithMail(config, ...held);
-      const api = fakeApi({ zones: [ZONE], responses: Object.assign(zone.responses, neverHadMail()) });
-
-      const result = await runOnly(['dns-records', 'email-routing'], config, api);
-
-      assert.deepStrictEqual(api.mutations().filter(({ endpoint }) => endpoint.startsWith(ROUTING)), []);
-      assert.ok(mailServers(zone).includes('mx.corp-mail.test'));
-      assert.strictEqual(result.failed, undefined);
-      const waits = result.warned?.find(({ operation }) => operation === 'email-routing');
-      assert.match(waits?.reason ?? '', /mx\.corp-mail\.test/);
-    });
-  }
-
-  test('email-routing: mail routing is not turned on when the zone\'s records may not be read, and the step says so', async () => {
-    const config = mailConfig();
-    const responses = { ...convergedResponses(config), ...neverHadMail(), 'GET /zones/zone-1/dns_records': forbidden };
-    const api = fakeApi({ zones: [ZONE], responses });
-
-    const result = await runOnly(['dns-records', 'email-routing'], config, api);
-
-    assert.deepStrictEqual(api.mutations(), []);
-    assert.deepStrictEqual(operationsOf(result.failed), ['dns-records']);
-    assert.deepStrictEqual(operationsOf(result.warned), ['email-routing']);
-    assert.match(result.warned[0].reason, /DNS records could not be read/);
   });
 
   // ─── A brand's own record ────────────────────────────────────────────────────
@@ -1314,81 +1281,8 @@ describe('edge', () => {
     assert.strictEqual(visitor.enabled, true);
   });
 
-  // ─── Email routing ───────────────────────────────────────────────────────────
-  test('email-routing: provider other than cloudflare makes no API calls', async () => {
-    const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
-    const config = brandConfig();
-    config.domain.email.providers = { squarespace: {} };
-
-    const api = fakeApi();
-    await ensureEmailRouting(handlerContext(config, api));
-
-    assert.strictEqual(api.calls.length, 0);
-  });
-
-  test('email-routing: converged catch-all + rules are a no-op', async () => {
-    const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
-    const config = brandConfig();
-    config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [
-      { from: '*', to: 'inbox@corp.test' },
-      { from: 'support', to: 'help@corp.test' },
-    ];
-
-    const api = fakeApi({
-      responses: {
-        ...mailRouting({ enabled: true }),
-        'GET /zones/zone-1/email/routing/rules': [{
-          tag: 't1', enabled: true,
-          matchers: [{ type: 'literal', field: 'to', value: `support@${DOMAIN}` }],
-          actions: [{ type: 'forward', value: ['help@corp.test'] }],
-        }],
-        'GET /zones/zone-1/email/routing/rules/catch_all': {
-          enabled: true, matchers: [{ type: 'all' }], actions: [{ type: 'forward', value: ['inbox@corp.test'] }],
-        },
-      },
-    });
-
-    await ensureEmailRouting(handlerContext(config, api));
-
-    assert.deepStrictEqual(api.mutations(), []);
-  });
-
-  test('email-routing: a rule to an inbox nobody confirmed is a warning that says so and gets the mail sent, and the other rule is written', async () => {
-    const config = brandConfig();
-    config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }, { from: 'sales', to: 'desk@corp.test' }];
-    const rules = '/zones/zone-1/email/routing/rules';
-
-    const api = fakeApi({
-      zones: [ZONE],
-      responses: {
-        ...mailRouting({ enabled: true }),
-        [`GET ${rules}`]: [],
-        [`POST ${rules}`]: {},
-        'GET /zones/zone-1': { account: { id: 'acct-1' } },
-        'POST /accounts/acct-1/email/routing/addresses': {},
-        [`GET ${rules}/catch_all`]: { enabled: false },
-      },
-      refuse: ({ endpoint, body }) => { if (endpoint === rules && body.actions[0].value.includes('new@corp.test')) unconfirmedInbox(); },
-    });
-
-    const result = await runOnly('email-routing', config, api);
-
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.failed, undefined);
-    assert.deepStrictEqual(operationsOf(result.warned), ['email-routing']);
-    const [waiting, ...others] = result.changes.filter(({ status }) => status === 'waiting');
-    assert.deepStrictEqual(others, []);
-    assert.match(waiting.reason, /confirm|verif/i);
-    assert.match(`${waiting.what} ${waiting.reason}`, /new@corp\.test/);
-    assert.ok(api.call('POST', '/accounts/acct-1/email/routing/addresses'), 'Cloudflare was asked to send its mail');
-    const sent = api.mutations().filter(({ endpoint }) => endpoint === rules).map(({ body }) => body.actions[0].value[0]);
-    assert.ok(sent.includes('desk@corp.test'), sent.join(', '));
-  });
-
   // ─── Speed ───────────────────────────────────────────────────────────────────
-  test('speed-scheduled-tests: inactive zone (nameservers pending) is skipped, not failed', async () => {
+  test('speed-scheduled-tests: a zone that is not active yet ends as a warning that names its command, and as a skip when no test is wanted', async () => {
     const ensureSpeed = require('../../../src/services/edge/ensure/speed-scheduled-tests.js');
     const api = fakeApi({
       responses: {
@@ -1398,8 +1292,15 @@ describe('edge', () => {
       },
     });
 
-    const result = await ensureSpeed(handlerContext(brandConfig(), api));
-    assert.strictEqual(result.status, 'skipped');
+    const wanted = brandConfig();
+    wanted.edge.providers.cloudflare.speedTest = { frequency: 'WEEKLY', region: 'us-central1' };
+    const { status, reason } = await ensureSpeed(handlerContext(wanted, api));
+    assert.strictEqual(status, 'warned');
+    assert.match(reason, /npx omega manage --service=edge$/);
+
+    const unwanted = brandConfig();
+    unwanted.edge.providers.cloudflare.speedTest = false;
+    assert.strictEqual((await ensureSpeed(handlerContext(unwanted, api))).status, 'skipped');
   });
 
   test('zone: pending zone with a manual registrar opens its nameserver page and polls until active', async (t) => {
@@ -1454,144 +1355,98 @@ describe('edge', () => {
     }
   });
 
-  test('email-routing: interactive run opens the dashboard and retries the write once verified', async (t) => {
-    const config = brandConfig();
-    config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }];
-
-    let attempts = 0;
-    const api = fakeApi({
-      zones: [ZONE],
-      responses: {
-        ...mailRouting({ enabled: true }),
-        'GET /zones/zone-1/email/routing/rules': [],
-        'POST /zones/zone-1/email/routing/rules': () => {
-          attempts++;
-          if (attempts === 1) unconfirmedInbox();
-          return {};
-        },
-        'GET /zones/zone-1': { account: { id: 'acct-1' } },
-        'POST /accounts/acct-1/email/routing/addresses': {},
-        'GET /zones/zone-1/email/routing/rules/catch_all': { enabled: false },
-      },
-    });
-    const opened = [];
-    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
-    const tty = openTtyPrompt();
-
-    try {
-      const run = runOnly('email-routing', config, api);
-      await tty.answer('Press Enter to open the Email Routing page', '\r');
-      const result = await run;
-
-      assert.strictEqual(result.status, 'success', 'the rule was made, so nothing waits');
-      assert.ok(ended(result).includes('made'));
-      assert.deepStrictEqual(opened, ['https://dash.cloudflare.com/?to=/:account/email-service/routing']);
-      const asked = api.mutations().filter(({ endpoint }) => endpoint === '/accounts/acct-1/email/routing/addresses');
-      assert.deepStrictEqual(asked.map(({ body }) => body.email), ['new@corp.test'], 'the inbox is asked once');
-      assert.strictEqual(attempts, 2); // initial write + the poll's retry after verification
-    } finally {
-      tty.close();
-    }
-  });
-
-  test('email-routing: an inbox Cloudflare refuses to ask is waited for by nobody, in a terminal too', async (t) => {
-    const config = brandConfig();
-    config.domain.email.providers = { cloudflare: {} };
-    config.domain.email.forwarding = [{ from: 'support', to: 'new@corp.test' }];
-    const rules = '/zones/zone-1/email/routing/rules';
-    const inboxes = '/accounts/acct-1/email/routing/addresses';
-
-    const api = fakeApi({
-      zones: [ZONE],
-      responses: {
-        ...mailRouting({ enabled: true }),
-        [`GET ${rules}`]: [],
-        'GET /zones/zone-1': { account: { id: 'acct-1' } },
-        [`GET ${rules}/catch_all`]: { enabled: false },
-      },
-      refuse: ({ method, endpoint }) => {
-        if (method === 'POST' && endpoint === rules) unconfirmedInbox();
-        if (endpoint === inboxes) forbidden();
-      },
-    });
-    const opened = [];
-    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
-    const tty = openTtyPrompt();
-
-    try {
-      const result = await runOnly('email-routing', config, api);
-
-      assertRefusedAlone(result, 'email-routing', /Authentication error/);
-      assert.match(wordsOf(result, 'failed').join(), /new@corp\.test/);
-      assert.deepStrictEqual(opened, []);
-    } finally {
-      tty.close();
-    }
-  });
-
-  // the flip belongs to THIS walk. SendGrid validates the branded link a
-  // few minutes after the CNAME lands, so an interactive run waits for that
-  // answer and proxies the record in the same pass; skipping keeps it grey.
-  test('dns-records: the run waits for SendGrid\'s validation and proxies emailurl in the SAME walk', async () => {
+  /**
+   * The records step over a zone that holds `records` and a SendGrid that has not confirmed the
+   * brand's link address: only its own check does that, and the list tells it from then on.
+   *
+   * @param {import('node:test').TestContext} t - The case
+   * @param {object} spec
+   * @param {object[]} [spec.records] - What the zone holds at the start
+   * @param {number} [spec.confirmsAt] - The check that finds both records, never by default
+   * @param {Function} [spec.refuse] - Asked at each check, and refuses it by throwing
+   * @returns {Promise<{ result: object, link: object, checks: number, waited: number }>} The step's return,
+   *   the link's record once the run is over, how often SendGrid was asked to look, and how long the run waited
+   */
+  async function confirmLink(t, { records = LINK_RECORDS, confirmsAt = Infinity, refuse = () => {} }) {
+    captureConsole(t);
     const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
-    const config = brandConfig();
-
-    let reads = 0;
-    const api = fakeApi({
-      responses: {
-        'GET /zones/zone-1/dns_records': [],
-        'POST /zones/zone-1/dns_records': { id: 'new' },
+    const zone = dnsZone(records);
+    const waits = [];
+    let checks = 0;
+    const sendgridApi = fakeSendgrid({
+      links: () => [brandedLink(checks >= confirmsAt)],
+      check: (id) => {
+        checks += 1;
+        refuse();
+        return { id, valid: checks >= confirmsAt };
       },
     });
 
-    const tty = openTtyPrompt();
-    try {
-      const run = ensureDns(handlerContext(config, api, {
-        sendgridApi: fakeSendgrid({
-          links: () => {
-            reads += 1;
-            return [{ domain: DOMAIN, subdomain: 'emailurl', valid: reads >= 3 }];
-          },
-        }),
-      }));
+    const result = await throughWaits(t, () => ensureDns(handlerContext(brandConfig(), fakeApi({ responses: zone.responses }), { sendgridApi })), waits);
 
-      await tty.answer('(enter)=check now, (s)=skip', '\r');
-      const result = await run;
+    return { result, link: zone.states.at(-1).find(({ name }) => name === `emailurl.${DOMAIN}`), checks, waited: waits.reduce((sum, ms) => sum + ms, 0) };
+  }
 
-      const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
-      assert.strictEqual(created.body.proxied, true, 'validation landed mid-run — the record is written proxied, not on a rerun');
+  // The flip belongs to THIS walk, and SendGrid looks at a link's records only when it is
+  // asked to: so each look of the wait asks, and the same pass proxies the record.
+  for (const terminal of [true, false]) {
+    test(`dns-records: a run ${terminal ? 'in a terminal' : 'with no terminal'} asks SendGrid to check the link until it confirms it, and proxies emailurl in the SAME walk`, async (t) => {
+      if (terminal) {
+        const tty = openTtyPrompt();
+        t.after(() => tty.close());
+      }
+
+      const { result, link, checks } = await confirmLink(t, { confirmsAt: 3 });
+
+      assert.strictEqual(checks, 3, 'SendGrid was asked to look, again and again');
+      assert.strictEqual(link.proxied, true, 'confirmed mid-run: the record is proxied now, not on a rerun');
       assert.notStrictEqual(result?.status, 'warned', 'nothing is owed to a second run');
-      assert.ok(reads >= 3, 'SendGrid was re-asked on a later tick');
-    } finally {
-      tty.close();
-    }
+    });
+  }
+
+  for (const [what, records] of Object.entries({
+    'holds neither record of the link': [],
+    'holds one of its two records': LINK_RECORDS.slice(0, 1),
+    'proxies one, so SendGrid would see Cloudflare\'s addresses': LINK_RECORDS.map((record) => ({ ...record, proxied: record.id === 'rec-link' })),
+  })) {
+    test(`dns-records: a zone that ${what} is waited for by nobody: the run writes the records and names the command`, async (t) => {
+      const { result, link, checks, waited } = await confirmLink(t, { records, confirmsAt: 1 });
+
+      assert.strictEqual(waited, 0);
+      assert.strictEqual(checks, 0, 'there is nothing for SendGrid to find yet');
+      assert.strictEqual(link.proxied, false, 'as SendGrid looks for it');
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.reason, /finish it with npx omega manage --service=edge$/);
+    });
+  }
+
+  test('dns-records: a key that may not ask SendGrid to check the link ends the wait at once, with the missing permission as its reason', async (t) => {
+    const error = new Error('SendGrid API error (403): access forbidden');
+    refusedCall(error, { key: 'SENDGRID_API_KEY', call: 'POST /whitelabel/links/333/validate', said: 'access forbidden', env: {} });
+
+    const { result, waited } = await confirmLink(t, { refuse: () => { throw error; } });
+
+    assert.strictEqual(waited, 0);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /SENDGRID_API_KEY is missing the permission/);
   });
 
   test('dns-records: skipping the branded-link wait warns with the reason the summary prints', async () => {
     const ensureDns = require('../../../src/services/edge/ensure/dns-records.js');
     const config = brandConfig();
-
-    const api = fakeApi({
-      responses: {
-        'GET /zones/zone-1/dns_records': [],
-        'POST /zones/zone-1/dns_records': { id: 'new' },
-      },
-    });
+    const zone = dnsZone(LINK_RECORDS);
 
     const tty = openTtyPrompt();
     try {
-      const run = ensureDns(handlerContext(config, api, {
-        sendgridApi: fakeSendgrid({ links: [{ domain: DOMAIN, subdomain: 'emailurl', valid: false }] }),
-      }));
+      const run = ensureDns(handlerContext(config, fakeApi({ responses: zone.responses }), { sendgridApi: fakeSendgrid({ links: [brandedLink(false)] }) }));
 
       await tty.answer('(enter)=check now, (s)=skip', 's');
       const result = await run;
 
-      const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
-      assert.strictEqual(created.body.proxied, false, 'still unvalidated — a proxied record would answer with Cloudflare IPs');
+      const link = zone.states.at(-1).find(({ name }) => name === `emailurl.${DOMAIN}`);
+      assert.strictEqual(link.proxied, false, 'still not confirmed: a proxied record would answer with Cloudflare IPs');
       assert.strictEqual(result.status, 'warned');
-      assert.match(result.reason, /has not validated the branded link/);
+      assert.match(result.reason, /has not validated the branded link.*finish it with npx omega manage --service=edge$/);
     } finally {
       tty.close();
     }

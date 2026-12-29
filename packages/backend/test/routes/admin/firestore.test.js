@@ -107,6 +107,46 @@ describe('An admin who writes a user\'s record to Firestore', () => {
   });
 });
 
+describe('An admin who writes a document whose texts open or end with a space or a new line', () => {
+  test('each-is-stored-as-it-was-sent-in-a-list-and-below-it-too', async (t) => {
+    const { ask, read } = await ownBackend(t, { docs: ADMIN.docs });
+    const document = { body: '# Soup\n\nBoil it.\n', signature: { text: '  -- x  ' }, steps: [' cut ', { note: 'boil\n' }] };
+
+    const { status, text } = await ask({ path: '/omega/admin/firestore', method: 'POST', body: { path: ' recipes/soup ', document }, key: ADMIN.key });
+
+    assert.deepStrictEqual([status, JSON.parse(text)], [200, { path: 'recipes/soup' }], 'the path is no text of the document');
+    const { metadata, ...written } = await read('recipes/soup');
+    assert.deepStrictEqual(written, document);
+  });
+});
+
+describe('An admin who writes a document that holds a metadata of its own', () => {
+  test('what-was-typed-there-is-kept-and-the-document-is-dated', async (t) => {
+    const { ask, read } = await ownBackend(t, { docs: ADMIN.docs });
+    const document = { serves: 4, metadata: { note: 'typed' } };
+
+    const { status, text } = await ask({ path: '/omega/admin/firestore', method: 'POST', body: { path: 'recipes/soup', document, metadataTag: 'admin/firebase' }, key: ADMIN.key });
+
+    assert.strictEqual(status, 200, text);
+    const { serves, metadata } = await read('recipes/soup');
+    assert.deepStrictEqual([serves, metadata.note, metadata.tag], [4, 'typed', 'admin/firebase']);
+    assert.ok(metadata.updated.timestampUNIX > 0, 'the write is dated');
+  });
+
+  // A field of the brand's own that has the name: there is no place in it for a date
+  for (const metadata of ['spring', ['a', 'b']]) {
+    test(`a-metadata-that-is-${Array.isArray(metadata) ? 'a-list' : 'a-text'}-is-saved-as-it-was-typed`, async (t) => {
+      const { ask, read } = await ownBackend(t, { docs: ADMIN.docs });
+      const document = { serves: 4, metadata };
+
+      const { status, text } = await ask({ path: '/omega/admin/firestore', method: 'POST', body: { path: 'recipes/soup', document }, key: ADMIN.key });
+
+      assert.strictEqual(status, 200, text);
+      assert.deepStrictEqual(await read('recipes/soup'), document);
+    });
+  }
+});
+
 describe('DELETE /admin/firestore', () => {
   const PERSON = { auth: { uid: 'user-1', email: 'user-1@omegajs-test.dev' }, api: { privateKey: 'key-of-the-user' } };
   const DOCS = {

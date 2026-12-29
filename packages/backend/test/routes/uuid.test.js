@@ -9,8 +9,8 @@ const { describe, test, emulator, assertSuccess, assertError } = require('@omega
 describe('UUID route', () => {
   test('v4-random-uuid', async () => {
     const { http } = await emulator();
-    // POST /omega/general/uuid
-    const response = await http.post('omega/general/uuid', {
+    // POST /omega/uuids
+    const response = await http.post('omega/uuids', {
       version: '4',
     });
 
@@ -23,7 +23,7 @@ describe('UUID route', () => {
 
   test('v5-namespaced-uuid', async () => {
     const { http } = await emulator();
-    const response = await http.post('omega/general/uuid', {
+    const response = await http.post('omega/uuids', {
       version: '5',
       name: 'test-name-for-uuid',
     });
@@ -37,12 +37,12 @@ describe('UUID route', () => {
 
   test('v5-deterministic', async () => {
     const { http } = await emulator();
-    const response1 = await http.post('omega/general/uuid', {
+    const response1 = await http.post('omega/uuids', {
       version: '5',
       name: 'test-name-for-uuid',
     });
 
-    const response2 = await http.post('omega/general/uuid', {
+    const response2 = await http.post('omega/uuids', {
       version: '5',
       name: 'test-name-for-uuid',
     });
@@ -57,7 +57,7 @@ describe('UUID route', () => {
   test('v5-with-no-namespace-hashes-under-the-brand-namespace-read-per-request', async () => {
     const { http } = await emulator();
     const namespace = process.env.OMEGA_NAMESPACE;
-    const response = await http.post('omega/general/uuid', {
+    const response = await http.post('omega/uuids', {
       version: '5',
       name: 'test-name-for-uuid',
     });
@@ -69,7 +69,7 @@ describe('UUID route', () => {
 
   test('v5-requires-name', async () => {
     const { http } = await emulator();
-    const response = await http.post('omega/general/uuid', {
+    const response = await http.post('omega/uuids', {
       version: '5',
     });
 
@@ -80,7 +80,7 @@ describe('UUID route', () => {
 
   test('invalid-version-rejected', async () => {
     const { http } = await emulator();
-    const response = await http.post('omega/general/uuid', {
+    const response = await http.post('omega/uuids', {
       version: '99',
     });
 
@@ -93,7 +93,7 @@ describe('UUID route', () => {
     const { http } = await emulator();
     // uuid is a method-file route (post.js only): a GET must answer an
     // honest 405, never a 500 "Unable to load route"
-    const response = await http.get('omega/general/uuid');
+    const response = await http.get('omega/uuids');
 
     assertError(response, 405, 'GET on a POST-only route should return 405');
 

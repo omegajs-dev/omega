@@ -9,7 +9,7 @@ describe('Feedback + plain template send', { skip: !process.env.TEST_EXTENDED_MO
   test('feedback-template', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '[TEST] Feedback template',
       to: `_test-email-send@${config.domain}`,
       template: 'feedback',
@@ -25,7 +25,7 @@ describe('Feedback + plain template send', { skip: !process.env.TEST_EXTENDED_MO
   test('plain-template-with-markdown', async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
-    const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/emails', {
       subject: '[TEST] Plain template with markdown',
       to: `_test-email-send@${config.domain}`,
       template: 'plain',

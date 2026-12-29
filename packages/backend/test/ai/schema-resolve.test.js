@@ -7,12 +7,12 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/backend/test');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 const { resolveSchema } = OpenAI._internals;
 
 function noopLog() {}
 
-const FIXTURES_DIR = path.join(__dirname, '..', 'fixtures', 'ai-schema');
+const FIXTURES_DIR = mkTmp('omega-ai-schema-');
 const VALID_SCHEMA_PATH = path.join(FIXTURES_DIR, 'valid.json');
 const INVALID_SCHEMA_PATH = path.join(FIXTURES_DIR, 'invalid.json');
 const VALID_SCHEMA = {
@@ -33,10 +33,6 @@ function ensureFixtures() {
 }
 
 describe('AI schema resolution (inline vs file path)', () => {
-  after(async () => {
-    jetpack.remove(FIXTURES_DIR);
-  });
-
   test('undefined-returns-undefined', async () => {
     assert.strictEqual(resolveSchema(undefined, noopLog), undefined, 'undefined → undefined');
   });

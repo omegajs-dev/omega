@@ -8,6 +8,13 @@
 // the text does not say which moment it is
 const ISO_TEXT = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2}))?$/;
 
+/** Whether the calendar has the day an ISO text opens with: Date.parse() reads 31 February as 3 March. */
+function isDay(text) {
+  const day = text.slice(0, 10);
+
+  return new Date(day).toJSON() === `${day}T00:00:00.000Z`;
+}
+
 /** The milliseconds a moment names, or NaN when it names none. */
 function millisecondsOf(moment) {
   if (typeof moment === 'number') {
@@ -18,7 +25,7 @@ function millisecondsOf(moment) {
     return moment.getTime();
   }
 
-  return typeof moment === 'string' && ISO_TEXT.test(moment) ? Date.parse(moment) : NaN;
+  return typeof moment === 'string' && ISO_TEXT.test(moment) && isDay(moment) ? Date.parse(moment) : NaN;
 }
 
 /**

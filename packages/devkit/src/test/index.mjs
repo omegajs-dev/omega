@@ -24,7 +24,7 @@ export { silenceConsole } from './silence-console.js';
 export { captureConsole } from './capture-console.js';
 export { captureWrites } from './capture-writes.js';
 export { silentWatch } from './silent-watch.js';
-export { freePort } from './free-port.js';
+export { freePort, freePorts } from './free-port.js';
 export { describeRun } from './describe-run.js';
 export { runOk } from './run-ok.js';
 export { withOrigin } from './with-origin.js';

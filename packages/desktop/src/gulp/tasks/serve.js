@@ -23,7 +23,7 @@ module.exports = function serve(done) {
 };
 
 async function resolveServePorts() {
-  const { resolvePorts, envPort, CLASSIC_PORTS } = require('@omega.js/config');
+  const { resolvePorts, movedPortsLine, envPort, CLASSIC_PORTS } = require('@omega.js/config');
   const configPins = build.getConfig()?.ports || {};
 
   const wanted = { livereload: envPort('livereload') || CLASSIC_PORTS.livereload };
@@ -44,7 +44,7 @@ async function resolveServePorts() {
     process.env.OMEGA_CDP_PORT = String(ports.cdp);
   }
   if (bumped.length) {
-    logger.log(`Ports bumped (classic taken): ${bumped.map((name) => `${name}→${ports[name]}`).join(', ')}`);
+    logger.log(movedPortsLine(bumped, ports));
   }
   return ports;
 }

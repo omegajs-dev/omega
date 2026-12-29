@@ -14,7 +14,7 @@ const sass = require('sass');
 const { composeBrandTokens, parseHex, DEFAULT_BRAND_COLOR } = require('../../dist/vendor/devkit/brand-tokens.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET } = require('../lib/built-page.js');
+const { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET, WITH_RULES } = require('../lib/built-page.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 // This file's builds, by its own name
@@ -56,8 +56,8 @@ const FILLED = [['classy', '#primary'], ['newsflash', '#badge'], ['neobrutalism'
 const PLACES = ['page', 'card'];
 const TONED = ['secondary', 'success', 'danger', 'warning', 'info'];
 
-// The page of controls, alone and with a sheet of its own that repeats the theme's Bootstrap
-const OUTLINE_PAGES = ['/controls', WITH_SHEET];
+// The page of controls, alone and with a sheet of its own that repeats Bootstrap's rules after the theme's
+const OUTLINE_PAGES = ['/controls', WITH_RULES];
 
 // Each theme's outline buttons that are read at rest too, and so as a toggle that is not selected, which keeps
 // that look under the pointer. Classy makes the light and the dark one for a place that is dark or light in both modes.
@@ -67,6 +67,12 @@ const READ_AT_REST = {
   neobrutalism: OUTLINES,
 };
 const LOOKS = ['rest', 'hovered', 'pressed'];
+
+// Neobrutalism's words, its cards and its wells
+const NEOBRUTALISM = {
+  light: { ink: [17, 17, 17], surface: [255, 255, 255], well: [244, 241, 228] },
+  dark: { ink: [245, 245, 245], surface: [31, 31, 37], well: [37, 37, 45] },
+};
 
 // How far into an outline button its edge is read: past the round corner and before the letters, so
 // that no letter is taken for an edge that is missing
@@ -78,13 +84,13 @@ const compiled = (...file) => sass.compile(path.join(...file), { quietDeps: true
 /** What a sheet sets a property to where it sets it last. */
 const lastValue = (css, property) => css.slice(css.lastIndexOf(`${property}:`)).match(/^[^:]+:\s*([^;}]+)/)?.[1];
 
-/** Each accent a rule of a sheet sets, with the channels that same rule sets beside it. */
-function accentTwins(css) {
-  const valueIn = (block, name) => block.match(new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+)`))?.[1].trim();
+/** Each value a rule of a sheet sets a color to, with the channels that same rule sets beside it. */
+function twinsOf(css, name) {
+  const valueIn = (block, property) => block.match(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`))?.[1].trim();
 
   return [...css.matchAll(/\{([^{}]*)\}/g)]
-    .map(([, block]) => ({ accent: valueIn(block, '--omega-accent'), channels: valueIn(block, '--omega-accent-rgb') }))
-    .filter(({ accent }) => accent !== undefined);
+    .map(([, block]) => ({ color: valueIn(block, name), channels: valueIn(block, `${name}-rgb`) }))
+    .filter(({ color }) => color !== undefined);
 }
 
 /** A hex color's red, green and blue, 0 to 255. */
@@ -152,17 +158,18 @@ async function looksOf({ call, colors, page }, button) {
 /** The outline buttons of these names, on the page and on a card, or the toggles in their look. */
 const outlines = (names, kind = 'outline') => names.flatMap((name) => PLACES.map((place) => `#${kind}-${name}-${place}`));
 
+/** Each of these words, by what it is, that is hard to read where it is painted. */
+const unread = (painted) => Object.fromEntries(Object.entries(painted)
+  .filter(([, { word, ground }]) => contrast(word, ground) < READ)
+  .map(([what, { word, ground }]) => [what, `${word} on ${ground}, ${contrast(word, ground).toFixed(2)} to 1`]));
+
 /** Each of these buttons whose words are hard to read in one of these looks. */
 async function hardToRead(shown, buttons, looks) {
   const hard = {};
 
   for (const button of buttons) {
     const painted = await looksOf(shown, button);
-    for (const look of looks) {
-      const { word, ground } = painted[look];
-      const ratio = contrast(word, ground);
-      if (ratio < READ) hard[`${button} ${look}`] = `${word} on ${ground}, ${ratio.toFixed(2)} to 1`;
-    }
+    for (const look of looks) Object.assign(hard, unread({ [`${button} ${look}`]: painted[look] }));
   }
 
   return hard;
@@ -259,8 +266,8 @@ describe('tokens', () => {
 
       assert.strictEqual(lastValue(css, '--bs-primary'), 'var(--omega-accent)', `${theme}: the LAST --bs-primary is the accent`);
       assert.strictEqual(lastValue(css, '--bs-primary-rgb'), 'var(--omega-accent-rgb)', `${theme}: and so are the channels an opacity is mixed from`);
-      for (const { accent, channels } of accentTwins(css)) {
-        assert.strictEqual(channels, channelsOf(accent).join(', '), `${theme}: ${accent} and its twin are one color`);
+      for (const { color, channels } of twinsOf(css, '--omega-accent')) {
+        assert.strictEqual(channels, channelsOf(color).join(', '), `${theme}: ${color} and its twin are one color`);
       }
       // The other two fill it from a color of their own
       if (!['newsflash', 'neobrutalism'].includes(theme)) {
@@ -268,11 +275,27 @@ describe('tokens', () => {
       }
     }
 
-    const shipped = accentTwins(compiled(CORE_DIR, 'css', 'tokens', '_index.scss'));
-    assert.deepStrictEqual([...new Set(shipped.map(({ accent, channels }) => `${accent} is ${channels}`))], [
+    const shipped = twinsOf(compiled(CORE_DIR, 'css', 'tokens', '_index.scss'), '--omega-accent');
+    assert.deepStrictEqual([...new Set(shipped.map(({ color, channels }) => `${color} is ${channels}`))], [
       '#2563eb is 37, 99, 235', '#5484ef is 84, 132, 239',
     ], 'the accent a brand with no color wears, light and dark');
   });
+
+  // Classy and newsflash set these colors from the tokens. The two here set them plain, in one rule with the twin.
+  for (const [theme, colors] of [
+    ['neobrutalism', ['body-bg', 'body-color', 'emphasis-color', 'secondary-bg', 'tertiary-bg']],
+    ['_template', ['body-bg', 'secondary-bg']],
+  ]) {
+    test(`each of Bootstrap's body colors a theme sets has its -rgb twin, which .text-body and .bg-body-* are painted from (${theme})`, () => {
+      const css = compiled(THEMES_DIR, theme, '_theme.scss');
+
+      for (const name of colors) {
+        // The theme's own, light and dark, come after Bootstrap's own two
+        const own = twinsOf(css, `--bs-${name}`).filter(({ color }) => color.startsWith('#')).slice(-2);
+        assert.deepStrictEqual(own.map(({ channels }) => channels), own.map(({ color }) => channelsOf(color).join(', ')), `--bs-${name}`);
+      }
+    });
+  }
 
   test('every status hue ships its -rgb twin, in both modes', () => {
     const css = compiled(CORE_DIR, 'css', 'tokens', '_index.scss');
@@ -329,10 +352,10 @@ describe('tokens', () => {
     assert.match(html, /data-bs-theme='dark'[\s\S]*?--omega-accent:/, 'dark ramp behind the explicit stamp');
 
     // Every block of the ramp carries the channels an opacity of the accent is mixed from.
-    const twins = accentTwins(html);
-    assert.strictEqual(twins.find(({ accent }) => accent === '#d6336c').channels, '214, 51, 108', 'the brand\'s own channels in light');
-    assert.ok(twins.some(({ accent }) => accent === darkRamp.accent), 'and a dark block beside it');
-    for (const { accent, channels } of twins) assert.strictEqual(channels, channelsOf(accent).join(', '), `${accent} and its twin are one color`);
+    const twins = twinsOf(html, '--omega-accent');
+    assert.strictEqual(twins.find(({ color }) => color === '#d6336c').channels, '214, 51, 108', 'the brand\'s own channels in light');
+    assert.ok(twins.some(({ color }) => color === darkRamp.accent), 'and a dark block beside it');
+    for (const { color, channels } of twins) assert.strictEqual(channels, channelsOf(color).join(', '), `${color} and its twin are one color`);
   });
 
   test('every value of the brand\'s ramp stands in <head> under its property, in both modes', async () => {
@@ -446,7 +469,62 @@ describe('controls', () => {
       assert.deepStrictEqual(await hardToRead(shown, ['#outline-adaptive-panel', '#toggle-adaptive-panel'], LOOKS), {});
     });
 
+    test(`a page whose sheet reads the theme's variables looks like one with none: the primary button in the brand's color, a field and an empty box in a card's (${mode})`, async () => {
+      const parts = ['#accent', '.card', '#primary', '#field', '#box-empty'];
+      const alone = await builtPage('/controls', { mode, color: '#c2410c' });
+      const shown = await builtPage(WITH_SHEET, { mode, color: '#c2410c' });
+      const corner = await shown.call(() => getComputedStyle(document.querySelector('#ground')).borderRadius);
+      assert.strictEqual(corner, '10px', 'the rule of the page\'s own sheet is in force');
+
+      const painted = await shown.colors(...parts);
+      const [brand, card, button, field, box] = painted;
+      assert.deepStrictEqual(button.ground, brand.ground, 'the primary button has the brand\'s color');
+      assert.deepStrictEqual(field.ground, card.ground, 'the field has the color of a card');
+      assertSeen(field.word, field.ground, 'the words in the field', READ);
+      assert.deepStrictEqual(box.ground, card.ground, 'the empty box is not filled');
+      assert.deepStrictEqual(painted, await alone.colors(...parts), 'each is as on the page with no sheet');
+    });
+
+    test(`a switch that is off is painted the same on a page whose sheet reads the theme's variables (${mode})`, async () => {
+      const alone = await (await builtPage('/controls', { mode })).pixels('#switch-off');
+      const shown = await (await builtPage(WITH_SHEET, { mode })).pixels('#switch-off');
+
+      assert.strictEqual(shown.length, alone.length, 'the two are of one size');
+      assert.ok(sameColor(shown, alone), 'the switch is painted in other colors than on the page with no sheet');
+    });
+
+    test(`the gray part beside a field, and the hint in the search box of the top bar and of the blog, are read (${mode})`, async () => {
+      const shown = await builtPage('/controls', { mode });
+      const [beside] = await shown.colors('#beside');
+      const [topBar, blog] = await shown.hints('#search', '#search-blog');
+
+      assert.deepStrictEqual(unread({ 'the gray part': beside, 'the hint in the top bar': topBar, 'the hint in the blog': blog }), {});
+    });
+
+    test(`a text and two boxes in Bootstrap's body colors are in the theme's own (neobrutalism, ${mode})`, async () => {
+      const shown = await builtPage('/controls', { theme: 'neobrutalism', mode });
+      const [text, second, third] = await shown.colors('#text-body', '#bg-secondary', '#bg-tertiary');
+
+      assert.deepStrictEqual({ ink: text.word, surface: second.ground, well: third.ground }, NEOBRUTALISM[mode]);
+    });
+
     for (const theme of Object.keys(READ_AT_REST)) {
+      test(`the hint in an empty field is read (${theme}, ${mode})`, async () => {
+        const shown = await builtPage('/controls', { theme, mode });
+        const [{ word, ground }] = await shown.hints('#field');
+
+        assertSeen(word, ground, 'the hint', READ);
+      });
+
+      // A form switches its fields off while it sends, and one it has emptied shows its hint
+      test(`a field on an ink panel is read: the hint in an empty one, and the words and the hint of one that is switched off (${theme}, ${mode})`, async () => {
+        const shown = await builtPage('/controls', { theme, mode });
+        const [words] = await shown.colors('#field-panel-off');
+        const [hint, hintOff] = await shown.hints('#field-panel', '#field-panel-off');
+
+        assert.deepStrictEqual(unread({ 'the hint': hint, 'the words switched off': words, 'the hint switched off': hintOff }), {});
+      });
+
       test(`an outline button that is off keeps the color of its words (${theme}, ${mode})`, async () => {
         const buttons = outlines(OUTLINES);
         const changed = {};

@@ -1,9 +1,9 @@
 /**
  * A page of a real production build, opened in the case's own Chrome page with the
  * purged stylesheet that build wrote for it. The site holds one page of controls,
- * the same page with a sheet of its own, and one blog post, and is built once per
- * theme and only read. A page's scripts are left out: a case loads the modules it
- * is about itself.
+ * the same page twice more, each with a sheet of its own, and one blog post, and is
+ * built once per theme and only read. A page's scripts are left out: a case loads the
+ * modules it is about itself.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -67,7 +67,13 @@ permalink: ${address}
   <span id="ground"></span>
   ${drawn('page')}
   <div class="card"><div class="card-body p-3">${drawn('card')}</div></div>
-  <div class="omega-ink-panel">${outline('adaptive', 'panel')}</div>
+  <div class="omega-ink-panel">${outline('adaptive', 'panel')}
+    <div class="p-3"><input type="text" class="form-control" id="field-panel" placeholder="Jane Doe" aria-label="Name, on the panel"></div>
+    <div class="p-3"><input type="text" class="form-control" id="field-panel-off" value="Jane Doe" placeholder="Jane Doe" aria-label="Name, switched off on the panel" disabled></div>
+  </div>
+  <p class="text-body" id="text-body">Words</p>
+  <div class="bg-body-secondary p-3" id="bg-secondary"></div>
+  <div class="bg-body-tertiary p-3" id="bg-tertiary"></div>
   <div class="p-3"><input type="range" class="form-range" id="slider-ten" min="10" max="20" value="15" aria-label="From ten"></div>
 
   <div class="p-3">
@@ -118,13 +124,30 @@ permalink: ${address}
     <li class="list-group-item active" id="listed">Active</li>
     <li class="list-group-item">Other</li>
   </ul>
+
+  <div class="p-3"><input type="text" class="form-control" id="field" placeholder="Jane Doe" aria-label="Name"></div>
+  <div class="p-3">
+    <div class="input-group">
+      <span class="input-group-text" id="beside">https://</span>
+      <input type="text" class="form-control" placeholder="example.com" aria-label="Website">
+    </div>
+  </div>
+  <div class="omega-search"><input type="search" id="search" placeholder="Search" aria-label="Search"></div>
+  <div class="omega-blog-search"><input type="search" class="omega-blog-search__input" id="search-blog" placeholder="Search posts" aria-label="Search posts"></div>
 </div>
 `;
 
-// The page of controls again, with a sheet of its own. It reads the theme's variables, as the pricing page's
-// does in newsflash and neobrutalism, and so repeats the theme's Bootstrap after the main sheet.
+// The page of controls again, with a sheet of its own that reads the theme's variables, as the pricing page's
+// does in newsflash and neobrutalism. Its one rule paints nothing, so the page looks as it does without.
 const WITH_SHEET = '/controls-with-sheet';
-const OWN_SHEET = "@use 'config' as *;\n";
+
+// And with a sheet that loads Bootstrap's rules by itself, so they stand a second time, after the theme.
+const WITH_RULES = '/controls-with-rules';
+
+const OWN_SHEETS = {
+  [WITH_SHEET]: "@use 'config' as *;\n#ground { border-radius: $border-radius; }\n",
+  [WITH_RULES]: "@use 'config' as *;\n@use '../bootstrap/rules';\n",
+};
 
 const sites = new Map();
 const recolored = new Map();
@@ -138,10 +161,12 @@ function once(made, key, make) {
 /** Build the site as `omega build` does: production, its stylesheet purged. */
 async function build(theme) {
   const consumerDir = ownSite(BARE);
-  for (const address of ['/controls', WITH_SHEET]) fs.writeFileSync(path.join(consumerDir, 'pages', `${address}.html`), controls(address));
-  const sheetDir = path.join(consumerDir, 'assets', 'css', 'pages', WITH_SHEET);
-  fs.mkdirSync(sheetDir, { recursive: true });
-  fs.writeFileSync(path.join(sheetDir, 'index.scss'), OWN_SHEET);
+  for (const address of ['/controls', ...Object.keys(OWN_SHEETS)]) fs.writeFileSync(path.join(consumerDir, 'pages', `${address}.html`), controls(address));
+  for (const [address, sheet] of Object.entries(OWN_SHEETS)) {
+    const sheetDir = path.join(consumerDir, 'assets', 'css', 'pages', address);
+    fs.mkdirSync(sheetDir, { recursive: true });
+    fs.writeFileSync(path.join(sheetDir, 'index.scss'), sheet);
+  }
   fs.mkdirSync(path.join(consumerDir, '_posts'));
   fs.writeFileSync(path.join(consumerDir, '_posts', '2026-01-15-hello.md'), POST);
 
@@ -198,12 +223,16 @@ function asLoaded(html, mode) {
   return $.html();
 }
 
-/** Runs in the page: each element's word color and the color under it, every layer from the page up laid over the last. */
-function wordAndGround(_, selectors) {
+/**
+ * Runs in the page: each element's word color and the color under it, every layer from the page up laid over the last.
+ * With a `part`, such as `::placeholder`, the word is that part's, as strong as its own opacity leaves it.
+ */
+function wordAndGround(_, selectors, part) {
   const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
-  const lay = (colors) => {
+  const lay = (colors, opacity = 1) => {
     context.clearRect(0, 0, 1, 1);
-    colors.forEach((color) => {
+    colors.forEach((color, index) => {
+      context.globalAlpha = index === colors.length - 1 ? opacity : 1;
       context.fillStyle = color;
       context.fillRect(0, 0, 1, 1);
     });
@@ -214,8 +243,9 @@ function wordAndGround(_, selectors) {
     const $element = document.querySelector(selector);
     const layers = [];
     for (let $layer = $element; $layer; $layer = $layer.parentElement) layers.unshift(getComputedStyle($layer).backgroundColor);
+    const { color, opacity } = getComputedStyle($element, part);
 
-    return { word: lay([...layers, getComputedStyle($element).color]), ground: lay(layers) };
+    return { word: lay([...layers, color], part ? Number(opacity) : 1), ground: lay(layers) };
   });
 }
 
@@ -237,13 +267,13 @@ async function picture(page, selector) {
 
 /**
  * Open a page of the built site.
- * @param {string} address - `/controls`, `WITH_SHEET`, or the post's `/blog/hello`
+ * @param {string} address - `/controls`, `WITH_SHEET`, `WITH_RULES`, or the post's `/blog/hello`
  * @param {object} [options]
  * @param {string} [options.mode] - `light` or `dark`
  * @param {string} [options.theme]
  * @param {string} [options.color] - `brand.color`, none by default
  * @param {Function} [options.open] - what opens it, `casePage` or `brandPage`, which takes the rest of the options
- * @returns {Promise<object>} what `open` hands back, with the four reads below
+ * @returns {Promise<object>} what `open` hands back, with the six reads below
  */
 async function builtPage(address, { mode = 'light', theme, color, open = casePage, ...options } = {}) {
   const site = await builtSite(theme);
@@ -268,6 +298,12 @@ async function builtPage(address, { mode = 'light', theme, color, open = casePag
 
     /** Each element's `word` and `ground` color, as computed. */
     colors: (...selectors) => call(wordAndGround, selectors),
+
+    /** The same of each empty field's hint, its placeholder. */
+    hints: (...selectors) => call(wordAndGround, selectors, '::placeholder'),
+
+    /** Every pixel of an element's picture, three channels each. */
+    pixels: async (selector) => (await picture(page, selector)).raw().toBuffer(),
 
     /** How far a slider says it is filled, NaN when it says nothing. */
     fill: async (selector) => parseFloat(await call((_, name) => (
@@ -336,4 +372,4 @@ function contrast(one, other) {
   return brandTokens.contrast(...[one, other].map(([r, g, b]) => ({ r, g, b })));
 }
 
-module.exports = { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET };
+module.exports = { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET, WITH_RULES };

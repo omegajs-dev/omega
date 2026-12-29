@@ -2,7 +2,7 @@
  * Test: content/ghostii.publishArticle(), the one door an AI-written article is published
  * through.
  *
- * In production it sends what POST /admin/post's own schema takes: the route refuses a sent
+ * In production it sends what POST /admin/posts's own schema takes: the route refuses a sent
  * null, and Ghostii is an outside service that may answer one, so a value the article lacks
  * has to be left out of the post. On a testing run it sends nothing. The network is the one
  * stand-in, and the route's real schema judges the body the wire carries.
@@ -13,7 +13,7 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { publishArticle } = require('../../dist/omega/libraries/content/ghostii.js');
 const { validate } = require('../../dist/omega/helpers/schema.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
-const createPost = loadHandler(require.resolve('../../dist/omega/schemas/admin/post/post.js'));
+const createPost = loadHandler(require.resolve('../../dist/omega/schemas/admin/posts/post.js'));
 
 const PRODUCTION = { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined };
 
@@ -63,7 +63,7 @@ async function publishedPost(t, article, args) {
   return validate(createPost(), sent[0]);
 }
 
-describe('content/ghostii.publishArticle() sends what POST /admin/post takes', () => {
+describe('content/ghostii.publishArticle() sends what POST /admin/posts takes', () => {
   test('an article with no tracking url, null categories and null keywords is accepted, and none of the three is set', async (t) => {
     const { data, error } = await publishedPost(t, { categories: null, keywords: null }, { source: null });
 

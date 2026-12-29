@@ -1,8 +1,8 @@
 /**
  * deploy-dispatch: the end every dispatched deploy shares, on all four targets: the
- * dispatch, the dry run's plan, the record, and the run followed to its verdict. A
- * file of its own, because the backend's server loads `deploy.js` for an admin
- * publish and has no use for a run follower.
+ * dispatch, the dry run's plan, the run followed to its verdict, and the record of one
+ * that ended well. A file of its own, because the backend's server loads `deploy.js` for
+ * an admin publish and has no use for a run follower.
  * The contract: docs/shared/deploys.md § The verb.
  */
 
@@ -14,7 +14,7 @@ const { recordDeploy } = require('./deploy-record.js');
 const { dryRunLine } = require('./dry-run.js');
 
 /**
- * Dispatch a target's workflow, then print the plan of a dry run, or record the deploy and follow its run.
+ * Dispatch a target's workflow, then print the plan of a dry run, or follow its run and record a deploy that ended well.
  * @param {object} options - `owner`, `repo` and `workflow`, as `dispatchTarget` answers them; `dir`, the target's folder;
  *   `ref`, `inputs`, `dryRun` and `env`, as `deployViaDispatch` takes them; `logger`, with `log` and `warn`.
  * @param {string} options.type - The target's type, the record's name for a target used alone: in a brand it is the folder's.
@@ -38,13 +38,15 @@ async function dispatchAndFollow(options) {
     return { dispatched, conclusion: null };
   }
 
-  recordDeploy({ dir, target: targetNameFromDir(dir) || type, detail: { method: 'dispatch' } });
   logger.log(`Dispatched ${workflow} (${laneLabel(lane, sha)}): ${does}`);
   logger.log(`Watch: ${plan.runsUrl}`);
 
   // The run must be building the tree this deploy pushed. A brand with no repo
   // snapshots nothing, so there is no sha and that check is off.
   const { conclusion } = await followRun({ owner, repo, workflow, since, headSha: sha, token: resolveToken({ env }), logger, fetchFn, sleepFn });
+
+  // Only now is anything live: a record of a run that failed would pass for a deploy
+  recordDeploy({ dir, target: targetNameFromDir(dir) || type, detail: { method: 'dispatch' } });
 
   return { dispatched, conclusion };
 }

@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, loadModule, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
 const { resolvedBrandHost } = require('../../dist/vendor/config/index.js');
+const { settledDoc } = require('../../dist/vendor/devkit/test/settled-doc.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 const { EMULATED_AUTH } = require('../lib/google-auth.js');
 const { devPage, ROSTER, RESET } = require('../lib/dev-palette.js');
@@ -403,6 +404,27 @@ describe('dev-palette', () => {
     assert.match(resets[0].headers.authorization, /^Bearer ./, 'for the signed-in account');
     assert.deepStrictEqual(signIns().slice(before), [{ email: '_test.journey-flows-cancel@playground.omegajs.dev', password: SEEDED_PASSWORD }], 'the reset recreates the auth user, so the same persona must be signed back in');
     assert.strictEqual(requests('GET https://localhost:4000/').length, 1, 'the page should reload onto the seeded state');
+  });
+
+  // Firebase holds the next one at once, and the panel shows the last one until the record of the next is read
+  test('dev palette: a reset pressed once somebody else has signed in over the persona on show resets nobody, and the panel says why', async (t) => {
+    const { call, open, press, look, requests } = await boot({ signedInAs: '_test.journey-flows-cancel@playground.omegajs.dev' });
+    await open();
+    await call(async ({ omega }, email, record) => {
+      omega.auth._followAccount = (uid, land) => {
+        window.arrive = () => land({ document: record });
+        return () => {};
+      };
+      await omega.auth.signInWithEmailAndPassword(email, 'a-password');
+    }, '_test.premium-active@playground.omegajs.dev', settledDoc());
+
+    await press('Reset to seed');
+    await call(() => { window.arrive(); });
+
+    await t.waitFor(async () => {
+      assert.deepStrictEqual(requests(RESET), []);
+      assert.match((await look()).who, /nothing was sent/);
+    }, { timeout: SPAWN_TIMEOUT });
   });
 
   test('dev palette: the checkout controls are not built in: they belong to the checkout page', async () => {

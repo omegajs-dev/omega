@@ -4,9 +4,9 @@
  * server keeps serving production-stamped pages until someone restarts it.
  *
  * The build REFUSES while the target's dev run is live. The dev run is known by
- * the ports file it publishes (`.temp/ports.json`, pid-stamped, cleared on
- * shutdown) — the same file every sibling tool already reads, so there is no
- * second lock to keep in sync. A crash leaves that file behind with a dead pid:
+ * the ports file it publishes (`.temp/ports.json`, a test's own
+ * `.temp/ports-test.json`, pid-stamped, cleared on shutdown): the same file
+ * every sibling tool already reads, so there is no second lock to keep in sync. A crash leaves that file behind with a dead pid:
  * that one is ignored, because a stale lock must never wedge a build.
  */
 const fs = require('node:fs');
@@ -31,28 +31,30 @@ function consumer() {
 }
 
 /** Publish a ports file the way the dev server does, owned by `pid`. */
-function publishPorts(root, pid) {
+function publishPorts(root, pid, name = 'ports.json') {
   fs.mkdirSync(path.join(root, '.temp'), { recursive: true });
   fs.writeFileSync(
-    path.join(root, '.temp', 'ports.json'),
+    path.join(root, '.temp', name),
     JSON.stringify({ ports: { website: 4300 }, origin: 'https://localhost:4300', pid, startedAt: new Date().toISOString() }),
   );
 }
 
 describe('build-dev-lock', () => {
-  test('a build refuses while this target\'s dev server is serving dist/', async (t) => {
-    const root = consumer();
-    publishPorts(root, process.pid); // live: this very process stands in for the dev run
+  for (const name of ['ports.json', 'ports-test.json']) {
+    test(`a build refuses while this target's dev server is serving dist/, known by ${name}`, async (t) => {
+      const root = consumer();
+      publishPorts(root, process.pid, name); // live: this very process stands in for the dev run
 
-    const previous = process.cwd();
-    process.chdir(root);
-    t.after(() => process.chdir(previous));
+      const previous = process.cwd();
+      process.chdir(root);
+      t.after(() => process.chdir(previous));
 
-    await assert.rejects(build({ logFile: false }), { message: /omega dev is serving this target on :4300/ }, 'the refusal names the running dev server, in one line');
+      await assert.rejects(build({ logFile: false }), { message: /omega dev is serving this target on :4300/ }, 'the refusal names the running dev server, in one line');
 
-    assert.strictEqual(fs.existsSync(path.join(root, 'dist')), false, 'a refused build writes nothing into the served folder');
-    assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'build.log')), false, 'refusing costs the target nothing, not even a truncated log');
-  });
+      assert.strictEqual(fs.existsSync(path.join(root, 'dist')), false, 'a refused build writes nothing into the served folder');
+      assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'build.log')), false, 'refusing costs the target nothing, not even a truncated log');
+    });
+  }
 
   test('a crash-stale ports file never wedges a build: the dead pid is ignored', async (t) => {
     const root = consumer();

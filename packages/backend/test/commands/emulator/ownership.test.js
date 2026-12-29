@@ -54,9 +54,9 @@ describe('emulator orphan sweep ownership matcher', () => {
     assert.strictEqual(isOwnedEmulatorProcess({ pid: 51002, command: FOREIGN_EMULATOR_CLI }, { pids: [], projectId: OURS }), false);
   });
 
-  test('a-foreign-process-on-a-shared-port-is-never-ours', async () => {
-    // 4400 and 9199 are shared: whatever answers there is evidence of
-    // nothing. The matcher is the only gate, and it sees no ports at all.
+  test('a-foreign-process-on-one-of-our-ports-is-never-ours', async () => {
+    // Another program can take a port this run picked: what answers there is
+    // evidence of nothing. The matcher is the only gate, and it sees no ports at all.
     assert.strictEqual(isOwnedEmulatorProcess({ pid: 60001, command: RELOAD_WATCHER }, { pids: [], projectId: OURS }), false);
     assert.strictEqual(isOwnedEmulatorProcess({ pid: 60002, command: 'node /Users/ian/some-other-tool/server.js' }, { pids: [], projectId: OURS }), false);
   });

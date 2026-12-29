@@ -179,12 +179,13 @@ surface attaches it at its entry point.
 | `omega build` (web, backend) · production gulp build (desktop, extension) | `<targetRoot>/logs/build.log` | the whole production build |
 | `omega test` | `<targetRoot>/logs/test.log` | the verb's own lines, harness boot lines, and the kit's runner's whole output for every chosen scope (it writes no log of its own) |
 | `omega deploy` (web, backend, extension, desktop) | `<targetRoot>/logs/deploy.log` | the whole deploy: the scaffold, the precheck and its refusals, the dispatch, then the followed run's job logs and its verdict ([#873](https://github.com/omegajs-dev/omega/issues/873)) |
-| **Backend children** — firebase's own processes, beside firebase-tools' debug logs. The verb mirrors every child chunk to its own terminal, so the `logs/<verb>.log` above is a SUPERSET of these; a child file is the child-ONLY view (and the one that `roll()`s mid-run) | | |
+| **Backend children** — firebase's own processes. The verb mirrors every child chunk to its own terminal, so the `logs/<verb>.log` above is a SUPERSET of these; a child file is the child-ONLY view (and the one that `roll()`s mid-run) | | |
 | the firebase emulator child | `<targetRoot>/dist/emulator.log` | emulator traffic: function invocations, Firestore/auth calls |
 | the `firebase serve` child | `<targetRoot>/dist/dev.log` | serve output; rolls on each reload |
 | `omega deploy --direct` (the firebase child) | `<targetRoot>/dist/deploy.log` | the `firebase deploy` transcript (the verb's own record is `logs/deploy.log`, one row up) |
 | `omega logs` | `<targetRoot>/dist/production.log` | the Cloud Logging tail |
-| firebase-tools itself | `<targetRoot>/*-debug.log` | `firestore-debug.log`, `firebase-debug.log`, `ui-debug.log`, … — theirs, never swept by us |
+| firebase-tools itself | `<targetRoot>/logs/firebase-debug.log` | its own debug log, for every firebase a backend verb starts ([more](../backend/logging.md#the-debug-logs-of-firebase-tools)). It takes the file away when all went well |
+| the emulators of firebase-tools | `<targetRoot>/*-debug.log` | `firestore-debug.log`, `database-debug.log`, `pubsub-debug.log`, `ui-debug.log`: theirs, never swept by us |
 | **Desktop extras** | | |
 | the running app itself (main + preload + renderer converge) | `<targetRoot>/logs/runtime.log` (dev) · the OS log dir (packaged) | lifecycle, window and updater lines; with the single-instance lock on (the default) emptied of earlier launches' lines by the launch that holds the lock (a duplicate launch leaves it alone), appended by every launch with each line tagged `[pid <n>]` when `protocol.singleInstance: false`, rotating at 10 MB: `docs/desktop/logging.md` |
 | `npx omega logs [runtime\|dev\|build\|test]` (desktop's own verb — read, not write) | tails whichever of the four `<targetRoot>/logs/` files was named, `runtime` by default | the print/follow/open surface for all of the above; backend's `omega logs` is a different verb (the Cloud Logging tail, one row up) |
@@ -223,8 +224,8 @@ starts and never rotates, and no history is kept: the question a log answers is 
 did the run that just happened do?". The one exception is desktop's `runtime.log`: it
 rotates at 10 MB in both lock modes, and with the single-instance lock off launches
 also append and tag each line `[pid <n>]` (the desktop row of the table above). The backend additionally sweeps its own stale `dist/*.log`
-files and reset sentinels at every verb start, and deliberately leaves firebase-tools'
-`*-debug.log` files alone (a crashed run is diagnosed from them). `logs/` is gitignored
+files and reset sentinels at every verb start, and deliberately leaves the debug logs of
+firebase-tools alone, in `logs/` and at the root (a crashed run is diagnosed from them). `logs/` is gitignored
 everywhere, scaffolded brands included.
 
 ### Grep the logs — do not re-run the process

@@ -75,7 +75,7 @@ function handleAuthorize(req, res, options, baseUrl) {
       <input type="hidden" name="redirect_uri" value="${escapeHtml(redirect_uri || '')}">
       <input type="hidden" name="state" value="${escapeHtml(state || '')}">
       <label for="key">OMEGA Backend Key</label>
-      <input type="password" id="key" name="key" placeholder="Enter your key" required autofocus>
+      <input type="password" id="key" name="key" placeholder="Enter your key" autocomplete="off" required autofocus>
       <button type="submit">Allow</button>
     </form>
   </div>

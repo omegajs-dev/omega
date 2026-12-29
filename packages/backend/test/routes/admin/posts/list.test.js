@@ -1,5 +1,5 @@
 /**
- * Test: GET /admin/post
+ * Test: GET /admin/posts
  *
  * The posts of a website, newest first and page by page, or one post by its path. The repo is
  * the record, and a blog has thousands of files: so the order comes from the names, and a page
@@ -64,7 +64,7 @@ const WHOLE_ROW = {
 const postsOf = (paths) => Object.fromEntries(paths.map((path, index) => [path, postFile({ title: `Post ${index}`, id: index })]));
 
 /** Ask the route about a repo, as an admin of the brand's one website. */
-const ask = (repo, query, options) => runAgainst('admin/post/get.js', ONE_WEBSITE, query, { github: repo, ...options });
+const ask = (repo, query, options) => runAgainst('admin/posts/get.js', ONE_WEBSITE, query, { github: repo, ...options });
 
 /** What a run was answered, which must be a 200. */
 function foundIn(run) {
@@ -77,7 +77,7 @@ function foundIn(run) {
 
 const pathsOf = ({ posts }) => posts.map(({ path }) => path);
 
-describe('GET /admin/post: the posts of a website', () => {
+describe('GET /admin/posts: the posts of a website', () => {
   test('newest first by the date in the name, whatever the folder, as the default branch holds them', async () => {
     const files = { ...REST, ...postsOf(NEWEST_FIRST) };
     const repo = githubRepo({ main: files, [SNAPSHOT_REF]: { ...files, ...postsOf([`${POSTS}/2026/guest/2026-01-15-not-on-main.md`]) } });
@@ -163,7 +163,7 @@ describe('GET /admin/post: the posts of a website', () => {
   test('of two websites, the list holds the posts of the named one alone, and none without a name', async () => {
     const [web, community] = ['web', 'community'].map((target) => `targets/${target}/src/_posts/2026/guest/2026-01-14-a-post.md`);
     const repo = githubRepo({ main: { ...REST, ...postsOf([web, community]) } });
-    const listed = (query) => runAgainst('admin/post/get.js', TWO_WEBSITES, query, { github: repo });
+    const listed = (query) => runAgainst('admin/posts/get.js', TWO_WEBSITES, query, { github: repo });
 
     assert.deepStrictEqual(foundIn(await listed({ target: 'community' })).posts.map(({ path, target }) => [path, target]), [[community, 'community']]);
 
@@ -173,7 +173,7 @@ describe('GET /admin/post: the posts of a website', () => {
   });
 });
 
-describe('GET /admin/post: one post by its path', () => {
+describe('GET /admin/posts: one post by its path', () => {
   const PATH = `${POSTS}/2026/guest/2026-01-14-creme-brulee.md`;
   const SAME_NAME = `${POSTS}/2025/tech/2025-01-14-creme-brulee.md`;
   const FILES = { ...REST, [SAME_NAME]: postFile({ title: 'Another Post' }), [PATH]: WHOLE_POST };
@@ -214,7 +214,7 @@ describe('GET /admin/post: one post by its path', () => {
   });
 });
 
-describe('GET /admin/post: who may ask, and what a failure says', () => {
+describe('GET /admin/posts: who may ask, and what a failure says', () => {
   const PATH = NEWEST_FIRST[0];
 
   test('a blogger may, as an admin may', async () => {
@@ -225,13 +225,13 @@ describe('GET /admin/post: who may ask, and what a failure says', () => {
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
 
-    assertError(await http.get('omega/admin/post', {}), 401, 'The posts should not be listed without authentication');
+    assertError(await http.get('omega/admin/posts', {}), 401, 'The posts should not be listed without authentication');
   });
 
   test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
 
-    assertError(await http.get('omega/admin/post', {}), 403, 'The posts should not be listed for a user with no role');
+    assertError(await http.get('omega/admin/posts', {}), 403, 'The posts should not be listed for a user with no role');
   });
 
   test('whatever GitHub refuses is a 500 with its reason, never a list or a post that is not there', async () => {

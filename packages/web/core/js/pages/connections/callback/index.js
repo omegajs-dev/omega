@@ -9,7 +9,7 @@ import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 const DEFAULT_LANDING = '/dashboard/account#connections';
 
 // Where THIS connect lands. The page that started it sent a `returnUrl`, the
-// backend carries it through the encrypted state, and `tokenize` answers it: the
+// backend carries it through the encrypted state, and answers it with the connect: the
 // browser left for the provider in between, so nothing here could know it.
 let landing = DEFAULT_LANDING;
 
@@ -17,7 +17,7 @@ let landing = DEFAULT_LANDING;
 export default () => {
   return new Promise(async function (resolve) {
     // Warm the backend before the auth wait below: the visitor is standing on a
-    // spinner while this page tokenizes their authorization code against
+    // spinner while this page sends their authorization code to
     // `/omega/user/connections`, and that POST cannot go out until auth settles.
     omega.request(WAKEUP_ROUTE, { wakeup: true });
 
@@ -61,14 +61,13 @@ async function handleOAuthCallback() {
     // Build API URL using omega (no need to read from state)
     const apiUrl = `${omega.getApiUrl()}/omega/user/connections`;
 
-    // Send tokenize request with encrypted state
+    // Send the code with the encrypted state
     // Note: tries=1 because auth codes can only be used once
     const response = await omega.request(apiUrl, {
       method: 'POST',
       timeout: 60000,
       tries: 1,
       body: {
-        action: 'tokenize',
         code: code,
         encryptedState: encryptedState,
       },

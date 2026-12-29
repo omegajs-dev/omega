@@ -25,4 +25,28 @@ describe('session-user', () => {
     assert.strictEqual(await sessionUser(null), null);
     assert.strictEqual(await sessionUser(undefined), null);
   });
+
+  test('asked for a person while somebody else is signed in it says so and answers nobody, once the session is restored', async () => {
+    const session = stagedSession({ uid: 'bob' }, { restoring: true });
+
+    const asked = sessionUser(session, 'ada').catch((error) => error);
+    session.restored();
+    const { code, message } = await asked;
+
+    assert.deepStrictEqual({ code, message }, {
+      code: 'person-changed',
+      message: 'Somebody else is signed in now, so nothing was sent. Check who is signed in and try again.',
+    });
+  });
+
+  test('asked for the person who is signed in it answers them, and so it does for no person at all', async () => {
+    const ada = { uid: 'ada' };
+
+    for (const uid of ['ada', null, undefined]) assert.strictEqual(await sessionUser(stagedSession(ada), uid), ada, `asked for ${uid}`);
+  });
+
+  test('asked for a person while nobody is signed in it answers null', async () => {
+    assert.strictEqual(await sessionUser(stagedSession(null), 'ada'), null);
+    assert.strictEqual(await sessionUser(null, 'ada'), null);
+  });
 });

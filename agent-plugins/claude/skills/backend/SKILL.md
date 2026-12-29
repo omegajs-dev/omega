@@ -19,7 +19,8 @@ This skill routes; the docs are the source of truth. Read the guide BEFORE touch
 
 - **Read the guide before editing.** The route/schema contract, the usage helper, and the Firestore conventions each have footguns documented and nowhere else.
 - **🚫 Never start the user's long-running processes** (`omega emulator`, `omega serve`) — assume they are running. `omega test` is fine; it starts its own emulator.
-- **Grep the logs FIRST.** Two lanes, both truncated per launch: the CLI's own run in the app's `logs/dev.log` / `logs/build.log` / `logs/test.log`, and the firebase children in `dist/emulator.log` / `dist/dev.log`, beside firebase-tools' `*-debug.log`. Emulator traffic and the last failure are already on disk: read them instead of restarting anything (`docs/shared/logging.md`).
+- **Grep the logs FIRST.** Two lanes, both truncated per launch: the CLI's own run in the app's `logs/dev.log` / `logs/build.log` / `logs/test.log`, and the firebase children in `dist/emulator.log` / `dist/dev.log`. Emulator traffic and the last failure are already on disk: read them instead of restarting anything (`docs/shared/logging.md`).
+  - firebase-tools logs its own part in `logs/firebase-debug.log`, and its emulators in `*-debug.log` files at the target's root.
 - **Never mock — test against the real emulator.** Every feature ships tests at every surface it exposes.
 - **Content gets no test, written or run**: posts, pictures, saved translations, and what omega makes from them (`docs/shared/testing.md` § What needs no test in a brand).
 - **Secrets never enter `config/omega.json5`** — `.env` only; the config validator hard-fails secret-shaped keys.

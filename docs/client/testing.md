@@ -7,14 +7,14 @@
 ## Running tests
 
 ```bash
-npm test                              # prepare, then every suite under test/
+npm test                              # every suite under test/, dist/ built first when it is behind
 npm test -- test/runtime/*            # one folder
 npm test -- test/runtime/storage.test.js   # one file
 npm test -- --filter=<text>           # only the cases whose name holds the text
 node test/runtime/storage.test.js     # one file, run on its own
 ```
 
-- `npm test` is `npm run prepare && workkit test`: the build first (some suites read `dist/`), then the kit's runner over `test/`.
+- `npm test` builds `dist/` first when that is behind its source, since some suites read it ([how](../shared/local-dev.md#building-what-is-behind-with-no-verb)). Then the kit's runner goes over `test/`.
 - The run prints to the terminal and writes no log file. A file run on its own with `node` runs its cases right there.
 - Where Chrome is not installed, the page cases skip with that reason, and so does every later case of the same file. So a file's plain Node cases sit above its page cases.
 - The suites on the Firebase emulators declare the firebase CLI and a JVM with the kit's `needs`, so where one is missing the file fails, naming it (a cloud session skips instead).

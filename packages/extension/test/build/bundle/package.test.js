@@ -9,9 +9,12 @@ const path = require('path');
 const fs   = require('fs');
 const JSON5 = require('json5');
 const assert = require('node:assert/strict');
-const { describe, test, steps, ownEnv, mkTmp, captureConsole } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, applyEnv, mkTmp, captureConsole } = require('@omega.js/extension/test');
 const { hashKey } = require('../../../dist/vendor/devkit/translate/index.js');
 const { SRC, stageProject, inProject, MANIFEST } = require('../../../dist/test/utils/package-project.js');
+
+// The website's ports file here is the one of an `npm start`, so no build is a run of tests.
+applyEnv(['OMEGA_TEST_PORTS']);
 
 const PUBLISH_TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'publish.js');
 const { readBakedBuildJson } = require(path.join(SRC, 'gulp', 'tasks', 'utils', 'build-json.js'));

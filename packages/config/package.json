@@ -29,6 +29,7 @@
     "./env-permissions": "./src/env-permissions.js",
     "./env-when": "./src/env-when.js",
     "./held-file": "./src/held-file.js",
+    "./image-store": "./src/image-store.js",
     "./ipv6": "./src/ipv6.js",
     "./site-global": "./src/site-global.js",
     "./switches": "./src/switches.js",

@@ -282,6 +282,6 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
     assert.strictEqual(lifted.code, 200, JSON.stringify(lifted.body));
     await t.waitFor(async () => assert.ok(await providerModule('sendgrid').findContact(testEmail), 'SendGrid shows the contact'), { timeout: CASE_TIMEOUT, interval: 2000 });
 
-    assertSuccess(await http.as('admin').delete('omega/marketing/contact', { email: testEmail }));
+    assertSuccess(await http.as('admin').delete('omega/marketing/contacts', { email: testEmail }));
   });
 });

@@ -17,7 +17,7 @@
   },
   "scripts": {
     "start": "npm run prepare:watch",
-    "test": "npm run prepare && workkit test",
+    "test": "node ../devkit/tools/fresh-dist.js && workkit test",
     "prepare_": "node -e 'require(`prepare-package`)()'",
     "prepare": "node -e \"require('../devkit/tools/prepare-guard').run()\"",
     "prepare:watch": "node -e \"require('prepare-package/watch')()\""

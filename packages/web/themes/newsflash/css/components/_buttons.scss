@@ -14,9 +14,9 @@
   padding: 0.6rem 1.4rem;
 }
 
-// The lift interaction. The DOUBLED `.btn.btn` (0,2,0) is on purpose: every theme page bundle re-emits
-// Bootstrap's `.btn` rules AFTER the main bundle (page SCSS @forwards Bootstrap), and the doubled class
-// beats them, so the lift is pure transform+shadow. Outline and link buttons are flat and opt out below.
+// The lift interaction. The DOUBLED `.btn.btn` (0,2,0) is on purpose: a page's sheet that loads a whole
+// theme repeats Bootstrap's `.btn` rules AFTER the main bundle, and the doubled class beats them, so the
+// lift is pure transform+shadow. Outline and link buttons are flat and opt out below.
 .btn.btn:not([class*="btn-outline-"]):not(.btn-link) {
   @include nf-lift();
 }
@@ -66,9 +66,9 @@
 }
 
 // btn-adaptive / -inverse RESTING fill. The global _buttons-adaptive.scss sets
-// these via `.btn-adaptive` (0,1,0), but Bootstrap's own re-emitted
-// `.btn { --bs-btn-bg: transparent }` can tie/beat it on order. Restate the
-// resting fill at `.btn.btn-adaptive` (0,2,0) so it always wins.
+// these via `.btn-adaptive` (0,1,0), and the `.btn { --bs-btn-bg: transparent }`
+// of a repeated Bootstrap (above) beats that on order. Restate the resting fill
+// at `.btn.btn-adaptive` (0,2,0) so it always wins.
 .btn.btn-adaptive {
   --bs-btn-color: #{$nf-paper};
   --bs-btn-bg: #{$nf-ink};
@@ -100,9 +100,9 @@
 }
 
 // Outline ("ghost") buttons: flat (transparent fill, ink frame, no shadow, no lift); hovered or selected,
-// one fills with ink + paper text. The DOUBLED attribute selector (0,2,0) is on purpose: page bundles
-// re-emit Bootstrap's .btn / .btn-outline-* rules after the main bundle, and the doubled selector wins in
-// any load order (the variant's compile-time ink color is invisible on dark paper otherwise).
+// one fills with ink + paper text. The DOUBLED attribute selector (0,2,0) is on purpose: it wins over the
+// .btn / .btn-outline-* rules of a repeated Bootstrap (above) in any load order (the variant's compile-time
+// ink color is invisible on dark paper otherwise).
 [class*="btn-outline-"][class*="btn-outline-"] {
   box-shadow: none;
   background: transparent;
@@ -118,7 +118,7 @@
   --bs-btn-disabled-color: var(--omega-ink);
   --bs-btn-disabled-border-color: var(--omega-line-strong);
 
-  // The second is a toggle's label: Bootstrap's own rule for one is as strong as the first, and comes later on a page
+  // The second is a toggle's label: Bootstrap's own rule for one is as strong as the first, and later where it is repeated
   &:hover,
   .btn-check + &:hover,
   &.active,

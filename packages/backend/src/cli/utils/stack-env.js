@@ -22,6 +22,9 @@ const STACK_TEMP_PREFIX = 'oemu-';
 // the connection Firestore's next event is on, and that event never runs. No registry, no retry: npm answers at once.
 const FIREBASE_NPM = Object.freeze({ ...NO_REGISTRY, npm_config_fetch_retries: '0' });
 
+// How every firebase child reads the functions: through a file in its temp folder, never over a random port nobody asked for.
+const FIREBASE_DISCOVERY = Object.freeze({ FIREBASE_FUNCTIONS_DISCOVERY_OUTPUT_PATH: 'true' });
+
 /**
  * Every stack's folder in a temp folder.
  * @param {string} root - The temp folder; a missing one holds none.
@@ -73,6 +76,7 @@ function stackEnv(emulatorPorts, { https, warn, env = process.env }) {
     TEMP: temp.path(),
     TMP: temp.path(),
     ...FIREBASE_NPM,
+    ...FIREBASE_DISCOVERY,
   };
 
   // Internal calls loop through the HTTPS proxy under the local mkcert certificate, so the child
@@ -99,4 +103,4 @@ function stackEnv(emulatorPorts, { https, warn, env = process.env }) {
   return { env: childEnv, removeTemp };
 }
 
-module.exports = { stackEnv, stackFolders, FIREBASE_NPM };
+module.exports = { stackEnv, stackFolders, FIREBASE_NPM, FIREBASE_DISCOVERY };

@@ -10,9 +10,9 @@ const { join } = require('node:path');
 const assert = require('node:assert/strict');
 const jetpack = require('fs-jetpack');
 const { encodeFields } = require('@omega.js/devkit/firestore-values');
+const { GOOGLE_TOKEN_URL } = require('@omega.js/devkit/google-token');
 const { startEmulator, OWNER, ask, seed, read } = require('@omega.js/devkit/test/firebase-emulator');
 
-const { GOOGLE_TOKEN_URL } = require('../../src/lib/google-token.js');
 const { realFetch, routedFetch } = require('./routed-fetch.js');
 
 const FIRESTORE_HOST = 'firestore.googleapis.com';

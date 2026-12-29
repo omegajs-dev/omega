@@ -75,7 +75,7 @@ including
 ---------
 
 TEST NEWSLETTER
-POST /admin/cron { id: 'daily/marketing-newsletter-generate' }
+POST /admin/cron/run { id: 'daily/marketing-newsletter-generate' }
 
 
 SIGNUP HANDLER

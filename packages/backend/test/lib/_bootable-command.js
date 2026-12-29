@@ -6,9 +6,9 @@
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { mkTmp, ownEnv } = require('@omega.js/backend/test');
+const { mkTmp, ownEnv, freePorts } = require('@omega.js/backend/test');
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
-const { freePins, emulatorsOn } = require('./_backend-target.js');
+const { EMULATORS, emulatorsOn } = require('./_backend-target.js');
 const { firebaseScript } = require('./_firebase-stand-in.js');
 
 // A `firebase emulators:start` that comes up, and goes half a second later.
@@ -16,7 +16,7 @@ const FIREBASE_READY_THEN_EXITS = firebaseScript('echo "All emulators ready!"\ns
 
 /**
  * The command over a throwaway project whose firebase.json names ports nothing
- * else uses. What reaches outside the project stands down: attachVerbLog,
+ * else uses; one it does not name is a test's own. What reaches outside the project stands down: attachVerbLog,
  * ensureStaged, startStageWatch and reapMachineOrphans, the machine-wide sweep,
  * which signals every REAL orphan whoever left it.
  * @param {string} script - The `firebase` on its PATH.
@@ -24,7 +24,7 @@ const FIREBASE_READY_THEN_EXITS = firebaseScript('echo "All emulators ready!"\ns
  */
 async function bootableCommand(script) {
   const projectDir = mkTmp('omega-boot-');
-  const ports = await freePins();
+  const ports = await freePorts(EMULATORS);
   jetpack.write(path.join(projectDir, 'firebase.json'), JSON.stringify({ emulators: emulatorsOn(ports) }, null, 2));
   jetpack.dir(path.join(projectDir, 'dist'));
   jetpack.file(path.join(projectDir, 'bin', 'firebase'), { content: script, mode: '755' });
@@ -33,7 +33,7 @@ async function bootableCommand(script) {
     firebaseProjectPath: projectDir,
     argv: { https: false, seed: false },
     options: {},
-    env: ownEnv({ PATH: `${path.join(projectDir, 'bin')}${path.delimiter}${process.env.PATH}` }),
+    env: ownEnv({ PATH: `${path.join(projectDir, 'bin')}${path.delimiter}${process.env.PATH}`, OMEGA_TEST_PORTS: 'true' }),
   });
   const lines = [];
 

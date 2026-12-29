@@ -1,7 +1,7 @@
 /**
- * Test: routes/user/connections: the optional `returnUrl` path on `authorize`,
- * so a brand page that starts a connect gets the user back to itself. It rides
- * the SAME encrypted state the CSRF token does and comes back out of `tokenize`.
+ * Test: routes/user/connections/authorize: its optional `returnUrl` path, so a
+ * brand page that starts a connect gets the user back to itself. It rides the
+ * SAME encrypted state the CSRF token does and comes back as the connect is made.
  *
  * It takes a PATH, and the 400 is what makes it one: an absolute URL, a
  * protocol-relative `//host`, a backslash, whitespace or a `javascript:` scheme
@@ -11,6 +11,7 @@
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const getRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/get.js'));
+const authorizeRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/authorize/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
 const { decryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
@@ -52,10 +53,10 @@ function userFor(uid) {
 async function authorize(settings) {
   const lane = await connectionsLane({ providers: { [PROVIDER_ID]: PROVIDER_SOURCE } });
 
-  await getRoute({
+  await authorizeRoute({
     ctx: lane.ctx,
     user: userFor(CALLER_UID),
-    data: { provider: PROVIDER_ID, action: 'authorize', redirect: false, ...settings },
+    data: { provider: PROVIDER_ID, redirect: false, ...settings },
   });
 
   const response = lane.answered();
@@ -74,7 +75,7 @@ async function tokenize({ lane, encryptedState }) {
   await postRoute({
     ctx: lane.ctx,
     user: userFor(CALLER_UID),
-    data: { action: 'tokenize', code: 'auth-code-784', encryptedState },
+    data: { code: 'auth-code-784', encryptedState },
   });
 
   return lane.answered();
@@ -116,11 +117,14 @@ describe('Connections: the optional returnUrl path on authorize', () => {
   });
 
   test('status-refuses-a-returnurl-it-would-otherwise-ignore', async () => {
-    const leg = await authorize({ action: 'status', returnUrl: RETURN_URL });
+    const lane = await connectionsLane({ providers: { [PROVIDER_ID]: PROVIDER_SOURCE } });
 
-    assert.strictEqual(leg.response.options.code, 400, `status does not take a returnUrl: ${leg.response.message}`);
-    assert.match(leg.response.message, /authorize/, 'and the message names the action that does');
-    assert.deepStrictEqual(leg.stored, [], 'and nothing was written');
+    await getRoute({ ctx: lane.ctx, user: userFor(CALLER_UID), data: { provider: PROVIDER_ID, returnUrl: RETURN_URL } });
+
+    const { message, options } = lane.answered();
+
+    assert.deepStrictEqual([options.code, message], [400, 'The returnUrl parameter is only accepted by GET /user/connections/authorize.']);
+    assert.deepStrictEqual([...await lane.all()], [], 'and nothing was written');
   });
 
   test('no-returnurl-means-no-returnurl-in-the-tokenize-answer', async () => {

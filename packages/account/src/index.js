@@ -1,7 +1,7 @@
 /**
  * @omega.js/account: the one home of the OMEGA account, and of how a target holds the account
  * of whoever is signed in. The schema and its resolver (schema.js, resolve-account.js), then:
- *   user.js: the account as a class; subscription.js: what is paid for, and until when.
+ *   user.js: the account as a class; subscription.js: what is paid for or given, and until when.
  *   new-account.js: the record an account is born with; profile.js: a sign-in's name and picture.
  *   account-holder.js: the signed-in account of a target and its listeners.
  *   session-user.js, fetch-account.js: who is signed in, and their account over the backend.
@@ -10,7 +10,7 @@
  */
 const USER_SCHEMA = require('./schema.js');
 const resolveAccount = require('./resolve-account.js');
-const { resolveSubscription, renewalDate } = require('./subscription.js');
+const { FREE_PLAN, resolveSubscription, renewalDate, givenPlan } = require('./subscription.js');
 const User = require('./user.js');
 const { AccountHolder, COUNTER_KEYS } = require('./account-holder.js');
 const { withoutSecrets, savedAccount, holdsRecord, restoreAccount, SAVED_KEY } = require('./saved-account.js');
@@ -36,8 +36,10 @@ module.exports = {
   resolveProfile,
   identityOf,
   resolveAccount,
+  FREE_PLAN,
   resolveSubscription,
   renewalDate,
+  givenPlan,
   newAccount,
   ACCOUNT_KINDS,
   ...features,

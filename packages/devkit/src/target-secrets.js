@@ -118,7 +118,7 @@ function missingRequiredSecrets(options) {
  * @param {object} [options.env] - The environment `gh` and git run in and the files are resolved in (default: process.env).
  * @param {boolean} [options.dryRun] - Print the plan (key NAMES only) and send nothing.
  * @returns {{ skipped: string }|{ planned: string[] }|{ published: string[], failed: Array<object> }}
- * @throws {Error} A required key with no value, a signing key's path with no file or out of its level, or another repo's origin.
+ * @throws {Error} A required key with no value (each on `missing`, as missingRequiredSecrets answers it), a signing key's path with no file or out of its level, or another repo's origin.
  */
 function publishTargetSecrets(options) {
   options = options || {};
@@ -150,10 +150,10 @@ function publishTargetSecrets(options) {
 
       return `  ${text}: ${fix || `set it in ${home}, then re-run.`}`;
     });
-    throw new Error(
+    throw Object.assign(new Error(
       `${missing.length} secret(s) this brand's config requires are empty in the .env cascade (company/brand/target). `
       + `Nothing was published.\n${lines.join('\n')}`,
-    );
+    ), { missing });
   }
 
   const secrets = { ...collectTargetSecrets({ targetDir, target, resolveValue, deriveValues, logger, env }) };

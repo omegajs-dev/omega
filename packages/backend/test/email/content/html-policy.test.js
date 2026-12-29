@@ -10,7 +10,7 @@
  * test/routes/marketing/campaign.test.js.
  */
 const prepare = require('../../../dist/omega/libraries/email/prepare.js');
-const { buildCampaignDoc } = require('../../../dist/omega/routes/marketing/campaign/utils.js');
+const { buildCampaignDoc } = require('../../../dist/omega/routes/marketing/campaigns/utils.js');
 const { validate } = require('../../../dist/omega/helpers/schema.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -121,13 +121,13 @@ describe('Email internal-only send fields (content.html, html, contentHtml, trus
   });
 
   // ---------- Belt: the route schemas do not admit the two top-level fields ----------
-  test('the admin/email + campaign schemas strip html, contentHtml and trustedContent', () => {
+  test('the admin/emails + campaign schemas strip html, contentHtml and trustedContent', () => {
     // Validation strips undeclared keys, so these three never reach the handler over
     // HTTP: that strip is the BELT. internalOnlyFieldFault() is the BRACES, the guard
     // once a field is declared on a schema or a consumer route forwards raw settings.
     // If this test ever fails, the guard is live.
     const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
-    const emailSchema = loadHandler(require.resolve('../../../dist/omega/schemas/admin/email/post.js'))();
+    const emailSchema = loadHandler(require.resolve('../../../dist/omega/schemas/admin/emails/post.js'))();
     const { data: email } = validate(emailSchema, {
       to: 'a@b.co',
       subject: 's',
@@ -137,15 +137,15 @@ describe('Email internal-only send fields (content.html, html, contentHtml, trus
       data: { content: { html: '<img src=x onerror=alert(1)>' } },
     });
 
-    assert.strictEqual(email.html, undefined, 'admin/email schema admitted the top-level html override');
-    assert.strictEqual(email.contentHtml, undefined, 'admin/email schema admitted contentHtml');
-    assert.strictEqual(email.trustedContent, undefined, 'admin/email schema admitted trustedContent');
+    assert.strictEqual(email.html, undefined, 'admin/emails schema admitted the top-level html override');
+    assert.strictEqual(email.contentHtml, undefined, 'admin/emails schema admitted contentHtml');
+    assert.strictEqual(email.trustedContent, undefined, 'admin/emails schema admitted trustedContent');
 
     // ...but data is a passthrough, which is exactly why data.content.html needs
     // the handler guard rather than a schema strip.
     assert.strictEqual(email.data.content.html, '<img src=x onerror=alert(1)>', 'data.content.html no longer passes the schema: update this test');
 
-    const campaignSchema = loadHandler(require.resolve('../../../dist/omega/schemas/marketing/campaign/post.js'))();
+    const campaignSchema = loadHandler(require.resolve('../../../dist/omega/schemas/marketing/campaigns/post.js'))();
     const { data: campaign } = validate(campaignSchema, { name: 'n', subject: 's', contentHtml: '<img src=x>', trustedContent: true });
 
     assert.strictEqual(campaign.contentHtml, undefined, 'campaign schema admitted contentHtml');

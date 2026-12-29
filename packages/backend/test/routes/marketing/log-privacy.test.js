@@ -54,7 +54,7 @@ function marketingBackend(t, { docs, env, services } = {}) {
 
 describe('the newsletter form, sent by a visitor with no account', () => {
   // A phone's keyboard puts a space after an address it completes
-  const FORM = { path: '/omega/marketing/contact', method: 'POST', body: { email: `${EMAIL} `, source: 'footer' } };
+  const FORM = { path: '/omega/marketing/contacts', method: 'POST', body: { email: `${EMAIL} `, source: 'footer' } };
   const NAMED_FORM = { ...FORM, body: { ...FORM.body, firstName: 'Quentin', lastName: 'Featherstone' } };
 
   /** That the visitor was signed up with both services, and that a line says so. */
@@ -165,9 +165,9 @@ describe('the other requests about a person with an account', () => {
       method: 'POST',
       body: { email: EMAIL, asmId: '24077', action: 'unsubscribe', sig: crypto.createHmac('sha256', UNSUBSCRIBE_KEY).update(EMAIL).digest('hex') },
     },
-    'an admin who removes the contact': { path: '/omega/marketing/contact', method: 'DELETE', body: { email: EMAIL }, key: ADMIN.key },
+    'an admin who removes the contact': { path: '/omega/marketing/contacts', method: 'DELETE', body: { email: EMAIL }, key: ADMIN.key },
     // The library answers this one with the address of the person it skipped
-    'an admin who syncs a person who wants no mails': { path: '/omega/marketing/contact', method: 'PUT', body: { uid: UID }, key: ADMIN.key, docs: REVOKED },
+    'an admin who syncs a person who wants no mails': { path: '/omega/marketing/contacts', method: 'PUT', body: { uid: UID }, key: ADMIN.key, docs: REVOKED },
   };
 
   for (const [what, { docs = READER, ...request }] of Object.entries(REQUESTS)) {
@@ -185,9 +185,9 @@ describe('the other requests about a person with an account', () => {
 
 describe('a contact an admin adds, syncs or removes', () => {
   // The mailbox of a made-up address cannot be looked up
-  const ADD = { path: '/omega/marketing/contact', method: 'POST', key: ADMIN.key, body: { email: EMAIL, firstName: 'Quentin', lastName: 'Featherstone', skipValidation: true } };
-  const SYNC = { path: '/omega/marketing/contact', method: 'PUT', key: ADMIN.key, body: { uid: UID } };
-  const REMOVE = { path: '/omega/marketing/contact', method: 'DELETE', key: ADMIN.key, body: { email: EMAIL } };
+  const ADD = { path: '/omega/marketing/contacts', method: 'POST', key: ADMIN.key, body: { email: EMAIL, firstName: 'Quentin', lastName: 'Featherstone', skipValidation: true } };
+  const SYNC = { path: '/omega/marketing/contacts', method: 'PUT', key: ADMIN.key, body: { uid: UID } };
+  const REMOVE = { path: '/omega/marketing/contacts', method: 'DELETE', key: ADMIN.key, body: { email: EMAIL } };
 
   const CONTACTS = {
     'added, with an account': { request: ADD, docs: READER, uid: UID },

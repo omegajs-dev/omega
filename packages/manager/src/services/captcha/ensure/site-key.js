@@ -11,7 +11,7 @@
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { canPrompt } = require('../../../lib/run-gates.js');
+const { canPrompt, finishWith } = require('../../../lib/run-gates.js');
 const { recaptchaConsoleUrl } = require('../lib/console-url.js');
 
 const CONFIRMED_PATH = 'captcha.providers.recaptcha.domainsConfirmed';
@@ -72,6 +72,9 @@ module.exports = async function ensureSiteKey(context) {
       console.log(`      ${chalk.green('✓')} Domain list confirmed`);
       return { output };
     }
+
+    console.log(`      ${chalk.yellow('⚠')} The key's domain list is not confirmed: add ${chalk.cyan(domains.join(' + '))} at ${chalk.cyan(consoleUrl)}, then ${finishWith('captcha')}`);
+    return { status: 'warned', reason: `the domain list of the reCAPTCHA key is not confirmed; ${finishWith('captcha')}`, output };
   }
 
   console.log(`      ${chalk.dim(`→ The key's domain list has no read API; ensure ${domains.join(' + ')} is listed: ${consoleUrl}`)}`);

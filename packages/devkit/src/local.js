@@ -695,15 +695,20 @@ function awaitRunningWatchReady(options) {
  * script holds a lock. It ends with the command that started it. Its first pass rewrites every dist,
  * and `ready`, for a caller that loads them, is that pass's end: 'ready' once every package reported,
  * 'exit' for a watch that ended first, 'timeout' after WATCH_READY_TIMEOUT_MS, the stragglers named.
- * It never rejects, and a watch found running answers the same three from its log.
- * @param {object} options - `monorepoRoot`, its path, beside:
+ * It never rejects, and a watch found running answers the same three from its log. `OMEGA_SKIP_WATCH=1`
+ * starts none, for a run whose packages are built already, and `ready` answers 'skipped' at once.
+ * @param {object} options - `monorepoRoot`, its path, and `stop`, the command's hearStop, beside:
  * @param {object} [options.logger] - Logger with log (silent when omitted).
- * @param {object} [options.stop] - The command's hearStop.
- * @param {object} [options.env] - The environment npm runs in and is found on (default: process.env).
- * @returns {{alreadyRunning: boolean, pid: number|null, child: object|null, ready: Promise<'ready'|'exit'|'timeout'>}}
+ * @param {object} [options.env] - The environment npm runs in and is found on, which holds the switch (default: process.env).
+ * @returns {{alreadyRunning: boolean, pid: number|null, child: object|null, ready: Promise<'ready'|'exit'|'timeout'|'skipped'>}}
  */
 function startMonorepoWatch(options) {
   const { monorepoRoot, logger, stop, env = process.env } = options;
+
+  if (env.OMEGA_SKIP_WATCH === '1') {
+    logger && logger.log('Monorepo watch skipped (OMEGA_SKIP_WATCH=1): nothing rebuilds a dist while this runs');
+    return { alreadyRunning: false, pid: null, child: null, ready: Promise.resolve('skipped') };
+  }
 
   const livePid = readLiveWatchPid(monorepoRoot);
   if (livePid) {
@@ -730,18 +735,14 @@ function startMonorepoWatch(options) {
   forward(child.stderr);
 
   const tracker = createWatchReadyTracker();
-  let settleReady;
-  const ready = new Promise((resolve) => {
-    settleReady = resolve;
-  });
+  const { promise: ready, resolve: settleReady } = Promise.withResolvers();
+  // Never the reason a process stays alive (unref): the watch child already holds the
+  // loop open for as long as the session wants it.
   const readyTimer = setTimeout(() => {
     const stragglers = tracker.pending();
     watchLogger.warn(`Initial prepare still running after ${WATCH_READY_TIMEOUT_MS / 1000}s${stragglers.length > 0 ? ` (${stragglers.join(', ')})` : ''} — continuing anyway`);
     settleReady('timeout');
-  }, WATCH_READY_TIMEOUT_MS);
-  // Never the reason a process stays alive: the watch child already holds the
-  // loop open for as long as the session wants it.
-  readyTimer.unref();
+  }, WATCH_READY_TIMEOUT_MS).unref();
 
   // Its OWN line buffering, beside the forwarding above: readiness matches a
   // line's tail and a chunk boundary can split one. A smeared LOG line is

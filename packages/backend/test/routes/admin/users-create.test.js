@@ -7,8 +7,13 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const { signupLane, assertMailedOnce, TICKS } = require('../../lib/_signup-lane.js');
 const { aroundReads } = require('../../lib/_firestore-faults.js');
+const { ownContext } = require('../../lib/_own-omega.js');
+const { buildUser, recordingResponse } = require('../../lib/_route-harness.js');
+
+const create = loadHandler(require.resolve('../../../dist/omega/routes/admin/users/post.js'));
 
 const UID = 'robot';
 const RECORD = `users/${UID}`;
@@ -87,6 +92,16 @@ describe('omega.createAccount()', () => {
 
 describe('POST /admin/users', () => {
   const body = { kind: 'person', email: '_test.admin-made@example.com', password: 'a-long-password' };
+
+  test('counts the account as one that was made, beside the lists and the changes of the same event', async (t) => {
+    const { omega } = await signupLane(t, { people: [] });
+    const { ctx } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body }, res: recordingResponse() });
+    const events = [];
+
+    await create({ ctx, omega, user: buildUser({ auth: { uid: 'uid-admin' }, roles: { admin: true } }), data: body, analytics: { event: (...event) => events.push(event) } });
+
+    assert.deepStrictEqual(events, [['admin/users', { action: 'create', kind: 'person' }]]);
+  });
 
   test('makes the account and its record for an admin', async (t) => {
     const { http, admin, firestore } = await emulator();

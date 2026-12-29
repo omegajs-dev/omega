@@ -97,6 +97,14 @@ describe('journey-harness', () => {
     assert.strictEqual(run.childEnv().OMEGA_HOME, path.join(logDir, 'omega-home'));
   });
 
+  test('childEnv puts every command on the ports of tests, scrubbed or not', () => {
+    const { run, logDir } = runInTempLogDir();
+    run.tempRoot = logDir;
+
+    assert.strictEqual(run.childEnv({}, { scrub: true }).OMEGA_TEST_PORTS, 'true');
+    assert.strictEqual(run.childEnv().OMEGA_TEST_PORTS, 'true');
+  });
+
   test('latestRunFile picks the newest .omega/runs entry; null without one', () => {
     const root = mkTmp('journey-unit-');
     assert.strictEqual(latestRunFile(root), null);
@@ -188,6 +196,24 @@ describe('journey-harness', () => {
     } finally {
       if (running(server.child)) await server.stop();
     }
+  });
+
+  test('bootDev() starts omega dev without the watch of the omega repo', async (t) => {
+    const { run } = runWithClonedBrand();
+    fs.mkdirSync(path.join(run.brandRoot, 'targets', 'web'), { recursive: true });
+    // Only what `omega dev` is started with is asked here, so its bin notes that and says it is ready
+    const bin = path.join(run.brandRoot, 'node_modules', '.bin', 'omega');
+    const noted = path.join(run.brandRoot, 'skip-watch');
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.writeFileSync(bin, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(noted)}, String(process.env.OMEGA_SKIP_WATCH));
+${printThenSleep(['Dev server: http://localhost:0'])}
+`, { mode: 0o755 });
+    t.after(() => run.devStack?.stop());
+
+    await run.bootDev();
+
+    assert.strictEqual(fs.readFileSync(noted, 'utf8'), '1');
   });
 
   // --- stages that run on plain files ---

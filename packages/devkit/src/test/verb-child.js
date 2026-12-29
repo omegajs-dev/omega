@@ -1,8 +1,8 @@
 /**
  * verbEnv(extra, drop), startTestVerb and runTestVerb: a framework's real
  * `omega test` run as a child in a scratch target, leading its own process group,
- * on an env free of the outer run's runner context, CI flag, run mode and `--yes`, with a
- * scratch machine home. timedOutOutput: what a command its limit ended answers.
+ * on an env free of the outer run's runner context, CI flag, run mode and `--yes`, on test
+ * ports, with a scratch machine home. timedOutOutput: what a command its limit ended answers.
  * askUntilEnded: the one second ask that ends a run.
  * runKitFixture: the kit's own runner as such a child, over a suite's fixture folder.
  */
@@ -20,8 +20,8 @@ const DROPPED_PREFIXES = ['NODE_TEST', 'OMEGA_TEST', 'WORKKIT_'];
 
 /**
  * This process's env for a verb child: without DROPPED_ENV, the dropped prefixes
- * and every key `drop` names, on a scratch OMEGA_HOME, plus `extra`. A verb asks npm's
- * registry for a newer omega by itself, so the child has none to reach but one `extra` names.
+ * and every key `drop` names, on test ports and a scratch OMEGA_HOME, plus `extra`. A verb asks
+ * npm's registry for a newer omega by itself, so the child has none to reach but one `extra` names.
  * @param {object} [extra] - Vars set over the rest
  * @param {(key: string) => boolean} [drop] - A caller's own keys to drop besides
  * @returns {object}
@@ -30,7 +30,7 @@ function verbEnv(extra = {}, drop = () => false) {
   const kept = Object.entries(process.env).filter(([key]) => !DROPPED_ENV.includes(key)
     && !DROPPED_PREFIXES.some((prefix) => key.startsWith(prefix))
     && !drop(key));
-  return { ...Object.fromEntries(kept), ...NO_REGISTRY, OMEGA_HOME: mkTmp('omega-verb-home-'), ...extra };
+  return { ...Object.fromEntries(kept), ...NO_REGISTRY, OMEGA_TEST_PORTS: 'true', OMEGA_HOME: mkTmp('omega-verb-home-'), ...extra };
 }
 
 /**
